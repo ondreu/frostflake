@@ -8,15 +8,15 @@ use std::{
 use pkm_core::EditError;
 use pkm_vault_fs::{Vault, VaultError};
 
-const DAILY: &str = "\u{feff}---\r\ntags: [deník]\r\n---\r\n\r\nPůvodní text.\r\n- [ ] Přečíst [[Výzkum]] [x-import:: zachovat]\r\n";
-const RESEARCH: &str = "# Výzkum\nPodklad s poznámkou %% komentář %%.\n";
+const DAILY: &str = "\u{feff}---\r\ntags: [journal]\r\n---\r\n\r\nOriginal text.\r\n- [ ] Read [[Research]] [x-import:: keep]\r\n";
+const RESEARCH: &str = "# Research\nSource with a note %% comment %%.\n";
 const CONFIG: &[u8] = b"{\"livePreview\":true}\n";
 
 fn fixture() -> io::Result<tempfile::TempDir> {
     let fixture = tempfile::tempdir()?;
-    fs::create_dir(fixture.path().join("Deník"))?;
-    fs::write(fixture.path().join("Deník/Dnes.md"), DAILY)?;
-    fs::write(fixture.path().join("Výzkum.md"), RESEARCH)?;
+    fs::create_dir(fixture.path().join("Daily"))?;
+    fs::write(fixture.path().join("Daily/Today.md"), DAILY)?;
+    fs::write(fixture.path().join("Research.md"), RESEARCH)?;
     fs::create_dir(fixture.path().join(".obsidian"))?;
     fs::write(fixture.path().join(".obsidian/app.json"), CONFIG)?;
     Ok(fixture)
@@ -48,8 +48,8 @@ fn opening_and_reading_preserve_the_entire_vault() -> Result<(), Box<dyn std::er
     let before = snapshot(fixture.path())?;
 
     let vault = Vault::open(fixture.path())?;
-    assert_eq!(vault.read_note("Deník/Dnes.md")?.source(), DAILY);
-    assert_eq!(vault.read_note("Výzkum.md")?.source(), RESEARCH);
+    assert_eq!(vault.read_note("Daily/Today.md")?.source(), DAILY);
+    assert_eq!(vault.read_note("Research.md")?.source(), RESEARCH);
 
     assert_eq!(snapshot(fixture.path())?, before);
     Ok(())
@@ -61,18 +61,18 @@ fn saves_only_the_requested_range_and_detects_a_stale_editor()
     let fixture = fixture()?;
     let mut expected = snapshot(fixture.path())?;
     let vault = Vault::open(fixture.path())?;
-    let path = "Deník/Dnes.md";
+    let path = "Daily/Today.md";
     let original = vault.read_note(path)?;
-    let old_text = "Původní text";
+    let old_text = "Original text";
     let start = original.source().find(old_text).unwrap();
     let updated = vault.edit_note(
         path,
         original.revision(),
         start..start + old_text.len(),
-        "Nový text",
+        "New text",
     )?;
 
-    let after_edit = DAILY.replace(old_text, "Nový text");
+    let after_edit = DAILY.replace(old_text, "New text");
     expected
         .iter_mut()
         .find(|(file, _)| file == Path::new(path))
@@ -82,7 +82,7 @@ fn saves_only_the_requested_range_and_detects_a_stale_editor()
     assert_eq!(vault.read_note(path)?, updated);
 
     assert!(matches!(
-        vault.edit_note(path, original.revision(), start..start, "Zastaralý návrh"),
+        vault.edit_note(path, original.revision(), start..start, "Stale proposal"),
         Err(VaultError::Edit(EditError::StaleRevision { actual })) if actual == updated.revision()
     ));
     assert_eq!(snapshot(fixture.path())?, expected);
@@ -95,16 +95,16 @@ fn concurrent_application_saves_from_one_revision_accept_one_edit()
     let fixture = fixture()?;
     let first = Vault::open(fixture.path())?;
     let second = Vault::open(fixture.path())?;
-    let revision = first.read_note("Výzkum.md")?.revision();
+    let revision = first.read_note("Research.md")?.revision();
     let ready = Barrier::new(2);
     let submit = |vault: &Vault, replacement| {
         ready.wait();
-        vault.edit_note("Výzkum.md", revision, 0..0, replacement)
+        vault.edit_note("Research.md", revision, 0..0, replacement)
     };
 
     let (a, b) = thread::scope(|scope| {
-        let a = scope.spawn(|| submit(&first, "První úprava\n"));
-        let b = scope.spawn(|| submit(&second, "Druhá úprava\n"));
+        let a = scope.spawn(|| submit(&first, "First edit\n"));
+        let b = scope.spawn(|| submit(&second, "Second edit\n"));
         (a.join().unwrap(), b.join().unwrap())
     });
 
@@ -114,7 +114,7 @@ fn concurrent_application_saves_from_one_revision_accept_one_edit()
         outcomes => panic!("expected one success and one stale edit, got {outcomes:?}"),
     };
     assert_eq!(saved.revision(), actual);
-    assert_eq!(first.read_note("Výzkum.md")?, saved);
+    assert_eq!(first.read_note("Research.md")?, saved);
     Ok(())
 }
 
@@ -129,7 +129,7 @@ fn rejects_paths_outside_the_vault_and_non_markdown_files() -> Result<(), Box<dy
         Err(VaultError::InvalidNotePath)
     ));
     assert!(matches!(
-        vault.read_note(fixture.path().join("Výzkum.md")),
+        vault.read_note(fixture.path().join("Research.md")),
         Err(VaultError::InvalidNotePath)
     ));
     assert!(matches!(
@@ -153,7 +153,7 @@ fn refuses_symbolic_links_to_files_and_directories() -> Result<(), Box<dyn std::
     )?;
     symlink(outside.path(), fixture.path().join("linked"))?;
     let vault = Vault::open(fixture.path())?;
-    let revision = vault.read_note("Výzkum.md")?.revision();
+    let revision = vault.read_note("Research.md")?.revision();
 
     assert!(vault.read_note("link.md").is_err());
     assert!(vault.read_note("linked/note.md").is_err());
@@ -180,12 +180,12 @@ fn replacement_preserves_note_permissions() -> Result<(), Box<dyn std::error::Er
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = fixture()?;
-    let path = fixture.path().join("Výzkum.md");
+    let path = fixture.path().join("Research.md");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
     let vault = Vault::open(fixture.path())?;
-    let revision = vault.read_note("Výzkum.md")?.revision();
+    let revision = vault.read_note("Research.md")?.revision();
 
-    vault.edit_note("Výzkum.md", revision, 0..0, "Úprava\n")?;
+    vault.edit_note("Research.md", revision, 0..0, "Edit\n")?;
 
     assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o640);
     Ok(())

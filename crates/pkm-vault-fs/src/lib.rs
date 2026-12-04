@@ -240,23 +240,23 @@ mod tests {
     fn notices_external_save_after_staging() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = tempfile::tempdir()?;
         let note_path = fixture.path().join("note.md");
-        fs::write(&note_path, "původní")?;
+        fs::write(&note_path, "original")?;
         let vault = Vault::open(fixture.path())?;
         let (directory, name) = vault.note_location(Path::new("note.md"))?;
         let (original, permissions) = load_note(&directory, name)?;
-        let revised = original.apply_edit(original.revision(), 0..0, "navržené ")?;
+        let revised = original.apply_edit(original.revision(), 0..0, "proposed ")?;
         let staged = stage_note(&directory, &revised, permissions)?;
 
         let outside_save = fixture.path().join("outside-save.tmp");
-        fs::write(&outside_save, "upravené zvenčí")?;
+        fs::write(&outside_save, "edited externally")?;
         fs::rename(outside_save, &note_path)?;
 
-        let actual = Note::from_source("upravené zvenčí".to_owned()).revision();
+        let actual = Note::from_source("edited externally".to_owned()).revision();
         assert!(matches!(
             commit_note(staged, &directory, name, original.revision()),
             Err(VaultError::Edit(EditError::StaleRevision { actual: revision })) if revision == actual
         ));
-        assert_eq!(fs::read_to_string(note_path)?, "upravené zvenčí");
+        assert_eq!(fs::read_to_string(note_path)?, "edited externally");
         assert_eq!(fixture.path().read_dir()?.count(), 1);
         Ok(())
     }
@@ -268,12 +268,12 @@ mod tests {
 
         let fixture = tempfile::tempdir()?;
         let path = fixture.path().join("note.md");
-        fs::write(&path, "původní")?;
+        fs::write(&path, "original")?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
         let vault = Vault::open(fixture.path())?;
         let (directory, name) = vault.note_location(Path::new("note.md"))?;
         let (original, permissions) = load_note(&directory, name)?;
-        let edited = original.apply_edit(original.revision(), 0..0, "navržené ")?;
+        let edited = original.apply_edit(original.revision(), 0..0, "proposed ")?;
         let staged = stage_note(&directory, &edited, permissions)?;
 
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;

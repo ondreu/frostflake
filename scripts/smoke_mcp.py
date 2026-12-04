@@ -73,8 +73,8 @@ async def connect(command, root, *, writable=False):
 
 
 async def smoke(command, root):
-    note = root / "Dnes.md"
-    source = "\ufeff# Dnes\r\n\r\nPůvodní text.\r\n- [ ] [[Výzkum]] [x-import:: zachovat]\r\n"
+    note = root / "Today.md"
+    source = "\ufeff# Today\r\n\r\nOriginal text.\r\n- [ ] [[Research]] [x-import:: keep]\r\n"
     note.write_bytes(source.encode())
     async with connect(command, root) as client:
         tools = (await client.result("tools/list", {}))["tools"]
@@ -93,14 +93,14 @@ async def smoke(command, root):
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {"read_note", "edit_note", "resolve_citation", "search"}, tools
         original = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
-        old_text = "Původní text"
+        old_text = "Original text"
         start = source.encode().index(old_text.encode())
         patch = {
             "path": note.name,
             "expected_revision": original["revision"],
             "start_byte": start,
             "end_byte": start + len(old_text.encode()),
-            "replacement": "Nový text",
+            "replacement": "New text",
         }
         updated_text = source.replace(old_text, patch["replacement"])
         updated = (await client.tool("edit_note", patch))["structuredContent"]
@@ -110,7 +110,7 @@ async def smoke(command, root):
         read = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
         assert read == updated, read
 
-        external = updated_text + "\r\nZměna mimo MCP.\r\n"
+        external = updated_text + "\r\nChange outside MCP.\r\n"
         note.write_bytes(external.encode())
         patch["expected_revision"] = updated["revision"]
         conflict = await client.tool("edit_note", patch)

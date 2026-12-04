@@ -47,7 +47,7 @@ function App() {
       setNote(current);
       setSelection(undefined);
       setConflict(false);
-      setStatus("Poznámka načtena.");
+      setStatus("Note loaded.");
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
@@ -57,7 +57,7 @@ function App() {
 
   async function openNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (path !== note?.path && replacement && !window.confirm("Zahodit návrh náhrady a otevřít jinou poznámku?")) return;
+    if (path !== note?.path && replacement && !window.confirm("Discard the replacement draft and open another note?")) return;
     await loadNote(path);
   }
 
@@ -69,7 +69,7 @@ function App() {
     } catch (error) {
       setPage(undefined);
       setStatus(errorMessage(error) === "cursor_expired"
-        ? "Výsledky se změnily. Spusťte hledání znovu."
+        ? "Results changed. Run the search again."
         : errorMessage(error));
     } finally {
       setBusy(false);
@@ -77,12 +77,12 @@ function App() {
   }
 
   async function openResult(hit: SearchHit) {
-    if (hit.path !== note?.path && replacement && !window.confirm("Zahodit návrh náhrady a otevřít jinou poznámku?")) return;
+    if (hit.path !== note?.path && replacement && !window.confirm("Discard the replacement draft and open another note?")) return;
     setBusy(true);
     try {
       const citation = await invoke<{ status: "valid" | "stale" }>("resolve_citation", { citation: hit.citation });
       if (citation.status === "stale") {
-        setStatus("Citovaný text se změnil. Spusťte hledání znovu.");
+        setStatus("The cited text changed. Run the search again.");
         return;
       }
       setPath(hit.path);
@@ -102,7 +102,7 @@ function App() {
       const request: unknown = JSON.parse(batch);
       const result = await invoke("apply_batch", { request });
       setBatchResult(JSON.stringify(result, null, 2));
-      setStatus("Dávka vyhodnocena.");
+      setStatus("Batch evaluated.");
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
@@ -130,12 +130,12 @@ function App() {
       setNote(current);
       setReplacement("");
       setSelection(undefined);
-      setStatus("Změna uložena.");
+      setStatus("Change saved.");
     } catch (error) {
       const result = error as CommandError | null;
       if (result?.kind === "conflict") {
         setConflict(true);
-        setStatus("Poznámka se změnila mimo editor. Načtěte aktuální verzi a znovu vyberte místo úpravy. Návrh náhrady zůstal zachován.");
+        setStatus("The note changed outside the editor. Load the current version and select the edit location again. Your replacement draft was kept.");
       } else {
         setStatus(errorMessage(error));
       }
@@ -153,35 +153,35 @@ function App() {
     <main>
       <header>
         <h1>Rust PKM</h1>
-        <p>{canWrite ? "Testovací zápis povolen" : "Pouze pro čtení"}</p>
+        <p>{canWrite ? "Test writes enabled" : "Read-only"}</p>
       </header>
 
       <form className="open-note" onSubmit={openNote}>
         <label>
-          Cesta k poznámce ve vaultu
+          Note path in the vault
           <input required value={path} onChange={(event) => setPath(event.currentTarget.value)}
-            placeholder="Deník/Dnes.md" disabled={busy} />
+            placeholder="Daily/Today.md" disabled={busy} />
         </label>
-        <button disabled={busy}>Otevřít</button>
+        <button disabled={busy}>Open</button>
       </form>
 
       <p className="status" role="status">{status}</p>
 
       <form className="open-note search-form" onSubmit={(event) => { event.preventDefault(); void search(); }}>
         <label>
-          Hledat v poznámkách
+          Search notes
           <input required value={query} onChange={(event) => { setQuery(event.currentTarget.value); setPage(undefined); }} disabled={busy} />
         </label>
         <label>
-          Složka (volitelná)
+          Folder (optional)
           <input value={folder} onChange={(event) => { setFolder(event.currentTarget.value); setPage(undefined); }} disabled={busy} />
         </label>
-        <button disabled={busy}>Hledat</button>
+        <button disabled={busy}>Search</button>
       </form>
 
       {page && (
-        <section aria-label="Výsledky hledání" className="search-results">
-          {page.hits.length === 0 && <p>Žádné výsledky.</p>}
+        <section aria-label="Search results" className="search-results">
+          {page.hits.length === 0 && <p>No results.</p>}
           {page.hits.length > 0 && <ul>
             {page.hits.map((hit) => (
               <li key={hit.path + ":" + hit.citation.start_byte}>
@@ -191,20 +191,20 @@ function App() {
             ))}
           </ul>}
           {page.next_cursor && <button type="button" className="secondary" disabled={busy}
-            onClick={() => void search(page.next_cursor ?? undefined)}>Další výsledky</button>}
+            onClick={() => void search(page.next_cursor ?? undefined)}>More results</button>}
         </section>
       )}
 
       {canBatch && <details className="batch">
-        <summary>Dávkový zápis</summary>
+        <summary>Batch write</summary>
         <form onSubmit={applyBatch}>
           <label>
-            Požadavek dávky (JSON)
+            Batch request (JSON)
             <textarea required value={batch} onChange={(event) => setBatch(event.currentTarget.value)} disabled={busy} spellCheck={false} />
           </label>
-          <button disabled={busy}>Odeslat dávku</button>
+          <button disabled={busy}>Submit batch</button>
         </form>
-        {batchResult && <pre aria-label="Výsledek dávky">{batchResult}</pre>}
+        {batchResult && <pre aria-label="Batch result">{batchResult}</pre>}
       </details>}
 
       {note && (
@@ -212,7 +212,7 @@ function App() {
           <div className="note-header">
             <h2>{note.path}</h2>
             <button type="button" className="secondary" disabled={busy}
-              onClick={() => void loadNote(note.path)}>Načíst aktuální verzi</button>
+              onClick={() => void loadNote(note.path)}>Load current version</button>
           </div>
           <div className={canWrite ? "editor with-replacement" : "editor"}>
             <label>
@@ -225,17 +225,17 @@ function App() {
                 <p className="instruction">
                   {selection
                     ? selection.start === selection.end
-                      ? "Text se vloží na pozici kurzoru."
-                      : "Vybraný text"
-                    : "V Markdownu vyberte text nebo umístěte kurzor."}
+                      ? "Text will be inserted at the cursor."
+                      : "Selected text"
+                    : "Select text in the Markdown or place the cursor."}
                 </p>
                 {selectedText && <pre className="selection">{selectedText}</pre>}
                 <label>
-                  Náhrada
+                  Replacement
                   <textarea value={replacement} onChange={(event) => setReplacement(event.currentTarget.value)}
                     disabled={busy} spellCheck={false} />
                 </label>
-                <button disabled={!canSave}>Uložit změnu</button>
+                <button disabled={!canSave}>Save change</button>
               </form>
             )}
           </div>

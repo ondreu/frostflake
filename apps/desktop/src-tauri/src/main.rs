@@ -98,7 +98,7 @@ fn edit_note(
 ) -> Result<Snapshot, CommandError> {
     if !session.allow_write {
         return Err(CommandError::Failed {
-            message: "Vault je otevřený jen pro čtení.".into(),
+            message: "The vault is open read-only.".into(),
         });
     }
     let revision = revision

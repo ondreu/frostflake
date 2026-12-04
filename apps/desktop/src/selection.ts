@@ -13,7 +13,7 @@ export function byteRange(source: string, selection: Selection) {
     }
     const unit = source.charCodeAt(sourceOffset);
     if (sourceOffset > source.length || (unit >= 0xdc00 && unit <= 0xdfff)) {
-      throw new Error("Výběr musí začínat a končit na hranici znaku.");
+      throw new Error("The selection must start and end on a character boundary.");
     }
     return new TextEncoder().encode(source.slice(0, sourceOffset)).length;
   }

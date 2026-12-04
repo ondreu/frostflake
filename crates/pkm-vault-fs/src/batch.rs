@@ -445,18 +445,18 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let state = fixture.path().join("state");
         fs::create_dir(&state).unwrap();
-        let original = "\u{feff}# Dnes\r\n\r\nNechat [[odkaz]].\r\n";
-        let daily = root.join("Dnes.md");
+        let original = "\u{feff}# Today\r\n\r\nKeep [[link]].\r\n";
+        let daily = root.join("Today.md");
         fs::write(&daily, original).unwrap();
         let original_revision = Revision::from_bytes(original.as_bytes()).to_string();
         let value = json!({
             "batch_id": "restart-test",
             "items": [
-                {"item_id": "create", "op": "create", "path": "Výzkum.md", "source": "Podklad."},
-                {"item_id": "append", "op": "edit", "path": "Dnes.md",
+                {"item_id": "create", "op": "create", "path": "Research.md", "source": "Source."},
+                {"item_id": "append", "op": "edit", "path": "Today.md",
                  "expected_revision": original_revision, "start_byte": original.len(), "end_byte": original.len(),
-                 "replacement": "- [ ] [[Výzkum]]\r\n"},
-                {"item_id": "stale", "op": "edit", "path": "Dnes.md",
+                 "replacement": "- [ ] [[Research]]\r\n"},
+                {"item_id": "stale", "op": "edit", "path": "Today.md",
                  "expected_revision": original_revision, "start_byte": 0, "end_byte": 0, "replacement": "stale"}
             ]
         });
@@ -465,14 +465,14 @@ mod tests {
         let first = open(&root, &state).apply_batch_inner(request(&value), interrupted);
         assert_eq!(first.unwrap_err().code, "injected_interruption");
         assert_eq!(
-            fs::read_to_string(root.join("Výzkum.md")).unwrap(),
-            "Podklad."
+            fs::read_to_string(root.join("Research.md")).unwrap(),
+            "Source."
         );
         assert_eq!(fs::read_to_string(&daily).unwrap(), original);
 
         let second = open(&root, &state).apply_batch_inner(request(&value), interrupted);
         assert_eq!(second.unwrap_err().code, "injected_interruption");
-        let edited = format!("{original}- [ ] [[Výzkum]]\r\n");
+        let edited = format!("{original}- [ ] [[Research]]\r\n");
         assert_eq!(fs::read_to_string(&daily).unwrap(), edited);
 
         let vault = open(&root, &state);
@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
 
         let mut different = value;
-        different["items"][0]["source"] = json!("jiný podklad");
+        different["items"][0]["source"] = json!("different source");
         assert_eq!(
             vault.apply_batch(request(&different)).unwrap_err().code,
             "idempotency_key_reuse"
@@ -506,12 +506,12 @@ mod tests {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("vault");
         fs::create_dir(&root).unwrap();
-        let path = root.join("Dnes.md");
+        let path = root.join("Today.md");
         fs::write(&path, "original").unwrap();
         let original_revision = Revision::from_bytes(b"original").to_string();
         let value = json!({
             "batch_id": "external",
-            "items": [{"item_id": "edit", "op": "edit", "path": "Dnes.md",
+            "items": [{"item_id": "edit", "op": "edit", "path": "Today.md",
                 "expected_revision": original_revision, "start_byte": 8, "end_byte": 8, "replacement": " appended"}]
         });
         let result = open(&root, fixture.path()).apply_batch_inner(request(&value), || {
