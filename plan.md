@@ -1,0 +1,46 @@
+# Plán Rust PKM
+
+Stav k 4. prosinci 2026. Tento soubor je pracovní paměť projektu. Při navázání začni sekcí **Další práce** a po ověřených změnách aktualizuj stav i další krok.
+
+## Cíl
+
+- **Znalostní báze.** Uživatel, Hermes a další agenti společně vytvářejí a upravují poznámky. Agenti zpracovávají větší dávky. Pro orientaci slouží RAG, jehož odpovědi odkazují na konkrétní místa v poznámkách.
+- **Osobní práce.** Uživatel píše poznámky a deník, spravuje úkoly. Agenti sem také zapisují. Poznámky, deník i úkoly mohou odkazovat na znalostní zdroje, které k nim vedly.
+- Obě vrstvy v prvním prototypu sdílejí vault, identitu poznámek, odkazy a index. Rozlišují je pohledy, metadata a oprávnění. Přístup k osobním složkám je samostatně nastavitelný pro každý agentní klient.
+- Rust je pevné zadání. Cíle jsou Windows, macOS, Linux, Android, iOS a web. Desktop a MCP jsou rovnocenné vstupy. Mobil a web následují hned po prvním ověření společného scénáře.
+- Externí Obsidian vault může upravovat Obsidian, jiný editor i synchronizace. Otevření a indexace provádějí pouze čtení z vaultu. Odvozená data jsou mimo něj. Výslovné úpravy zasahují jen cílovou poznámku a detekovaný konflikt nabídne bezpečné řešení.
+
+## První milník
+
+Na jedné syntetické sadě propojit obě vrstvy a oba vstupy. Hermes přes MCP najde podklad, založí či doplní 1–5 výzkumných poznámek s citacemi a přidá do denní poznámky checkbox s termínem a odkazem na zdroj. Uživatel otevře výsledek na desktopu, přejde mezi oběma vrstvami a upraví odstavec. Nové vyhledání agentovi vrátí aktuální místo s citací. Import URL a PDF může navázat na stejný postup. První dávka používá podklady v testovacím vaultu.
+
+První implementační krok je malý kontrakt pro načtení poznámky, revizi a zápis jednoznačné změny. Hned na něj navážou jednoduchý MCP adaptér a desktopová obrazovka, aby se další návrh řídil oběma klienty. Pro vzdálený test má desktop i Iris pracovat nad stejným testovacím vaultem, například proti jedné běžící instanci jádra. Lokální a vzdálený test jsou dva různé ověřovací kroky. Synchronizace mezi dvěma lokálními kopiemi je samostatný milník.
+
+### Podmínky ověření
+
+- Po otevření a indexaci fixture se kontrolní součty všech vstupních souborů shodují a ve vaultu nepřibydou soubory. Testovaná data zahrnují diakritiku, frontmatter, wikilinky, komentáře, úkoly a neznámou inline syntaxi.
+- Při úpravě odstavce zůstávají nedotčené bajty stejné. Pro konstrukci, kterou editor ještě neumí bezpečně upravit, je dostupný zdrojový režim.
+- Po změně mimo aplikaci se zápis založený na staré revizi zastaví, rozepsaná změna se zachová a uživatel nebo agent dostane aktuální revizi. Stav se ověří scénářem, kdy se práce člověka a agenta překryje.
+- Při založení se předem hledá ekvivalentní poznámka, i když se liší psaní názvu. Opakování téže dávky vede ke stejnému výsledku bez duplikátů. Výsledek identifikuje dokončené, přeskočené a odmítnuté položky, včetně důvodu konfliktu a dostupných revizí. Chybná položka je opravitelná samostatně.
+- Vyhledání vrací stránkované úryvky, cestu, skóre a citaci vázanou na dokument, místo a revizi. Stav zápisu rozlišuje uložení a dokončení inkrementální indexace, takže agent ví, kdy hledá nad čerstvým obsahem. Starší citace se ověřuje proti dané revizi nebo se označí jako zastaralá. Automatickou identitu po přejmenování poznámky či přesunu bloku je potřeba ověřit zvlášť.
+- První RAG experiment porovná fulltext a hybridní vyhledání na českých dotazech s diakritikou, skloňováním a parafrázemi. Vyhodnotí se správný úryvek, filtry, shluky duplicitních hitů a ověřitelné citace. Odpověď při nedostatku podkladů to výslovně přizná.
+- Desktop a MCP projdou scénářem lokálně. Samostatný test ověří skutečného Hermese na NAS a dostupnost společného testovacího vaultu pro desktop.
+
+## Technický směr k ověření
+
+- Rust jádro vlastní model, práci s Markdownem, revize, vyhledávání a příkazy. Přístup k souborům je za rozhraním, aby desktop, mobil a web mohly využít své úložiště. Sdílené jádro pro prohlížeč je potřeba ověřit na WASM s relevantním rozsahem funkcí.
+- Pro UI začít s Tauri 2, Reactem, TypeScriptem a ProseMirror přes Tiptap. Jeden frontend má jít sestavit samostatně pro web. Hned po základním scénáři ověřit české psaní, výběr textu a sestavení na Androidu a iOS. Ověřit i browserové úložiště na malé fixture. Desktopový prototyp může nejprve zpřístupnit zdrojový režim a potom WYSIWYG nad stejným rozhraním zápisu.
+- Pro desktop a server vyzkoušet fulltext jako výchozí metriku pro RAG. Embeddingy a způsob řazení rozhodnout podle dotazů, které fulltext mine, a podle paměti a latence. Index je odvozený, takže úložiště indexu může být na platformách různé.
+- Pracovní MCP kontrakt zahrnuje `search`, `get`, verzované vytvoření či změnu, výsledek dávky po položkách a `resolve_citation`. Použít strukturované výsledky, klíč opakování pro zápisy a krátké stránkované odpovědi. Pro již existující poznámku je podmínkou zápisu očekávaná revize. Rozpor revizí zachová oba podklady pro zobrazení rozdílu a pozdější sloučení.
+- MCP klientům nabídnout při prototypování lokální stdio. Iris zmiňuje zkušenost se Streamable HTTP na NAS a problémy s Host hlavičkou, dostupností vlastní autentizační hlavičky a zkracováním velkých odpovědí. Brzy ověřit skutečného klienta Hermes pomocí `initialize`, `tools/list`, čtení, verzovaného zápisu se zpětným čtením a konfliktu. Pro test vybrat soukromý přístup k instanci a držet tajné údaje mimo URL, zdrojový kód a logy.
+- Dlouhodobý design vychází z [původního návrhu](docs/design-draft.md). Položky návrhu včetně označených rozhodnutí lze měnit. První milník odkládá vlastní synchronizaci, pokročilé úkoly, tabulky, Bases, kresbu, grafy a kalendářové konektory.
+
+## Další práce
+
+1. Implementovat a otestovat Rust jádro pro čtení a podmíněný zápis nad syntetickou sadou poznámek. Uchovat původní bajty a prokazatelně zachytit zápis se zastaralou revizí.
+2. Připojit první MCP scénář a minimální desktopovou obrazovku. Ověřit ruční změnu, opakování dávky a zohlednění změny ve vyhledávání.
+3. Se skutečnou Iris projít stejný scénář nad dohodnutou testovací instancí. Podle výsledku upravit kontrakt a připravit první RAG vyhodnocení a mobilní a webový spike.
+
+## Stav
+
+- První konzultace s Iris pokryla dávku 1–5 poznámek, dohledatelné citace, přepisy s člověkem, osobní denní poznámku a ověření transportu z NAS. Implementace a praktické ověření jsou v dalších krocích.
