@@ -49,6 +49,9 @@ První implementační krok je malý kontrakt pro načtení poznámky, revizi a 
 - Na Linuxu prošlo deset testů, Clippy a kontrola formátování. Syntetický vault po otevření a čtení zachoval názvy i bajty všech souborů včetně `.obsidian`. Při zápisu se mění jen požadovaný rozsah. Testy pokrývají souběh dvou požadavků v procesu i externí změnu po přípravě dočasného souboru. `cargo check` prošel také pro Windows, macOS, Android a iOS. Pro WASM prošlo `pkm-core`. Běh na ostatních platformách zbývá ověřit.
 - `pkm-mcp` používá Rust SDK `rmcp` a lokální stdio. `read_note` vrací zdroj a revizi. `edit_note` je dostupný jen s `--allow-write`, přijímá rozsah v bajtech UTF-8 a při zastaralé revizi vrací strukturovaný konflikt. Zápis ověřovat na syntetickém vaultu. Smoke test přímo na Linuxu i v Dockeru ověřil inicializaci MCP 2025-11-25, režim čtení, zápis, zpětné čtení a zachování změny mimo MCP.
 - Iris ověřila spouštění podprocesů přes stdio uvnitř svého kontejneru. Docker klient tam je, spojení s daemonem z kontejneru dostupné nebylo. Na Linux laptopu našla Podman a grafickou relaci s WebKitGTK 4.1. Skutečný běh z prostředí Iris a sestavení Tauri jsou samostatné kroky ověření.
+- Ověření commitu `b55f8f9` na Linux laptopu: rootless Podman image postavil a celý `scripts/smoke_mcp.py` prošel nad syntetickým dočasným vaultem přes `--userns=keep-id` a bind mount s `:Z`. Ověřeny byly inicializace MCP, režim jen pro čtení, zápis, zpětné čtení i konflikt po externí změně.
+- Stejná binárka `pkm-mcp` byla exportována z testovacího image a spuštěna přímo v kontejneru na NAS. Její SHA-256 se shodoval s binárkou v image a celý smoke test prošel i zde.
+- Vlastní jednorázový handshake přes Hermes nebyl proveden: `hermes mcp test` umí jen již nakonfigurovaný server a konfigurace zůstala beze změny. MCP handshake byl ověřen smoke klientem. Testovací image, kontejner i dočasné soubory byly uklizeny.
 
 ## Ověření MCP
 
