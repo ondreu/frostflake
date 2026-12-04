@@ -1,7 +1,8 @@
-use std::{env, io, path::PathBuf, sync::Arc};
+use std::{io, sync::Arc};
 
+use pkm_core::commands::{BatchRequest, Citation, SearchRequest};
 use pkm_core::{EditError, Note, Revision};
-use pkm_vault_fs::{Vault, VaultError};
+use pkm_vault_fs::{CommandError, SessionOptions, Vault, VaultError};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -61,6 +62,9 @@ impl Server {
         if !allow_write {
             tool_router.remove_route("edit_note");
         }
+        if !allow_write || !vault.can_apply_batch() {
+            tool_router.remove_route("apply_batch");
+        }
         Self {
             vault: Arc::new(vault),
             tool_router,
@@ -84,6 +88,56 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Vault read task failed", None))?;
         note_result(result)
+    }
+
+    #[tool(
+        description = "Search the latest Markdown snapshots. Use the returned next_cursor to continue and resolve_citation to validate a quote.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn search(
+        &self,
+        Parameters(request): Parameters<SearchRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.search(request))
+            .await
+            .map_err(|_| ErrorData::internal_error("Vault search task failed", None))?;
+        command_result(result)
+    }
+
+    #[tool(
+        description = "Verify the cited revision and return the exact quote or a stale result.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn resolve_citation(
+        &self,
+        Parameters(citation): Parameters<Citation>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.resolve_citation(citation))
+            .await
+            .map_err(|_| ErrorData::internal_error("Citation task failed", None))?;
+        command_result(result)
+    }
+
+    #[tool(
+        description = "Create or revision-edit up to five test-vault notes. Retry the identical batch_id and items after interruption. Check each outcome after a partial result.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn apply_batch(
+        &self,
+        Parameters(request): Parameters<BatchRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.apply_batch(request))
+            .await
+            .map_err(|_| ErrorData::internal_error("Vault batch task failed", None))?;
+        command_result(result)
     }
 
     #[tool(
@@ -146,31 +200,23 @@ fn note_result(result: Result<NoteSnapshot, VaultError>) -> Result<CallToolResul
     Ok(CallToolResult::structured_error(error))
 }
 
-fn arguments() -> io::Result<(PathBuf, bool)> {
-    let invalid = || {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "usage: pkm-mcp VAULT [--allow-write]",
-        )
-    };
-    let mut args = env::args_os().skip(1);
-    let vault = args
-        .next()
-        .filter(|value| !value.is_empty() && value != "--allow-write")
-        .ok_or_else(invalid)?;
-    let allow_write = match args.next() {
-        None => false,
-        Some(flag) if flag == "--allow-write" && args.next().is_none() => true,
-        _ => return Err(invalid()),
-    };
-    Ok((vault.into(), allow_write))
+fn command_result<T: Serialize>(
+    result: Result<T, CommandError>,
+) -> Result<CallToolResult, ErrorData> {
+    match result {
+        Ok(value) => serde_json::to_value(value)
+            .map(CallToolResult::structured)
+            .map_err(|_| ErrorData::internal_error("Result serialization failed", None)),
+        Err(error) => Ok(CallToolResult::structured_error(
+            json!({"error": error.code}),
+        )),
+    }
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (path, allow_write) = arguments()?;
-    let vault = Vault::open(path)?;
-    let service = Server::new(vault, allow_write)
+    let options = SessionOptions::from_env("pkm-mcp")?;
+    let service = Server::new(options.open_vault()?, options.allow_write)
         .serve(rmcp::transport::stdio())
         .await?;
     service.waiting().await?;

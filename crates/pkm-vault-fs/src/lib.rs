@@ -12,8 +12,15 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions, Permissions},
 };
-use cap_tempfile::TempFile;
+use cap_tempfile::{TempDir, TempFile};
 use pkm_core::{EditError, Note, Revision};
+
+mod batch;
+mod queries;
+mod session;
+
+pub use queries::CommandError;
+pub use session::SessionOptions;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -60,6 +67,7 @@ impl From<EditError> for VaultError {
 
 pub struct Vault {
     root: Dir,
+    batch: Option<batch::BatchStore>,
 }
 
 impl Vault {
@@ -67,6 +75,7 @@ impl Vault {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
         Ok(Self {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
+            batch: None,
         })
     }
 
@@ -86,10 +95,25 @@ impl Vault {
         range: Range<usize>,
         replacement: &str,
     ) -> Result<Note, VaultError> {
+        let _batch_lock = self
+            .batch
+            .as_ref()
+            .map(batch::BatchStore::lock)
+            .transpose()?;
+        self.edit_note_inner(path.as_ref(), expected_revision, range, replacement)
+    }
+
+    fn edit_note_inner(
+        &self,
+        path: &Path,
+        expected_revision: Revision,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> Result<Note, VaultError> {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
-        let (directory, name) = self.note_location(path.as_ref())?;
+        let (directory, name) = self.note_location(path)?;
         let (note, permissions) = load_note(&directory, name)?;
         let edited = note.apply_edit(expected_revision, range, replacement)?;
         if edited != note {
@@ -97,6 +121,17 @@ impl Vault {
             commit_note(staged, &directory, name, expected_revision)?;
         }
         Ok(edited)
+    }
+
+    fn create_note(&self, path: &Path, note: &Note) -> Result<(), VaultError> {
+        let (directory, name) = self.note_location(path)?;
+        let staging = TempDir::new_in(&directory)?;
+        let mut file = staging.create("pending")?;
+        file.write_all(note.source().as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        staging.hard_link("pending", &directory, name)?;
+        Ok(())
     }
 
     fn note_location<'path>(&self, path: &'path Path) -> Result<(Dir, &'path OsStr), VaultError> {
@@ -110,6 +145,13 @@ impl Vault {
         {
             return Err(VaultError::InvalidNotePath);
         }
+        Ok((self.open_folder(components)?, name))
+    }
+
+    fn open_folder<'a>(
+        &self,
+        components: impl Iterator<Item = Component<'a>>,
+    ) -> Result<Dir, VaultError> {
         let mut directory = self.root.try_clone()?;
         for component in components {
             let Component::Normal(folder) = component else {
@@ -117,8 +159,16 @@ impl Vault {
             };
             directory = directory.open_dir_nofollow(folder)?;
         }
-        Ok((directory, name))
+        Ok(directory)
     }
+}
+
+fn sync_directory(directory: &Dir) -> io::Result<()> {
+    #[cfg(unix)]
+    directory.open(".")?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = directory;
+    Ok(())
 }
 
 fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, Permissions), VaultError> {
@@ -207,6 +257,33 @@ mod tests {
             Err(VaultError::Edit(EditError::StaleRevision { actual: revision })) if revision == actual
         ));
         assert_eq!(fs::read_to_string(note_path)?, "upravené zvenčí");
+        assert_eq!(fixture.path().read_dir()?.count(), 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserves_permissions_changed_after_staging() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = tempfile::tempdir()?;
+        let path = fixture.path().join("note.md");
+        fs::write(&path, "původní")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+        let vault = Vault::open(fixture.path())?;
+        let (directory, name) = vault.note_location(Path::new("note.md"))?;
+        let (original, permissions) = load_note(&directory, name)?;
+        let edited = original.apply_edit(original.revision(), 0..0, "navržené ")?;
+        let staged = stage_note(&directory, &edited, permissions)?;
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+
+        assert!(matches!(
+            commit_note(staged, &directory, name, original.revision()),
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied
+        ));
+        assert_eq!(fs::read_to_string(&path)?, original.source());
+        assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
         assert_eq!(fixture.path().read_dir()?.count(), 1);
         Ok(())
     }

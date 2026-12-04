@@ -78,8 +78,8 @@ async def smoke(command, root):
     note.write_bytes(source.encode())
     async with connect(command, root) as client:
         tools = (await client.result("tools/list", {}))["tools"]
-        assert [tool["name"] for tool in tools] == ["read_note"], tools
-        assert tools[0]["annotations"]["readOnlyHint"] is True
+        assert {tool["name"] for tool in tools} == {"read_note", "resolve_citation", "search"}, tools
+        assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -91,7 +91,7 @@ async def smoke(command, root):
 
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
-        assert {tool["name"] for tool in tools} == {"read_note", "edit_note"}, tools
+        assert {tool["name"] for tool in tools} == {"read_note", "edit_note", "resolve_citation", "search"}, tools
         original = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
         old_text = "Původní text"
         start = source.encode().index(old_text.encode())

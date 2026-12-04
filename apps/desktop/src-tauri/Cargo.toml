@@ -1,0 +1,21 @@
+[package]
+name = "pkm-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Keep native GUI prerequisites out of the core and MCP workspace.
+[workspace]
+resolver = "3"
+
+[build-dependencies]
+tauri-build = { version = "2", default-features = false, features = ["config-json"] }
+
+[dependencies]
+pkm-core = { path = "../../../crates/pkm-core" }
+pkm-vault-fs = { path = "../../../crates/pkm-vault-fs" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", default-features = false, features = ["wry", "x11", "compression"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
