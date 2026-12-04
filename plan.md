@@ -8,7 +8,7 @@ Stav k 4. prosinci 2026. Tento soubor je pracovní paměť projektu. Při naváz
 - **Osobní práce.** Uživatel píše poznámky a deník, spravuje úkoly. Agenti sem také zapisují. Poznámky, deník i úkoly mohou odkazovat na znalostní zdroje, které k nim vedly.
 - Obě vrstvy v prvním prototypu sdílejí vault, identitu poznámek, odkazy a index. Rozlišují je pohledy, metadata a oprávnění. Přístup k osobním složkám je samostatně nastavitelný pro každý agentní klient.
 - Rust je pevné zadání. Cíle jsou Windows, macOS, Linux, Android, iOS a web. Desktop a MCP jsou rovnocenné vstupy. Mobil a web následují hned po prvním ověření společného scénáře.
-- Externí Obsidian vault může upravovat Obsidian, jiný editor i synchronizace. Otevření a indexace provádějí pouze čtení z vaultu. Odvozená data jsou mimo něj. Výslovné úpravy zasahují jen cílovou poznámku a detekovaný konflikt nabídne bezpečné řešení.
+- Externí Obsidian vault může upravovat Obsidian, jiný editor i synchronizace. Otevření a indexace provádějí pouze čtení z vaultu. Odvozená data jsou mimo něj. Výslovné úpravy zasahují jen cílovou poznámku. Při návrhu ukládání ověřit i změnu zvenčí mezi poslední kontrolou revize a dokončením zápisu.
 
 ## První milník
 
@@ -37,10 +37,11 @@ První implementační krok je malý kontrakt pro načtení poznámky, revizi a 
 
 ## Další práce
 
-1. Implementovat a otestovat Rust jádro pro čtení a podmíněný zápis nad syntetickou sadou poznámek. Uchovat původní bajty a prokazatelně zachytit zápis se zastaralou revizí.
+1. Připojit Rust model poznámky k souborům v syntetickém vaultu. Ověřit otevření pouze pro čtení, podmíněné uložení a chování při souběhu s externím editorem. Výpočet revize a cílená úprava textu jsou implementované. Ještě chybí zápis na disk a ověření souběhu při samotném uložení.
 2. Připojit první MCP scénář a minimální desktopovou obrazovku. Ověřit ruční změnu, opakování dávky a zohlednění změny ve vyhledávání.
 3. Se skutečnou Iris projít stejný scénář nad dohodnutou testovací instancí. Podle výsledku upravit kontrakt a připravit první RAG vyhodnocení a mobilní a webový spike.
 
 ## Stav
 
 - První konzultace s Iris pokryla dávku 1–5 poznámek, dohledatelné citace, přepisy s člověkem, osobní denní poznámku a ověření transportu z NAS. Implementace a praktické ověření jsou v dalších krocích.
+- `pkm-core` obsahuje UTF-8 snímek poznámky, SHA-256 revizi a editaci bajtového rozsahu podmíněnou revizí. Tři testy ověřují zachování okolních bajtů včetně BOM, CRLF a konstrukcí Obsidianu, odmítnutí zastaralé revize v modelu a odmítnutí rozsahu uvnitř znaku. Na Linuxu prošly testy, Clippy i kontrola formátování. `cargo check` pro `wasm32-unknown-unknown` prošel. MCP, UI a práce se soubory v této revizi teprve přijdou.
