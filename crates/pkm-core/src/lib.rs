@@ -1,9 +1,37 @@
-use std::{fmt, ops::Range};
+use std::{fmt, ops::Range, str::FromStr};
 
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Revision([u8; 32]);
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct InvalidRevision;
+
+impl fmt::Display for InvalidRevision {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("revision must contain 64 hexadecimal digits")
+    }
+}
+
+impl std::error::Error for InvalidRevision {}
+
+impl FromStr for Revision {
+    type Err = InvalidRevision;
+
+    fn from_str(source: &str) -> Result<Self, Self::Err> {
+        if source.len() != 64 || !source.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(InvalidRevision);
+        }
+        let mut bytes = [0; 32];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            let start = 2 * index;
+            *byte =
+                u8::from_str_radix(&source[start..start + 2], 16).map_err(|_| InvalidRevision)?;
+        }
+        Ok(Self(bytes))
+    }
+}
 
 impl fmt::Display for Revision {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -48,6 +76,10 @@ impl Note {
 
     pub fn source(&self) -> &str {
         &self.source
+    }
+
+    pub fn into_source(self) -> String {
+        self.source
     }
 
     pub fn revision(&self) -> Revision {

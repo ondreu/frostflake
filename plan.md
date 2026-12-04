@@ -38,7 +38,7 @@ První implementační krok je malý kontrakt pro načtení poznámky, revizi a 
 
 ## Další práce
 
-1. Připojit první MCP scénář a minimální desktopovou obrazovku nad syntetickým vaultem. Začít načtením poznámky s revizí, úpravou rozsahu a strukturovaným konfliktem. Navázat ruční změnou, opakováním dávky a zohledněním změny ve vyhledávání.
+1. Připojit minimální desktopovou obrazovku ke stejnému modelu a souborové vrstvě jako MCP. Pro obě rozhraní ověřit ruční změnu, opakování dávky a zohlednění změny ve vyhledávání.
 2. Před nasazením úprav do externího vaultu ověřit bezpečné zachování externí verze při souběhu až do okamžiku nahrazení souboru. Vyřešit případ, kdy externí editor zapíše po poslední kontrole revize. Ověřit také vlastnictví, rozšířená oprávnění a chování na cílových souborových systémech. Při ověřování prototypu používat externí vault jen pro čtení a zápisy zkoušet na testovacích datech.
 3. Se skutečnou Iris projít stejný scénář nad dohodnutou testovací instancí. Podle výsledku upravit kontrakt a připravit první RAG vyhodnocení a mobilní a webový spike.
 
@@ -47,3 +47,24 @@ První implementační krok je malý kontrakt pro načtení poznámky, revizi a 
 - První konzultace s Iris pokryla dávku 1–5 poznámek, dohledatelné citace, přepisy s člověkem, osobní denní poznámku a ověření transportu z NAS. Implementace a praktické ověření jsou v dalších krocích.
 - `pkm-core` obsahuje UTF-8 snímek poznámky, SHA-256 revizi a editaci bajtového rozsahu podmíněnou revizí. `pkm-vault-fs` přidává nativní čtení a podmíněné nahrazení existující Markdown poznámky. Používá operace vztažené k otevřenému adresáři přes `cap-std`, zákaz průchodu přes symbolické odkazy přes `cap-fs-ext` a dočasný soubor vedle cíle přes `cap-tempfile`. Celý zápis se serializuje v procesu, přičemž po přípravě nového souboru znovu ověří revizi na disku.
 - Na Linuxu prošlo deset testů, Clippy a kontrola formátování. Syntetický vault po otevření a čtení zachoval názvy i bajty všech souborů včetně `.obsidian`. Při zápisu se mění jen požadovaný rozsah. Testy pokrývají souběh dvou požadavků v procesu i externí změnu po přípravě dočasného souboru. `cargo check` prošel také pro Windows, macOS, Android a iOS. Pro WASM prošlo `pkm-core`. Běh na ostatních platformách zbývá ověřit.
+- `pkm-mcp` používá Rust SDK `rmcp` a lokální stdio. `read_note` vrací zdroj a revizi. `edit_note` je dostupný jen s `--allow-write`, přijímá rozsah v bajtech UTF-8 a při zastaralé revizi vrací strukturovaný konflikt. Zápis ověřovat na syntetickém vaultu. Smoke test přímo na Linuxu i v Dockeru ověřil inicializaci MCP 2025-11-25, režim čtení, zápis, zpětné čtení a zachování změny mimo MCP.
+- Iris ověřila spouštění podprocesů přes stdio uvnitř svého kontejneru. Docker klient tam je, spojení s daemonem z kontejneru dostupné nebylo. Na Linux laptopu našla Podman a grafickou relaci s WebKitGTK 4.1. Skutečný běh z prostředí Iris a sestavení Tauri jsou samostatné kroky ověření.
+
+## Ověření MCP
+
+Smoke test si vytvoří dočasný vault a sám ho uklidí.
+
+```sh
+cargo build --locked -p pkm-mcp
+python3 scripts/smoke_mcp.py target/debug/pkm-mcp '{vault}'
+```
+
+Docker obraz spouští MCP přes stdio a nepotřebuje síťový port. Pro stejný test přes Docker nebo Podman použij dočasný bind mount s uživatelem, který k němu má přístup.
+
+```sh
+docker build -t pkm-mcp:smoke .
+python3 scripts/smoke_mcp.py docker run --rm -i --user "$(id -u):$(id -g)" \
+  -v '{vault}:/vault:Z' pkm-mcp:smoke /vault
+```
+
+Při použití vlastní důvěryhodné CA pro crates.io předá `--secret id=cargo_ca,src=/cesta/k/ca.pem` certifikát pouze sestavovacímu kroku. Pro rootless Podman může být potřeba `--userns=keep-id`.
