@@ -38,7 +38,7 @@ The UI on desktop, mobile, and web sends commands to the core. The core compiles
 
 ## 4. UI stack ❓ OPEN-1 🔬
 
-SolidCraft uses egui and wgpu. A note-taking app also needs a rich-text editor, IME support including Czech input, mobile keyboards and selection, accessibility, and the Excalidraw React component.
+SolidCraft uses egui and wgpu. A note-taking app also needs a rich-text editor, international input method support, mobile keyboards and selection, accessibility, and the Excalidraw React component.
 
 Evaluate a Rust core with a webview UI through Tauri 2 on desktop and mobile. Use the same frontend on the web. A custom design system, a fast core, and GPU or canvas rendering for the wiki graph, RAG graph, and canvas should provide the intended feel.
 
@@ -137,7 +137,7 @@ A managed vault is a Git repository with built-in history.
 ## 15. Search, RAG, and graphs
 
 - **Full-text search.** Use BM25 through Tantivy or SQLite FTS5. 🔬 Choose based on mobile resource needs. Hybrid search combines BM25, vectors, and reranking.
-- **Semantic search.** Chunk by headings and blocks. Generate embeddings locally through ONNX or Candle with a small multilingual model that supports Czech, or through a selected provider. Each device builds its own derived vector index.
+- **Semantic search.** Chunk by headings and blocks. Generate embeddings locally through ONNX or Candle with a small multilingual model, or through a selected provider. Evaluate the first RAG prototype on an English corpus and English queries. Each device builds its own derived vector index.
 - **Wiki graph.** Use explicit links, tags, and backlinks. Compute a Barnes–Hut layout in Rust or WASM and render it on the GPU. Target smooth navigation with 10,000 nodes and offer a local graph around the current note.
 - **RAG graph.** Use semantic edges for the top-k similar notes and chunks above a threshold, topic clusters, and opt-in LLM entity extraction. Offer switching between or overlaying the wiki and RAG graphs.
 - AI answers cite the source note and block. Clicking a citation opens the location.

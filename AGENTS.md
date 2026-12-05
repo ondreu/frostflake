@@ -2,6 +2,8 @@
 
 Write all repository material in English, including UI copy, notes, documentation, examples, code comments, commit messages, and PR titles, descriptions, and comments. The prototype ships with English copy. Iris will add i18n keys in a later pass. Route any additional UI language through i18n.
 
+Use English for the default RAG evaluation corpus and queries. Keep language-specific evaluation suites separate when the product calls for them.
+
 Commit all project work and push the session's commits to the configured remote on the working branch before ending the session. Verify that the remote branch points to the pushed commit and report any push failure.
 
 Before closing a session, commit updates to `plan.md` and any workflow decisions in `AGENTS.md` with the project work. Resume from the verified remote revision and the next actionable step in the plan.
