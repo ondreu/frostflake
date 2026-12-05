@@ -631,6 +631,9 @@ mod tests {
 
         for exchange in [false, true] {
             let fixture = Fixture::new()?;
+            let mut external = StdOptions::new()
+                .write(true)
+                .open(fixture.vault.join(NAME))?;
             let mut child = std::process::Command::new(std::env::current_exe()?);
             child.args(["--exact", "recovery::tests::recovery_survives_abrupt_process_exit_on_either_side_of_exchange"])
                 .env(CHILD_ROOT, fixture.root.path()).env_remove(CHILD_EXCHANGE);
@@ -644,6 +647,20 @@ mod tests {
                 assert_eq!(report.status, RecoveryStatus::Applied);
                 assert_source(&report.live, PROPOSED);
                 assert_source(report.displaced.as_ref().unwrap(), BASE);
+
+                // The writer stopped before recording completion, but another
+                // editor can still save through the original descriptor.
+                external.set_len(0)?;
+                external.write_all(EXTERNAL.as_bytes())?;
+                external.sync_all()?;
+                for _ in 0..2 {
+                    let reopened = fixture.report()?;
+                    assert_eq!(reopened.id, report.id);
+                    assert_eq!(reopened.status, RecoveryStatus::NeedsReview);
+                    assert_source(&reopened.live, PROPOSED);
+                    assert_source(reopened.displaced.as_ref().unwrap(), EXTERNAL);
+                    assert_eq!(reopened.proposed.source(), PROPOSED);
+                }
             } else {
                 assert_eq!(report.status, RecoveryStatus::Prepared);
                 assert_source(&report.live, BASE);
