@@ -132,6 +132,7 @@ export function BatchPanel({
   const [kind, setKind] = useState<"create" | "append_task">("create");
   const [path, setPath] = useState("");
   const [content, setContent] = useState("");
+  const [requestSource, setRequestSource] = useState("");
   const [last, setLast] = useState<BatchRequest>();
   const [result, setResult] = useState<BatchResult>();
   const [status, setStatus] = useState("");
@@ -150,20 +151,37 @@ export function BatchPanel({
     setContent("");
   }
 
-  async function apply(retry?: BatchRequest) {
-    const request = retry ?? { batch_id: requestId(), items: queue };
+  async function apply(request: BatchRequest, replay = false) {
     setLast(request);
     setBusy(true);
     setStatus("");
+    setResult(undefined);
     try {
       setResult(await invoke<BatchResult>("apply_batch", { request }));
       if (request.items === queue) setQueue([]);
-      if (retry) setStatus("Batch results retrieved again.");
+      if (replay) setStatus("Batch results retrieved again.");
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    let request: BatchRequest;
+    try {
+      request = JSON.parse(requestSource);
+    } catch {
+      setStatus("Enter a valid JSON batch request.");
+      return;
+    }
+    if (!request || typeof request.batch_id !== "string" || !Array.isArray(request.items)) {
+      setStatus("The batch request must include a batch_id and an items array.");
+      return;
+    }
+    await apply(request);
   }
 
   return (
@@ -218,25 +236,39 @@ export function BatchPanel({
       )}
       <div className="actions">
         <button type="button" disabled={busy || !queue.length || last?.items === queue}
-          onClick={() => void apply()}>Apply batch</button>
+          onClick={() => void apply({ batch_id: requestId(), items: queue })}>Apply batch</button>
         {last && (
           <button type="button" className="secondary" disabled={busy}
-            onClick={() => void apply(last)}>Replay last batch</button>
+            onClick={() => void apply(last, true)}>Replay last batch</button>
         )}
       </div>
+      <details>
+        <summary>Submit a batch request from another client</summary>
+        <form className="batch-form" onSubmit={submitRequest}>
+          <label>
+            Batch request JSON
+            <textarea required value={requestSource} disabled={busy}
+              onChange={(event) => setRequestSource(event.currentTarget.value)} />
+          </label>
+          <button type="submit" disabled={busy || !requestSource.trim()}>Submit batch request</button>
+        </form>
+      </details>
       {status && <p role="status">{status}</p>}
       {result && (
-        <ul className="batch-items" aria-label="Batch results">
-          {result.items.map((entry) => (
-            <li key={entry.item_id}>
-              {entry.path} · {outcomeLabel[entry.status]}
-              {entry.reason && ` · ${reasonLabel[entry.reason] ?? entry.reason}`}
-              {entry.related_path && ` (${entry.related_path})`}
-              {entry.current_revision && <code>{entry.current_revision}</code>}
-              {entry.recovery_id && <a href="#recovery" onClick={() => review(entry.recovery_id!)}>Review recovery</a>}
-            </li>
-          ))}
-        </ul>
+        <>
+          <p>Batch ID <code>{result.batch_id}</code></p>
+          <ul className="batch-items" aria-label="Batch results">
+            {result.items.map((entry) => (
+              <li key={entry.item_id}>
+                {entry.path} · {outcomeLabel[entry.status]}
+                {entry.reason && ` · ${reasonLabel[entry.reason] ?? entry.reason}`}
+                {entry.related_path && ` (${entry.related_path})`}
+                {entry.current_revision && <code>{entry.current_revision}</code>}
+                {entry.recovery_id && <a href="#recovery" onClick={() => review(entry.recovery_id!)}>Review recovery</a>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </section>
   );
