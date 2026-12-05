@@ -10,7 +10,7 @@ Before closing a session, commit updates to `plan.md` and any workflow decisions
 
 When asked to continue, open `plan.md`, check the working tree, and take the first actionable item in **Next work**. Keep `plan.md` current in every work session as milestones are reached. Before ending the session, record what was completed and verified, any blockers, and the next actionable step.
 
-Give the user and Iris equal weight in design decisions. Consult Iris on agent workflows, MCP, batch writes, RAG, and NAS verification. Use Iris MCP to create or change the GitHub repository. Give Iris the relevant context and use synthetic examples. Use the Iris topic `rust-pkm-product-plan` for planning.
+Give the user and Iris equal weight in design decisions. Consult Iris on agent workflows, MCP, batch writes, RAG, and NAS verification. Use Iris MCP only for repository administration such as creation, settings, and permissions. Run routine Git operations, including commits and pushes, directly with the available Git tools. Give Iris the relevant context and use synthetic examples. Use the Iris topic `rust-pkm-product-plan` for planning.
 
 Include the full current contents of `plan.md` and `AGENTS.md` in the first message to Iris in every work session, including when continuing an existing topic.
 

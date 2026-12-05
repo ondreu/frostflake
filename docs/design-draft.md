@@ -6,7 +6,7 @@ Version 0.1 · draft for the author and implementation agent. ✅ Decision · �
 
 Build one application for notes, personal knowledge management, and tasks across Windows, macOS, Linux, iOS, Android, and web. Integrate features natively with opinionated defaults, Rust performance, and deep AI integration. Aim for partial Obsidian compatibility so users can open the same vault in Obsidian without breaking it.
 
-V1 excludes plugins, real-time multiuser collaboration, full parity with Obsidian plugins such as Dataview and Templater, a custom note format, and a third-party hosted service.
+V1 excludes plugins, character-by-character co-editing and shared cursors, full parity with Obsidian plugins such as Dataview and Templater, a custom note format, and a third-party hosted service.
 
 ## 2. Principles
 
@@ -54,7 +54,7 @@ The Office-style ribbon has Home, Insert, View, Tasks, Table, Drawing, and Histo
 
 ## 6. Vault and storage ✅
 
-- **Managed vault.** The default mode stores files in desktop application data, the mobile sandbox, or web OPFS. Sync uses the project's own server.
+- **Managed vault.** The default mode stores files in desktop application data, the mobile sandbox, or web OPFS. Sync uses the project server or a direct connection between paired devices.
 - **External vault.** Any Obsidian-compatible folder with a sync option of the user's choice, such as Syncthing, iCloud, Dropbox, or Git. Support desktop and Android. Use the document picker on iOS within its limits. Web support is optional through the File System Access API in Chromium.
 
 Default folders such as `Daily/`, `Tasks/`, `Inbox/`, and `Attachments/` are configurable. Application metadata, including config, indexes, caches, and embeddings, lives in `.app/` and stays out of Git and sync for an external vault.
@@ -127,12 +127,18 @@ A managed vault is a Git repository with built-in history.
 
 ## 14. Sync ✅
 
-- **Server.** Use Rust and axum. Support self-hosting through a single binary or Docker. The client uses a `SyncBackend` trait so WebDAV, S3, or a folder backend can be added later.
-- **V1 protocol.** Use file-level sync with a hash-based version manifest, resumable transfer, and tombstones for deletions.
-- **Conflicts.** Use a three-way text merge against a common version from shared history. If the merge fails, create a deterministic conflict copy named `Title (conflict device, date).md`. Avoid silent overwrites.
-- Defer live collaboration and text-only CRDTs such as Loro or yrs.
-- **Encryption.** Always use TLS. ❓ OPEN-4 asks whether to offer end-to-end encryption so the server cannot read content. Prefer client-side indexing and file storage on the server.
-- **Authentication.** Use revocable device tokens with code or QR pairing.
+- **Server and P2P.** Use Rust and axum for the self-hosted server. It retains revisions so devices can connect at different times. Paired devices can also exchange revisions directly when both are reachable. Both modes use the same revision format and conflict rules. Start verification with the server and repeat the same scenario over P2P. Keep the `SyncBackend` abstraction for future backends.
+- **V1 protocol.** Use a file-level revision manifest with parent revisions and content hashes, resumable transfer, and tombstones for deletions. The client encrypts private manifest data when E2EE is enabled.
+- **Continuously saved revisions.** Autosave after a short pause. Notify connected clients of new revisions promptly. Use SSE over HTTPS for server notifications, long polling as a fallback, and HTTPS requests for file transfer. Paired peers can notify each other directly. Pull and apply saved revisions to open notes and the local index. Retain the outgoing queue across restarts and reconcile missed changes after reconnect. Mobile and web resume sync when their runtime allows it. Transfer attachments independently of text changes.
+- **Conflicts.** Use a three-way text merge against a common version from shared history. Preserve the open draft. If merging fails, keep both versions and expose the conflict. Aim to show a small saved edit within two seconds on a second active client on a stable connection.
+- **Encryption.** Default to E2EE for new vaults using built-in sync, with an explicit vault-level opt-out and migration. Encrypt note content, attachments, filenames, and paths on the client. Use encrypted transport in both modes. Indexing and merging run on endpoints. The NAS may host an explicitly trusted endpoint that supplies scoped decrypted access to Iris while the sync service stores encrypted revisions.
+- **Authentication and recovery.** Use revocable device tokens with code or QR pairing. OPEN-4 covers key exchange, recovery after losing all devices, device revocation, key rotation, and migration between encryption modes.
+
+### Note sharing links
+
+- A share link opens one note in the browser with read or edit permission. Read is the initial permission. Access includes only the selected note and explicitly shared attachments. Edits use expected revisions and the existing merge and conflict rules. Viewers and editors receive change notifications through SSE.
+- Passwordless links require a time limit and can also be single-use. Password-protected links can be time-limited, single-use, or indefinite. Owners can revoke links and their sessions. A single-use link is redeemed by the first explicit successful open, which grants one time-limited session. Opening a password prompt or loading a chat preview leaves it available.
+- In an E2EE vault, share a key scoped to the note and selected attachments. The recipient decrypts content in the browser. For password-protected links, use the password to protect the shared key. Sharing requires a reachable web service.
 
 ## 15. Search, RAG, and graphs
 
@@ -201,7 +207,7 @@ Target desktop startup under one second, note opening under 50 ms, typing latenc
 - **Phase 0, spikes over two to three weeks.** Evaluate the UI stack (OPEN-1), round-trip corpus and parser, task serialization, and Git library. Record the results in ADRs.
 - **Phase 1, core, CLI, and MCP.** Implement the vault, parser, index, wikilinks and backlinks, inline tasks and queries, automatic Git commits, and BM25. Hermes can use the vault over MCP.
 - **Phase 2, desktop.** Implement the WYSIWYG editor, ribbon, both task forms and promotion, homepage without connectors, history UI, and wiki graph.
-- **Phase 3.** Server, sync, web, and managed vault.
+- **Phase 3.** Server, sync, web, and managed vault, followed by note share links.
 - **Phase 4.** iOS and Android, notifications, and quick capture.
 - **Phase 5.** Embeddings, hybrid search, RAG chat, and the RAG graph.
 - **Phase 6.** Tables with formulas, Bases, JSON Canvas, Excalidraw, and calendar connectors.
@@ -221,4 +227,4 @@ Each phase is complete when its features, tests, regression-free round trips, an
 
 ## 21. Open questions
 
-OPEN-1 UI stack · OPEN-2 table metadata storage · OPEN-3 SVG previews for drawings · OPEN-4 end-to-end encryption · OPEN-5 default theme and accent color · product name · core and server licenses and server funding · embedding model · Bases version and subset · recurrence behavior for task notes · external vaults on iOS.
+OPEN-1 UI stack · OPEN-2 table metadata storage · OPEN-3 SVG previews for drawings · OPEN-4 device pairing, key recovery and rotation, revocation, and encryption migration · OPEN-5 default theme and accent color · product name · core and server licenses and server funding · embedding model · Bases version and subset · recurrence behavior for task notes · external vaults on iOS.
