@@ -2,9 +2,9 @@
 
 Write all repository material in English, including UI copy, notes, documentation, examples, code comments, commit messages, and PR titles, descriptions, and comments. The prototype ships with English copy. Iris will add i18n keys in a later pass. Route any additional UI language through i18n.
 
-Commit and push completed project changes to the configured remote on the working branch before reporting completion. Verify that the remote branch points to the pushed commit and report any push failure.
+Commit all project work and push the session's commits to the configured remote on the working branch before ending the session. Verify that the remote branch points to the pushed commit and report any push failure.
 
-When asked to continue, open `plan.md`, check the working tree, and take the first actionable item in **Next work**. Update the plan with what was completed, what was verified, and what comes next. Record changes that affect the next session.
+When asked to continue, open `plan.md`, check the working tree, and take the first actionable item in **Next work**. Keep `plan.md` current in every work session as milestones are reached. Before ending the session, record what was completed and verified, any blockers, and the next actionable step.
 
 Give the user and Iris equal weight in design decisions. Consult Iris on agent workflows, MCP, batch writes, RAG, and NAS verification. Use Iris MCP to create or change the GitHub repository. Give Iris the relevant context and use synthetic examples. Use the Iris topic `rust-pkm-product-plan` for planning.
 
