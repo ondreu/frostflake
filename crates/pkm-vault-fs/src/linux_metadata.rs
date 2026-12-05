@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, ffi::OsStr, io, os::unix::ffi::OsStrExt};
 
 use cap_std::fs::{File, MetadataExt, Permissions, PermissionsExt};
+use pkm_core::Note;
 use rustix::{
     fs::{
         Gid, Uid, XattrFlags, fchown, fgetxattr, fgetxattr_query, flistxattr, flistxattr_query,
@@ -49,6 +50,20 @@ pub(super) fn verify(current: &File, staged: &File) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(super) fn fingerprint(file: &File) -> io::Result<String> {
+    let metadata = file.metadata()?;
+    let attributes: Vec<_> = attributes(file)?.into_iter().collect();
+    let encoded = serde_json::to_string(&(
+        metadata.uid(),
+        metadata.gid(),
+        metadata.mode(),
+        metadata.nlink(),
+        attributes,
+    ))
+    .map_err(io::Error::other)?;
+    Ok(Note::from_source(encoded).revision().to_string())
 }
 
 fn owner(file: &File) -> io::Result<(u32, u32)> {

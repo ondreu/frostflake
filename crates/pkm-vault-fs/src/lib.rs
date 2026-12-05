@@ -18,8 +18,12 @@ use pkm_core::{EditError, Note, Revision};
 mod batch;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
+#[cfg(target_os = "linux")]
+mod recovery;
 mod search;
 pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
+#[cfg(target_os = "linux")]
+pub use recovery::{RecoveryReport, RecoveryStatus, RecoveryVersion};
 pub use search::{Citation, CitationResult, SearchHit, SearchPage};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -33,6 +37,10 @@ pub enum VaultError {
     BatchUnavailable,
     InvalidBatch,
     BatchIdReused,
+    #[cfg(target_os = "linux")]
+    RecoveryRequired {
+        id: String,
+    },
     Io(io::Error),
     Edit(EditError),
 }
@@ -55,6 +63,8 @@ impl fmt::Display for VaultError {
             Self::BatchIdReused => {
                 formatter.write_str("batch ID was already used with a different request")
             }
+            #[cfg(target_os = "linux")]
+            Self::RecoveryRequired { id } => write!(formatter, "review recovery record {id}"),
             Self::Io(error) => fmt::Display::fmt(error, formatter),
             Self::Edit(error) => fmt::Display::fmt(error, formatter),
         }
@@ -81,6 +91,8 @@ impl VaultError {
             Self::BatchUnavailable => "batch_unavailable",
             Self::InvalidBatch => "invalid_batch",
             Self::BatchIdReused => "idempotency_key_reuse",
+            #[cfg(target_os = "linux")]
+            Self::RecoveryRequired { .. } => "recovery_required",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Io(error) => match error.kind() {
@@ -109,6 +121,8 @@ impl From<EditError> for VaultError {
 pub struct Vault {
     root: Dir,
     batch_store: Option<batch::BatchStore>,
+    #[cfg(target_os = "linux")]
+    recovery: Option<recovery::RecoveryStore>,
 }
 
 impl Vault {
@@ -117,6 +131,8 @@ impl Vault {
         Ok(Self {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
             batch_store: None,
+            #[cfg(target_os = "linux")]
+            recovery: None,
         })
     }
 
@@ -154,6 +170,11 @@ impl Vault {
         range: Range<usize>,
         replacement: &str,
     ) -> Result<Note, VaultError> {
+        #[cfg(target_os = "linux")]
+        if let Some(recovery) = &self.recovery {
+            let _guard = recovery.lock()?;
+            return recovery.edit(self, path, expected_revision, range, replacement);
+        }
         let (directory, name) = self.note_location(path)?;
         let (note, original) = load_note(&directory, name)?;
         let edited = note.apply_edit(expected_revision, range, replacement)?;
