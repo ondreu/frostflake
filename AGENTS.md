@@ -1,9 +1,13 @@
-# Práce na Rust PKM
+# Working on Rust PKM
 
-Při požadavku „pokračujeme“ otevři `plan.md`, ověř aktuální stav checkoutu a vezmi první proveditelný bod ze sekce **Další práce**. Po práci přepiš stav plánu podle toho, co je skutečně hotové, co bylo ověřeno a který krok následuje. Zaznamenej změny, které ovlivní příští relaci.
+Write all repository material in English, including UI copy, notes, documentation, examples, code comments, commit messages, and PR titles, descriptions, and comments. The prototype ships with English copy. Iris will add i18n keys in a later pass. Route any additional UI language through i18n.
 
-Uživatel a Iris mají v návrhu stejnou váhu. Iris konzultuj u pracovních postupů agentů, MCP, dávkových zápisů, RAG a ověření na NAS. Pro založení nebo změnu GitHub repozitáře použij Iris MCP. V konzultacích posílej relevantní kontext a pracuj se syntetickými příklady. Pro plánování používej téma Iris `rust-pkm-product-plan`.
+Commit and push completed project changes to the configured remote on the working branch before reporting completion. Verify that the remote branch points to the pushed commit and report any push failure.
 
-Přiložený design je výchozí návrh. Aktuální rozhodnutí a otevřené otázky jsou v `plan.md`. Jádro je v Rustu, desktop a MCP pokrývají stejný scénář a změny architektury posuzuj i podle dopadu na mobil a web.
+When asked to continue, open `plan.md`, check the working tree, and take the first actionable item in **Next work**. Update the plan with what was completed, what was verified, and what comes next. Record changes that affect the next session.
 
-Desktop i MCP zapisují přes společné jádro. Externí vault otevři a indexuj čtením. Chování úprav ověř na syntetickém vaultu včetně zachování nesouvisejících bajtů a změny souboru zvenčí. Než změnu označíš za hotovou, uveď, které ověřovací scénáře skutečně proběhly.
+Give the user and Iris equal weight in design decisions. Consult Iris on agent workflows, MCP, batch writes, RAG, and NAS verification. Use Iris MCP to create or change the GitHub repository. Give Iris the relevant context and use synthetic examples. Use the Iris topic `rust-pkm-product-plan` for planning.
+
+The design draft provides a starting point. See `plan.md` for current decisions and open questions. The core is written in Rust. Desktop and MCP cover the same scenario. Consider how architectural changes affect mobile and web.
+
+Desktop and MCP both write through the shared core. Open and index external vaults read-only. Verify edits on a synthetic vault, including byte preservation outside the edited range and changes made externally. State which verification scenarios ran before marking a change complete.

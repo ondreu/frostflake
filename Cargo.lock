@@ -570,7 +570,11 @@ dependencies = [
  "cap-std",
  "cap-tempfile",
  "pkm-core",
+ "schemars",
+ "serde",
+ "serde_json",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]

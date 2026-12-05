@@ -1,0 +1,185 @@
+use std::{env, io, path::PathBuf, sync::Arc};
+
+use pkm_core::{EditError, Note, Revision};
+use pkm_vault_fs::{
+    BatchRequest, BatchResult, Citation, CitationResult, SearchPage, Vault, VaultError,
+};
+use serde::Serialize;
+
+struct Session {
+    vault: Arc<Vault>,
+    allow_write: bool,
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    path: String,
+    source: String,
+    revision: String,
+}
+
+impl Snapshot {
+    fn new(path: String, note: Note) -> Self {
+        Self {
+            path,
+            revision: note.revision().to_string(),
+            source: note.into_source(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum CommandError {
+    Conflict { current_revision: String },
+    Failed { code: &'static str, message: String },
+}
+
+impl From<VaultError> for CommandError {
+    fn from(error: VaultError) -> Self {
+        match error {
+            VaultError::Edit(EditError::StaleRevision { actual }) => Self::Conflict {
+                current_revision: actual.to_string(),
+            },
+            other => Self::Failed {
+                code: other.code(),
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+#[tauri::command]
+fn can_write(session: tauri::State<'_, Session>) -> bool {
+    session.allow_write
+}
+
+#[tauri::command]
+fn can_batch(session: tauri::State<'_, Session>) -> bool {
+    session.allow_write && session.vault.can_batch()
+}
+
+#[tauri::command]
+async fn search(
+    session: tauri::State<'_, Session>,
+    query: String,
+    cursor: Option<String>,
+) -> Result<SearchPage, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.search(&query, cursor.as_deref(), 5)).await
+}
+
+#[tauri::command]
+async fn resolve_citation(
+    session: tauri::State<'_, Session>,
+    citation: Citation,
+) -> Result<CitationResult, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.resolve_citation(&citation)).await
+}
+
+#[tauri::command]
+async fn apply_batch(
+    session: tauri::State<'_, Session>,
+    request: BatchRequest,
+) -> Result<BatchResult, CommandError> {
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.apply_batch(request)).await
+}
+
+async fn vault_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, VaultError> + Send + 'static,
+) -> Result<T, CommandError> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| CommandError::Failed {
+            code: "worker_failed",
+            message: error.to_string(),
+        })?
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+fn read_note(session: tauri::State<'_, Session>, path: String) -> Result<Snapshot, CommandError> {
+    let note = session.vault.read_note(&path)?;
+    Ok(Snapshot::new(path, note))
+}
+
+#[tauri::command]
+async fn edit_note(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    start_byte: usize,
+    end_byte: usize,
+    replacement: String,
+) -> Result<Snapshot, CommandError> {
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let revision = revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let note = vault.edit_note(&path, revision, start_byte..end_byte, &replacement)?;
+        Ok(Snapshot::new(path, note))
+    })
+    .await
+}
+
+fn arguments() -> io::Result<(PathBuf, bool)> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: pkm-desktop VAULT [--allow-write]",
+        )
+    };
+    let mut args = env::args_os().skip(1);
+    let path = args
+        .next()
+        .filter(|value| !value.is_empty() && value != "--allow-write")
+        .ok_or_else(invalid)?;
+    let allow_write = match args.next() {
+        None => false,
+        Some(flag) if flag == "--allow-write" && args.next().is_none() => true,
+        _ => return Err(invalid()),
+    };
+    Ok((path.into(), allow_write))
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (path, allow_write) = arguments()?;
+    let vault = match env::var_os("PKM_BATCH_STATE").filter(|_| allow_write) {
+        Some(state) => Vault::open_with_batch_state(path, state)?,
+        None => Vault::open(path)?,
+    };
+    tauri::Builder::default()
+        .manage(Session {
+            vault: Arc::new(vault),
+            allow_write,
+        })
+        .invoke_handler(tauri::generate_handler![
+            can_write,
+            can_batch,
+            read_note,
+            edit_note,
+            search,
+            resolve_citation,
+            apply_batch
+        ])
+        .run(tauri::generate_context!())?;
+    Ok(())
+}

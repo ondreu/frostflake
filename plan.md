@@ -1,68 +1,95 @@
-# Plán Rust PKM
+# Rust PKM plan
 
-Stav k 4. prosinci 2026. Tento soubor je pracovní paměť projektu. Při navázání začni sekcí **Další práce** a po ověřených změnách aktualizuj stav i další krok.
+Status as of December 5, 2026. This file records project decisions and verification results. When resuming, start with **Next work** and update it after verifying changes.
 
-## Cíl
+## Goal
 
-- **Znalostní báze.** Uživatel, Hermes a další agenti společně vytvářejí a upravují poznámky. Agenti zpracovávají větší dávky. Pro orientaci slouží RAG, jehož odpovědi odkazují na konkrétní místa v poznámkách.
-- **Osobní práce.** Uživatel píše poznámky a deník, spravuje úkoly. Agenti sem také zapisují. Poznámky, deník i úkoly mohou odkazovat na znalostní zdroje, které k nim vedly.
-- Obě vrstvy v prvním prototypu sdílejí vault, identitu poznámek, odkazy a index. Rozlišují je pohledy, metadata a oprávnění. Přístup k osobním složkám je samostatně nastavitelný pro každý agentní klient.
-- Rust je pevné zadání. Cíle jsou Windows, macOS, Linux, Android, iOS a web. Desktop a MCP jsou rovnocenné vstupy. Mobil a web následují hned po prvním ověření společného scénáře.
-- Projekt bude pod FOSS licencí. Konkrétní licence je otevřená.
-- Externí Obsidian vault může upravovat Obsidian, jiný editor i synchronizace. Otevření a indexace provádějí pouze čtení z vaultu. Odvozená data jsou mimo něj. Výslovné úpravy zasahují jen cílovou poznámku. Při návrhu ukládání ověřit i změnu zvenčí mezi poslední kontrolou revize a dokončením zápisu.
+- **Knowledge base.** The user, Hermes, and other agents create and edit notes together. Agents work in larger batches. RAG helps navigate the material by citing specific locations in notes.
+- **Personal work.** The user writes notes and a journal and manages tasks. Agents can also write here. Notes, journal entries, and tasks can link to the knowledge sources that informed them.
+- In the first prototype both areas share a vault, note identity, links, and an index. Views, metadata, and permissions distinguish them. Access to personal folders is configurable per agent client.
+- Rust is a fixed requirement. Target platforms are Windows, macOS, Linux, Android, iOS, and web. Desktop and MCP are equally important entry points. Mobile and web follow the first verification of the shared workflow.
+- The project will use a FOSS license. The specific license is open.
+- Obsidian, other editors, and sync tools may modify an external vault. Opening and indexing only read from the vault. Derived data lives outside it. Explicit edits touch only the target note. The save design must account for external changes between the final revision check and completion of the write.
+- Use English throughout the repository and prototype, including notes, examples, comments, commits, and PRs. Iris will add i18n keys in a later pass. Additional UI languages use i18n.
 
-## První milník
+## First milestone
 
-Na jedné syntetické sadě propojit obě vrstvy a oba vstupy. Hermes přes MCP najde podklad, založí či doplní 1–5 výzkumných poznámek s citacemi a přidá do denní poznámky checkbox s termínem a odkazem na zdroj. Uživatel otevře výsledek na desktopu, přejde mezi oběma vrstvami a upraví odstavec. Nové vyhledání agentovi vrátí aktuální místo s citací. Import URL a PDF může navázat na stejný postup. První dávka používá podklady v testovacím vaultu.
+Use one synthetic fixture to connect both areas and both entry points. Hermes finds source material through MCP, creates or updates 1–5 research notes with citations, and adds a checkbox with a due date and source link to a daily note. The user opens the results on desktop, navigates between both areas, and edits a paragraph. A new search returns the updated location and citation to the agent. URL and PDF import can build on this workflow. The first batch uses material already in the test vault.
 
-První implementační krok je malý kontrakt pro načtení poznámky, revizi a zápis jednoznačné změny. Hned na něj navážou jednoduchý MCP adaptér a desktopová obrazovka, aby se další návrh řídil oběma klienty. Pro vzdálený test má desktop i Iris pracovat nad stejným testovacím vaultem, například proti jedné běžící instanci jádra. Lokální a vzdálený test jsou dva různé ověřovací kroky. Synchronizace mezi dvěma lokálními kopiemi je samostatný milník.
+Start with a small contract for reading a note, identifying its revision, and writing a precise change. Follow immediately with a simple MCP adapter and desktop screen so both clients inform the design. For remote testing, desktop and Iris should work against the same test vault, for example through a single running core instance. Local and remote verification are separate steps. Sync between two local copies is a separate milestone.
 
-### Podmínky ověření
+### Acceptance criteria
 
-- Po otevření a indexaci fixture se kontrolní součty všech vstupních souborů shodují a ve vaultu nepřibydou soubory. Testovaná data zahrnují diakritiku, frontmatter, wikilinky, komentáře, úkoly a neznámou inline syntaxi.
-- Při úpravě odstavce zůstávají nedotčené bajty stejné. Pro konstrukci, kterou editor ještě neumí bezpečně upravit, je dostupný zdrojový režim.
-- Po změně mimo aplikaci se zápis založený na staré revizi zastaví, rozepsaná změna se zachová a uživatel nebo agent dostane aktuální revizi. Stav se ověří scénářem, kdy se práce člověka a agenta překryje.
-- Při založení se předem hledá ekvivalentní poznámka, i když se liší psaní názvu. Opakování téže dávky vede ke stejnému výsledku bez duplikátů. Výsledek identifikuje dokončené, přeskočené a odmítnuté položky, včetně důvodu konfliktu a dostupných revizí. Chybná položka je opravitelná samostatně.
-- Vyhledání vrací stránkované úryvky, cestu, skóre a citaci vázanou na dokument, místo a revizi. Stav zápisu rozlišuje uložení a dokončení inkrementální indexace, takže agent ví, kdy hledá nad čerstvým obsahem. Starší citace se ověřuje proti dané revizi nebo se označí jako zastaralá. Automatickou identitu po přejmenování poznámky či přesunu bloku je potřeba ověřit zvlášť.
-- První RAG experiment porovná fulltext a hybridní vyhledání na českých dotazech s diakritikou, skloňováním a parafrázemi. Vyhodnotí se správný úryvek, filtry, shluky duplicitních hitů a ověřitelné citace. Odpověď při nedostatku podkladů to výslovně přizná.
-- Desktop a MCP projdou scénářem lokálně. Samostatný test ověří skutečného Hermese na NAS a dostupnost společného testovacího vaultu pro desktop.
+- Opening and indexing the fixture preserves every input file checksum and adds no files to the vault. The fixture includes diacritics, frontmatter, wikilinks, comments, tasks, and unknown inline syntax.
+- Editing a paragraph leaves unrelated bytes intact. Source mode is available for constructs the editor cannot yet edit safely.
+- After an external change, saving against a stale revision is rejected, the draft is preserved, and the user or agent receives the current revision. Verify this with overlapping work by a person and an agent.
+- Before creating a note, look for an equivalent note even if the spelling or formatting of its title differs. Replaying a batch produces the same outcome without duplicates. Results report applied, skipped, and rejected items with the reason and available revisions for conflicts. A failed item can be corrected independently.
+- Search returns paginated excerpts with a path, score, and citation bound to a document, location, and revision. Write status distinguishes a saved note from completion of incremental indexing so the agent knows when search reflects the change. Verify an older citation against its revision or mark it stale. Test automatic identity after a note rename or block move separately.
+- The first RAG experiment compares full-text and hybrid search on Czech queries that cover diacritics, inflection, and paraphrase. Evaluate correct excerpts, filters, duplicate clusters, and verifiable citations. Answers should say when there is insufficient source material.
+- Run the workflow locally through desktop and MCP. A separate test checks the actual Hermes client on the NAS and whether desktop can reach the same test vault.
 
-## Technický směr k ověření
+## Technical direction to validate
 
-- Rust jádro vlastní model, práci s Markdownem, revize, vyhledávání a příkazy. Přístup k souborům je za rozhraním, aby desktop, mobil a web mohly využít své úložiště. Sdílené jádro pro prohlížeč je potřeba ověřit na WASM s relevantním rozsahem funkcí.
-- Pro UI začít s Tauri 2, Reactem, TypeScriptem a ProseMirror přes Tiptap. Jeden frontend má jít sestavit samostatně pro web. Hned po základním scénáři ověřit české psaní, výběr textu a sestavení na Androidu a iOS. Ověřit i browserové úložiště na malé fixture. Desktopový prototyp může nejprve zpřístupnit zdrojový režim a potom WYSIWYG nad stejným rozhraním zápisu.
-- Pro desktop a server vyzkoušet fulltext jako výchozí metriku pro RAG. Embeddingy a způsob řazení rozhodnout podle dotazů, které fulltext mine, a podle paměti a latence. Index je odvozený, takže úložiště indexu může být na platformách různé.
-- Pracovní MCP kontrakt zahrnuje `search`, `get`, verzované vytvoření či změnu, výsledek dávky po položkách a `resolve_citation`. Použít strukturované výsledky, klíč opakování pro zápisy a krátké stránkované odpovědi. Pro již existující poznámku je podmínkou zápisu očekávaná revize. Rozpor revizí zachová oba podklady pro zobrazení rozdílu a pozdější sloučení.
-- MCP klientům nabídnout při prototypování lokální stdio. Iris zmiňuje zkušenost se Streamable HTTP na NAS a problémy s Host hlavičkou, dostupností vlastní autentizační hlavičky a zkracováním velkých odpovědí. Brzy ověřit skutečného klienta Hermes pomocí `initialize`, `tools/list`, čtení, verzovaného zápisu se zpětným čtením a konfliktu. Pro test vybrat soukromý přístup k instanci a držet tajné údaje mimo URL, zdrojový kód a logy.
-- Dlouhodobý design vychází z [původního návrhu](docs/design-draft.md). Položky návrhu včetně označených rozhodnutí lze měnit. První milník odkládá vlastní synchronizaci, pokročilé úkoly, tabulky, Bases, kresbu, grafy a kalendářové konektory.
+- The Rust core owns the model, Markdown handling, revisions, search, and commands. An interface separates file access so desktop, mobile, and web can use their own storage. Verify the relevant shared core features on WASM.
+- Start the UI with Tauri 2, React, TypeScript, and ProseMirror through Tiptap. The same frontend should build independently for the web. After the basic workflow, verify Czech typing, text selection, and builds on Android and iOS. Test browser storage on a small fixture. The desktop prototype can start with source mode and add WYSIWYG over the same write interface.
+- Evaluate full-text search on desktop and server as the RAG baseline. Choose embeddings and ranking based on misses in full-text search, memory use, and latency. The index is derived and can use different storage on each platform.
+- The working MCP contract includes `search`, `get`, revision-aware creation and editing, per-item batch results, and `resolve_citation`. Use structured results, idempotency keys for writes, and short paginated responses. Writes to existing notes require an expected revision. A revision conflict preserves both inputs for a diff and later merge.
+- Offer local stdio to MCP clients during prototyping. Iris reported experience with Streamable HTTP on the NAS and issues with the Host header, support for a custom authentication header, and truncation of large responses. Test the actual Hermes client early using `initialize`, `tools/list`, a read, a revision-checked write with read-back, and a conflict. Use private instance access and keep secrets out of URLs, source code, and logs.
+- The long-term design builds on the [original draft](docs/design-draft.md). Its proposals and recorded decisions can change. The first milestone defers custom sync, advanced tasks, tables, Bases, drawing, graphs, and calendar connectors.
 
-## Další práce
+## Next work
 
-1. Připojit minimální desktopovou obrazovku ke stejnému modelu a souborové vrstvě jako MCP. Pro obě rozhraní ověřit ruční změnu, opakování dávky a zohlednění změny ve vyhledávání.
-2. Před nasazením úprav do externího vaultu ověřit bezpečné zachování externí verze při souběhu až do okamžiku nahrazení souboru. Vyřešit případ, kdy externí editor zapíše po poslední kontrole revize. Ověřit také vlastnictví, rozšířená oprávnění a chování na cílových souborových systémech. Při ověřování prototypu používat externí vault jen pro čtení a zápisy zkoušet na testovacích datech.
-3. Se skutečnou Iris projít stejný scénář nad dohodnutou testovací instancí. Podle výsledku upravit kontrakt a připravit první RAG vyhodnocení a mobilní a webový spike.
+1. Verify the new batch and search features in a native Tauri window against a shared synthetic vault. Check batch replay and fresh results after edits in both directions between desktop and MCP. The MCP workflow and the desktop frontend test against the Rust backend in Chromium passed. The native build in the cloud environment stopped when Docker ran out of disk space.
+2. Before enabling writes to an external vault, preserve the external version under concurrent writes right up to file replacement. Handle writes made by an external editor after the final revision check. Verify ownership, extended permissions, and target filesystem behavior. Keep the prototype read-only on external vaults and verify writes with test data.
+3. Run the same workflow with the actual Iris client against an agreed test instance. Refine the contract based on the results and prepare the first RAG evaluation and mobile and web spikes.
 
-## Stav
+## Status
 
-- První konzultace s Iris pokryla dávku 1–5 poznámek, dohledatelné citace, přepisy s člověkem, osobní denní poznámku a ověření transportu z NAS. Implementace a praktické ověření jsou v dalších krocích.
-- `pkm-core` obsahuje UTF-8 snímek poznámky, SHA-256 revizi a editaci bajtového rozsahu podmíněnou revizí. `pkm-vault-fs` přidává nativní čtení a podmíněné nahrazení existující Markdown poznámky. Používá operace vztažené k otevřenému adresáři přes `cap-std`, zákaz průchodu přes symbolické odkazy přes `cap-fs-ext` a dočasný soubor vedle cíle přes `cap-tempfile`. Celý zápis se serializuje v procesu, přičemž po přípravě nového souboru znovu ověří revizi na disku.
-- Na Linuxu prošlo deset testů, Clippy a kontrola formátování. Syntetický vault po otevření a čtení zachoval názvy i bajty všech souborů včetně `.obsidian`. Při zápisu se mění jen požadovaný rozsah. Testy pokrývají souběh dvou požadavků v procesu i externí změnu po přípravě dočasného souboru. `cargo check` prošel také pro Windows, macOS, Android a iOS. Pro WASM prošlo `pkm-core`. Běh na ostatních platformách zbývá ověřit.
-- `pkm-mcp` používá Rust SDK `rmcp` a lokální stdio. `read_note` vrací zdroj a revizi. `edit_note` je dostupný jen s `--allow-write`, přijímá rozsah v bajtech UTF-8 a při zastaralé revizi vrací strukturovaný konflikt. Zápis ověřovat na syntetickém vaultu. Smoke test přímo na Linuxu i v Dockeru ověřil inicializaci MCP 2025-11-25, režim čtení, zápis, zpětné čtení a zachování změny mimo MCP.
-- Iris ověřila spouštění podprocesů přes stdio uvnitř svého kontejneru. Docker klient tam je, spojení s daemonem z kontejneru dostupné nebylo. Na Linux laptopu našla Podman a grafickou relaci s WebKitGTK 4.1. Skutečný běh z prostředí Iris a sestavení Tauri jsou samostatné kroky ověření.
-- Ověření commitu `b55f8f9` na Linux laptopu: rootless Podman image postavil a celý `scripts/smoke_mcp.py` prošel nad syntetickým dočasným vaultem přes `--userns=keep-id` a bind mount s `:Z`. Ověřeny byly inicializace MCP, režim jen pro čtení, zápis, zpětné čtení i konflikt po externí změně.
-- Stejná binárka `pkm-mcp` byla exportována z testovacího image a spuštěna přímo v kontejneru na NAS. Její SHA-256 se shodoval s binárkou v image a celý smoke test prošel i zde.
-- Vlastní jednorázový handshake přes Hermes nebyl proveden: `hermes mcp test` umí jen již nakonfigurovaný server a konfigurace zůstala beze změny. MCP handshake byl ověřen smoke klientem. Testovací image, kontejner i dočasné soubory byly uklizeny.
+- The first Iris consultation covered batches of 1–5 notes, traceable citations, overlapping edits with a person, a personal daily note, and transport verification from the NAS. See the later entries for implementation and verification.
+- `pkm-core` provides UTF-8 note snapshots, SHA-256 revisions, and revision-checked byte-range edits. `pkm-vault-fs` adds native reads and conditional replacement of existing Markdown notes. It uses operations relative to an open directory via `cap-std`, prevents symlink traversal via `cap-fs-ext`, and stages a temporary file next to the target via `cap-tempfile`. Writes serialize within the process and recheck the disk revision after staging the new file.
+- The initial 10 tests, Clippy, and formatting checks passed on Linux. Opening and reading the synthetic vault preserved all filenames and file bytes, including `.obsidian`. An edit changed only the requested range. Tests cover two overlapping requests in one process and an external change after temporary file staging. `cargo check` passed for Windows, macOS, Android, and iOS. `pkm-core` passed the WASM check. Runtime tests on the other platforms are pending.
+- `pkm-mcp` uses the Rust SDK `rmcp` and local stdio. `read_note` returns the source and revision. `edit_note` requires `--allow-write`, takes a UTF-8 byte range, and returns a structured conflict for stale revisions. Use a synthetic vault for write tests. Linux and Docker smoke tests verified MCP 2025-11-25 initialization, read-only mode, writes, read-back, and preservation of an external edit.
+- Iris verified she can launch stdio subprocesses in her container. The Docker client is installed there, and the container could not reach the daemon. Iris found Podman and a graphical session with WebKitGTK 4.1 on the Linux laptop. Running from the Iris environment and building Tauri are separate checks.
+- For commit `b55f8f9`, rootless Podman built the image on the Linux laptop. All checks in `scripts/smoke_mcp.py` passed with a temporary synthetic vault, `--userns=keep-id`, and a `:Z` bind mount. The checks covered initialization, read-only mode, writes, read-back, and an external edit conflict.
+- The same `pkm-mcp` binary was exported from the test image and run directly inside a container on the NAS. Its SHA-256 matched the image binary and the full smoke test passed.
+- A one-off Hermes handshake is pending. `hermes mcp test` requires a configured server and the configuration was left unchanged. The smoke client verified the MCP handshake. The test image, container, and temporary files were removed.
+- `apps/desktop` implements the first screen in Tauri 2, React, and TypeScript. It opens notes by relative path and edits a selected range through the same `pkm-core` and `pkm-vault-fs` as MCP. The initial native build and window test ran in a Linux container with WebKitGTK and Xvfb. Opening preserved note bytes. Editing a range selected with the mouse preserved the other bytes, including BOM and CRLF. MCP read the edit and appended to the same note. Desktop blocked a save against the stale revision, kept the draft after reloading the current revision, and applied it to the reselected range. Both selection-to-byte-range tests, 10 Rust workspace tests, and the MCP smoke test also passed.
 
-## Ověření MCP
+### First batch and search contract
 
-Smoke test si vytvoří dočasný vault a sám ho uklidí.
+- Iris recommended a durable per-item journal, a shared client lock, a validated cursor, name deduplication, and revision-bound citations in `rust-pkm-product-plan`. Tauri and MCP use the same Rust implementation.
+- `apply_batch` accepts a client-generated `batch_id` and 1–6 items with unique `item_id` values. `create` takes Markdown, `edit` takes an expected revision and byte range, and `append_task` takes an expected revision and a complete checkbox line. Each item reports `applied`, `skipped`, or `rejected`. Conflicts include the expected and current revisions. Replay with the same ID and request. Send corrected items in a new batch. Creation compares normalized Markdown filenames across visible folders. An exact match or a candidate differing in diacritics blocks creation and returns the related path. Frontmatter aliases and an explicit choice of how to handle equivalent notes are left for a later iteration.
+- Enable batch writes by launching both clients with `--allow-write` and setting `PKM_BATCH_STATE` to the same absolute path to an existing directory outside the vault. Both clients must use the same canonical vault location. The journal stores the planned revision before writing and records the outcome afterward so it is available after a restart. Recovery compares the on-disk contents with the planned revision. This test-data feature uses a local filesystem lock. Power-loss behavior, journal retention, and external edits after the final revision check remain to be verified.
+- `search` reads current Markdown directly from the vault. It matches whole words on one line and ignores case and diacritics. It sorts hits by score, path, and byte offset. The default page size is 5, with a maximum of 20. `next_cursor` validates a fingerprint of the ordered results. A changed result set returns `cursor_expired`. Saved changes are searchable on the next query. `resolve_citation` verifies the path, SHA-256 revision, and byte range. A changed revision returns `stale`. Citation relocation and RAG evaluation remain open.
+- On Linux, 12 Rust tests, formatting checks, and Clippy passed. The tests include recovery between writing a note and recording its journal outcome. The MCP smoke test verified simultaneous requests for the same batch, replay after restart and an external edit, rejection of a changed request with the same ID, partial results with conflicts, name checks, accent-insensitive search, pagination, cursor expiration, and citation consistency. The frontend build and both selection-to-byte-range tests passed. Headless Chromium used a test bridge from frontend commands to the actual Rust MCP backend to verify pagination, opening a result, a batch with a new note and task, replay, a stale citation, and search after an edit from the other client. Native Tauri IPC and WebKitGTK verification is pending.
+
+## Desktop verification
+
+Desktop has a separate Cargo workspace so building MCP requires no GUI dependencies. On Linux, desktop needs WebKitGTK 4.1 development libraries and a system compiler. Debian provides these through `libwebkit2gtk-4.1-dev`, `pkg-config`, and `build-essential`. Running the application requires a graphical session.
+
+From the repository root with Node.js 24 and Rust 1.100.1, run the following.
+
+```sh
+npm --prefix apps/desktop ci
+npm --prefix apps/desktop run build
+node --test apps/desktop/tests/selection.test.ts
+cargo +1.100.1 build --locked --features custom-protocol \
+  --manifest-path apps/desktop/src-tauri/Cargo.toml
+```
+
+Launch `apps/desktop/src-tauri/target/debug/pkm-desktop /path/to/vault`. The default mode is read-only. To verify writes, add `--allow-write` and use a synthetic vault. Open an existing note, select a range in the Markdown field, enter a replacement, and save. After an external change, the editor must reject a save from the stale snapshot. Reload the latest version, select the range again, and continue with the original draft replacement.
+
+## MCP verification
+
+The smoke test creates and removes its own temporary vault.
 
 ```sh
 cargo build --locked -p pkm-mcp
 python3 scripts/smoke_mcp.py target/debug/pkm-mcp '{vault}'
+python3 scripts/smoke_mcp.py env 'PKM_BATCH_STATE={state}' target/debug/pkm-mcp '{vault}'
 ```
 
-Docker obraz spouští MCP přes stdio a nepotřebuje síťový port. Pro stejný test přes Docker nebo Podman použij dočasný bind mount s uživatelem, který k němu má přístup.
+The Docker image runs MCP over stdio without a network port. Run the same test with Docker or Podman using a temporary bind mount with a user who can access it.
 
 ```sh
 docker build -t pkm-mcp:smoke .
@@ -70,4 +97,4 @@ python3 scripts/smoke_mcp.py docker run --rm -i --user "$(id -u):$(id -g)" \
   -v '{vault}:/vault:Z' pkm-mcp:smoke /vault
 ```
 
-Při použití vlastní důvěryhodné CA pro crates.io předá `--secret id=cargo_ca,src=/cesta/k/ca.pem` certifikát pouze sestavovacímu kroku. Pro rootless Podman může být potřeba `--userns=keep-id`.
+If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/to/ca.pem` to expose the certificate only during the build step. Rootless Podman may require `--userns=keep-id`.

@@ -1,226 +1,224 @@
-# Design doc: all-in-one PKM v Rustu
+# Design draft for an all-in-one PKM in Rust
 
-Verze 0.1 · draft · určeno pro autora i pro implementačního agenta. Značky: ✅ rozhodnuto · ❓ otevřené (rozhodne autor) · 🔬 spike (ověřit prototypem před závazkem). Pracovní název produktu: TBD.
+Version 0.1 · draft for the author and implementation agent. ✅ Decision · ❓ Open question for the author · 🔬 Prototype before committing. Working product name is TBD.
 
-## 1. Cíl
+## 1. Goal
 
-Jedna aplikace pro poznámky, PKM a úkoly na všech platformách (Windows, macOS, Linux, iOS, Android, web). Vše nativně, bez pluginů. Opinionated výchozí nastavení, rychlost Rustu, hluboká AI integrace. Částečná kompatibilita s Obsidianem: vault lze otevřít v Obsidianu a nic se nerozbije.
+Build one application for notes, personal knowledge management, and tasks across Windows, macOS, Linux, iOS, Android, and web. Integrate features natively with opinionated defaults, Rust performance, and deep AI integration. Aim for partial Obsidian compatibility so users can open the same vault in Obsidian without breaking it.
 
-Non-goals ve v1: plugin systém, realtime kolaborace více uživatelů, plná parita s pluginy Obsidianu (Dataview, Templater), vlastní formát poznámek, hostovaná služba třetí strany.
+V1 excludes plugins, real-time multiuser collaboration, full parity with Obsidian plugins such as Dataview and Templater, a custom note format, and a third-party hosted service.
 
-## 2. Principy
+## 2. Principles
 
-1. Soubory jsou pravda. Index, cache a embeddingy jsou odvozené a kdykoli smazatelné.
-2. Round-trip bez ztráty: co appka nerozumí, zachová bajt po bajtu. Nedotčené bloky se nikdy nepřeformátují.
-3. Obsidian-flavored Markdown je primární formát. HTML je záložní (zobrazit, nepsat).
-4. Jedno jádro, jeden registr příkazů (vzor SolidCraft): GUI, ribbon, paleta příkazů, CLI, MCP i HTTP API spouštějí tytéž příkazy.
-5. Jediný zapisovatel: všechny zápisy do vaultu jdou přes jádro (atomicky, s validací, s commitem do gitu). Platí pro GUI i pro agenta.
-6. Nativní funkce místo pluginů, málo nastavení, rozumné výchozí hodnoty.
-7. Ztráta dat je nejhorší bug. Každá změna formátu má golden a round-trip testy.
-8. AI je občan první třídy, ale nikdy nemá víc práv, než dovolí uživatel.
-9. Offline-first. Síť je volitelná.
+1. Files are the source of truth. Indexes, caches, and embeddings are derived data and can be deleted at any time.
+2. Round trips preserve unknown content byte for byte. Untouched blocks retain their formatting.
+3. Obsidian-flavored Markdown is the primary format. HTML is a fallback for rendering.
+4. One core owns the command registry, following the SolidCraft model. The GUI, ribbon, command palette, CLI, MCP, and HTTP API execute the same commands.
+5. The core is the only vault writer. It validates writes, applies them atomically, and records Git commits for GUI and agent changes.
+6. Build in features with sensible defaults and a small set of configuration options.
+7. Preventing data loss is the highest priority. Every format change gets golden and round-trip tests.
+8. AI is a first-class feature and operates within the permissions granted by the user.
+9. Design for offline use with optional networking.
 
-## 3. Architektura
+## 3. Architecture
 
-Cargo workspace:
+The Cargo workspace consists of these crates.
 
-- `core`: vault, model, index, registr příkazů
-- `md`: parser Obsidian-flavored Markdownu s mapováním na zdrojové rozsahy
-- `tasks`, `tables` (vzorce), `canvas` (JSON Canvas), `bases`, `graph`
-- `search`: BM25 + vektory
-- `history`: git
-- `sync` (protokol, klient) a `server` (axum)
-- `ai`: poskytovatelé, RAG, nástroje
-- `cli`, `mcp`
-- `app`: UI shell
+- `core` for the vault, model, index, and command registry
+- `md` for parsing Obsidian-flavored Markdown and mapping it to source ranges
+- `tasks`, `tables` for formulas, `canvas` for JSON Canvas, `bases`, and `graph`
+- `search` for BM25 and vectors
+- `history` for Git
+- `sync` for the protocol and client, and `server` for axum
+- `ai` for providers, RAG, and tools
+- `cli` and `mcp`
+- `app` for the UI shell
 
-Vrstvy: UI (desktop, mobil, web) → příkazy → jádro. Jádro se kompiluje nativně (desktop, mobil) a do WASM (web). Mobilní appky volají jádro přes Tauri nebo FFI.
+The UI on desktop, mobile, and web sends commands to the core. The core compiles natively for desktop and mobile and to WASM for web. Mobile apps call it through Tauri or FFI.
 
 ## 4. UI stack ❓ OPEN-1 🔬
 
-Problém: SolidCraft je v egui a wgpu, ale CAD nemá bohatý textový editor. Pro poznámkovou appku jsou nejtěžší místa WYSIWYG editor, IME (čeština), mobilní klávesnice a výběr textu, přístupnost a Excalidraw (je to React komponenta).
+SolidCraft uses egui and wgpu. A note-taking app also needs a rich-text editor, IME support including Czech input, mobile keyboards and selection, accessibility, and the Excalidraw React component.
 
-Doporučení: hybrid. Rust jádro + webview UI (Tauri 2 pro desktop i mobil, stejný frontend jako web). „Craft“ pocit: vlastní design systém, rychlé jádro a GPU/canvas vykreslování tam, kde to dává smysl (wiki graf, RAG graf, canvas).
+Evaluate a Rust core with a webview UI through Tauri 2 on desktop and mobile. Use the same frontend on the web. A custom design system, a fast core, and GPU or canvas rendering for the wiki graph, RAG graph, and canvas should provide the intended feel.
 
-Spike (max 2 týdny, před zbytkem): WYSIWYG editor (ProseMirror, např. Tiptap) s wikilinky, inline úkoly a tabulkou v Tauri na desktopu, Androidu a iOS. Kritéria: bajtově věrný round-trip markdownu, psaní s diakritikou bez zpoždění, výběr textu dotykem, poznámka 50 000 slov bez zasekávání, jádro ve WASM v prohlížeči. Fallback při neúspěchu: Dioxus (webview) se stejným jádrem. Čistě Rust UI zvážit jen pro grafové pohledy.
+Spend up to two weeks prototyping a WYSIWYG editor in Tauri on desktop, Android, and iOS. Use ProseMirror through a library such as Tiptap and cover wikilinks, inline tasks, and a table. Verify byte-exact Markdown round trips, responsive input with diacritics, touch selection, responsiveness in a 50,000-word note, and the WASM core in the browser. Dioxus in a webview with the same core is the fallback. Consider a pure Rust UI for graph views.
 
 ## 5. Editor ✅
 
-Pravý WYSIWYG: uživatel edituje vykreslený dokument a markdown syntaxe není vidět (žádný live preview, který odkrývá zdroj pod kurzorem). Základ je ProseMirror (např. Tiptap) s vlastním schématem pro konstrukce ze sekce 7: wikilinky, embedy, callouty, inline úkoly, tabulky, canvas a Excalidraw jako bloky. Skrytá metadata (úkoly, vzorce) se zobrazují jako chipy.
+The user edits the rendered document in WYSIWYG mode. Markdown syntax stays hidden, including under the cursor. ProseMirror, for example through Tiptap, uses a custom schema for section 7 constructs including wikilinks, embeds, callouts, inline tasks, tables, canvas blocks, and Excalidraw blocks. Metadata such as tasks and formulas appears as chips.
 
-Cenou WYSIWYG je věrnost round-tripu. Řešení: parser v Rustu vrací pro každý blok zdrojový rozsah, editor drží původní text bloku a při uložení ho vypíše beze změny, dokud ho uživatel neupraví. Přeformátuje se jen upravený blok, a to kanonickým serializérem s jednou pevnou podobou (odrážky, nadpisy, tabulky). Neznámé konstrukce jsou neprůhledné bloky, jejichž zdroj jde upravit. Zdrojový režim (surový markdown) je vždy po ruce. Funguje to jen s golden testy na reálném korpusu a spike v sekci 4 to musí ověřit jako první.
+To preserve round-trip fidelity, the Rust parser returns a source range for each block. The editor keeps the original text and writes it back verbatim until the user edits that block. A canonical serializer reformats edited blocks with consistent bullets, headings, and tables. Unknown constructs are opaque blocks with editable source. Raw Markdown mode is always available. Golden tests against a real corpus and the spike in section 4 must verify this approach.
 
-Ribbon (Office-like): záložky Domů, Vložit, Zobrazení, Úkoly, Tabulka, Kresba, Historie. Kontextové záložky se objeví podle kurzoru (Tabulka v tabulce). Každé tlačítko je příkaz z registru. Na mobilu se ribbon sbalí do spodní lišty. Režimy: WYSIWYG (výchozí) a zdroj (surový markdown).
+The Office-style ribbon has Home, Insert, View, Tasks, Table, Drawing, and History tabs. Contextual tabs appear based on the cursor, for example Table inside a table. Each button runs a registered command. On mobile, the ribbon collapses into the bottom bar. The editor defaults to WYSIWYG and also offers raw Markdown.
 
-## 6. Vault a úložiště ✅
+## 6. Vault and storage ✅
 
-Dva režimy:
+- **Managed vault.** The default mode stores files in desktop application data, the mobile sandbox, or web OPFS. Sync uses the project's own server.
+- **External vault.** Any Obsidian-compatible folder with a sync option of the user's choice, such as Syncthing, iCloud, Dropbox, or Git. Support desktop and Android. Use the document picker on iOS within its limits. Web support is optional through the File System Access API in Chromium.
 
-- **Spravovaný** (výchozí): soubory uvnitř appky (desktop: app data, mobil: sandbox, web: OPFS), sync přes vlastní server.
-- **Externí vault**: libovolná složka kompatibilní s Obsidianem, sync libovolně (Syncthing, iCloud, Dropbox, git). Desktop a Android; iOS přes document picker s omezeními; web jen File System Access API (Chromium), volitelně.
+Default folders such as `Daily/`, `Tasks/`, `Inbox/`, and `Attachments/` are configurable. Application metadata, including config, indexes, caches, and embeddings, lives in `.app/` and stays out of Git and sync for an external vault.
 
-Opinionated výchozí složky (`Daily/`, `Tasks/`, `Inbox/`, `Attachments/`), konfigurovatelné. Metadata appky v `.app/` (config, index, cache, embeddingy), v externím vaultu mimo git a sync.
+Write atomically through a temporary file and rename. Detect external changes with a watcher and content hashes. Check the hash before replacing an externally modified file. Account for Unicode normalization in filenames, case-insensitive filesystems, and path length limits.
 
-Zápisy atomicky (temp soubor + rename). Externí změny detekovat watcherem a hashem. Soubor změněný mimo appku se nikdy nepřepíše bez kontroly hashe. Pozor na Unicode normalizaci názvů, case-insensitive souborové systémy a délku cest.
+## 7. Format and Obsidian-flavored Markdown ✅
 
-## 7. Formát: Obsidian-flavored Markdown ✅
+Read and write YAML frontmatter properties, wikilinks such as `[[Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`, and `[[Note^block]]`, embeds such as `![[...]]`, callouts, tags, block IDs such as `^id`, `%% %%` comments, GFM tables, fenced blocks, math, Mermaid, and footnotes. Sanitize HTML when rendering and preserve its source.
 
-Čtení i zápis: frontmatter YAML (properties), wikilinky `[[Poznámka]]`, `[[Poznámka|alias]]`, `[[Poznámka#Nadpis]]`, `[[Poznámka^blok]]`, embedy `![[...]]`, callouty, tagy, bloková ID `^id`, komentáře `%% %%`, GFM tabulky, fenced bloky, matematika, Mermaid, poznámky pod čarou. HTML se vykresluje sanitizovaně, ale appka ho nepíše.
+Preserve unknown constructs verbatim and display them as source. The parser returns source ranges for precise edits. The test corpus includes a real Obsidian vault and synthetic edge cases. CI verifies that loading and saving an untouched note preserves its bytes.
 
-Neznámé konstrukce se zachovají verbatim a zobrazí jako zdroj. Parser vrací zdrojové rozsahy, aby editace byly chirurgické. Testovací korpus: reálný Obsidian vault + vlastní edge cases. CI ověřuje, že načtení a uložení nedotčené poznámky je bajtově identické.
+## 8. Tasks ✅
 
-## 8. Úkoly ✅
+Tasks have two equivalent forms.
 
-Dva ekvivalentní tvary.
+**Inline task.** Use Tasks plugin-style checkboxes with metadata in Dataview inline fields.
 
-**a) Inline úkol** ve stylu pluginu Tasks s metadaty ve formátu Dataview inline polí:
+`- [ ] Task text [start:: 2026-12-05] [scheduled:: 2026-12-08] [due:: 2026-12-10] [priority:: high] [repeat:: every week] [id:: t8f3k]`
 
-`- [ ] Text [start:: 2026-12-05] [scheduled:: 2026-12-08] [due:: 2026-12-10] [priority:: high] [repeat:: every week] [id:: t8f3k]`
+Verify the Dataview-style fields against current Tasks documentation, including `created`, `start`, `scheduled`, `due`, `completion`, `cancelled`, `priority` from highest to lowest, `repeat`, `dependsOn`, and `id`. The internal model is independent of serialization. The default serializer uses Dataview `[key:: value]` fields. The Tasks emoji format is supported for optional import. Preserve an emoji task line as written until the user edits it. WYSIWYG shows metadata in chips for date, priority, and recurrence. Clicking a chip opens an editor. Source mode exposes the raw tokens.
 
-Pole podle formátu Dataview v pluginu Tasks: `created`, `start`, `scheduled`, `due`, `completion`, `cancelled`, `priority` (highest až lowest), `repeat`, `dependsOn`, `id` (ověřit proti aktuální dokumentaci pluginu Tasks). Interní model je nezávislý na serializaci a výchozí serializátor je Dataview `[klíč:: hodnota]`. Emoji formát pluginu Tasks se jen čte (volitelný import) a řádek s emoji se nepřepíše, dokud ho uživatel neupraví. V WYSIWYG se metadata zobrazují jako skryté chipy (datum, priorita, opakování), raw tokeny nejsou vidět. Klik na chip otevře editor, ve zdrojovém režimu je vidět vše.
+**Task note.** Use `Tasks/Title.md` with a body and frontmatter for `type: task`, status, start, scheduled, due, priority, recurrence, project, tags, ID, and creation date.
 
-**b) Úkol jako poznámka**: soubor `Tasks/Název.md` s frontmatterem (`type: task`, status, start, scheduled, due, priority, recurrence, project, tags, id, created) a tělem.
+**Promotion.** The `task.promote` command creates a file, moves metadata into frontmatter, and replaces the inline line with `- [ ] [[Title]]`. The editor still renders it as a task with chips sourced from frontmatter. Obsidian displays a normal checkbox with a wikilink. The note's frontmatter is the source of truth. Toggling a checkbox anywhere updates both the frontmatter and the checkbox characters in referring lines. Use `task.demote` to merge the task back into an inline line.
 
-**Povýšení** (`task.promote`): vytvoří se soubor, metadata se přesunou do frontmatteru a inline řádek se nahradí `- [ ] [[Název]]`. V editoru vypadá řádek dál jako úkol s chipy (čtenými z frontmatteru), takže je změna bezešvá. V Obsidianu je to běžný checkbox s wikilinkem. Zdroj pravdy povýšeného úkolu je frontmatter poznámky. Zaškrtnutí kdekoliv aktualizuje frontmatter i znak checkboxu v odkazujících řádcích. Opačně `task.demote` (sloučení zpět).
+**Recurrence.** After completion, calculate the next occurrence from either the due date or completion date, as in Tasks. Insert a new line for an inline task. For a task note, update the dates in place and record the completion under `completions:` in frontmatter. ❓ Confirm this behavior.
 
-**Opakování**: po dokončení se spočítá další výskyt (od termínu nebo od dokončení, jako v Tasks). Inline: vloží se nový řádek. Poznámka: data se posunou na místě a dokončení se zapíše do `completions:` ve frontmatteru. ❓ potvrdit.
+**Queries.** A native query engine operates over the index. For compatibility, read a subset of fenced `tasks` queries covering incomplete status, due dates before or after a date, sorting, grouping, and path and tag filters.
 
-**Dotazy**: nativní query engine nad indexem. Pro kompatibilitu čtení podmnožiny \`\`\`tasks bloků (not done, due before/after, sort, group, filtry podle cesty a tagu).
+**Views.** Today, Upcoming, Inbox, Projects, Kanban board, and Calendar, with Gantt later. Include dependencies, local reminders, quick capture through a global shortcut or widget, and natural-language dates such as “tomorrow at 9.”
 
-**Pohledy**: Dnes, Nadcházející, Inbox, Projekty, Board (Kanban), Kalendář, později Gantt. Dále závislosti, připomínky (lokální notifikace), rychlý záchyt (globální zkratka, widget) a data v přirozeném jazyce („zítra v 9“).
+## 9. Tables and spreadsheet view
 
-## 9. Tabulky a tabulkový pohled
+A valid GFM table is the source of truth. Place formulas in a comment after the calculated value in the same cell, for example `%% =SUM(B2:B3) %%`. The Obsidian plugin catalog describes this convention for `ondreu/markdown-spreadsheets`. Simple Table Formulas uses a similar convention. 🔬 Review the current Markdown Spreadsheets repository code, tests, and docs for formula grammar, functions, formatting rules, and storage. Use the syntax and behavior as a reference and verify the plugin's MIT license.
 
-Zdroj pravdy je validní GFM tabulka. Vzorce se zapisují přímo do buňky za vypočtenou hodnotu jako komentář `%% =SUM(B2:B3) %%`. Stejnou konvenci používá plugin `ondreu/markdown-spreadsheets` podle svého popisu v katalogu pluginů Obsidianu a podobně i Simple Table Formulas, takže převzetí syntaxe dává kompatibilitu zdarma. 🔬 Agent se má inspirovat aktuální verzí pluginu markdown-spreadsheets (kód, testy a dokumentace v repozitáři, ne starší README): gramatika vzorců, funkce, pravidla podmíněného formátování a způsob jejich uložení. Převzít syntaxi a chování, ne kód (plugin je MIT, licenci ověřit).
+- A cell holds the last calculated value followed by the formula comment, for example `22 140 %% =SUM(B2:B3) %%`. Obsidian hides the comment. A viewer without `%%` support displays the value followed by the formula. The app recalculates and updates the value.
+- The formula travels with the cell. Sorting, copying rows, and line-based Git diffs work without a block ID or sidecar file.
+- GFM cannot represent conditional formatting, column widths, or types. ❓ OPEN-2 asks where to store them. Options include a `%% sheet ... %%` comment block below the table or a non-portable entry in `.app/`. Prefer the comment block. Verify where the plugin actually stores its formatting rules.
 
-- Buňka obsahuje poslední vypočtenou hodnotu a za ní komentář se vzorcem, např. `22 140 %% =SUM(B2:B3) %%`. Obsidian komentář skryje, prohlížeč bez podpory `%%` ukáže číslo a za ním text vzorce. Appka vzorec přepočítává a hodnotu přepíše.
-- Vzorec cestuje s buňkou: řazení, kopírování řádků i řádkové diffy v gitu fungují bez blokového ID a bez sidecar souboru.
-- Podmíněné formátování, šířky a typy sloupců GFM nevyjádří. ❓ OPEN-2: kam je uložit. Možnosti: komentářový blok `%% sheet ... %%` pod tabulkou, nebo `.app/` (nepřenositelné). Doporučení: blok pod tabulkou. Kde přesně plugin ukládá svá pravidla formátování, jsem nezjistil, ověřit v repozitáři.
+The grid supports spreadsheet-style keyboard navigation, selection, TSV copy, view-only sorting and filtering, formulas, conditional formatting, and CSV and XLSX export. Formula features include A1 references, ranges, SUM, AVG, COUNT, IF, LOOKUP, cross-table references, and note properties. GFM still requires a header and single-line cells and provides column-level alignment. Implement the formula engine as a deterministic, offline Rust library with cycle detection. Target around 2,000 rows for v1.
 
-Grid pohled: klávesnice jako v tabulkovém procesoru, výběr, kopírování TSV, řazení a filtry (jen zobrazení), vzorce (A1 odkazy, rozsahy, SUM, AVG, COUNT, IF, LOOKUP, odkazy mezi tabulkami a na vlastnosti poznámek), podmíněné formátování, export CSV a XLSX. Omezení GFM zůstávají: hlavička vždy, jednořádkové buňky, zarovnání po sloupcích. Vzorcový engine je Rust knihovna, deterministická, bez sítě, s detekcí cyklů. Cíl v1: asi 2 000 řádků.
+## 10. Bases and database views
 
-## 10. Bases a databázové pohledy
+Read and write a subset of Obsidian Bases `.base` YAML files, including filters, properties, formulas, and table, card, and list views. 🔬 Use the current Obsidian specification to prototype the parser. Preserve unknown keys. Add board and calendar extensions through keys Obsidian ignores. Tasks, the homepage, and views use the same query engine.
 
-Podpora souborů `.base` (formát Obsidian Bases, YAML): čtení a zápis podmnožiny (filtry, vlastnosti, vzorce, pohledy tabulka, karty, seznam). 🔬 Spike: stáhnout aktuální specifikaci z dokumentace Obsidianu a postavit parser. Neznámé klíče zachovat. Naše rozšíření (Board, Kalendář) jako klíče, které Obsidian ignoruje. Stejný query engine slouží úkolům, Homepage i pohledům.
+## 11. Canvas and drawings
 
-## 11. Canvas a kresby
+**Canvas.** Read and write the open JSON Canvas format described at jsoncanvas.org. Support text, file, link, and group nodes, plus edges. Preserve unknown fields. Render the native editor with the GPU or a canvas.
 
-**Canvas**: JSON Canvas (`.canvas`, otevřená specifikace jsoncanvas.org), uzly text, soubor, odkaz, skupina a hrany. Čtení a zápis beze ztráty neznámých polí. Nativní canvas editor vykreslovaný na GPU nebo canvas.
-
-**Excalidraw**: integrovaný editor (komponenta s licencí MIT, což je další důvod pro webview UI). Nativní formát `.excalidraw` (JSON), import a export `.excalidraw.md` z pluginu Obsidianu best-effort. Embed `![[kresba.excalidraw]]` zobrazuje SVG. ❓ OPEN-3: ukládat vedle i `.svg` náhled pro zobrazení mimo appku?
+**Excalidraw.** Integrate the MIT-licensed editor, which is another reason to use a webview. Use the native `.excalidraw` JSON format and provide best-effort import and export of the Obsidian plugin's `.excalidraw.md`. Render `![[drawing.excalidraw]]` as SVG. ❓ OPEN-3 asks whether to also save an adjacent `.svg` preview for external viewing.
 
 ## 12. Homepage
 
-Opinionated úvodní obrazovka: timeline poznámek (nedávné, denní), dnešní a prošlé úkoly, kalendář týdne a měsíce, rychlý záchyt.
+The homepage has a timeline of recent and daily notes, tasks due today and overdue tasks, week and month calendars, and quick capture.
 
-Konektory jsou vestavěné za traitem `Connector`. V1: kalendář přes ICS/CalDAV a Google Calendar (OAuth). Později e-mail, GitHub a další. Z události lze jedním příkazem vytvořit poznámku ze šablony (název, čas, účastníci, odkaz) s `event_uid` ve frontmatteru, aby nevznikaly duplicity. Tokeny v systémovém úložišti klíčů.
+Built-in connectors implement a `Connector` trait. V1 includes ICS or CalDAV and Google Calendar through OAuth. Email, GitHub, and others can follow. A single command creates a note from an event template with the name, time, participants, and link. Store `event_uid` in frontmatter for deduplication and tokens in the system keychain.
 
-## 13. Git historie ✅
+## 13. Git history ✅
 
-Spravovaný vault je git repozitář a historie je vestavěná funkce, ne plugin.
+A managed vault is a Git repository with built-in history.
 
-- **Auto-commit**: debounce při nečinnosti (výchozí 30 s) a při zavření nebo přepnutí poznámky. Zpráva generovaná, např. „edit: Poznámka.md“. Autor commitu označuje zdroj (uživatel vs. agent, např. Hermes), takže změny agenta lze filtrovat a hromadně vrátit.
-- **UI**: historie poznámky (seznam verzí, diff po řádcích a slovech, náhled, obnovení verze), timeline celého vaultu, obnovení smazané poznámky přes git, volitelně blame.
-- **Externí vault**: pokud už je git repozitář, appka necommituje bez výslovného souhlasu. Jinak nabídne inicializaci.
-- `.app/` a velké binárky v ignore. Git LFS ve v1 ne.
-- Git je historie a záloha, ne transport sync. Volitelně git remote jako záložní push. Synchronizace mezi zařízeními jde přes sync protokol (sekce 14).
-- Implementace: 🔬 vyhodnotit `gix` (čisté Rust) vs `git2` (libgit2) včetně překladu pro iOS a Android. Za abstrakcí `History` trait, začít s tím, co funguje na všech cílech.
-- Příkazy: `history.list`, `history.diff`, `history.restore`, `history.snapshot` (pojmenovaný bod).
+- **Automatic commits.** Debounce writes during idle time, with a default of 30 seconds. Also commit when a note is closed or switched. Generate a message such as `edit: Note.md`. The commit author identifies the user or agent, such as Hermes, so users can filter or revert agent changes in bulk.
+- **UI.** Show note history with versions, line and word diffs, previews, and restore. Provide a vault timeline and restore deleted notes through Git. Blame is optional.
+- **External vault.** Ask for explicit consent before committing to an existing Git repository. Offer initialization when needed.
+- Ignore `.app/` and large binaries. Git LFS is deferred past v1.
+- Use Git for history and backup, with an optional push to a remote. Device synchronization uses the protocol in section 14.
+- 🔬 Evaluate pure Rust `gix` and libgit2-based `git2`, including builds for iOS and Android. Put the implementation behind a `History` trait and start with the option that works across target platforms.
+- Commands include `history.list`, `history.diff`, `history.restore`, and `history.snapshot` for a named checkpoint.
 
 ## 14. Sync ✅
 
-- **Server**: Rust (axum), self-host jedním binárem nebo Dockerem. Klient mluví se serverem přes `SyncBackend` trait, aby šly později přidat implementace třetích stran (WebDAV, S3, složka).
-- **Protokol v1**: souborový, hash-based (manifest verzí), resumovatelný přenos, mazání jako tombstone.
-- **Konflikty**: 3-way merge textu nad společným základem (verze ze sdílené historie). Když selže, vznikne deterministická konfliktní kopie `Název (konflikt zařízení, datum).md`. Nic se nepřepisuje potichu.
-- Živá kolaborace a CRDT (Loro nebo yrs) až později a jen pro text.
-- **Šifrování**: TLS vždy. ❓ OPEN-4: E2EE. Pokud ano, server nevidí obsah. Doporučení: indexovat vždy na klientovi, server jen ukládá soubory.
-- **Autentizace**: odvolatelné tokeny zařízení, párování kódem nebo QR.
+- **Server.** Use Rust and axum. Support self-hosting through a single binary or Docker. The client uses a `SyncBackend` trait so WebDAV, S3, or a folder backend can be added later.
+- **V1 protocol.** Use file-level sync with a hash-based version manifest, resumable transfer, and tombstones for deletions.
+- **Conflicts.** Use a three-way text merge against a common version from shared history. If the merge fails, create a deterministic conflict copy named `Title (conflict device, date).md`. Avoid silent overwrites.
+- Defer live collaboration and text-only CRDTs such as Loro or yrs.
+- **Encryption.** Always use TLS. ❓ OPEN-4 asks whether to offer end-to-end encryption so the server cannot read content. Prefer client-side indexing and file storage on the server.
+- **Authentication.** Use revocable device tokens with code or QR pairing.
 
-## 15. Vyhledávání, RAG a grafy
+## 15. Search, RAG, and graphs
 
-- **Fulltext**: BM25 (tantivy nebo SQLite FTS5, 🔬 vybrat podle nároků na mobilu). Hybridní dotaz = BM25 + vektory + rerank.
-- **Sémantika**: chunkování podle nadpisů a bloků, embeddingy lokálně (ONNX nebo candle, malý vícejazyčný model, musí umět češtinu) nebo přes zvoleného poskytovatele. Vektorový index je odvozený, na každém zařízení zvlášť, nesyncuje se.
-- **Wiki graf**: explicitní odkazy, tagy, backlinky. Layout (Barnes-Hut) v Rustu nebo WASM, vykreslení na GPU. Cíl 10 000 uzlů plynule, lokální graf kolem aktuální poznámky.
-- **RAG graf**: sémantické hrany (top-k podobné poznámky a chunky nad prahem), shluky témat, volitelně extrakce entit pomocí LLM (opt-in). Přepínač nebo překryv s wiki grafem.
-- Odpovědi AI citují zdroje (poznámka + blok), klik otevře místo.
+- **Full-text search.** Use BM25 through Tantivy or SQLite FTS5. 🔬 Choose based on mobile resource needs. Hybrid search combines BM25, vectors, and reranking.
+- **Semantic search.** Chunk by headings and blocks. Generate embeddings locally through ONNX or Candle with a small multilingual model that supports Czech, or through a selected provider. Each device builds its own derived vector index.
+- **Wiki graph.** Use explicit links, tags, and backlinks. Compute a Barnes–Hut layout in Rust or WASM and render it on the GPU. Target smooth navigation with 10,000 nodes and offer a local graph around the current note.
+- **RAG graph.** Use semantic edges for the top-k similar notes and chunks above a threshold, topic clusters, and opt-in LLM entity extraction. Offer switching between or overlaying the wiki and RAG graphs.
+- AI answers cite the source note and block. Clicking a citation opens the location.
 
-## 16. AI a agentní rozhraní
+## 16. AI and agent interfaces
 
-- **Poskytovatelé**: Anthropic, OpenAI-kompatibilní, lokální (Ollama, llama.cpp). Klíče a modely nastavuje uživatel, žádná povinná cloud služba.
-- **V appce**: postranní panel (chat nad vaultem) a inline akce (shrň, přepiš, extrahuj úkoly, navrhni odkazy), vždy jako návrh nebo diff k potvrzení.
-- **Externí agenti (Hermes)**: tentýž registr příkazů vystavený jako CLI, MCP přes stdio (`app mcp`) a MCP přes streamable HTTP s tokenem. Hermes ho zapíše do `~/.hermes/config.yaml` v sekci `mcp_servers`. Čtení je povolené i přímo ze souborů, zápisy jdou přes jádro.
-- **Oprávnění**: tokeny s rozsahem (složky, read, write, delete). Mazání a hromadné změny jen s potvrzením nebo přes frontu ke schválení. Limit rychlosti, audit log a git commity s autorem agenta.
-- **Bezpečnost**: obsah poznámek, webů a e-mailů je nedůvěryhodný vstup (prompt injection). Nástroje nesmí z obsahu získat vyšší práva a destruktivní akce nikdy neběží automaticky.
+- **Providers.** Support Anthropic, OpenAI-compatible providers, and local providers such as Ollama and llama.cpp. Users choose their keys and models. Cloud services are optional.
+- **In the app.** Offer chat over the vault in a sidebar and inline actions for summarizing, rewriting, extracting tasks, and proposing links. Present edits as proposals or diffs for confirmation.
+- **External agents such as Hermes.** Expose the same command registry through the CLI, MCP over stdio through `app mcp`, and MCP over Streamable HTTP with a token. Hermes configures it under `mcp_servers` in `~/.hermes/config.yaml`. Agents can read files directly and write through the core.
+- **Permissions.** Scope tokens by folders and read, write, and delete actions. Deletions and bulk changes require confirmation or an approval queue. Apply rate limits, record an audit log, and identify the agent in Git commits.
+- **Security.** Treat note, web, and email content as untrusted input. Content cannot grant tool permissions. Destructive actions require explicit approval.
 
-## 17. Vzhled a UX
+## 17. Appearance and UX
 
-Reference vzhledu: screenshoty SolidCraftu v0.54.1 (hlavní okno, obrazovka Začátek, Předvolby), které má autor. Níže je popsáno, co z nich přebíráme. Screenshoty ukazují tmavý i světlý režim a z nich vychází náš výchozí tmavý a světlý motiv (viz Motivy).
+The original visual references are SolidCraft v0.54.1 screenshots held by the author. They show its main window, start screen, and preferences in light and dark modes. The following elements informed the visual direction and default themes.
 
-**Okno a ribbon**
+**Window and ribbon**
 
-- Horní lišta: logo a název, domů, menu Soubor, uložit, zpět a vpřed, záložky dokumentů s tlačítkem +, vpravo nastavení, nápověda, nahlásit chybu a verze (u nás navíc stav synchronizace).
-- Ribbon: řada záložek, aktivní záložka je plná modrá pilulka. Pod ní velká tlačítka s ikonou a popiskem, seskupená do skupin. Název skupiny je dole s rozbalovací šipkou. Vpravo pole Hledat příkazy se zkratkou (u nás Ctrl/Cmd+K).
-- Vlevo od ribbonu je volič pracovního prostoru s modrým proužkem nahoře. U nás pracovní prostory: Psaní, Úkoly, Plánování, Graf a výzkum, Kresba.
+- The top bar contains the logo and name, Home, File, Save, Undo and Redo, document tabs with an add button, and settings, help, a bug report link, the version, and sync status on the right.
+- The ribbon has a row of tabs and a solid blue pill for the active tab. Large labeled icon buttons sit in groups beneath it. Each group has a footer label with a dropdown arrow. Search Commands sits on the right with its Ctrl or Cmd+K shortcut.
+- The workspace picker sits to the left of the ribbon with a blue stripe along the top. Workspaces include Writing, Tasks, Planning, Graph and Research, and Drawing.
 
-**Panely a dialogy**
+**Panels and dialogs**
 
-- Plovoucí panely se zaoblenými rohy, jemným stínem a úchytem k přetažení. Prohlížeč je strom s ikonou oka a vyhledáváním (u nás Soubory, Osnova, Backlinky). Dole je panel Historie s přehráváním a časovou osou kroků (u nás Git historie, sekce 13).
-- Styl panelů je volba Plovoucí nebo Kompaktní. Rozvržení jsou pojmenované předvolby (Modelování, Načrt, Render, Kontrola, Klasické), uživatel si ukládá vlastní a vážou se na profil.
-- Příkaz otevře malý dialog ukotvený vpravo: název, jednořádkový popis, pole se zaostřením (modrý rámeček) a tlačítka Zrušit a OK.
-- Uprostřed dole je plovoucí lišta pohledu ve tvaru pilulky. U nás přepínání režimů editoru a ovládání grafu.
+- Floating panels have rounded corners, a subtle shadow, and a drag handle. The browser uses a tree with an eye icon and search. Views include Files, Outline, and Backlinks. The lower History panel has playback and a step timeline. See section 13 for Git history.
+- Panels offer Floating and Compact styles. Layouts are named presets such as Modeling, Sketch, Render, Review, and Classic. Profiles hold custom layouts.
+- A command opens a small dialog docked to the right with a title, one-line description, a focused field outlined in blue, and Cancel and OK buttons.
+- A floating pill-shaped toolbar at the bottom center switches editor modes and controls the graph.
 
-**Obrazovka Soubor (backstage)**
+**File screen**
 
-- Široké sytě modré levé menu se zkratkami v monospace písmu zarovnanými vpravo a odkazem Zpět na dokument (Esc).
-- Vpravo velké karty akcí (Nový, Otevřít, Importovat), seznam Nedávné a galerie Ukázky s náhledy. U nás: nový vault, externí vault, import z Obsidianu, nedávné vaulty, ukázkový vault.
+- A wide saturated blue left menu shows right-aligned shortcuts in monospace and a Back to Document action mapped to Esc.
+- Action cards on the right provide New, Open, and Import, followed by a Recent list and a Sample gallery with previews. Adapt these to new vaults, external vaults, Obsidian imports, recent vaults, and a sample vault.
 
-**Předvolby**
+**Preferences**
 
-- Modální okno s vyhledáváním (Ctrl F), levou navigací po skupinách (Zobrazení, Práce, Vstup, Prodloužit), segmentovanými přepínači a zaškrtávátky, dole volba profilu. SolidCraft tu má i skupinu Asistent, u nás nastavení AI.
+- A modal provides search through Ctrl+F, left navigation for groups such as Display, Work, Input, and Extensions, segmented controls and checkboxes, and a profile picker at the bottom. Include an AI settings group.
 
-**Obecný charakter**
+**Visual style**
 
-Tmavý režim: modrošedé pozadí, povrchy panelů o stupeň světlejší, jeden modrý akcent. Světlý režim: téměř bílé až světle šedé pozadí, bílé panely a karty s jemným šedým okrajem, tmavě modrý text a stejný modrý akcent. V obou režimech zůstává horní lišta tmavá a levé menu obrazovky Soubor sytě modré (v tmavém režimu tlumenější, ve světlém jasnější). Vybraná položka nebo karta má modrý rámeček a modrou výplň (ve světlém režimu světlou, v tmavém tmavou). Další barvy se používají jen s významem (osy X, Y, Z v ViewCube; u nás priorita a stav úkolů). Hustá, ale vzdušná bezpatková typografie, jemné okraje, zaoblené rohy, čeština jako výchozí jazyk UI. Všechno je dostupné klávesovou zkratkou nebo vyhledáním příkazu.
+Dark mode uses a blue-gray background, slightly lighter panels, and one blue accent. Light mode uses an almost-white or light gray background, white panels and cards with subtle gray borders, dark blue text, and the same blue accent. The top bar stays dark in both modes. The left menu in the File screen stays blue, with a muted shade in dark mode and a brighter shade in light mode. Selected items and cards use a blue border and fill suited to the theme. Reserve other colors for meaningful distinctions such as task priority and status. Use compact, legible sans-serif typography, subtle borders, and rounded corners. Make commands accessible through shortcuts or command search.
 
-**Motivy ✅**
+**Themes ✅**
 
-- Základ: výchozí tmavý a světlý motiv podle SolidCraftu (viz Obecný charakter), každý ve variantách podle akcentové barvy (modrá výchozí, dále zelená, fialová, oranžová, červená, růžová, tyrkysová). Akcent jemně ovlivní i odstín povrchů.
-- Komunitní palety jako vestavěné motivy: Catppuccin (Latte, Frappé, Macchiato, Mocha), Dracula, dále Nord, Gruvbox, Solarized, Tokyo Night a Rosé Pine. Licence palet ověřit.
-- Design tokeny jsou sémantické: povrch, zvýšený povrch, okraj, text, tlumený text, akcent, úspěch, varování, chyba, výběr, odkaz. K nim doménové tokeny: priority a stavy úkolů, barvy chipů, uzly a hrany grafů (wiki i RAG), zvýraznění hledání, barvy kódu. Motiv je soubor (TOML nebo JSON) s paletou a mapováním na tokeny.
-- Vlastní motiv uživatel přidá souborem. Z pojmenované palety (jako u Catppuccin) se tokeny odvodí automaticky šablonou mapování a lze je ručně přepsat.
-- Volba Podle systému přepíná dvojici motivů (např. Latte a Mocha). Akcent je nezávislý na motivu.
-- Při načtení motivu se kontroluje kontrast (WCAG AA) a nečitelné kombinace se hlásí.
-- Motiv platí všude: editor, tabulky, graf, canvas, Excalidraw (jeho světlý a tmavý režim se mapuje na motiv), kód, kalendář, web i mobil. Motiv a rozvržení panelů jsou součástí profilu nastavení.
+- Start with the light and dark defaults described above. Include accent variants for blue by default, plus green, purple, orange, red, pink, and turquoise. The accent subtly tints surfaces.
+- Consider Catppuccin (Latte, Frappé, Macchiato, and Mocha), Dracula, Nord, Gruvbox, Solarized, Tokyo Night, and Rosé Pine as built-in community themes. Verify palette licenses.
+- Semantic design tokens cover surface, raised surface, border, text, muted text, accent, success, warning, error, selection, and links. Domain tokens cover task priority and status, chip colors, wiki and RAG graph nodes and edges, search highlighting, and code colors. A theme uses a TOML or JSON file with a palette and token mapping.
+- Users can add a custom theme file. Named palettes such as Catppuccin derive tokens from a mapping template and support manual overrides.
+- Follow System switches between a theme pair such as Latte and Mocha. Accent selection is independent.
+- Validate theme contrast against WCAG AA when loading and report unreadable combinations.
+- The theme applies to the editor, tables, graphs, canvas, Excalidraw light and dark modes, code, calendar, web, and mobile. Store the theme and panel layout in the settings profile.
 
-UX: čeština a angličtina od začátku (i18n), přístupnost (klávesnice, kontrasty, čtečky obrazovky). Mobil: spodní lišta, gesta, rychlý záchyt.
+The prototype uses English. Iris will add i18n keys in a later pass so additional UI languages can use localized copy. Support keyboard navigation, appropriate contrast, and screen readers. Mobile UX includes a bottom bar, gestures, and quick capture.
 
-## 18. Výkon a kvalita
+## 18. Performance and quality
 
-Cíle: start desktopu pod 1 s, otevření poznámky pod 50 ms, psaní bez zpoždění (pod 16 ms na klávesu) v poznámce o 50 000 slovech, inkrementální indexace vaultu o 10 000 poznámkách pod 3 s po startu, vyhledávání pod 50 ms. Testy: round-trip korpus, property testy parserů, testy sync konfliktů, benchmarky v CI.
+Target desktop startup under one second, note opening under 50 ms, typing latency under 16 ms per key in a 50,000-word note, incremental indexing of a 10,000-note vault within three seconds after startup, and search under 50 ms. Use a round-trip corpus, parser property tests, sync conflict tests, and CI benchmarks.
 
-## 19. Fáze
+## 19. Phases
 
-- **Fáze 0, spiky (2 až 3 týdny)**: UI stack (OPEN-1), round-trip korpus a parser, serializace úkolů, výběr gitové knihovny. Výstup: ADR zápisy.
-- **Fáze 1, jádro + CLI + MCP**: vault, parser, index, wikilinky a backlinky, inline úkoly + query, git auto-commit, BM25. Výstup: Hermes pracuje s vaultem přes MCP.
-- **Fáze 2, desktop**: WYSIWYG editor, ribbon, úkoly (obě formy + povýšení), Homepage bez konektorů, historie v UI, wiki graf.
-- **Fáze 3**: server, sync, web, spravovaný vault.
-- **Fáze 4**: mobil (iOS, Android), notifikace, rychlý záchyt.
-- **Fáze 5**: embeddingy, hybridní search, RAG chat, RAG graf.
-- **Fáze 6**: tabulky se vzorci, Bases, JSON Canvas, Excalidraw, konektory kalendářů.
+- **Phase 0, spikes over two to three weeks.** Evaluate the UI stack (OPEN-1), round-trip corpus and parser, task serialization, and Git library. Record the results in ADRs.
+- **Phase 1, core, CLI, and MCP.** Implement the vault, parser, index, wikilinks and backlinks, inline tasks and queries, automatic Git commits, and BM25. Hermes can use the vault over MCP.
+- **Phase 2, desktop.** Implement the WYSIWYG editor, ribbon, both task forms and promotion, homepage without connectors, history UI, and wiki graph.
+- **Phase 3.** Server, sync, web, and managed vault.
+- **Phase 4.** iOS and Android, notifications, and quick capture.
+- **Phase 5.** Embeddings, hybrid search, RAG chat, and the RAG graph.
+- **Phase 6.** Tables with formulas, Bases, JSON Canvas, Excalidraw, and calendar connectors.
 
-Definice hotovo pro každou fázi: funkce + testy + round-trip bez regresí + dokumentace.
+Each phase is complete when its features, tests, regression-free round trips, and documentation are in place.
 
-## 20. Pravidla pro implementačního agenta
+## 20. Implementation guidance
 
-1. Před kódem přečti tento dokument. Změny architektury zapisuj jako ADR do `docs/decisions/`.
-2. Nepřekračuj aktuální fázi. Věci z pozdějších fází jen jako rozhraní a traity.
-3. Každý zápis do vaultu jde přes jádro. Žádné přímé zápisy z UI vrstvy.
-4. Každá nová konstrukce formátu: parser + serializér + round-trip test + test na neznámé konstrukce.
-5. Žádné `unwrap` ani `panic` v cestách se zápisem. Chyby vracet typované. Ztráta dat je blocker.
-6. Malé commity, zelené CI (fmt, clippy, testy, benchmarky). Mobil a WASM se překládají v CI od fáze 0.
-7. Nejasné nebo chybějící zapiš do Otevřených otázek, nehádej.
-8. Nové závislosti preferuj udržované a permisivně licencované, každou zdůvodni v ADR.
+1. Read this document before coding. Record architectural changes in ADRs under `docs/decisions/`.
+2. Stay within the current phase. Use interfaces and traits for features from later phases.
+3. Route every vault write through the core.
+4. A new format construct needs a parser, serializer, round-trip test, and unknown-construct test.
+5. Return typed errors in write paths and avoid `unwrap` and `panic`. Data loss blocks release.
+6. Keep commits small and CI green across formatting, Clippy, tests, and benchmarks. Compile mobile and WASM in CI from phase 0.
+7. Record ambiguous or missing requirements under Open questions before deciding.
+8. Prefer maintained, permissively licensed dependencies and justify each new dependency in an ADR.
 
-## 21. Otevřené otázky
+## 21. Open questions
 
-OPEN-1 UI stack · OPEN-2 uložení metadat tabulek · OPEN-3 SVG náhled kreseb · OPEN-4 E2EE · OPEN-5 výchozí motiv a akcentová barva · název produktu · licence jádra a serveru a financování serveru · embeddingový model · verze a podmnožina Bases · chování opakujících se poznámkových úkolů · externí vault na iOS.
+OPEN-1 UI stack · OPEN-2 table metadata storage · OPEN-3 SVG previews for drawings · OPEN-4 end-to-end encryption · OPEN-5 default theme and accent color · product name · core and server licenses and server funding · embedding model · Bases version and subset · recurrence behavior for task notes · external vaults on iOS.

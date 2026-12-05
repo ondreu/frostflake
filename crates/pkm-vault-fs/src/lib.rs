@@ -15,12 +15,22 @@ use cap_std::{
 use cap_tempfile::TempFile;
 use pkm_core::{EditError, Note, Revision};
 
+mod batch;
+mod search;
+pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
+pub use search::{Citation, CitationResult, SearchHit, SearchPage};
+
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug)]
 pub enum VaultError {
     InvalidNotePath,
     NotRegularFile,
+    InvalidCursor,
+    CursorExpired,
+    BatchUnavailable,
+    InvalidBatch,
+    BatchIdReused,
     Io(io::Error),
     Edit(EditError),
 }
@@ -30,6 +40,19 @@ impl fmt::Display for VaultError {
         match self {
             Self::InvalidNotePath => formatter.write_str("expected a relative Markdown path"),
             Self::NotRegularFile => formatter.write_str("note must be a regular file"),
+            Self::InvalidCursor => formatter.write_str("invalid search cursor"),
+            Self::CursorExpired => {
+                formatter.write_str("search results changed; start a new search")
+            }
+            Self::BatchUnavailable => {
+                formatter.write_str("configure PKM_BATCH_STATE outside the vault")
+            }
+            Self::InvalidBatch => {
+                formatter.write_str("expected 1–6 items with unique nonempty IDs")
+            }
+            Self::BatchIdReused => {
+                formatter.write_str("batch ID was already used with a different request")
+            }
             Self::Io(error) => fmt::Display::fmt(error, formatter),
             Self::Edit(error) => fmt::Display::fmt(error, formatter),
         }
@@ -42,6 +65,29 @@ impl std::error::Error for VaultError {
             Self::Io(error) => Some(error),
             Self::Edit(error) => Some(error),
             _ => None,
+        }
+    }
+}
+
+impl VaultError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidNotePath => "invalid_note_path",
+            Self::NotRegularFile => "not_regular_file",
+            Self::InvalidCursor => "invalid_cursor",
+            Self::CursorExpired => "cursor_expired",
+            Self::BatchUnavailable => "batch_unavailable",
+            Self::InvalidBatch => "invalid_batch",
+            Self::BatchIdReused => "idempotency_key_reuse",
+            Self::Edit(EditError::StaleRevision { .. }) => "conflict",
+            Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
+            Self::Io(error) => match error.kind() {
+                io::ErrorKind::NotFound => "note_not_found",
+                io::ErrorKind::InvalidData => "invalid_note_encoding",
+                io::ErrorKind::PermissionDenied => "permission_denied",
+                io::ErrorKind::AlreadyExists => "note_exists",
+                _ => "vault_io_error",
+            },
         }
     }
 }
@@ -60,6 +106,7 @@ impl From<EditError> for VaultError {
 
 pub struct Vault {
     root: Dir,
+    batch_store: Option<batch::BatchStore>,
 }
 
 impl Vault {
@@ -67,6 +114,7 @@ impl Vault {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
         Ok(Self {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
+            batch_store: None,
         })
     }
 
@@ -89,7 +137,22 @@ impl Vault {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
-        let (directory, name) = self.note_location(path.as_ref())?;
+        let _journal_guard = self
+            .batch_store
+            .as_ref()
+            .map(batch::BatchStore::lock)
+            .transpose()?;
+        self.edit_locked(path.as_ref(), expected_revision, range, replacement)
+    }
+
+    fn edit_locked(
+        &self,
+        path: &Path,
+        expected_revision: Revision,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> Result<Note, VaultError> {
+        let (directory, name) = self.note_location(path)?;
         let (note, permissions) = load_note(&directory, name)?;
         let edited = note.apply_edit(expected_revision, range, replacement)?;
         if edited != note {
@@ -190,23 +253,23 @@ mod tests {
     fn notices_external_save_after_staging() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = tempfile::tempdir()?;
         let note_path = fixture.path().join("note.md");
-        fs::write(&note_path, "původní")?;
+        fs::write(&note_path, "original")?;
         let vault = Vault::open(fixture.path())?;
         let (directory, name) = vault.note_location(Path::new("note.md"))?;
         let (original, permissions) = load_note(&directory, name)?;
-        let revised = original.apply_edit(original.revision(), 0..0, "navržené ")?;
+        let revised = original.apply_edit(original.revision(), 0..0, "proposed ")?;
         let staged = stage_note(&directory, &revised, permissions)?;
 
         let outside_save = fixture.path().join("outside-save.tmp");
-        fs::write(&outside_save, "upravené zvenčí")?;
+        fs::write(&outside_save, "edited externally")?;
         fs::rename(outside_save, &note_path)?;
 
-        let actual = Note::from_source("upravené zvenčí".to_owned()).revision();
+        let actual = Note::from_source("edited externally".to_owned()).revision();
         assert!(matches!(
             commit_note(staged, &directory, name, original.revision()),
             Err(VaultError::Edit(EditError::StaleRevision { actual: revision })) if revision == actual
         ));
-        assert_eq!(fs::read_to_string(note_path)?, "upravené zvenčí");
+        assert_eq!(fs::read_to_string(note_path)?, "edited externally");
         assert_eq!(fixture.path().read_dir()?.count(), 1);
         Ok(())
     }

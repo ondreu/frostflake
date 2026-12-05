@@ -1,0 +1,24 @@
+{
+  "productName": "Rust PKM",
+  "version": "0.1.0",
+  "identifier": "cz.rustpkm.desktop",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{
+      "title": "Rust PKM",
+      "width": 960,
+      "height": 700,
+      "minWidth": 550,
+      "minHeight": 480
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}
