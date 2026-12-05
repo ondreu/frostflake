@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { byteRange, visibleSource } from "../src/selection.ts";
 
 test("maps a browser selection to exact source bytes across mixed line endings", () => {
-  const source = "\uFEFF# Today\r\n\r\nOriginal 🧪 text.\r- [ ] [[Research]]\n";
+  const source = "\uFEFF# Today\r\n\r\nRésumé 🧪 text.\r- [ ] [[Research]]\n";
   const originalBytes = Buffer.from(source);
   const display = visibleSource(source);
-  assert.equal(display, "\uFEFF# Today\n\nOriginal 🧪 text.\n- [ ] [[Research]]\n");
+  assert.equal(display, "\uFEFF# Today\n\nRésumé 🧪 text.\n- [ ] [[Research]]\n");
 
-  const oldText = "Original 🧪";
+  const oldText = "Résumé 🧪";
   const start = display.indexOf(oldText);
   const { startByte, endByte } = byteRange(source, { start, end: start + oldText.length });
   assert.equal(originalBytes.subarray(startByte, endByte).toString(), oldText);
@@ -25,5 +25,5 @@ test("maps a selected newline to the entire CRLF and rejects split surrogate pai
     startByte: 1,
     endByte: 3,
   });
-  assert.throws(() => byteRange("a\r\n🧪", { start: 2, end: 3 }), /character boundary/);
+  assert.throws(() => byteRange("a\r\n🧪", { start: 2, end: 3 }), /character boundaries/);
 });

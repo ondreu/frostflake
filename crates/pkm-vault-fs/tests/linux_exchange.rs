@@ -13,9 +13,9 @@ use rustix::fs::{RenameFlags, XattrFlags, fgetxattr, fsetxattr, renameat_with};
 
 const NOTE: &str = "note.md";
 const RECOVERY: &str = "displaced.md";
-const ORIGINAL: &str = "\u{feff}Původní\r\n";
-const PROPOSED: &str = "\u{feff}Navržená úprava\r\n";
-const EXTERNAL: &str = "\u{feff}Upraveno zvenčí\r\n";
+const ORIGINAL: &str = "\u{feff}Original résumé\r\n";
+const PROPOSED: &str = "\u{feff}Proposed résumé\r\n";
+const EXTERNAL: &str = "\u{feff}External résumé\r\n";
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -169,5 +169,23 @@ fn vault_edit_keeps_ownership_mode_and_extended_attributes()
     assert_eq!(&buffer[..length], b"keep me");
     assert_eq!(fgetxattr(&updated, "user.empty", &mut buffer[..])?, 0);
     assert_eq!(fs::read(fixture.note())?, PROPOSED.as_bytes());
+    Ok(())
+}
+
+#[test]
+fn vault_edit_rejects_set_id_permissions() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let path = fixture.note();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o4640))?;
+    let before = fs::metadata(&path)?;
+    let vault = Vault::open(&fixture.vault)?;
+    let base = vault.read_note(NOTE)?;
+    let error = vault
+        .edit_note(NOTE, base.revision(), 0..base.source().len(), PROPOSED)
+        .unwrap_err();
+
+    assert_eq!(error.code(), "permission_denied");
+    assert_eq!(fs::read(&path)?, ORIGINAL.as_bytes());
+    assert_eq!(fs::metadata(path)?.mode(), before.mode());
     Ok(())
 }

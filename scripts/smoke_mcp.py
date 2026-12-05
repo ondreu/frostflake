@@ -72,14 +72,14 @@ async def connect(command, root, *, writable=False):
         assert process.returncode == 0, process.returncode
 
 
-async def smoke(command, root):
+async def smoke(command, root, *, batches=False, recovery=False):
     note = root / "Today.md"
-    source = "\ufeff# Today\r\n\r\nOriginal text.\r\n- [ ] [[Research]] [x-import:: keep]\r\n"
+    source = "\ufeff# Today\r\n\r\nRésumé text.\r\n- [ ] [[Research]] [x-import:: preserve]\r\n"
     note.write_bytes(source.encode())
     async with connect(command, root) as client:
         tools = (await client.result("tools/list", {}))["tools"]
-        assert {tool["name"] for tool in tools} == {"read_note", "resolve_citation", "search"}, tools
-        assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
+        assert {tool["name"] for tool in tools} == {"read_note", "search", "resolve_citation"}, tools
+        assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -87,13 +87,20 @@ async def smoke(command, root):
             "start_byte": 0, "end_byte": 0, "replacement": "Blocked.",
         }})
         assert "error" in denied or denied["result"]["isError"] is True, denied
+        search = (await client.tool("search", {"query": "resume"}))["structuredContent"]
+        assert search["hits"][0]["excerpt"] == "Résumé text.", search
     assert note.read_bytes() == source.encode()
 
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
-        assert {tool["name"] for tool in tools} == {"read_note", "edit_note", "resolve_citation", "search"}, tools
+        expected = {"read_note", "edit_note", "search", "resolve_citation"}
+        if batches:
+            expected.add("apply_batch")
+        if recovery:
+            expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery"})
+        assert {tool["name"] for tool in tools} == expected, tools
         original = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
-        old_text = "Original text"
+        old_text = "Résumé text"
         start = source.encode().index(old_text.encode())
         patch = {
             "path": note.name,
@@ -104,6 +111,11 @@ async def smoke(command, root):
         }
         updated_text = source.replace(old_text, patch["replacement"])
         updated = (await client.tool("edit_note", patch))["structuredContent"]
+        if recovery:
+            record_id = updated.pop("recovery_id")
+            report = (await client.tool("read_recovery", {"id": record_id}))["structuredContent"]
+            assert report["status"] == "applied", report
+            assert report["displaced"]["source"] == source, report
         assert updated["source"] == updated_text, updated
         assert updated["revision"] != original["revision"], updated
         assert note.read_bytes() == updated_text.encode()
@@ -123,10 +135,156 @@ async def smoke(command, root):
         assert list(root.iterdir()) == [note]
 
 
+async def batch_smoke(command, root):
+    daily = root / "Today.md"
+    source = "\ufeff# Today\r\nOriginal résumé review of a résumé.\r\n"
+    daily.write_bytes(source.encode())
+    async with connect(command, root, writable=True) as client:
+        before = (await client.tool("search", {"query": "resume review", "limit": 1}))["structuredContent"]
+        citation = before["hits"][0]["citation"]
+        assert citation["path"] == daily.name, before
+        expected = citation["revision"]
+        batch = {
+            "batch_id": "synthetic-research",
+            "items": [
+                {"item_id": "source", "path": "Résumé Review.md", "operation": {
+                    "kind": "create", "source": "Research résumé review.\nSource [[Today]].\n"
+                }},
+                {"item_id": "task", "path": daily.name, "operation": {
+                    "kind": "append_task", "expected_revision": expected,
+                    "line": "- [ ] Verify [[Résumé Review]] 📅 2026-12-06"
+                }},
+                {"item_id": "old", "path": daily.name, "operation": {
+                    "kind": "edit", "expected_revision": expected,
+                    "start_byte": 0, "end_byte": 0, "replacement": "Stale draft"
+                }},
+                {"item_id": "duplicate", "path": "résumé  review.md", "operation": {
+                    "kind": "create", "source": "Duplicate content"
+                }},
+                {"item_id": "candidate", "path": "resume review.md", "operation": {
+                    "kind": "create", "source": "Candidate with a different spelling"
+                }},
+            ],
+        }
+        async with connect(command, root, writable=True) as competing_client:
+            first, second = await asyncio.gather(
+                client.tool("apply_batch", batch), competing_client.tool("apply_batch", batch)
+            )
+        original = first["structuredContent"]
+        assert original == second["structuredContent"], (first, second)
+        assert [item["status"] for item in original["items"]] == [
+            "applied", "applied", "rejected", "rejected", "rejected"
+        ], original
+        conflict, duplicate, candidate = original["items"][2:]
+        assert conflict["reason"] == "conflict" and conflict["expected_revision"] == expected, conflict
+        assert conflict["current_revision"] == original["items"][1]["revision"], conflict
+        assert duplicate["reason"] == "equivalent_exists", duplicate
+        assert candidate["reason"] == "equivalent_candidate", candidate
+        assert duplicate["related_path"] == candidate["related_path"] == batch["items"][0]["path"]
+        assert (await client.tool("resolve_citation", citation))["structuredContent"]["status"] == "stale"
+        task = batch["items"][1]
+        duplicate_task = await client.tool("apply_batch", {
+            "batch_id": "already-present",
+            "items": [{**task, "operation": {
+                **task["operation"], "expected_revision": original["items"][1]["revision"],
+            }}],
+        })
+        assert duplicate_task["structuredContent"]["items"][0]["reason"] == "task_exists", duplicate_task
+
+    # A new MCP process loads the same journal, even after an outside edit.
+    after = source + "- [ ] Verify [[Résumé Review]] 📅 2026-12-06\r\n"
+    assert daily.read_bytes() == after.encode()
+    edited = after.replace("Original résumé", "Updated résumé")
+    daily.write_bytes(edited.encode())
+    async with connect(command, root, writable=True) as client:
+        assert (await client.tool("apply_batch", batch))["structuredContent"] == original
+        changed = {**batch, "items": batch["items"][:1]}
+        reused = await client.tool("apply_batch", changed)
+        assert reused["structuredContent"] == {"error": "idempotency_key_reuse"}, reused
+        page = (await client.tool("search", {"query": "RESUME review", "limit": 1}))["structuredContent"]
+        hit = page["hits"][0]
+        assert "Updated" in hit["excerpt"], page
+        assert (await client.tool("resolve_citation", hit["citation"]))["structuredContent"] == {
+            "status": "current", "excerpt": hit["excerpt"]
+        }
+        cursor = page["next_cursor"]
+        second = (await client.tool("search", {"query": "RESUME review", "limit": 1, "cursor": cursor}))["structuredContent"]
+        assert second["hits"][0]["citation"] != hit["citation"], second
+        assert daily.read_bytes() == edited.encode()
+        daily.write_bytes(edited.replace("Updated", "Another").encode())
+        expired = await client.tool("search", {"query": "RESUME review", "limit": 1, "cursor": cursor})
+        assert expired["structuredContent"] == {"error": "cursor_expired"}, expired
+        assert sorted(path.name for path in root.iterdir()) == ["Résumé Review.md", "Today.md"]
+
+
+async def recovery_smoke(command, root):
+    note = root / "Daily.md"
+    note.write_text("# Daily\n")
+    async with connect(command, root, writable=True) as client:
+        base = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
+        batch = {"batch_id": "recovery-batch", "items": [{
+            "item_id": "task", "path": note.name, "operation": {
+                "kind": "append_task", "expected_revision": base["revision"],
+                "line": "- [ ] Review the fixture",
+            },
+        }]}
+        with note.open("r+") as writer:
+            applied = (await client.tool("apply_batch", batch))["structuredContent"]
+            result = applied["items"][0]
+            assert result["status"] == "applied", result
+            record_id = result["recovery_id"]
+            review = (await client.tool("read_recovery", {"id": record_id}))["structuredContent"]
+            assert review["displaced"]["source"] == "# Daily\n", review
+            writer.seek(0)
+            writer.write("An external edit from the previous inode\n")
+            writer.truncate()
+            writer.flush()
+        args = {"id": record_id, "review_revision": review["review_revision"]}
+        stale = await client.tool("acknowledge_recovery", args)
+        assert stale["structuredContent"] == {"error": "recovery_changed"}, stale
+
+    async with connect(command, root, writable=True) as client:
+        replay = (await client.tool("apply_batch", batch))["structuredContent"]
+        assert replay == applied, replay
+        detail = (await client.tool("read_recovery", {"id": record_id}))["structuredContent"]
+        assert detail["status"] == "needs_review", detail
+        assert detail["displaced"]["source"] == "An external edit from the previous inode\n"
+        assert detail["live"]["source"] == "# Daily\n- [ ] Review the fixture\n"
+        args = {"id": record_id, "review_revision": detail["review_revision"]}
+        confirmed = (await client.tool("acknowledge_recovery", args))["structuredContent"]
+        assert confirmed["acknowledged"] and confirmed["displaced"] == detail["displaced"]
+        assert confirmed["status"] == "needs_review", confirmed
+        live = confirmed["live"]
+        assert note.read_text() == live["source"]
+
+        end = len(live["source"].encode())
+        follow_up = await client.tool("edit_note", {
+            "path": note.name, "expected_revision": live["revision"],
+            "start_byte": end, "end_byte": end, "replacement": "Reviewed versions.\n",
+        })
+        assert not follow_up.get("isError"), follow_up
+        assert follow_up["structuredContent"]["recovery_id"] != record_id
+        assert note.read_text() == live["source"] + "Reviewed versions.\n"
+        retained = (await client.tool("read_recovery", {"id": record_id}))["structuredContent"]
+        assert retained["displaced"] == detail["displaced"], retained
+
+
 if __name__ == "__main__":
     command = sys.argv[1:]
     if not any("{vault}" in argument for argument in command):
         raise SystemExit(__doc__)
-    with TemporaryDirectory(prefix="pkm-mcp-") as directory:
-        asyncio.run(smoke(command, Path(directory)))
+    batches = any("{state}" in argument for argument in command)
+    recovery = any(argument.startswith("PKM_TEST_RECOVERY_STATE=") for argument in command)
+    with TemporaryDirectory(prefix="pkm-mcp-state-") as state:
+        command = [argument.replace("{state}", state) for argument in command]
+        with TemporaryDirectory(prefix="pkm-mcp-") as directory:
+            asyncio.run(smoke(command, Path(directory), batches=batches, recovery=recovery))
+        if batches:
+            with TemporaryDirectory(prefix="pkm-mcp-batch-") as directory:
+                asyncio.run(batch_smoke(command, Path(directory)))
+            print("MCP batch smoke passed: partial outcomes, restart and replay, deduplication, cursor and citations")
+        if recovery:
+            with TemporaryDirectory(prefix="pkm-mcp-recovery-") as directory:
+                asyncio.run(recovery_smoke(command, Path(directory)))
+            print("MCP recovery smoke passed: receipts, restart, late write and acknowledgment")
     print("MCP smoke test passed: read-only, save, read-back, external edit conflict")

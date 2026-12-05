@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, ffi::OsStr, io, os::unix::ffi::OsStrExt};
 
-use cap_std::fs::{File, MetadataExt, Permissions};
+use cap_std::fs::{File, MetadataExt, Permissions, PermissionsExt};
+use pkm_core::Note;
 use rustix::{
     fs::{
         Gid, Uid, XattrFlags, fchown, fgetxattr, fgetxattr_query, flistxattr, flistxattr_query,
@@ -10,6 +11,17 @@ use rustix::{
 };
 
 pub(super) fn copy(original: &File, staged: &File, permissions: Permissions) -> io::Result<()> {
+    let desired = attributes(original)?;
+    if permissions.mode() & 0o6000 != 0
+        || desired
+            .keys()
+            .any(|name| name == b"security.capability" || name.starts_with(b"trusted."))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "note has privileged file metadata",
+        ));
+    }
     let (uid, gid) = owner(original)?;
     if owner(staged)? != (uid, gid) {
         fchown(staged, Some(Uid::from_raw(uid)), Some(Gid::from_raw(gid)))?;
@@ -17,7 +29,6 @@ pub(super) fn copy(original: &File, staged: &File, permissions: Permissions) -> 
     staged.set_permissions(permissions)?;
 
     let existing = attributes(staged)?;
-    let desired = attributes(original)?;
     for (name, value) in &desired {
         if existing.get(name) != Some(value) {
             fsetxattr(staged, OsStr::from_bytes(name), value, XattrFlags::empty())?;
@@ -39,6 +50,20 @@ pub(super) fn verify(current: &File, staged: &File) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(super) fn fingerprint(file: &File) -> io::Result<String> {
+    let metadata = file.metadata()?;
+    let attributes: Vec<_> = attributes(file)?.into_iter().collect();
+    let encoded = serde_json::to_string(&(
+        metadata.uid(),
+        metadata.gid(),
+        metadata.mode(),
+        metadata.nlink(),
+        attributes,
+    ))
+    .map_err(io::Error::other)?;
+    Ok(Note::from_source(encoded).revision().to_string())
 }
 
 fn owner(file: &File) -> io::Result<(u32, u32)> {

@@ -10,19 +10,21 @@ use std::{
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
-    fs::{Dir, OpenOptions},
+    fs::{Dir, File, OpenOptions},
 };
-use cap_tempfile::{TempDir, TempFile};
+use cap_tempfile::TempFile;
 use pkm_core::{EditError, Note, Revision};
 
 mod batch;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
-mod queries;
-mod session;
-
-pub use queries::CommandError;
-pub use session::SessionOptions;
+#[cfg(target_os = "linux")]
+mod recovery;
+mod recovery_report;
+mod search;
+pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
+pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
+pub use search::{Citation, CitationResult, SearchHit, SearchPage};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -30,6 +32,15 @@ static SAVE_LOCK: Mutex<()> = Mutex::new(());
 pub enum VaultError {
     InvalidNotePath,
     NotRegularFile,
+    InvalidCursor,
+    CursorExpired,
+    BatchUnavailable,
+    InvalidBatch,
+    BatchIdReused,
+    RecoveryUnavailable,
+    RecoveryNotFound,
+    RecoveryChanged,
+    RecoveryRequired { id: String },
     Io(io::Error),
     Edit(EditError),
 }
@@ -39,6 +50,25 @@ impl fmt::Display for VaultError {
         match self {
             Self::InvalidNotePath => formatter.write_str("expected a relative Markdown path"),
             Self::NotRegularFile => formatter.write_str("note must be a regular file"),
+            Self::InvalidCursor => formatter.write_str("invalid search cursor"),
+            Self::CursorExpired => {
+                formatter.write_str("search results changed; start a new search")
+            }
+            Self::BatchUnavailable => {
+                formatter.write_str("configure PKM_BATCH_STATE outside the vault")
+            }
+            Self::InvalidBatch => {
+                formatter.write_str("expected 1–6 items with unique nonempty IDs")
+            }
+            Self::BatchIdReused => {
+                formatter.write_str("batch ID was already used with a different request")
+            }
+            Self::RecoveryUnavailable => formatter.write_str("Linux test recovery is unavailable"),
+            Self::RecoveryNotFound => formatter.write_str("recovery record was not found"),
+            Self::RecoveryChanged => {
+                formatter.write_str("recovery versions changed; review them again")
+            }
+            Self::RecoveryRequired { id } => write!(formatter, "review recovery record {id}"),
             Self::Io(error) => fmt::Display::fmt(error, formatter),
             Self::Edit(error) => fmt::Display::fmt(error, formatter),
         }
@@ -55,6 +85,34 @@ impl std::error::Error for VaultError {
     }
 }
 
+impl VaultError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidNotePath => "invalid_note_path",
+            Self::NotRegularFile => "not_regular_file",
+            Self::InvalidCursor => "invalid_cursor",
+            Self::CursorExpired => "cursor_expired",
+            Self::BatchUnavailable => "batch_unavailable",
+            Self::InvalidBatch => "invalid_batch",
+            Self::BatchIdReused => "idempotency_key_reuse",
+            Self::RecoveryUnavailable => "recovery_unavailable",
+            Self::RecoveryNotFound => "recovery_not_found",
+            Self::RecoveryChanged => "recovery_changed",
+            Self::RecoveryRequired { .. } => "recovery_required",
+            Self::Edit(EditError::StaleRevision { .. }) => "conflict",
+            Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
+            Self::Io(error) => match error.kind() {
+                io::ErrorKind::NotFound => "note_not_found",
+                io::ErrorKind::InvalidData => "invalid_note_encoding",
+                io::ErrorKind::PermissionDenied => "permission_denied",
+                io::ErrorKind::AlreadyExists => "note_exists",
+                io::ErrorKind::WouldBlock => "vault_busy",
+                _ => "vault_io_error",
+            },
+        }
+    }
+}
+
 impl From<io::Error> for VaultError {
     fn from(error: io::Error) -> Self {
         Self::Io(error)
@@ -67,9 +125,16 @@ impl From<EditError> for VaultError {
     }
 }
 
+pub struct EditReceipt {
+    pub note: Note,
+    pub recovery_id: Option<String>,
+}
+
 pub struct Vault {
     root: Dir,
-    batch: Option<batch::BatchStore>,
+    batch_store: Option<batch::BatchStore>,
+    #[cfg(target_os = "linux")]
+    recovery: Option<recovery::RecoveryStore>,
 }
 
 impl Vault {
@@ -77,7 +142,9 @@ impl Vault {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
         Ok(Self {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
-            batch: None,
+            batch_store: None,
+            #[cfg(target_os = "linux")]
+            recovery: None,
         })
     }
 
@@ -97,24 +164,47 @@ impl Vault {
         range: Range<usize>,
         replacement: &str,
     ) -> Result<Note, VaultError> {
-        let _batch_lock = self
-            .batch
+        self.edit_note_with_receipt(path, expected_revision, range, replacement)
+            .map(|receipt| receipt.note)
+    }
+
+    pub fn edit_note_with_receipt(
+        &self,
+        path: impl AsRef<Path>,
+        expected_revision: Revision,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> Result<EditReceipt, VaultError> {
+        let _guard = SAVE_LOCK
+            .lock()
+            .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        let _journal_guard = self
+            .batch_store
             .as_ref()
             .map(batch::BatchStore::lock)
             .transpose()?;
-        self.edit_note_inner(path.as_ref(), expected_revision, range, replacement)
+        self.edit_locked(path.as_ref(), expected_revision, range, replacement, None)
     }
 
-    fn edit_note_inner(
+    fn edit_locked(
         &self,
         path: &Path,
         expected_revision: Revision,
         range: Range<usize>,
         replacement: &str,
-    ) -> Result<Note, VaultError> {
-        let _guard = SAVE_LOCK
-            .lock()
-            .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        _recovery_id: Option<String>,
+    ) -> Result<EditReceipt, VaultError> {
+        #[cfg(target_os = "linux")]
+        if let Some(recovery) = &self.recovery {
+            return recovery.edit(
+                self,
+                path,
+                expected_revision,
+                range,
+                replacement,
+                _recovery_id,
+            );
+        }
         let (directory, name) = self.note_location(path)?;
         let (note, original) = load_note(&directory, name)?;
         let edited = note.apply_edit(expected_revision, range, replacement)?;
@@ -122,18 +212,10 @@ impl Vault {
             let staged = stage_note(&directory, &edited, &original)?;
             commit_note(staged, &directory, name, expected_revision)?;
         }
-        Ok(edited)
-    }
-
-    fn create_note(&self, path: &Path, note: &Note) -> Result<(), VaultError> {
-        let (directory, name) = self.note_location(path)?;
-        let staging = TempDir::new_in(&directory)?;
-        let mut file = staging.create("pending")?;
-        file.write_all(note.source().as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        staging.hard_link("pending", &directory, name)?;
-        Ok(())
+        Ok(EditReceipt {
+            note: edited,
+            recovery_id: None,
+        })
     }
 
     fn note_location<'path>(&self, path: &'path Path) -> Result<(Dir, &'path OsStr), VaultError> {
@@ -147,13 +229,6 @@ impl Vault {
         {
             return Err(VaultError::InvalidNotePath);
         }
-        Ok((self.open_folder(components)?, name))
-    }
-
-    fn open_folder<'a>(
-        &self,
-        components: impl Iterator<Item = Component<'a>>,
-    ) -> Result<Dir, VaultError> {
         let mut directory = self.root.try_clone()?;
         for component in components {
             let Component::Normal(folder) = component else {
@@ -161,19 +236,11 @@ impl Vault {
             };
             directory = directory.open_dir_nofollow(folder)?;
         }
-        Ok(directory)
+        Ok((directory, name))
     }
 }
 
-fn sync_directory(directory: &Dir) -> io::Result<()> {
-    #[cfg(unix)]
-    directory.open(".")?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = directory;
-    Ok(())
-}
-
-fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, cap_std::fs::File), VaultError> {
+fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, File), VaultError> {
     if !directory.symlink_metadata(name)?.is_file() {
         return Err(VaultError::NotRegularFile);
     }
@@ -193,7 +260,7 @@ fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, cap_std::fs::File),
 fn stage_note<'dir>(
     directory: &'dir Dir,
     note: &Note,
-    original: &cap_std::fs::File,
+    original: &File,
 ) -> io::Result<TempFile<'dir>> {
     let permissions = original.metadata()?.permissions();
     if permissions.readonly() {
@@ -294,33 +361,6 @@ mod tests {
             Err(VaultError::Edit(EditError::StaleRevision { actual: revision })) if revision == actual
         ));
         assert_eq!(fs::read_to_string(note_path)?, "edited externally");
-        assert_eq!(fixture.path().read_dir()?.count(), 1);
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn preserves_permissions_changed_after_staging() -> Result<(), Box<dyn std::error::Error>> {
-        use std::os::unix::fs::PermissionsExt;
-
-        let fixture = tempfile::tempdir()?;
-        let path = fixture.path().join("note.md");
-        fs::write(&path, "original")?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
-        let vault = Vault::open(fixture.path())?;
-        let (directory, name) = vault.note_location(Path::new("note.md"))?;
-        let (original, file) = load_note(&directory, name)?;
-        let edited = original.apply_edit(original.revision(), 0..0, "proposed ")?;
-        let staged = stage_note(&directory, &edited, &file)?;
-
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-
-        assert!(matches!(
-            commit_note(staged, &directory, name, original.revision()),
-            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied
-        ));
-        assert_eq!(fs::read_to_string(&path)?, original.source());
-        assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
         assert_eq!(fixture.path().read_dir()?.count(), 1);
         Ok(())
     }

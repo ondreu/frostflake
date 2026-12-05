@@ -5,9 +5,4 @@ edition = "2024"
 publish = false
 
 [dependencies]
-schemars = "1"
-serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
-unicode-casefold = "0.2"
-unicode-normalization = "0.1"
-unicode-segmentation = "1"

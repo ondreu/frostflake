@@ -2,10 +2,10 @@ use pkm_core::{EditError, Note};
 
 const DAILY_NOTE: &str = concat!(
     "\u{feff}---\r\n",
-    "tags: [journal]\r\n",
+    "tags: [daily]\r\n",
     "---\r\n\r\n",
-    "Original paragraph with [[Research|source]].\r\n\r\n",
-    "- [ ] Verify source [due:: 2026-12-05] [x-import:: keep]\r\n",
+    "Résumé paragraph with [[Research|supporting evidence]].\r\n\r\n",
+    "- [ ] Check the source [due:: 2026-12-05] [x-import:: preserve]\r\n",
     "%% Private note %%\r\n",
 );
 
@@ -14,13 +14,17 @@ fn edit_preserves_surrounding_markdown_bytes() {
     let note = Note::from_source(DAILY_NOTE.to_owned());
     assert_eq!(note.source().as_bytes(), DAILY_NOTE.as_bytes());
 
-    let old_text = "Original paragraph";
+    let old_text = "Résumé paragraph";
     let start = DAILY_NOTE.find(old_text).unwrap();
     let edited = note
-        .apply_edit(note.revision(), start..start + old_text.len(), "Fresh text")
+        .apply_edit(
+            note.revision(),
+            start..start + old_text.len(),
+            "Updated text",
+        )
         .unwrap();
 
-    let expected = DAILY_NOTE.replacen(old_text, "Fresh text", 1);
+    let expected = DAILY_NOTE.replacen(old_text, "Updated text", 1);
     assert_eq!(edited.source().as_bytes(), expected.as_bytes());
     assert_ne!(edited.revision(), note.revision());
 }
@@ -42,9 +46,9 @@ fn refuses_edit_based_on_an_older_revision() {
 
 #[test]
 fn refuses_byte_range_inside_a_multibyte_character() {
-    let note = Note::from_source("naïve".to_owned());
+    let note = Note::from_source("résumé".to_owned());
 
-    let edit = note.apply_edit(note.revision(), 0..3, "n");
+    let edit = note.apply_edit(note.revision(), 0..2, "r");
 
     assert_eq!(edit, Err(EditError::InvalidRange));
 }

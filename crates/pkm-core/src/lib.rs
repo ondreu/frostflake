@@ -2,17 +2,8 @@ use std::{fmt, ops::Range, str::FromStr};
 
 use sha2::{Digest, Sha256};
 
-pub mod commands;
-pub mod search;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Revision([u8; 32]);
-
-impl Revision {
-    pub fn from_bytes(bytes: &[u8]) -> Self {
-        Self(Sha256::digest(bytes).into())
-    }
-}
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct InvalidRevision;
@@ -79,7 +70,7 @@ pub struct Note {
 
 impl Note {
     pub fn from_source(source: String) -> Self {
-        let revision = Revision::from_bytes(source.as_bytes());
+        let revision = Revision(Sha256::digest(source.as_bytes()).into());
         Self { source, revision }
     }
 

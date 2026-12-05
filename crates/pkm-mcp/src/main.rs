@@ -1,8 +1,7 @@
-use std::{io, sync::Arc};
+use std::{env, io, path::PathBuf, sync::Arc};
 
-use pkm_core::commands::{BatchRequest, Citation, SearchRequest};
 use pkm_core::{EditError, Note, Revision};
-use pkm_vault_fs::{CommandError, SessionOptions, Vault, VaultError};
+use pkm_vault_fs::{BatchRequest, Citation, Vault, VaultError};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -32,11 +31,31 @@ struct EditNote {
     replacement: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct Search {
+    query: String,
+    cursor: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RecoveryId {
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AcknowledgeRecovery {
+    id: String,
+    review_revision: String,
+}
+
 #[derive(Serialize)]
 struct NoteSnapshot {
     path: String,
     revision: String,
     source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_id: Option<String>,
 }
 
 impl NoteSnapshot {
@@ -45,6 +64,7 @@ impl NoteSnapshot {
             path,
             revision: note.revision().to_string(),
             source: note.into_source(),
+            recovery_id: None,
         }
     }
 }
@@ -62,8 +82,13 @@ impl Server {
         if !allow_write {
             tool_router.remove_route("edit_note");
         }
-        if !allow_write || !vault.can_apply_batch() {
+        if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
+        }
+        if !allow_write || !vault.can_recover() {
+            for name in ["list_recoveries", "read_recovery", "acknowledge_recovery"] {
+                tool_router.remove_route(name);
+            }
         }
         Self {
             vault: Arc::new(vault),
@@ -87,26 +112,32 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault read task failed", None))?;
-        note_result(result)
+        vault_result(result)
     }
 
     #[tool(
-        description = "Search the latest Markdown snapshots. Use the returned next_cursor to continue and resolve_citation to validate a quote.",
+        description = "Search current Markdown using whole words, ignoring case and diacritics. Pass next_cursor to continue. A changed result set expires the cursor.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn search(
         &self,
-        Parameters(request): Parameters<SearchRequest>,
+        Parameters(input): Parameters<Search>,
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || vault.search(request))
-            .await
-            .map_err(|_| ErrorData::internal_error("Vault search task failed", None))?;
-        command_result(result)
+        let result = tokio::task::spawn_blocking(move || {
+            vault.search(
+                &input.query,
+                input.cursor.as_deref(),
+                input.limit.unwrap_or(5),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault search task failed", None))?;
+        vault_result(result)
     }
 
     #[tool(
-        description = "Verify the cited revision and return the exact quote or a stale result.",
+        description = "Verify a search citation against the current Markdown note and return its exact excerpt or stale status.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn resolve_citation(
@@ -114,14 +145,14 @@ impl Server {
         Parameters(citation): Parameters<Citation>,
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || vault.resolve_citation(citation))
+        let result = tokio::task::spawn_blocking(move || vault.resolve_citation(&citation))
             .await
-            .map_err(|_| ErrorData::internal_error("Citation task failed", None))?;
-        command_result(result)
+            .map_err(|_| ErrorData::internal_error("Citation lookup task failed", None))?;
+        vault_result(result)
     }
 
     #[tool(
-        description = "Create or revision-edit up to five test-vault notes. Retry the identical batch_id and items after interruption. Check each outcome after a partial result.",
+        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. After an interrupted reply resend the exact request with the same batch_id. Use a new batch_id to repair rejected items.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -137,7 +168,60 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || vault.apply_batch(request))
             .await
             .map_err(|_| ErrorData::internal_error("Vault batch task failed", None))?;
-        command_result(result)
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "List saved recovery records from the Linux test vault.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_recoveries(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.recovery_summaries())
+            .await
+            .map_err(|_| ErrorData::internal_error("Recovery list task failed", None))?;
+        vault_result(result.map(|records| json!({"records": records})))
+    }
+
+    #[tool(
+        description = "Read the live, proposed, and displaced versions for a recovery ID.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_recovery(
+        &self,
+        Parameters(RecoveryId { id }): Parameters<RecoveryId>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.recovery_report(&id))
+            .await
+            .map_err(|_| ErrorData::internal_error("Recovery read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Acknowledge the versions returned by read_recovery using its review_revision. Acknowledgment preserves all files.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn acknowledge_recovery(
+        &self,
+        Parameters(AcknowledgeRecovery {
+            id,
+            review_revision,
+        }): Parameters<AcknowledgeRecovery>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result =
+            tokio::task::spawn_blocking(move || vault.acknowledge_recovery(&id, &review_revision))
+                .await
+                .map_err(|_| {
+                    ErrorData::internal_error("Recovery acknowledgment task failed", None)
+                })?;
+        vault_result(result)
     }
 
     #[tool(
@@ -160,63 +244,75 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
-                .edit_note(
+                .edit_note_with_receipt(
                     &edit.path,
                     revision,
                     edit.start_byte..edit.end_byte,
                     &edit.replacement,
                 )
-                .map(|note| NoteSnapshot::new(edit.path, note))
+                .map(|receipt| {
+                    let mut snapshot = NoteSnapshot::new(edit.path, receipt.note);
+                    snapshot.recovery_id = receipt.recovery_id;
+                    snapshot
+                })
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault edit task failed", None))?;
-        note_result(result)
+        vault_result(result)
     }
 }
 
 #[tool_handler(router = self.tool_router, name = "pkm-mcp", version = "0.1.0")]
 impl ServerHandler for Server {}
 
-fn note_result(result: Result<NoteSnapshot, VaultError>) -> Result<CallToolResult, ErrorData> {
+fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolResult, ErrorData> {
     let error = match result {
         Ok(snapshot) => {
             let value = serde_json::to_value(snapshot)
-                .map_err(|_| ErrorData::internal_error("Snapshot serialization failed", None))?;
+                .map_err(|_| ErrorData::internal_error("Result serialization failed", None))?;
             return Ok(CallToolResult::structured(value));
         }
         Err(VaultError::Edit(EditError::StaleRevision { actual })) => {
             json!({"error": "conflict", "current_revision": actual.to_string()})
         }
-        Err(VaultError::Edit(EditError::InvalidRange)) => json!({"error": "invalid_byte_range"}),
-        Err(VaultError::InvalidNotePath) => json!({"error": "invalid_note_path"}),
-        Err(VaultError::NotRegularFile) => json!({"error": "not_regular_file"}),
-        Err(VaultError::Io(error)) => match error.kind() {
-            io::ErrorKind::NotFound => json!({"error": "note_not_found"}),
-            io::ErrorKind::InvalidData => json!({"error": "invalid_note_encoding"}),
-            io::ErrorKind::PermissionDenied => json!({"error": "permission_denied"}),
-            _ => json!({"error": "vault_io_error"}),
-        },
+        Err(VaultError::RecoveryRequired { id }) => {
+            json!({"error": "recovery_required", "recovery_id": id})
+        }
+        Err(error) => json!({"error": error.code()}),
     };
     Ok(CallToolResult::structured_error(error))
 }
 
-fn command_result<T: Serialize>(
-    result: Result<T, CommandError>,
-) -> Result<CallToolResult, ErrorData> {
-    match result {
-        Ok(value) => serde_json::to_value(value)
-            .map(CallToolResult::structured)
-            .map_err(|_| ErrorData::internal_error("Result serialization failed", None)),
-        Err(error) => Ok(CallToolResult::structured_error(
-            json!({"error": error.code}),
-        )),
-    }
+fn arguments() -> io::Result<(PathBuf, bool)> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: pkm-mcp VAULT [--allow-write]",
+        )
+    };
+    let mut args = env::args_os().skip(1);
+    let vault = args
+        .next()
+        .filter(|value| !value.is_empty() && value != "--allow-write")
+        .ok_or_else(invalid)?;
+    let allow_write = match args.next() {
+        None => false,
+        Some(flag) if flag == "--allow-write" && args.next().is_none() => true,
+        _ => return Err(invalid()),
+    };
+    Ok((vault.into(), allow_write))
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let options = SessionOptions::from_env("pkm-mcp")?;
-    let service = Server::new(options.open_vault()?, options.allow_write)
+    let (path, allow_write) = arguments()?;
+    let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
+    let vault = Vault::open_session(
+        path,
+        session_state("PKM_BATCH_STATE"),
+        session_state("PKM_TEST_RECOVERY_STATE"),
+    )?;
+    let service = Server::new(vault, allow_write)
         .serve(rmcp::transport::stdio())
         .await?;
     service.waiting().await?;

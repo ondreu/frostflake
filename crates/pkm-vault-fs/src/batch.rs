@@ -1,531 +1,757 @@
 use std::{
     collections::HashSet,
-    fs::{self, File, OpenOptions},
-    io,
-    path::{Path, PathBuf},
+    ffi::OsStr,
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::Path,
 };
 
-use pkm_core::{
-    EditError, Note, Revision,
-    commands::{
-        BatchItem, BatchRequest, BatchResult, BatchStatus, CitationResult, ItemOutcome, ItemResult,
-        Operation,
-    },
-    search::fold,
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, OpenOptions},
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use cap_tempfile::{TempDir, TempFile};
+use pkm_core::{EditError, Note, Revision};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
-use crate::{CommandError, Vault, VaultError, queries::wire_path, sync_directory};
+use crate::{
+    SAVE_LOCK, Vault, VaultError,
+    search::{fold, visit_notes},
+};
+
+#[derive(Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchRequest {
+    pub batch_id: String,
+    pub items: Vec<BatchItem>,
+}
+
+#[derive(Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchItem {
+    pub item_id: String,
+    pub path: String,
+    pub operation: BatchOperation,
+}
+
+#[derive(Deserialize, JsonSchema, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BatchOperation {
+    Create {
+        source: String,
+    },
+    Edit {
+        expected_revision: String,
+        start_byte: usize,
+        end_byte: usize,
+        replacement: String,
+    },
+    AppendTask {
+        expected_revision: String,
+        line: String,
+    },
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum BatchOutcome {
+    Applied {
+        revision: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recovery_id: Option<String>,
+    },
+    Skipped {
+        reason: String,
+        revision: Option<String>,
+    },
+    Rejected {
+        reason: String,
+        expected_revision: Option<String>,
+        current_revision: Option<String>,
+        related_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recovery_id: Option<String>,
+    },
+}
+
+#[derive(Serialize)]
+pub struct BatchItemResult {
+    pub item_id: String,
+    pub path: String,
+    #[serde(flatten)]
+    pub outcome: BatchOutcome,
+}
+
+#[derive(Serialize)]
+pub struct BatchResult {
+    pub batch_id: String,
+    pub items: Vec<BatchItemResult>,
+}
 
 pub(crate) struct BatchStore {
-    lock_path: PathBuf,
-    database_path: PathBuf,
+    directory: Dir,
+    namespace: String,
+    pub(super) sync_on_save: bool,
 }
 
 impl BatchStore {
-    pub(crate) fn new(vault: &Path, state: &Path) -> io::Result<Self> {
-        let vault = fs::canonicalize(vault)?;
-        let state = fs::canonicalize(state)?;
-        if state.starts_with(&vault) || !state.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "batch state must be an existing directory outside the vault",
-            ));
-        }
-        let key = Revision::from_bytes(vault.as_os_str().as_encoded_bytes());
-        let store = Self {
-            lock_path: state.join(format!("{key}.lock")),
-            database_path: state.join(format!("{key}.sqlite3")),
-        };
-        for path in [
-            &store.lock_path,
-            &store.database_path,
-            &state.join(format!("{key}.sqlite3-wal")),
-            &state.join(format!("{key}.sqlite3-shm")),
-        ] {
-            match fs::symlink_metadata(path) {
-                Ok(metadata) if !metadata.is_file() => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "batch state entries must be regular files",
-                    ));
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(store)
-    }
-
     pub(crate) fn lock(&self) -> io::Result<File> {
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&self.lock_path)?;
-        lock.lock()?;
+        let lock = self
+            .directory
+            .open_with(
+                format!("{}.lock", self.namespace),
+                OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .follow(FollowSymlinks::No),
+            )?
+            .into_std();
+        if self.sync_on_save {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                match lock.try_lock() {
+                    Ok(()) => break,
+                    Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        } else {
+            lock.lock()?;
+        }
         Ok(lock)
     }
 
-    fn connect(&self) -> Result<Connection, CommandError> {
-        let connection = Connection::open(&self.database_path).map_err(journal_error)?;
-        connection
-            .execute_batch(
-                "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = FULL;
-             CREATE TABLE IF NOT EXISTS batches (
-                 id TEXT PRIMARY KEY, digest TEXT NOT NULL, progress TEXT NOT NULL
-             ) STRICT;",
-            )
-            .map_err(journal_error)?;
-        Ok(connection)
-    }
-}
-
-fn journal_error(_: impl std::error::Error) -> CommandError {
-    CommandError::new("batch_journal_error")
-}
-
-#[derive(Default, Deserialize, Serialize)]
-struct Progress {
-    items: Vec<ItemResult>,
-    pending: Option<Intent>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct Intent {
-    path: String,
-    previous_revision: Option<String>,
-    revision: String,
-}
-
-struct Journal<'a> {
-    connection: &'a Connection,
-    id: &'a str,
-    progress: Progress,
-}
-
-impl<'a> Journal<'a> {
-    fn open(connection: &'a Connection, request: &'a BatchRequest) -> Result<Self, CommandError> {
-        let digest =
-            Revision::from_bytes(&serde_json::to_vec(request).map_err(journal_error)?).to_string();
-        let record: Option<(String, String)> = connection
-            .query_row(
-                "SELECT digest, progress FROM batches WHERE id = ?1",
-                [&request.batch_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(journal_error)?;
-        let progress = if let Some((stored, progress)) = record {
-            if stored != digest {
-                return Err(CommandError::new("idempotency_key_reuse"));
+    fn load(&self, name: &str) -> io::Result<Option<Journal>> {
+        match self.directory.open_with(
+            name,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        ) {
+            Ok(mut file) => {
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                serde_json::from_slice(&bytes)
+                    .map(Some)
+                    .map_err(io::Error::other)
             }
-            serde_json::from_str(&progress).map_err(journal_error)?
-        } else {
-            let progress = Progress::default();
-            let json = serde_json::to_string(&progress).map_err(journal_error)?;
-            connection
-                .execute(
-                    "INSERT INTO batches (id, digest, progress) VALUES (?1, ?2, ?3)",
-                    params![request.batch_id, digest, json],
-                )
-                .map_err(journal_error)?;
-            progress
-        };
-        Ok(Self {
-            connection,
-            id: &request.batch_id,
-            progress,
-        })
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
-    fn save(&self) -> Result<(), CommandError> {
-        let json = serde_json::to_string(&self.progress).map_err(journal_error)?;
-        self.connection
-            .execute(
-                "UPDATE batches SET progress = ?2 WHERE id = ?1",
-                params![self.id, json],
-            )
-            .map_err(journal_error)?;
+    fn save(&self, name: &str, journal: &Journal) -> io::Result<()> {
+        let mut staged = TempFile::new(&self.directory)?;
+        serde_json::to_writer(&mut staged, journal).map_err(io::Error::other)?;
+        staged.as_file().sync_all()?;
+        staged.replace(name)?;
+        if self.sync_on_save {
+            self.directory.open(".")?.sync_all()?;
+        }
         Ok(())
     }
 }
 
-impl Vault {
-    pub fn can_apply_batch(&self) -> bool {
-        self.batch.is_some()
-    }
+#[derive(Deserialize, Serialize)]
+struct Journal {
+    request_hash: String,
+    entries: Vec<Option<Entry>>,
+}
 
-    pub fn apply_batch(&self, request: BatchRequest) -> Result<BatchResult, CommandError> {
-        self.apply_batch_inner(request, || Ok(()))
-    }
+#[derive(Deserialize, Serialize)]
+enum Entry {
+    Pending {
+        after_revision: String,
+        #[serde(default)]
+        recovery_id: Option<String>,
+    },
+    Done(BatchOutcome),
+}
 
-    fn apply_batch_inner(
-        &self,
-        request: BatchRequest,
-        mut after_write: impl FnMut() -> Result<(), CommandError>,
-    ) -> Result<BatchResult, CommandError> {
-        let store = self
-            .batch
-            .as_ref()
-            .ok_or_else(|| CommandError::new("batch_write_disabled"))?;
-        if !valid_structure(&request) {
-            return Err(CommandError::new("invalid_batch"));
+enum Prepared {
+    Create(Note),
+    Edit {
+        note: Note,
+        base: Revision,
+        start: usize,
+        end: usize,
+        replacement: String,
+    },
+}
+
+impl Prepared {
+    fn revision(&self) -> String {
+        match self {
+            Self::Create(note) | Self::Edit { note, .. } => note.revision().to_string(),
         }
-        let _lock = store.lock().map_err(journal_error)?;
-        let connection = store.connect()?;
-        let mut journal = Journal::open(&connection, &request)?;
-        for item in request.items.iter().skip(journal.progress.items.len()) {
-            let path = wire_path(&item.path);
-            let outcome = match path {
-                Some(path) => self.apply_item(item, path, &mut journal, &mut after_write)?,
-                None => reject("invalid_note_path"),
+    }
+}
+
+impl Vault {
+    /// Enables batching for clients sharing the same existing state directory.
+    pub fn open_with_batch_state(
+        root: impl AsRef<Path>,
+        state: impl AsRef<Path>,
+    ) -> Result<Self, VaultError> {
+        let root = fs::canonicalize(root)?;
+        let state = fs::canonicalize(state)?;
+        if state.starts_with(&root) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "batch state must be outside the vault",
+            )
+            .into());
+        }
+        let namespace = Note::from_source(
+            root.to_str()
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "vault path must be UTF-8 for batch state",
+                    )
+                })?
+                .to_owned(),
+        )
+        .revision()
+        .to_string();
+        let mut vault = Self::open(root)?;
+        vault.batch_store = Some(BatchStore {
+            directory: Dir::open_ambient_dir(state, ambient_authority())?,
+            namespace,
+            sync_on_save: false,
+        });
+        Ok(vault)
+    }
+
+    pub fn can_batch(&self) -> bool {
+        self.batch_store.is_some()
+    }
+
+    /// Applies an ordered batch and records each item separately before moving to the next.
+    pub fn apply_batch(&self, request: BatchRequest) -> Result<BatchResult, VaultError> {
+        let store = self
+            .batch_store
+            .as_ref()
+            .ok_or(VaultError::BatchUnavailable)?;
+        let mut ids = HashSet::new();
+        if !valid_id(&request.batch_id)
+            || !(1..=6).contains(&request.items.len())
+            || request
+                .items
+                .iter()
+                .any(|item| !valid_id(&item.item_id) || !ids.insert(&item.item_id))
+        {
+            return Err(VaultError::InvalidBatch);
+        }
+        let _guard = SAVE_LOCK
+            .lock()
+            .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        let _journal_guard = store.lock()?;
+        let key = Note::from_source(request.batch_id.clone()).revision();
+        let name = format!("{}-{key}.json", store.namespace);
+        let payload = serde_json::to_string(&request).map_err(io::Error::other)?;
+        let request_hash = Note::from_source(payload).revision().to_string();
+        let mut journal = match store.load(&name)? {
+            Some(journal) if journal.request_hash == request_hash => journal,
+            Some(_) => return Err(VaultError::BatchIdReused),
+            None => Journal {
+                request_hash,
+                entries: request.items.iter().map(|_| None).collect(),
+            },
+        };
+        if journal.entries.len() != request.items.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid batch journal").into());
+        }
+        let mut items = Vec::with_capacity(request.items.len());
+        for (index, item) in request.items.into_iter().enumerate() {
+            let prior = &journal.entries[index];
+            let recovered = match prior {
+                Some(Entry::Done(outcome)) => Some(outcome.clone()),
+                Some(Entry::Pending {
+                    after_revision,
+                    recovery_id: Some(id),
+                }) => self.recover_batch_item(&item, after_revision, id)?,
+                Some(Entry::Pending {
+                    after_revision,
+                    recovery_id: None,
+                }) if self
+                    .read_note(&item.path)
+                    .is_ok_and(|note| note.revision().to_string() == *after_revision) =>
+                {
+                    Some(BatchOutcome::Applied {
+                        revision: after_revision.clone(),
+                        recovery_id: None,
+                    })
+                }
+                _ => None,
             };
-            journal.progress.pending = None;
-            journal.progress.items.push(ItemResult {
-                item_id: item.item_id.clone(),
-                path: item.path.clone(),
+            let outcome = if let Some(outcome) = recovered {
+                outcome
+            } else {
+                match self.prepare(&item) {
+                    Ok(prepared) => {
+                        let after_revision = prepared.revision();
+                        let recovery_id =
+                            self.batch_recovery_id(&prepared, &name, &journal.request_hash, index);
+                        journal.entries[index] = Some(Entry::Pending {
+                            after_revision: after_revision.clone(),
+                            recovery_id: recovery_id.clone(),
+                        });
+                        store.save(&name, &journal)?;
+                        match self.apply_prepared(&item.path, prepared, recovery_id) {
+                            Ok(recovery_id) => BatchOutcome::Applied {
+                                revision: after_revision,
+                                recovery_id,
+                            },
+                            Err(error) => item.failure(error),
+                        }
+                    }
+                    Err(outcome) => outcome,
+                }
+            };
+            if !matches!(journal.entries[index], Some(Entry::Done(_))) {
+                journal.entries[index] = Some(Entry::Done(outcome.clone()));
+                store.save(&name, &journal)?;
+            }
+            items.push(BatchItemResult {
+                item_id: item.item_id,
+                path: item.path,
                 outcome,
             });
-            journal.save()?;
         }
-        let items = journal.progress.items;
-        let rejected = items
-            .iter()
-            .filter(|item| matches!(item.outcome, ItemOutcome::Rejected { .. }))
-            .count();
-        let status = match rejected {
-            0 => BatchStatus::Completed,
-            count if count == items.len() => BatchStatus::Rejected,
-            _ => BatchStatus::Partial,
-        };
         Ok(BatchResult {
             batch_id: request.batch_id,
-            status,
             items,
         })
     }
 
-    fn apply_item(
+    fn batch_recovery_id(
         &self,
-        item: &BatchItem,
-        path: &Path,
-        journal: &mut Journal<'_>,
-        after_write: &mut impl FnMut() -> Result<(), CommandError>,
-    ) -> Result<ItemOutcome, CommandError> {
-        if let Some(intent) = &journal.progress.pending {
-            let pending_path = Path::new(&intent.path);
-            let current = match self.read_note(pending_path) {
-                Ok(note) => Some(note.revision().to_string()),
-                Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(VaultError::NotRegularFile) => {
-                    return Ok(conflict(intent.previous_revision.clone(), None));
-                }
-                Err(error) => return Err(error.into()),
-            };
-            if current.as_ref() == Some(&intent.revision) {
-                let (directory, _) = self.note_location(pending_path)?;
-                sync_directory(&directory)?;
-                return Ok(applied(intent));
-            }
-            if current != intent.previous_revision {
-                return Ok(conflict(intent.previous_revision.clone(), current));
-            }
+        _prepared: &Prepared,
+        _journal: &str,
+        _hash: &str,
+        _index: usize,
+    ) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        if self.recovery.is_some() && matches!(_prepared, Prepared::Edit { .. }) {
+            let fingerprint = Note::from_source(format!("{_journal}:{_hash}:{_index}"))
+                .revision()
+                .to_string();
+            return Some(fingerprint[..32].to_owned());
         }
-        let (note, previous_revision) = match self.prepare(item, path) {
-            Ok(prepared) => prepared,
-            Err(outcome) => return Ok(outcome),
-        };
-        journal.progress.pending = Some(Intent {
-            path: item.path.clone(),
-            previous_revision: previous_revision.map(|revision| revision.to_string()),
-            revision: note.revision().to_string(),
-        });
-        journal.save()?;
-
-        let result = match (&item.operation, previous_revision) {
-            (Operation::Create { .. }, _) => self.create_note(path, &note),
-            (
-                Operation::Edit {
-                    start_byte,
-                    end_byte,
-                    replacement,
-                    ..
-                },
-                Some(revision),
-            ) => self
-                .edit_note_inner(path, revision, *start_byte..*end_byte, replacement)
-                .map(|_| ()),
-            _ => unreachable!("an edit intent always includes the original revision"),
-        };
-        match result {
-            Ok(()) => {
-                let (directory, _) = self.note_location(path)?;
-                sync_directory(&directory)?;
-                after_write()?;
-                Ok(applied(
-                    journal
-                        .progress
-                        .pending
-                        .as_ref()
-                        .expect("intent saved before write"),
-                ))
-            }
-            Err(VaultError::Edit(EditError::StaleRevision { actual })) => Ok(conflict(
-                previous_revision.map(|rev| rev.to_string()),
-                Some(actual.to_string()),
-            )),
-            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let current = self
-                    .read_note(path)
-                    .ok()
-                    .map(|note| note.revision().to_string());
-                Ok(conflict(None, current))
-            }
-            Err(error) => Ok(reject_vault_error(error)),
-        }
+        None
     }
 
-    fn prepare(
+    fn recover_batch_item(
         &self,
-        item: &BatchItem,
-        path: &Path,
-    ) -> Result<(Note, Option<Revision>), ItemOutcome> {
-        for citation in &item.citations {
-            match self.resolve_citation(citation.clone()) {
-                Ok(CitationResult::Valid { .. }) => {}
-                Ok(CitationResult::Stale { .. }) => return Err(reject("stale_citation")),
-                Err(error) => return Err(reject(error.code)),
-            }
-        }
-        match &item.operation {
-            Operation::Create { source } => {
-                if let Some((existing_path, revision)) = self.find_equivalent(path)? {
-                    return Err(ItemOutcome::Skipped {
-                        reason: "equivalent_exists".into(),
-                        existing_path,
-                        revision,
-                    });
+        _item: &BatchItem,
+        _revision: &str,
+        _id: &str,
+    ) -> Result<Option<BatchOutcome>, VaultError> {
+        #[cfg(target_os = "linux")]
+        if let Some(store) = &self.recovery {
+            return Ok(store.report(self, _id)?.map(|report| {
+                if report.status == crate::RecoveryStatus::Applied {
+                    BatchOutcome::Applied {
+                        revision: _revision.into(),
+                        recovery_id: Some(_id.into()),
+                    }
+                } else {
+                    _item.failure(VaultError::RecoveryRequired { id: _id.into() })
                 }
-                Ok((Note::from_source(source.clone()), None))
+            }));
+        }
+        Err(VaultError::RecoveryUnavailable)
+    }
+
+    fn prepare(&self, item: &BatchItem) -> Result<Prepared, BatchOutcome> {
+        let path = Path::new(&item.path);
+        let (_, name) = self
+            .note_location(path)
+            .map_err(|error| item.failure(error))?;
+        let (expected, start, end, replacement) = match &item.operation {
+            BatchOperation::Create { source } => {
+                if let Some(related) = self
+                    .equivalent_path(name)
+                    .map_err(|error| item.failure(error))?
+                {
+                    return Err(item.rejected(related.reason, None, Some(related.path)));
+                }
+                return Ok(Prepared::Create(Note::from_source(source.clone())));
             }
-            Operation::Edit {
+            BatchOperation::Edit {
                 expected_revision,
                 start_byte,
                 end_byte,
                 replacement,
+            } => (
+                expected_revision,
+                Some(*start_byte),
+                Some(*end_byte),
+                replacement,
+            ),
+            BatchOperation::AppendTask {
+                expected_revision,
+                line,
             } => {
-                let expected = expected_revision
-                    .parse::<Revision>()
-                    .map_err(|_| reject("invalid_revision"))?;
-                let note = self.read_note(path).map_err(reject_vault_error)?;
-                let changed = note
-                    .apply_edit(expected, *start_byte..*end_byte, replacement)
-                    .map_err(|error| match error {
-                        EditError::StaleRevision { actual } => {
-                            conflict(Some(expected.to_string()), Some(actual.to_string()))
-                        }
-                        EditError::InvalidRange => reject("invalid_byte_range"),
-                    })?;
-                Ok((changed, Some(expected)))
+                if !line.starts_with("- [ ] ")
+                    || line[6..].trim().is_empty()
+                    || line.contains(['\r', '\n'])
+                {
+                    return Err(item.rejected("invalid_task", None, None));
+                }
+                (expected_revision, None, None, line)
             }
+        };
+        let base: Revision = expected
+            .parse()
+            .map_err(|_| item.rejected("invalid_revision", None, None))?;
+        let current = self.read_note(path).map_err(|error| item.failure(error))?;
+        if current.revision() != base {
+            return Err(item.failure(
+                EditError::StaleRevision {
+                    actual: current.revision(),
+                }
+                .into(),
+            ));
+        }
+        let (start, end, replacement) = match (start, end) {
+            (Some(start), Some(end)) => (start, end, replacement.clone()),
+            _ => {
+                let source = current.source();
+                if source
+                    .trim_start_matches('\u{feff}')
+                    .lines()
+                    .any(|line| line == replacement)
+                {
+                    return Err(BatchOutcome::Skipped {
+                        reason: "task_exists".into(),
+                        revision: Some(base.to_string()),
+                    });
+                }
+                let newline = source
+                    .find('\n')
+                    .filter(|offset| source[..*offset].ends_with('\r'))
+                    .map_or("\n", |_| "\r\n");
+                let prefix =
+                    if source.trim_start_matches('\u{feff}').is_empty() || source.ends_with('\n') {
+                        ""
+                    } else {
+                        newline
+                    };
+                (
+                    source.len(),
+                    source.len(),
+                    format!("{prefix}{replacement}{newline}"),
+                )
+            }
+        };
+        let note = current
+            .apply_edit(base, start..end, &replacement)
+            .map_err(|error| item.failure(error.into()))?;
+        if note == current {
+            return Err(BatchOutcome::Skipped {
+                reason: "unchanged".into(),
+                revision: Some(base.to_string()),
+            });
+        }
+        Ok(Prepared::Edit {
+            note,
+            base,
+            start,
+            end,
+            replacement,
+        })
+    }
+
+    fn apply_prepared(
+        &self,
+        path: &str,
+        prepared: Prepared,
+        recovery_id: Option<String>,
+    ) -> Result<Option<String>, VaultError> {
+        match prepared {
+            Prepared::Create(note) => {
+                #[cfg(target_os = "linux")]
+                if let Some(recovery) = &self.recovery {
+                    recovery.ensure_reviewed(self, Path::new(path))?;
+                }
+                let (directory, name) = self.note_location(Path::new(path))?;
+                let temp = TempDir::new_in(&directory)?;
+                let mut file = temp.create("note")?;
+                file.write_all(note.source().as_bytes())?;
+                file.sync_all()?;
+                drop(file);
+                temp.hard_link("note", &directory, name)?;
+                if self.can_recover() {
+                    directory.open(".")?.sync_all()?;
+                }
+            }
+            Prepared::Edit {
+                base,
+                start,
+                end,
+                replacement,
+                ..
+            } => {
+                return Ok(self
+                    .edit_locked(Path::new(path), base, start..end, &replacement, recovery_id)?
+                    .recovery_id);
+            }
+        }
+        Ok(None)
+    }
+
+    fn equivalent_path(&self, name: &OsStr) -> Result<Option<Related>, VaultError> {
+        let key = name_key(name);
+        let loose_key = fold(&key);
+        let mut exact: Option<String> = None;
+        let mut candidate: Option<String> = None;
+        visit_notes(&self.root, "", &mut |_, name, path| {
+            let other = name_key(OsStr::new(name));
+            let slot = if key == other {
+                &mut exact
+            } else if loose_key == fold(&other) {
+                &mut candidate
+            } else {
+                return Ok(());
+            };
+            if slot.as_ref().is_none_or(|current| path < current.as_str()) {
+                *slot = Some(path.to_owned());
+            }
+            Ok(())
+        })?;
+        Ok(exact
+            .map(|path| Related {
+                path,
+                reason: "equivalent_exists",
+            })
+            .or_else(|| {
+                candidate.map(|path| Related {
+                    path,
+                    reason: "equivalent_candidate",
+                })
+            }))
+    }
+}
+
+struct Related {
+    path: String,
+    reason: &'static str,
+}
+
+fn name_key(name: &OsStr) -> String {
+    Path::new(name)
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .nfc()
+        .flat_map(char::to_lowercase)
+        .nfc()
+        .collect()
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 128
+}
+
+impl BatchItem {
+    fn rejected(
+        &self,
+        reason: &str,
+        current_revision: Option<String>,
+        related_path: Option<String>,
+    ) -> BatchOutcome {
+        let expected_revision = match &self.operation {
+            BatchOperation::Create { .. } => None,
+            BatchOperation::Edit {
+                expected_revision, ..
+            }
+            | BatchOperation::AppendTask {
+                expected_revision, ..
+            } => Some(expected_revision.clone()),
+        };
+        BatchOutcome::Rejected {
+            reason: reason.into(),
+            expected_revision,
+            current_revision,
+            related_path,
+            recovery_id: None,
         }
     }
 
-    fn find_equivalent(&self, path: &Path) -> Result<Option<(String, String)>, ItemOutcome> {
-        let (directory, name) = self.note_location(path).map_err(reject_vault_error)?;
-        let requested = Path::new(name)
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or_else(|| reject("invalid_note_path"))?;
-        let equivalent_name = equivalent_key(requested);
-        let mut found = None;
-        for entry in directory
-            .entries()
-            .map_err(|error| reject_vault_error(error.into()))?
-        {
-            let entry = entry.map_err(|error| reject_vault_error(error.into()))?;
-            let filename = entry.file_name();
-            let candidate = Path::new(&filename);
-            if candidate
-                .extension()
-                .is_none_or(|extension| !extension.eq_ignore_ascii_case("md"))
-                || candidate
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .is_none_or(|stem| equivalent_key(stem) != equivalent_name)
-            {
-                continue;
+    fn failure(&self, error: VaultError) -> BatchOutcome {
+        match error {
+            VaultError::Edit(EditError::StaleRevision { actual }) => {
+                self.rejected("conflict", Some(actual.to_string()), None)
             }
-            if found.is_some() {
-                return Err(reject("ambiguous_equivalent"));
+            VaultError::RecoveryRequired { id } => {
+                let mut outcome = self.rejected("recovery_required", None, None);
+                if let BatchOutcome::Rejected { recovery_id, .. } = &mut outcome {
+                    *recovery_id = Some(id);
+                }
+                outcome
             }
-            found = Some(filename);
+            other => self.rejected(other.code(), None, None),
         }
-        let Some(found) = found else { return Ok(None) };
-        let matching = path.with_file_name(found);
-        let (note, _) =
-            crate::load_note(&directory, matching.file_name().expect("matching filename"))
-                .map_err(reject_vault_error)?;
-        let path = matching
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        Ok(Some((path, note.revision().to_string())))
-    }
-}
-
-fn valid_structure(request: &BatchRequest) -> bool {
-    let valid_id = |id: &str| !id.trim().is_empty() && id.chars().count() <= 128;
-    let mut ids = HashSet::new();
-    valid_id(&request.batch_id)
-        && (1..=5).contains(&request.items.len())
-        && request
-            .items
-            .iter()
-            .all(|item| valid_id(&item.item_id) && ids.insert(&item.item_id))
-}
-
-fn equivalent_key(name: &str) -> String {
-    fold(name).split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn reject_vault_error(error: VaultError) -> ItemOutcome {
-    reject(CommandError::from(error).code)
-}
-
-fn reject(reason: &str) -> ItemOutcome {
-    ItemOutcome::Rejected {
-        reason: reason.into(),
-        expected_revision: None,
-        current_revision: None,
-    }
-}
-
-fn conflict(expected_revision: Option<String>, current_revision: Option<String>) -> ItemOutcome {
-    ItemOutcome::Rejected {
-        reason: "conflict".into(),
-        expected_revision,
-        current_revision,
-    }
-}
-
-fn applied(intent: &Intent) -> ItemOutcome {
-    ItemOutcome::Applied {
-        previous_revision: intent.previous_revision.clone(),
-        revision: intent.revision.clone(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value, json};
-
     use super::*;
 
-    fn open(root: &Path, state: &Path) -> Vault {
-        let mut vault = Vault::open(root).unwrap();
-        vault.batch = Some(BatchStore::new(root, state).unwrap());
-        vault
-    }
-
-    fn request(value: &Value) -> BatchRequest {
-        serde_json::from_value(value.clone()).unwrap()
-    }
-
     #[test]
-    fn reconciles_two_interrupted_writes_and_returns_the_stored_partial_result() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().join("vault");
-        fs::create_dir(&root).unwrap();
-        let state = fixture.path().join("state");
-        fs::create_dir(&state).unwrap();
-        let original = "\u{feff}# Today\r\n\r\nKeep [[link]].\r\n";
-        let daily = root.join("Today.md");
-        fs::write(&daily, original).unwrap();
-        let original_revision = Revision::from_bytes(original.as_bytes()).to_string();
-        let value = json!({
-            "batch_id": "restart-test",
-            "items": [
-                {"item_id": "create", "op": "create", "path": "Research.md", "source": "Source."},
-                {"item_id": "append", "op": "edit", "path": "Today.md",
-                 "expected_revision": original_revision, "start_byte": original.len(), "end_byte": original.len(),
-                 "replacement": "- [ ] [[Research]]\r\n"},
-                {"item_id": "stale", "op": "edit", "path": "Today.md",
-                 "expected_revision": original_revision, "start_byte": 0, "end_byte": 0, "replacement": "stale"}
-            ]
-        });
-
-        let interrupted = || Err(CommandError::new("injected_interruption"));
-        let first = open(&root, &state).apply_batch_inner(request(&value), interrupted);
-        assert_eq!(first.unwrap_err().code, "injected_interruption");
-        assert_eq!(
-            fs::read_to_string(root.join("Research.md")).unwrap(),
-            "Source."
+    fn recovers_a_pending_write_after_reopening_the_journal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        let path = root.path().join("Today.md");
+        let text = "\u{feff}# Today\r\n";
+        fs::write(&path, text)?;
+        let base = Note::from_source(text.into()).revision().to_string();
+        let request = BatchRequest {
+            batch_id: "resume-after-write".into(),
+            items: vec![
+                BatchItem {
+                    item_id: "daily".into(),
+                    path: "Today.md".into(),
+                    operation: BatchOperation::AppendTask {
+                        expected_revision: base,
+                        line: "- [ ] Review [[Research]]".into(),
+                    },
+                },
+                BatchItem {
+                    item_id: "research".into(),
+                    path: "Research.md".into(),
+                    operation: BatchOperation::Create {
+                        source: "Research context".into(),
+                    },
+                },
+            ],
+        };
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let store = vault.batch_store.as_ref().unwrap();
+        let name = format!(
+            "{}-{}.json",
+            store.namespace,
+            Note::from_source(request.batch_id.clone()).revision()
         );
-        assert_eq!(fs::read_to_string(&daily).unwrap(), original);
+        let hash = Note::from_source(serde_json::to_string(&request)?)
+            .revision()
+            .to_string();
+        let prepared = vault
+            .prepare(&request.items[0])
+            .ok()
+            .expect("task prepares");
+        let after_revision = prepared.revision();
+        store.save(
+            &name,
+            &Journal {
+                request_hash: hash,
+                entries: vec![
+                    Some(Entry::Pending {
+                        after_revision,
+                        recovery_id: None,
+                    }),
+                    None,
+                ],
+            },
+        )?;
+        vault.apply_prepared("Today.md", prepared, None)?;
+        drop(vault);
 
-        let second = open(&root, &state).apply_batch_inner(request(&value), interrupted);
-        assert_eq!(second.unwrap_err().code, "injected_interruption");
-        let edited = format!("{original}- [ ] [[Research]]\r\n");
-        assert_eq!(fs::read_to_string(&daily).unwrap(), edited);
-
-        let vault = open(&root, &state);
-        let result = vault.apply_batch(request(&value)).unwrap();
-        assert_eq!(result.status, BatchStatus::Partial);
-        assert!(matches!(
-            result.items[0].outcome,
-            ItemOutcome::Applied { .. }
-        ));
-        assert!(matches!(
-            result.items[1].outcome,
-            ItemOutcome::Applied { .. }
-        ));
+        let reopened = Vault::open_with_batch_state(root.path(), state.path())?;
+        let replay = reopened.apply_batch(request)?;
         assert!(
-            matches!(&result.items[2].outcome, ItemOutcome::Rejected { reason, .. } if reason == "conflict")
+            replay
+                .items
+                .iter()
+                .all(|item| matches!(item.outcome, BatchOutcome::Applied { .. }))
         );
-        assert_eq!(result, vault.apply_batch(request(&value)).unwrap());
-        assert_eq!(fs::read_to_string(&daily).unwrap(), edited);
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
-
-        let mut different = value;
-        different["items"][0]["source"] = json!("different source");
         assert_eq!(
-            vault.apply_batch(request(&different)).unwrap_err().code,
-            "idempotency_key_reuse"
+            fs::read_to_string(path)?,
+            format!("{text}- [ ] Review [[Research]]\r\n")
         );
+        assert_eq!(root.path().read_dir()?.count(), 2);
+        Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
-    fn recovery_never_replaces_a_new_external_revision() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().join("vault");
-        fs::create_dir(&root).unwrap();
-        let path = root.join("Today.md");
-        fs::write(&path, "original").unwrap();
-        let original_revision = Revision::from_bytes(b"original").to_string();
-        let value = json!({
-            "batch_id": "external",
-            "items": [{"item_id": "edit", "op": "edit", "path": "Today.md",
-                "expected_revision": original_revision, "start_byte": 8, "end_byte": 8, "replacement": " appended"}]
-        });
-        let result = open(&root, fixture.path()).apply_batch_inner(request(&value), || {
-            Err(CommandError::new("injected_interruption"))
-        });
-        assert_eq!(result.unwrap_err().code, "injected_interruption");
-        fs::write(&path, "external").unwrap();
-        let result = open(&root, fixture.path())
-            .apply_batch(request(&value))
-            .unwrap();
-        assert_eq!(result.status, BatchStatus::Rejected);
-        assert!(matches!(&result.items[0].outcome, ItemOutcome::Rejected {
-            reason, current_revision: Some(revision), ..
-        } if reason == "conflict" && revision == &Revision::from_bytes(b"external").to_string()));
-        assert_eq!(fs::read_to_string(path).unwrap(), "external");
+    fn interrupted_batch_uses_the_durable_recovery_id_even_when_live_matches_proposal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700))?;
+        }
+        let path = root.path().join("Today.md");
+        fs::write(&path, "original")?;
+        let vault = Vault::open_with_recovery(root.path(), state.path())?;
+        let base = vault.read_note("Today.md")?.revision().to_string();
+        let request = BatchRequest {
+            batch_id: "interrupted-recovery".into(),
+            items: vec![BatchItem {
+                item_id: "edit".into(),
+                path: "Today.md".into(),
+                operation: BatchOperation::Edit {
+                    expected_revision: base,
+                    start_byte: 0,
+                    end_byte: 8,
+                    replacement: "planned".into(),
+                },
+            }],
+        };
+        let store = vault.batch_store.as_ref().unwrap();
+        let name = format!(
+            "{}-{}.json",
+            store.namespace,
+            Note::from_source(request.batch_id.clone()).revision()
+        );
+        let hash = Note::from_source(serde_json::to_string(&request)?)
+            .revision()
+            .to_string();
+        let prepared = vault
+            .prepare(&request.items[0])
+            .ok()
+            .expect("edit prepares");
+        let id = vault.batch_recovery_id(&prepared, &name, &hash, 0).unwrap();
+        store.save(
+            &name,
+            &Journal {
+                request_hash: hash,
+                entries: vec![Some(Entry::Pending {
+                    after_revision: prepared.revision(),
+                    recovery_id: Some(id.clone()),
+                })],
+            },
+        )?;
+
+        let mut external = fs::OpenOptions::new().write(true).open(&path)?;
+        assert_eq!(
+            vault.apply_prepared("Today.md", prepared, Some(id.clone()))?,
+            Some(id.clone())
+        );
+        external.set_len(0)?;
+        external.write_all(b"external")?;
+        external.sync_all()?;
+        drop(vault);
+
+        let reopened = Vault::open_with_recovery(root.path(), state.path())?;
+        let replay = reopened.apply_batch(request)?;
+        assert!(matches!(&replay.items[0].outcome,
+            BatchOutcome::Rejected { reason, recovery_id: Some(known), .. }
+                if reason == "recovery_required" && known == &id));
+        assert_eq!(fs::read_to_string(path)?, "planned");
+        assert_eq!(reopened.recovery_reports()?.len(), 1);
+        Ok(())
     }
 }

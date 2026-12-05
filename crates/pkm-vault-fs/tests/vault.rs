@@ -8,8 +8,8 @@ use std::{
 use pkm_core::EditError;
 use pkm_vault_fs::{Vault, VaultError};
 
-const DAILY: &str = "\u{feff}---\r\ntags: [journal]\r\n---\r\n\r\nOriginal text.\r\n- [ ] Read [[Research]] [x-import:: keep]\r\n";
-const RESEARCH: &str = "# Research\nSource with a note %% comment %%.\n";
+const DAILY: &str = "\u{feff}---\r\ntags: [daily]\r\n---\r\n\r\nRésumé text.\r\n- [ ] Read [[Research]] [x-import:: preserve]\r\n";
+const RESEARCH: &str = "# Research\nSupporting material %% comment %%.\n";
 const CONFIG: &[u8] = b"{\"livePreview\":true}\n";
 
 fn fixture() -> io::Result<tempfile::TempDir> {
@@ -63,7 +63,7 @@ fn saves_only_the_requested_range_and_detects_a_stale_editor()
     let vault = Vault::open(fixture.path())?;
     let path = "Daily/Today.md";
     let original = vault.read_note(path)?;
-    let old_text = "Original text";
+    let old_text = "Résumé text";
     let start = original.source().find(old_text).unwrap();
     let updated = vault.edit_note(
         path,
@@ -82,7 +82,7 @@ fn saves_only_the_requested_range_and_detects_a_stale_editor()
     assert_eq!(vault.read_note(path)?, updated);
 
     assert!(matches!(
-        vault.edit_note(path, original.revision(), start..start, "Stale proposal"),
+        vault.edit_note(path, original.revision(), start..start, "Stale draft"),
         Err(VaultError::Edit(EditError::StaleRevision { actual })) if actual == updated.revision()
     ));
     assert_eq!(snapshot(fixture.path())?, expected);

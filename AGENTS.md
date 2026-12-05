@@ -1,0 +1,21 @@
+# Working on Rust PKM
+
+Write all repository material in English, including UI copy, notes, documentation, examples, code comments, commit messages, and PR titles, descriptions, and comments. The prototype ships with English copy. Iris will add i18n keys in a later pass. Route any additional UI language through i18n.
+
+Use English for the default RAG evaluation corpus and queries. Keep language-specific evaluation suites separate when the product calls for them.
+
+Keep `main` as the sole branch on the remote. Commit all project work and push the session's commits to `origin/main` before ending the session. Verify that the remote branch points to the pushed commit and report any push failure.
+
+Track `plan.md` and `AGENTS.md` on `main`. Before closing a session, commit plan updates and workflow decisions with the project work. Resume from the verified remote revision and the next actionable step in the plan.
+
+When asked to continue, open `plan.md`, check the working tree, and take the first actionable item in **Next work**. Keep `plan.md` current in every work session as milestones are reached. Before ending the session, record what was completed and verified, any blockers, and the next actionable step.
+
+Give the user and Iris equal weight in design decisions. Consult Iris on agent workflows, MCP, batch writes, RAG, and NAS verification. Use Iris MCP only for repository administration such as creation, settings, and permissions. Run routine Git operations, including commits and pushes, directly with the available Git tools. Give Iris the relevant context and use synthetic examples. Use the Iris topic `rust-pkm-product-plan` for planning.
+
+Include the full current contents of `plan.md` and `AGENTS.md` in the first message to Iris in every work session, including when continuing an existing topic.
+
+The design draft provides a starting point. See `plan.md` for current decisions and open questions. The core is written in Rust. Desktop and MCP cover the same scenario. Consider how architectural changes affect mobile and web.
+
+Desktop and MCP both write through the shared core. Open and index external vaults read-only. Verify edits on a synthetic vault, including byte preservation outside the edited range and changes made externally. State which verification scenarios ran before marking a change complete.
+
+For Linux recovery verification, launch both clients with `--allow-write` against the same synthetic vault and point `PKM_TEST_RECOVERY_STATE` to the same private directory on the vault's filesystem. This variable enables batching and recovery together. Use the recovery ID to review the saved versions. Acknowledge only the versions that were inspected and retain the recovery files.
