@@ -11,7 +11,7 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
 };
-use cap_tempfile::{TempDir, TempFile};
+use cap_tempfile::TempDir;
 use pkm_core::{EditError, Note, Revision};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -144,7 +144,7 @@ impl BatchStore {
     }
 
     fn save(&self, name: &str, journal: &Journal) -> io::Result<()> {
-        let mut staged = TempFile::new(&self.directory)?;
+        let mut staged = crate::staging::StagedFile::new(&self.directory)?;
         serde_json::to_writer(&mut staged, journal).map_err(io::Error::other)?;
         staged.as_file().sync_all()?;
         staged.replace(name)?;

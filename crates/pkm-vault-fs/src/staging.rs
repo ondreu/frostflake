@@ -1,0 +1,210 @@
+//! Staged replacement files next to their target.
+//!
+//! On Linux and Android, `cap-tempfile` creates an anonymous `O_TMPFILE` and
+//! then names it with `linkat`. Android's SELinux policy denies `link` for app
+//! data files, so that step fails with a permission error. In that case the
+//! file is staged under a unique hidden name created with `create_new` and
+//! committed with `rename`. The named file is removed if it is dropped before
+//! the commit. A crash can leave a `.pkm-staging-*.tmp` file behind.
+
+use std::{
+    collections::hash_map::RandomState,
+    ffi::OsStr,
+    hash::{BuildHasher, Hasher},
+    io::{self, Write},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use cap_std::fs::{Dir, File, OpenOptions};
+use cap_tempfile::TempFile;
+
+pub(crate) const NAMED_PREFIX: &str = ".pkm-staging-";
+
+pub(crate) enum StagedFile<'dir> {
+    Anonymous(TempFile<'dir>),
+    Named(Named<'dir>),
+}
+
+pub(crate) struct Named<'dir> {
+    directory: &'dir Dir,
+    name: Option<String>,
+    file: File,
+}
+
+impl<'dir> StagedFile<'dir> {
+    pub(crate) fn new(directory: &'dir Dir) -> io::Result<Self> {
+        if !force_named() {
+            match TempFile::new(directory) {
+                Ok(file) => return Ok(Self::Anonymous(file)),
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Named::create(directory).map(Self::Named)
+    }
+
+    pub(crate) fn as_file(&self) -> &File {
+        match self {
+            Self::Anonymous(file) => file.as_file(),
+            Self::Named(named) => &named.file,
+        }
+    }
+
+    pub(crate) fn replace(self, destination: impl AsRef<OsStr>) -> io::Result<()> {
+        match self {
+            Self::Anonymous(file) => file.replace(destination),
+            Self::Named(mut named) => {
+                let name = named
+                    .name
+                    .take()
+                    .expect("a named staged file keeps its name");
+                let result = named
+                    .directory
+                    .rename(&name, named.directory, destination.as_ref());
+                if result.is_err() {
+                    named.name = Some(name);
+                }
+                result
+            }
+        }
+    }
+}
+
+impl Write for StagedFile<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Anonymous(file) => file.write(buffer),
+            Self::Named(named) => (&named.file).write(buffer),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Anonymous(file) => file.flush(),
+            Self::Named(named) => (&named.file).flush(),
+        }
+    }
+}
+
+impl<'dir> Named<'dir> {
+    fn create(directory: &'dir Dir) -> io::Result<Self> {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        for _ in 0..16 {
+            let name = format!("{NAMED_PREFIX}{:016x}.tmp", random());
+            match directory.open_with(&name, &options) {
+                Ok(file) => {
+                    return Ok(Self {
+                        directory,
+                        name: Some(name),
+                        file,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not find a free staging file name",
+        ))
+    }
+}
+
+impl Drop for Named<'_> {
+    fn drop(&mut self) {
+        if let Some(name) = self.name.take() {
+            let _ = self.directory.remove_file(name);
+        }
+    }
+}
+
+fn random() -> u64 {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+    if let Ok(elapsed) = SystemTime::now().duration_since(UNIX_EPOCH) {
+        hasher.write_u128(elapsed.as_nanos());
+    }
+    hasher.finish()
+}
+
+#[cfg(test)]
+thread_local! {
+    static FORCE_NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn force_named() -> bool {
+    FORCE_NAMED.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+fn force_named() -> bool {
+    false
+}
+
+/// Uses named staging on this thread while the guard lives, as on Android.
+#[cfg(test)]
+pub(crate) fn force_named_staging() -> impl Drop {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            FORCE_NAMED.with(|force| force.set(false));
+        }
+    }
+    FORCE_NAMED.with(|force| force.set(true));
+    Guard
+}
+
+#[cfg(test)]
+mod tests {
+    use cap_std::ambient_authority;
+
+    use super::*;
+
+    fn names(directory: &Dir) -> Vec<String> {
+        let mut names: Vec<_> = directory
+            .entries()
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn named_staging_replaces_the_target_and_leaves_nothing_else() {
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority()).unwrap();
+        directory.write("note.md", "before").unwrap();
+        let _named = force_named_staging();
+
+        let mut staged = StagedFile::new(&directory).unwrap();
+        assert!(matches!(staged, StagedFile::Named(_)));
+        staged.write_all(b"after").unwrap();
+        staged.replace("note.md").unwrap();
+
+        assert_eq!(directory.read_to_string("note.md").unwrap(), "after");
+        assert_eq!(names(&directory), ["note.md"]);
+    }
+
+    #[test]
+    fn dropped_named_staging_is_removed_and_the_target_kept() {
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority()).unwrap();
+        directory.write("note.md", "before").unwrap();
+        let _named = force_named_staging();
+
+        let mut first = StagedFile::new(&directory).unwrap();
+        let second = StagedFile::new(&directory).unwrap();
+        first.write_all(b"draft").unwrap();
+        assert_eq!(names(&directory).len(), 3);
+        drop(first);
+        drop(second);
+
+        assert_eq!(directory.read_to_string("note.md").unwrap(), "before");
+        assert_eq!(names(&directory), ["note.md"]);
+    }
+}

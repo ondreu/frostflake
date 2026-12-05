@@ -12,8 +12,8 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, File, OpenOptions},
 };
-use cap_tempfile::TempFile;
 use pkm_core::{EditError, Note, Revision};
+use staging::StagedFile;
 
 mod batch;
 #[cfg(target_os = "linux")]
@@ -22,6 +22,7 @@ mod linux_metadata;
 mod recovery;
 mod recovery_report;
 mod search;
+mod staging;
 pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
 pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
 pub use search::{Citation, CitationResult, SearchHit, SearchPage};
@@ -261,7 +262,7 @@ fn stage_note<'dir>(
     directory: &'dir Dir,
     note: &Note,
     original: &File,
-) -> io::Result<TempFile<'dir>> {
+) -> io::Result<StagedFile<'dir>> {
     let permissions = original.metadata()?.permissions();
     if permissions.readonly() {
         return Err(io::Error::new(
@@ -269,7 +270,7 @@ fn stage_note<'dir>(
             "note is read-only",
         ));
     }
-    let mut staged = TempFile::new(directory)?;
+    let mut staged = StagedFile::new(directory)?;
     staged.write_all(note.source().as_bytes())?;
     #[cfg(target_os = "linux")]
     linux_metadata::copy(original, staged.as_file(), permissions)?;
@@ -280,7 +281,7 @@ fn stage_note<'dir>(
 }
 
 fn commit_note(
-    staged: TempFile<'_>,
+    staged: StagedFile<'_>,
     directory: &Dir,
     name: &OsStr,
     expected_revision: Revision,
@@ -362,6 +363,45 @@ mod tests {
         ));
         assert_eq!(fs::read_to_string(note_path)?, "edited externally");
         assert_eq!(fixture.path().read_dir()?.count(), 1);
+        Ok(())
+    }
+
+    /// Android denies the `linkat` step of anonymous staging, so saves use named staging there.
+    #[test]
+    fn named_staging_saves_and_cleans_up_like_android() -> Result<(), Box<dyn std::error::Error>> {
+        let _named = staging::force_named_staging();
+        let fixture = tempfile::tempdir()?;
+        let daily = fixture.path().join("Daily");
+        fs::create_dir(&daily)?;
+        let source = "\u{feff}# Today\r\n\r\nCaf\u{e9} plan 👋🏽\r\n- [ ] Task\r\n";
+        fs::write(daily.join("note.md"), source)?;
+        let vault = Vault::open(fixture.path())?;
+        let note = vault.read_note("Daily/note.md")?;
+        let start = source.find("plan").unwrap();
+
+        let edited = vault.edit_note(
+            "Daily/note.md",
+            note.revision(),
+            start..start + 4,
+            "outline",
+        )?;
+        assert_eq!(edited.source(), source.replacen("plan", "outline", 1));
+        assert_eq!(
+            fs::read(daily.join("note.md"))?,
+            source.replacen("plan", "outline", 1).into_bytes()
+        );
+        assert_eq!(daily.read_dir()?.count(), 1);
+
+        fs::write(daily.join("note.md"), "Changed outside.\r\n")?;
+        assert!(matches!(
+            vault.edit_note("Daily/note.md", edited.revision(), 0..0, "stale "),
+            Err(VaultError::Edit(EditError::StaleRevision { .. }))
+        ));
+        assert_eq!(
+            fs::read_to_string(daily.join("note.md"))?,
+            "Changed outside.\r\n"
+        );
+        assert_eq!(daily.read_dir()?.count(), 1);
         Ok(())
     }
 }
