@@ -1,0 +1,189 @@
+//! A minimal WebAssembly boundary over `pkm-core` for browser hosts.
+//!
+//! The host owns storage. It passes note bytes in, receives the revision or an
+//! edited snapshot back, and stores the bytes itself. The ABI uses plain linear
+//! memory so it needs no generated JavaScript glue: the host allocates input
+//! buffers with `pkm_alloc`, calls an operation, and reads the last result from
+//! `pkm_result_ptr` and `pkm_result_len`.
+
+use std::cell::RefCell;
+
+use pkm_core::{EditError, Note, Revision};
+
+/// Status codes returned by the exported operations.
+pub mod status {
+    pub const OK: i32 = 0;
+    pub const CONFLICT: i32 = 1;
+    pub const INVALID_RANGE: i32 = 2;
+    pub const INVALID_UTF8: i32 = 3;
+    pub const INVALID_REVISION: i32 = 4;
+}
+
+/// Result of an edit, independent of the WebAssembly ABI.
+#[derive(Debug, Eq, PartialEq)]
+pub enum EditOutcome {
+    /// The new revision and the complete edited source.
+    Applied {
+        revision: String,
+        source: String,
+    },
+    /// The snapshot has a different revision; carries the current one.
+    Conflict {
+        current_revision: String,
+    },
+    InvalidRange,
+    InvalidUtf8,
+    InvalidRevision,
+}
+
+pub fn revision(source: &[u8]) -> Option<String> {
+    let source = std::str::from_utf8(source).ok()?;
+    Some(Note::from_source(source.to_owned()).revision().to_string())
+}
+
+pub fn apply_edit(
+    source: &[u8],
+    expected_revision: &str,
+    start: usize,
+    end: usize,
+    replacement: &[u8],
+) -> EditOutcome {
+    let (Ok(source), Ok(replacement)) = (
+        std::str::from_utf8(source),
+        std::str::from_utf8(replacement),
+    ) else {
+        return EditOutcome::InvalidUtf8;
+    };
+    // Revisions are lowercase hex everywhere else in the product.
+    if expected_revision
+        .bytes()
+        .any(|byte| byte.is_ascii_uppercase())
+    {
+        return EditOutcome::InvalidRevision;
+    }
+    let Ok(expected) = expected_revision.parse::<Revision>() else {
+        return EditOutcome::InvalidRevision;
+    };
+    if start > end {
+        return EditOutcome::InvalidRange;
+    }
+    let note = Note::from_source(source.to_owned());
+    match note.apply_edit(expected, start..end, replacement) {
+        Ok(edited) => EditOutcome::Applied {
+            revision: edited.revision().to_string(),
+            source: edited.into_source(),
+        },
+        Err(EditError::StaleRevision { actual }) => EditOutcome::Conflict {
+            current_revision: actual.to_string(),
+        },
+        Err(EditError::InvalidRange) => EditOutcome::InvalidRange,
+    }
+}
+
+thread_local! {
+    static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn set_result(bytes: Vec<u8>) {
+    RESULT.with(|result| *result.borrow_mut() = bytes);
+}
+
+/// # Safety
+/// `ptr` must point to `len` readable bytes, or `len` must be zero.
+unsafe fn input<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if len == 0 {
+        &[]
+    } else {
+        // SAFETY: guaranteed by the caller.
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_alloc(len: usize) -> *mut u8 {
+    let mut buffer = Vec::<u8>::with_capacity(len.max(1));
+    let ptr = buffer.as_mut_ptr();
+    std::mem::forget(buffer);
+    ptr
+}
+
+/// # Safety
+/// `ptr` and `len` must come from one earlier `pkm_alloc` call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_free(ptr: *mut u8, len: usize) {
+    // SAFETY: the allocation was made by `pkm_alloc` with this capacity.
+    drop(unsafe { Vec::from_raw_parts(ptr, 0, len.max(1)) });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_result_ptr() -> *const u8 {
+    RESULT.with(|result| result.borrow().as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_result_len() -> usize {
+    RESULT.with(|result| result.borrow().len())
+}
+
+/// Computes the revision of a UTF-8 snapshot. The result holds 64 hex digits.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_revision(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    match revision(unsafe { input(ptr, len) }) {
+        Some(revision) => {
+            set_result(revision.into_bytes());
+            status::OK
+        }
+        None => {
+            set_result(Vec::new());
+            status::INVALID_UTF8
+        }
+    }
+}
+
+/// Applies a revision-checked byte-range edit.
+///
+/// On success the result holds the 64-digit new revision followed by the
+/// edited source. On a conflict it holds the current revision.
+///
+/// # Safety
+/// Every pointer must point to the given number of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_apply_edit(
+    source_ptr: *const u8,
+    source_len: usize,
+    revision_ptr: *const u8,
+    revision_len: usize,
+    start: usize,
+    end: usize,
+    replacement_ptr: *const u8,
+    replacement_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (source, expected, replacement) = unsafe {
+        (
+            input(source_ptr, source_len),
+            input(revision_ptr, revision_len),
+            input(replacement_ptr, replacement_len),
+        )
+    };
+    let expected = std::str::from_utf8(expected).unwrap_or("");
+    let (code, bytes) = match apply_edit(source, expected, start, end, replacement) {
+        EditOutcome::Applied { revision, source } => {
+            let mut bytes = revision.into_bytes();
+            bytes.extend_from_slice(source.as_bytes());
+            (status::OK, bytes)
+        }
+        EditOutcome::Conflict { current_revision } => {
+            (status::CONFLICT, current_revision.into_bytes())
+        }
+        EditOutcome::InvalidRange => (status::INVALID_RANGE, Vec::new()),
+        EditOutcome::InvalidUtf8 => (status::INVALID_UTF8, Vec::new()),
+        EditOutcome::InvalidRevision => (status::INVALID_REVISION, Vec::new()),
+    };
+    set_result(bytes);
+    code
+}

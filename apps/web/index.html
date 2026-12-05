@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rust PKM web spike</title>
+  </head>
+  <body>
+    <main>
+      <h1>Rust PKM web spike</h1>
+      <p id="store"></p>
+      <section>
+        <button id="import">Import synthetic fixture</button>
+        <ul id="notes"></ul>
+      </section>
+      <section>
+        <h2 id="path">No note open</h2>
+        <p>Revision <code id="revision">-</code></p>
+        <textarea id="source" rows="14" cols="80" readonly></textarea>
+        <label>Replacement for the selected range <input id="replacement" size="60" /></label>
+        <button id="select">Use selection</button>
+        <button id="save" disabled>Save draft</button>
+        <button id="reload" disabled>Reload note</button>
+        <p id="draft"></p>
+        <p id="status" role="status"></p>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

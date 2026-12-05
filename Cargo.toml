@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/pkm-core", "crates/pkm-vault-fs", "crates/pkm-mcp"]
+members = ["crates/pkm-core", "crates/pkm-vault-fs", "crates/pkm-mcp", "crates/pkm-web"]
 resolver = "3"

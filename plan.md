@@ -55,14 +55,17 @@ Start with a small contract for reading a note, identifying its revision, and wr
 
 ## Next work
 
-1. Prepare the mobile and web spikes. Check the shared core on WASM, browser storage on a small fixture, English input and Unicode selection, and Android and iOS builds.
+1. Finish the mobile and web spikes. Build Tauri Android in a disposable Linux container with the Android SDK, NDK, JDK, and Gradle on the X13 and run the shared core on an emulator or device. Build iOS on a Mac with Xcode. Repeat `scripts/web_spike.mjs` in Firefox and WebKit, and add private-mode and quota-exhaustion checks. Then build the React desktop frontend for the web against the browser store. Keep search out of WASM until the storage boundary is settled.
 2. Expand the RAG evaluation with held-out English queries, harder distractors, and a stronger lexical comparator. Measure answer abstention before choosing a ranking or embedding provider for the application.
 3. Verify recovery across power loss and on additional target filesystems. Define retention before adding cleanup or automatic deletion. Check how acknowledgment should behave after subsequent live edits. Keep external vaults read-only until the full workflow is verified.
 4. Extend the MCP workflow with note navigation, structured metadata, batch previews, and task queries. Validate folder scopes and audit records before enabling confirmed move operations or remote writes. Test authenticated Streamable HTTP on a synthetic NAS vault.
 
 ## Status
 
-- Consolidated the previous remote branches into `main`, preserving their histories. `plan.md` and `AGENTS.md` are tracked with the project. Continue with the mobile and web spikes listed above.
+- Consolidated the previous remote branches into `main`, preserving their histories. `plan.md` and `AGENTS.md` are tracked with the project.
+- On December 5, the first web spike passed in headless Chromium 158. Iris agreed to limit WASM to `pkm-core` for now, to keep OPFS and IndexedDB behind one store interface with the same checks, and to compare revisions across native, WASM, and MCP. `crates/pkm-web` exposes revisions and revision-checked byte-range edits through a plain linear-memory ABI with no imports and no generated glue. The release module is 47 KB. Its errors match MCP: `conflict` with `current_revision`, plus `invalid_range`, `invalid_utf8`, and `invalid_revision` (revisions are lowercase hex). The `pkm-core` and `pkm-web` tests also passed when compiled to `wasm32-wasip1` and run under Node's WASI.
+- `apps/web` is a Vite spike that reuses the desktop `selection.ts`. The browser host owns storage. OPFS edits run under a per-note Web Lock and write through `createWritable`. IndexedDB edits check the revision and write in one `readwrite` transaction. `scripts/web_spike.mjs` ran the same scenario for both stores with a synthetic English fixture that includes BOM and CRLF, frontmatter, wikilinks, comments, tasks, unknown syntax, a precomposed and a decomposed accent, emoji with a skin tone, and a ZWJ sequence. Import and opening preserved the file set and every checksum. WASM, Node SHA-256, and MCP `read_note` returned the same revisions. Keyboard selection moved over whole grapheme clusters, and a selection inside a surrogate pair was refused. Text typed into a selected range of the BOM and CRLF note produced the same bytes and revision as MCP `edit_note` on the same range. A write from a second tab made the stale save fail with the current revision while the draft was kept. After a reload the draft applied. Bytes exported after a web edit read back through MCP with the same revision. An MCP edit imported into the browser made the old draft fail with the MCP revision. Two tabs saving against one revision produced one applied edit and one conflict. A mutation check without the OPFS lock lost an update and failed the test. Malformed ranges and revisions left the note unchanged. Stored bytes survived a browser restart with the same profile. `storage.persist()` returned false in headless Chromium, so durability is reported as advisory.
+- `cargo check` passed for `pkm-core`, `pkm-vault-fs`, and `pkm-web` on `aarch64-linux-android` and `aarch64-apple-ios`, and for `pkm-core` and `pkm-web` on `wasm32-unknown-unknown`. These checks show only that the crates compile. This container has no Android SDK or Xcode. All 32 Rust workspace tests, formatting, Clippy for the workspace and for WASM, all three stdio smoke configurations, the RAG baseline, the desktop frontend build, and both selection tests passed.
 - The first Iris consultation covered batches of 1–5 notes, traceable citations, overlapping edits with a person, a personal daily note, and transport verification from the NAS. See the later entries for implementation and verification.
 - `pkm-core` provides UTF-8 note snapshots, SHA-256 revisions, and revision-checked byte-range edits. `pkm-vault-fs` adds native reads and conditional replacement of existing Markdown notes. It uses operations relative to an open directory via `cap-std`, prevents symlink traversal via `cap-fs-ext`, and stages a temporary file next to the target via `cap-tempfile`. Writes serialize within the process and recheck the disk revision after staging the new file.
 - The Linux save path now copies owner, group, mode, and extended attributes to the staged file and verifies them against the live note before replacement. It rejects set-ID bits, visible file capabilities, and visible `trusted.*` attributes. Tests cover a metadata change during staging, preservation of named and empty extended attributes, and rejection of set-ID permissions without changing the note. A separate MCP check preserved the POSIX ACL, owner, group, and mode through both direct and batch edits with the current user as owner. The MCP smoke test, native Tauri build, all 19 Rust workspace tests, formatting checks, and Clippy passed.
@@ -120,6 +123,22 @@ For Linux recovery, set `PKM_TEST_RECOVERY_STATE` to an existing private directo
 To replay a batch from MCP in desktop, open **Submit a batch request from another client**, paste the original request including `batch_id` and `items`, and select **Submit batch request**. Both clients must share the same batch state. An existing ID with the same request returns its recorded outcomes or resumes interrupted items. A different request with the same ID is rejected. A new ID submits a new batch.
 
 To drive the native window on Linux, run a WebDriver session through `tauri-driver`. On Fedora, `WebKitWebDriver` is provided by the `webkitgtk6.0` package, while the application still builds against `webkit2gtk4.1-devel`. A headless container needs Xvfb and `WEBKIT_DISABLE_COMPOSITING_MODE=1`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`, and `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` (the last only inside the disposable test container). Launch the application through a small wrapper that appends the synthetic vault path and `--allow-write`, then set `tauri:options.application` to that wrapper. The recovery state directory must exist with mode 0700.
+
+## Web verification
+
+The spike needs Rust with the `wasm32-unknown-unknown` target, Node.js, and Playwright with Chromium.
+
+```sh
+rustup target add wasm32-unknown-unknown wasm32-wasip1
+CARGO_TARGET_WASM32_WASIP1_RUNNER="node --no-warnings $PWD/scripts/wasi_runner.mjs" \
+  cargo test --locked --target wasm32-wasip1 -p pkm-core -p pkm-web
+cargo build --locked -p pkm-mcp
+npm --prefix apps/web ci
+npm --prefix apps/web run build
+node scripts/web_spike.mjs target/debug/pkm-mcp
+```
+
+The runner uses temporary browser profiles and a temporary MCP vault, then removes them. `npx vite` in `apps/web` serves the spike for manual checks. Add `?store=indexeddb` to the URL to select the fallback store.
 
 ## MCP verification
 

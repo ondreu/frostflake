@@ -1,0 +1,187 @@
+// Browser note storage behind one interface. The host stores exact bytes; the
+// shared core decides whether an edit applies to the current revision.
+
+import type { Core, EditResult } from "./core.ts";
+
+export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
+
+export type EditRequest = {
+  path: string;
+  expectedRevision: string;
+  startByte: number;
+  endByte: number;
+  replacement: string;
+};
+
+export interface NoteStore {
+  readonly kind: "opfs" | "indexeddb";
+  list(): Promise<string[]>;
+  read(path: string): Promise<StoredNote>;
+  /** Unconditional import of exact bytes, used for fixtures and external changes. */
+  put(path: string, bytes: Uint8Array): Promise<void>;
+  remove(path: string): Promise<void>;
+  /** Reads, checks the revision, and writes as one critical section. */
+  edit(request: EditRequest): Promise<EditResult>;
+}
+
+function segments(path: string): string[] {
+  const parts = path.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) {
+    throw new Error(`Invalid note path: ${path}`);
+  }
+  return parts;
+}
+
+export class OpfsStore implements NoteStore {
+  readonly kind = "opfs";
+  constructor(private root: FileSystemDirectoryHandle, private core: Core) {}
+
+  static async open(core: Core, name = "rust-pkm-spike"): Promise<OpfsStore> {
+    const origin = await navigator.storage.getDirectory();
+    return new OpfsStore(await origin.getDirectoryHandle(name, { create: true }), core);
+  }
+
+  private async parent(path: string, create: boolean) {
+    const parts = segments(path);
+    let directory = this.root;
+    for (const part of parts.slice(0, -1)) directory = await directory.getDirectoryHandle(part, { create });
+    return { directory, name: parts[parts.length - 1] };
+  }
+
+  private lock<T>(path: string, run: () => Promise<T>): Promise<T> {
+    return navigator.locks.request(`rust-pkm-note:${path}`, run) as unknown as Promise<T>;
+  }
+
+  async list(): Promise<string[]> {
+    const paths: string[] = [];
+    const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
+      for await (const [name, handle] of directory.entries()) {
+        if (handle.kind === "directory") await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
+        else paths.push(`${prefix}${name}`);
+      }
+    };
+    await walk(this.root, "");
+    return paths.sort();
+  }
+
+  private async readUnlocked(path: string): Promise<StoredNote> {
+    const { directory, name } = await this.parent(path, false);
+    const file = await (await directory.getFileHandle(name)).getFile();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return { path, bytes, revision: this.core.revision(bytes) };
+  }
+
+  private async writeUnlocked(path: string, bytes: Uint8Array) {
+    const { directory, name } = await this.parent(path, true);
+    const handle = await directory.getFileHandle(name, { create: true });
+    // The writable stream stages into a swap file and replaces the file on close.
+    const writable = await handle.createWritable({ keepExistingData: false });
+    await writable.write(bytes as Uint8Array<ArrayBuffer>);
+    await writable.close();
+  }
+
+  read(path: string) {
+    return this.lock(path, () => this.readUnlocked(path));
+  }
+
+  put(path: string, bytes: Uint8Array) {
+    return this.lock(path, () => this.writeUnlocked(path, bytes));
+  }
+
+  async remove(path: string) {
+    await this.lock(path, async () => {
+      const { directory, name } = await this.parent(path, false);
+      await directory.removeEntry(name);
+    });
+  }
+
+  edit(request: EditRequest): Promise<EditResult> {
+    return this.lock(request.path, async () => {
+      const current = await this.readUnlocked(request.path);
+      const result = this.core.applyEdit(
+        current.bytes, request.expectedRevision, request.startByte, request.endByte, request.replacement,
+      );
+      if (result.ok) await this.writeUnlocked(request.path, result.bytes);
+      return result;
+    });
+  }
+}
+
+export class IndexedDbStore implements NoteStore {
+  readonly kind = "indexeddb";
+  constructor(private db: IDBDatabase, private core: Core) {}
+
+  static open(core: Core, name = "rust-pkm-spike"): Promise<IndexedDbStore> {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("notes");
+      request.onsuccess = () => resolve(new IndexedDbStore(request.result, core));
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  private transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void) => void) {
+    return new Promise<T>((resolve, reject) => {
+      const transaction = this.db.transaction("notes", mode, { durability: "strict" });
+      let value: T;
+      run(transaction.objectStore("notes"), (result) => (value = result));
+      transaction.oncomplete = () => resolve(value);
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
+  list() {
+    return this.transaction<string[]>("readonly", (store, done) => {
+      const request = store.getAllKeys();
+      request.onsuccess = () => done((request.result as string[]).sort());
+    });
+  }
+
+  read(path: string) {
+    segments(path);
+    return this.transaction<StoredNote>("readonly", (store, done) => {
+      const request = store.get(path);
+      request.onsuccess = () => {
+        if (!(request.result instanceof ArrayBuffer)) throw new Error(`Note not found: ${path}`);
+        const bytes = new Uint8Array(request.result);
+        done({ path, bytes, revision: this.core.revision(bytes) });
+      };
+    });
+  }
+
+  put(path: string, bytes: Uint8Array) {
+    segments(path);
+    return this.transaction<void>("readwrite", (store, done) => {
+      store.put(bytes.slice().buffer, path).onsuccess = () => done();
+    });
+  }
+
+  remove(path: string) {
+    return this.transaction<void>("readwrite", (store, done) => {
+      store.delete(path).onsuccess = () => done();
+    });
+  }
+
+  edit(request: EditRequest) {
+    // The revision check and the write share one readwrite transaction.
+    return this.transaction<EditResult>("readwrite", (store, done) => {
+      const get = store.get(request.path);
+      get.onsuccess = () => {
+        if (!(get.result instanceof ArrayBuffer)) throw new Error(`Note not found: ${request.path}`);
+        const result = this.core.applyEdit(
+          new Uint8Array(get.result as ArrayBuffer),
+          request.expectedRevision, request.startByte, request.endByte, request.replacement,
+        );
+        if (result.ok) store.put(result.bytes.slice().buffer, request.path);
+        done(result);
+      };
+    });
+  }
+}
+
+export async function openStore(core: Core, kind: string | null): Promise<NoteStore> {
+  const opfsAvailable = typeof navigator.storage?.getDirectory === "function" && "locks" in navigator;
+  if (kind !== "indexeddb" && opfsAvailable) return OpfsStore.open(core);
+  return IndexedDbStore.open(core);
+}
