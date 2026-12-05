@@ -8,6 +8,8 @@ When asked to continue, open `plan.md`, check the working tree, and take the fir
 
 Give the user and Iris equal weight in design decisions. Consult Iris on agent workflows, MCP, batch writes, RAG, and NAS verification. Use Iris MCP to create or change the GitHub repository. Give Iris the relevant context and use synthetic examples. Use the Iris topic `rust-pkm-product-plan` for planning.
 
+Include the full current contents of `plan.md` and `AGENTS.md` in the first message to Iris in every work session, including when continuing an existing topic.
+
 The design draft provides a starting point. See `plan.md` for current decisions and open questions. The core is written in Rust. Desktop and MCP cover the same scenario. Consider how architectural changes affect mobile and web.
 
 Desktop and MCP both write through the shared core. Open and index external vaults read-only. Verify edits on a synthetic vault, including byte preservation outside the edited range and changes made externally. State which verification scenarios ran before marking a change complete.
