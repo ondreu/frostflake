@@ -366,7 +366,7 @@ mod tests {
         Ok(())
     }
 
-    /// Android denies the `linkat` step of anonymous staging, so saves use named staging there.
+    /// Android denies the `linkat` commit of anonymous staging, so saves use named staging there.
     #[test]
     fn named_staging_saves_and_cleans_up_like_android() -> Result<(), Box<dyn std::error::Error>> {
         let _named = staging::force_named_staging();

@@ -1,11 +1,12 @@
 //! Staged replacement files next to their target.
 //!
 //! On Linux and Android, `cap-tempfile` creates an anonymous `O_TMPFILE` and
-//! then names it with `linkat`. Android's SELinux policy denies `link` for app
-//! data files, so that step fails with a permission error. In that case the
-//! file is staged under a unique hidden name created with `create_new` and
-//! committed with `rename`. The named file is removed if it is dropped before
-//! the commit. A crash can leave a `.pkm-staging-*.tmp` file behind.
+//! names it with `linkat` when it is committed. Android's SELinux policy denies
+//! `link` for app data files, so the commit fails with a permission error after
+//! the file was written. Android therefore always stages under a unique hidden
+//! name created with `create_new` and commits with `rename`. The named file is
+//! removed if it is dropped before the commit. A crash can leave a
+//! `.pkm-staging-*.tmp` file behind.
 
 use std::{
     collections::hash_map::RandomState,
@@ -34,14 +35,11 @@ pub(crate) struct Named<'dir> {
 
 impl<'dir> StagedFile<'dir> {
     pub(crate) fn new(directory: &'dir Dir) -> io::Result<Self> {
-        if !force_named() {
-            match TempFile::new(directory) {
-                Ok(file) => return Ok(Self::Anonymous(file)),
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
-                Err(error) => return Err(error),
-            }
+        if use_named() {
+            Named::create(directory).map(Self::Named)
+        } else {
+            TempFile::new(directory).map(Self::Anonymous)
         }
-        Named::create(directory).map(Self::Named)
     }
 
     pub(crate) fn as_file(&self) -> &File {
@@ -136,13 +134,13 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn force_named() -> bool {
-    FORCE_NAMED.with(std::cell::Cell::get)
+fn use_named() -> bool {
+    cfg!(target_os = "android") || FORCE_NAMED.with(std::cell::Cell::get)
 }
 
 #[cfg(not(test))]
-fn force_named() -> bool {
-    false
+fn use_named() -> bool {
+    cfg!(target_os = "android")
 }
 
 /// Uses named staging on this thread while the guard lives, as on Android.
