@@ -265,6 +265,7 @@ async def assess(client, ranking, relevant, folder, distractors=frozenset()):
     found_at_3 = {passage.cluster for passage in hits} & relevant
     return {
         "top": [passage.id for passage in hits],
+        "top5": [{"id": passage.id, "citation": passage.citation()} for passage in ranking[:5]],
         "hit": bool(first and first <= TOP_K) if relevant else None,
         "reciprocal_rank_10": (1 / first if first else 0) if relevant else None,
         "ndcg_3": ndcg(TOP_K) if relevant else None,

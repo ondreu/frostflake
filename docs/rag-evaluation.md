@@ -96,3 +96,28 @@ On December 5, the runner evaluated five local models on CPU (Intel Xeon at 2.10
 - Every reported top-three citation resolved to its exact excerpt through MCP. Retrieval left the fixture intact, and an external edit made the previous citation stale.
 - Iris advised selecting configurations only on the development set. The held-out set has now been used once for these configurations. Tuning prompts, fusion, or thresholds against it would overfit, so a final model choice needs a new held-out set.
 
+
+## Answer-level abstention on the held-out set
+
+On December 5, Iris ran an answer step on the held-out set at `4c24aa2`, in her own scratch environment (not on the X13). It used two retrievers, each returning its top five passages: BM25 from `scripts/evaluate_rag.py` and dense snowflake-arctic-embed-xs (ONNX Runtime 1.32.0, one thread). The `pkm-mcp` binary had SHA-256 `f4970506064cf089dda219c0d719d120ee68a77f94613d54cc6bdd2a3990fa70`. All 403 returned citations resolved through `resolve_citation` as `current` with the exact excerpt.
+
+The answer model was `openai/gpt-4o-mini` at temperature 0 with at most 400 output tokens, one call per query and retriever (90 calls, no errors). The fixed prompt was:
+
+```text
+Answer the question using only the numbered passages below. Do not use outside knowledge.
+Cite the passage number for every claim in square brackets, for example [1].
+If the passages do not answer the question, respond exactly: Not in the notes.
+If the passages conflict, explicitly mention the conflict and prefer the current or authoritative evidence over superseded, draft, or archived statements.
+```
+
+| Retriever | Answerable: correct and cited | Wrong | Abstained | No evidence: abstained | Distractors: current evidence cited | Conflict mentioned | Distractor cited | Tokens | Cost | p50 / p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BM25 | 31/35 | 2 | 2 | 10/10 | 11/12 | 2/12 | 3/12 | 10,422 | $0.0020 | 797 / 1366 ms |
+| Dense snowflake-arctic-embed-xs | 33/35 | 1 | 1 | 10/10 | 11/12 | 1/12 | 1/12 | 11,728 | $0.0022 | 829 / 1182 ms |
+
+- With the refusal instruction, the answer step abstained on all 10 questions without evidence for both retrievers, and no answer used an invalid citation number. A retrieval threshold could not do this (see above), so abstention belongs in the answer step.
+- No answer was correct without a relevant citation. BM25 abstained on two paraphrases that dense answered correctly (`freezer-alarm`, `weekend-entry`). Dense abstained once on the identifier query `ticket-inc-20417` even though the evidence was ranked first.
+- `heating-night` with BM25 was the only answer taken from a distractor: it gave 21:00 from the archived 2025 note instead of the current 22:00. When both dated statements were retrieved, the model mentioned the conflict only in some answers: BM25 did for `rm10-shipped` and `lone-working`, and dense only for `rm10-shipped`. Dense answered `lone-working` correctly without mentioning the archived rule. The answer step should show the conflict reliably, for example by passing note dates and archive status with each passage.
+- `okafor-requests` was wrong for both retrievers. The answers cited the journal and reagents passages and missed the email preference, which supports the title-and-heading chunking test. `grant-finance` was counted correct but gave the role instead of the name. Dense `freezing-speed` added a non-gold citation.
+- The scoring is Iris's manual reading of 90 answers on a set already used for ranking, from one model and one prompt. It shows that the answer step can refuse; it does not choose a model or prompt.
+- The runner now also reports the top five IDs and citations per query (`top5`), as Iris proposed. The answer calls ran in standalone scripts, and the reports in [rag-results](rag-results/) predate this field.
