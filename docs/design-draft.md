@@ -6,7 +6,7 @@ Verze 0.1 · draft · určeno pro autora i pro implementačního agenta. Značky
 
 Jedna aplikace pro poznámky, PKM a úkoly na všech platformách (Windows, macOS, Linux, iOS, Android, web). Vše nativně, bez pluginů. Opinionated výchozí nastavení, rychlost Rustu, hluboká AI integrace. Částečná kompatibilita s Obsidianem: vault lze otevřít v Obsidianu a nic se nerozbije.
 
-Non-goals ve v1: plugin systém, realtime kolaborace více uživatelů, plná parita s pluginy Obsidianu (Dataview, Templater), vlastní formát poznámek, hostovaná služba třetí strany.
+Non-goals ve v1: plugin systém, souběžné psaní znak po znaku a sdílené kurzory, plná parita s pluginy Obsidianu (Dataview, Templater), vlastní formát poznámek, hostovaná služba třetí strany.
 
 ## 2. Principy
 
@@ -56,7 +56,7 @@ Ribbon (Office-like): záložky Domů, Vložit, Zobrazení, Úkoly, Tabulka, Kre
 
 Dva režimy:
 
-- **Spravovaný** (výchozí): soubory uvnitř appky (desktop: app data, mobil: sandbox, web: OPFS), sync přes vlastní server.
+- **Spravovaný** (výchozí): soubory uvnitř appky (desktop: app data, mobil: sandbox, web: OPFS), sync přes vlastní server nebo přímo mezi spárovanými zařízeními (P2P).
 - **Externí vault**: libovolná složka kompatibilní s Obsidianem, sync libovolně (Syncthing, iCloud, Dropbox, git). Desktop a Android; iOS přes document picker s omezeními; web jen File System Access API (Chromium), volitelně.
 
 Opinionated výchozí složky (`Daily/`, `Tasks/`, `Inbox/`, `Attachments/`), konfigurovatelné. Metadata appky v `.app/` (config, index, cache, embeddingy), v externím vaultu mimo git a sync.
@@ -129,12 +129,24 @@ Spravovaný vault je git repozitář a historie je vestavěná funkce, ne plugin
 
 ## 14. Sync ✅
 
-- **Server**: Rust (axum), self-host jedním binárem nebo Dockerem. Klient mluví se serverem přes `SyncBackend` trait, aby šly později přidat implementace třetích stran (WebDAV, S3, složka).
-- **Protokol v1**: souborový, hash-based (manifest verzí), resumovatelný přenos, mazání jako tombstone.
-- **Konflikty**: 3-way merge textu nad společným základem (verze ze sdílené historie). Když selže, vznikne deterministická konfliktní kopie `Název (konflikt zařízení, datum).md`. Nic se nepřepisuje potichu.
-- Živá kolaborace a CRDT (Loro nebo yrs) až později a jen pro text.
-- **Šifrování**: TLS vždy. ❓ OPEN-4: E2EE. Pokud ano, server nevidí obsah. Doporučení: indexovat vždy na klientovi, server jen ukládá soubory.
-- **Autentizace**: odvolatelné tokeny zařízení, párování kódem nebo QR.
+- **Sync přes server**: Rust (axum), self-host jedním binárem nebo Dockerem. Server uchovává verze a umožňuje synchronizaci i tehdy, když se jednotlivá zařízení připojují v různou dobu. Rozhraní `SyncBackend` nechává prostor pro další úložiště (WebDAV, S3, složka).
+- **P2P sync**: přímá výměna verzí mezi spárovanými zařízeními, když jsou současně dostupná. Oba režimy sdílejí formát verzí a pravidla konfliktů. Pro web a mobil ověřit omezení přímého spojení, signalizaci, případný relay a dostupnost na pozadí. První ověření protokolu začne se serverem, P2P ověří stejný scénář následně.
+- **Protokol v1**: souborový, s manifestem verzí, identifikátorem rodičovské revize a kontrolou obsahu hashem. Přenos lze obnovit, mazání má záznam typu tombstone. V režimu E2EE se soukromá část manifestu včetně hashů obsahu šifruje na klientovi.
+- **Průběžná synchronizace v1**: po úspěšném místním zápisu se revize zařadí k odeslání. Editor průběžně ukládá po krátké pauze v psaní. Server oznamuje nové revize přes SSE (Server-Sent Events) přes HTTPS, s dlouhým dotazováním jako záložní variantou. Klienti nahrávají a stahují revize běžnými HTTPS požadavky. Při P2P si nové revize oznamují přímo. Po stažení klient aktualizuje čistou otevřenou poznámku i místní index. Oznámení v režimu E2EE nenese obsah ani soukromá metadata. Přílohy se přenášejí samostatně, aby nebrzdily běžné textové změny.
+- **Odpojení a obnovení**: místní fronta zápisů přežije restart. Po opětovném připojení klient porovná stav a dožene revize včetně zmeškaných oznámení. Mobil a web synchronizují podle toho, kdy systém dovolí běh na pozadí, a stav dorovnají při návratu do aplikace. UI rozlišuje místní uložení, čekající přenos, dokončenou synchronizaci a konflikt.
+- **Konflikty**: 3-way merge textu nad společným základem (verze ze sdílené historie). Rozpracovaný text v otevřeném editoru se při příjmu vzdálené revize zachová. Když sloučení selže, vznikne deterministická konfliktní kopie `Název (konflikt zařízení, datum).md`. Nic se nepřepisuje potichu.
+- **Šifrování**: autentizované šifrované spojení v obou režimech. Pro vestavěný sync nového vaultu navrhujeme E2EE zapnuté ve výchozím stavu. Klient šifruje obsah poznámek, přílohy a soukromá metadata včetně názvů a cest. Sync server ukládá šifrované verze a údaje nezbytné pro přenos. Indexace a slučování probíhají na koncových zařízeních. Lokální formát Markdownu a externí synchronizace mají vlastní pravidla ochrany.
+- **Volitelný režim bez E2EE**: explicitní nastavení pro celý vault. Přechod mezi režimy navrhnout jako migraci s jasným dopadem na přístup k obsahu a existující serverové kopie nebo zálohy. Šifrovaný transport platí i v tomto režimu.
+- **Autentizace a klíče**: odvolatelné tokeny zařízení, párování kódem nebo QR. ❓ OPEN-4: výměna klíčů, způsob obnovy po ztrátě všech spárovaných zařízení, odebrání zařízení, rotace klíče a migrace existujícího vaultu.
+- **Iris na NAS**: pokud má Iris nad obsahem hledat a zapisovat, potřebuje místní přístup k dešifrovaným datům v povolených složkách. NAS může na základě výslovného nastavení pro daný vault hostit důvěryhodný koncový uzel vedle služby pro ukládání šifrovaných verzí. Koncový uzel vynucuje složková oprávnění MCP, audit a běžná pravidla konfliktů. Případné kryptografické oddělení klíčů po složkách zůstává otevřené. Webový klient v režimu E2EE také odemyká obsah a indexuje v prohlížeči.
+
+### Sdílení poznámky odkazem
+
+- Vlastník vytvoří odkaz na jednu poznámku pro otevření v prohlížeči. Zvolí čtení nebo úpravy. Rozsah oprávnění zahrnuje sdílenou poznámku a výslovně vybrané přílohy. Odkazy v textu samy o sobě neudělují přístup k dalším poznámkám. Výchozí oprávnění je čtení.
+- S heslem lze zvolit jednorázový přístup, časový limit nebo dobu platnosti bez omezení. Odkaz bez hesla má povinný časový limit a může být jednorázový. Vlastník může odkaz kdykoli odvolat. Po vypršení či odvolání skončí další čtení i ukládání přes tento odkaz včetně otevřených relací.
+- Jednorázový odkaz se zneplatní po prvním úspěšném výslovném otevření poznámky. Příjemce dostane jednu časově omezenou relaci pro čtení nebo úpravy. Náhled odkazu v chatu a otevření stránky pro zadání hesla odkaz nespotřebují. Ověřit souběžné pokusy o použití a zachování rozepsané změny po konci relace.
+- Čtení i úpravy sledují uložené revize sdílené poznámky. Příjemce s právem úprav ukládá vůči očekávané revizi. Souběžné změny použijí stejná pravidla konfliktů jako sync. Oznámení o nové revizi dorazí přes SSE.
+- U vaultu s E2EE odkaz zpřístupní pouze klíč vyhrazený sdílené poznámce a vybraným přílohám. Obsah se dešifruje v prohlížeči příjemce. U odkazu s heslem chrání heslo i odemčení sdíleného klíče. Sdílení počítá s dosažitelnou webovou službou, zatímco párování vlastních zařízení může fungovat čistě přes P2P.
 
 ## 15. Vyhledávání, RAG a grafy
 
@@ -203,7 +215,7 @@ Cíle: start desktopu pod 1 s, otevření poznámky pod 50 ms, psaní bez zpožd
 - **Fáze 0, spiky (2 až 3 týdny)**: UI stack (OPEN-1), round-trip korpus a parser, serializace úkolů, výběr gitové knihovny. Výstup: ADR zápisy.
 - **Fáze 1, jádro + CLI + MCP**: vault, parser, index, wikilinky a backlinky, inline úkoly + query, git auto-commit, BM25. Výstup: Hermes pracuje s vaultem přes MCP.
 - **Fáze 2, desktop**: WYSIWYG editor, ribbon, úkoly (obě formy + povýšení), Homepage bez konektorů, historie v UI, wiki graf.
-- **Fáze 3**: server, sync, web, spravovaný vault.
+- **Fáze 3**: server, sync, web, spravovaný vault. Na verzovaný webový přístup naváže sdílení poznámky odkazem.
 - **Fáze 4**: mobil (iOS, Android), notifikace, rychlý záchyt.
 - **Fáze 5**: embeddingy, hybridní search, RAG chat, RAG graf.
 - **Fáze 6**: tabulky se vzorci, Bases, JSON Canvas, Excalidraw, konektory kalendářů.
@@ -223,4 +235,4 @@ Definice hotovo pro každou fázi: funkce + testy + round-trip bez regresí + do
 
 ## 21. Otevřené otázky
 
-OPEN-1 UI stack · OPEN-2 uložení metadat tabulek · OPEN-3 SVG náhled kreseb · OPEN-4 E2EE · OPEN-5 výchozí motiv a akcentová barva · název produktu · licence jádra a serveru a financování serveru · embeddingový model · verze a podmnožina Bases · chování opakujících se poznámkových úkolů · externí vault na iOS.
+OPEN-1 UI stack · OPEN-2 uložení metadat tabulek · OPEN-3 SVG náhled kreseb · OPEN-4 párování, obnova a rotace klíčů E2EE, odebrání zařízení a migrace · OPEN-5 výchozí motiv a akcentová barva · název produktu · licence jádra a serveru a financování serveru · embeddingový model · verze a podmnožina Bases · chování opakujících se poznámkových úkolů · externí vault na iOS.

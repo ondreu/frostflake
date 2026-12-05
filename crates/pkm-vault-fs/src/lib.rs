@@ -15,19 +15,48 @@ use cap_std::{
 use cap_tempfile::TempFile;
 use pkm_core::{EditError, Note, Revision};
 
+mod batch;
+mod options;
+mod search;
+
+pub use batch::{BatchItem, BatchRequest, BatchResult, BatchState, Operation};
+pub use options::VaultOptions;
+pub use search::{Citation, ResolvedCitation, SearchHit, SearchPage, SearchQuery};
+
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug)]
 pub enum VaultError {
     InvalidNotePath,
+    InvalidRequest(&'static str),
     NotRegularFile,
     Io(io::Error),
     Edit(EditError),
 }
 
+impl VaultError {
+    pub fn code(&self) -> &str {
+        match self {
+            Self::InvalidNotePath => "invalid_note_path",
+            Self::InvalidRequest(reason) => reason,
+            Self::NotRegularFile => "not_regular_file",
+            Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
+            Self::Edit(EditError::StaleRevision { .. }) => "conflict",
+            Self::Io(error) => match error.kind() {
+                io::ErrorKind::NotFound => "note_not_found",
+                io::ErrorKind::InvalidData => "invalid_note_encoding",
+                io::ErrorKind::PermissionDenied => "permission_denied",
+                io::ErrorKind::AlreadyExists => "path_occupied",
+                _ => "vault_io_error",
+            },
+        }
+    }
+}
+
 impl fmt::Display for VaultError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidRequest(message) => formatter.write_str(message),
             Self::InvalidNotePath => formatter.write_str("expected a relative Markdown path"),
             Self::NotRegularFile => formatter.write_str("note must be a regular file"),
             Self::Io(error) => fmt::Display::fmt(error, formatter),
