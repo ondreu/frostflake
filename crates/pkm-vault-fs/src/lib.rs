@@ -10,12 +10,14 @@ use std::{
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
-    fs::{Dir, OpenOptions, Permissions},
+    fs::{Dir, OpenOptions},
 };
 use cap_tempfile::{TempDir, TempFile};
 use pkm_core::{EditError, Note, Revision};
 
 mod batch;
+#[cfg(target_os = "linux")]
+mod linux_metadata;
 mod queries;
 mod session;
 
@@ -114,10 +116,10 @@ impl Vault {
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let (directory, name) = self.note_location(path)?;
-        let (note, permissions) = load_note(&directory, name)?;
+        let (note, original) = load_note(&directory, name)?;
         let edited = note.apply_edit(expected_revision, range, replacement)?;
         if edited != note {
-            let staged = stage_note(&directory, &edited, permissions)?;
+            let staged = stage_note(&directory, &edited, &original)?;
             commit_note(staged, &directory, name, expected_revision)?;
         }
         Ok(edited)
@@ -171,7 +173,7 @@ fn sync_directory(directory: &Dir) -> io::Result<()> {
     Ok(())
 }
 
-fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, Permissions), VaultError> {
+fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, cap_std::fs::File), VaultError> {
     if !directory.symlink_metadata(name)?.is_file() {
         return Err(VaultError::NotRegularFile);
     }
@@ -185,14 +187,15 @@ fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, Permissions), Vault
     }
     let mut source = String::new();
     file.read_to_string(&mut source)?;
-    Ok((Note::from_source(source), metadata.permissions()))
+    Ok((Note::from_source(source), file))
 }
 
 fn stage_note<'dir>(
     directory: &'dir Dir,
     note: &Note,
-    permissions: Permissions,
+    original: &cap_std::fs::File,
 ) -> io::Result<TempFile<'dir>> {
+    let permissions = original.metadata()?.permissions();
     if permissions.readonly() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -200,8 +203,11 @@ fn stage_note<'dir>(
         ));
     }
     let mut staged = TempFile::new(directory)?;
-    staged.as_file().set_permissions(permissions)?;
     staged.write_all(note.source().as_bytes())?;
+    #[cfg(target_os = "linux")]
+    linux_metadata::copy(original, staged.as_file(), permissions)?;
+    #[cfg(not(target_os = "linux"))]
+    staged.as_file().set_permissions(permissions)?;
     staged.as_file().sync_all()?;
     Ok(staged)
 }
@@ -212,20 +218,22 @@ fn commit_note(
     name: &OsStr,
     expected_revision: Revision,
 ) -> Result<(), VaultError> {
-    let (current, permissions) = load_note(directory, name)?;
+    let (current, current_file) = load_note(directory, name)?;
     if current.revision() != expected_revision {
         return Err(EditError::StaleRevision {
             actual: current.revision(),
         }
         .into());
     }
-    if permissions != staged.as_file().metadata()?.permissions() {
+    if current_file.metadata()?.permissions() != staged.as_file().metadata()?.permissions() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "note permissions changed during save",
         )
         .into());
     }
+    #[cfg(target_os = "linux")]
+    linux_metadata::verify(&current_file, staged.as_file())?;
     staged.replace(name)?;
     Ok(())
 }
@@ -236,6 +244,35 @@ mod tests {
 
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn refuses_to_overwrite_an_attribute_changed_after_staging()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use rustix::fs::{XattrFlags, fgetxattr, fsetxattr};
+
+        let fixture = tempfile::tempdir()?;
+        let path = fixture.path().join("note.md");
+        fs::write(&path, "original")?;
+        let vault = Vault::open(fixture.path())?;
+        let (directory, name) = vault.note_location(Path::new("note.md"))?;
+        let (original, file) = load_note(&directory, name)?;
+        fsetxattr(&file, "user.example", b"before", XattrFlags::CREATE)?;
+        let edited = original.apply_edit(original.revision(), 0..0, "edited ")?;
+        let staged = stage_note(&directory, &edited, &file)?;
+        fsetxattr(&file, "user.example", b"after", XattrFlags::REPLACE)?;
+
+        assert!(matches!(
+            commit_note(staged, &directory, name, original.revision()),
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied
+        ));
+        let mut buffer = [0; 16];
+        let current = fs::File::open(&path)?;
+        let length = fgetxattr(&current, "user.example", &mut buffer[..])?;
+        assert_eq!(&buffer[..length], b"after");
+        assert_eq!(fs::read_to_string(path)?, "original");
+        Ok(())
+    }
+
     #[test]
     fn notices_external_save_after_staging() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = tempfile::tempdir()?;
@@ -243,9 +280,9 @@ mod tests {
         fs::write(&note_path, "original")?;
         let vault = Vault::open(fixture.path())?;
         let (directory, name) = vault.note_location(Path::new("note.md"))?;
-        let (original, permissions) = load_note(&directory, name)?;
+        let (original, file) = load_note(&directory, name)?;
         let revised = original.apply_edit(original.revision(), 0..0, "proposed ")?;
-        let staged = stage_note(&directory, &revised, permissions)?;
+        let staged = stage_note(&directory, &revised, &file)?;
 
         let outside_save = fixture.path().join("outside-save.tmp");
         fs::write(&outside_save, "edited externally")?;
@@ -272,9 +309,9 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
         let vault = Vault::open(fixture.path())?;
         let (directory, name) = vault.note_location(Path::new("note.md"))?;
-        let (original, permissions) = load_note(&directory, name)?;
+        let (original, file) = load_note(&directory, name)?;
         let edited = original.apply_edit(original.revision(), 0..0, "proposed ")?;
-        let staged = stage_note(&directory, &edited, permissions)?;
+        let staged = stage_note(&directory, &edited, &file)?;
 
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
 

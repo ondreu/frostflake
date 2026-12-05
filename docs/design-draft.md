@@ -56,12 +56,14 @@ Ribbon (Office-like): tabs Home, Insert, View, Tasks, Table, Drawing, History. C
 
 Two modes:
 
-- **Managed** (default): files inside the app (desktop: app data, mobile: sandbox, web: OPFS), synced through our own server.
+- **Managed** (default): files inside the app (desktop: app data, mobile: sandbox, web: OPFS), with direct sync and an optional server.
 - **External vault**: any Obsidian-compatible folder, synced however you like (Syncthing, iCloud, Dropbox, git). Desktop and Android; iOS via the document picker with limitations; web only via the File System Access API (Chromium), optional.
 
 Opinionated default folders (`Daily/`, `Tasks/`, `Inbox/`, `Attachments/`), configurable. App metadata in `.app/` (config, index, cache, embeddings); in an external vault it stays outside git and sync.
 
-Writes are atomic (temp file + rename). Detect external changes with a watcher and a hash. A file changed outside the app is never overwritten without a hash check. Watch out for Unicode normalization of names, case-insensitive file systems, and path length.
+The test-vault writer stages changes in a temporary file and checks the revision again before renaming it. On Linux it also checks ownership, permissions and extended attributes before replacement. An external editor can still write after these checks. Keep external vaults read-only until replacement can preserve a competing write in that window. Watch out for Unicode normalization, case-insensitive file systems, and path length.
+
+Linux tests exercise an atomic exchange with a recovery directory on the same filesystem and outside the vault. The previous file remains at a recovery path, including writes made later through an already open file descriptor. The proposed version takes the note's original path. This makes the exchange a recovery primitive. An external editor can still write or replace the live path, so avoid an automatic reverse swap. Before enabling this flow, define durable recovery records, how to surface both versions, and how to verify the behavior on each supported filesystem.
 
 ## 7. Format: Obsidian-flavored Markdown ✅
 
@@ -129,11 +131,12 @@ The managed vault is a git repository and history is a built-in feature, not a p
 
 ## 14. Sync ✅
 
-- **Server**: Rust (axum), self-hosted as a single binary or with Docker. The client talks to the server through a `SyncBackend` trait so third-party implementations (WebDAV, S3, folder) can be added later.
+- **Direct sync and server**: Paired clients sync directly when they can reach each other. An optional Rust server runs as a binary or in Docker and stores encrypted changes for devices that come online at different times. Both paths use the same change format and conflict rules.
 - **Protocol v1**: file-based, hash-based (version manifest), resumable transfer, deletes as tombstones.
-- **Conflicts**: 3-way text merge over a common base (a version from shared history). If it fails, a deterministic conflict copy `Name (conflict device, date).md` is created. Nothing is overwritten silently.
+- **Conflicts**: Track the last common revision. Merge nonoverlapping text edits against that base and preserve both versions when edits overlap or the base is unavailable. Use [Proton SDK Sync](https://github.com/ondreu/proton-sdk-sync#conflicts) as a reference for recoverable conflict copies.
+- **Background sync**: A desktop process can sync while running. Mobile scheduling is controlled by Android and iOS. The web client primarily syncs while open, with WebRTC as a candidate for direct connections. Resume queued changes when the app returns to the foreground.
 - Live collaboration and CRDTs (Loro or yrs) only later and only for text.
-- **Encryption**: TLS always. ❓ OPEN-4: E2EE. If yes, the server does not see content. Recommendation: always index on the client; the server only stores files.
+- **Encryption**: Authenticate and encrypt transport. Use end-to-end encryption for stored changes and index locally. ❓ OPEN-4: Key distribution, rotation, and recovery.
 - **Authentication**: revocable device tokens, pairing by code or QR.
 
 ## 15. Search, RAG, and graphs
@@ -223,4 +226,4 @@ Definition of done for each phase: feature + tests + round-trip without regressi
 
 ## 21. Open questions
 
-OPEN-1 UI stack · OPEN-2 table metadata storage · OPEN-3 SVG preview for drawings · OPEN-4 E2EE · OPEN-5 default theme and accent color · product name · core and server license and server funding · embedding model · Bases version and subset · behavior of recurring note tasks · external vault on iOS.
+OPEN-1 UI stack · OPEN-2 table metadata storage · OPEN-3 SVG preview for drawings · OPEN-4 sync key management · OPEN-5 default theme and accent color · product name · core and server license and server funding · embedding model · Bases version and subset · behavior of recurring note tasks · external vault on iOS.

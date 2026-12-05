@@ -645,6 +645,7 @@ dependencies = [
  "cap-tempfile",
  "pkm-core",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
