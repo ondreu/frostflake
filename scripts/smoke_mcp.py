@@ -253,7 +253,20 @@ async def recovery_smoke(command, root):
         args = {"id": record_id, "review_revision": detail["review_revision"]}
         confirmed = (await client.tool("acknowledge_recovery", args))["structuredContent"]
         assert confirmed["acknowledged"] and confirmed["displaced"] == detail["displaced"]
-        assert note.read_text() == detail["live"]["source"]
+        assert confirmed["status"] == "needs_review", confirmed
+        live = confirmed["live"]
+        assert note.read_text() == live["source"]
+
+        end = len(live["source"].encode())
+        follow_up = await client.tool("edit_note", {
+            "path": note.name, "expected_revision": live["revision"],
+            "start_byte": end, "end_byte": end, "replacement": "Reviewed versions.\n",
+        })
+        assert not follow_up.get("isError"), follow_up
+        assert follow_up["structuredContent"]["recovery_id"] != record_id
+        assert note.read_text() == live["source"] + "Reviewed versions.\n"
+        retained = (await client.tool("read_recovery", {"id": record_id}))["structuredContent"]
+        assert retained["displaced"] == detail["displaced"], retained
 
 
 if __name__ == "__main__":
