@@ -689,6 +689,10 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         let state = tempfile::tempdir()?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700))?;
+        }
         let path = root.path().join("Today.md");
         fs::write(&path, "original")?;
         let vault = Vault::open_with_recovery(root.path(), state.path())?;
