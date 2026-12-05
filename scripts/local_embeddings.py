@@ -12,6 +12,8 @@ Example:
   python3 scripts/local_embeddings.py fetch bge-small-en-v1.5
   echo '{"queries": ["q"], "documents": ["d"]}' | \
     python3 scripts/local_embeddings.py embed bge-small-en-v1.5
+  echo '{"pairs": [["q", "d"]]}' | \
+    python3 scripts/local_embeddings.py rerank ms-marco-MiniLM-L-6-v2
 """
 
 import argparse
@@ -91,6 +93,22 @@ MODELS = {
     },
 }
 
+# Cross-encoders score a (query, passage) pair with one logit; higher is more relevant.
+RERANKERS = {
+    "ms-marco-MiniLM-L-6-v2": {
+        "repo": "Xenova/ms-marco-MiniLM-L-6-v2",
+        "revision": "a09144355adeed5f58c8ed011d209bf8ee5a1fec",
+        "license": "Apache-2.0 (weights; trained on MS MARCO)",
+        "onnx": "onnx/model_quantized.onnx",
+        "files": {
+            "onnx/model_quantized.onnx": "e9d8ebf845c413e981c175bfe49a3bfa9b3dcce2a3ba54875ee5df5a58639fbe",
+            "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+        },
+        "max_tokens": 512,
+    },
+}
+
+
 def cache_root():
     return Path(os.environ.get("PKM_MODEL_CACHE", Path.home() / ".cache" / "rust-pkm-models"))
 
@@ -104,7 +122,7 @@ def sha256(path):
 
 
 def fetch(name):
-    spec = MODELS[name]
+    spec = MODELS.get(name) or RERANKERS[name]
     directory = cache_root() / spec["repo"].replace("/", "--") / spec["revision"]
     for relative, expected in spec["files"].items():
         target = directory / relative
@@ -133,11 +151,7 @@ def embed(name, queries, documents, threads):
     disk = sum((directory / relative).stat().st_size for relative in spec["files"])
 
     started = time.perf_counter()
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = threads
-    options.inter_op_num_threads = 1
-    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    session = ort.InferenceSession(str(directory / spec["onnx"]), options, providers=["CPUExecutionProvider"])
+    session = session_for(spec, directory, threads)
     tokenizer = Tokenizer.from_file(str(directory / "tokenizer.json"))
     tokenizer.enable_truncation(spec["max_tokens"])
     # Some exported tokenizers pad to a fixed length; texts are encoded one at a time.
@@ -202,16 +216,71 @@ def embed(name, queries, documents, threads):
     }
 
 
+def session_for(spec, directory, threads):
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = threads
+    options.inter_op_num_threads = 1
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    return ort.InferenceSession(str(directory / spec["onnx"]), options, providers=["CPUExecutionProvider"])
+
+
+def rerank(name, pairs, threads):
+    import numpy as np
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+
+    spec = RERANKERS[name]
+    directory = fetch(name)
+    started = time.perf_counter()
+    session = session_for(spec, directory, threads)
+    tokenizer = Tokenizer.from_file(str(directory / "tokenizer.json"))
+    tokenizer.enable_truncation(spec["max_tokens"])
+    tokenizer.no_padding()
+    load_seconds = time.perf_counter() - started
+    input_names = {node.name for node in session.get_inputs()}
+
+    def one(query, passage):
+        encoding = tokenizer.encode(query, passage)
+        feeds = {"input_ids": np.array([encoding.ids], dtype=np.int64),
+                 "attention_mask": np.array([encoding.attention_mask], dtype=np.int64)}
+        if "token_type_ids" in input_names:
+            feeds["token_type_ids"] = np.array([encoding.type_ids], dtype=np.int64)
+        return float(session.run(None, feeds)[0][0][0])
+
+    one("warm up", "warm up")
+    scores, seconds = [], []
+    for query, passage in pairs:
+        begin = time.perf_counter()
+        scores.append(one(query, passage))
+        seconds.append(time.perf_counter() - begin)
+    ordered = sorted(seconds) or [0.0]
+    return {
+        "model": name, "repo": spec["repo"], "revision": spec["revision"], "license": spec["license"],
+        "onnx_file": spec["onnx"], "threads": threads, "onnxruntime": ort.__version__,
+        "files_bytes": sum((directory / relative).stat().st_size for relative in spec["files"]),
+        "load_seconds": round(load_seconds, 3),
+        "pair_latency": {"count": len(pairs), "p50_ms": round(median(ordered) * 1000, 2),
+                         "p95_ms": round(ordered[min(len(ordered) - 1, int(0.95 * len(ordered)))] * 1000, 2)},
+        "peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1),
+        "scores": scores,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["fetch", "embed"])
-    parser.add_argument("model", choices=sorted(MODELS))
+    parser.add_argument("command", choices=["fetch", "embed", "rerank"])
+    parser.add_argument("model", choices=sorted(MODELS) + sorted(RERANKERS))
     parser.add_argument("--threads", type=int, default=1, help="ONNX Runtime intra-op threads (default 1)")
     args = parser.parse_args()
     if args.command == "fetch":
         print(fetch(args.model))
         return
     request = json.load(sys.stdin)
+    if args.command == "rerank":
+        json.dump(rerank(args.model, request["pairs"], args.threads), sys.stdout)
+        return
     json.dump(embed(args.model, request["queries"], request["documents"], args.threads), sys.stdout)
 
 

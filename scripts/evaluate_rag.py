@@ -2,9 +2,13 @@
 """Compare Rust PKM search with BM25 and experimental embeddings on a synthetic English vault.
 
 Rankings: the current MCP `search` tool, a BM25 comparator, and for each embedding
-source a dense ranking plus a hybrid that fuses BM25 and dense with reciprocal
-rank fusion. Embeddings come from OpenRouter (`--embedding-model`) or from small
-local ONNX models (`--local-model`, see local_embeddings.py).
+source a dense ranking plus hybrids that fuse BM25 and dense. Embeddings come from
+OpenRouter (`--embedding-model`) or from small local ONNX models (`--local-model`,
+see local_embeddings.py). BM25 and dense index each passage in one or more chunk
+templates (`--chunk`); citations always point at the source line.
+
+Fixtures use schema 2: raw Markdown notes and labels by path and exact passage text.
+A frozen configuration (`--config`) fixes models, chunk templates, and fusion.
 """
 
 import argparse
@@ -29,12 +33,18 @@ from urllib.request import Request, urlopen
 
 from smoke_mcp import connect
 
-FIXTURE = Path(__file__).with_name("fixtures") / "rag_english.json"
+FIXTURE = Path(__file__).with_name("fixtures") / "rag_english_dev.json"
 LOCAL_EMBEDDINGS = Path(__file__).with_name("local_embeddings.py")
 TOP_K = 3
 DEEP_K = 10
 RANK_DEPTH = 20
 RRF_K = 60
+RERANK_DEPTH = 20
+CITED_K = 5
+CHUNKS = ("line", "title", "previous")
+FUSIONS = ("rrf", "minmax", "zscore")
+HEADING = re.compile(r"^(#{1,6}) +(.*?)[ #]*$")
+FRONTMATTER_KEY = re.compile(r"^([A-Za-z_][\w-]*): *(.*)$")
 
 
 @dataclass(frozen=True)
@@ -46,6 +56,11 @@ class Passage:
     end: int
     text: str
     cluster: str
+    title: str = ""
+    headings: tuple = ()
+    previous: str = ""
+    updated: str = ""
+    archived: bool = False
 
     def citation(self):
         return {
@@ -54,23 +69,84 @@ class Passage:
         }
 
 
+def parse_note(path, text):
+    """Splits a schema-2 note into passages: every non-blank line outside the frontmatter
+    that is not an ATX heading. Headings give the title and heading path."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    meta, first = {}, 0
+    if lines and lines[0] == "---":
+        close = lines.index("---", 1)
+        for line in lines[1:close]:
+            match = FRONTMATTER_KEY.match(line)
+            if not match:
+                raise ValueError(f"{path}: unsupported frontmatter line {line!r}")
+            meta[match[1]] = match[2].strip()
+        first = close + 1
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", meta.get("updated", "")):
+        raise ValueError(f"{path}: frontmatter needs updated: YYYY-MM-DD")
+    title = next((HEADING.match(line)[2] for line in lines[first:]
+                  if HEADING.match(line) and HEADING.match(line)[1] == "#"), Path(path).stem)
+    archived = meta.get("status") == "archived" or path.startswith("Archive/")
+    offset = sum(len(line.encode()) + 1 for line in lines[:first])
+    stack, previous, entries = [], "", []
+    for number, line in enumerate(lines[first:], start=first + 1):
+        start = offset
+        offset += len(line.encode()) + 1
+        heading = HEADING.match(line)
+        if heading:
+            level = len(heading[1])
+            stack = [(depth, name) for depth, name in stack if depth < level]
+            if not (level == 1 and heading[2] == title):
+                stack.append((level, heading[2]))
+            previous = ""
+            continue
+        if not line.strip():
+            continue
+        if line.startswith("```") or "\r" in line or len(line) > 240:
+            raise ValueError(f"{path}:{number} must be one plain line of at most 240 characters")
+        entries.append(dict(number=number, start=start, end=start + len(line.encode()), text=line,
+                            title=title, headings=tuple(name for _, name in stack), previous=previous,
+                            updated=meta["updated"], archived=archived))
+        previous = line
+    return entries
+
+
 def make_vault(root, notes):
     passages = []
-    for path, lines in notes.items():
+    for path, text in notes.items():
         note = root / path
         note.parent.mkdir(parents=True, exist_ok=True)
-        source = ("\ufeff" + "\r\n".join(lines) + "\r\n").encode()
+        source = text.encode()
         note.write_bytes(source)
         revision = hashlib.sha256(source).hexdigest()
-        offset = 0
-        for number, line in enumerate(source.decode().split("\r\n")[:-1], start=1):
-            end = offset + len(line.encode())
-            if not line or len(line) > 240:
-                raise ValueError(f"{path}:{number} must fit in one search excerpt")
-            cluster = " ".join(line.removeprefix("\ufeff").casefold().split())
-            passages.append(Passage(f"{path}:{number}", path, revision, offset, end, line, cluster))
-            offset = end + len(b"\r\n")
+        for entry in parse_note(path, text):
+            number = entry.pop("number")
+            cluster = " ".join(entry["text"].casefold().split())
+            passages.append(Passage(f"{path}:{number}", path, revision, cluster=cluster, **entry))
     return passages
+
+
+def chunk_text(passage, chunk):
+    """The text indexed for a passage. The citation always stays the source line."""
+    if chunk == "line":
+        return passage.text
+    if chunk == "title":
+        return " > ".join((passage.title, *passage.headings)) + ": " + passage.text
+    if chunk == "previous":
+        return f"{passage.previous}\n{passage.text}" if passage.previous else passage.text
+    raise ValueError(chunk)
+
+
+def resolve_labels(labels, passages, query_id):
+    clusters = set()
+    for label in labels:
+        found = [p for p in passages if p.path == label["path"] and p.text == label["text"]]
+        if len(found) != 1:
+            raise ValueError(f"{query_id}: label must match exactly one passage: {label}")
+        clusters.add(found[0].cluster)
+    return clusters
 
 
 def manifest(root):
@@ -94,7 +170,8 @@ async def lexical_search(client, query, passages):
             start, end = location["start_byte"], location["end_byte"]
             passage = next((p for p in passages[location["path"]] if p.start <= start < end <= p.end), None)
             if passage is None:
-                raise RuntimeError(f"Search returned an excerpt outside the fixture lines: {location}")
+                # Headings and frontmatter are not passages; the comparison skips them.
+                continue
             excerpt = passage.text.encode()[start - passage.start:end - passage.start].decode()
             match = replace(passage, start=start, end=end, text=excerpt)
             if location != match.citation() or hit["excerpt"] != excerpt:
@@ -180,9 +257,9 @@ def bm25_tokens(text):
 
 
 class Bm25:
-    def __init__(self, passages, k1=1.2, b=0.75):
+    def __init__(self, passages, texts, k1=1.2, b=0.75):
         self.passages = passages
-        self.documents = [bm25_tokens(passage.text) for passage in passages]
+        self.documents = [bm25_tokens(text) for text in texts]
         self.average = mean(len(document) for document in self.documents)
         frequency = defaultdict(int)
         for document in self.documents:
@@ -220,11 +297,26 @@ def local_embeddings(model, documents, queries, threads):
     return result.pop("documents"), result.pop("queries"), result
 
 
+def in_scope(passage, folder):
+    return not folder or passage.path.startswith(folder + "/")
+
+
+def local_rerank(model, pairs, threads):
+    process = subprocess.run(
+        [sys.executable, str(LOCAL_EMBEDDINGS), "rerank", model, "--threads", str(threads)],
+        input=json.dumps({"pairs": pairs}), capture_output=True, text=True, check=False,
+    )
+    if process.returncode != 0:
+        raise RuntimeError(f"Local reranking failed for {model}: {process.stderr.strip()}")
+    result = json.loads(process.stdout)
+    return result.pop("scores"), result
+
+
 def scoped_unique(ranking, folder):
     seen = set()
     result = []
     for passage in ranking:
-        if folder and not passage.path.startswith(folder + "/"):
+        if not in_scope(passage, folder):
             continue
         if passage.cluster not in seen:
             seen.add(passage.cluster)
@@ -232,23 +324,49 @@ def scoped_unique(ranking, folder):
     return result[:RANK_DEPTH]
 
 
-def fuse(*rankings):
-    scores = {}
-    for ranking in rankings:
-        for rank, passage in enumerate(ranking, start=1):
-            prior, score = scores.get(passage.cluster, (passage, 0))
-            scores[passage.cluster] = prior, score + 1 / (RRF_K + rank)
-    ordered = sorted(scores.values(), key=lambda entry: (-entry[1], entry[0].id))
-    return [passage for passage, _ in ordered]
+def parse_fusion(spec):
+    """'rrf', 'rrf:0.7', 'minmax:0.5', or 'zscore:0.5'; the number is the dense weight."""
+    method, _, weight = spec.partition(":")
+    weight = float(weight) if weight else 0.5
+    if method not in FUSIONS or not 0 <= weight <= 1:
+        raise ValueError(f"Unknown fusion {spec!r}")
+    return method, weight
+
+
+def fuse(spec, keyword, dense):
+    """Fuses two rankings of in-scope passages. `keyword` maps every passage with a positive
+    BM25 score to that score; `dense` lists (cosine, passage) for every in-scope passage."""
+    method, weight = parse_fusion(spec)
+    if method == "rrf":
+        keyword_order = sorted(keyword.items(), key=lambda entry: (-entry[1], entry[0].id))
+        combined, representative = defaultdict(float), {}
+        for share, ranking in ((1 - weight, [p for p, _ in keyword_order]), (weight, [p for _, p in dense])):
+            for rank, passage in enumerate(scoped_unique(ranking, None), start=1):
+                representative.setdefault(passage.cluster, passage)
+                combined[passage.cluster] += 2 * share / (RRF_K + rank)
+        return sorted(representative.values(), key=lambda passage: (-combined[passage.cluster], passage.id))
+    passages = [passage for _, passage in dense]
+    totals = [0.0] * len(passages)
+    for share, values in ((1 - weight, [keyword.get(p, 0.0) for p in passages]), (weight, [s for s, _ in dense])):
+        if method == "minmax":
+            low, high = min(values), max(values)
+            normalized = [(v - low) / (high - low) if high > low else 0.0 for v in values]
+        else:
+            center = mean(values)
+            spread = math.sqrt(mean((v - center) ** 2 for v in values))
+            normalized = [(v - center) / spread if spread else 0.0 for v in values]
+        totals = [total + share * value for total, value in zip(totals, normalized)]
+    ordered = sorted(zip(totals, passages), key=lambda entry: (-entry[0], entry[1].id))
+    return [passage for _, passage in ordered]
 
 
 async def assess(client, ranking, relevant, folder, distractors=frozenset()):
-    """Scores one ranking. Every returned top-3 citation is resolved through MCP."""
+    """Scores one ranking. Every returned top-5 citation is resolved through MCP."""
     for passage in ranking:
         if folder and not passage.path.startswith(folder + "/"):
             raise RuntimeError(f"Result outside {folder}: {passage.id}")
     hits = ranking[:TOP_K]
-    for passage in hits:
+    for passage in ranking[:CITED_K]:
         resolution = await call(client, "resolve_citation", passage.citation())
         if resolution != {"status": "current", "excerpt": passage.text}:
             raise RuntimeError(f"Citation failed for {passage.id}: {resolution}")
@@ -265,7 +383,7 @@ async def assess(client, ranking, relevant, folder, distractors=frozenset()):
     found_at_3 = {passage.cluster for passage in hits} & relevant
     return {
         "top": [passage.id for passage in hits],
-        "top5": [{"id": passage.id, "citation": passage.citation()} for passage in ranking[:5]],
+        "top5": [passage.id for passage in ranking[:CITED_K]],
         "hit": bool(first and first <= TOP_K) if relevant else None,
         "reciprocal_rank_10": (1 / first if first else 0) if relevant else None,
         "ndcg_3": ndcg(TOP_K) if relevant else None,
@@ -274,7 +392,7 @@ async def assess(client, ranking, relevant, folder, distractors=frozenset()):
         "complete_at_3": found_at_3 == relevant if relevant else None,
         "distractor_above_evidence": bool(distractor_ranks) and (first is None or distractor_ranks[0] < first)
         if distractors else None,
-        "verified_citations": len(hits),
+        "verified_citations": len(ranking[:CITED_K]),
     }
 
 
@@ -342,11 +460,14 @@ def abstention(rows, signals):
     return report
 
 
-async def evaluate(binary, fixture_path, embedding_model, key, local_models, threads):
+async def evaluate(binary, fixture_path, settings, key):
     fixture_bytes = Path(fixture_path).read_bytes()
     fixture = json.loads(fixture_bytes)
+    if fixture.get("schema") != 2:
+        raise RuntimeError("The fixture must use schema 2 (raw Markdown notes, labels by path and text)")
     queries = fixture["queries"]
-    methods = ["lexical", "bm25"]
+    chunks, fusions = settings["chunks"], settings["fusions"]
+    methods = ["lexical"] + [f"bm25@{chunk}" for chunk in chunks]
     embeddings = {}
     signals = {}
     with TemporaryDirectory(prefix="pkm-rag-") as directory:
@@ -356,64 +477,103 @@ async def evaluate(binary, fixture_path, embedding_model, key, local_models, thr
         locations = defaultdict(list)
         for passage in passages:
             locations[passage.path].append(passage)
-        by_id = {p.id: p for p in passages}
-        bm25 = Bm25(passages)
-        documents = [p.text.removeprefix("\ufeff") for p in passages]
         texts = [query["text"] for query in queries]
+        labels = {query["id"]: (resolve_labels(query["relevant"], passages, query["id"]),
+                                resolve_labels(query.get("distractors", []), passages, query["id"]))
+                  for query in queries}
+        bm25 = {chunk: Bm25(passages, [chunk_text(p, chunk) for p in passages]) for chunk in chunks}
 
         dense_sources = {}
-        if embedding_model:
-            started = time.monotonic()
-            vectors, info = openrouter_embeddings(embedding_model, documents + texts, key)
-            info["request_seconds"] = round(time.monotonic() - started, 2)
-            dense_sources[f"openrouter:{embedding_model}"] = (vectors[:len(passages)], vectors[len(passages):], info)
-        for model in local_models:
-            document_vectors, query_vectors, info = local_embeddings(model, documents, texts, threads)
-            dense_sources[model] = (document_vectors, query_vectors, info)
+        for chunk in chunks:
+            documents = [chunk_text(p, chunk) for p in passages]
+            if settings.get("embedding_model"):
+                model = settings["embedding_model"]
+                started = time.monotonic()
+                vectors, info = openrouter_embeddings(model, documents + texts, key)
+                info["request_seconds"] = round(time.monotonic() - started, 2)
+                dense_sources[f"openrouter:{model}@{chunk}"] = (vectors[:len(passages)], vectors[len(passages):], info)
+            for model in settings["local_models"]:
+                document_vectors, query_vectors, info = local_embeddings(model, documents, texts, settings["threads"])
+                dense_sources[f"{model}@{chunk}"] = (document_vectors, query_vectors, info)
         for name, (_, _, info) in dense_sources.items():
             embeddings[name] = info
-            methods.extend((f"dense:{name}", f"hybrid:{name}"))
+            methods.append(f"dense:{name}")
+            methods.extend(f"hybrid:{name}:{fusion}" for fusion in fusions)
             signals[f"dense:{name}:top_cosine"] = {}
             signals[f"dense:{name}:top_margin"] = {}
-        signals["bm25:top_score"] = {}
+        for chunk in chunks:
+            signals[f"bm25@{chunk}:top_score"] = {}
+
+        # Rank every query first, so a reranker can score all its pairs in one process.
+        rankings = []
+        for index, query in enumerate(queries):
+            folder = query.get("folder")
+            ranked = {}
+            keyword_scores = {}
+            for chunk in chunks:
+                scored = [entry for entry in bm25[chunk].rank(query["text"]) if in_scope(entry[1], folder)]
+                keyword_scores[chunk] = {passage: score for score, passage in scored}
+                signals[f"bm25@{chunk}:top_score"][query["id"]] = scored[0][0] if scored else 0.0
+                ranked[f"bm25@{chunk}"] = scoped_unique([passage for _, passage in scored], folder)
+            for name, (document_vectors, query_vectors, _) in dense_sources.items():
+                chunk = name.rsplit("@", 1)[1]
+                vector = query_vectors[index]
+                similarities = sorted(
+                    ((sum(a * b for a, b in zip(vector, document)), passage)
+                     for passage, document in zip(passages, document_vectors) if in_scope(passage, folder)),
+                    key=lambda entry: (-entry[0], entry[1].id),
+                )
+                top = [score for score, _ in similarities[:2]] + [0.0, 0.0]
+                signals[f"dense:{name}:top_cosine"][query["id"]] = top[0]
+                signals[f"dense:{name}:top_margin"][query["id"]] = top[0] - top[1]
+                ranked[f"dense:{name}"] = scoped_unique([passage for _, passage in similarities], folder)
+                for fusion in fusions:
+                    ranked[f"hybrid:{name}:{fusion}"] = scoped_unique(
+                        fuse(fusion, keyword_scores[chunk], similarities), folder)
+            rankings.append(ranked)
+
+        reranker = settings.get("reranker")
+        if reranker:
+            hybrids = [method for method in methods if method.startswith("hybrid:")]
+            pairs = {}
+            for index, ranked in enumerate(rankings):
+                for method in hybrids:
+                    chunk = method.split(":")[1].rsplit("@", 1)[1]
+                    for passage in ranked[method][:RERANK_DEPTH]:
+                        pairs.setdefault((index, chunk, passage.id), (texts[index], chunk_text(passage, chunk)))
+            keys = list(pairs)
+            scores, info = local_rerank(reranker, [pairs[key] for key in keys], settings["threads"])
+            embeddings[f"reranker:{reranker}"] = info
+            logit = dict(zip(keys, scores))
+            for method in hybrids:
+                name = f"rerank:{reranker}:{method.removeprefix('hybrid:')}"
+                methods.append(name)
+                signals[f"{name}:top_logit"] = {}
+                chunk = method.split(":")[1].rsplit("@", 1)[1]
+                for index, ranked in enumerate(rankings):
+                    head = sorted(ranked[method][:RERANK_DEPTH],
+                                  key=lambda passage: (-logit[(index, chunk, passage.id)], passage.id))
+                    ranked[name] = head + ranked[method][RERANK_DEPTH:]
+                    signals[f"{name}:top_logit"][queries[index]["id"]] = (
+                        logit[(index, chunk, head[0].id)] if head else -100.0)
 
         rows = []
         async with connect([binary, "{vault}"], root) as client:
-            for index, query in enumerate(queries):
+            for query, ranked in zip(queries, rankings):
                 folder = query.get("folder")
-                relevant = {by_id[identifier].cluster for identifier in query["relevant"]}
-                distractors = {by_id[identifier].cluster for identifier in query.get("distractors", [])}
+                relevant, distractors = labels[query["id"]]
                 row = {"id": query["id"], "kind": query["kind"]}
                 lexical = scoped_unique(await lexical_search(client, query["text"], locations), folder)
                 row["lexical"] = await assess(client, lexical, relevant, folder, distractors)
-                scored = [entry for entry in bm25.rank(query["text"])
-                          if not folder or entry[1].path.startswith(folder + "/")]
-                signals["bm25:top_score"][query["id"]] = scored[0][0] if scored else 0.0
-                keyword = scoped_unique([passage for _, passage in scored], folder)
-                row["bm25"] = await assess(client, keyword, relevant, folder, distractors)
-                for name, (document_vectors, query_vectors, _) in dense_sources.items():
-                    vector = query_vectors[index]
-                    similarities = sorted(
-                        ((sum(a * b for a, b in zip(vector, document)), passage)
-                         for passage, document in zip(passages, document_vectors)
-                         if not folder or passage.path.startswith(folder + "/")),
-                        key=lambda entry: (-entry[0], entry[1].id),
-                    )
-                    top = [score for score, _ in similarities[:2]] + [0.0, 0.0]
-                    signals[f"dense:{name}:top_cosine"][query["id"]] = top[0]
-                    signals[f"dense:{name}:top_margin"][query["id"]] = top[0] - top[1]
-                    dense = scoped_unique([passage for _, passage in similarities], folder)
-                    row[f"dense:{name}"] = await assess(client, dense, relevant, folder, distractors)
-                    row[f"hybrid:{name}"] = await assess(
-                        client, scoped_unique(fuse(keyword, dense), folder), relevant, folder, distractors,
-                    )
+                for method in methods[1:]:
+                    row[method] = await assess(client, ranked[method], relevant, folder, distractors)
                 rows.append(row)
 
             if original != manifest(root):
                 raise RuntimeError("Retrieval altered the fixture")
             passage = next(iter(passages))
             note = root / passage.path
-            note.write_bytes(original[note.relative_to(root)] + b"\r\nEdited externally.\r\n")
+            note.write_bytes(original[note.relative_to(root)] + b"Edited externally.\n")
             stale = await call(client, "resolve_citation", passage.citation())
             if stale["status"] != "stale":
                 raise RuntimeError("An external change did not invalidate its previous citation")
@@ -421,8 +581,14 @@ async def evaluate(binary, fixture_path, embedding_model, key, local_models, thr
     return {
         "fixture": Path(fixture_path).name,
         "fixture_sha256": hashlib.sha256(fixture_bytes).hexdigest(),
+        "settings": settings,
         "notes": len(fixture["notes"]), "passages": len(passages), "queries": len(rows),
         "embeddings": embeddings, "stale_citation_check": "passed",
+        # Citations and answer-step metadata for every passage id in the per-query results.
+        "passages": {p.id: {
+            "citation": p.citation(), "text": p.text, "title": p.title, "headings": list(p.headings),
+            "updated": p.updated, "archived": p.archived,
+        } for p in passages},
         "summary": {method: summarize(rows, method) for method in methods},
         "abstention": abstention(rows, signals),
         "per_query": rows,
@@ -432,22 +598,60 @@ async def evaluate(binary, fixture_path, embedding_model, key, local_models, thr
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("binary", help="Path to the pkm-mcp executable")
-    parser.add_argument("--fixture", default=FIXTURE, help="Fixture JSON (default: the development set)")
+    parser.add_argument("--fixture", default=FIXTURE, help="Fixture JSON (default: the first development set)")
+    parser.add_argument("--config", help="Frozen configuration JSON; replaces the options below")
     parser.add_argument("--embedding-model", help="Use this OpenRouter model for dense and hybrid search")
     parser.add_argument("--local-model", action="append", default=[],
                         help="Run a local ONNX model from local_embeddings.py; repeat for several")
+    parser.add_argument("--chunk", action="append", choices=CHUNKS,
+                        help="Chunk template to index: line, title, or previous; repeat for several (default line)")
+    parser.add_argument("--fusion", action="append",
+                        help="Hybrid fusion: rrf, rrf:W, minmax:W, or zscore:W with dense weight W; repeat (default rrf)")
+    parser.add_argument("--reranker", help="Rerank the top 20 of every hybrid with this local cross-encoder")
     parser.add_argument("--threads", type=int, default=1, help="ONNX Runtime threads for local models")
     args = parser.parse_args()
+    if args.config:
+        if args.embedding_model or args.local_model or args.chunk or args.fusion or args.reranker:
+            parser.error("--config replaces --embedding-model, --local-model, --chunk, --fusion, and --reranker")
+        config_bytes = Path(args.config).read_bytes()
+        config = json.loads(config_bytes)
+        expected = {"bm25_k1": 1.2, "bm25_b": 0.75, "rrf_k": RRF_K, "rank_depth": RANK_DEPTH,
+                    "rerank_depth": RERANK_DEPTH, "top_k": TOP_K, "deep_k": DEEP_K, "cited_k": CITED_K}
+        drift = {k: v for k, v in expected.items() if config.get("constants", {}).get(k) != v}
+        if drift:
+            parser.error(f"The runner's constants differ from the frozen configuration: {drift}")
+        settings = {
+            "config": Path(args.config).name, "config_sha256": hashlib.sha256(config_bytes).hexdigest(),
+            "embedding_model": None, "local_models": config["local_models"], "chunks": config["chunks"],
+            "fusions": config["fusions"], "reranker": config.get("reranker"),
+            "threads": config.get("threads", args.threads),
+        }
+    else:
+        settings = {
+            "embedding_model": args.embedding_model, "local_models": args.local_model,
+            "chunks": args.chunk or ["line"], "fusions": args.fusion or ["rrf"], "reranker": args.reranker,
+            "threads": args.threads,
+        }
+    try:
+        for chunk in settings["chunks"]:
+            if chunk not in CHUNKS:
+                raise ValueError(f"Unknown chunk template {chunk!r}")
+        for fusion in settings["fusions"]:
+            parse_fusion(fusion)
+    except ValueError as error:
+        parser.error(str(error))
     key = os.environ.get("OPENROUTER_API_KEY")
-    if args.embedding_model and not key:
+    if settings["embedding_model"] and not key:
         parser.error("--embedding-model requires OPENROUTER_API_KEY")
     try:
-        report = asyncio.run(evaluate(
-            args.binary, args.fixture, args.embedding_model, key, args.local_model, args.threads,
-        ))
-    except RuntimeError as error:
+        report = asyncio.run(evaluate(args.binary, args.fixture, settings, key))
+    except (RuntimeError, ValueError) as error:
         parser.exit(1, f"{error}\n")
-    print(json.dumps(report, indent=2))
+    rows = report.pop("per_query")
+    text = json.dumps(report, indent=2)
+    # One line per query keeps reports with many methods small and diffable.
+    lines = ",\n".join("    " + json.dumps(row, separators=(",", ":")) for row in rows)
+    print(text[:-2] + ',\n  "per_query": [\n' + lines + "\n  ]\n}")
 
 
 if __name__ == "__main__":

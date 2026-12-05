@@ -1,8 +1,12 @@
 # English retrieval evaluation
 
-There are two fixtures. The development set is for comparing and choosing configurations. The held-out set was written and committed (`85f6a3d`) before any model ran on it. It has its own notes and is run once for each preregistered configuration.
+There are two development sets for comparing and choosing configurations, and one sealed held-out set.
 
-The development set uses 18 synthetic Markdown notes, 32 passages, and 15 English queries. Thirteen queries have labeled evidence and two have no supporting passage. The cases cover exact wording, accent folding in English, inflection, paraphrase, folder constraints, duplicate passages, and a query with two relevant passages. The fixture and its relevance labels live in [rag_english.json](../scripts/fixtures/rag_english.json).
+- [rag_english_dev.json](../scripts/fixtures/rag_english_dev.json) uses 18 synthetic Markdown notes, 32 passages, and 15 English queries. Thirteen queries have labeled evidence and two have no supporting passage. The cases cover exact wording, accent folding in English, inflection, paraphrase, folder constraints, duplicate passages, and a query with two relevant passages.
+- [rag_english_dev2.json](../scripts/fixtures/rag_english_dev2.json) was the first held-out set. It was written and committed (`85f6a3d`) before any model ran on it, and it was used once for the held-out run below. It is tuning data now: 22 notes, 59 passages, and 45 queries, 10 of them without evidence.
+- Held-out v2 was written by Iris independently and stays outside the repository until the frozen configuration has run on it once. It has 25 notes, 115 passages, and 60 queries, including 12 without evidence, 5 that need the note title or heading, and 5 dated conflicts. Its SHA-256 is `dded876265aee98d776033e0f19eba91cc045d6d5abf7d50498bad2556a18dac`.
+
+Fixtures use schema 2: notes are raw Markdown with frontmatter, and labels name a path and the exact passage text, so a parser change cannot silently move a label. Every note has an `updated` date in its frontmatter. A note is archived if its frontmatter says `status: archived` or its path starts with `Archive/`. Passages are the non-blank lines outside the frontmatter that are not ATX headings. The title is the first H1, or the file name. The two development sets were converted from the earlier line lists; the conversion added frontmatter dates, kept every passage, and stopped counting heading lines as passages.
 
 ## Run the evaluation
 
@@ -28,7 +32,14 @@ python3 scripts/evaluate_rag.py target/debug/pkm-mcp \
   --local-model snowflake-arctic-embed-xs --local-model nomic-embed-text-v1.5 \
   --local-model embeddinggemma-300m
 python3 scripts/evaluate_rag.py target/debug/pkm-mcp \
-  --fixture scripts/fixtures/rag_english_heldout.json --local-model ...
+  --fixture scripts/fixtures/rag_english_dev2.json --local-model ...
+```
+
+`--chunk` selects the text indexed for each passage and can be repeated: `line` (the line alone), `title` (`Title > Heading > Subheading: line`), or `previous` (the previous line of the same section, then the line). `--fusion` selects hybrid fusions and can be repeated: `rrf`, `rrf:W`, `minmax:W`, or `zscore:W`, where W is the dense share. `--reranker ms-marco-MiniLM-L-6-v2` reranks the top 20 of every hybrid with a local cross-encoder. The frozen configuration in [rag_config.json](../scripts/rag_config.json) fixes all of these, and the runner refuses it when its constants differ.
+
+```sh
+python3 scripts/evaluate_rag.py target/debug/pkm-mcp \
+  --config scripts/rag_config.json --fixture scripts/fixtures/rag_english_dev2.json
 ```
 
 The runner creates a temporary fixture vault and starts the MCP server in read-only mode. The OpenRouter run makes one embeddings request with the synthetic passage text and queries. The JSON report includes per-query results, aggregate metrics, model metadata, and the total duration of the embedding request.
@@ -37,12 +48,13 @@ The runner creates a temporary fixture vault and starts the MCP server in read-o
 
 - **Lexical** calls the current `search` MCP tool and follows its cursors. The runner retains the byte range and text actually returned by the tool.
 - **BM25** (k1 1.2, b 0.75) ranks the same one-line passages in the runner. It is a comparator, not product code. Terms are case- and accent-folded, a few stopwords are removed, and a light suffix stripper matches common English inflections. Tokens containing digits, such as `INC-20417`, `JA-25.50`, or dates, stay whole and are not stemmed.
-- **Dense** embeds one line at a time and ranks by cosine similarity. Dense citations use the full line's byte range and revision. Local models use the retrieval prompts from their model cards.
-- **Hybrid** combines two rankings with reciprocal rank fusion at k=60. Only the first 20 in-scope, unique passages from each ranking participate. The first run fused MCP search with dense. From the second run on, hybrid fuses BM25 with dense.
+- **Dense** embeds one passage at a time in the selected chunk template and ranks by cosine similarity. Citations always use the source line's byte range and revision, whatever text was embedded. Local models use the retrieval prompts from their model cards. BM25 indexes the same chunk text.
+- **Hybrid** fuses BM25 and dense built on the same chunk template. RRF (k=60) uses the first 20 in-scope, unique passages from each ranking, with optional weights. Min-max and z-score fusion normalize the BM25 score and the cosine over every in-scope passage, then add them with the dense share W. The first run fused MCP search with dense. From the second run on, hybrid fuses BM25 with dense.
+- **Reranked** hybrids reorder the top 20 by the logit of a local cross-encoder over the query and the chunk text.
 - All methods apply the same folder constraint and collapse exact passage duplicates, ignoring whitespace and case. The runner applies the folder constraint to the exhaustive candidate lists before ranking fusion and scoring. The production search tool has no folder filter in this revision.
 - Hit@3 counts answerable queries with a labeled excerpt in the first three unique results. MRR@10 measures the rank of the first match within ten (the first run reported MRR@3). Recall@3 and nDCG@3 and @10 also account for questions with multiple relevant passages. A duplicate group counts as one relevance unit. Multi-passage queries also report whether every required passage is in the top three. Queries with labeled distractors, such as a superseded rule or a different ticket, report whether a distractor ranks above the first evidence. Hit@3 and MRR@10 carry 95% bootstrap intervals over queries (2,000 resamples, fixed seed). Per-category counts are reported, but the categories are too small for intervals.
-- For questions without evidence, the runner reports a threshold-free AUC and a threshold sweep for the top dense cosine, the top-to-second cosine margin, and the top BM25 score. It applies no threshold to the rankings.
-- The runner resolves every reported top-three citation through MCP and checks the exact excerpt. It checks that retrieval leaves the fixture bytes and file set intact, then makes one external edit and verifies the previous citation becomes stale.
+- For questions without evidence, the runner reports a threshold-free AUC and a threshold sweep for the top dense cosine, the top-to-second cosine margin, the top BM25 score, and the top reranker logit. It applies no threshold to the rankings.
+- The runner resolves every top-five citation through MCP and checks the exact excerpt. Reports list the top five passage IDs per query and method, and a `passages` table gives each passage's citation, text, title, heading path, `updated` date, and archive status for the answer step. It checks that retrieval leaves the fixture bytes and file set intact, then makes one external edit and verifies the previous citation becomes stale.
 
 The two queries without supporting evidence report whether each ranking returns candidates. This measures retrieval behavior. Answer generation and abstention require a separate evaluation. The fixture stresses known lexical limitations and is too small to estimate production performance or choose an embedding provider.
 
@@ -121,3 +133,42 @@ If the passages conflict, explicitly mention the conflict and prefer the current
 - `okafor-requests` was wrong for both retrievers. The answers cited the journal and reagents passages and missed the email preference, which supports the title-and-heading chunking test. `grant-finance` was counted correct but gave the role instead of the name. Dense `freezing-speed` added a non-gold citation.
 - The scoring is Iris's manual reading of 90 answers on a set already used for ranking, from one model and one prompt. It shows that the answer step can refuse; it does not choose a model or prompt.
 - The runner now also reports the top five IDs and citations per query (`top5`), as Iris proposed. The answer calls ran in standalone scripts, and the reports in [rag-results](rag-results/) predate this field.
+
+## Tuning on the development sets
+
+Iris agreed to this protocol on December 5. The used held-out set became the second development set. Chunk templates, fusion, and the reranker were compared on the two development sets only. The configuration was then frozen in [rag_config.json](../scripts/rag_config.json) before the sealed held-out v2 run, together with a decision rule for the default model. The development set still saturates (every dense ranking found evidence for all 13 answerable queries), so the comparison below comes from the second development set. Its numbers are tuning results and overstate what a new set would show. The frozen configuration's reports for both sets are in [rag-results](rag-results/).
+
+| Ranking on dev2 | Hit@3 | MRR@10 | 95% CI | Multi-passage complete | Distractor above evidence |
+| --- | ---: | ---: | --- | ---: | ---: |
+| BM25, line | 32/35 | 0.845 | 0.74–0.94 | 2/3 | 3/12 |
+| BM25, title | 34/35 | 0.905 | 0.83–0.97 | 3/3 | 2/12 |
+| Dense bge-small-en-v1.5, line | 33/35 | 0.875 | 0.78–0.95 | 1/3 | 0/12 |
+| Dense bge-small-en-v1.5, title | 35/35 | 0.957 | 0.90–1.00 | 3/3 | 1/12 |
+| Hybrid bge-small-en-v1.5, line, z-score 0.7 | 33/35 | 0.906 | 0.82–0.98 | 2/3 | 0/12 |
+| Hybrid bge-small-en-v1.5, title, RRF | 35/35 | 0.924 | 0.86–0.99 | 3/3 | 2/12 |
+| Hybrid bge-small-en-v1.5, title, z-score 0.7 | 35/35 | 0.938 | 0.88–0.99 | 3/3 | 1/12 |
+| Dense snowflake-arctic-embed-xs, line | 35/35 | 0.967 | 0.92–1.00 | 2/3 | 1/12 |
+| Dense snowflake-arctic-embed-xs, title | 35/35 | 0.900 | 0.83–0.96 | 3/3 | 2/12 |
+| Hybrid snowflake-arctic-embed-xs, line, z-score 0.7 | 35/35 | 0.929 | 0.86–0.99 | 2/3 | 1/12 |
+| Hybrid snowflake-arctic-embed-xs, title, RRF | 35/35 | 0.895 | 0.82–0.96 | 3/3 | 3/12 |
+| Hybrid snowflake-arctic-embed-xs, title, z-score 0.7 | 35/35 | 0.914 | 0.84–0.97 | 3/3 | 2/12 |
+| Dense nomic-embed-text-v1.5, line | 35/35 | 0.962 | 0.91–1.00 | 2/3 | 1/12 |
+| Dense nomic-embed-text-v1.5, title | 35/35 | 0.938 | 0.87–0.99 | 2/3 | 2/12 |
+| Hybrid nomic-embed-text-v1.5, line, z-score 0.7 | 34/35 | 0.940 | 0.86–1.00 | 2/3 | 0/12 |
+| Hybrid nomic-embed-text-v1.5, title, RRF | 35/35 | 0.895 | 0.82–0.96 | 2/3 | 3/12 |
+| Hybrid nomic-embed-text-v1.5, title, z-score 0.7 | 35/35 | 0.938 | 0.88–0.99 | 3/3 | 1/12 |
+| Dense embeddinggemma-300m, line | 35/35 | 0.981 | 0.94–1.00 | 2/3 | 0/12 |
+| Dense embeddinggemma-300m, title | 35/35 | 0.986 | 0.96–1.00 | 2/3 | 0/12 |
+| Hybrid embeddinggemma-300m, line, z-score 0.7 | 35/35 | 0.948 | 0.89–1.00 | 2/3 | 0/12 |
+| Hybrid embeddinggemma-300m, title, RRF | 35/35 | 0.919 | 0.85–0.99 | 2/3 | 2/12 |
+| Hybrid embeddinggemma-300m, title, z-score 0.7 | 35/35 | 0.971 | 0.93–1.00 | 2/3 | 0/12 |
+| Reranked arctic-xs hybrid, line, z-score 0.7 | 34/35 | 0.943 | 0.87–1.00 | 2/3 | 1/12 |
+| Reranked arctic-xs hybrid, title, z-score 0.7 | 35/35 | 0.938 | 0.88–0.99 | 3/3 | 2/12 |
+
+- Converting the fixture changed the baselines slightly. Heading lines are no longer passages, so a few near-matches disappeared: BM25 on lines went from 31 to 32 of 35 and dense snowflake-arctic-embed-xs from 34 to 35.
+- The `title` template fixed the Okafor question (“What does Dr. Okafor approve and how should I ask her?”) for BM25 and for the z-score hybrids of every model except EmbeddingGemma, and it raised BM25 to 34 of 35. It helped bge-small-en-v1.5 most (MRR from 0.875 to 0.957) and EmbeddingGemma slightly. It lowered dense MRR for snowflake-arctic-embed-xs, nomic-embed-text-v1.5, and all-MiniLM-L6-v2, and the intervals overlap everywhere.
+- The `previous` template lowered MRR for every model and for BM25, and it was dropped. Min-max fusion was close to z-score fusion at the same weight, and only z-score was kept.
+- Z-score fusion with dense share 0.7 beat plain RRF for every model and both templates and raised no distractor counts. The best dense rankings still had the highest MRR, within overlapping intervals.
+- The cross-encoder reranked almost the same candidates whatever the base hybrid, so all reranked hybrids scored within 0.001 of each other: MRR 0.943 on lines and 0.938 with titles. That matched the better hybrids but did not beat the best dense rankings. It took 3.6 ms per pair at the median (about 70 ms for 20 candidates per query) with 23 MiB of files and 105 MiB of memory. Its weights are Apache-2.0 but were trained on MS MARCO, whose terms need a check before shipping it. Its top logit separated questions without evidence with an AUC of 0.77 to 0.80, no better than the cosine.
+- The frozen configuration runs bge-small-en-v1.5, snowflake-arctic-embed-xs, nomic-embed-text-v1.5, and EmbeddingGemma on the `line` and `title` templates, with RRF as the baseline and z-score at 0.7, and reranks every hybrid. all-MiniLM-L6-v2 was dropped because snowflake-arctic-embed-xs has the same size and did at least as well.
+
