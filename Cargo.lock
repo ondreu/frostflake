@@ -570,6 +570,7 @@ dependencies = [
  "cap-std",
  "cap-tempfile",
  "pkm-core",
+ "rustix",
  "schemars",
  "serde",
  "serde_json",
