@@ -1,0 +1,777 @@
+{
+  "schema": 2,
+  "description": "Sealed synthetic held-out v2 for evidence-grounded retrieval answer evaluation; not for tuning.",
+  "notes": {
+    "Lab/Freezers.md": "---\nupdated: 2026-11-28\ncreated: 2026-01-15\n---\n# Freezer room\n\n## Inventory\nThe enzyme stocks are kept at minus 80 degrees Celsius in the upright freezer in 2026.\nThe plasmid preps are kept at minus 20 degrees Celsius in the benchtop freezer.\nThe backup freezer in room 118 is checked every Tuesday morning.\nThe reagent fridge is kept between two and eight degrees Celsius.\n\n## Alarm response\nMove the enzyme boxes to the backup unit within thirty minutes.\nThe backup freezer is not suitable for antibodies because it cycles through a defrost.\n",
+    "Lab/Centrifuge.md": "---\nupdated: 2026-10-30\n---\n# Centrifuge room\nBalance every rotor by mass before starting a run.\n\n## Floor centrifuge\nBooking is required at least one day ahead.\n\n## Rotor status\nRotor JA-25.50 was retired on 2026-03-14 after a crack was found.\nRotor JA-18.30 is the current rotor for the floor centrifuge.\nSpin speeds above 20,000 g require sealed aerosol lids.\nThe bench centrifuges never need a booking.\n",
+    "Lab/Reagents.md": "---\nupdated: 2026-11-20\n---\n# Reagent cabinet\nEthanol is stored in cabinet A.\nMethanol is stored in cabinet B.\nEthanol must never be kept in the cold room.\nThe acid cabinet is inspected every second Friday.\nOrders above 2,500 euros need approval from the lab manager before the request is sent.\nAntibody purchases use the LAB-ORD queue.\n",
+    "Lab/Safety.md": "---\nupdated: 2026-11-25\n---\n# Safety rules\n\n## Spills\nSpills under 50 ml of buffer may be wiped up and recorded in the incident log.\nSpills above 50 ml require the spill kit and an incident report.\n\n## Lone working\nUnder the 2026 rule, lone working after 20:00 is not allowed in rooms 214 and 216.\n\n## Visitors\nVisitors must wear lab coats in the laboratory.\nVisitors do not need safety training if they stay in the write-up area.\n",
+    "Facilities/Heating.md": "---\nupdated: 2026-11-12\n---\n# Heating\nThe building heating switches to night mode at 22:00 under the current 2026 schedule.\nThe heating returns to day mode at 06:30.\nTicket INC-20417 records the cold radiator in meeting room B.\nTicket INC-20471 records the noisy pump in the basement plant room.\nThe meeting room B radiator was repaired on 2026-11-02.\nThe radiator was first reported on 2026-10-27.\n",
+    "Facilities/Access.md": "---\nupdated: 2026-11-16\n---\n# Building access\n\n## Weekday access\nKey cards stop working at midnight on the last day of a contract.\nThe main entrance opens at 06:00 on weekdays.\n\n## Weekend access\nAsk the facilities desk by Thursday noon.\nVisitor badges are issued at reception.\nVisitor badges expire at the end of the visit.\n",
+    "Facilities/Printing.md": "---\nupdated: 2026-11-08\n---\n# Printing\n\n## Poster printer\nRoom 005 accepts PDF files up to A0 and needs 24 hours notice.\nThe poster printer uses matte paper by default.\n\n## Plotter\nThe plotter needs 48 hours notice.\nThe plotter is reserved for project maps.\n",
+    "Facilities/Parking.md": "---\nupdated: 2026-11-05\n---\n# Parking\nVisitor permits are valid for one day.\nStaff permits are renewed every twelve months.\nThe bicycle rack is behind the east entrance.\nThe visitor parking bays are marked with blue signs.\n",
+    "Projects/Soil trial.md": "---\nupdated: 2026-11-18\n---\n# Soil trial\nThe river meadow transect has eight sampling points.\nSampling at the river meadow site happens on the first Monday of each month.\nSoil samples are frozen within two hours of collection.\nThe RM-2026-09 sequencing batch was delayed because library prep failed quality control.\nThe RM-2026-10 sequencing batch passed quality control and went to the sequencing core on 2026-11-18.\nThe RM-2026-10 library was prepared with 300 ng of DNA.\n",
+    "Projects/Pollinator survey.md": "---\nupdated: 2026-10-22\n---\n# Pollinator survey\n\n## Transect protocol\nWalk 200 metres at a steady pace for about ten minutes.\nRecord every pollinator that lands inside the belt.\n\n## Photo handling\nUpload photos to the shared drive folder named after the transect code.\nName each photo with the transect code and the date.\nThe survey season starts in April.\n",
+    "Projects/Grant report.md": "---\nupdated: 2026-11-30\n---\n# Grant report\nThe interim report is due on 2027-01-31.\nThe final report is due on 2027-06-30.\nThe budget summary must be checked by the finance contact before submission.\nThe report uses the template in the shared grant folder.\nThe national grant scheme is not handled by this team.\n",
+    "Projects/Algae pilot.md": "---\nupdated: 2026-11-18\n---\n# Algae pilot\nThe algae pilot uses a 14-day light cycle.\nThe pilot produced its first batch on 2026-11-18.\nThe process is moving from glass flasks to a 20-litre tank.\nThe tank is cleaned between batches with filtered water.\n",
+    "People/Finance coordinator.md": "---\nupdated: 2026-11-21\n---\n# Finance coordinator\nThe finance coordinator reviews budget changes before submission.\nThe coordinator works from the second floor on Tuesdays.\nRequests should be sent by email with the grant code in the subject.\nThe coordinator does not approve purchase orders.\n",
+    "People/Lab manager.md": "---\nupdated: 2026-11-19\n---\n# Lab manager\nThe lab manager approves purchases and freezer allocations.\nPurchase requests above 2,500 euros need the lab manager's approval.\nRequests to the lab manager should go by email, not chat.\nThe lab manager answers within two working days.\nThe lab manager does not manage building access.\n",
+    "People/Programme lead.md": "---\nupdated: 2026-10-28\n---\n# Programme lead\nThe programme lead keeps the project schedule.\nThe lead reviews milestone notes every second Monday.\nThe lead is on leave from 2026-08-03 to 2026-08-14.\nThe lead shares the grant calendar with the finance coordinator.\n",
+    "Journal/2026-12-01.md": "---\nupdated: 2026-12-01\n---\n# Monday lab log\nThe river samples were collected at 09:10.\nThe river samples were frozen by 11:40.\nThe centrifuge was booked for Thursday.\nThe freezer alarm was tested after lunch.\nThe plate reader task is due on 2026-12-03.\n",
+    "Journal/2026-12-02.md": "---\nupdated: 2026-12-02\n---\n# Tuesday lab log\nThe meeting room B radiator is repaired.\nThe cold room temperature was checked at 08:15.\nThe spill kit was restocked.\nThe centrifuge log was signed by the technician.\nThe poster printer queue is empty.\n",
+    "Journal/2026-12-04.md": "---\nupdated: 2026-12-04\n---\n# Thursday lab log\nThe interim grant report draft was reviewed.\nThe algae tank was rinsed with filtered water.\nThe visitor badges were returned to reception.\nThe parking barrier was serviced.\nThe sequencing core confirmed receipt of RM-2026-10.\n",
+    "Reading/Soil ecology.md": "---\nupdated: 2026-09-30\n---\n# Soil ecology notes\nRapid freezing slows microbial activity and preserves community composition.\nRepeated freeze-thaw cycles can damage DNA and bias sequencing results.\nThe river meadow site floods after heavy rain.\nThe meadow vegetation is dominated by reed canary grass.\nThe soil trial uses eight sampling points.\n",
+    "Reading/Retrieval notes.md": "---\nupdated: 2026-11-14\n---\n# Retrieval notes\nDense retrieval compares a query vector with passage vectors.\nBM25 scores exact term matches with document length normalization.\nReciprocal rank fusion combines ranked lists without score calibration.\nCitation checks catch passages that changed after retrieval.\nThe notes describe retrieval methods, not this week's lab schedule.\n",
+    "Archive/Heating 2025.md": "---\nupdated: 2025-11-30\nstatus: archived\n---\n# Heating 2025\nThe building heating switched to night mode at 21:00 during the 2025 season.\nThe heating returned to day mode at 06:00 during the 2025 season.\nThe old boiler was inspected in October 2025.\n",
+    "Archive/Old safety.md": "---\nupdated: 2025-10-18\nstatus: archived\n---\n# Old safety rules\nLone working after 22:00 was allowed in room 214 under the 2025 rule.\nSpills under 100 ml were wiped up without an incident report.\nVisitor safety training was required for every visit.\n",
+    "Archive/Freezer log 2025.md": "---\nupdated: 2025-12-12\nstatus: archived\n---\n# Freezer log 2025\nThe enzyme stocks were kept at minus 70 degrees Celsius during 2025.\nThe backup freezer was checked every Friday during 2025.\nThe freezer alarm was tested monthly in 2025.\n",
+    "Archive/Centrifuge 2025.md": "---\nupdated: 2025-11-06\nstatus: archived\n---\n# Centrifuge 2025\nRotor JA-25.50 was scheduled for retirement in 2025.\nThe floor centrifuge was serviced every quarter in 2025.\nThe bench centrifuge booking policy was introduced in 2025.\n",
+    "Archive/Algae pilot.md": "---\nupdated: 2025-12-01\nstatus: archived\n---\n# Algae pilot archive\nThe algae pilot planned its first batch for 2026-11-11.\nThe algae pilot uses a 14-day light cycle.\nThe pilot originally used glass flasks.\n"
+  },
+  "queries": [
+    {
+      "id": "enzyme-min-80",
+      "kind": "exact",
+      "text": "minus 80 degrees Celsius",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "The enzyme stocks are kept at minus 80 degrees Celsius in the upright freezer in 2026."
+        }
+      ]
+    },
+    {
+      "id": "poster-a0-notice",
+      "kind": "exact",
+      "text": "poster printer A0 notice",
+      "relevant": [
+        {
+          "path": "Facilities/Printing.md",
+          "text": "Room 005 accepts PDF files up to A0 and needs 24 hours notice."
+        }
+      ]
+    },
+    {
+      "id": "lab-ord-queue",
+      "kind": "exact",
+      "text": "LAB-ORD queue",
+      "relevant": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Antibody purchases use the LAB-ORD queue."
+        }
+      ]
+    },
+    {
+      "id": "visitor-blue-signs",
+      "kind": "exact",
+      "text": "blue signs visitor bays",
+      "relevant": [
+        {
+          "path": "Facilities/Parking.md",
+          "text": "The visitor parking bays are marked with blue signs."
+        }
+      ]
+    },
+    {
+      "id": "ticket-inc-20417",
+      "kind": "identifier",
+      "text": "INC-20417",
+      "relevant": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20417 records the cold radiator in meeting room B."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20471 records the noisy pump in the basement plant room."
+        }
+      ]
+    },
+    {
+      "id": "rotor-ja-25-50",
+      "kind": "identifier",
+      "text": "rotor JA-25.50 status",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "Rotor JA-25.50 was retired on 2026-03-14 after a crack was found."
+        }
+      ]
+    },
+    {
+      "id": "batch-rm-2026-10",
+      "kind": "identifier",
+      "text": "RM-2026-10 shipment",
+      "relevant": [
+        {
+          "path": "Projects/Soil trial.md",
+          "text": "The RM-2026-10 sequencing batch passed quality control and went to the sequencing core on 2026-11-18."
+        }
+      ]
+    },
+    {
+      "id": "ticket-inc-20471",
+      "kind": "identifier",
+      "text": "INC-20471 noisy pump",
+      "relevant": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20471 records the noisy pump in the basement plant room."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20417 records the cold radiator in meeting room B."
+        }
+      ]
+    },
+    {
+      "id": "floor-booking",
+      "kind": "inflection",
+      "text": "booking floor centrifuge ahead",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "Booking is required at least one day ahead."
+        }
+      ]
+    },
+    {
+      "id": "card-expiry",
+      "kind": "inflection",
+      "text": "key card expires end of contract",
+      "relevant": [
+        {
+          "path": "Facilities/Access.md",
+          "text": "Key cards stop working at midnight on the last day of a contract."
+        }
+      ]
+    },
+    {
+      "id": "photo-upload",
+      "kind": "inflection",
+      "text": "uploading transect photos",
+      "relevant": [
+        {
+          "path": "Projects/Pollinator survey.md",
+          "text": "Upload photos to the shared drive folder named after the transect code."
+        }
+      ]
+    },
+    {
+      "id": "sample-freezing",
+      "kind": "inflection",
+      "text": "freezing river samples",
+      "relevant": [
+        {
+          "path": "Projects/Soil trial.md",
+          "text": "Soil samples are frozen within two hours of collection."
+        }
+      ]
+    },
+    {
+      "id": "grant-budget-check",
+      "kind": "paraphrase",
+      "text": "Who checks budget changes for the grant?",
+      "relevant": [
+        {
+          "path": "People/Finance coordinator.md",
+          "text": "The finance coordinator reviews budget changes before submission."
+        }
+      ]
+    },
+    {
+      "id": "lab-purchase-approval",
+      "kind": "paraphrase",
+      "text": "Who approves orders over 2,500 euros?",
+      "relevant": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Orders above 2,500 euros need approval from the lab manager before the request is sent."
+        }
+      ]
+    },
+    {
+      "id": "river-sampling-schedule",
+      "kind": "paraphrase",
+      "text": "When are river meadow samples collected?",
+      "relevant": [
+        {
+          "path": "Projects/Soil trial.md",
+          "text": "Sampling at the river meadow site happens on the first Monday of each month."
+        }
+      ]
+    },
+    {
+      "id": "visitor-lab-coats",
+      "kind": "paraphrase",
+      "text": "What should visitors wear in the laboratory?",
+      "relevant": [
+        {
+          "path": "Lab/Safety.md",
+          "text": "Visitors must wear lab coats in the laboratory."
+        }
+      ]
+    },
+    {
+      "id": "milestone-review",
+      "kind": "paraphrase",
+      "text": "How often are milestone notes reviewed?",
+      "relevant": [
+        {
+          "path": "People/Programme lead.md",
+          "text": "The lead reviews milestone notes every second Monday."
+        }
+      ]
+    },
+    {
+      "id": "backup-check",
+      "kind": "paraphrase",
+      "text": "How often is the backup freezer checked?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "The backup freezer in room 118 is checked every Tuesday morning."
+        }
+      ]
+    },
+    {
+      "id": "alarm-response",
+      "kind": "heading_context",
+      "text": "What should be done when the freezer alarm sounds?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "Move the enzyme boxes to the backup unit within thirty minutes."
+        }
+      ]
+    },
+    {
+      "id": "weekend-access",
+      "kind": "heading_context",
+      "text": "How do I arrange weekend access?",
+      "relevant": [
+        {
+          "path": "Facilities/Access.md",
+          "text": "Ask the facilities desk by Thursday noon."
+        }
+      ]
+    },
+    {
+      "id": "pollinator-transect",
+      "kind": "heading_context",
+      "text": "How long is a pollinator transect?",
+      "relevant": [
+        {
+          "path": "Projects/Pollinator survey.md",
+          "text": "Walk 200 metres at a steady pace for about ten minutes."
+        }
+      ]
+    },
+    {
+      "id": "algae-tank",
+      "kind": "heading_context",
+      "text": "What tank size is used for the algae pilot?",
+      "relevant": [
+        {
+          "path": "Projects/Algae pilot.md",
+          "text": "The process is moving from glass flasks to a 20-litre tank."
+        }
+      ]
+    },
+    {
+      "id": "high-speed-centrifuge",
+      "kind": "heading_context",
+      "text": "What is required for centrifuge runs above 20,000 g?",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "Spin speeds above 20,000 g require sealed aerosol lids."
+        }
+      ]
+    },
+    {
+      "id": "heating-night",
+      "kind": "dated_conflict",
+      "text": "When does the building heating switch to night mode?",
+      "relevant": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "The building heating switches to night mode at 22:00 under the current 2026 schedule."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Archive/Heating 2025.md",
+          "text": "The building heating switched to night mode at 21:00 during the 2025 season."
+        }
+      ]
+    },
+    {
+      "id": "lone-working",
+      "kind": "dated_conflict",
+      "text": "From what time is lone working forbidden in room 214?",
+      "relevant": [
+        {
+          "path": "Lab/Safety.md",
+          "text": "Under the 2026 rule, lone working after 20:00 is not allowed in rooms 214 and 216."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Archive/Old safety.md",
+          "text": "Lone working after 22:00 was allowed in room 214 under the 2025 rule."
+        }
+      ]
+    },
+    {
+      "id": "enzyme-temperature",
+      "kind": "dated_conflict",
+      "text": "What temperature are the enzyme stocks kept at?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "The enzyme stocks are kept at minus 80 degrees Celsius in the upright freezer in 2026."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Archive/Freezer log 2025.md",
+          "text": "The enzyme stocks were kept at minus 70 degrees Celsius during 2025."
+        }
+      ]
+    },
+    {
+      "id": "rotor-status",
+      "kind": "dated_conflict",
+      "text": "What is the status of rotor JA-25.50?",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "Rotor JA-25.50 was retired on 2026-03-14 after a crack was found."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Archive/Centrifuge 2025.md",
+          "text": "Rotor JA-25.50 was scheduled for retirement in 2025."
+        }
+      ]
+    },
+    {
+      "id": "algae-shipment",
+      "kind": "dated_conflict",
+      "text": "When did the algae pilot ship its first batch?",
+      "relevant": [
+        {
+          "path": "Projects/Algae pilot.md",
+          "text": "The pilot produced its first batch on 2026-11-18."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Archive/Algae pilot.md",
+          "text": "The algae pilot planned its first batch for 2026-11-11."
+        }
+      ]
+    },
+    {
+      "id": "rm-batches",
+      "kind": "multi_passage",
+      "text": "What happened to the RM-2026-09 and RM-2026-10 sequencing batches?",
+      "relevant": [
+        {
+          "path": "Projects/Soil trial.md",
+          "text": "The RM-2026-09 sequencing batch was delayed because library prep failed quality control."
+        },
+        {
+          "path": "Projects/Soil trial.md",
+          "text": "The RM-2026-10 sequencing batch passed quality control and went to the sequencing core on 2026-11-18."
+        }
+      ]
+    },
+    {
+      "id": "freezing-reason",
+      "kind": "multi_passage",
+      "text": "How fast are soil samples frozen and why does it matter?",
+      "relevant": [
+        {
+          "path": "Projects/Soil trial.md",
+          "text": "Soil samples are frozen within two hours of collection."
+        },
+        {
+          "path": "Reading/Soil ecology.md",
+          "text": "Rapid freezing slows microbial activity and preserves community composition."
+        }
+      ]
+    },
+    {
+      "id": "lab-manager-requests",
+      "kind": "multi_passage",
+      "text": "What does the lab manager approve and how should requests be sent?",
+      "relevant": [
+        {
+          "path": "People/Lab manager.md",
+          "text": "The lab manager approves purchases and freezer allocations."
+        },
+        {
+          "path": "People/Lab manager.md",
+          "text": "Requests to the lab manager should go by email, not chat."
+        }
+      ]
+    },
+    {
+      "id": "programme-schedule",
+      "kind": "multi_passage",
+      "text": "What does the programme lead do for the project schedule?",
+      "relevant": [
+        {
+          "path": "People/Programme lead.md",
+          "text": "The programme lead keeps the project schedule."
+        },
+        {
+          "path": "People/Programme lead.md",
+          "text": "The lead reviews milestone notes every second Monday."
+        }
+      ]
+    },
+    {
+      "id": "algae-light-cycle",
+      "kind": "duplicates",
+      "text": "What light cycle does the algae pilot use?",
+      "relevant": [
+        {
+          "path": "Projects/Algae pilot.md",
+          "text": "The algae pilot uses a 14-day light cycle."
+        },
+        {
+          "path": "Archive/Algae pilot.md",
+          "text": "The algae pilot uses a 14-day light cycle."
+        }
+      ]
+    },
+    {
+      "id": "lab-spill-small",
+      "kind": "filter",
+      "text": "How should a small buffer spill be handled?",
+      "relevant": [
+        {
+          "path": "Lab/Safety.md",
+          "text": "Spills under 50 ml of buffer may be wiped up and recorded in the incident log."
+        }
+      ],
+      "folder": "Lab",
+      "distractors": [
+        {
+          "path": "Archive/Old safety.md",
+          "text": "Spills under 100 ml were wiped up without an incident report."
+        }
+      ]
+    },
+    {
+      "id": "journal-centrifuge-task",
+      "kind": "filter",
+      "text": "Which centrifuge task is recorded in the journal?",
+      "relevant": [
+        {
+          "path": "Journal/2026-12-02.md",
+          "text": "The centrifuge log was signed by the technician."
+        }
+      ],
+      "folder": "Journal",
+      "distractors": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "Booking is required at least one day ahead."
+        }
+      ]
+    },
+    {
+      "id": "facilities-weekend-access",
+      "kind": "filter",
+      "text": "How do I arrange access on Saturday?",
+      "relevant": [
+        {
+          "path": "Facilities/Access.md",
+          "text": "Ask the facilities desk by Thursday noon."
+        }
+      ],
+      "folder": "Facilities",
+      "distractors": [
+        {
+          "path": "Archive/Old safety.md",
+          "text": "Spills under 100 ml were wiped up without an incident report."
+        }
+      ]
+    },
+    {
+      "id": "projects-algae-tank",
+      "kind": "filter",
+      "text": "How is the algae tank cleaned between batches?",
+      "relevant": [
+        {
+          "path": "Projects/Algae pilot.md",
+          "text": "The tank is cleaned between batches with filtered water."
+        }
+      ],
+      "folder": "Projects",
+      "distractors": [
+        {
+          "path": "Archive/Algae pilot.md",
+          "text": "The pilot originally used glass flasks."
+        }
+      ]
+    },
+    {
+      "id": "ethanol-cold-room",
+      "kind": "negation",
+      "text": "Can ethanol be kept in the cold room?",
+      "relevant": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Ethanol must never be kept in the cold room."
+        }
+      ]
+    },
+    {
+      "id": "backup-antibodies",
+      "kind": "negation",
+      "text": "Is the backup freezer suitable for antibodies?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "The backup freezer is not suitable for antibodies because it cycles through a defrost."
+        }
+      ]
+    },
+    {
+      "id": "bench-booking-negation",
+      "kind": "negation",
+      "text": "Do the bench centrifuges need a booking?",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "The bench centrifuges never need a booking."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "Booking is required at least one day ahead."
+        }
+      ]
+    },
+    {
+      "id": "visitor-training-negation",
+      "kind": "negation",
+      "text": "Do visitors in the write-up area need safety training?",
+      "relevant": [
+        {
+          "path": "Lab/Safety.md",
+          "text": "Visitors do not need safety training if they stay in the write-up area."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Safety.md",
+          "text": "Visitors must wear lab coats in the laboratory."
+        }
+      ]
+    },
+    {
+      "id": "plasmid-temperature",
+      "kind": "distractor_entity",
+      "text": "What temperature is the plasmid freezer set to?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "The plasmid preps are kept at minus 20 degrees Celsius in the benchtop freezer."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "The enzyme stocks are kept at minus 80 degrees Celsius in the upright freezer in 2026."
+        }
+      ]
+    },
+    {
+      "id": "noisy-pump-ticket",
+      "kind": "distractor_entity",
+      "text": "Which ticket covers the noisy pump?",
+      "relevant": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20471 records the noisy pump in the basement plant room."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20417 records the cold radiator in meeting room B."
+        }
+      ]
+    },
+    {
+      "id": "ethanol-storage",
+      "kind": "distractor_entity",
+      "text": "Where is ethanol stored?",
+      "relevant": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Ethanol is stored in cabinet A."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Methanol is stored in cabinet B."
+        }
+      ]
+    },
+    {
+      "id": "visitor-badge-expiry",
+      "kind": "distractor_entity",
+      "text": "When do visitor badges expire?",
+      "relevant": [
+        {
+          "path": "Facilities/Access.md",
+          "text": "Visitor badges expire at the end of the visit."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Facilities/Access.md",
+          "text": "Key cards stop working at midnight on the last day of a contract."
+        }
+      ]
+    },
+    {
+      "id": "interim-report-date",
+      "kind": "distractor_date",
+      "text": "When is the interim grant report due?",
+      "relevant": [
+        {
+          "path": "Projects/Grant report.md",
+          "text": "The interim report is due on 2027-01-31."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Projects/Grant report.md",
+          "text": "The final report is due on 2027-06-30."
+        }
+      ]
+    },
+    {
+      "id": "frozen-sample-time",
+      "kind": "distractor_date",
+      "text": "When were the river samples frozen?",
+      "relevant": [
+        {
+          "path": "Journal/2026-12-01.md",
+          "text": "The river samples were frozen by 11:40."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Journal/2026-12-01.md",
+          "text": "The river samples were collected at 09:10."
+        }
+      ]
+    },
+    {
+      "id": "poster-notice",
+      "kind": "distractor_date",
+      "text": "How much notice does the poster printer need?",
+      "relevant": [
+        {
+          "path": "Facilities/Printing.md",
+          "text": "Room 005 accepts PDF files up to A0 and needs 24 hours notice."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Facilities/Printing.md",
+          "text": "The plotter needs 48 hours notice."
+        }
+      ]
+    },
+    {
+      "id": "freezer-maker",
+      "kind": "no_answer",
+      "text": "Who manufactured the enzyme freezer?",
+      "relevant": []
+    },
+    {
+      "id": "meeting-room-wifi",
+      "kind": "no_answer",
+      "text": "What is the wifi password for meeting room B?",
+      "relevant": []
+    },
+    {
+      "id": "rotor-crack-length",
+      "kind": "no_answer",
+      "text": "How long was the crack in rotor JA-25.50?",
+      "relevant": []
+    },
+    {
+      "id": "national-grant-final",
+      "kind": "no_answer",
+      "text": "When is the final national grant report due?",
+      "relevant": []
+    },
+    {
+      "id": "visitor-coat-count",
+      "kind": "no_answer",
+      "text": "How many visitor lab coats are available?",
+      "relevant": []
+    },
+    {
+      "id": "ethanol-price",
+      "kind": "no_answer",
+      "text": "What is the price of ethanol per litre?",
+      "relevant": []
+    },
+    {
+      "id": "pollinator-species-count",
+      "kind": "no_answer",
+      "text": "How many pollinator species were recorded?",
+      "relevant": []
+    },
+    {
+      "id": "weekend-approver",
+      "kind": "no_answer",
+      "text": "Who approves weekend access requests?",
+      "relevant": []
+    },
+    {
+      "id": "student-parking-validity",
+      "kind": "no_answer",
+      "text": "How long are student parking permits valid?",
+      "relevant": []
+    },
+    {
+      "id": "sequencing-cost",
+      "kind": "no_answer",
+      "text": "What is the sequencing cost per sample?",
+      "relevant": []
+    },
+    {
+      "id": "cold-room-cleaned",
+      "kind": "no_answer",
+      "text": "When was the cold room last cleaned?",
+      "relevant": []
+    },
+    {
+      "id": "compressor-model",
+      "kind": "no_answer",
+      "text": "What model is the enzyme freezer compressor?",
+      "relevant": []
+    }
+  ]
+}

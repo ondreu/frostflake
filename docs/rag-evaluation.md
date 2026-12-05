@@ -172,3 +172,45 @@ Iris agreed to this protocol on December 5. The used held-out set became the sec
 - The cross-encoder reranked almost the same candidates whatever the base hybrid, so all reranked hybrids scored within 0.001 of each other: MRR 0.943 on lines and 0.938 with titles. That matched the better hybrids but did not beat the best dense rankings. It took 3.6 ms per pair at the median (about 70 ms for 20 candidates per query) with 23 MiB of files and 105 MiB of memory. Its weights are Apache-2.0 but were trained on MS MARCO, whose terms need a check before shipping it. Its top logit separated questions without evidence with an AUC of 0.77 to 0.80, no better than the cosine.
 - The frozen configuration runs bge-small-en-v1.5, snowflake-arctic-embed-xs, nomic-embed-text-v1.5, and EmbeddingGemma on the `line` and `title` templates, with RRF as the baseline and z-score at 0.7, and reranks every hybrid. all-MiniLM-L6-v2 was dropped because snowflake-arctic-embed-xs has the same size and did at least as well.
 
+
+## Held-out v2 run with the frozen configuration
+
+On December 5, Iris ran the frozen configuration once on held-out v2 at `47a9517`, after checking the SHA-256 of the configuration, runner, model script, and dev2 fixture. The run used ONNX Runtime 1.32.0 with one thread on an Intel N100, and a `pkm-mcp` binary with SHA-256 `36ed780434244d65306a88ee97fc695e2bf3829eeb91275b35e2cc95b2e9b03c`. A first foreground attempt was killed by her terminal's 420-second limit before it wrote any output. The identical command then completed in the background, and no results were seen in between. Held-out v2 has 48 answerable queries and 12 without evidence. After the run, Iris sent the fixture, which matched the sealed SHA-256, and it is now in [rag_english_heldout_v2.json](../scripts/fixtures/rag_english_heldout_v2.json). The same frozen runner then regenerated the report in this container (ONNX Runtime 1.29.0, Intel Xeon). The table and [the committed report](rag-results/2026-12-05-heldout-v2.json) come from that reproduction, with every top-five citation resolved as current, the fixture left intact, and the stale-citation check passed. It matched Iris's run except for three nomic-embed-text-v1.5 and bge-small-en-v1.5 values within the intervals: Iris had 0.905 for the bge-small-en-v1.5 hybrid, 0.910 for dense nomic-embed-text-v1.5, and 48/48, 0.924, and 4/4 multi-passage for the nomic-embed-text-v1.5 hybrid. These are probably near-ties that ordered differently under another ONNX Runtime version and CPU. The decision is the same in both runs.
+
+| Ranking on held-out v2 | Hit@3 | MRR@10 | 95% CI | Multi-passage complete | Distractor above evidence | Heading context Hit@3 | Dated conflict Hit@3 |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| MCP search | 7/48 | 0.146 | 0.06–0.25 | 0/4 | 0/20 | 0/5 | 0/5 |
+| BM25, line | 41/48 | 0.737 | 0.63–0.83 | 2/4 | 6/20 | 1/5 | 5/5 |
+| BM25, title | 46/48 | 0.838 | 0.75–0.91 | 2/4 | 2/20 | 4/5 | 5/5 |
+| Dense snowflake-arctic-embed-xs, line | 42/48 | 0.788 | 0.69–0.87 | 2/4 | 4/20 | 1/5 | 5/5 |
+| Hybrid snowflake-arctic-embed-xs, line, z-score 0.7 | 43/48 | 0.770 | 0.68–0.85 | 1/4 | 5/20 | 2/5 | 5/5 |
+| Hybrid snowflake-arctic-embed-xs, title, RRF | 47/48 | 0.872 | 0.80–0.93 | 2/4 | 3/20 | 5/5 | 5/5 |
+| Dense bge-small-en-v1.5, title | 46/48 | 0.910 | 0.84–0.96 | 3/4 | 1/20 | 3/5 | 5/5 |
+| Hybrid bge-small-en-v1.5, title, z-score 0.7 | 47/48 | 0.915 | 0.85–0.97 | 3/4 | 0/20 | 4/5 | 5/5 |
+| Dense snowflake-arctic-embed-xs, title | 48/48 | 0.910 | 0.85–0.96 | 3/4 | 1/20 | 5/5 | 5/5 |
+| **Hybrid snowflake-arctic-embed-xs, title, z-score 0.7** | **47/48** | **0.925** | **0.86–0.98** | 2/4 | 0/20 | 5/5 | 5/5 |
+| Dense nomic-embed-text-v1.5, title | 48/48 | 0.920 | 0.86–0.97 | 4/4 | 1/20 | 5/5 | 5/5 |
+| Hybrid nomic-embed-text-v1.5, title, z-score 0.7 | 47/48 | 0.922 | 0.86–0.97 | 3/4 | 1/20 | 5/5 | 5/5 |
+| Dense embeddinggemma-300m, title | 48/48 | 0.948 | 0.90–0.99 | 3/4 | 1/20 | 5/5 | 5/5 |
+| Hybrid embeddinggemma-300m, title, z-score 0.7 | 47/48 | 0.953 | 0.90–0.99 | 4/4 | 0/20 | 5/5 | 5/5 |
+| Reranked snowflake-arctic-embed-xs hybrid, title, z-score 0.7 | 48/48 | 0.910 | 0.84–0.96 | 3/4 | 3/20 | 5/5 | 5/5 |
+
+- **Decision.** The decision rule selects the z-score hybrid of snowflake-arctic-embed-xs with the `title` template as the default (Apache-2.0, 23 MiB). It had the higher MRR of the two permissive hybrids (0.925 against 0.915 for bge-small-en-v1.5, 0.905 in Iris's run). Dense alone, nomic-embed-text-v1.5, EmbeddingGemma, and the reranker all had overlapping intervals, so none replaces the default. EmbeddingGemma stays the optional quality ceiling, and the reranker stays optional.
+- The `title` template held up and mattered more than on dev2. It raised BM25 from 41 to 46 of 48 and the snowflake-arctic-embed-xs hybrid from MRR 0.770 to 0.925, and heading-context queries from 1–2 to 4–5 of 5. Every dense and hybrid title ranking found the evidence for at least 46 of 48. With titles, z-score fusion beat plain RRF (0.925 against 0.872) and lowered distractor rankings from 3 to 0. The current MCP search found 7 of 48.
+- Fusion kept distractors down: the default hybrid placed no distractor above the evidence in 20 cases, against 6 for BM25 on lines. Every BM25, dense, and hybrid ranking found the current statement for all five dated conflicts.
+- The reranker did not help on held-out v2: it lowered MRR from 0.925 to 0.910 and raised distractor rankings from 0 to 3. Its top logit was the best confidence signal for questions without evidence (AUC 0.85 on lines, 0.89 with titles), ahead of the top cosine (0.77 to 0.90, best for EmbeddingGemma) and BM25 (0.71). The runner still applies no retrieval threshold.
+- The intervals are wide with 48 answerable queries, so these numbers support a default, not a ranking of the leading models.
+
+## Answer step with passage metadata
+
+Iris reran the answer step on dev2 with the same model and prompt as before. The only change was a passage header with the note's `updated` date, archive status, and heading path: `[n] path (updated: date; archived: yes/no) heading path: text`. The passages were the top five of three rankings from the frozen dev2 report.
+
+| Retriever | Answerable: correct and cited | Wrong | Abstained | No evidence: abstained | Distractors: current evidence cited | Conflict mentioned | Distractor cited | Distractor used as answer | Cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| BM25, line | 32/35 | 1 | 2 | 10/10 | 12/12 | 1/12 | 1/12 | 0/12 | $0.0025 |
+| Dense snowflake-arctic-embed-xs, line | 34/35 | 0 | 1 | 10/10 | 11/12 | 0/12 | 0/12 | 0/12 | $0.0028 |
+| Hybrid snowflake-arctic-embed-xs, title, z-score 0.7 | 34/35 | 0 | 1 | 10/10 | 11/12 | 1/12 | 1/12 | 0/12 | $0.0028 |
+
+- With dates and archive status, no answer used a distractor. Before, BM25 answered `heating-night` from the archived 2025 note; now it cited that note but gave the current time. All 135 calls succeeded with valid citation numbers, at a median of 0.88 s.
+- The header did not make the model mention conflicts more often: 1, 0, and 1 of 12, against 2 and 1 of 12 before. Reporting a conflict reliably needs an explicit step, for example a rule in the answer prompt or a check in the product that shows both dated passages when they disagree.
+- `okafor-requests` was still wrong with BM25 on lines. The dense and hybrid answers abstained on `ticket-inc-20417` even with the evidence ranked first.
