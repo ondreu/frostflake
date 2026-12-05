@@ -3,11 +3,14 @@ import { useEffect, useState, type FormEvent, type SyntheticEvent } from "react"
 import { createRoot } from "react-dom/client";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { BatchPanel, SearchPanel, errorMessage, item, type DraftItem, type Snapshot } from "./vault-panel";
+import { RecoveryPanel } from "./recovery-panel";
 import "./style.css";
 
 function App() {
   const [canWrite, setCanWrite] = useState(false);
   const [canBatch, setCanBatch] = useState(false);
+  const [canRecover, setCanRecover] = useState(false);
+  const [recoveryId, setRecoveryId] = useState<string | null>(null);
   const [queue, setQueue] = useState<DraftItem[]>([]);
   const [path, setPath] = useState("");
   const [note, setNote] = useState<Snapshot>();
@@ -19,6 +22,7 @@ function App() {
 
   useEffect(() => {
     void invoke<boolean>("can_write").then(setCanWrite, (error) => setStatus(errorMessage(error)));
+    void invoke<boolean>("can_recover").then(setCanRecover, (error) => setStatus(errorMessage(error)));
     void invoke<boolean>("can_batch").then(setCanBatch, (error) => setStatus(errorMessage(error)));
   }, []);
 
@@ -74,12 +78,17 @@ function App() {
       setNote(current);
       setReplacement("");
       setSelection(undefined);
+      if (current.recovery_id) setRecoveryId(current.recovery_id);
       setStatus("Change saved.");
     } catch (error) {
-      const result = error as { kind?: string } | null;
+      const result = error as { kind?: string; recovery_id?: string } | null;
       if (result?.kind === "conflict") {
         setConflict(true);
         setStatus("The note changed outside this editor. Reload the latest version and select the range again. Your draft replacement is still available.");
+      } else if (result?.kind === "recovery_required" && result.recovery_id) {
+        setConflict(true);
+        setRecoveryId(result.recovery_id);
+        setStatus("Review the saved recovery versions before editing again.");
       } else {
         setStatus(errorMessage(error));
       }
@@ -113,6 +122,7 @@ function App() {
       </form>
 
       <p className="status" role="status">{status}</p>
+      {recoveryId && <a href="#recovery">Review recovery record</a>}
 
       {note && (
         <section>
@@ -155,7 +165,8 @@ function App() {
         </section>
       )}
       <SearchPanel open={openPath} busy={busy} />
-      {canBatch && <BatchPanel queue={queue} setQueue={setQueue} note={note} busy={busy} setBusy={setBusy} />}
+      {canBatch && <BatchPanel queue={queue} setQueue={setQueue} note={note} busy={busy} setBusy={setBusy} review={setRecoveryId} />}
+      {canRecover && <RecoveryPanel selected={recoveryId} select={setRecoveryId} />}
     </main>
   );
 }

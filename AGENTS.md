@@ -4,6 +4,8 @@ Write all repository material in English, including UI copy, notes, documentatio
 
 Commit all project work and push the session's commits to the configured remote on the working branch before ending the session. Verify that the remote branch points to the pushed commit and report any push failure.
 
+Before closing a session, commit updates to `plan.md` and any workflow decisions in `AGENTS.md` with the project work. Resume from the verified remote revision and the next actionable step in the plan.
+
 When asked to continue, open `plan.md`, check the working tree, and take the first actionable item in **Next work**. Keep `plan.md` current in every work session as milestones are reached. Before ending the session, record what was completed and verified, any blockers, and the next actionable step.
 
 Give the user and Iris equal weight in design decisions. Consult Iris on agent workflows, MCP, batch writes, RAG, and NAS verification. Use Iris MCP to create or change the GitHub repository. Give Iris the relevant context and use synthetic examples. Use the Iris topic `rust-pkm-product-plan` for planning.
@@ -13,3 +15,5 @@ Include the full current contents of `plan.md` and `AGENTS.md` in the first mess
 The design draft provides a starting point. See `plan.md` for current decisions and open questions. The core is written in Rust. Desktop and MCP cover the same scenario. Consider how architectural changes affect mobile and web.
 
 Desktop and MCP both write through the shared core. Open and index external vaults read-only. Verify edits on a synthetic vault, including byte preservation outside the edited range and changes made externally. State which verification scenarios ran before marking a change complete.
+
+For Linux recovery verification, launch both clients with `--allow-write` against the same synthetic vault and point `PKM_TEST_RECOVERY_STATE` to the same private directory on the vault's filesystem. This variable enables batching and recovery together. Use the recovery ID to review the saved versions. Acknowledge only the versions that were inspected and retain the recovery files.

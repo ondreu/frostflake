@@ -20,41 +20,14 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Vault, VaultError, linux_metadata};
+use crate::{
+    EditReceipt, RecoveryReport, RecoveryStatus, RecoveryVersion, Vault, VaultError, linux_metadata,
+};
 
 const JOURNAL: &str = "intent.json";
 const EXCHANGE: &str = "exchange.md";
 const APPLIED: &str = "applied";
-
-#[derive(Debug, Eq, PartialEq)]
-pub enum RecoveryStatus {
-    /// The exchange slot still holds the staged inode.
-    Prepared,
-    /// The exchange was verified and the displaced note still matches its base.
-    Applied,
-    /// The versions diverged, a file is missing, or the exchange cannot be verified.
-    NeedsReview,
-}
-
-#[derive(Debug)]
-pub enum RecoveryVersion {
-    Note(Note),
-    Missing,
-    Unreadable(io::Error),
-}
-
-#[derive(Debug)]
-pub struct RecoveryReport {
-    pub id: String,
-    pub path: PathBuf,
-    pub base_revision: String,
-    pub status: RecoveryStatus,
-    pub proposed: Note,
-    pub live: RecoveryVersion,
-    /// Relative to the recovery state directory. Populated when the slot holds a displaced entry.
-    pub displaced_path: Option<PathBuf>,
-    pub displaced: Option<RecoveryVersion>,
-}
+const ACKNOWLEDGED: &str = "acknowledged";
 
 pub(super) struct RecoveryStore {
     state: Dir,
@@ -135,7 +108,7 @@ impl Vault {
             )
             .into());
         }
-        let mut vault = Self::open(root)?;
+        let mut vault = Self::open_with_batch_state(&root, &state)?;
         let state = Dir::open_ambient_dir(state, ambient_authority())?;
         let state_metadata = state.dir_metadata()?;
         let vault_id = FileId::from(vault.root.dir_metadata()?);
@@ -153,37 +126,13 @@ impl Vault {
             )
             .into());
         }
+        vault.batch_store.as_mut().unwrap().sync_on_save = true;
         vault.recovery = Some(RecoveryStore { state, vault_id });
         Ok(vault)
-    }
-
-    /// Inspects the current contents of each saved version without changing the vault or records.
-    /// A later external write can change the result of a subsequent inspection.
-    pub fn recovery_reports(&self) -> Result<Vec<RecoveryReport>, VaultError> {
-        let store = self.recovery.as_ref().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::Unsupported, "recovery is not configured")
-        })?;
-        let _guard = store.lock()?;
-        store.reports(self)
     }
 }
 
 impl RecoveryStore {
-    pub(super) fn lock(&self) -> io::Result<fs::File> {
-        let file = self
-            .state
-            .open_with(
-                "recovery.lock",
-                OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .follow(FollowSymlinks::No),
-            )?
-            .into_std();
-        file.lock()?;
-        Ok(file)
-    }
-
     pub(super) fn edit(
         &self,
         vault: &Vault,
@@ -191,24 +140,51 @@ impl RecoveryStore {
         expected: Revision,
         range: Range<usize>,
         replacement: &str,
-    ) -> Result<Note, VaultError> {
+        recovery_id: Option<String>,
+    ) -> Result<EditReceipt, VaultError> {
+        self.ensure_reviewed(vault, path)?;
         let (directory, name) = vault.note_location(path)?;
         let (base, original) = read_entry(&directory, name)?;
         let proposed = base.apply_edit(expected, range, replacement)?;
         if proposed == base {
-            return Ok(proposed);
+            return Ok(EditReceipt {
+                note: proposed,
+                recovery_id: None,
+            });
         }
-        let prepared = self.prepare(path, &base, &original, &proposed)?;
-        prepared.verify_target(&directory, name)?;
-        prepared.exchange(&directory, name)?;
+        let id = recovery_id.unwrap_or_else(Self::new_id);
+        let prepared = self.prepare_with_id(id, path, &base, &original, &proposed)?;
         prepared
-            .finish(vault, &directory)
-            .map_err(|_| VaultError::RecoveryRequired { id: prepared.id })?;
-        Ok(proposed)
+            .verify_target(&directory, name)
+            .and_then(|()| Ok(prepared.exchange(&directory, name)?))
+            .and_then(|()| prepared.finish(vault, &directory))
+            .map_err(|_| VaultError::RecoveryRequired {
+                id: prepared.id.clone(),
+            })?;
+        Ok(EditReceipt {
+            note: proposed,
+            recovery_id: Some(prepared.id),
+        })
     }
 
+    pub(super) fn new_id() -> String {
+        Uuid::new_v4().simple().to_string()
+    }
+
+    #[cfg(test)]
     fn prepare(
         &self,
+        path: &Path,
+        base: &Note,
+        original: &File,
+        proposed: &Note,
+    ) -> io::Result<Prepared> {
+        self.prepare_with_id(Self::new_id(), path, base, original, proposed)
+    }
+
+    fn prepare_with_id(
+        &self,
+        id: String,
         path: &Path,
         base: &Note,
         original: &File,
@@ -228,9 +204,9 @@ impl RecoveryStore {
             ));
         }
         let fingerprint = linux_metadata::fingerprint(original)?;
-        let id = Uuid::new_v4().simple().to_string();
-        mkdirat(&self.state, id.as_str(), Mode::RWXU)?;
-        let directory = self.state.open_dir_nofollow(&id)?;
+        let unpublished = format!(".preparing-{}", Self::new_id());
+        mkdirat(&self.state, unpublished.as_str(), Mode::RWXU)?;
+        let directory = self.state.open_dir_nofollow(&unpublished)?;
         let mut staged =
             directory.open_with(EXCHANGE, OpenOptions::new().write(true).create_new(true))?;
         staged.write_all(proposed.source().as_bytes())?;
@@ -258,6 +234,14 @@ impl RecoveryStore {
         journal.as_file().sync_all()?;
         journal.replace(JOURNAL)?;
         sync_directory(&directory)?;
+        renameat_with(
+            &self.state,
+            unpublished.as_str(),
+            &self.state,
+            id.as_str(),
+            RenameFlags::NOREPLACE,
+        )
+        .map_err(io::Error::from)?;
         sync_directory(&self.state)?;
         Ok(Prepared {
             id,
@@ -266,36 +250,103 @@ impl RecoveryStore {
         })
     }
 
-    fn reports(&self, vault: &Vault) -> Result<Vec<RecoveryReport>, VaultError> {
-        let mut reports = Vec::new();
-        for entry in self.state.entries()? {
-            let name = entry?.file_name();
-            let Some(id) = name.to_str().filter(|id| Uuid::try_parse(id).is_ok()) else {
-                continue;
-            };
-            let directory = self.state.open_dir_nofollow(id)?;
-            let journal = match directory.open_with(
-                JOURNAL,
-                OpenOptions::new().read(true).follow(FollowSymlinks::No),
-            ) {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error.into()),
-            };
-            let intent: Intent = serde_json::from_reader(journal).map_err(io::Error::other)?;
-            if intent.vault == self.vault_id {
-                reports.push(
-                    Prepared {
-                        id: id.into(),
-                        directory,
-                        intent,
-                    }
-                    .report(vault)?,
-                );
-            }
-        }
+    pub(super) fn reports(&self, vault: &Vault) -> Result<Vec<RecoveryReport>, VaultError> {
+        let mut reports = self
+            .records()?
+            .iter()
+            .map(|record| record.report(vault))
+            .collect::<Result<Vec<_>, _>>()?;
         reports.sort_by(|left, right| left.id.cmp(&right.id));
         Ok(reports)
+    }
+
+    pub(super) fn ensure_reviewed(&self, vault: &Vault, path: &Path) -> Result<(), VaultError> {
+        for record in self.records()? {
+            if record.intent.path != path {
+                continue;
+            }
+            let report = record.report(vault)?;
+            if report.status != RecoveryStatus::Applied && !report.acknowledged {
+                return Err(VaultError::RecoveryRequired { id: report.id });
+            }
+        }
+        Ok(())
+    }
+
+    fn records(&self) -> Result<Vec<Prepared>, VaultError> {
+        let mut records = Vec::new();
+        for entry in self.state.entries()? {
+            let name = entry?.file_name();
+            if let Some(id) = name.to_str()
+                && let Some(record) = self.load(id)?
+            {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
+
+    fn load(&self, id: &str) -> Result<Option<Prepared>, VaultError> {
+        if !Uuid::try_parse(id).is_ok_and(|uuid| uuid.simple().to_string() == id) {
+            return Ok(None);
+        }
+        let directory = match self.state.open_dir_nofollow(id) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let journal = match directory.open_with(
+            JOURNAL,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        ) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let intent: Intent = serde_json::from_reader(journal).map_err(io::Error::other)?;
+        Ok((intent.vault == self.vault_id).then(|| Prepared {
+            id: id.into(),
+            directory,
+            intent,
+        }))
+    }
+
+    pub(super) fn report(
+        &self,
+        vault: &Vault,
+        id: &str,
+    ) -> Result<Option<RecoveryReport>, VaultError> {
+        self.load(id)?
+            .map(|record| record.report(vault))
+            .transpose()
+    }
+
+    pub(super) fn acknowledge(
+        &self,
+        vault: &Vault,
+        id: &str,
+        revision: &str,
+    ) -> Result<RecoveryReport, VaultError> {
+        let record = self.load(id)?.ok_or(VaultError::RecoveryNotFound)?;
+        let report = record.report(vault)?;
+        if report.review_revision != revision {
+            return Err(VaultError::RecoveryChanged);
+        }
+        if matches!(report.live, RecoveryVersion::Unreadable(_))
+            || matches!(report.displaced, Some(RecoveryVersion::Unreadable(_)))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "recovery contains an unreadable version",
+            )
+            .into());
+        }
+        let mut marker = TempFile::new(&record.directory)?;
+        marker.write_all(revision.as_bytes())?;
+        marker.as_file().sync_all()?;
+        marker.replace(ACKNOWLEDGED)?;
+        sync_directory(&record.directory)?;
+        record.report(vault)
     }
 }
 
@@ -403,6 +454,38 @@ impl Prepared {
         } else {
             RecoveryStatus::NeedsReview
         };
+        let live_fingerprint = live.as_ref().ok().map(snapshot_key);
+        let displaced_fingerprint = displaced
+            .as_ref()
+            .and_then(|entry| entry.as_ref().ok())
+            .map(snapshot_key);
+        let live_error = live.as_ref().err().map(|error| error.kind().to_string());
+        let displaced_error = displaced
+            .as_ref()
+            .and_then(|entry| entry.as_ref().err())
+            .map(|error| error.kind().to_string());
+        let revision = serde_json::to_string(&(
+            &self.id,
+            status,
+            live_fingerprint,
+            displaced_fingerprint,
+            live_error,
+            displaced_error,
+        ))
+        .map_err(io::Error::other)?;
+        let review_revision = Note::from_source(revision).revision().to_string();
+        let acknowledged = match self.directory.open_with(
+            ACKNOWLEDGED,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        ) {
+            Ok(mut marker) => {
+                let mut saved = String::new();
+                marker.read_to_string(&mut saved)?;
+                saved == review_revision
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
         Ok(RecoveryReport {
             id: self.id.clone(),
             path: self.intent.path.clone(),
@@ -413,6 +496,8 @@ impl Prepared {
             displaced_path: (!staged && slot_identity.is_ok())
                 .then(|| PathBuf::from(&self.id).join(EXCHANGE)),
             displaced: displaced.map(version),
+            review_revision,
+            acknowledged,
         })
     }
 }
@@ -434,6 +519,14 @@ fn read_entry(directory: &Dir, name: &OsStr) -> io::Result<(Note, File)> {
     let mut source = String::new();
     file.read_to_string(&mut source)?;
     Ok((Note::from_source(source), file))
+}
+
+fn snapshot_key(snapshot: &Snapshot) -> (FileId, String, &str) {
+    (
+        snapshot.identity,
+        snapshot.note.revision().to_string(),
+        &snapshot.metadata,
+    )
 }
 
 fn version(snapshot: io::Result<Snapshot>) -> RecoveryVersion {
@@ -722,6 +815,51 @@ mod tests {
         assert_eq!(report.status, RecoveryStatus::Prepared);
         assert!(matches!(report.live, RecoveryVersion::Missing));
         assert_eq!(report.proposed.source(), PROPOSED);
+        Ok(())
+    }
+
+    #[test]
+    fn acknowledgment_is_bound_to_versions_and_releases_a_blocked_note()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let current = vault.read_note(NAME)?;
+        let mut external = StdOptions::new()
+            .write(true)
+            .open(fixture.vault.join(NAME))?;
+        let receipt = vault.edit_note_with_receipt(
+            NAME,
+            current.revision(),
+            0..current.source().len(),
+            PROPOSED,
+        )?;
+        let id = receipt.recovery_id.unwrap();
+        let before = vault.recovery_report(&id)?;
+
+        external.set_len(0)?;
+        external.write_all(EXTERNAL.as_bytes())?;
+        external.sync_all()?;
+        assert!(matches!(
+            vault.acknowledge_recovery(&id, &before.review_revision),
+            Err(VaultError::RecoveryChanged)
+        ));
+        let current = vault.read_note(NAME)?;
+        assert!(matches!(
+            vault.edit_note(NAME, current.revision(), 0..0, "another "),
+            Err(VaultError::RecoveryRequired { id: blocked }) if blocked == id
+        ));
+        let review = vault.recovery_report(&id)?;
+        let acknowledged = vault.acknowledge_recovery(&id, &review.review_revision)?;
+        assert!(acknowledged.acknowledged);
+        assert_source(acknowledged.displaced.as_ref().unwrap(), EXTERNAL);
+        vault.edit_note(NAME, current.revision(), 0..0, "another ")?;
+
+        external.set_len(0)?;
+        use std::io::{Seek, SeekFrom};
+        external.seek(SeekFrom::Start(0))?;
+        external.write_all(b"later")?;
+        external.sync_all()?;
+        assert!(!vault.recovery_report(&id)?.acknowledged);
         Ok(())
     }
 }

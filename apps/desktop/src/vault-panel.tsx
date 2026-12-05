@@ -6,7 +6,7 @@ type Hit = { citation: Citation; excerpt: string; score: number };
 type SearchPage = { hits: Hit[]; next_cursor: string | null };
 type CitationResult = { status: "current" | "stale" | "invalid" };
 
-export type Snapshot = { path: string; source: string; revision: string };
+export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
 type CommandError = { kind: "conflict"; current_revision: string } |
   { kind: "failed"; code: string; message: string };
 
@@ -97,7 +97,7 @@ type Operation =
 export type DraftItem = { item_id: string; path: string; operation: Operation };
 type BatchRequest = { batch_id: string; items: DraftItem[] };
 type Outcome = { item_id: string; path: string; status: "applied" | "skipped" | "rejected";
-  reason?: string; related_path?: string; current_revision?: string };
+  reason?: string; related_path?: string; current_revision?: string; recovery_id?: string };
 type BatchResult = { batch_id: string; items: Outcome[] };
 
 export function item(path: string, operation: Operation): DraftItem {
@@ -112,6 +112,7 @@ function requestId() {
 const outcomeLabel = { applied: "Saved", skipped: "Skipped", rejected: "Rejected" };
 const reasonLabel: Record<string, string> = {
   conflict: "The note has changed. Reload the latest version.",
+  recovery_required: "Review the saved versions.",
   equivalent_exists: "A note with the same name already exists.",
   equivalent_candidate: "A note with a similar name and different accents already exists.",
   task_exists: "The note already contains this task.",
@@ -119,13 +120,14 @@ const reasonLabel: Record<string, string> = {
 };
 
 export function BatchPanel({
-  queue, setQueue, note, busy, setBusy,
+  queue, setQueue, note, busy, setBusy, review,
 }: {
   queue: DraftItem[];
   setQueue: (next: DraftItem[]) => void;
   note?: Snapshot;
   busy: boolean;
   setBusy: (busy: boolean) => void;
+  review: (id: string) => void;
 }) {
   const [kind, setKind] = useState<"create" | "append_task">("create");
   const [path, setPath] = useState("");
@@ -231,6 +233,7 @@ export function BatchPanel({
               {entry.reason && ` · ${reasonLabel[entry.reason] ?? entry.reason}`}
               {entry.related_path && ` (${entry.related_path})`}
               {entry.current_revision && <code>{entry.current_revision}</code>}
+              {entry.recovery_id && <a href="#recovery" onClick={() => review(entry.recovery_id!)}>Review recovery</a>}
             </li>
           ))}
         </ul>

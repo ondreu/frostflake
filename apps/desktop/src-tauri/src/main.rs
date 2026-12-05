@@ -2,7 +2,8 @@ use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_vault_fs::{
-    BatchRequest, BatchResult, Citation, CitationResult, SearchPage, Vault, VaultError,
+    BatchRequest, BatchResult, Citation, CitationResult, RecoveryReport, RecoverySummary,
+    SearchPage, Vault, VaultError,
 };
 use serde::Serialize;
 
@@ -16,6 +17,8 @@ struct Snapshot {
     path: String,
     source: String,
     revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_id: Option<String>,
 }
 
 impl Snapshot {
@@ -24,6 +27,7 @@ impl Snapshot {
             path,
             revision: note.revision().to_string(),
             source: note.into_source(),
+            recovery_id: None,
         }
     }
 }
@@ -32,6 +36,7 @@ impl Snapshot {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum CommandError {
     Conflict { current_revision: String },
+    RecoveryRequired { recovery_id: String },
     Failed { code: &'static str, message: String },
 }
 
@@ -41,6 +46,7 @@ impl From<VaultError> for CommandError {
             VaultError::Edit(EditError::StaleRevision { actual }) => Self::Conflict {
                 current_revision: actual.to_string(),
             },
+            VaultError::RecoveryRequired { id } => Self::RecoveryRequired { recovery_id: id },
             other => Self::Failed {
                 code: other.code(),
                 message: other.to_string(),
@@ -57,6 +63,38 @@ fn can_write(session: tauri::State<'_, Session>) -> bool {
 #[tauri::command]
 fn can_batch(session: tauri::State<'_, Session>) -> bool {
     session.allow_write && session.vault.can_batch()
+}
+
+#[tauri::command]
+fn can_recover(session: tauri::State<'_, Session>) -> bool {
+    session.allow_write && session.vault.can_recover()
+}
+
+#[tauri::command]
+async fn list_recoveries(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<RecoverySummary>, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.recovery_summaries()).await
+}
+
+#[tauri::command]
+async fn read_recovery(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<RecoveryReport, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.recovery_report(&id)).await
+}
+
+#[tauri::command]
+async fn acknowledge_recovery(
+    session: tauri::State<'_, Session>,
+    id: String,
+    review_revision: String,
+) -> Result<RecoveryReport, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.acknowledge_recovery(&id, &review_revision)).await
 }
 
 #[tauri::command]
@@ -134,8 +172,11 @@ async fn edit_note(
         })?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || {
-        let note = vault.edit_note(&path, revision, start_byte..end_byte, &replacement)?;
-        Ok(Snapshot::new(path, note))
+        let receipt =
+            vault.edit_note_with_receipt(&path, revision, start_byte..end_byte, &replacement)?;
+        let mut snapshot = Snapshot::new(path, receipt.note);
+        snapshot.recovery_id = receipt.recovery_id;
+        Ok(snapshot)
     })
     .await
 }
@@ -162,10 +203,12 @@ fn arguments() -> io::Result<(PathBuf, bool)> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (path, allow_write) = arguments()?;
-    let vault = match env::var_os("PKM_BATCH_STATE").filter(|_| allow_write) {
-        Some(state) => Vault::open_with_batch_state(path, state)?,
-        None => Vault::open(path)?,
-    };
+    let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
+    let vault = Vault::open_session(
+        path,
+        session_state("PKM_BATCH_STATE"),
+        session_state("PKM_TEST_RECOVERY_STATE"),
+    )?;
     tauri::Builder::default()
         .manage(Session {
             vault: Arc::new(vault),
@@ -174,6 +217,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .invoke_handler(tauri::generate_handler![
             can_write,
             can_batch,
+            can_recover,
+            list_recoveries,
+            read_recovery,
+            acknowledge_recovery,
             read_note,
             edit_note,
             search,

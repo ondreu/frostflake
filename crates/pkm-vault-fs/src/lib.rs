@@ -20,10 +20,10 @@ mod batch;
 mod linux_metadata;
 #[cfg(target_os = "linux")]
 mod recovery;
+mod recovery_report;
 mod search;
 pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
-#[cfg(target_os = "linux")]
-pub use recovery::{RecoveryReport, RecoveryStatus, RecoveryVersion};
+pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
 pub use search::{Citation, CitationResult, SearchHit, SearchPage};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -37,10 +37,10 @@ pub enum VaultError {
     BatchUnavailable,
     InvalidBatch,
     BatchIdReused,
-    #[cfg(target_os = "linux")]
-    RecoveryRequired {
-        id: String,
-    },
+    RecoveryUnavailable,
+    RecoveryNotFound,
+    RecoveryChanged,
+    RecoveryRequired { id: String },
     Io(io::Error),
     Edit(EditError),
 }
@@ -63,7 +63,11 @@ impl fmt::Display for VaultError {
             Self::BatchIdReused => {
                 formatter.write_str("batch ID was already used with a different request")
             }
-            #[cfg(target_os = "linux")]
+            Self::RecoveryUnavailable => formatter.write_str("Linux test recovery is unavailable"),
+            Self::RecoveryNotFound => formatter.write_str("recovery record was not found"),
+            Self::RecoveryChanged => {
+                formatter.write_str("recovery versions changed; review them again")
+            }
             Self::RecoveryRequired { id } => write!(formatter, "review recovery record {id}"),
             Self::Io(error) => fmt::Display::fmt(error, formatter),
             Self::Edit(error) => fmt::Display::fmt(error, formatter),
@@ -91,7 +95,9 @@ impl VaultError {
             Self::BatchUnavailable => "batch_unavailable",
             Self::InvalidBatch => "invalid_batch",
             Self::BatchIdReused => "idempotency_key_reuse",
-            #[cfg(target_os = "linux")]
+            Self::RecoveryUnavailable => "recovery_unavailable",
+            Self::RecoveryNotFound => "recovery_not_found",
+            Self::RecoveryChanged => "recovery_changed",
             Self::RecoveryRequired { .. } => "recovery_required",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
@@ -100,6 +106,7 @@ impl VaultError {
                 io::ErrorKind::InvalidData => "invalid_note_encoding",
                 io::ErrorKind::PermissionDenied => "permission_denied",
                 io::ErrorKind::AlreadyExists => "note_exists",
+                io::ErrorKind::WouldBlock => "vault_busy",
                 _ => "vault_io_error",
             },
         }
@@ -116,6 +123,11 @@ impl From<EditError> for VaultError {
     fn from(error: EditError) -> Self {
         Self::Edit(error)
     }
+}
+
+pub struct EditReceipt {
+    pub note: Note,
+    pub recovery_id: Option<String>,
 }
 
 pub struct Vault {
@@ -152,6 +164,17 @@ impl Vault {
         range: Range<usize>,
         replacement: &str,
     ) -> Result<Note, VaultError> {
+        self.edit_note_with_receipt(path, expected_revision, range, replacement)
+            .map(|receipt| receipt.note)
+    }
+
+    pub fn edit_note_with_receipt(
+        &self,
+        path: impl AsRef<Path>,
+        expected_revision: Revision,
+        range: Range<usize>,
+        replacement: &str,
+    ) -> Result<EditReceipt, VaultError> {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
@@ -160,7 +183,7 @@ impl Vault {
             .as_ref()
             .map(batch::BatchStore::lock)
             .transpose()?;
-        self.edit_locked(path.as_ref(), expected_revision, range, replacement)
+        self.edit_locked(path.as_ref(), expected_revision, range, replacement, None)
     }
 
     fn edit_locked(
@@ -169,11 +192,18 @@ impl Vault {
         expected_revision: Revision,
         range: Range<usize>,
         replacement: &str,
-    ) -> Result<Note, VaultError> {
+        _recovery_id: Option<String>,
+    ) -> Result<EditReceipt, VaultError> {
         #[cfg(target_os = "linux")]
         if let Some(recovery) = &self.recovery {
-            let _guard = recovery.lock()?;
-            return recovery.edit(self, path, expected_revision, range, replacement);
+            return recovery.edit(
+                self,
+                path,
+                expected_revision,
+                range,
+                replacement,
+                _recovery_id,
+            );
         }
         let (directory, name) = self.note_location(path)?;
         let (note, original) = load_note(&directory, name)?;
@@ -182,7 +212,10 @@ impl Vault {
             let staged = stage_note(&directory, &edited, &original)?;
             commit_note(staged, &directory, name, expected_revision)?;
         }
-        Ok(edited)
+        Ok(EditReceipt {
+            note: edited,
+            recovery_id: None,
+        })
     }
 
     fn note_location<'path>(&self, path: &'path Path) -> Result<(Dir, &'path OsStr), VaultError> {

@@ -38,11 +38,24 @@ struct Search {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct RecoveryId {
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AcknowledgeRecovery {
+    id: String,
+    review_revision: String,
+}
+
 #[derive(Serialize)]
 struct NoteSnapshot {
     path: String,
     revision: String,
     source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_id: Option<String>,
 }
 
 impl NoteSnapshot {
@@ -51,6 +64,7 @@ impl NoteSnapshot {
             path,
             revision: note.revision().to_string(),
             source: note.into_source(),
+            recovery_id: None,
         }
     }
 }
@@ -70,6 +84,11 @@ impl Server {
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
+        }
+        if !allow_write || !vault.can_recover() {
+            for name in ["list_recoveries", "read_recovery", "acknowledge_recovery"] {
+                tool_router.remove_route(name);
+            }
         }
         Self {
             vault: Arc::new(vault),
@@ -153,6 +172,59 @@ impl Server {
     }
 
     #[tool(
+        description = "List saved recovery records from the Linux test vault.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_recoveries(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.recovery_summaries())
+            .await
+            .map_err(|_| ErrorData::internal_error("Recovery list task failed", None))?;
+        vault_result(result.map(|records| json!({"records": records})))
+    }
+
+    #[tool(
+        description = "Read the live, proposed, and displaced versions for a recovery ID.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_recovery(
+        &self,
+        Parameters(RecoveryId { id }): Parameters<RecoveryId>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.recovery_report(&id))
+            .await
+            .map_err(|_| ErrorData::internal_error("Recovery read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Acknowledge the versions returned by read_recovery using its review_revision. Acknowledgment preserves all files.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn acknowledge_recovery(
+        &self,
+        Parameters(AcknowledgeRecovery {
+            id,
+            review_revision,
+        }): Parameters<AcknowledgeRecovery>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result =
+            tokio::task::spawn_blocking(move || vault.acknowledge_recovery(&id, &review_revision))
+                .await
+                .map_err(|_| {
+                    ErrorData::internal_error("Recovery acknowledgment task failed", None)
+                })?;
+        vault_result(result)
+    }
+
+    #[tool(
         description = "Replace a UTF-8 byte range in an existing test-vault note. A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit.",
         annotations(
             read_only_hint = false,
@@ -172,13 +244,17 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
-                .edit_note(
+                .edit_note_with_receipt(
                     &edit.path,
                     revision,
                     edit.start_byte..edit.end_byte,
                     &edit.replacement,
                 )
-                .map(|note| NoteSnapshot::new(edit.path, note))
+                .map(|receipt| {
+                    let mut snapshot = NoteSnapshot::new(edit.path, receipt.note);
+                    snapshot.recovery_id = receipt.recovery_id;
+                    snapshot
+                })
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault edit task failed", None))?;
@@ -198,6 +274,9 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
         }
         Err(VaultError::Edit(EditError::StaleRevision { actual })) => {
             json!({"error": "conflict", "current_revision": actual.to_string()})
+        }
+        Err(VaultError::RecoveryRequired { id }) => {
+            json!({"error": "recovery_required", "recovery_id": id})
         }
         Err(error) => json!({"error": error.code()}),
     };
@@ -227,10 +306,12 @@ fn arguments() -> io::Result<(PathBuf, bool)> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (path, allow_write) = arguments()?;
-    let vault = match env::var_os("PKM_BATCH_STATE").filter(|_| allow_write) {
-        Some(state) => Vault::open_with_batch_state(path, state)?,
-        None => Vault::open(path)?,
-    };
+    let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
+    let vault = Vault::open_session(
+        path,
+        session_state("PKM_BATCH_STATE"),
+        session_state("PKM_TEST_RECOVERY_STATE"),
+    )?;
     let service = Server::new(vault, allow_write)
         .serve(rmcp::transport::stdio())
         .await?;
