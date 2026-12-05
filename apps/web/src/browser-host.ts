@@ -1,0 +1,50 @@
+import type { CommandError, NoteHost, Snapshot } from "../../desktop/src/host.ts";
+import type { NoteStore } from "./storage.ts";
+
+const messages = {
+  invalid_range: "The selection must start and end at character boundaries.",
+  invalid_utf8: "The note is not valid UTF-8.",
+  invalid_revision: "The revision is malformed.",
+};
+
+function failed(code: string, message: string): CommandError {
+  return { kind: "failed", code, message };
+}
+
+function describe(error: unknown) {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
+  // Keep the BOM in the source so byte offsets match the stored note.
+  const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  return { path, source, revision };
+}
+
+/** A note host backed by browser storage and the shared core compiled to WebAssembly. */
+export function browserHost(store: NoteStore): NoteHost {
+  return {
+    async capabilities() {
+      return { write: true, batch: false, recover: false, search: false };
+    },
+    async readNote(path) {
+      try {
+        const note = await store.read(path);
+        return snapshot(path, note.bytes, note.revision);
+      } catch (error) {
+        throw failed("not_found", `The note could not be read: ${describe(error)}`);
+      }
+    },
+    async editNote({ path, revision, startByte, endByte, replacement }) {
+      let result;
+      try {
+        result = await store.edit({ path, expectedRevision: revision, startByte, endByte, replacement });
+      } catch (error) {
+        throw failed("storage_failed", `The browser could not save the note. The draft is kept. ${describe(error)}`);
+      }
+      if (result.ok) return snapshot(path, result.bytes, result.revision);
+      if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
+      throw failed(result.error, messages[result.error]);
+    },
+  };
+}

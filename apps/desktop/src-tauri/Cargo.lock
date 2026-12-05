@@ -2387,6 +2387,7 @@ dependencies = [
  "pkm-core",
  "pkm-vault-fs",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]

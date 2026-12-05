@@ -1,33 +1,42 @@
 #!/usr/bin/env node
-// Drives the web spike in headless Chromium against OPFS and IndexedDB and
-// cross-checks bytes and revisions with the native pkm-mcp server.
+// Drives the web shell against OPFS and IndexedDB and cross-checks bytes and
+// revisions with the native pkm-mcp server.
 //
 // Example, from the repository root:
 //   cargo build --locked -p pkm-mcp
 //   npm --prefix apps/web ci && npm --prefix apps/web run build
-//   node scripts/web_spike.mjs target/debug/pkm-mcp
+//   node scripts/web_spike.mjs target/debug/pkm-mcp [--browser chromium|firefox|webkit]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
-import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
+const { values: options, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { browser: { type: "string", default: "chromium" } },
+});
 // Playwright is preinstalled globally in some environments, so resolve it like require().
-const { chromium } = createRequire(import.meta.url)("playwright");
+const playwright = createRequire(import.meta.url)("playwright");
+const browserType = playwright[options.browser];
+assert.ok(browserType, `Unknown browser ${options.browser}`);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const mcpBinary = resolve(process.argv[2] ?? "target/debug/pkm-mcp");
+const mcpBinary = resolve(positionals[0] ?? "target/debug/pkm-mcp");
 const dist = join(root, "apps/web/dist");
 const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
 const DAILY = "Daily/2026-12-05.md";
+const ACCENTS = "Inbox/Decomposed accents.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
-const report = [];
+const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
+const report = { browser: options.browser, stores: [], ephemeral: [] };
 
 class Mcp {
   constructor(vault) {
@@ -64,7 +73,7 @@ class Mcp {
 }
 
 async function serve() {
-  const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
   const server = createServer(async (request, response) => {
     const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
     if (!path.startsWith(dist) || !(await stat(path).catch(() => null))?.isFile()) {
@@ -89,79 +98,112 @@ async function exportStore(page) {
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
 }
 
+async function putExternal(page, path, bytes) {
+  await page.evaluate(async ([path, bytes]) => {
+    await window.pkmSpike.store.put(path, new Uint8Array(bytes));
+  }, [path, Array.from(bytes)]);
+}
+
 async function openPage(context, url, kind) {
   const page = await context.newPage();
-  const errors = [];
-  page.on("pageerror", (error) => errors.push(error));
+  page.errors = [];
+  page.on("pageerror", (error) => page.errors.push(error));
+  page.on("dialog", (dialog) => {
+    page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`));
+    void dialog.dismiss();
+  });
   await page.goto(`${url}?store=${kind}`);
-  await page.waitForFunction(() => document.getElementById("status").textContent === "Ready.");
-  assert.match(await page.textContent("#store"), new RegExp(`Storage: ${kind};`));
-  page.errors = errors;
-  return page;
+  await page.waitForFunction(() => window.pkmSpike);
+  const state = await page.evaluate(() => ({
+    kind: window.pkmSpike.store.kind, fallbackReason: window.pkmSpike.fallbackReason,
+  }));
+  const subtitle = await page.locator("header .subtitle").textContent();
+  assert.match(subtitle, state.kind === "opfs" ? /^Storage: OPFS\./ : /^Storage: IndexedDB/);
+  if (kind === "indexeddb") assert.equal(state.kind, "indexeddb");
+  if (state.fallbackReason) assert.ok(subtitle.includes(`fallback: ${state.fallbackReason}`), subtitle);
+  return Object.assign(page, { store: state });
 }
+
+const status = (page) => page.locator("p.status");
+const markdown = (page) => page.getByLabel("Markdown");
+const replacementField = (page) => page.getByLabel("Replacement");
 
 async function openNote(page, path) {
   await page.getByRole("button", { name: path, exact: true }).click();
-  await page.waitForFunction((path) => document.getElementById("path").textContent === path, path);
+  await page.getByRole("heading", { name: path, exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
 }
 
-// Selects visible text in the source field and turns it into a draft.
-async function draftReplacement(page, text, replacement) {
-  await page.evaluate((text) => {
-    const field = document.getElementById("source");
+async function importFixture(page) {
+  await page.getByRole("button", { name: "Import synthetic fixture" }).click();
+  await page.getByText("Imported the synthetic fixture.").waitFor();
+}
+
+// Selects text in the Markdown field and reports the selection to the editor.
+async function selectText(page, text, { from = 0, length = text.length } = {}) {
+  const result = await markdown(page).evaluate((field, [text, from, length]) => {
     const start = field.value.indexOf(text);
     if (start < 0) throw new Error(`Missing ${text}`);
     field.focus();
-    field.setSelectionRange(start, start + text.length);
-  }, text);
-  await page.getByRole("button", { name: "Use selection" }).click();
-  await page.fill("#replacement", "");
-  await page.locator("#replacement").pressSequentially(replacement);
+    field.setSelectionRange(start + from, start + from + length);
+    return { start: field.selectionStart, end: field.selectionEnd, wanted: start + from };
+  }, [text, from, length]);
+  await page.keyboard.press("Shift");
+  return result;
 }
 
+// A save ends with a new status, or with a new revision, which remounts the Markdown field.
 async function save(page) {
-  const before = await page.textContent("#status");
-  await page.getByRole("button", { name: "Save draft" }).click();
-  await page.waitForFunction((before) => document.getElementById("status").textContent !== before, before);
-  return page.textContent("#status");
+  const before = await status(page).textContent();
+  await markdown(page).evaluate((field) => (field.dataset.beforeSave = "true"));
+  await page.getByRole("button", { name: "Save change" }).click();
+  await page.waitForFunction((before) => {
+    const text = document.querySelector("p.status").textContent;
+    const remounted = !document.querySelector("textarea[data-before-save]");
+    return text !== "" && (text !== before || remounted);
+  }, before, { timeout: 10_000 });
+  return status(page).textContent();
 }
 
-async function graphemeSelection(page, text) {
-  return page.evaluate(async (text) => {
-    const field = document.getElementById("source");
-    const start = field.value.indexOf(text);
-    field.focus();
-    field.setSelectionRange(start, start);
-    return start;
-  }, text).then(async (start) => {
-    await page.keyboard.press("Shift+ArrowRight");
-    const end = await page.evaluate(() => document.getElementById("source").selectionEnd);
-    await page.getByRole("button", { name: "Use selection" }).click();
-    return { units: end - start, draft: await page.textContent("#draft") };
-  });
+async function replaceSelection(page, text, replacement) {
+  await selectText(page, text);
+  await replacementField(page).fill("");
+  await replacementField(page).pressSequentially(replacement);
+  return save(page);
 }
+
+// Places the caret before text, extends the selection by one keyboard step, and saves.
+async function replaceOneGrapheme(page, text, replacement) {
+  await selectText(page, text, { length: 0 });
+  await page.keyboard.press("Shift+ArrowRight");
+  const units = await markdown(page).evaluate((field) => field.selectionEnd - field.selectionStart);
+  await replacementField(page).fill(replacement);
+  assert.equal(await save(page), "Change saved.");
+  return units;
+}
+
+const CONFLICT = "The note changed outside this editor. Reload the latest version and select the range again. Your draft replacement is still available.";
 
 async function scenario(kind, url, workspace) {
   const profile = join(workspace, `profile-${kind}`);
   const vault = join(workspace, `vault-${kind}`);
-  let context = await chromium.launchPersistentContext(profile);
+  let context = await browserType.launchPersistentContext(profile);
   const page = await openPage(context, url, kind);
-  const persistGranted = await page.evaluate(() => navigator.storage.persist());
+  const persistGranted = await page.evaluate(() => navigator.storage.persist?.() ?? false);
 
   // Import, then open and read every note without changing the file set.
-  await page.getByRole("button", { name: "Import synthetic fixture" }).click();
-  await page.waitForFunction(() => document.getElementById("status").textContent.startsWith("Imported"));
+  await importFixture(page);
   for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path);
-  let stored = await exportStore(page);
+  const stored = await exportStore(page);
   assert.deepEqual(Object.keys(stored), Object.keys(fixture).sort());
   for (const [path, text] of Object.entries(fixture)) assert.equal(sha256(stored[path]), sha256(encode(text)), path);
 
-  // The same bytes give the same revision natively, in WASM and through MCP.
+  // The same bytes give the same revision in Node, in WASM and through MCP.
   for (const [path, text] of Object.entries(fixture)) {
     await mkdir(dirname(join(vault, path)), { recursive: true });
     await writeFile(join(vault, path), encode(text));
   }
-  let mcp = await new Mcp(vault).init();
+  const mcp = await new Mcp(vault).init();
   for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) {
     const wasm = await page.evaluate(async (path) => (await window.pkmSpike.store.read(path)).revision, path);
     const viaMcp = (await mcp.tool("read_note", { path })).structuredContent.revision;
@@ -169,71 +211,71 @@ async function scenario(kind, url, workspace) {
     assert.equal(viaMcp, wasm, path);
   }
 
-  // Grapheme selection with the keyboard, and refusal inside a surrogate pair.
-  await openNote(page, "Inbox/Decomposed accents.md");
-  const combining = await graphemeSelection(page, "é with");
-  assert.equal(combining.units, 2);
-  const family = await graphemeSelection(page, "👨‍👩‍👧");
-  assert.equal(family.units, 8);
-  const familyStart = fixture["Inbox/Decomposed accents.md"].indexOf("👨");
-  assert.match(family.draft, new RegExp(`bytes ${encode(fixture["Inbox/Decomposed accents.md"].slice(0, familyStart)).length}–`));
-  assert.match(family.draft, new RegExp(`–${encode(fixture["Inbox/Decomposed accents.md"].slice(0, familyStart)).length + 18} `));
-  await page.evaluate(() => {
-    const field = document.getElementById("source");
-    const inside = field.value.indexOf("👨") + 1;
-    field.setSelectionRange(inside, inside + 1);
-  });
-  await page.getByRole("button", { name: "Use selection" }).click();
-  assert.equal(await page.textContent("#status"), "The selection must start and end at character boundaries.");
+  // One keyboard step selects a whole grapheme cluster, and the edit covers its bytes.
+  await openNote(page, ACCENTS);
+  let accents = fixture[ACCENTS];
+  const combiningUnits = await replaceOneGrapheme(page, "é with", "E");
+  accents = accents.replace("é", "E");
+  const familyUnits = await replaceOneGrapheme(page, "👨‍👩‍👧", "family");
+  accents = accents.replace("👨‍👩‍👧", "family");
+  assert.deepEqual((await exportStore(page))[ACCENTS], encode(accents));
+  assert.equal(combiningUnits, 2);
+  assert.equal(familyUnits, 8);
+
+  // A selection that splits a surrogate pair is refused, unless the browser snaps it.
   await openNote(page, DAILY);
-  const skinTone = await graphemeSelection(page, "👋🏽");
-  assert.equal(skinTone.units, 4);
+  const split = await selectText(page, "👋🏽", { from: 1, length: 1 });
+  let surrogateSelection = "snapped by the browser";
+  if (split.start === split.wanted) {
+    await replacementField(page).fill("x");
+    assert.equal(await save(page), "The selection must start and end at character boundaries.");
+    surrogateSelection = "refused by the editor";
+    await replacementField(page).fill("");
+  }
+  assert.deepEqual((await exportStore(page))[DAILY], encode(fixture[DAILY]));
+  const skinToneUnits = await replaceOneGrapheme(page, "👋🏽", "👋");
+  assert.equal(skinToneUnits, 4);
+  let daily = fixture[DAILY].replace("👋🏽", "👋");
 
-  // English input into a selected range of a BOM and CRLF note.
-  const original = fixture[DAILY];
-  await draftReplacement(page, "plan the review", "outline the weekly review with Zoë");
-  assert.match(await save(page), /^Saved revision [0-9a-f]{64}$/);
+  // English input into a selected range of a BOM and CRLF note matches MCP byte for byte.
+  await writeFile(join(vault, DAILY), encode(daily));
+  assert.equal(await replaceSelection(page, "plan the review", "outline the weekly review with Zoë"), "Change saved.");
   const webEdited = (await exportStore(page))[DAILY];
-  const expectedText = original.replace("plan the review", "outline the weekly review with Zoë");
-  assert.deepEqual(webEdited, encode(expectedText));
-
-  // MCP applies the same byte range to the same bytes with an identical result.
-  const start = encode(original.slice(0, original.indexOf("plan the review"))).length;
+  const start = byteOffset(daily, "plan the review");
   const mcpEdit = await mcp.tool("edit_note", {
-    path: DAILY, expected_revision: sha256(encode(original)),
+    path: DAILY, expected_revision: sha256(encode(daily)),
     start_byte: start, end_byte: start + encode("plan the review").length,
     replacement: "outline the weekly review with Zoë",
   });
+  daily = daily.replace("plan the review", "outline the weekly review with Zoë");
+  assert.deepEqual(webEdited, encode(daily));
   assert.deepEqual(await readFile(join(vault, DAILY)), webEdited);
   assert.equal(mcpEdit.structuredContent.revision, sha256(webEdited));
-  assert.equal(await page.textContent("#revision"), sha256(webEdited));
 
   // A second tab changes the note; the stale save is rejected and the draft kept.
   const otherTab = await openPage(context, url, kind);
-  await draftReplacement(page, "Draft the outline", "Draft the outline and the summary");
-  const external = Buffer.concat([webEdited, encode("Added in another tab.\r\n")]);
-  await otherTab.evaluate(async ([path, bytes]) => {
-    await window.pkmSpike.store.put(path, new Uint8Array(bytes));
-  }, [DAILY, Array.from(external)]);
-  assert.equal(await save(page), `Conflict: the note changed. Current revision ${sha256(external)}. Reload and select the range again; the draft is kept.`);
-  assert.equal(await page.inputValue("#replacement"), "Draft the outline and the summary");
+  await selectText(page, "Draft the outline");
+  await replacementField(page).fill("Draft the outline and the summary");
+  const external = encode(daily + "Added in another tab.\r\n");
+  await putExternal(otherTab, DAILY, external);
+  assert.equal(await save(page), CONFLICT);
+  assert.equal(await replacementField(page).inputValue(), "Draft the outline and the summary");
+  assert.ok(await page.getByRole("button", { name: "Save change" }).isDisabled());
   assert.deepEqual((await exportStore(page))[DAILY], external);
-  await page.getByRole("button", { name: "Reload note" }).click();
-  await page.waitForFunction((revision) => document.getElementById("revision").textContent === revision, sha256(external));
-  await page.evaluate(() => {
-    const field = document.getElementById("source");
-    const start = field.value.indexOf("Draft the outline");
-    field.setSelectionRange(start, start + "Draft the outline".length);
-  });
-  await page.getByRole("button", { name: "Use selection" }).click();
-  assert.match(await save(page), /^Saved revision/);
+  await page.getByRole("button", { name: "Reload latest version" }).click();
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
+  assert.equal(await replacementField(page).inputValue(), "Draft the outline and the summary");
+  await selectText(page, "Draft the outline");
+  assert.equal(await save(page), "Change saved.");
+  daily = daily.replace("Draft the outline", "Draft the outline and the summary") + "Added in another tab.\r\n";
   const afterTabs = (await exportStore(page))[DAILY];
-  assert.deepEqual(afterTabs, encode(expectedText.replace("Draft the outline", "Draft the outline and the summary") + "Added in another tab.\r\n"));
+  assert.deepEqual(afterTabs, encode(daily));
 
   // Web edit -> MCP read, then MCP edit -> browser import rejects the old draft.
   await writeFile(join(vault, DAILY), afterTabs);
   assert.equal((await mcp.tool("read_note", { path: DAILY })).structuredContent.revision, sha256(afterTabs));
-  await draftReplacement(page, "Thursday", "Thursday review");
+  await selectText(page, "Thursday");
+  await replacementField(page).fill("Thursday review");
   const agentStart = afterTabs.indexOf(encode("- [x]"));
   const agentEdit = await mcp.tool("edit_note", {
     path: DAILY, expected_revision: sha256(afterTabs), start_byte: agentStart, end_byte: agentStart,
@@ -241,11 +283,10 @@ async function scenario(kind, url, workspace) {
   });
   const agentBytes = await readFile(join(vault, DAILY));
   assert.equal(agentEdit.structuredContent.revision, sha256(agentBytes));
-  await page.evaluate(async ([path, bytes]) => {
-    await window.pkmSpike.store.put(path, new Uint8Array(bytes));
-  }, [DAILY, Array.from(agentBytes)]);
-  assert.match(await save(page), new RegExp(`Current revision ${sha256(agentBytes)}\\.`));
+  await putExternal(page, DAILY, agentBytes);
+  assert.equal(await save(page), CONFLICT);
   assert.deepEqual((await exportStore(page))[DAILY], agentBytes);
+  await mcp.close();
 
   // Two tabs save against the same revision at once; exactly one wins.
   const racing = await Promise.all([page, otherTab].map((tab, index) => tab.evaluate(
@@ -270,37 +311,91 @@ async function scenario(kind, url, workspace) {
   }, [DAILY, sha256(afterRace)]);
   assert.deepEqual(rejected, ["invalid_range", "invalid_revision", "invalid_range"]);
   assert.deepEqual((await exportStore(page))[DAILY], afterRace);
-  await mcp.close();
 
   assert.deepEqual([...page.errors, ...otherTab.errors], []);
   const final = await exportStore(page);
   await context.close();
 
   // The stored bytes survive a browser restart with the same profile.
-  context = await chromium.launchPersistentContext(profile);
+  context = await browserType.launchPersistentContext(profile);
   const restarted = await openPage(context, url, kind);
   assert.deepEqual(await exportStore(restarted), final);
   const storage = await restarted.evaluate(async () => ({
-    persisted: await navigator.storage.persisted(), ...(await navigator.storage.estimate()),
+    persisted: (await navigator.storage.persisted?.()) ?? false, ...(await navigator.storage.estimate()),
   }));
+  assert.deepEqual(restarted.errors, []);
   await context.close();
 
-  report.push({
-    store: kind,
+  report.stores.push({
+    requested: kind,
+    store: page.store.kind,
+    fallback_reason: page.store.fallbackReason,
+    surrogate_selection: surrogateSelection,
     persist_granted: persistGranted,
     persisted_after_restart: storage.persisted,
     usage_bytes: storage.usage,
     quota_bytes: storage.quota,
     files: Object.keys(final).length,
-    final_daily_revision: sha256(final[DAILY]),
   });
+}
+
+// A non-persistent context stands in for private browsing: storage works while
+// the context lives and is gone afterwards. Chromium also checks quota exhaustion.
+async function ephemeral(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    let context = await browser.newContext();
+    let cdp = null;
+    if (options.browser === "chromium") {
+      // Limit the quota before the stores open; IndexedDB keeps the quota it saw when it opened.
+      const blank = await context.newPage();
+      cdp = await context.newCDPSession(blank);
+      await cdp.send("Storage.overrideQuotaForOrigin", { origin: new URL(url).origin, quotaSize: 512 * 1024 });
+    }
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    await openNote(page, DAILY);
+    assert.equal(await replaceSelection(page, "Thursday", "Thursday notes"), "Change saved.");
+    const saved = (await exportStore(page))[DAILY];
+    assert.deepEqual(saved, encode(fixture[DAILY].replace("Thursday", "Thursday notes")));
+
+    let quota = "not checked: the quota override needs the Chromium DevTools protocol";
+    if (cdp) {
+      await selectText(page, "Thursday notes");
+      const large = "Large draft. ".repeat(200_000);
+      await replacementField(page).fill(large);
+      const message = await save(page);
+      assert.match(message, /^The browser could not save the note\. The draft is kept\. QuotaExceededError/);
+      assert.equal(await replacementField(page).inputValue(), large);
+      assert.deepEqual((await exportStore(page))[DAILY], saved);
+      await replacementField(page).fill("Thursday");
+      assert.equal(await save(page), "Change saved.");
+      quota = "a 2.6 MB save under a 512 KB quota failed with QuotaExceededError, the note and draft were kept, and a small save then succeeded";
+    }
+    assert.deepEqual(page.errors, []);
+    await context.close();
+
+    context = await browser.newContext();
+    const fresh = await openPage(context, url, kind);
+    assert.deepEqual(Object.keys(await exportStore(fresh)), []);
+    await context.close();
+    report.ephemeral.push({ requested: kind, store: page.store.kind, quota, cleared_with_context: true });
+  } finally {
+    await browser.close();
+  }
 }
 
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
-  for (const kind of ["opfs", "indexeddb"]) await scenario(kind, url, workspace);
-  console.log(JSON.stringify({ chromium: chromium.name(), results: report }, null, 2));
+  for (const kind of ["opfs", "indexeddb"]) {
+    await scenario(kind, url, workspace);
+    await ephemeral(kind, url);
+  }
+  const browser = await browserType.launch();
+  report.browser_version = browser.version();
+  await browser.close();
+  console.log(JSON.stringify(report, null, 2));
   console.log("Web spike checks passed.");
 } finally {
   server.close();

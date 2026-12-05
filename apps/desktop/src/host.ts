@@ -1,0 +1,36 @@
+// The note host connects the shared editor to its platform: Tauri commands on
+// desktop and mobile, browser storage on the web.
+
+export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
+
+export type EditRequest = {
+  path: string;
+  revision: string;
+  startByte: number;
+  endByte: number;
+  replacement: string;
+};
+
+export type Capabilities = { write: boolean; batch: boolean; recover: boolean; search: boolean };
+
+/** Errors are thrown with the same shape on every host. */
+export type CommandError =
+  | { kind: "conflict"; current_revision: string }
+  | { kind: "recovery_required"; recovery_id: string }
+  | { kind: "failed"; code: string; message: string };
+
+export interface NoteHost {
+  capabilities(): Promise<Capabilities>;
+  readNote(path: string): Promise<Snapshot>;
+  editNote(request: EditRequest): Promise<Snapshot>;
+}
+
+export function errorMessage(error: unknown): string {
+  const result = error as CommandError | null;
+  if (result?.kind === "failed") {
+    if (result.code === "cursor_expired") return "The results have changed. Search again.";
+    return result.message;
+  }
+  if (error instanceof Error) return error.message;
+  return String(error);
+}

@@ -1,23 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState, type FormEvent } from "react";
+import { item, requestId, type DraftItem } from "./batch-item";
+import { errorMessage, type Snapshot } from "./host";
 
 type Citation = { path: string; revision: string; start_byte: number; end_byte: number };
 type Hit = { citation: Citation; excerpt: string; score: number };
 type SearchPage = { hits: Hit[]; next_cursor: string | null };
 type CitationResult = { status: "current" | "stale" | "invalid" };
-
-export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
-type CommandError = { kind: "conflict"; current_revision: string } |
-  { kind: "failed"; code: string; message: string };
-
-export function errorMessage(error: unknown): string {
-  const result = error as CommandError | null;
-  if (result?.kind === "failed") {
-    if (result.code === "cursor_expired") return "The results have changed. Search again.";
-    return result.message;
-  }
-  return String(error);
-}
 
 export function SearchPanel({ open, busy }: { open: (path: string) => Promise<void>; busy: boolean }) {
   const [query, setQuery] = useState("");
@@ -90,24 +79,10 @@ export function SearchPanel({ open, busy }: { open: (path: string) => Promise<vo
   );
 }
 
-type Operation =
-  | { kind: "create"; source: string }
-  | { kind: "edit"; expected_revision: string; start_byte: number; end_byte: number; replacement: string }
-  | { kind: "append_task"; expected_revision: string; line: string };
-export type DraftItem = { item_id: string; path: string; operation: Operation };
 type BatchRequest = { batch_id: string; items: DraftItem[] };
 type Outcome = { item_id: string; path: string; status: "applied" | "skipped" | "rejected";
   reason?: string; related_path?: string; current_revision?: string; recovery_id?: string };
 type BatchResult = { batch_id: string; items: Outcome[] };
-
-export function item(path: string, operation: Operation): DraftItem {
-  return { path, operation, item_id: requestId() };
-}
-
-function requestId() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0")).join("");
-}
 
 const outcomeLabel = { applied: "Saved", skipped: "Skipped", rejected: "Rejected" };
 const reasonLabel: Record<string, string> = {

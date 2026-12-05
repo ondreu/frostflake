@@ -76,8 +76,14 @@ export class OpfsStore implements NoteStore {
     const handle = await directory.getFileHandle(name, { create: true });
     // The writable stream stages into a swap file and replaces the file on close.
     const writable = await handle.createWritable({ keepExistingData: false });
-    await writable.write(bytes as Uint8Array<ArrayBuffer>);
-    await writable.close();
+    try {
+      await writable.write(bytes as Uint8Array<ArrayBuffer>);
+      await writable.close();
+    } catch (error) {
+      // Discard the swap file so the stored note keeps its previous bytes.
+      await writable.abort().catch(() => undefined);
+      throw error;
+    }
   }
 
   read(path: string) {
@@ -180,8 +186,28 @@ export class IndexedDbStore implements NoteStore {
   }
 }
 
-export async function openStore(core: Core, kind: string | null): Promise<NoteStore> {
-  const opfsAvailable = typeof navigator.storage?.getDirectory === "function" && "locks" in navigator;
-  if (kind !== "indexeddb" && opfsAvailable) return OpfsStore.open(core);
-  return IndexedDbStore.open(core);
+/** OPFS with Web Locks and writable streams, or the reason it is unavailable. */
+export function opfsUnavailableReason(): string | null {
+  if (typeof navigator.storage?.getDirectory !== "function") return "OPFS is not available";
+  if (!("locks" in navigator)) return "Web Locks are not available";
+  if (typeof FileSystemFileHandle === "undefined" || !("createWritable" in FileSystemFileHandle.prototype)) {
+    return "OPFS writable streams are not available";
+  }
+  return null;
+}
+
+export type OpenedStore = { store: NoteStore; fallbackReason: string | null };
+
+/** Opens OPFS unless IndexedDB is requested; falls back to IndexedDB when OPFS fails. */
+export async function openStore(core: Core, requested: string | null): Promise<OpenedStore> {
+  if (requested === "indexeddb") return { store: await IndexedDbStore.open(core), fallbackReason: null };
+  let reason = opfsUnavailableReason();
+  if (!reason) {
+    try {
+      return { store: await OpfsStore.open(core), fallbackReason: null };
+    } catch (error) {
+      reason = `OPFS failed to open: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  return { store: await IndexedDbStore.open(core), fallbackReason: reason };
 }
