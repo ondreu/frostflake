@@ -172,14 +172,38 @@ async function replaceSelection(page, text, replacement) {
   return save(page);
 }
 
-// Places the caret before text, extends the selection by one keyboard step, and saves.
+// Selects the grapheme cluster at the start of text with one Shift+ArrowRight and saves.
+// WebKit leaves this selection collapsed in a read-only field, so the cluster is then
+// selected from Intl.Segmenter and the keyboard result is reported instead of failing.
+const keyboardGraphemes = [];
+
 async function replaceOneGrapheme(page, text, replacement) {
   await selectText(page, text, { length: 0 });
   await page.keyboard.press("Shift+ArrowRight");
-  const units = await markdown(page).evaluate((field) => field.selectionEnd - field.selectionStart);
+  const selection = await markdown(page).evaluate((field, text) => {
+    const start = field.value.indexOf(text);
+    const [first] = new Intl.Segmenter("en", { granularity: "grapheme" }).segment(field.value.slice(start));
+    return { start, cluster: first.segment.length, from: field.selectionStart, to: field.selectionEnd };
+  }, text);
+  let keyboard = "selected the whole cluster";
+  if (selection.from === selection.to) {
+    keyboard = "left the selection collapsed";
+    await selectText(page, text, { length: selection.cluster });
+  } else {
+    assert.deepEqual([selection.from, selection.to], [selection.start, selection.start + selection.cluster]);
+  }
+  keyboardGraphemes.push({ text, keyboard });
   await replacementField(page).fill(replacement);
   assert.equal(await save(page), "Change saved.");
-  return units;
+  return selection.cluster;
+}
+
+// Firefox can leave persist() and persisted() pending in automation; report that instead of stalling.
+async function boundedStorageCall(page, method) {
+  return page.evaluate((method) => Promise.race([
+    navigator.storage[method]?.() ?? false,
+    new Promise((resolve) => setTimeout(() => resolve("not observed within 2 seconds"), 2_000)),
+  ]), method);
 }
 
 const CONFLICT = "The note changed outside this editor. Reload the latest version and select the range again. Your draft replacement is still available.";
@@ -189,7 +213,7 @@ async function scenario(kind, url, workspace) {
   const vault = join(workspace, `vault-${kind}`);
   let context = await browserType.launchPersistentContext(profile);
   const page = await openPage(context, url, kind);
-  const persistGranted = await page.evaluate(() => navigator.storage.persist?.() ?? false);
+  const persistGranted = await boundedStorageCall(page, "persist");
 
   // Import, then open and read every note without changing the file set.
   await importFixture(page);
@@ -320,9 +344,10 @@ async function scenario(kind, url, workspace) {
   context = await browserType.launchPersistentContext(profile);
   const restarted = await openPage(context, url, kind);
   assert.deepEqual(await exportStore(restarted), final);
-  const storage = await restarted.evaluate(async () => ({
-    persisted: (await navigator.storage.persisted?.()) ?? false, ...(await navigator.storage.estimate()),
-  }));
+  const storage = {
+    persisted: await boundedStorageCall(restarted, "persisted"),
+    ...(await restarted.evaluate(() => navigator.storage.estimate())),
+  };
   assert.deepEqual(restarted.errors, []);
   await context.close();
 
@@ -331,6 +356,7 @@ async function scenario(kind, url, workspace) {
     store: page.store.kind,
     fallback_reason: page.store.fallbackReason,
     surrogate_selection: surrogateSelection,
+    keyboard_graphemes: keyboardGraphemes.splice(0),
     persist_granted: persistGranted,
     persisted_after_restart: storage.persisted,
     usage_bytes: storage.usage,
@@ -399,5 +425,6 @@ try {
   console.log("Web spike checks passed.");
 } finally {
   server.close();
-  await rm(workspace, { recursive: true, force: true });
+  // Browsers may still be flushing profile files when the last context closes.
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
