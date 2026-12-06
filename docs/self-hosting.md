@@ -250,6 +250,7 @@ pkm-mesh-net run --state STATE --vault VAULT --bind 0.0.0.0:0 \
 
 and dials every other device of the vault by its key through the relay.
 Without `--relay`, give addresses instead with
-`--peer KEY@HOST:PORT`. Not yet verified on real hardware: the steps above
-come from `iroh-relay` 1.6's configuration and the mesh's tests, which run a
-relay on one machine.
+`--peer KEY@HOST:PORT`. Verified on December 6 with the relay on a NAS and
+two devices on the same network (the configuration above worked as written,
+with a self-made CA; a key not on the allowlist and a device without the CA
+could not use the relay). Not yet verified across two networks.
