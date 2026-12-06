@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The native desktop window checks: builds the desktop app with its bundled
+# frontend, starts Xvfb (unless DISPLAY is set) and tauri-driver, and runs
+# scripts/desktop_window.mjs and scripts/desktop_sync.mjs on synthetic vaults.
+#
+# Needs WebKitGTK 4.1 (libwebkit2gtk-4.1-dev), WebKitWebDriver
+# (webkit2gtk-driver), Xvfb, Node 22, and tauri-driver (cargo install
+# tauri-driver --locked). CI runs it in the `desktop` job.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() { printf '\n== %s\n' "$*"; }
+cleanup() {
+  [[ -n "${driver:-}" ]] && kill "$driver" 2>/dev/null || true
+  [[ -n "${xvfb:-}" ]] && kill "$xvfb" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+step "build"
+[[ -d apps/desktop/node_modules ]] || npm --prefix apps/desktop ci --no-audit --no-fund
+npm --prefix apps/desktop run build
+cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
+desktop=apps/desktop/src-tauri/target/debug/pkm-desktop
+
+if [[ -z "${DISPLAY:-}" ]]; then
+  Xvfb :97 -screen 0 1280x900x24 >/dev/null 2>&1 &
+  xvfb=$!
+  export DISPLAY=:97
+  sleep 1
+fi
+tauri-driver >/dev/null 2>&1 &
+driver=$!
+sleep 2
+
+step "desktop window"
+node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
+step "desktop sync"
+node scripts/desktop_sync.mjs "$desktop" target/debug
+
+printf '\nDesktop checks passed.\n'

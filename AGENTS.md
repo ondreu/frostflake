@@ -20,7 +20,7 @@ Desktop and MCP both write through the shared core. Open and index external vaul
 
 For Linux recovery verification, launch both clients with `--allow-write` against the same synthetic vault and point `PKM_TEST_RECOVERY_STATE` to the same private directory on the vault's filesystem. This variable enables batching and recovery together. Use the recovery ID to review the saved versions. Acknowledge only the versions that were inspected and retain the recovery files.
 
-Delegate native desktop builds and window tests to Iris when the session container lacks WebKitGTK, and record which runs she performed. Iris runs tasks with her own tools only. Do not ask her to make paid model calls (for example through OpenRouter) unless the user approves them.
+Run native desktop builds and window tests with `scripts/desktop_checks.sh` (CI job `desktop`). A session container without WebKitGTK can usually install it with `apt-get install libwebkit2gtk-4.1-dev webkit2gtk-driver xvfb` and `cargo install tauri-driver --locked`; delegate the run to Iris only when that fails, and record which runs she performed. Iris runs tasks with her own tools only. Do not ask her to make paid model calls (for example through OpenRouter) unless the user approves them.
 
 After starting an Iris task, schedule a check on it (for example with a delayed reminder) instead of waiting for the user to report that she is done.
 

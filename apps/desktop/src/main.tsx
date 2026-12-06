@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { Editor } from "./editor";
 import { RecoveryPanel } from "./recovery-panel";
+import { SyncPanel } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import "./style.css";
@@ -8,6 +9,7 @@ import "./style.css";
 createRoot(document.getElementById("root")!).render(
   <Editor host={tauriHost} panels={(context) => (
     <>
+      <SyncPanel note={context.note} open={context.openPath} busy={context.busy} />
       {context.capabilities.search && <SearchPanel open={context.openPath} busy={context.busy} />}
       {context.capabilities.batch && (
         <BatchPanel queue={context.queue} setQueue={context.setQueue} note={context.note}

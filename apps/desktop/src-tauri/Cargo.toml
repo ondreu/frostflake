@@ -19,6 +19,7 @@ tauri-build = { version = "2", default-features = false, features = ["config-jso
 pkm-core = { path = "../../../crates/pkm-core" }
 pkm-vault-fs = { path = "../../../crates/pkm-vault-fs" }
 pkm-embed = { path = "../../../crates/pkm-embed" }
+pkm-sync-native = { path = "../../../crates/pkm-sync-native" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", default-features = false, features = ["wry", "x11", "compression"] }

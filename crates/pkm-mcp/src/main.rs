@@ -329,18 +329,8 @@ impl Server {
     async fn list_sync_conflicts(&self) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            let files = vault.sync_list()?;
-            let paths: std::collections::BTreeSet<&str> =
-                files.iter().map(|(path, _)| path.as_str()).collect();
-            let conflicts: Vec<_> = files
-                .iter()
-                .filter_map(|(path, _)| {
-                    let note = pkm_sync::naming::conflict_origin(path)?;
-                    let exists = paths.contains(note.as_str());
-                    Some(json!({"copy": path, "note": note, "note_exists": exists}))
-                })
-                .collect();
-            Ok::<_, VaultError>(json!({"conflicts": conflicts}))
+            pkm_sync_native::conflict_copies(&vault)
+                .map(|conflicts| json!({"conflicts": conflicts}))
         })
         .await
         .map_err(|_| ErrorData::internal_error("Conflict list task failed", None))?;

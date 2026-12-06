@@ -1,6 +1,7 @@
 use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
+use pkm_sync_native::{ConflictCopy, FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, RecoveryReport,
     RecoverySummary, SearchPage, Vault, VaultError,
@@ -10,6 +11,17 @@ use serde::Serialize;
 struct Session {
     vault: Arc<Vault>,
     allow_write: bool,
+    /// Background sync, when the app owns the vault's replica (`--sync`).
+    sync: Option<Arc<SyncService>>,
+}
+
+impl Session {
+    /// Starts a sync round soon after a write.
+    fn wrote(&self) {
+        if let Some(sync) = &self.sync {
+            sync.notify_write();
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -146,7 +158,24 @@ async fn apply_batch(
         });
     }
     let vault = Arc::clone(&session.vault);
-    vault_task(move || vault.apply_batch(request)).await
+    let result = vault_task(move || vault.apply_batch(request)).await;
+    session.wrote();
+    result
+}
+
+/// What sync is doing, or `None` without `--sync`.
+#[tauri::command]
+fn sync_status(session: tauri::State<'_, Session>) -> Option<SyncStatus> {
+    session.sync.as_ref().map(|sync| sync.status())
+}
+
+/// Conflict copies in the vault, found by name.
+#[tauri::command]
+async fn sync_conflicts(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<ConflictCopy>, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || pkm_sync_native::conflict_copies(&vault)).await
 }
 
 /// Plans a batch without writing; available in read-only mode too.
@@ -199,34 +228,51 @@ async fn edit_note(
             message: error.to_string(),
         })?;
     let vault = Arc::clone(&session.vault);
-    vault_task(move || {
+    let result = vault_task(move || {
         let receipt =
             vault.edit_note_with_receipt(&path, revision, start_byte..end_byte, &replacement)?;
         let mut snapshot = Snapshot::new(path, receipt.note);
         snapshot.recovery_id = receipt.recovery_id;
         Ok(snapshot)
     })
-    .await
+    .await;
+    session.wrote();
+    result
 }
 
-fn arguments() -> io::Result<(PathBuf, bool)> {
+struct Arguments {
+    vault: PathBuf,
+    allow_write: bool,
+    sync: Option<PathBuf>,
+}
+
+fn arguments() -> io::Result<Arguments> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: pkm-desktop VAULT [--allow-write]",
+            "usage: pkm-desktop VAULT [--allow-write] [--sync SETTINGS_FILE]",
         )
     };
     let mut args = env::args_os().skip(1);
-    let path = args
+    let vault = args
         .next()
-        .filter(|value| !value.is_empty() && value != "--allow-write")
+        .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
         .ok_or_else(invalid)?;
-    let allow_write = match args.next() {
-        None => false,
-        Some(flag) if flag == "--allow-write" && args.next().is_none() => true,
-        _ => return Err(invalid()),
+    let mut parsed = Arguments {
+        vault: vault.into(),
+        allow_write: false,
+        sync: None,
     };
-    Ok((path.into(), allow_write))
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--allow-write") if !parsed.allow_write => parsed.allow_write = true,
+            Some("--sync") if parsed.sync.is_none() => {
+                parsed.sync = Some(args.next().ok_or_else(invalid)?.into());
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(parsed)
 }
 
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
@@ -243,7 +289,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         search,
         resolve_citation,
         preview_batch,
-        apply_batch
+        apply_batch,
+        sync_status,
+        sync_conflicts
     ])
 }
 
@@ -282,7 +330,20 @@ fn warm_search_index(vault: &Arc<Vault>) {
 
 /// Desktop entry point: `pkm-desktop VAULT [--allow-write]`.
 pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
-    let (path, allow_write) = arguments()?;
+    let Arguments {
+        vault: path,
+        allow_write,
+        sync,
+    } = arguments()?;
+    // Take the replica before anything else, so a second owner fails fast.
+    let sync = match sync {
+        Some(file) => {
+            let config = SyncConfig::load(&file).map_err(io::Error::other)?;
+            let store = FileStateStore::open_owned(&config.state)?;
+            Some((config, store))
+        }
+        None => None,
+    };
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
     let index_dir = pkm_vault_fs::default_index_dir(&path);
     let mut vault = Vault::open_session(
@@ -290,16 +351,37 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         session_state("PKM_BATCH_STATE"),
         session_state("PKM_TEST_RECOVERY_STATE"),
     )?;
+    let mut audit_log = None;
     if let Some(log) = session_state("PKM_AUDIT_LOG") {
-        let log = pkm_vault_fs::FileAuditLog::open(log, &path)?;
+        let log = Arc::new(pkm_vault_fs::FileAuditLog::open(log, &path)?);
         let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "desktop".into());
         eprintln!("pkm-desktop: recording writes in {}", log.path().display());
-        vault.set_audit(Arc::new(log), &client, &pkm_vault_fs::vault_id(&path));
+        vault.set_audit(log.clone(), &client, &pkm_vault_fs::vault_id(&path));
+        audit_log = Some(log);
     }
+    let sync = match sync {
+        Some((config, store)) => {
+            let mut replica = vault.view()?;
+            replica.set_scopes(None, None)?;
+            if let Some(log) = audit_log {
+                replica.set_audit(log, "sync", &pkm_vault_fs::vault_id(&path));
+            }
+            eprintln!(
+                "pkm-desktop: syncing the vault as device {} with {}",
+                config.device, config.server
+            );
+            Some(Arc::new(SyncService::start(replica, config, store)))
+        }
+        None => None,
+    };
     let vault = Arc::new(with_search_model(vault, index_dir));
     warm_search_index(&vault);
     with_commands(tauri::Builder::default())
-        .manage(Session { vault, allow_write })
+        .manage(Session {
+            vault,
+            allow_write,
+            sync,
+        })
         .run(tauri::generate_context!())?;
     Ok(())
 }
@@ -321,6 +403,7 @@ pub fn run_mobile() {
             app.manage(Session {
                 vault: Arc::new(vault),
                 allow_write: true,
+                sync: None,
             });
             Ok(())
         })

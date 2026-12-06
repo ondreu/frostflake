@@ -1591,7 +1591,6 @@ dependencies = [
  "pkm-core",
  "pkm-embed",
  "pkm-retrieval",
- "pkm-sync",
  "pkm-sync-native",
  "pkm-vault-fs",
  "rmcp",

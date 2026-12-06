@@ -23,6 +23,37 @@ pub mod service;
 pub use config::SyncConfig;
 pub use service::{SyncService, SyncStatus};
 
+/// A conflict copy that sync made, found by its name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ConflictCopy {
+    /// The copy, which holds the version that lost the race.
+    pub copy: String,
+    /// The note it belongs to.
+    pub note: String,
+    /// Whether the note still exists (it may have been renamed or deleted).
+    pub note_exists: bool,
+}
+
+/// The conflict copies among the files `vault` may read, sorted by path.
+pub fn conflict_copies(vault: &Vault) -> Result<Vec<ConflictCopy>, VaultError> {
+    let files = vault.sync_list()?;
+    let paths: std::collections::BTreeSet<&str> =
+        files.iter().map(|(path, _)| path.as_str()).collect();
+    let mut copies: Vec<ConflictCopy> = files
+        .iter()
+        .filter_map(|(path, _)| {
+            let note = pkm_sync::naming::conflict_origin(path)?;
+            Some(ConflictCopy {
+                copy: path.clone(),
+                note_exists: paths.contains(note.as_str()),
+                note,
+            })
+        })
+        .collect();
+    copies.sort_by(|a, b| a.copy.cmp(&b.copy));
+    Ok(copies)
+}
+
 // ----- Transport -----
 
 /// The sync server over HTTP(S). Blocking: run it on a sync thread.

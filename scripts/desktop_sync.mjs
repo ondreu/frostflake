@@ -1,0 +1,236 @@
+#!/usr/bin/env node
+// Drives the native desktop window with `--sync` through tauri-driver, against
+// a real pkm-sync-server and a second device (pkm-sync-client), on synthetic
+// vaults.
+//
+// Example, from the repository root, inside a graphical session (Xvfb works):
+//   npm --prefix apps/desktop run build
+//   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+//   cargo build -p pkm-sync-server -p pkm-sync-native
+//   tauri-driver &   # listens on 127.0.0.1:4444
+//   node scripts/desktop_sync.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug
+//
+// Checks: the first round fills the empty desktop vault byte for byte and the
+// panel says "Synced"; a window edit reaches the other device; the other
+// device's edit raises "Sync changed this note" and the reload shows it; with
+// the server down an edit is saved and the panel says offline; after the
+// restart the other device's overlapping edit wins the race and the panel
+// lists the conflict copy, which opens and holds the window's version.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const [desktopBinary, binaries] = process.argv.slice(2).map((path) => resolve(path));
+assert.ok(desktopBinary && binaries, "usage: desktop_sync.mjs PKM_DESKTOP BINARY_DIR");
+const serverBinary = join(binaries, "pkm-sync-server");
+const clientBinary = join(binaries, "pkm-sync-client");
+const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
+const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
+const DAILY = "Daily/2026-12-05.md";
+const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
+const SHIFT = "\uE008";
+const encode = (text) => Buffer.from(text, "utf8");
+
+async function webdriver(method, path, body) {
+  const response = await fetch(`${driver}${path}`, {
+    method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
+  });
+  const { value } = await response.json();
+  if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(value)}`);
+  return value;
+}
+
+class Window {
+  constructor(id) { this.id = id; }
+  call(method, path, body) { return webdriver(method, `/session/${this.id}${path}`, body); }
+  async find(using, value) {
+    const found = await this.call("POST", "/element", { using, value });
+    return found[ELEMENT];
+  }
+  css(selector) { return this.find("css selector", selector); }
+  button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
+  run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
+  click(element) { return this.call("POST", `/element/${element}/click`, {}); }
+  type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
+  async until(script, ...args) {
+    for (let attempt = 0; attempt < 300; attempt++) {
+      const value = await this.run(script, ...args);
+      if (value) return value;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)}`);
+  }
+  syncState() {
+    return this.run("return document.querySelector('.sync-state')?.textContent ?? ''");
+  }
+}
+
+async function files(directory) {
+  const result = {};
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(directory, path);
+    if (entry.isFile() && !name.split("/").some((part) => part.startsWith("."))) {
+      result[name] = (await readFile(path)).toString("hex");
+    }
+  }
+  return result;
+}
+
+function run(binary, ...args) {
+  const result = spawnSync(binary, args, { encoding: "utf8" });
+  assert.equal(result.status, 0, `${binary} ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout;
+}
+
+function startServer(state, port = 0) {
+  const server = spawn(serverBinary, [state, "serve", `127.0.0.1:${port}`], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  return new Promise((done) => {
+    server.stderr.once("data", (chunk) => {
+      done({ server, port: Number(/:(\d+)\s*$/.exec(chunk.toString())[1]) });
+    });
+  });
+}
+
+async function openNote(window, path) {
+  const input = await window.css("form.open-note input");
+  await window.call("POST", `/element/${input}/clear`, {});
+  await window.type(input, path);
+  await window.click(await window.button("Open"));
+  await window.until("return document.querySelector('.note-header h2')?.textContent === arguments[0]"
+    + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
+}
+
+async function replace(window, text, replacement) {
+  const field = await window.css(".editor textarea[readonly]");
+  await window.run(`
+    const field = arguments[0];
+    const start = field.value.indexOf(arguments[1]);
+    if (start < 0) throw new Error("Missing " + arguments[1]);
+    field.focus();
+    field.setSelectionRange(start, start + arguments[1].length);
+  `, { [ELEMENT]: field }, text);
+  await window.type(field, SHIFT);
+  await window.type(await window.css(".replacement textarea"), replacement);
+  await window.run("document.querySelector('p.status').textContent = ''");
+  await window.click(await window.button("Save change"));
+  await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
+}
+
+const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-sync-"));
+let session;
+let server;
+try {
+  const serverState = join(workspace, "server");
+  await mkdir(serverState, { mode: 0o700 });
+  await chmod(serverState, 0o700);
+  const vaultId = run(serverBinary, serverState, "create-vault").trim();
+  for (const name of ["laptop", "desktop"]) {
+    run(serverBinary, serverState, "add-device", vaultId, name, "--token-file",
+      join(workspace, `${name}.token`));
+  }
+  run(clientBinary, "new-key", join(workspace, "vault.key"));
+  let port;
+  ({ server, port } = await startServer(serverState));
+  const url = `http://127.0.0.1:${port}`;
+
+  const laptop = join(workspace, "laptop");
+  const desktop = join(workspace, "desktop");
+  await mkdir(desktop);
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(laptop, path)), { recursive: true });
+    await writeFile(join(laptop, path), encode(text));
+  }
+  const syncLaptop = () => JSON.parse(run(clientBinary, laptop, "--state", join(workspace, "laptop.sync"),
+    "--server", url, "--vault-id", vaultId, "--token-file", join(workspace, "laptop.token"),
+    "--key-file", join(workspace, "vault.key"), "--device", "laptop").trim().split("\n").at(-1));
+  // Hidden folders such as .obsidian stay on each device.
+  const visible = Object.keys(fixture).filter((path) => !path.startsWith("."));
+  assert.equal(syncLaptop().pushed, visible.length);
+  // Syncs the laptop until its copy of the daily note holds `text`.
+  async function laptopHas(text) {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      syncLaptop();
+      if ((await readFile(join(laptop, DAILY))).equals(encode(text))) return;
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    assert.deepEqual(await readFile(join(laptop, DAILY)), encode(text));
+  }
+
+  const settings = join(workspace, "desktop-sync.json");
+  await writeFile(settings, JSON.stringify({
+    server: url, vault_id: vaultId, device: "desktop", token_file: "desktop.token",
+    key_file: "vault.key", state: "desktop.sync",
+  }));
+  await chmod(settings, 0o600);
+  const wrapper = join(workspace, "pkm-desktop-test");
+  await writeFile(wrapper, `#!/bin/sh\nexec '${desktopBinary}' '${desktop}' --allow-write --sync '${settings}'\n`);
+  await chmod(wrapper, 0o755);
+
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
+  })).sessionId;
+  const window = new Window(session);
+
+  // 1. The first round fills the empty vault; the panel says so.
+  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  assert.deepEqual(await files(desktop), await files(laptop));
+  assert.deepEqual(Object.keys(await files(desktop)).sort(), visible.sort());
+  assert.ok(await window.run("return document.body.innerText.includes('desktop')"));
+
+  // 2. A window edit reaches the other device.
+  await openNote(window, DAILY);
+  await replace(window, "plan the review", "plan the review with Ana");
+  let daily = fixture[DAILY].replace("plan the review", "plan the review with Ana");
+  await laptopHas(daily);
+
+  // 3. The other device's edit: the panel notices, the reload shows it.
+  daily = daily.replace("Draft the outline", "Draft the outline first");
+  await writeFile(join(laptop, DAILY), encode(daily));
+  const started = Date.now();
+  syncLaptop();
+  await window.until("return document.querySelector('.sync-changed') !== null");
+  const noticed = (Date.now() - started) / 1000;
+  await window.click(await window.button("Reload the note"));
+  await window.until("return document.querySelector('.editor textarea[readonly]').value"
+    + ".includes('Draft the outline first')");
+
+  // 4. Server down: the edit is saved and the panel says offline.
+  server.kill("SIGKILL");
+  await replace(window, "Draft the outline first", "Draft the outline today");
+  await window.until("return document.querySelector('.sync-state')?.textContent.startsWith('Offline, retrying')");
+  assert.match(await window.syncState(), /changes are saved on this device/);
+  const desktopVersion = await readFile(join(desktop, DAILY));
+  // Wait for a long backoff, so the laptop surely pushes first.
+  await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').textContent)");
+
+  // 5. After the restart the laptop's overlapping edit lands first; the
+  // window's version goes to a conflict copy that the panel lists.
+  daily = daily.replace("Draft the outline first", "Draft the outline tomorrow");
+  await writeFile(join(laptop, DAILY), encode(daily));
+  ({ server } = await startServer(serverState, port));
+  assert.equal(syncLaptop().pushed, 1);
+  await window.until("return document.querySelector('.sync-conflicts li') !== null");
+  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  const copy = await window.run("return document.querySelector('.sync-conflicts li button').textContent");
+  assert.match(copy, /^Daily\/2026-12-05 \(conflict, desktop, .*\)\.md$/);
+  assert.deepEqual(await readFile(join(desktop, copy)), desktopVersion);
+  assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
+  await window.click(await window.css(".sync-conflicts li button"));
+  await window.until("return document.querySelector('.note-header h2')?.textContent === arguments[0]", copy);
+  syncLaptop();
+  assert.deepEqual(await files(desktop), await files(laptop));
+
+  console.log(`Desktop sync checks passed: first pull, edits both ways, change notice in ${noticed.toFixed(2)} s, `
+    + "offline state, conflict copy listed and opened.");
+} finally {
+  if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
+  server?.kill("SIGKILL");
+  await rm(workspace, { recursive: true, force: true });
+}
