@@ -68,7 +68,10 @@ export function RecoveryPanel({ selected, select }: {
       setRecords(list);
       setReport(detail);
     }, (error) => {
-      if (current) setStatus(errorMessage(error));
+      if (!current) return;
+      // Show no list from before a failed refresh: it may be stale.
+      setRecords([]);
+      setStatus(errorMessage(error));
     }).finally(() => {
       if (current) setPending(false);
     });
