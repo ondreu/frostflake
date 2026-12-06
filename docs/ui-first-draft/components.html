@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Component sheet — Rust PKM</title>
+<style>
+@font-face{font-family:Inter;src:url(fonts/InterVariable.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(fonts/JetBrainsMono-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+:root{
+  --bg:#E8E5DF; --panel:#FBFAF7; --panel-2:#F3F0EA; --panel-3:#EBE7DF;
+  --ink:#211F1B; --ink-2:#3D3A34; --muted:#6E6961; --faint:#989286;
+  --line:rgba(33,31,27,.08); --line-2:rgba(33,31,27,.14);
+  --accent:#127A72; --accent-ink:#0C5B55; --on-accent:#fff;
+  --accent-soft:#DCEDE9; --accent-softer:#EDF5F3;
+  --sand:#A97A45; --sand-soft:#F5EBDD;
+  --slate:#5C7590; --slate-soft:#E7EDF3;
+  --clay:#A4606C; --clay-soft:#F4E4E6;
+  --moss:#5C7A4A; --moss-soft:#E7EFDF;
+  --shadow:0 1px 2px rgba(30,28,24,.05),0 10px 26px rgba(30,28,24,.07);
+  --shadow-lg:0 2px 6px rgba(30,28,24,.05),0 24px 60px rgba(30,28,24,.12);
+  --font:Inter,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+body[data-theme="dark"]{
+  --bg:#17181A; --panel:#232529; --panel-2:#2A2D31; --panel-3:#32353A;
+  --ink:#EDEEEF; --ink-2:#CFD2D6; --muted:#9A9FA6; --faint:#767C84;
+  --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.13);
+  --accent:#5CC2B4; --accent-ink:#8AD8CC; --on-accent:#0F1B19;
+  --accent-soft:rgba(92,194,180,.15); --accent-softer:rgba(92,194,180,.08);
+  --sand:#DDB07A; --sand-soft:rgba(221,176,122,.14);
+  --slate:#9DB4CF; --slate-soft:rgba(157,180,207,.14);
+  --clay:#D89AA6; --clay-soft:rgba(216,154,166,.14);
+  --moss:#9BC184; --moss-soft:rgba(155,193,132,.14);
+  --shadow:0 1px 2px rgba(0,0,0,.28),0 10px 26px rgba(0,0,0,.32);
+  --shadow-lg:0 2px 6px rgba(0,0,0,.32),0 24px 60px rgba(0,0,0,.46);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased;min-height:100vh}
+button,input,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+svg [fill="currentColor"]{fill:currentColor;stroke:none}
+.page-head{max-width:1280px;margin:0 auto;padding:34px 32px 20px;display:flex;align-items:flex-start;gap:24px}
+.page-head .ttl{flex:1}
+.eyebrow{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:650;margin-bottom:8px}
+h1{font-size:30px;line-height:1.12;letter-spacing:-.03em;font-weight:660;margin-bottom:7px}
+.page-head p{font-size:13px;color:var(--muted);max-width:640px;line-height:1.5}
+.theme{height:32px;padding:0 12px;border-radius:999px;background:var(--panel);box-shadow:var(--shadow);display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-2);flex:none}
+.theme svg{width:13px;height:13px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:1280px;margin:0 auto;padding:0 32px 44px}
+.card{background:var(--panel);border-radius:20px;box-shadow:var(--shadow);padding:17px 19px 19px;min-width:0}
+.card.span2{grid-column:span 2}
+.card h2{font-size:15px;font-weight:650;letter-spacing:-.01em;margin-bottom:2px}
+.card .cap{font-size:10.5px;color:var(--faint);margin-bottom:14px}
+.sample{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sample+.sample{margin-top:10px}
+.label{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:650;margin:14px 0 7px}
+.label:first-of-type{margin-top:0}
+
+/* buttons */
+.btn{height:32px;padding:0 13px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:11.5px;font-weight:600;border:1px solid var(--line-2);background:var(--panel);color:var(--ink-2);white-space:nowrap}
+.btn svg{width:13px;height:13px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);box-shadow:0 4px 12px rgba(18,122,114,.18)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.destructive{background:var(--clay-soft);border-color:transparent;color:var(--clay)}
+.btn.icon{width:32px;padding:0;border-radius:50%}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.sm{height:27px;padding:0 10px;font-size:10.5px}
+
+/* inputs */
+.field{display:grid;gap:5px;min-width:220px}
+.field span{font-size:10.5px;font-weight:600;color:var(--ink-2)}
+.field input,.field textarea,.field select{height:34px;border:1px solid var(--line-2);border-radius:10px;background:var(--panel-2);padding:0 10px;font-size:11.5px;color:var(--ink);outline:0}
+.field textarea{height:64px;padding:9px 10px;resize:none;line-height:1.45}
+.field input.focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.search-pill{display:flex;align-items:center;gap:7px;height:34px;padding:0 11px;border-radius:999px;background:var(--panel-2);color:var(--faint);font-size:11.5px;min-width:220px}
+.search-pill svg{width:13px;height:13px;color:var(--muted)}
+.search-pill kbd{margin-left:auto;font-family:var(--font);font-size:9px;color:var(--faint);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:1px 4px}
+.toggle{width:36px;height:21px;border-radius:99px;background:var(--panel-3);position:relative;flex:none}
+.toggle:after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.15)}
+.toggle.on{background:var(--accent)}
+.toggle.on:after{left:17px}
+.check{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--ink-2)}
+.check i{width:16px;height:16px;border-radius:5px;border:1.5px solid var(--line-2);display:grid;place-items:center;font-style:normal}
+.check.on i{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-size:10px}
+input[type=range]{accent-color:var(--accent);width:160px}
+
+/* tabs */
+.tabs{display:flex;gap:5px;flex-wrap:wrap}
+.tab{height:28px;padding:0 10px;border-radius:999px;display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);max-width:190px;white-space:nowrap}
+.tab svg{width:12px;height:12px}
+.tab.on{background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.seg{display:flex;gap:2px;padding:3px;background:var(--panel-2);border-radius:999px;width:max-content}
+.seg button{height:25px;padding:0 10px;border-radius:999px;font-size:10.5px;color:var(--muted)}
+.seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 3px rgba(30,28,24,.1)}
+
+/* lists + tree */
+.tree{display:grid;gap:2px;max-width:280px}
+.tree .row{display:flex;align-items:center;gap:7px;height:28px;padding:0 7px;border-radius:8px;font-size:11.5px;color:var(--ink-2)}
+.tree .row:hover{background:var(--panel-2)}
+.tree .row.on{background:var(--accent-soft);color:var(--accent-ink);font-weight:550}
+.tree .row svg{width:13px;height:13px;color:var(--muted)}
+.tree .row.on svg{color:var(--accent)}
+.tree .row .n{margin-left:auto;font-size:9.5px;color:var(--faint)}
+.tree .l1{padding-left:22px}
+.note-row{display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:11px;background:var(--panel-2);max-width:330px}
+.note-row .t{min-width:0;flex:1}
+.note-row .t b{display:block;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note-row .t span{display:block;font-size:9.5px;color:var(--faint);margin-top:1px}
+.note-row .tag{font-size:8.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-ink);background:var(--accent-soft);border-radius:4px;padding:2px 5px}
+.backlink{display:flex;align-items:center;gap:7px;padding:7px 9px;border-radius:10px;background:var(--panel-2);max-width:300px;font-size:11px;color:var(--ink-2)}
+.backlink svg{width:12px;height:12px;color:var(--muted)}
+.backlink .w{margin-left:auto;font-size:9px;color:var(--faint)}
+
+/* dialog + toast */
+.dialog-demo{position:relative;min-height:180px;border-radius:14px;background:var(--panel-2);padding:18px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.dialog-demo:before{content:"";position:absolute;inset:0;background:rgba(26,25,22,.12)}
+body[data-theme="dark"] .dialog-demo:before{background:rgba(0,0,0,.35)}
+.dialog{position:relative;width:330px;background:var(--panel);border-radius:16px;box-shadow:0 20px 50px rgba(30,28,24,.2);padding:15px 16px}
+.dialog h3{font-size:13.5px;font-weight:650;margin-bottom:5px}
+.dialog p{font-size:11px;color:var(--muted);line-height:1.45;margin-bottom:10px}
+.dialog .preview{font-size:10.5px;color:var(--ink-2);background:var(--panel-2);border-radius:8px;padding:7px 9px;margin-bottom:12px}
+.dialog .actions{display:flex;justify-content:flex-end;gap:6px}
+.toast{display:flex;align-items:center;gap:8px;padding:8px 11px;border-radius:12px;background:var(--panel);box-shadow:var(--shadow-lg);font-size:10.5px;color:var(--ink-2);width:max-content;max-width:100%}
+.toast i{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
+.toast button{margin-left:8px;font-size:10px;font-weight:650;color:var(--accent-ink)}
+
+/* badges + sync */
+.badges{display:flex;flex-wrap:wrap;gap:6px}
+.badge{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:999px;font-size:10px;font-weight:600}
+.badge i{width:6px;height:6px;border-radius:50%;flex:none}
+.badge.ok{background:var(--accent-soft);color:var(--accent-ink)} .badge.ok i{background:var(--accent)}
+.badge.sync{background:var(--slate-soft);color:var(--slate)} .badge.sync i{background:var(--slate)}
+.badge.warn{background:var(--sand-soft);color:var(--sand)} .badge.warn i{background:var(--sand)}
+.badge.bad{background:var(--clay-soft);color:var(--clay)} .badge.bad i{background:var(--clay)}
+.badge.neutral{background:var(--panel-2);color:var(--muted)} .badge.neutral i{background:var(--faint)}
+.kv{display:grid;gap:6px;margin-top:12px;max-width:330px}
+.kvi{display:flex;justify-content:space-between;gap:12px;font-size:10.5px;color:var(--ink-2)}
+.kvi dt{color:var(--faint)} .kvi dd{color:var(--ink-2);font-family:var(--mono);font-size:9.5px}
+
+/* diff */
+.diff{border-radius:12px;overflow:hidden;background:var(--panel-2)}
+.diff-head{display:flex;align-items:center;gap:8px;padding:8px 10px;font-size:10.5px;color:var(--ink-2);border-bottom:1px solid var(--line)}
+.diff-head span{margin-left:auto;font-size:9px;color:var(--accent-ink);background:var(--accent-soft);border-radius:4px;padding:2px 5px}
+.dline{padding:6px 10px;font-family:var(--mono);font-size:10px;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dline.del{background:var(--clay-soft);color:var(--clay)}
+.dline.add{background:var(--moss-soft);color:var(--moss)}
+.dline.ctx{color:var(--muted)}
+.diff-actions{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}
+
+/* empty states */
+.empties{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.empty{background:var(--panel-2);border-radius:14px;padding:16px 14px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:5px}
+.empty .ic{width:32px;height:32px;border-radius:10px;background:var(--panel);display:grid;place-items:center;color:var(--muted);margin-bottom:2px;box-shadow:var(--shadow)}
+.empty .ic svg{width:15px;height:15px}
+.empty b{font-size:11.5px;font-weight:600}
+.empty span{font-size:10px;color:var(--muted);line-height:1.4;max-width:180px}
+.empty .btn{margin-top:5px}
+
+/* tokens */
+.tokens{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.sw{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--muted)}
+.sw i{width:22px;height:22px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--line-2)}
+.radii{display:flex;gap:10px;align-items:flex-end}
+.radii .r{width:46px;height:34px;background:var(--panel-2);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:9px;color:var(--faint)}
+.radii .r.a{border-radius:18px} .radii .r.b{border-radius:12px} .radii .r.c{border-radius:999px}
+.type-sample{font-size:14px;color:var(--ink-2)}
+.type-sample b{display:block;font-size:20px;letter-spacing:-.02em;color:var(--ink);margin-bottom:2px}
+.type-sample .mono{font-family:var(--mono);font-size:10px;color:var(--muted)}
+footer{max-width:1280px;margin:0 auto;padding:0 32px 30px;font-size:10.5px;color:var(--faint);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+</style>
+</head>
+<body data-theme="light">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-note" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-checkbox" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.4 1.4"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.4-1.4"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5Z"/></symbol>
+</defs></svg>
+
+<header class="page-head">
+  <div class="ttl">
+    <div class="eyebrow">UI first draft · component sheet</div>
+    <h1>Components</h1>
+    <p>The same tokens in light and dark: grey canvas, dirty-white panels, one teal accent, rounded pills. This is the vocabulary, not a screen.</p>
+  </div>
+  <button class="theme" id="theme-btn"><svg><use href="#i-moon"/></svg>Dark</button>
+</header>
+
+<main class="grid">
+  <section class="card span2">
+    <h2>Tokens</h2>
+    <div class="cap">Colour, radius and type used by both prototypes.</div>
+    <div class="label">Colour</div>
+    <div class="tokens">
+      <span class="sw"><i style="background:#E8E5DF"></i>canvas</span>
+      <span class="sw"><i style="background:#FBFAF7"></i>panel</span>
+      <span class="sw"><i style="background:#211F1B"></i>ink</span>
+      <span class="sw"><i style="background:#127A72"></i>teal</span>
+      <span class="sw"><i style="background:#A97A45"></i>sand</span>
+      <span class="sw"><i style="background:#5C7590"></i>slate</span>
+      <span class="sw"><i style="background:#A4606C"></i>clay</span>
+      <span class="sw"><i style="background:#5C7A4A"></i>moss</span>
+    </div>
+    <div class="label">Radius</div>
+    <div class="radii"><div class="r a">18</div><div class="r b">12</div><div class="r c">pill</div></div>
+    <div class="label">Type</div>
+    <div class="type-sample"><b>Grid stability</b>Body text in Inter at 16/1.7 for the document; <span class="mono">r7f3a2c</span> in JetBrains Mono for revisions and paths.</div>
+  </section>
+
+  <section class="card">
+    <h2>Buttons &amp; actions</h2>
+    <div class="cap">Primary is teal; destructive is clay, never red.</div>
+    <div class="label">Primary / secondary / ghost</div>
+    <div class="sample">
+      <button class="btn primary"><svg><use href="#i-plus"/></svg>New note</button>
+      <button class="btn">Preview move</button>
+      <button class="btn ghost">Cancel</button>
+      <button class="btn destructive"><svg><use href="#i-trash"/></svg>Move to trash</button>
+    </div>
+    <div class="label">Icon / small / disabled</div>
+    <div class="sample">
+      <button class="btn icon"><svg><use href="#i-dots"/></svg></button>
+      <button class="btn sm">Open note</button>
+      <button class="btn primary" disabled>Disabled</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Inputs</h2>
+    <div class="cap">34 px controls, 10 px radius, teal focus ring.</div>
+    <div class="label">Text and search</div>
+    <div class="sample">
+      <label class="field"><span>Note title</span><input class="focus" value="Grid stability"></label>
+      <div class="search-pill"><svg><use href="#i-search"/></svg>Search or ask…<kbd>⌘K</kbd></div>
+    </div>
+    <div class="label">Multiline and toggle</div>
+    <div class="sample">
+      <label class="field"><span>Description</span><textarea>Evening ramp and reserve market.</textarea></label>
+      <button class="toggle on"></button>
+      <button class="toggle"></button>
+      <span class="check on"><i>✓</i>Sync on</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Tabs &amp; segmented</h2>
+    <div class="cap">Tabs are pills; the active one uses the accent tint.</div>
+    <div class="label">Document tabs</div>
+    <div class="tabs">
+      <span class="tab on"><svg><use href="#i-note"/></svg>Grid stability</span>
+      <span class="tab"><svg><use href="#i-calendar"/></svg>Daily · Dec 6</span>
+      <span class="tab">Switchboard handbook</span>
+      <span class="tab"><svg><use href="#i-plus"/></svg></span>
+    </div>
+    <div class="label">Segmented</div>
+    <div class="seg"><button class="on">Links</button><button>History</button><button>Agent</button></div>
+  </section>
+
+  <section class="card">
+    <h2>Lists &amp; tree</h2>
+    <div class="cap">Folder tree, note rows and backlink cards.</div>
+    <div class="label">Tree</div>
+    <div class="tree">
+      <div class="row"><svg><use href="#i-chev"/></svg><svg><use href="#i-folder"/></svg>Research<span class="n">4</span></div>
+      <div class="row l1 on"><svg><use href="#i-note"/></svg>Grid stability</div>
+      <div class="row l1"><svg><use href="#i-note"/></svg>Café sources</div>
+      <div class="row"><svg><use href="#i-chev"/></svg><svg><use href="#i-folder"/></svg>Daily<span class="n">31</span></div>
+    </div>
+    <div class="label">Note row</div>
+    <div class="note-row"><span class="t"><b>Grid stability under a high PV share</b><span>Research/ · 2m ago</span></span><span class="tag">Note</span></div>
+    <div class="sample"><span class="backlink"><svg><use href="#i-link"/></svg>Switchboard handbook<span class="w">Projects</span></span></div>
+  </section>
+
+  <section class="card span2">
+    <h2>Dialogs &amp; toasts</h2>
+    <div class="cap">A dialog is a panel over a dimmed canvas; a toast is a small floating panel with one action.</div>
+    <div class="dialog-demo">
+      <div class="dialog">
+        <h3>Move note</h3>
+        <p>Move Research/Grid stability.md to Research/Grid stability — field notes.md?</p>
+        <div class="preview">3 links will update · no path collisions</div>
+        <div class="actions"><button class="btn ghost sm">Cancel</button><button class="btn primary sm">Preview move</button></div>
+      </div>
+    </div>
+    <div class="sample" style="margin-top:12px">
+      <div class="toast"><i></i>Synced · 1 device<button>Undo</button></div>
+      <div class="toast"><i style="background:var(--clay)"></i>Move cancelled<button>Dismiss</button></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Status &amp; sync</h2>
+    <div class="cap">One dot plus a short word; colour is semantic.</div>
+    <div class="badges">
+      <span class="badge ok"><i></i>Synced</span>
+      <span class="badge sync"><i></i>Syncing</span>
+      <span class="badge warn"><i></i>Offline</span>
+      <span class="badge bad"><i></i>Conflict copy</span>
+      <span class="badge neutral"><i></i>Recovery</span>
+    </div>
+    <div class="kv">
+      <div class="kvi"><dt>Server</dt><dd>nas.local:7443</dd></div>
+      <div class="kvi"><dt>Last sync</dt><dd>2 min ago</dd></div>
+      <div class="kvi"><dt>Revision</dt><dd>r7f3a2c</dd></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Diff</h2>
+    <div class="cap">A reviewable agent change, not a merge editor.</div>
+    <div class="diff">
+      <div class="diff-head">Hermes · 2 edits<span>No conflicts</span></div>
+      <div class="dline del">− Inertia is a by-product of generation.</div>
+      <div class="dline add">+ Inertia has to be bought.</div>
+      <div class="dline ctx">…who pays for frequency control.</div>
+      <div class="diff-actions"><button class="btn ghost sm">Keep mine</button><button class="btn sm">Accept</button></div>
+    </div>
+  </section>
+
+  <section class="card span2">
+    <h2>Empty states</h2>
+    <div class="cap">Every empty state says what is empty and offers the next action.</div>
+    <div class="empties">
+      <div class="empty"><span class="ic"><svg><use href="#i-folder"/></svg></span><b>Empty vault</b><span>Drop a folder of Markdown files here, or start with one note.</span><button class="btn sm primary">Open vault</button></div>
+      <div class="empty"><span class="ic"><svg><use href="#i-search"/></svg></span><b>No results</b><span>Nothing matches “reserve market”. Try a shorter phrase.</span><button class="btn sm">Clear search</button></div>
+      <div class="empty"><span class="ic"><svg><use href="#i-checkbox"/></svg></span><b>No open tasks</b><span>Tasks you add to notes appear here across the vault.</span><button class="btn sm">Add task</button></div>
+    </div>
+  </section>
+</main>
+
+<footer><span>Static design draft · synthetic content</span><span>Rust PKM · v0.1</span></footer>
+
+<script>
+const themeBtn=document.getElementById('theme-btn');
+function setTheme(t){
+  document.body.dataset.theme=t;
+  themeBtn.innerHTML = t==='dark'
+    ? '<svg width="13" height="13"><use href="#i-moon"/></svg>Dark'
+    : '<svg width="13" height="13"><use href="#i-sun"/></svg>Light';
+}
+themeBtn.addEventListener('click',()=>setTheme(document.body.dataset.theme==='dark'?'light':'dark'));
+const q=new URLSearchParams(location.search);
+if(q.get('theme')==='dark') setTheme('dark'); else setTheme('light');
+</script>
+</body>
+</html>
