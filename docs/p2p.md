@@ -1,12 +1,81 @@
 # Peer-to-peer sync (design draft)
 
 Draft of December 6, reviewed by Iris the same day (see **Review with
-Iris** at the end, which takes precedence where it differs); nothing here
-is built. The goal, from the user: devices pair by scanning a QR code and then
+Iris** at the end). The user's decision below supersedes the hub proposal;
+nothing here is built. The goal, from the user: devices pair by scanning a QR code and then
 sync with no further setup, with as little dependence on a server as
 possible. The connection order agreed with the user is a direct connection
 first, then the user's own always-on device, then a free public relay with
 caps as the last fallback.
+
+## Decision (December 6): devices sync directly, with no server
+
+The user decided that sync should run between the user's devices directly
+and only: no sync server and no hub that the others depend on. Any two
+devices that are online at the same time exchange what the other is
+missing, so a change reaches every device through whichever devices meet,
+even if two of them are never online together. This replaces the hub as
+the goal; the hub sections below stay as the record of the first draft.
+The self-hosted server already built remains available but is no longer
+the main path.
+
+What this means, plainly:
+
+- **No server holds the vault, even encrypted.** Devices authenticate each
+  other with keys exchanged at QR pairing.
+- **A change needs a path of meetings.** If the phone is only online by day
+  and the laptop only at night, they sync only when some device meets
+  both. An always-on device the user already has (the NAS, a home
+  desktop) can run as an ordinary peer that is simply online more often.
+  It is not special and the others do not depend on it.
+- **Finding each other.** On the same network, devices find each other
+  directly (local discovery). Across the internet, two devices behind home
+  or mobile routers usually need a meeting point to start a connection
+  (hole punching), and sometimes a relay that forwards encrypted bytes it
+  cannot read. That relay stores nothing. A setting can turn it off, so
+  sync then runs only on the local network or through reachable devices.
+- **Prior art.** Syncthing already syncs files between devices without a
+  server. The difference here is that sync is built into the notes app
+  (Markdown-aware merges, conflict copies the editor understands, pairing
+  by QR, end-to-end encryption, the same rules on desktop, Android, and
+  the web), with no separate tool to install and configure.
+
+## Mesh design sketch (for review with Iris)
+
+The current engine relies on a server to order changes (see the next
+section). Without one, the order comes from the devices:
+
+1. **Per-file version vectors.** Each file version carries a vector of
+   (device, counter) entries and its content hash. A version replaces
+   another only if its vector dominates; concurrent versions are merged by
+   the existing three-way merge when a common ancestor is known, otherwise
+   kept as a conflict copy, chosen the same way on every device so all
+   devices end up with the same files.
+2. **Pairwise reconciliation.** Two devices exchange a summary (each
+   device's highest counter seen), then send only the versions the other
+   lacks. A device forwards versions it learned from others, so changes
+   travel through any chain of meetings.
+3. **Deletions and renames** travel as versions too (tombstones), removed
+   only once every paired device has acknowledged them.
+4. **Device keys.** Each device has a key pair; pairing by QR adds the
+   other's public key to a signed membership list that also syncs.
+   Revoking a device removes its key, and the others stop talking to it.
+   The vault key for at-rest encryption of copies stays as today.
+5. **Transport.** QUIC with pinned device keys: local discovery first,
+   hole punching across the internet, an encrypted relay only when needed
+   and only if allowed. iroh (Rust, Android-capable) is the first
+   candidate.
+6. **Web.** A browser cannot accept incoming connections. The web app
+   would connect out to one of the user's devices (through the relay over
+   WebSocket or WebTransport) and sync with it like any other peer while
+   the tab is open.
+
+Build order: the reconciliation model and its tests with three to five
+in-process devices that meet in random orders (convergence, merges,
+conflict copies, deletions, a device returning after a long time, a
+revoked device), then two real devices on one network, then QR pairing,
+then the internet path with hole punching and the optional relay, then
+Android and the web.
 
 ## What the current protocol needs from "a server"
 

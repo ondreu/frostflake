@@ -477,8 +477,9 @@ async def typed_smoke(command, root, state):
         again = (await client.tool("create_note", request))["structuredContent"]
         assert again == created, (again, created)
         duplicate = (await client.tool("create_note", {**request, "batch_id": "meet-2"}))
+        assert duplicate["isError"] is True, duplicate
         duplicate = duplicate["structuredContent"]
-        assert duplicate["reason"] == "equivalent_exists", duplicate
+        assert duplicate["error"] == "equivalent_exists", duplicate
         assert duplicate["related_path"] == path, duplicate
         refused = await client.tool("create_note", {**request, "batch_id": "meet-3",
                                                     "metadata": {"attendees": ["Ada"], "room": "4"}})

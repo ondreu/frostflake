@@ -606,10 +606,11 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || create_typed(&vault, input))
             .await
             .map_err(|_| ErrorData::internal_error("Create note task failed", None))?;
+        let result = rejected_as_error(vault_result(result));
         if dry_run {
-            vault_result(result)
+            result
         } else {
-            self.written(vault_result(result))
+            self.written(result)
         }
     }
 
@@ -821,6 +822,24 @@ fn create_typed(vault: &Arc<Vault>, input: CreateNote) -> Result<serde_json::Val
         value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
     }
     Ok(value)
+}
+
+/// A create_note that was refused (an existing name, a conflict) is a tool
+/// error with `error` set to the reason, so an agent that checks only
+/// `isError` does not take it for a created note.
+fn rejected_as_error(
+    result: Result<CallToolResult, ErrorData>,
+) -> Result<CallToolResult, ErrorData> {
+    let mut result = result?;
+    if let Some(value) = &mut result.structured_content
+        && value["status"] == "rejected"
+        && let Some(object) = value.as_object_mut()
+    {
+        let reason = object.get("reason").cloned().unwrap_or_default();
+        object.insert("error".into(), reason);
+        return Ok(CallToolResult::structured_error(value.clone()));
+    }
+    Ok(result)
 }
 
 fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolResult, ErrorData> {

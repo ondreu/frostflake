@@ -67,7 +67,8 @@ pub struct ObjectType {
     /// Properties that must have a value before the note counts as complete.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required: Vec<String>,
-    /// The body after the frontmatter.
+    /// The body after the frontmatter, below a generated `# title` heading,
+    /// unless the template opens with its own `# ` heading.
     #[serde(default)]
     pub template: String,
     /// Whether callers may set properties the type does not declare.
@@ -489,13 +490,19 @@ impl Profile {
             }
             source.push_str("---\n");
         }
-        source.push_str("# ");
-        source.push_str(title);
-        source.push('\n');
         let template = expand(&kind.template, &variables, str::to_owned)?;
-        if !template.is_empty() {
-            source.push('\n');
+        // A template that opens with its own title heading replaces the
+        // generated one, so the title never appears twice.
+        if template.starts_with("# ") {
             source.push_str(&template);
+        } else {
+            source.push_str("# ");
+            source.push_str(title);
+            source.push('\n');
+            if !template.is_empty() {
+                source.push('\n');
+                source.push_str(&template);
+            }
         }
         if let Some(body) = additions.body.as_deref().filter(|body| !body.is_empty()) {
             if !source.ends_with("\n\n") {

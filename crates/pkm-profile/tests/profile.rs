@@ -442,3 +442,33 @@ fn undeclared_and_reserved_properties_are_refused() {
         .unwrap();
     assert_eq!(note.source, "---\nmood: good\n---\n# x\n");
 }
+
+#[test]
+fn a_template_with_its_own_title_heading_gets_no_second_one() {
+    let profile = Profile {
+        preset: Preset::Kepano,
+        nesting: 0,
+        structure: 0,
+        custom_types: vec![ObjectType {
+            name: "Meeting".into(),
+            folder: String::new(),
+            file_name: "{{title}}".into(),
+            metadata: Vec::new(),
+            required: Vec::new(),
+            template: "# {{title}}\n\nAgenda.\n".into(),
+            additional_properties: false,
+        }],
+    };
+    let note = profile.new_note("Meeting", "Kickoff", NOW).unwrap();
+    assert_eq!(note.source, "# Kickoff\n\nAgenda.\n");
+    // A template without one still starts with the generated heading.
+    let plain = Profile {
+        custom_types: vec![ObjectType {
+            template: "Agenda.\n".into(),
+            ..profile.custom_types[0].clone()
+        }],
+        ..profile
+    };
+    let note = plain.new_note("Meeting", "Kickoff", NOW).unwrap();
+    assert_eq!(note.source, "# Kickoff\n\nAgenda.\n");
+}
