@@ -2,7 +2,7 @@
 //!
 //!   pkm-sync-client new-key KEY_FILE
 //!   pkm-sync-client VAULT --state DIR --server URL --vault-id ID
-//!       --token-file FILE --key-file FILE --device NAME [--watch SECONDS]
+//!       --token-file FILE --key-file FILE --device NAME [--ca-file PEM] [--watch SECONDS]
 //!
 //! Each round prints one JSON line with what it did. KEY_FILE holds the
 //! vault key as 64 hex digits and TOKEN_FILE the device token; both must be
@@ -26,7 +26,7 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: pkm-sync-client new-key KEY_FILE\n       \
          pkm-sync-client VAULT --state DIR --server URL --vault-id ID --token-file FILE \
-         --key-file FILE --device NAME [--watch SECONDS]"
+         --key-file FILE --device NAME [--ca-file PEM] [--watch SECONDS]"
     );
     ExitCode::from(2)
 }
@@ -53,6 +53,7 @@ struct Options {
     token: String,
     key: VaultKey,
     device: String,
+    ca_pem: Option<Vec<u8>>,
     watch: Option<Duration>,
 }
 
@@ -75,6 +76,10 @@ fn options(arguments: &[String]) -> Result<Options, String> {
         token: read_private(Path::new(&take("--token-file")?))?,
         key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
         device: take("--device")?,
+        ca_pem: match values.remove("--ca-file") {
+            Some(path) => Some(std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?),
+            None => None,
+        },
         watch: match values.remove("--watch") {
             Some(seconds) => Some(Duration::from_secs_f64(
                 seconds.parse().map_err(|_| "invalid --watch")?,
@@ -122,7 +127,18 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let transport = HttpTransport::new(&options.server, options.vault_id, &options.token);
+    let transport = match HttpTransport::with_ca(
+        &options.server,
+        options.vault_id,
+        &options.token,
+        options.ca_pem.as_deref(),
+    ) {
+        Ok(transport) => transport,
+        Err(message) => {
+            eprintln!("pkm-sync-client: --ca-file: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
     let replica = VaultReplica { vault: &vault };
     loop {
         let engine = Engine {

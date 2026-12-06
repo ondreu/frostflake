@@ -195,7 +195,7 @@ impl SyncService {
             token: config.token.clone(),
             timing,
         });
-        let poller = HttpTransport::new(&config.server, config.vault_id, &config.token);
+        let poller = config.transport();
         let rounds = Arc::clone(&shared);
         thread::Builder::new()
             .name("pkm-sync".into())
@@ -315,7 +315,7 @@ fn next_round(shared: &Shared, last_round: Option<Instant>) -> Option<u64> {
 }
 
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {
-    let transport = HttpTransport::new(&config.server, config.vault_id, &config.token);
+    let transport = config.transport();
     let replica = VaultReplica { vault };
     let mut last_round = None;
     let mut backoff = shared.timing.min_backoff;

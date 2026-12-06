@@ -16,6 +16,22 @@ pub struct SyncConfig {
     pub key: VaultKey,
     /// The replica's private state directory, outside the vault.
     pub state: PathBuf,
+    /// Certificate authorities (PEM) that HTTPS trusts instead of the public
+    /// web roots, for a server with a private certificate.
+    pub ca_pem: Option<Vec<u8>>,
+}
+
+impl SyncConfig {
+    /// The transport these settings describe.
+    pub fn transport(&self) -> crate::HttpTransport {
+        crate::HttpTransport::with_ca(
+            &self.server,
+            self.vault_id,
+            &self.token,
+            self.ca_pem.as_deref(),
+        )
+        .expect("the CA file was checked when the settings were loaded")
+    }
 }
 
 #[derive(Deserialize)]
@@ -27,6 +43,8 @@ struct File {
     token_file: PathBuf,
     key_file: PathBuf,
     state: PathBuf,
+    #[serde(default)]
+    ca_file: Option<PathBuf>,
 }
 
 impl SyncConfig {
@@ -35,8 +53,10 @@ impl SyncConfig {
     /// ```json
     /// {"server": "https://sync.example.internal", "vault_id": "…",
     ///  "device": "nas", "token_file": "token", "key_file": "key",
-    ///  "state": "state"}
+    ///  "state": "state", "ca_file": "ca.pem"}
     /// ```
+    ///
+    /// `ca_file` is optional: without it HTTPS trusts the public web roots.
     ///
     /// Relative paths are relative to the file's folder. The settings file,
     /// the token file, and the key file must be private (mode 0600 on Unix).
@@ -63,6 +83,16 @@ impl SyncConfig {
             token: read_private(&resolve(file.token_file))?,
             key: parse_key(&read_private(&resolve(file.key_file))?)?,
             state: resolve(file.state),
+            ca_pem: match file.ca_file {
+                Some(ca) => {
+                    let ca = resolve(ca);
+                    let pem =
+                        std::fs::read(&ca).map_err(|error| format!("{}: {error}", ca.display()))?;
+                    crate::parse_ca(&pem).map_err(|error| format!("{}: {error}", ca.display()))?;
+                    Some(pem)
+                }
+                None => None,
+            },
         })
     }
 }

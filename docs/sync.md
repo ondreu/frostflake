@@ -396,11 +396,17 @@ settings file looks like
 
 ```json
 {"server": "https://sync.example.internal", "vault_id": "…", "device": "nas",
- "token_file": "nas.token", "key_file": "vault.key", "state": "nas.sync"}
+ "token_file": "nas.token", "key_file": "vault.key", "state": "nas.sync",
+ "ca_file": "ca.pem"}
 ```
 
 with paths relative to its folder; it, the token file, and the key file
-must be private (mode 0600).
+must be private (mode 0600). `ca_file` is optional: with it, HTTPS trusts
+only those certificate authorities (a self-hosted server with a private
+CA, such as Caddy's internal one); without it, the public web roots.
+`pkm-sync-client` takes the same as `--ca-file`. `pkm-sync-server
+add-device VAULT NAME --token-file FILE` writes the device token to a new
+private file instead of printing it.
 
 - `pkm-mcp VAULT --sync FILE` makes the process the owner of the vault's
   replica. `FILE` (mode 0600) names the server URL, vault id, device name,

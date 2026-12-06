@@ -6,6 +6,18 @@ use pkm_sync_native::{FileStateStore, SyncConfig};
 
 const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 const VAULT: &str = "0123456789abcdef0123456789abcdef";
+/// A self-signed test CA certificate (public data only).
+const CA: &str = "-----BEGIN CERTIFICATE-----
+MIIBjTCCATOgAwIBAgIUWQ4TqsTSkEf1urgb8/Mi7l9p9xIwCgYIKoZIzj0EAwIw
+GzEZMBcGA1UEAwwQUnVzdCBQS00gdGVzdCBDQTAgFw0yNjEyMDYxNjQzNDZaGA8y
+MTI2MTExMjE2NDM0NlowGzEZMBcGA1UEAwwQUnVzdCBQS00gdGVzdCBDQTBZMBMG
+ByqGSM49AgEGCCqGSM49AwEHA0IABJuU3dfcM6iJyxf4kVSWHnDjkJ8/maiktJxh
+AMIVd4goUr+iEv9dBAR8Kexm6aw0eqpfanfw4pGK3Q+iUlWN4RKjUzBRMB0GA1Ud
+DgQWBBSOcP/3GcgKJQsBme6XO8OV3af0RzAfBgNVHSMEGDAWgBSOcP/3GcgKJQsB
+me6XO8OV3af0RzAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQCm
+M/JQql9V4i4IGWlsuD6WBT1jxgfExQUOIQd8gE9OSgIgCK+7Ht2P9RcuDZLNt1uP
+vSuSSxMHq+vzQw0hYImWUgo=
+-----END CERTIFICATE-----\n";
 
 fn private(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
@@ -104,4 +116,37 @@ fn a_replica_has_one_owner() {
     FileStateStore::open(folder.path()).unwrap();
     drop(first);
     FileStateStore::open_owned(folder.path()).unwrap();
+}
+
+#[test]
+fn a_ca_file_is_optional_and_checked() {
+    let folder = folder_with_secrets();
+    let file = folder.path().join("sync.json");
+    let with_ca = |ca: &str| {
+        private(
+            &file,
+            &format!(
+                r#"{{"server": "https://sync.example.internal", "vault_id": "{VAULT}",
+                    "device": "NAS", "token_file": "token", "key_file": "keys/key",
+                    "state": "state", "ca_file": "{ca}"}}"#
+            ),
+        );
+    };
+    with_ca("ca.pem");
+    fs::write(folder.path().join("ca.pem"), CA).unwrap();
+    let config = SyncConfig::load(&file).unwrap();
+    assert_eq!(config.ca_pem.as_deref(), Some(CA.as_bytes()));
+    config.transport();
+    fs::write(folder.path().join("ca.pem"), "not a certificate").unwrap();
+    let error = SyncConfig::load(&file).err().unwrap();
+    assert!(error.contains("no certificate"), "{error}");
+    with_ca("missing.pem");
+    let error = SyncConfig::load(&file).err().unwrap();
+    assert!(error.contains("missing.pem"), "{error}");
+    assert!(
+        SyncConfig::load(&settings(folder.path(), VAULT))
+            .unwrap()
+            .ca_pem
+            .is_none()
+    );
 }

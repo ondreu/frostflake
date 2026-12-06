@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""pkm-mcp --sync against a real pkm-sync-server and a second device.
+"""pkm-mcp --sync against a real pkm-sync-server, over HTTPS with a private
+CA, and a second device.
 
 Example: python3 scripts/sync_mcp.py target/debug
 
 Needs `pkm-mcp`, `pkm-sync-server` and `pkm-sync-client` in the given
-directory. On synthetic vaults it checks: a second owner of the replica
+directory, and openssl. On synthetic vaults it checks: add-device writes
+the token to a private file without printing it; a client without the CA
+refuses the server; a second owner of the replica
 fails to start; the first round pulls the other device's notes in the
 background; an MCP edit reaches the other device within a few seconds and
 its result carries a `sync` field; the other device's edit arrives through
@@ -20,9 +23,12 @@ import asyncio
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -32,6 +38,58 @@ from smoke_mcp import connect  # noqa: E402
 PLAN = "Projects/Plan.md"
 PLAN_TEXT = "﻿# Plan\r\n\r\nCheck the pump.\r\n\r\nOrder filters.\r\n"
 PRIVATE = "Private/Diary.md"
+
+
+def make_certificates(folder):
+    """A private CA and a certificate for localhost signed by it, as a
+    self-hosted server behind a reverse proxy with an internal CA has."""
+    openssl = lambda *args: subprocess.run(["openssl", *args], check=True,
+                                           capture_output=True, cwd=folder)
+    openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+            "-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=PKM test CA")
+    openssl("req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+            "-keyout", "server.key", "-out", "server.csr", "-subj", "/CN=localhost")
+    (folder / "san.ext").write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\n")
+    openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-CAcreateserial", "-out", "server.pem", "-days", "2", "-extfile", "san.ext")
+    return folder / "ca.pem"
+
+
+def tls_proxy(folder, backend):
+    """Terminates TLS on a free port and forwards each connection to the
+    backend's port (read on each connection, so a restarted server works).
+    Returns the port."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "server.pem", folder / "server.key")
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def pipe(source, target):
+        try:
+            while data := source.recv(65536):
+                target.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for end in (source, target):
+                try:
+                    end.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def serve():
+        while True:
+            client, _ = listener.accept()
+            try:
+                client = context.wrap_socket(client, server_side=True)
+                upstream = socket.create_connection(("127.0.0.1", int(backend())))
+            except (OSError, ssl.SSLError):
+                client.close()
+                continue
+            threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
+            threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return listener.getsockname()[1]
 
 
 def wait_until(predicate, seconds=10, step=0.1):
@@ -75,14 +133,17 @@ async def main(directory):
             return process, bound
 
         server, port = start_server()
-        url = f"http://127.0.0.1:{port}"
+        # Clients reach the server over HTTPS with a private CA.
+        ca = make_certificates(root)
+        url = f"https://localhost:{tls_proxy(root, lambda: port)}"
 
         def device(name):
-            out = run(server_binary, server_state, "add-device", vault_id, name)
             token = root / f"{name}.token"
-            token.write_text(re.search(r"^token (\w+)$", out, re.M).group(1))
-            token.chmod(0o600)
-            secrets.append(token.read_text())
+            out = run(server_binary, server_state, "add-device", vault_id, name,
+                      "--token-file", token)
+            assert token.stat().st_mode & 0o077 == 0
+            secrets.append(token.read_text().strip())
+            assert secrets[-1] not in out and out.startswith("device "), out
             vault = root / name
             vault.mkdir()
             return vault, token
@@ -92,7 +153,7 @@ async def main(directory):
         laptop_sync = [str(directory / "pkm-sync-client"), str(laptop), "--state",
                        str(root / "Laptop.sync"), "--server", url, "--vault-id", vault_id,
                        "--token-file", str(laptop_token), "--key-file", str(key),
-                       "--device", "Laptop"]
+                       "--device", "Laptop", "--ca-file", str(ca)]
 
         def sync_laptop():
             result = subprocess.run(laptop_sync, capture_output=True, text=True, timeout=60)
@@ -102,7 +163,8 @@ async def main(directory):
         settings = root / "nas-sync.json"
         settings.write_text(json.dumps({
             "server": url, "vault_id": vault_id, "device": "NAS",
-            "token_file": nas_token.name, "key_file": "vault.key", "state": "NAS.sync"}))
+            "token_file": nas_token.name, "key_file": "vault.key", "state": "NAS.sync",
+            "ca_file": "ca.pem"}))
         settings.chmod(0o600)
         audit = root / "audit.jsonl"
         stderr = root / "mcp.stderr"
@@ -113,6 +175,10 @@ async def main(directory):
         (laptop / "Private").mkdir()
         (laptop / PLAN).write_bytes(PLAN_TEXT.encode())
         (laptop / PRIVATE).write_bytes(b"# Diary\n\nSecret plans.\n")
+        # Without the private CA, HTTPS refuses the server.
+        untrusting = subprocess.run(laptop_sync[:-2], capture_output=True, text=True, timeout=60)
+        assert untrusting.returncode != 0 and "certificate" in untrusting.stdout.lower(), \
+            (untrusting.stdout, untrusting.stderr)
         assert sync_laptop()["pushed"] == 2
 
         command = [str(directory / "pkm-mcp"), "{vault}"]
@@ -200,7 +266,7 @@ async def main(directory):
                 await await_until(lambda: retrying(at_least=2), seconds=20)
                 laptop_version = (laptop / PLAN).read_bytes().replace(b"valve", b"seal")
                 (laptop / PLAN).write_bytes(laptop_version)
-                server, _ = start_server(port)
+                server, port = start_server(port)
                 assert sync_laptop()["pushed"] == 1
 
                 async def conflicted():

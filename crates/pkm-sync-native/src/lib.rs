@@ -34,12 +34,41 @@ pub struct HttpTransport {
 
 impl HttpTransport {
     /// `server` is the base URL, such as `https://sync.example.internal`.
+    /// HTTPS trusts the public web roots.
     pub fn new(server: &str, vault: VaultId, token: &str) -> Self {
-        let agent = ureq::Agent::config_builder()
+        Self::with_roots(server, vault, token, None)
+    }
+
+    /// Like [`HttpTransport::new`], but HTTPS trusts only the certificate
+    /// authorities in `ca_pem` (PEM), such as a self-hosted server's private
+    /// CA, when given.
+    pub fn with_ca(
+        server: &str,
+        vault: VaultId,
+        token: &str,
+        ca_pem: Option<&[u8]>,
+    ) -> Result<Self, String> {
+        let roots = ca_pem.map(parse_ca).transpose()?;
+        Ok(Self::with_roots(server, vault, token, roots))
+    }
+
+    fn with_roots(
+        server: &str,
+        vault: VaultId,
+        token: &str,
+        roots: Option<Vec<ureq::tls::Certificate<'static>>>,
+    ) -> Self {
+        let mut config = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build()
-            .new_agent();
+            .timeout_global(Some(Duration::from_secs(60)));
+        if let Some(roots) = roots {
+            config = config.tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::Specific(std::sync::Arc::new(roots)))
+                    .build(),
+            );
+        }
+        let agent = config.build().new_agent();
         Self {
             agent,
             base: format!("{}/v1/vaults/{vault}", server.trim_end_matches('/')),
@@ -105,6 +134,22 @@ impl HttpTransport {
     fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, SyncError> {
         serde_json::from_slice(bytes).map_err(Self::failed)
     }
+}
+
+/// The certificates in a PEM file; at least one is required.
+pub fn parse_ca(pem: &[u8]) -> Result<Vec<ureq::tls::Certificate<'static>>, String> {
+    let mut certificates = Vec::new();
+    for item in ureq::tls::parse_pem(pem) {
+        if let ureq::tls::PemItem::Certificate(certificate) =
+            item.map_err(|error| format!("invalid PEM: {error}"))?
+        {
+            certificates.push(certificate);
+        }
+    }
+    if certificates.is_empty() {
+        return Err("the CA file holds no certificate".into());
+    }
+    Ok(certificates)
 }
 
 impl Transport for HttpTransport {
