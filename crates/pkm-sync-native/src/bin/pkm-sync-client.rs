@@ -1,0 +1,189 @@
+//! A command-line sync client for testing on synthetic vaults.
+//!
+//!   pkm-sync-client new-key KEY_FILE
+//!   pkm-sync-client VAULT --state DIR --server URL --vault-id ID
+//!       --token-file FILE --key-file FILE --device NAME [--watch SECONDS]
+//!
+//! Each round prints one JSON line with what it did. KEY_FILE holds the
+//! vault key as 64 hex digits and TOKEN_FILE the device token; both must be
+//! private (mode 0600 on Unix).
+
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use futures_executor::block_on;
+use pkm_sync::{VaultId, VaultKey, engine::Engine};
+use pkm_sync_native::{FileStateStore, HttpTransport, VaultReplica};
+use pkm_vault_fs::Vault;
+
+fn usage() -> ExitCode {
+    eprintln!(
+        "usage: pkm-sync-client new-key KEY_FILE\n       \
+         pkm-sync-client VAULT --state DIR --server URL --vault-id ID --token-file FILE \
+         --key-file FILE --device NAME [--watch SECONDS]"
+    );
+    ExitCode::from(2)
+}
+
+fn read_private(path: &Path) -> Result<String, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            return Err(format!("{} must be private (chmod 600)", path.display()));
+        }
+    }
+    std::fs::read_to_string(path)
+        .map(|text| text.trim().to_owned())
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn parse_key(text: &str) -> Result<VaultKey, String> {
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("the key file must hold 64 hex digits".into());
+    }
+    let mut bytes = [0u8; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(VaultKey::from_bytes(bytes))
+}
+
+fn new_key(path: &Path) -> Result<(), String> {
+    let key = VaultKey::generate().map_err(|error| error.to_string())?;
+    let text: String = key.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    std::io::Write::write_all(&mut file, format!("{text}\n").as_bytes())
+        .map_err(|error| error.to_string())
+}
+
+struct Options {
+    vault: PathBuf,
+    state: PathBuf,
+    server: String,
+    vault_id: VaultId,
+    token: String,
+    key: VaultKey,
+    device: String,
+    watch: Option<Duration>,
+}
+
+fn options(arguments: &[String]) -> Result<Options, String> {
+    let (vault, rest) = arguments.split_first().ok_or("missing VAULT")?;
+    let mut values = std::collections::BTreeMap::new();
+    let mut rest = rest.iter();
+    while let Some(flag) = rest.next() {
+        let value = rest.next().ok_or(format!("{flag} needs a value"))?;
+        values.insert(flag.as_str(), value.clone());
+    }
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let options = Options {
+        vault: vault.into(),
+        state: take("--state")?.into(),
+        server: take("--server")?,
+        vault_id: take("--vault-id")?
+            .parse()
+            .map_err(|_| "invalid --vault-id")?,
+        token: read_private(Path::new(&take("--token-file")?))?,
+        key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
+        device: take("--device")?,
+        watch: match values.remove("--watch") {
+            Some(seconds) => Some(Duration::from_secs_f64(
+                seconds.parse().map_err(|_| "invalid --watch")?,
+            )),
+            None => None,
+        },
+    };
+    if let Some(flag) = values.keys().next() {
+        return Err(format!("unknown option {flag}"));
+    }
+    Ok(options)
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, path] = arguments.as_slice()
+        && command == "new-key"
+    {
+        return match new_key(Path::new(path)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("pkm-sync-client: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let options = match options(&arguments) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("pkm-sync-client: {message}");
+            return usage();
+        }
+    };
+    let vault = match Vault::open(&options.vault) {
+        Ok(vault) => vault,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let state = match FileStateStore::open(&options.state) {
+        Ok(state) => state,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {}: {error}", options.state.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let transport = HttpTransport::new(&options.server, options.vault_id, &options.token);
+    let replica = VaultReplica { vault: &vault };
+    loop {
+        let engine = Engine {
+            vault: options.vault_id,
+            key: &options.key,
+            device: options.device.clone(),
+            now_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis() as u64),
+            transport: &transport,
+            replica: &replica,
+            store: &state,
+        };
+        let result = block_on(engine.sync());
+        let line = match &result {
+            Ok(report) => serde_json::json!({
+                "pulled": report.pulled,
+                "pushed": report.pushed,
+                "merged": report.merged,
+                "conflicts": report.conflicts,
+                "renamed": report.renamed,
+                "converged": report.converged,
+            }),
+            Err(error) => serde_json::json!({ "error": error.to_string() }),
+        };
+        println!("{line}");
+        match options.watch {
+            Some(interval) => std::thread::sleep(interval),
+            None => {
+                return if result.is_ok() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                };
+            }
+        }
+    }
+}
