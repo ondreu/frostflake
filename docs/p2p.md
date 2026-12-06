@@ -283,8 +283,26 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   dropping after any message that never leak to a removed device and
   converge. Mutation checks: without the verdict 2 tests fail; without the
   proof check 1 fails.
-- Next: the transport under `Conn` (Iris's advice requested on iroh versus
-  a framed TCP stream with Noise for the LAN step), then two processes.
+- Transport decision (Iris's advice, December 6): one TCP connection with
+  Noise for the LAN step, and the same messages on one iroh stream for the
+  internet path later. Iroh 1.6 is stable and lists Android, but brings
+  about 300 crates and NDK work that the LAN step does not need; TCP gives
+  the single ordered stream the session needs. Noise uses fresh keys on
+  both sides (NN); the session's proofs sign the handshake hash with the
+  device keys, so a relay terminating two handshakes is refused.
+  `pkm_mesh_native::noise::NoiseConn` frames messages into Noise chunks.
+- `pkm-mesh` (in `pkm-mesh-native`) is a command-line tool for synthetic
+  vaults: `create` (recovery words to a private file, never the terminal),
+  `invite` (a pairing code: the vault's create operation, standing in for
+  the QR code), `join`, `approve`, `remove` (with what the device
+  admitted), `serve`, and `sync` (reconcile, one session, reconcile;
+  vault writes need `--allow-write`). Test `tests/processes.rs`: two
+  processes pair, sync byte-exact notes (BOM, CRLF, no final newline) over
+  localhost, merge edits made on both sides, and a removed device's session
+  is refused with nothing new reaching its vault.
+- Next: Iris runs `pkm-mesh` between two real machines on the LAN (the X13
+  and the NAS); then pairing with a short code and approval on screen
+  (PAKE), and running continuously instead of once.
 
 ### Case and Unicode spellings (December 6)
 

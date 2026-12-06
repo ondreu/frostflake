@@ -9,6 +9,7 @@ description = "The serverless mesh on desktop and Android: vault folders through
 pkm-core = { path = "../pkm-core" }
 pkm-mesh = { path = "../pkm-mesh" }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
+snow = "0.10.3"
 
 [dev-dependencies]
 tempfile = "3"

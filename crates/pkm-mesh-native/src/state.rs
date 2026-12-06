@@ -18,6 +18,7 @@ use std::{
 use pkm_mesh::{
     Device, DeviceKey, Op, OpenError, RootKey, RosterError,
     disk::{Applied, ReconcileError, Report, reconcile},
+    session::{Conn, Outcome, Save, SessionError, run},
 };
 use pkm_vault_fs::{Vault, VaultError};
 
@@ -47,11 +48,34 @@ impl From<io::Error> for StateError {
 
 pub struct MeshState {
     dir: PathBuf,
-    log: File,
-    /// How much of `device.bytes()` is in `mesh.log`.
-    persisted: usize,
+    log: Log,
     pub device: Device,
     pub applied: Applied,
+}
+
+/// `mesh.log`, and how much of the device's bytes it holds.
+struct Log {
+    file: File,
+    persisted: usize,
+}
+
+impl Log {
+    fn write(&mut self, device: &mut Device) -> io::Result<()> {
+        device.sync();
+        let bytes = &device.bytes()[self.persisted..];
+        if !bytes.is_empty() {
+            self.file.write_all(bytes)?;
+            self.file.sync_all()?;
+            self.persisted += bytes.len();
+        }
+        Ok(())
+    }
+}
+
+impl Save for Log {
+    fn save(&mut self, device: &mut Device) -> Result<(), String> {
+        self.write(device).map_err(|error| error.to_string())
+    }
 }
 
 fn private_folder(dir: &Path) -> io::Result<()> {
@@ -110,11 +134,10 @@ impl MeshState {
         create_private(&dir.join(KEY), &device.key.secret())?;
         create_private(&dir.join(LOG), &[])?;
         sync_folder(dir)?;
-        let log = OpenOptions::new().append(true).open(dir.join(LOG))?;
+        let file = OpenOptions::new().append(true).open(dir.join(LOG))?;
         let mut state = Self {
             dir: dir.to_owned(),
-            log,
-            persisted: 0,
+            log: Log { file, persisted: 0 },
             device,
             applied: Applied::default(),
         };
@@ -131,10 +154,10 @@ impl MeshState {
         let key = Arc::new(DeviceKey::from_secret(secret));
         let bytes = fs::read(dir.join(LOG))?;
         let (device, kept) = Device::open(key, &bytes).map_err(StateError::Open)?;
-        let log = OpenOptions::new().append(true).open(dir.join(LOG))?;
+        let file = OpenOptions::new().append(true).open(dir.join(LOG))?;
         if kept < bytes.len() {
-            log.set_len(kept as u64)?;
-            log.sync_all()?;
+            file.set_len(kept as u64)?;
+            file.sync_all()?;
         }
         let applied = match fs::read(dir.join(APPLIED)) {
             Ok(bytes) => Applied::from_bytes(&bytes).unwrap_or_default(),
@@ -143,8 +166,10 @@ impl MeshState {
         };
         Ok(Self {
             dir: dir.to_owned(),
-            log,
-            persisted: kept,
+            log: Log {
+                file,
+                persisted: kept,
+            },
             device,
             applied,
         })
@@ -153,14 +178,16 @@ impl MeshState {
     /// Saves what changed and syncs it. Call before anything leaves the
     /// device.
     pub fn flush(&mut self) -> io::Result<()> {
-        self.device.sync();
-        let bytes = &self.device.bytes()[self.persisted..];
-        if !bytes.is_empty() {
-            self.log.write_all(bytes)?;
-            self.log.sync_all()?;
-            self.persisted += bytes.len();
-        }
-        Ok(())
+        self.log.write(&mut self.device)
+    }
+
+    /// One sync session with a peer over `conn`, saving as it goes.
+    pub fn sync_over(
+        &mut self,
+        conn: &mut dyn Conn,
+        initiator: bool,
+    ) -> Result<Outcome, SessionError> {
+        run(&mut self.device, &mut self.log, conn, initiator)
     }
 
     /// Takes edits made in the vault folder into the mesh and writes the
@@ -168,16 +195,16 @@ impl MeshState {
     pub fn reconcile(&mut self, vault: &Vault) -> Result<Report, StateError> {
         let Self {
             log,
-            persisted,
             device,
             applied,
             ..
         } = self;
         let mut save = |bytes: &[u8]| -> Result<(), String> {
-            log.write_all(bytes)
-                .and_then(|()| log.sync_all())
+            log.file
+                .write_all(bytes)
+                .and_then(|()| log.file.sync_all())
                 .map_err(|error| error.to_string())?;
-            *persisted += bytes.len();
+            log.persisted += bytes.len();
             Ok(())
         };
         let result = reconcile(device, applied, &VaultDisk(vault), &mut save);
