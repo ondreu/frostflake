@@ -341,8 +341,11 @@ try {
   // 6. Secrets stay out of everything the page shows.
   const shown = JSON.stringify(await status()) + (await tab.locator("body").innerText());
   for (const secret of [browserToken, laptopToken, key]) assert.ok(!shown.includes(secret));
+  // Connection failures while the server is down are expected; Chromium
+  // reports them as refused connections, Firefox as CORS requests that
+  // did not succeed (no response). Anything else fails the check.
   assert.deepEqual(consoleErrors.filter((text) =>
-    !/Failed to load resource|ERR_CONNECTION_REFUSED|sync\.example\.test/.test(text)), []);
+    !/Failed to load resource|ERR_CONNECTION_REFUSED|CORS request did not succeed|sync\.example\.test/.test(text)), []);
 
   console.log(`Web sync passed (${options.browser}): first pull with exact bytes (BOM note, ` +
     `70 KB attachment), engine in a worker, idle round without reads, browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
