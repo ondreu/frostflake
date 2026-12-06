@@ -280,8 +280,9 @@ the scan is a safety net there.
   Lock); other tabs send it their writes over a BroadcastChannel and take
   over when it closes. A rename writes the new path before removing
   the old one, so an interrupted rename can leave both, never neither.
-  Limits for now: OPFS only (the IndexedDB fallback cannot sync), every
-  round hashes every file (no size and time cache yet), the settings are
+  Limits for now: OPFS only (the IndexedDB fallback cannot sync), rounds
+  reuse revisions while a file's size and modification time stay the
+  same, the settings are
   typed into a provisional panel, the server needs a certificate the
   browser trusts and the app's origin in `PKM_SYNC_ALLOWED_ORIGINS`, and
   the token and key live in the browser's storage for the origin.

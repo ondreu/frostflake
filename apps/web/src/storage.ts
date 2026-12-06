@@ -101,12 +101,16 @@ export class OpfsStore implements NoteStore {
   }
 
   /** Every file with its size, without reading it. */
-  async files(): Promise<{ path: string; size: number }[]> {
-    const files: { path: string; size: number }[] = [];
+  async files(): Promise<{ path: string; size: number; modified: number }[]> {
+    const files: { path: string; size: number; modified: number }[] = [];
     const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
       for await (const [name, handle] of directory.entries()) {
-        if (handle.kind === "directory") await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
-        else files.push({ path: `${prefix}${name}`, size: (await (handle as FileSystemFileHandle).getFile()).size });
+        if (handle.kind === "directory") {
+          await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
+        } else {
+          const file = await (handle as FileSystemFileHandle).getFile();
+          files.push({ path: `${prefix}${name}`, size: file.size, modified: file.lastModified });
+        }
       }
     };
     await walk(this.root, "");

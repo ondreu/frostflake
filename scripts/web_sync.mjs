@@ -172,6 +172,23 @@ try {
   assert.deepEqual(first["Inbox/BOM note.md"], Buffer.from(notes["Inbox/BOM note.md"]));
   assert.deepEqual(first["Attachments/map.png"], picture);
 
+  // 1b. A round with nothing new reads no file: revisions come from a cache
+  // keyed by size and modification time.
+  const reads = await tab.evaluate(async () => {
+    const { store, sync } = window.pkmSpike;
+    const read = store.readBytes.bind(store);
+    let count = 0;
+    store.readBytes = (path) => { count += 1; return read(path); };
+    const rounds = sync.current().rounds;
+    sync.notifyWrite();
+    while (sync.current().rounds === rounds || sync.current().state !== "idle") {
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    store.readBytes = read;
+    return count;
+  });
+  assert.equal(reads, 0, "an idle round read files");
+
   // 2. A browser edit, through the same revision-checked write path as the
   // editor, reaches the laptop.
   const editInBrowser = (path, find, replacement) => tab.evaluate(async ({ path, find, replacement }) => {
@@ -300,7 +317,7 @@ try {
   assert.deepEqual(consoleErrors.filter((text) => !/Failed to load resource|ERR_CONNECTION_REFUSED/.test(text)), []);
 
   console.log(`Web sync passed (${options.browser}): first pull with exact bytes (BOM note, ` +
-    `70 KB attachment), browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
+    `70 KB attachment), idle round without reads, browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
     "backoff while a write fails, one syncing tab with handover, offline retry keeping the edit, conflict copy on both devices, no secrets in status or page");
 } finally {
   await page.browser?.close();
