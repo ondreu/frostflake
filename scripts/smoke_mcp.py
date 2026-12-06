@@ -399,6 +399,49 @@ async def hybrid_smoke(command, root):
         ["Archive", "Field", "Kitchen", *notes]), list(root.rglob("*"))
 
 
+async def move_smoke(command, root):
+    """A previewed move with link updates, a stale preview, and byte checks."""
+    files = {
+        "Research/Spills.md": "\ufeff# Spills\r\n\r\nSee [kit](../Procedures/Kit.md).\r\n",
+        "Daily/Today.md": "- [ ] Read [[Spills#Steps|the steps]] and ![[Spills]]\n",
+        "Procedures/Kit.md": "Use [spills](../Research/Spills.md) here.\n",
+        "Research/Other.md": "# Other\n",
+    }
+    (root / "Archive").mkdir()
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(text.encode())
+    async with connect(command, root, writable=True) as client:
+        spills = (await client.tool("read_note", {"path": "Research/Spills.md"}))["structuredContent"]
+        def move(batch_id, updates):
+            return {"batch_id": batch_id, "items": [{"item_id": "move", "path": "Research/Spills.md",
+                    "operation": {"kind": "move", "expected_revision": spills["revision"],
+                                  "new_path": "Archive/Spill kit.md", "link_updates": updates}}]}
+        preview = (await client.tool("preview_batch", move("move-1", [])))["structuredContent"]
+        [item] = preview["items"]
+        assert item["status"] == "would_apply" and item["new_path"] == "Archive/Spill kit.md", preview
+        updates = item["link_updates"]
+        assert [(u["path"], u["replacement"]) for u in updates] == [
+            ("Daily/Today.md", "Spill kit"), ("Daily/Today.md", "Spill kit"),
+            ("Procedures/Kit.md", "../Archive/Spill%20kit.md")], preview
+        # An external edit after the preview makes the planned updates stale.
+        files["Procedures/Kit.md"] += "Edited outside.\n"
+        (root / "Procedures/Kit.md").write_bytes(files["Procedures/Kit.md"].encode())
+        stale = (await client.tool("apply_batch", move("move-2", updates)))["structuredContent"]
+        assert stale["items"][0]["reason"] == "links_changed", stale
+        assert {p: (root / p).read_bytes() for p in files} == {p: t.encode() for p, t in files.items()}
+        updates = (await client.tool("preview_batch", move("move-3", [])))["structuredContent"]["items"][0]["link_updates"]
+        applied = (await client.tool("apply_batch", move("move-3", updates)))["structuredContent"]
+        assert applied["items"][0]["status"] == "applied", applied
+    moved = files.pop("Research/Spills.md")
+    files["Archive/Spill kit.md"] = moved
+    files["Daily/Today.md"] = files["Daily/Today.md"].replace("Spills", "Spill kit")
+    files["Procedures/Kit.md"] = files["Procedures/Kit.md"].replace(
+        "../Research/Spills.md", "../Archive/Spill%20kit.md")
+    actual = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert actual == {p: t.encode() for p, t in files.items()}, actual
+
+
 async def scope_smoke(command, root, state):
     """Folder scopes and the audit log, with byte checks on every file."""
     files = {
@@ -492,6 +535,9 @@ if __name__ == "__main__":
                 asyncio.run(batch_smoke(command, Path(directory)))
             print("MCP batch smoke passed: partial outcomes, restart and replay, deduplication, cursor and citations")
             if not recovery:
+                with TemporaryDirectory(prefix="pkm-mcp-move-") as directory:
+                    asyncio.run(move_smoke(command, Path(directory)))
+                print("MCP move smoke passed: preview, link updates, stale preview refused, bytes")
                 with TemporaryDirectory(prefix="pkm-mcp-scope-") as directory:
                     asyncio.run(scope_smoke(command, Path(directory), state))
                 print("MCP scope smoke passed: read and write scopes, hidden notes, audit records, external edit")

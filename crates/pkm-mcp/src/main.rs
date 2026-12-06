@@ -363,7 +363,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview an apply_batch request without writing anything: the same validation, and for each item would_apply with the exact change (start_byte, end_byte, removed, inserted) and planned_revision, would_skip, or rejected with the reason and revisions. Items see the planned results of earlier items, so a later item on the same note can use an earlier item's planned_revision. The preview does not check whether the batch_id was already applied.",
+        description = "Preview an apply_batch request without writing anything: the same validation, and for each item would_apply with the exact change (start_byte, end_byte, removed, inserted) and planned_revision, would_skip, or rejected with the reason and revisions. Items see the planned results of earlier items, so a later item on the same note can use an earlier item's planned_revision. For a move, would_apply also lists new_path and every link_updates entry the move needs (or rejects with link_problems); send the move to apply_batch with exactly those link_updates. The preview does not check whether the batch_id was already applied.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_batch(
@@ -378,7 +378,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. After an interrupted reply resend the exact request with the same batch_id. Use a new batch_id to repair rejected items. search_index reports whether hybrid search has vectors for the batch's notes, as for edit_note.",
+        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. A move must be alone in its batch and carry the link_updates from preview_batch; if the vault changed since, it is rejected with links_changed and nothing is written, so preview again. After an interrupted reply resend the exact request with the same batch_id. Use a new batch_id to repair rejected items. search_index reports whether hybrid search has vectors for the batch's notes, as for edit_note.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

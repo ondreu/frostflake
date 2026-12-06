@@ -50,13 +50,17 @@ pub struct AuditRecord {
     pub client: String,
     /// Random per opened vault, so records of one process group together.
     pub session: String,
-    /// `edit`, `create`, `append_task`, or `set_frontmatter`.
+    /// `edit`, `create`, `append_task`, `set_frontmatter`, `move`, or
+    /// `link_update`.
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
     pub path: String,
+    /// Where a move puts the note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_path: Option<String>,
     /// The revision the write starts from; `None` when it creates a note.
     pub base_revision: Option<String>,
     pub planned_revision: String,
@@ -80,6 +84,7 @@ pub(crate) struct PlannedWrite<'a> {
     pub(crate) kind: &'static str,
     pub(crate) batch: Option<(&'a str, &'a str)>,
     pub(crate) path: &'a str,
+    pub(crate) new_path: Option<&'a str>,
     pub(crate) base: Option<Revision>,
     pub(crate) planned: Revision,
     pub(crate) start: usize,
@@ -154,6 +159,7 @@ impl Audit {
             batch_id: planned.batch.map(|(batch, _)| batch.to_owned()),
             item_id: planned.batch.map(|(_, item)| item.to_owned()),
             path: planned.path.to_owned(),
+            new_path: planned.new_path.map(str::to_owned),
             base_revision: planned.base.map(|revision| revision.to_string()),
             planned_revision: planned.planned.to_string(),
             start_byte: planned.start,

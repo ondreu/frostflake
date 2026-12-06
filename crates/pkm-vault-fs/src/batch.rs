@@ -1,3 +1,6 @@
+// Outcomes are returned by value; rejection is a normal, cold path.
+#![allow(clippy::result_large_err)]
+
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -57,6 +60,17 @@ pub enum BatchOperation {
         expected_revision: String,
         line: String,
     },
+    /// Moves or renames the note to `new_path` (the folder must exist and
+    /// the name must be free) and updates every link to it. `link_updates`
+    /// must equal the list `preview_batch` returns for the same move; the move
+    /// is rejected with `links_changed` otherwise. A move must be the only item
+    /// of its batch.
+    Move {
+        expected_revision: String,
+        new_path: String,
+        #[serde(default)]
+        link_updates: Vec<crate::moves::LinkUpdate>,
+    },
     /// Sets and removes top-level frontmatter keys; every other byte stays.
     SetFrontmatter {
         expected_revision: String,
@@ -74,6 +88,10 @@ pub enum BatchOutcome {
         revision: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recovery_id: Option<String>,
+        /// Notes whose link updates were not applied because they changed
+        /// after the move was planned; fix their links by hand.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        link_conflicts: Vec<String>,
     },
     Skipped {
         reason: String,
@@ -86,6 +104,8 @@ pub enum BatchOutcome {
         related_path: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recovery_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        link_problems: Vec<crate::LinkProblem>,
     },
 }
 
@@ -116,6 +136,12 @@ pub enum PreviewOutcome {
         end_byte: usize,
         removed: String,
         inserted: String,
+        /// Where a move puts the note.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        new_path: Option<String>,
+        /// The link updates a move needs; copy them into `apply_batch`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        link_updates: Vec<crate::moves::LinkUpdate>,
     },
     WouldSkip {
         reason: String,
@@ -126,6 +152,8 @@ pub enum PreviewOutcome {
         expected_revision: Option<String>,
         current_revision: Option<String>,
         related_path: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        link_problems: Vec<crate::LinkProblem>,
     },
 }
 
@@ -232,12 +260,33 @@ enum Prepared {
         end: usize,
         replacement: String,
     },
+    Move(crate::moves::PlannedMove),
+}
+
+/// A batch that holds a move holds nothing else, because a move plans its
+/// link updates against the vault on disk.
+fn alone_rule(items: &[BatchItem]) -> bool {
+    items.len() > 1
+        && items
+            .iter()
+            .any(|item| matches!(item.operation, BatchOperation::Move { .. }))
+}
+
+impl BatchItem {
+    /// The path a successful item leaves its result at.
+    fn written_path(&self) -> &str {
+        match &self.operation {
+            BatchOperation::Move { new_path, .. } => new_path,
+            _ => &self.path,
+        }
+    }
 }
 
 impl Prepared {
     fn revision(&self) -> String {
         match self {
             Self::Create(note) | Self::Edit { note, .. } => note.revision().to_string(),
+            Self::Move(planned) => planned.note.revision().to_string(),
         }
     }
 
@@ -252,6 +301,7 @@ impl Prepared {
             BatchOperation::Edit { .. } => "edit",
             BatchOperation::AppendTask { .. } => "append_task",
             BatchOperation::SetFrontmatter { .. } => "set_frontmatter",
+            BatchOperation::Move { .. } => "move",
         };
         let (base, planned, start, end, inserted) = match self {
             Self::Create(note) => (None, note.revision(), 0, 0, note.source().len()),
@@ -268,11 +318,13 @@ impl Prepared {
                 *end,
                 replacement.len(),
             ),
+            Self::Move(planned) => (Some(planned.base), planned.base, 0, 0, 0),
         };
         crate::audit::PlannedWrite {
             kind,
             batch: Some((batch_id, &item.item_id)),
             path: &item.path,
+            new_path: None,
             base,
             planned,
             start,
@@ -345,14 +397,30 @@ impl Vault {
         let mut items = Vec::with_capacity(request.items.len());
         for item in &request.items {
             let read = |path: &Path| -> Result<Note, VaultError> {
-                match planned.borrow().get(&item.path) {
+                let key = path.to_str().unwrap_or_default();
+                match planned.borrow().get(key) {
                     Some(note) => Ok(Note::from_source(note.source().to_owned())),
                     None => self.read_note(path),
                 }
             };
             let exists = |path: &str| planned.borrow().contains_key(path);
             let before = read(Path::new(&item.path)).ok();
-            let outcome = match self.prepare_with(item, &read, &exists) {
+            let prepared = if alone_rule(&request.items) {
+                Err(item.rejected("move_not_alone", None, None))
+            } else {
+                self.prepare_with(item, &read, &exists)
+            };
+            let outcome = match prepared {
+                Ok(Prepared::Move(planned)) => PreviewOutcome::WouldApply {
+                    current_revision: Some(planned.base.to_string()),
+                    planned_revision: planned.note.revision().to_string(),
+                    start_byte: 0,
+                    end_byte: 0,
+                    removed: String::new(),
+                    inserted: String::new(),
+                    new_path: Some(planned.to),
+                    link_updates: planned.updates,
+                },
                 Ok(Prepared::Create(note)) => {
                     let outcome = PreviewOutcome::WouldApply {
                         current_revision: None,
@@ -361,6 +429,8 @@ impl Vault {
                         end_byte: 0,
                         removed: String::new(),
                         inserted: note.source().to_owned(),
+                        new_path: None,
+                        link_updates: Vec::new(),
                     };
                     planned.borrow_mut().insert(item.path.clone(), note);
                     outcome
@@ -384,6 +454,8 @@ impl Vault {
                         end_byte: end,
                         removed,
                         inserted: replacement,
+                        new_path: None,
+                        link_updates: Vec::new(),
                     };
                     planned.borrow_mut().insert(item.path.clone(), note);
                     outcome
@@ -396,12 +468,14 @@ impl Vault {
                     expected_revision,
                     current_revision,
                     related_path,
+                    link_problems,
                     ..
                 }) => PreviewOutcome::Rejected {
                     reason,
                     expected_revision,
                     current_revision,
                     related_path,
+                    link_problems,
                 },
                 Err(BatchOutcome::Applied { .. }) => unreachable!("prepare never applies"),
             };
@@ -454,6 +528,7 @@ impl Vault {
         }
         let mut items = Vec::with_capacity(request.items.len());
         let reason = request.reason.as_deref();
+        let alone = alone_rule(&request.items);
         for (index, item) in request.items.into_iter().enumerate() {
             let prior = &journal.entries[index];
             let recovered = match prior {
@@ -466,20 +541,63 @@ impl Vault {
                     after_revision,
                     recovery_id: None,
                 }) if self
-                    .read_note(&item.path)
+                    .read_note(item.written_path())
                     .is_ok_and(|note| note.revision().to_string() == *after_revision) =>
                 {
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
                         recovery_id: None,
+                        link_conflicts: Vec::new(),
                     })
+                }
+                Some(Entry::Pending { .. })
+                    if matches!(item.operation, BatchOperation::Move { .. })
+                        && self.read_note(&item.path).is_err()
+                        && self.read_note(item.written_path()).is_ok() =>
+                {
+                    // The rename happened but its link updates may not have.
+                    Some(item.rejected(
+                        "move_interrupted",
+                        None,
+                        Some(item.written_path().to_owned()),
+                    ))
                 }
                 _ => None,
             };
             let outcome = if let Some(outcome) = recovered {
                 outcome
+            } else if alone {
+                item.rejected("move_not_alone", None, None)
             } else {
                 match self.prepare(&item) {
+                    Ok(Prepared::Move(planned)) => {
+                        let BatchOperation::Move { link_updates, .. } = &item.operation else {
+                            unreachable!("only a move plans a move");
+                        };
+                        let mut requested = link_updates.clone();
+                        requested.sort();
+                        if requested != planned.updates {
+                            item.rejected("links_changed", None, None)
+                        } else {
+                            journal.entries[index] = Some(Entry::Pending {
+                                after_revision: planned.note.revision().to_string(),
+                                recovery_id: None,
+                            });
+                            store.save(&name, &journal)?;
+                            match self.apply_move(
+                                &planned,
+                                (&request.batch_id, &item.item_id),
+                                reason,
+                            ) {
+                                Ok(link_conflicts) => BatchOutcome::Applied {
+                                    revision: planned.note.revision().to_string(),
+                                    recovery_id: None,
+                                    link_conflicts,
+                                },
+                                Err(error) => item.failure(error),
+                            }
+                        }
+                    }
                     Ok(prepared) => {
                         let after_revision = prepared.revision();
                         let recovery_id =
@@ -499,6 +617,7 @@ impl Vault {
                             Ok(recovery_id) => BatchOutcome::Applied {
                                 revision: after_revision,
                                 recovery_id,
+                                link_conflicts: Vec::new(),
                             },
                             Err(error) => item.failure(error),
                         }
@@ -552,6 +671,7 @@ impl Vault {
                     BatchOutcome::Applied {
                         revision: _revision.into(),
                         recovery_id: Some(_id.into()),
+                        link_conflicts: Vec::new(),
                     }
                 } else {
                     _item.failure(VaultError::RecoveryRequired { id: _id.into() })
@@ -580,6 +700,15 @@ impl Vault {
             .note_location(path)
             .map_err(|error| item.failure(error))?;
         let (expected, start, end, replacement) = match &item.operation {
+            BatchOperation::Move {
+                expected_revision,
+                new_path,
+                ..
+            } => {
+                return self
+                    .plan_move(item, expected_revision, new_path, read)
+                    .map(Prepared::Move);
+            }
             BatchOperation::Create { source } => {
                 if let Some(related) = self
                     .equivalent_path(name)
@@ -749,11 +878,22 @@ impl Vault {
                     .edit_locked(Path::new(path), base, start..end, &replacement, recovery_id)?
                     .recovery_id);
             }
+            Prepared::Move(_) => unreachable!("moves apply through apply_move"),
         }
         Ok(None)
     }
 
     fn equivalent_path(&self, name: &OsStr) -> Result<Option<Related>, VaultError> {
+        self.equivalent_path_except(name, None)
+    }
+
+    /// Like `equivalent_path`, ignoring the note at `except` (a note being
+    /// moved does not collide with itself).
+    pub(crate) fn equivalent_path_except(
+        &self,
+        name: &OsStr,
+        except: Option<&str>,
+    ) -> Result<Option<Related>, VaultError> {
         let key = name_key(name);
         let loose_key = fold(&key);
         let mut exact: Option<String> = None;
@@ -763,6 +903,9 @@ impl Vault {
             "",
             &crate::access::Access::default(),
             &mut |_, name, path| {
+                if except == Some(path) {
+                    return Ok(());
+                }
                 let other = name_key(OsStr::new(name));
                 let slot = if key == other {
                     &mut exact
@@ -791,9 +934,9 @@ impl Vault {
     }
 }
 
-struct Related {
-    path: String,
-    reason: &'static str,
+pub(crate) struct Related {
+    pub(crate) path: String,
+    pub(crate) reason: &'static str,
 }
 
 fn name_key(name: &OsStr) -> String {
@@ -815,7 +958,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl BatchItem {
-    fn rejected(
+    pub(crate) fn rejected(
         &self,
         reason: &str,
         current_revision: Option<String>,
@@ -831,6 +974,9 @@ impl BatchItem {
             }
             | BatchOperation::SetFrontmatter {
                 expected_revision, ..
+            }
+            | BatchOperation::Move {
+                expected_revision, ..
             } => Some(expected_revision.clone()),
         };
         BatchOutcome::Rejected {
@@ -839,10 +985,11 @@ impl BatchItem {
             current_revision,
             related_path,
             recovery_id: None,
+            link_problems: Vec::new(),
         }
     }
 
-    fn failure(&self, error: VaultError) -> BatchOutcome {
+    pub(crate) fn failure(&self, error: VaultError) -> BatchOutcome {
         match error {
             VaultError::Edit(EditError::StaleRevision { actual }) => {
                 self.rejected("conflict", Some(actual.to_string()), None)

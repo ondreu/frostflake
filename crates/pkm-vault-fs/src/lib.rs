@@ -22,6 +22,7 @@ mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
 mod listing;
+mod moves;
 mod note_info;
 #[cfg(target_os = "linux")]
 mod recovery;
@@ -41,6 +42,7 @@ pub use batch::{
 };
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
+pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
@@ -74,6 +76,8 @@ pub enum VaultError {
     /// A write could not be recorded in the audit log, so it was not made.
     AuditUnavailable,
     InvalidReason,
+    /// Moves are not available in Linux test-recovery mode.
+    MoveUnavailable,
     Io(io::Error),
     Edit(EditError),
 }
@@ -110,6 +114,9 @@ impl fmt::Display for VaultError {
             ),
             Self::AuditUnavailable => {
                 formatter.write_str("the write could not be recorded in the audit log")
+            }
+            Self::MoveUnavailable => {
+                formatter.write_str("moves are not available in test-recovery mode")
             }
             Self::InvalidReason => write!(
                 formatter,
@@ -149,6 +156,7 @@ impl VaultError {
             Self::InvalidScope => "invalid_scope",
             Self::AuditUnavailable => "audit_unavailable",
             Self::InvalidReason => "invalid_reason",
+            Self::MoveUnavailable => "move_unavailable",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Io(error) => match error.kind() {
@@ -276,6 +284,7 @@ impl Vault {
                 kind: "edit",
                 batch: None,
                 path: display,
+                new_path: None,
                 base: Some(expected_revision),
                 planned: planned.revision(),
                 start: range.start,

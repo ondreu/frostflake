@@ -19,7 +19,7 @@ pub struct LinkEdit {
 }
 
 /// A link that cannot keep its meaning, so the move needs a decision.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, PartialEq, Eq, Serialize)]
 pub struct LinkProblem {
     pub path: String,
     pub start_byte: usize,
@@ -28,7 +28,7 @@ pub struct LinkProblem {
     /// resolving to the moved note; `unrepresentable`: no target text found;
     /// `outside_write_scope`: the note holding the link may not be changed by
     /// this client. The path is empty when the client may not read it.
-    pub reason: &'static str,
+    pub reason: String,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -184,7 +184,7 @@ pub fn plan_link_updates(notes: &[(String, String)], from: &str, to: &str) -> Li
                     path: new_path.clone(),
                     start_byte: link.start_byte,
                     end_byte: link.end_byte,
-                    reason: "would_resolve_elsewhere",
+                    reason: "would_resolve_elsewhere".into(),
                 });
                 continue;
             };
@@ -193,7 +193,7 @@ pub fn plan_link_updates(notes: &[(String, String)], from: &str, to: &str) -> Li
                     path: new_path.clone(),
                     start_byte: link.start_byte,
                     end_byte: link.end_byte,
-                    reason: "unrepresentable",
+                    reason: "unrepresentable".into(),
                 });
                 continue;
             };
@@ -223,7 +223,7 @@ pub fn plan_link_updates(notes: &[(String, String)], from: &str, to: &str) -> Li
                     path: new_path.clone(),
                     start_byte: link.start_byte,
                     end_byte: link.end_byte,
-                    reason: "unrepresentable",
+                    reason: "unrepresentable".into(),
                 }),
             }
         }
@@ -290,12 +290,17 @@ impl Vault {
                     path: edit.path.clone(),
                     start_byte: edit.start_byte,
                     end_byte: edit.end_byte,
-                    reason: "outside_write_scope",
+                    reason: "outside_write_scope".into(),
                 });
             }
             writable
         });
         plan.problems.extend(outside);
+        // Notes are visited in directory order; report in path order.
+        plan.edits
+            .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
+        plan.problems
+            .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
         for problem in &mut plan.problems {
             if !self.access.can_read(&problem.path) {
                 problem.path = String::new();

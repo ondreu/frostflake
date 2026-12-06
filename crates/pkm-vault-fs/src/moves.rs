@@ -1,0 +1,269 @@
+//! Moving or renaming a note with every link that points at it. A move is
+//! planned with `preview_batch`, which lists each link update; `apply_batch`
+//! applies the move only when the request carries exactly the updates the
+//! plan produces at that moment, so an agent never applies link edits it has
+//! not seen.
+#![allow(clippy::result_large_err)]
+
+use std::{collections::BTreeMap, io, path::Path};
+
+use pkm_core::{EditError, Note, Revision};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Vault, VaultError,
+    audit::PlannedWrite,
+    batch::{BatchItem, BatchOutcome},
+    link_update::LinkEdit,
+    load_note,
+    rename::rename_no_replace,
+};
+
+/// One link edit a move needs, as `preview_batch` lists it.
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkUpdate {
+    /// The note holding the link, at its path after the move.
+    pub path: String,
+    /// That note's revision before the move.
+    pub expected_revision: String,
+    /// The note part of the link target, as UTF-8 byte offsets in that
+    /// revision.
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub replacement: String,
+}
+
+pub(crate) struct PlannedMove {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) base: Revision,
+    /// Sorted by path and offset.
+    pub(crate) updates: Vec<LinkUpdate>,
+    /// The moved note after its own link updates.
+    pub(crate) note: Note,
+}
+
+/// Applies edits of one note, last first. Edits must not overlap.
+pub(crate) fn apply_edits(source: &str, edits: &[(usize, usize, &str)]) -> String {
+    let mut ordered = edits.to_vec();
+    ordered.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
+    let mut text = source.to_owned();
+    for (start, end, replacement) in ordered {
+        text.replace_range(start..end, replacement);
+    }
+    text
+}
+
+fn is_not_found(error: &VaultError) -> bool {
+    matches!(error, VaultError::Io(error) if error.kind() == io::ErrorKind::NotFound)
+}
+
+impl Vault {
+    /// Validates a move and plans its link updates. `read` returns the note
+    /// a path holds before the move.
+    pub(crate) fn plan_move(
+        &self,
+        item: &BatchItem,
+        expected_revision: &str,
+        to: &str,
+        read: &dyn Fn(&Path) -> Result<Note, VaultError>,
+    ) -> Result<PlannedMove, BatchOutcome> {
+        let base: Revision = expected_revision
+            .parse()
+            .map_err(|_| item.rejected("invalid_revision", None, None))?;
+        let target = Path::new(to);
+        self.check_write(target)
+            .map_err(|error| item.failure(error))?;
+        let (_, to_name) = match self.note_location(target) {
+            Ok(location) => location,
+            Err(error) if is_not_found(&error) => {
+                return Err(item.rejected("folder_not_found", None, None));
+            }
+            Err(error) => return Err(item.failure(error)),
+        };
+        if to == item.path {
+            return Err(BatchOutcome::Skipped {
+                reason: "unchanged".into(),
+                revision: Some(base.to_string()),
+            });
+        }
+        let current = read(Path::new(&item.path)).map_err(|error| item.failure(error))?;
+        if current.revision() != base {
+            return Err(item.failure(
+                EditError::StaleRevision {
+                    actual: current.revision(),
+                }
+                .into(),
+            ));
+        }
+        match read(target) {
+            Ok(_) => return Err(item.rejected("exists", None, Some(to.to_owned()))),
+            Err(error) if is_not_found(&error) => {}
+            Err(error) => return Err(item.failure(error)),
+        }
+        if let Some(related) = self
+            .equivalent_path_except(to_name, Some(&item.path))
+            .map_err(|error| item.failure(error))?
+        {
+            let visible = self.access.can_read(&related.path).then_some(related.path);
+            return Err(item.rejected(related.reason, None, visible));
+        }
+        let plan = self
+            .plan_move_links(&item.path, to)
+            .map_err(|error| item.failure(error))?;
+        if !plan.problems.is_empty() {
+            let mut outcome = item.rejected("link_problems", None, None);
+            if let BatchOutcome::Rejected { link_problems, .. } = &mut outcome {
+                *link_problems = plan.problems;
+            }
+            return Err(outcome);
+        }
+        let mut updates = Vec::with_capacity(plan.edits.len());
+        let mut own: Vec<&LinkEdit> = Vec::new();
+        for edit in &plan.edits {
+            let revision = if edit.path == to {
+                own.push(edit);
+                base
+            } else {
+                read(Path::new(&edit.path))
+                    .map_err(|error| item.failure(error))?
+                    .revision()
+            };
+            updates.push(LinkUpdate {
+                path: edit.path.clone(),
+                expected_revision: revision.to_string(),
+                start_byte: edit.start_byte,
+                end_byte: edit.end_byte,
+                replacement: edit.inserted.clone(),
+            });
+        }
+        updates.sort();
+        let own: Vec<(usize, usize, &str)> = own
+            .iter()
+            .map(|edit| (edit.start_byte, edit.end_byte, edit.inserted.as_str()))
+            .collect();
+        Ok(PlannedMove {
+            from: item.path.clone(),
+            to: to.to_owned(),
+            base,
+            updates,
+            note: Note::from_source(apply_edits(current.source(), &own)),
+        })
+    }
+
+    /// Renames the note, then applies the link updates note by note. Each
+    /// step is audited. Returns the notes whose link updates could not be
+    /// applied because they changed meanwhile.
+    pub(crate) fn apply_move(
+        &self,
+        planned: &PlannedMove,
+        batch: (&str, &str),
+        reason: Option<&str>,
+    ) -> Result<Vec<String>, VaultError> {
+        #[cfg(target_os = "linux")]
+        if self.recovery.is_some() {
+            return Err(VaultError::MoveUnavailable);
+        }
+        let (from_dir, from_name) = self.note_location(Path::new(&planned.from))?;
+        let (to_dir, to_name) = self.note_location(Path::new(&planned.to))?;
+        self.audited(
+            PlannedWrite {
+                kind: "move",
+                batch: Some(batch),
+                path: &planned.from,
+                new_path: Some(&planned.to),
+                base: Some(planned.base),
+                planned: planned.base,
+                start: 0,
+                end: 0,
+                inserted: 0,
+                reason,
+            },
+            || {
+                let (current, _) = load_note(&from_dir, from_name)?;
+                if current.revision() != planned.base {
+                    return Err(EditError::StaleRevision {
+                        actual: current.revision(),
+                    }
+                    .into());
+                }
+                rename_no_replace(&from_dir, from_name, &to_dir, to_name)?;
+                from_dir.open(".")?.sync_all()?;
+                to_dir.open(".")?.sync_all()?;
+                Ok(())
+            },
+            |_| None,
+        )?;
+        let mut grouped: BTreeMap<&str, Vec<&LinkUpdate>> = BTreeMap::new();
+        for update in &planned.updates {
+            grouped.entry(&update.path).or_default().push(update);
+        }
+        let mut conflicts = Vec::new();
+        for (path, updates) in grouped {
+            if self
+                .apply_link_updates(path, &updates, batch, reason)
+                .is_err()
+            {
+                conflicts.push(path.to_owned());
+            }
+        }
+        Ok(conflicts)
+    }
+
+    /// Applies the link updates of one note as one revision-checked edit
+    /// spanning the first to the last update.
+    fn apply_link_updates(
+        &self,
+        path: &str,
+        updates: &[&LinkUpdate],
+        batch: (&str, &str),
+        reason: Option<&str>,
+    ) -> Result<(), VaultError> {
+        let base: Revision = updates[0]
+            .expected_revision
+            .parse()
+            .map_err(|_| VaultError::InvalidBatch)?;
+        let current = self.read_note(path)?;
+        let edits: Vec<(usize, usize, &str)> = updates
+            .iter()
+            .map(|update| {
+                (
+                    update.start_byte,
+                    update.end_byte,
+                    update.replacement.as_str(),
+                )
+            })
+            .collect();
+        let start = edits.iter().map(|edit| edit.0).min().unwrap_or(0);
+        let end = edits.iter().map(|edit| edit.1).max().unwrap_or(0);
+        let source = current.source();
+        if current.revision() != base || end > source.len() {
+            return Err(EditError::StaleRevision {
+                actual: current.revision(),
+            }
+            .into());
+        }
+        let edited = apply_edits(source, &edits);
+        let replacement = &edited[start..edited.len() - (source.len() - end)];
+        let planned = current.apply_edit(base, start..end, replacement)?;
+        self.audited(
+            PlannedWrite {
+                kind: "link_update",
+                batch: Some(batch),
+                path,
+                new_path: None,
+                base: Some(base),
+                planned: planned.revision(),
+                start,
+                end,
+                inserted: replacement.len(),
+                reason,
+            },
+            || self.edit_locked(Path::new(path), base, start..end, replacement, None),
+            |receipt| receipt.recovery_id.clone(),
+        )
+        .map(|_| ())
+    }
+}
