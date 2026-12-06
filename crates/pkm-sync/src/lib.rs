@@ -4,6 +4,7 @@
 //! envelope with padding, and the messages exchanged with the sync server.
 //! The server and the client loop build on it.
 
+pub mod engine;
 pub mod envelope;
 pub mod ids;
 pub mod naming;
