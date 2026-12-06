@@ -25,7 +25,7 @@ use crate::{
     search::{fold, visit_notes},
 };
 
-#[derive(Deserialize, JsonSchema, Serialize)]
+#[derive(Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatchRequest {
     pub batch_id: String,
@@ -34,21 +34,52 @@ pub struct BatchRequest {
     /// most 200 characters, without note text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The local time `create_note` items use, RFC 3339 with the UTC offset
+    /// (`2026-03-07T09:05:00+01:00`). Without it, the current time in
+    /// `time_zone`, or in the system's zone; the first apply fixes it, so a
+    /// resend creates the same paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+    /// An IANA time zone (`Europe/Prague`) for `now` when it is not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
 }
 
-#[derive(Deserialize, JsonSchema, Serialize)]
+#[derive(Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatchItem {
     pub item_id: String,
+    /// The note's path. A `create_note` item may leave it empty: the vault
+    /// profile places the note; when given, it must be that place.
+    #[serde(default)]
     pub path: String,
     pub operation: BatchOperation,
 }
 
-#[derive(Deserialize, JsonSchema, Serialize)]
+#[derive(Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BatchOperation {
     Create {
         source: String,
+        /// Set for creates resolved from `create_note`: missing folders on
+        /// the path are created.
+        #[serde(skip)]
+        create_folders: bool,
+    },
+    /// Creates a note of a type from the vault profile: its folder, file
+    /// name, properties, and template, with `{{date}}` and the like from the
+    /// batch's `now`. `metadata` may set only the properties the type
+    /// declares (not `title` or `type`); every required property must end up
+    /// with a value. A note of the same name anywhere is an error (`exists`
+    /// or `equivalent_exists`), never a second note.
+    CreateNote {
+        note_type: String,
+        title: String,
+        #[serde(default)]
+        metadata: serde_json::Map<String, serde_json::Value>,
+        /// Text after the type's template.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
     },
     Edit {
         expected_revision: String,
@@ -121,6 +152,9 @@ pub struct BatchItemResult {
 pub struct BatchResult {
     pub batch_id: String,
     pub items: Vec<BatchItemResult>,
+    /// The time `create_note` items used, when the batch has any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
 }
 
 /// What applying one item would do, without writing.
@@ -169,6 +203,9 @@ pub struct PreviewItem {
 pub struct BatchPreview {
     pub batch_id: String,
     pub items: Vec<PreviewItem>,
+    /// The time `create_note` items used, when the batch has any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
 }
 
 pub(crate) struct BatchStore {
@@ -321,6 +358,9 @@ impl BatchStore {
 struct Journal {
     request_hash: String,
     entries: Vec<Option<Entry>>,
+    /// The resolved `now` of a batch with `create_note` items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    now: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -337,7 +377,8 @@ enum Entry {
 }
 
 enum Prepared {
-    Create(Note),
+    /// The note, and whether missing folders on its path are created.
+    Create(Note, bool),
     Edit {
         note: Note,
         base: Revision,
@@ -370,7 +411,7 @@ impl BatchItem {
 impl Prepared {
     fn revision(&self) -> String {
         match self {
-            Self::Create(note) | Self::Edit { note, .. } => note.revision().to_string(),
+            Self::Create(note, _) | Self::Edit { note, .. } => note.revision().to_string(),
             Self::Move(planned) => planned.note.revision().to_string(),
         }
     }
@@ -382,14 +423,14 @@ impl Prepared {
         reason: Option<&'a str>,
     ) -> crate::audit::PlannedWrite<'a> {
         let kind = match item.operation {
-            BatchOperation::Create { .. } => "create",
+            BatchOperation::Create { .. } | BatchOperation::CreateNote { .. } => "create",
             BatchOperation::Edit { .. } => "edit",
             BatchOperation::AppendTask { .. } => "append_task",
             BatchOperation::SetFrontmatter { .. } => "set_frontmatter",
             BatchOperation::Move { .. } => "move",
         };
         let (base, planned, start, end, inserted) = match self {
-            Self::Create(note) => (None, note.revision(), 0, 0, note.source().len()),
+            Self::Create(note, _) => (None, note.revision(), 0, 0, note.source().len()),
             Self::Edit {
                 note,
                 base,
@@ -478,6 +519,18 @@ impl Vault {
             return Err(VaultError::InvalidBatch);
         }
         crate::audit::valid_reason(request.reason.as_deref())?;
+        let mut resolved;
+        let mut typed_now = None;
+        let request = if crate::typed::has_typed(request) {
+            resolved = request.clone();
+            let now =
+                crate::typed::resolve_now(request.now.as_deref(), request.time_zone.as_deref())?;
+            self.resolve_typed(&mut resolved, &now)?;
+            typed_now = Some(now);
+            &resolved
+        } else {
+            request
+        };
         let planned: std::cell::RefCell<std::collections::HashMap<String, Note>> =
             Default::default();
         let mut items = Vec::with_capacity(request.items.len());
@@ -507,7 +560,7 @@ impl Vault {
                     new_path: Some(planned.to),
                     link_updates: planned.updates,
                 },
-                Ok(Prepared::Create(note)) => {
+                Ok(Prepared::Create(note, _)) => {
                     let outcome = PreviewOutcome::WouldApply {
                         current_revision: None,
                         planned_revision: note.revision().to_string(),
@@ -574,6 +627,7 @@ impl Vault {
         Ok(BatchPreview {
             batch_id: request.batch_id.clone(),
             items,
+            now: typed_now,
         })
     }
 
@@ -607,10 +661,24 @@ impl Vault {
             None => Journal {
                 request_hash,
                 entries: request.items.iter().map(|_| None).collect(),
+                now: None,
             },
         };
         if journal.entries.len() != request.items.len() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid batch journal").into());
+        }
+        let mut request = request;
+        if crate::typed::has_typed(&request) {
+            // A resend resolves typed items at the first attempt's time, so
+            // it plans the same paths and metadata.
+            let now = match &journal.now {
+                Some(now) => now.clone(),
+                None => {
+                    crate::typed::resolve_now(request.now.as_deref(), request.time_zone.as_deref())?
+                }
+            };
+            self.resolve_typed(&mut request, &now)?;
+            journal.now = Some(now);
         }
         let mut items = Vec::with_capacity(request.items.len());
         let reason = request.reason.as_deref();
@@ -751,6 +819,7 @@ impl Vault {
         Ok(BatchResult {
             batch_id: request.batch_id,
             items,
+            now: journal.now,
         })
     }
 
@@ -809,9 +878,27 @@ impl Vault {
         let path = Path::new(&item.path);
         self.check_write(path)
             .map_err(|error| item.failure(error))?;
-        let (_, name) = self
-            .note_location(path)
-            .map_err(|error| item.failure(error))?;
+        let name = match &item.operation {
+            BatchOperation::Create {
+                create_folders: true,
+                ..
+            } => {
+                if let Some(related) = self
+                    .new_note_folders(path, false)
+                    .map_err(|error| item.failure(error))?
+                {
+                    let visible = self.access.can_read(&related).then_some(related);
+                    return Err(item.rejected("equivalent_folder_exists", None, visible));
+                }
+                path.file_name()
+                    .ok_or_else(|| item.failure(VaultError::InvalidNotePath))?
+            }
+            _ => {
+                self.note_location(path)
+                    .map_err(|error| item.failure(error))?
+                    .1
+            }
+        };
         let (expected, start, end, replacement) = match &item.operation {
             BatchOperation::Move {
                 expected_revision,
@@ -822,7 +909,10 @@ impl Vault {
                     .plan_move(item, expected_revision, new_path, read)
                     .map(Prepared::Move);
             }
-            BatchOperation::Create { source } => {
+            BatchOperation::Create {
+                source,
+                create_folders,
+            } => {
                 if let Some(related) = self
                     .equivalent_path(name)
                     .map_err(|error| item.failure(error))?
@@ -834,7 +924,14 @@ impl Vault {
                 if planned_exists(&item.path) {
                     return Err(item.rejected("exists", None, Some(item.path.clone())));
                 }
-                return Ok(Prepared::Create(Note::from_source(source.clone())));
+                return Ok(Prepared::Create(
+                    Note::from_source(source.clone()),
+                    *create_folders,
+                ));
+            }
+            BatchOperation::CreateNote { .. } => {
+                // Typed items are resolved to plain creates before planning.
+                return Err(item.rejected("unresolved_type", None, None));
             }
             BatchOperation::Edit {
                 expected_revision,
@@ -964,10 +1061,20 @@ impl Vault {
         recovery_id: Option<String>,
     ) -> Result<Option<String>, VaultError> {
         match prepared {
-            Prepared::Create(note) => {
+            Prepared::Create(note, create_folders) => {
                 #[cfg(target_os = "linux")]
                 if let Some(recovery) = &self.recovery {
                     recovery.ensure_reviewed(self, Path::new(path))?;
+                }
+                if create_folders
+                    && let Some(related) = self.new_note_folders(Path::new(path), true)?
+                {
+                    // A near-duplicate folder appeared after the plan.
+                    return Err(VaultError::NoteType {
+                        item_id: String::new(),
+                        code: "equivalent_folder_exists",
+                        message: format!("a folder named like this exists: {related}"),
+                    });
                 }
                 let (directory, name) = self.note_location(Path::new(path))?;
                 let temp = TempDir::new_in(&directory)?;
@@ -1076,7 +1183,7 @@ impl BatchItem {
         related_path: Option<String>,
     ) -> BatchOutcome {
         let expected_revision = match &self.operation {
-            BatchOperation::Create { .. } => None,
+            BatchOperation::Create { .. } | BatchOperation::CreateNote { .. } => None,
             BatchOperation::Edit {
                 expected_revision, ..
             }
@@ -1130,6 +1237,8 @@ mod tests {
         let base = vault.read_note("Today.md")?.revision().to_string();
         let after_task = Note::from_source(format!("{text}- [ ] Review [[Research]]\r\n"));
         let request = BatchRequest {
+            now: None,
+            time_zone: None,
             batch_id: "preview".into(),
             reason: None,
             items: vec![
@@ -1167,6 +1276,7 @@ mod tests {
                     item_id: "create".into(),
                     path: "Research.md".into(),
                     operation: BatchOperation::Create {
+                        create_folders: false,
                         source: "Research\n".into(),
                     },
                 },
@@ -1174,6 +1284,7 @@ mod tests {
                     item_id: "again".into(),
                     path: "Research.md".into(),
                     operation: BatchOperation::Create {
+                        create_folders: false,
                         source: "Other\n".into(),
                     },
                 },
@@ -1212,6 +1323,8 @@ mod tests {
         let broken = vault.read_note("Broken.md")?.revision().to_string();
         let set = |value: serde_json::Value| value.as_object().cloned().unwrap();
         let request = BatchRequest {
+            now: None,
+            time_zone: None,
             batch_id: "frontmatter".into(),
             reason: None,
             items: vec![
@@ -1252,6 +1365,8 @@ mod tests {
         );
         // A stale revision is a conflict and leaves the note unchanged.
         let stale = serde_json::to_value(vault.apply_batch(BatchRequest {
+            now: None,
+            time_zone: None,
             batch_id: "frontmatter-stale".into(),
             reason: None,
             items: vec![BatchItem {
@@ -1285,6 +1400,8 @@ mod tests {
         fs::write(root.path().join("Procedures/Kit.md"), kit)?;
         let vault = Vault::open_with_batch_state(root.path(), state.path())?;
         let mut request = BatchRequest {
+            now: None,
+            time_zone: None,
             batch_id: "interrupted-move".into(),
             reason: None,
             items: vec![BatchItem {
@@ -1315,6 +1432,7 @@ mod tests {
         store.save(
             &name,
             &Journal {
+                now: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
@@ -1366,6 +1484,8 @@ mod tests {
         fs::write(&path, text)?;
         let base = Note::from_source(text.into()).revision().to_string();
         let request = BatchRequest {
+            now: None,
+            time_zone: None,
             batch_id: "resume-after-write".into(),
             reason: None,
             items: vec![
@@ -1381,6 +1501,7 @@ mod tests {
                     item_id: "research".into(),
                     path: "Research.md".into(),
                     operation: BatchOperation::Create {
+                        create_folders: false,
                         source: "Research context".into(),
                     },
                 },
@@ -1404,6 +1525,7 @@ mod tests {
         store.save(
             &name,
             &Journal {
+                now: None,
                 request_hash: hash,
                 entries: vec![
                     Some(Entry::Pending {
@@ -1449,6 +1571,8 @@ mod tests {
         let vault = Vault::open_with_recovery(root.path(), state.path())?;
         let base = vault.read_note("Today.md")?.revision().to_string();
         let request = BatchRequest {
+            now: None,
+            time_zone: None,
             batch_id: "interrupted-recovery".into(),
             reason: None,
             items: vec![BatchItem {
@@ -1479,6 +1603,7 @@ mod tests {
         store.save(
             &name,
             &Journal {
+                now: None,
                 request_hash: hash,
                 entries: vec![Some(Entry::Pending {
                     after_revision: prepared.revision(),
@@ -1505,6 +1630,50 @@ mod tests {
                 if reason == "recovery_required" && known == &id));
         assert_eq!(fs::read_to_string(path)?, "planned");
         assert_eq!(reopened.recovery_reports()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_resent_typed_batch_keeps_the_time_of_its_first_attempt()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        vault.set_profile(serde_json::from_value(serde_json::json!({
+            "preset": "kepano", "nesting": 0, "structure": 0,
+            "custom_types": [{"name": "Meeting", "folder": "Meetings/{{year}}",
+                "file_name": "{{date}} {{title}}"}],
+        }))?);
+        // No `now`: the first attempt resolved the current time and stopped
+        // before writing. The resend must use that time, not today's.
+        let request: BatchRequest = serde_json::from_value(serde_json::json!({
+            "batch_id": "typed",
+            "items": [{"item_id": "m", "operation": {
+                "kind": "create_note", "note_type": "Meeting", "title": "Review"}}],
+        }))?;
+        let store = vault.batch_store.as_ref().unwrap();
+        let name = format!(
+            "{}-{}.json",
+            store.namespace,
+            Note::from_source(request.batch_id.clone()).revision()
+        );
+        store.save(
+            &name,
+            &Journal {
+                now: Some("2020-01-02T03:04:00+00:00".into()),
+                request_hash: Note::from_source(serde_json::to_string(&request)?)
+                    .revision()
+                    .to_string(),
+                entries: vec![None],
+            },
+        )?;
+        let result = vault.apply_batch(request)?;
+        assert_eq!(result.items[0].path, "Meetings/2020/2020-01-02 Review.md");
+        assert!(
+            root.path()
+                .join("Meetings/2020/2020-01-02 Review.md")
+                .is_file()
+        );
         Ok(())
     }
 }

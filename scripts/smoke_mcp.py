@@ -95,7 +95,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
-            "vault_access"}, tools
+            "vault_access", "list_note_types"}, tools
         assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
@@ -140,9 +140,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
-                    "preview_batch", "vault_access"}
+                    "preview_batch", "vault_access", "list_note_types"}
         if batches:
-            expected.add("apply_batch")
+            expected.update({"apply_batch", "create_note"})
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})
@@ -432,6 +432,64 @@ async def hybrid_smoke(command, root):
         ["Archive", "Field", "Kitchen", *notes]), list(root.rglob("*"))
 
 
+PROFILE = {
+    "preset": "kepano", "nesting": 0, "structure": 0,
+    "custom_types": [{
+        "name": "Meeting", "folder": "Meetings/{{year}}", "file_name": "{{date}} {{title}}",
+        "metadata": [["date", "{{date}}"], ["attendees", []]], "required": ["attendees"],
+        "template": "## Notes\n",
+    }],
+}
+
+
+async def typed_smoke(command, root, state):
+    """create_note and list_note_types with a profile file outside the vault."""
+    kept = "\ufeff# Kept\r\n\r\nBytes stay.\r\n"
+    (root / "Kept.md").write_bytes(kept.encode())
+    profile = Path(state) / "profile.json"
+    profile.write_text(json.dumps(PROFILE))
+    now = "2026-03-07T09:05:00+01:00[Europe/Prague]"
+    path = "Meetings/2026/2026-03-07 Standup.md"
+    async with connect(command, root, writable=True, extra=["--profile", str(profile)]) as client:
+        types = (await client.tool("list_note_types", {}))["structuredContent"]
+        meeting = next(kind for kind in types["types"] if kind["name"] == "Meeting")
+        assert meeting["available"] and meeting["required"] == ["attendees"], types
+        assert len(types["profile_hash"]) == 64 and "year" in types["variables"], types
+        request = {"note_type": "Meeting", "title": "Standup", "batch_id": "meet-1",
+                   "now": now, "metadata": {"attendees": ["Ada", "Lin"]}}
+        missing = (await client.tool("create_note", {**request, "metadata": {}, "dry_run": True}))
+        missing = missing["structuredContent"]
+        assert missing["status"] == "missing_required", missing
+        assert missing["missing_required"] == ["attendees"] and missing["path"] == path, missing
+        dry = (await client.tool("create_note", {**request, "dry_run": True}))["structuredContent"]
+        assert dry["status"] == "would_apply" and dry["path"] == path, dry
+        assert not (root / "Meetings").exists(), "a dry run writes nothing"
+        created = (await client.tool("create_note", request))["structuredContent"]
+        assert created["status"] == "applied" and created["path"] == path, created
+        assert created["time_zone"] == "Europe/Prague" and created["now"] == now, created
+        assert created["metadata_used"]["attendees"] == ["Ada", "Lin"], created
+        text = (root / path).read_text()
+        assert "date: 2026-03-07\n" in text and "## Notes\n" in text, text
+        read = (await client.tool("read_note", {"path": path}))["structuredContent"]
+        assert read["revision"] == created["revision"], (read, created)
+        # A resend is idempotent; the same title again is never a second note.
+        again = (await client.tool("create_note", request))["structuredContent"]
+        assert again == created, (again, created)
+        duplicate = (await client.tool("create_note", {**request, "batch_id": "meet-2"}))
+        duplicate = duplicate["structuredContent"]
+        assert duplicate["reason"] == "equivalent_exists", duplicate
+        assert duplicate["related_path"] == path, duplicate
+        refused = await client.tool("create_note", {**request, "batch_id": "meet-3",
+                                                    "metadata": {"attendees": ["Ada"], "room": "4"}})
+        assert refused["isError"] and refused["structuredContent"]["error"] == "invalid_metadata", refused
+    async with connect(command, root, extra=["--profile", str(profile)]) as client:
+        types = (await client.tool("list_note_types", {}))["structuredContent"]
+        assert not any(kind["available"] for kind in types["types"]), types
+    assert (root / "Kept.md").read_bytes() == kept.encode()
+    assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [
+        "Kept.md", "Meetings", "Meetings/2026", path]
+
+
 async def move_smoke(command, root):
     """A previewed move with link updates, a stale preview, and byte checks."""
     files = {
@@ -574,6 +632,9 @@ if __name__ == "__main__":
                 with TemporaryDirectory(prefix="pkm-mcp-scope-") as directory:
                     asyncio.run(scope_smoke(command, Path(directory), state))
                 print("MCP scope smoke passed: read and write scopes, hidden notes, audit records, external edit")
+                with TemporaryDirectory(prefix="pkm-mcp-typed-") as directory:
+                    asyncio.run(typed_smoke(command, Path(directory), state))
+                print("MCP typed note smoke passed: note types, dry run, dated folder, idempotent resend, duplicate name, undeclared property")
         if recovery:
             with TemporaryDirectory(prefix="pkm-mcp-recovery-") as directory:
                 asyncio.run(recovery_smoke(command, Path(directory)))

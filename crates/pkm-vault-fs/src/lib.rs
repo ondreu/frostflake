@@ -34,6 +34,7 @@ mod sealed;
 mod search;
 mod staging;
 mod sync_replica;
+mod typed;
 pub use sync_replica::SyncListing;
 mod tasks;
 mod vector_store;
@@ -42,7 +43,7 @@ pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };
 pub use batch::{
-    BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
+    BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
     PreviewOutcome,
 };
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
@@ -61,6 +62,7 @@ pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
 };
 pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
+pub use typed::{resolve_now, time_zone_of};
 pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -113,6 +115,13 @@ pub enum VaultError {
     InvalidReason,
     /// Moves are not available in Linux test-recovery mode.
     MoveUnavailable,
+    /// A typed create (`create_note` item) cannot be made; nothing in the
+    /// batch was written.
+    NoteType {
+        item_id: String,
+        code: &'static str,
+        message: String,
+    },
     Io(io::Error),
     Edit(EditError),
 }
@@ -153,6 +162,9 @@ impl fmt::Display for VaultError {
             Self::MoveUnavailable => {
                 formatter.write_str("moves are not available in test-recovery mode")
             }
+            Self::NoteType {
+                item_id, message, ..
+            } => write!(formatter, "item {item_id}: {message}; nothing was written"),
             Self::InvalidReason => write!(
                 formatter,
                 "expected a single-line reason of at most {MAX_REASON_CHARS} characters"
@@ -197,6 +209,7 @@ impl VaultError {
             Self::AuditUnavailable => "audit_unavailable",
             Self::InvalidReason => "invalid_reason",
             Self::MoveUnavailable => "move_unavailable",
+            Self::NoteType { code, .. } => code,
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Io(error) if sealed::is_damaged(error) => "damaged_state",
@@ -241,6 +254,8 @@ pub struct Vault {
     audit: Option<audit::Audit>,
     /// File revisions from earlier sync scans, by size and times.
     sync_hashes: Arc<sync_replica::HashCache>,
+    /// The vault profile for typed creates; see [`Vault::set_profile`].
+    profile: Arc<pkm_profile::Profile>,
     #[cfg(target_os = "linux")]
     recovery: Option<recovery::RecoveryStore>,
 }
@@ -263,6 +278,7 @@ impl Vault {
             access: self.access.clone(),
             audit: self.audit.clone(),
             sync_hashes: Arc::clone(&self.sync_hashes),
+            profile: Arc::clone(&self.profile),
             #[cfg(target_os = "linux")]
             recovery: self
                 .recovery
@@ -283,6 +299,17 @@ impl Vault {
         }
     }
 
+    /// The profile typed creates (`create_note` batch items) follow. It is
+    /// app configuration outside the vault; without one, the only type is a
+    /// plain Note at the vault's root.
+    pub fn set_profile(&mut self, profile: pkm_profile::Profile) {
+        self.profile = Arc::new(profile);
+    }
+
+    pub fn profile(&self) -> &pkm_profile::Profile {
+        &self.profile
+    }
+
     /// Opens an existing vault directory without writing to it.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
         Ok(Self {
@@ -293,6 +320,7 @@ impl Vault {
             access: access::Access::default(),
             audit: None,
             sync_hashes: Arc::default(),
+            profile: Arc::new(typed::default_profile()),
             #[cfg(target_os = "linux")]
             recovery: None,
         })

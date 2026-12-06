@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use pkm_profile::{LocalTime, ObjectType, Preset, Profile, ProfileError, Value, file_name_part};
+use pkm_profile::{
+    Additions, LocalTime, ObjectType, Preset, Profile, ProfileError, Value, file_name_part,
+};
 
 const NOW: LocalTime = LocalTime {
     year: 2026,
@@ -138,6 +140,7 @@ fn custom_types_replace_or_extend_the_generated_ones() {
             ],
             required: vec!["when".into()],
             template: "Notes for {{title}} on {{ date }}.\n".into(),
+            additional_properties: false,
         },
         ObjectType {
             name: "Recipe".into(),
@@ -146,6 +149,7 @@ fn custom_types_replace_or_extend_the_generated_ones() {
             metadata: Vec::new(),
             required: Vec::new(),
             template: String::new(),
+            additional_properties: false,
         },
     ];
     profile.check().unwrap();
@@ -198,6 +202,7 @@ fn a_title_cannot_leave_its_folder() {
         metadata: Vec::new(),
         required: Vec::new(),
         template: String::new(),
+        additional_properties: false,
     }];
     assert_eq!(
         profile.new_note("Note", "../../etc", NOW).unwrap().path,
@@ -236,6 +241,7 @@ fn values_that_yaml_would_misread_are_quoted() {
         .collect(),
         required: Vec::new(),
         template: String::new(),
+        additional_properties: false,
     }];
     let note = profile.new_note("Note", "Dash - [link]", NOW).unwrap();
     assert_eq!(
@@ -260,6 +266,7 @@ fn unknown_variables_and_types_are_errors() {
         metadata: Vec::new(),
         required: Vec::new(),
         template: String::new(),
+        additional_properties: false,
     }];
     assert_eq!(
         profile.check(),
@@ -300,6 +307,7 @@ fn profiles_round_trip_as_app_config() {
         metadata: vec![("servings".into(), Value::Text("2".into()))],
         required: Vec::new(),
         template: String::new(),
+        additional_properties: false,
     });
     let json = serde_json::to_string(&profile).unwrap();
     assert!(json.contains("\"preset\":\"para\""), "{json}");
@@ -314,4 +322,123 @@ fn profiles_round_trip_as_app_config() {
         )
         .is_err()
     );
+}
+
+fn text(value: &str) -> Value {
+    Value::Text(value.into())
+}
+
+#[test]
+fn callers_fill_declared_properties_and_add_a_body() {
+    let mut profile = Preset::Kepano.profile();
+    profile.structure = 3;
+    let additions = Additions {
+        metadata: vec![
+            (
+                "attendees".into(),
+                Value::List(vec!["Mira Okafor".into(), "Jonas".into()]),
+            ),
+            ("date".into(), text("2026-03-09")),
+        ],
+        body: Some("Decided: ship the survey in April.".into()),
+    };
+    let note = profile
+        .new_note_with("Meeting", "Survey plan", NOW, &additions)
+        .unwrap();
+    assert_eq!(note.path, "2026-03-07 Survey plan.md");
+    assert_eq!(
+        note.source,
+        "---\ntype: Meeting\ncreated: 2026-03-07\ndate: 2026-03-09\nattendees:\n  - Mira Okafor\n  - Jonas\n---\n\
+         # Survey plan\n\n## Agenda\n\n## Notes\n\n## Actions\n\n- [ ] \n\nDecided: ship the survey in April.\n"
+    );
+    assert!(note.missing_required.is_empty());
+    assert_eq!(note.metadata[2], ("date".into(), text("2026-03-09")));
+
+    // Caller values are literal: no variables.
+    let literal = Additions {
+        metadata: vec![("organization".into(), text("{{year}} Ltd"))],
+        body: None,
+    };
+    let person = profile
+        .new_note_with("Person", "Ada", NOW, &literal)
+        .unwrap();
+    assert!(
+        person.source.contains("organization: \"{{year}} Ltd\""),
+        "{}",
+        person.source
+    );
+}
+
+#[test]
+fn missing_required_properties_are_reported() {
+    let mut profile = Preset::Kepano.profile();
+    profile.structure = 3;
+    let note = profile.new_note("Meeting", "Standup", NOW).unwrap();
+    assert_eq!(note.missing_required, ["attendees"]);
+    let note = profile.new_note("Project", "Atlas", NOW).unwrap();
+    assert_eq!(note.missing_required, ["due"]);
+    let blank = Additions {
+        metadata: vec![("status".into(), text("  "))],
+        body: None,
+    };
+    let note = profile
+        .new_note_with("Project", "Atlas", NOW, &blank)
+        .unwrap();
+    assert_eq!(note.missing_required, ["status", "due"]);
+}
+
+#[test]
+fn undeclared_and_reserved_properties_are_refused() {
+    let mut profile = Preset::Kepano.profile();
+    let with = |metadata: Vec<(String, Value)>| Additions {
+        metadata,
+        body: None,
+    };
+    assert_eq!(
+        profile.new_note_with(
+            "Note",
+            "x",
+            NOW,
+            &with(vec![
+                ("mood".into(), text("good")),
+                ("tags".into(), text("a"))
+            ])
+        ),
+        Err(ProfileError::UnknownMetadata(vec![
+            "mood".into(),
+            "tags".into()
+        ]))
+    );
+    for key in ["type", "title", " ", "a\nb"] {
+        assert_eq!(
+            profile.new_note_with("Note", "x", NOW, &with(vec![(key.into(), text("v"))])),
+            Err(ProfileError::InvalidMetadata(key.into())),
+            "{key:?}"
+        );
+    }
+    assert_eq!(
+        profile.new_note_with(
+            "Note",
+            "x",
+            NOW,
+            &with(vec![
+                ("created".into(), text("1")),
+                ("created".into(), text("2"))
+            ])
+        ),
+        Err(ProfileError::InvalidMetadata("created".into()))
+    );
+    profile.custom_types.push(ObjectType {
+        name: "Note".into(),
+        folder: String::new(),
+        file_name: "{{title}}".into(),
+        metadata: Vec::new(),
+        required: Vec::new(),
+        template: String::new(),
+        additional_properties: true,
+    });
+    let note = profile
+        .new_note_with("Note", "x", NOW, &with(vec![("mood".into(), text("good"))]))
+        .unwrap();
+    assert_eq!(note.source, "---\nmood: good\n---\n# x\n");
 }

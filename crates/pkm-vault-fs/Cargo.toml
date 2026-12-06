@@ -8,7 +8,9 @@ publish = false
 cap-fs-ext = "4"
 cap-std = "4"
 cap-tempfile = "4"
+jiff = "1"
 pkm-core = { path = "../pkm-core" }
+pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

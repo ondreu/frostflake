@@ -70,6 +70,9 @@ pub struct ObjectType {
     /// The body after the frontmatter.
     #[serde(default)]
     pub template: String,
+    /// Whether callers may set properties the type does not declare.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub additional_properties: bool,
 }
 
 fn default_file_name() -> String {
@@ -109,7 +112,25 @@ pub struct LocalTime {
 pub struct NewNote {
     pub path: String,
     pub source: String,
+    /// The properties written, after variables and the caller's values.
+    pub metadata: Vec<(String, Value)>,
+    /// Required properties that are still empty. Agents' creates are
+    /// refused while any is; the apps may create the note and ask for them.
+    pub missing_required: Vec<String>,
 }
+
+/// What the caller adds to a type's defaults.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Additions {
+    /// Property values, taken literally (no variables); they replace the
+    /// type's default for the key, lists included.
+    pub metadata: Vec<(String, Value)>,
+    /// Text after the template.
+    pub body: Option<String>,
+}
+
+/// Properties the note's identity depends on; callers cannot set them.
+pub const RESERVED_KEYS: [&str; 2] = ["title", "type"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProfileError {
@@ -125,6 +146,10 @@ pub enum ProfileError {
     InvalidFolder(String),
     /// A slider is above [`MAX_LEVEL`].
     InvalidLevel,
+    /// The caller set properties the type does not declare.
+    UnknownMetadata(Vec<String>),
+    /// The caller set a reserved property or an unusable key.
+    InvalidMetadata(String),
 }
 
 impl std::fmt::Display for ProfileError {
@@ -144,6 +169,10 @@ impl std::fmt::Display for ProfileError {
                 write!(formatter, "{folder:?} is not a folder in the vault")
             }
             Self::InvalidLevel => write!(formatter, "slider values run from 0 to {MAX_LEVEL}"),
+            Self::UnknownMetadata(keys) => {
+                write!(formatter, "the type does not declare {}", keys.join(", "))
+            }
+            Self::InvalidMetadata(key) => write!(formatter, "{key:?} cannot be set"),
         }
     }
 }
@@ -322,6 +351,7 @@ impl Profile {
             metadata,
             required,
             template,
+            additional_properties: false,
         }
     }
 
@@ -331,6 +361,19 @@ impl Profile {
         type_name: &str,
         title: &str,
         now: LocalTime,
+    ) -> Result<NewNote, ProfileError> {
+        self.new_note_with(type_name, title, now, &Additions::default())
+    }
+
+    /// Like [`Profile::new_note`], with the caller's property values and
+    /// body. Only declared properties may be set, unless the type allows
+    /// additional ones; `title` and `type` never.
+    pub fn new_note_with(
+        &self,
+        type_name: &str,
+        title: &str,
+        now: LocalTime,
+        additions: &Additions,
     ) -> Result<NewNote, ProfileError> {
         self.check()?;
         let kind = self
@@ -369,29 +412,76 @@ impl Profile {
         } else {
             format!("{folder}/{name}.md")
         };
+        // The type's defaults with variables expanded, then the caller's
+        // literal values in their place or, when allowed, after them.
+        let mut metadata: Vec<(String, Value)> = Vec::with_capacity(kind.metadata.len());
+        for (key, value) in &kind.metadata {
+            let value = match value {
+                Value::Text(pattern) => Value::Text(expand(pattern, &variables, str::to_owned)?),
+                Value::List(items) => Value::List(
+                    items
+                        .iter()
+                        .map(|item| expand(item, &variables, str::to_owned))
+                        .collect::<Result<_, _>>()?,
+                ),
+            };
+            metadata.push((key.clone(), value));
+        }
+        let mut unknown = Vec::new();
+        for (key, value) in &additions.metadata {
+            if RESERVED_KEYS.contains(&key.as_str())
+                || key.trim().is_empty()
+                || key.chars().any(char::is_control)
+                || additions
+                    .metadata
+                    .iter()
+                    .filter(|(other, _)| other == key)
+                    .count()
+                    > 1
+            {
+                return Err(ProfileError::InvalidMetadata(key.clone()));
+            }
+            match metadata.iter_mut().find(|(declared, _)| declared == key) {
+                Some((_, slot)) => *slot = value.clone(),
+                None if kind.additional_properties => metadata.push((key.clone(), value.clone())),
+                None => unknown.push(key.clone()),
+            }
+        }
+        if !unknown.is_empty() {
+            return Err(ProfileError::UnknownMetadata(unknown));
+        }
+        let missing_required = kind
+            .required
+            .iter()
+            .filter(|key| {
+                metadata
+                    .iter()
+                    .find(|(declared, _)| declared == *key)
+                    .is_none_or(|(_, value)| match value {
+                        Value::Text(text) => text.trim().is_empty(),
+                        Value::List(items) => items.iter().all(|item| item.trim().is_empty()),
+                    })
+            })
+            .cloned()
+            .collect();
         let mut source = String::new();
-        if !kind.metadata.is_empty() {
+        if !metadata.is_empty() {
             source.push_str("---\n");
-            for (key, value) in &kind.metadata {
+            for (key, value) in &metadata {
                 source.push_str(&yaml_key(key));
                 source.push(':');
                 match value {
-                    Value::Text(pattern) => {
-                        let value = expand(pattern, &variables, str::to_owned)?;
-                        if !value.is_empty() {
+                    Value::Text(text) => {
+                        if !text.is_empty() {
                             source.push(' ');
-                            source.push_str(&yaml_scalar(&value));
+                            source.push_str(&yaml_scalar(text));
                         }
                     }
                     Value::List(items) if items.is_empty() => source.push_str(" []"),
                     Value::List(items) => {
                         for item in items {
                             source.push_str("\n  - ");
-                            source.push_str(&yaml_scalar(&expand(
-                                item,
-                                &variables,
-                                str::to_owned,
-                            )?));
+                            source.push_str(&yaml_scalar(item));
                         }
                     }
                 }
@@ -402,12 +492,26 @@ impl Profile {
         source.push_str("# ");
         source.push_str(title);
         source.push('\n');
-        let body = expand(&kind.template, &variables, str::to_owned)?;
-        if !body.is_empty() {
+        let template = expand(&kind.template, &variables, str::to_owned)?;
+        if !template.is_empty() {
             source.push('\n');
-            source.push_str(&body);
+            source.push_str(&template);
         }
-        Ok(NewNote { path, source })
+        if let Some(body) = additions.body.as_deref().filter(|body| !body.is_empty()) {
+            if !source.ends_with("\n\n") {
+                source.push('\n');
+            }
+            source.push_str(body);
+            if !body.ends_with('\n') {
+                source.push('\n');
+            }
+        }
+        Ok(NewNote {
+            path,
+            source,
+            metadata,
+            missing_required,
+        })
     }
 
     /// The required properties `frontmatter` (key to value, as read from a

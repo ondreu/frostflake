@@ -17,6 +17,7 @@ pub const SYNC_POINTS: &[&str] = &[
     // After the change is visible.
     "note_directory",
     "created_directory",
+    "created_folder",
     "journal_directory",
     "move_directories",
 ];

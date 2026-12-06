@@ -6,8 +6,9 @@ use pkm_core::{EditError, Note, Revision};
 use pkm_retrieval::PassageEmbedder;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    Backlink, BatchRequest, Citation, DenseState, FileAuditLog, FolderScope, IndexStatus, ListKind,
-    NoteMetadata, NoteRange, TaskQuery, TaskStateFilter, Vault, VaultError,
+    Backlink, BatchItem, BatchOperation, BatchRequest, Citation, DenseState, FileAuditLog,
+    FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange, TaskQuery, TaskStateFilter, Vault,
+    VaultError,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -35,6 +36,36 @@ struct ReadNote {
     include_metadata: Option<bool>,
     /// Add up to 50 links from other notes that resolve to this note.
     include_backlinks: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateNote {
+    /// A type name from list_note_types.
+    note_type: String,
+    /// The note's title; the type turns it into the file name.
+    title: String,
+    /// Properties the type declares (never title or type), as text, numbers,
+    /// true or false, or lists of those; a list replaces the type's default.
+    #[serde(default)]
+    metadata: serde_json::Map<String, serde_json::Value>,
+    /// Markdown after the type's template.
+    body: Option<String>,
+    /// Your ID for this create (letters, digits, `-`, `_`). Resending the
+    /// same request with the same batch_id reports the first outcome and
+    /// never makes a second note; a different request needs a new ID.
+    batch_id: String,
+    /// The local time for date variables, RFC 3339 with the UTC offset
+    /// (2026-03-07T09:05:00+01:00). Default: now in time_zone, or in the
+    /// server's zone.
+    now: Option<String>,
+    /// An IANA time zone (Europe/Prague) for the default now.
+    time_zone: Option<String>,
+    /// Why you create this note, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+    /// Plan only: report the path, properties, and missing required
+    /// properties without writing anything.
+    dry_run: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -266,6 +297,7 @@ impl Server {
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
+            tool_router.remove_route("create_note");
         }
         if !allow_write || !vault.can_recover() {
             for name in [
@@ -544,6 +576,44 @@ impl Server {
     }
 
     #[tool(
+        description = "List the note types of this vault's profile, which create_note uses: for each its folder and file name patterns, properties with defaults, required properties, template, whether other properties are allowed, an example path, and whether this client may create it (available). Patterns use variables such as {{title}}, {{date}}, {{year}}, and {{month}}. profile_hash identifies the profile; the desktop and web apps show the same hash for the same profile. Types cannot be changed through MCP.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_note_types(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let can_create = self.allow_write && vault.can_batch();
+        let result = tokio::task::spawn_blocking(move || note_types(&vault, can_create))
+            .await
+            .map_err(|_| ErrorData::internal_error("Note type task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Create a note of a type from list_note_types, placed and filled in by the vault profile: folder (created when missing), file name, properties, and template, with date variables from now. Pass only properties the type declares; every required property must have a value (missing_required otherwise). A note with the same name anywhere in the vault is an error (exists or equivalent_exists with related_path), never a second note: link to or edit that note instead. Use dry_run to see the path and properties first. Returns the path, revision, properties used, now, and time zone. After an interrupted reply or sync_failed, resend the exact request with the same batch_id.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn create_note(
+        &self,
+        Parameters(input): Parameters<CreateNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let dry_run = input.dry_run.unwrap_or(false);
+        let result = tokio::task::spawn_blocking(move || create_typed(&vault, input))
+            .await
+            .map_err(|_| ErrorData::internal_error("Create note task failed", None))?;
+        if dry_run {
+            vault_result(result)
+        } else {
+            self.written(vault_result(result))
+        }
+    }
+
+    #[tool(
         description = "List saved recovery records from the Linux test vault.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -678,6 +748,136 @@ impl Server {
 )]
 impl ServerHandler for Server {}
 
+/// The SHA-256 of the profile's JSON, so clients can tell whether they
+/// share one profile.
+fn profile_hash(profile: &pkm_profile::Profile) -> String {
+    let text = serde_json::to_string(profile).unwrap_or_default();
+    Note::from_source(text).revision().to_string()
+}
+
+fn may_write(vault: &Vault, path: &str) -> bool {
+    vault
+        .write_scope()
+        .or(vault.read_scope())
+        .is_none_or(|scope| scope.contains(path))
+}
+
+fn note_types(vault: &Vault, can_create: bool) -> Result<serde_json::Value, VaultError> {
+    let profile = vault.profile();
+    let now = pkm_vault_fs::resolve_now(None, None)?;
+    let empty = serde_json::Map::new();
+    let mut types = Vec::new();
+    for kind in profile.object_types() {
+        let example = vault
+            .plan_note("example", &kind.name, "Example", &empty, None, &now)
+            .ok()
+            .map(|note| note.path);
+        let available = can_create
+            && example
+                .as_deref()
+                .is_some_and(|path| may_write(vault, path));
+        let metadata: Vec<_> = kind
+            .metadata
+            .iter()
+            .map(|(key, value)| json!({"key": key, "default": value}))
+            .collect();
+        types.push(json!({
+            "name": kind.name,
+            "folder": kind.folder,
+            "file_name": kind.file_name,
+            "metadata": metadata,
+            "required": kind.required,
+            "template": kind.template,
+            "additional_properties": kind.additional_properties,
+            "example_path": example,
+            "available": available,
+        }));
+    }
+    Ok(json!({
+        "profile_hash": profile_hash(profile),
+        "preset": profile.preset.label(),
+        "nesting": profile.nesting,
+        "structure": profile.structure,
+        "variables": pkm_profile::VARIABLES,
+        "types": types,
+    }))
+}
+
+fn create_typed(vault: &Arc<Vault>, input: CreateNote) -> Result<serde_json::Value, VaultError> {
+    let CreateNote {
+        note_type,
+        title,
+        metadata,
+        body,
+        batch_id,
+        now,
+        time_zone,
+        reason,
+        dry_run,
+    } = input;
+    let mut request = BatchRequest {
+        batch_id,
+        items: vec![BatchItem {
+            item_id: "note".into(),
+            path: String::new(),
+            operation: BatchOperation::CreateNote {
+                note_type: note_type.clone(),
+                title: title.clone(),
+                metadata: metadata.clone(),
+                body: body.clone(),
+            },
+        }],
+        reason,
+        now,
+        time_zone: time_zone.clone(),
+    };
+    let describe = |now: &str, mut value: serde_json::Value| -> Result<_, VaultError> {
+        let planned =
+            vault.plan_note("note", &note_type, &title, &metadata, body.as_deref(), now)?;
+        let used: serde_json::Map<_, _> = planned
+            .metadata
+            .iter()
+            .map(|(key, value)| (key.clone(), json!(value)))
+            .collect();
+        let object = value.as_object_mut().expect("an object");
+        object.insert("note_type".into(), json!(note_type));
+        object.insert("metadata_used".into(), json!(used));
+        object.insert("now".into(), json!(now));
+        object.insert(
+            "time_zone".into(),
+            json!(pkm_vault_fs::time_zone_of(now).or(time_zone.clone())),
+        );
+        if !planned.missing_required.is_empty() {
+            object.insert("missing_required".into(), json!(planned.missing_required));
+        }
+        Ok(value)
+    };
+    if dry_run.unwrap_or(false) {
+        let now = pkm_vault_fs::resolve_now(request.now.as_deref(), request.time_zone.as_deref())?;
+        let planned =
+            vault.plan_note("note", &note_type, &title, &metadata, body.as_deref(), &now)?;
+        if !planned.missing_required.is_empty() {
+            return describe(
+                &now,
+                json!({"status": "missing_required", "path": planned.path}),
+            );
+        }
+        request.now = Some(now.clone());
+        let preview = vault.preview_batch(&request)?;
+        let item = serde_json::to_value(&preview.items[0]).map_err(io::Error::other)?;
+        return describe(&now, item);
+    }
+    let result = vault.apply_batch(request)?;
+    let now = result.now.clone().unwrap_or_default();
+    let item = &result.items[0];
+    let status = index_after_write(vault, vec![item.path.clone()]);
+    let mut value = describe(&now, serde_json::to_value(item).map_err(io::Error::other)?)?;
+    if let Some(status) = status {
+        value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+    }
+    Ok(value)
+}
+
 fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolResult, ErrorData> {
     let error = match result {
         Ok(snapshot) => {
@@ -697,6 +897,11 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
                 Read the note to check it. For apply_batch, resend the exact request with the same \
                 batch_id to learn each item's outcome; do not start a new batch_id for it.",
         }),
+        Err(VaultError::NoteType {
+            item_id,
+            code,
+            message,
+        }) => json!({"error": code, "item_id": item_id, "message": message}),
         Err(error) => json!({"error": error.code()}),
     };
     Ok(CallToolResult::structured_error(error))
@@ -712,10 +917,11 @@ struct Arguments {
     allowed_origins: Vec<String>,
     check: bool,
     sync: Option<PathBuf>,
+    profile: Option<PathBuf>,
 }
 
 const USAGE: &str = "usage: pkm-mcp VAULT [--allow-write] [--read-scope FOLDER]... [--write-scope FOLDER]... \
-     [--http ADDRESS:PORT [--allowed-host HOST]... [--allowed-origin ORIGIN]...] [--sync SETTINGS_FILE]\n\
+     [--http ADDRESS:PORT [--allowed-host HOST]... [--allowed-origin ORIGIN]...] [--sync SETTINGS_FILE] [--profile PROFILE_FILE]\n\
      or: pkm-mcp VAULT --check   (report unfinished writes in the state named by \
      PKM_BATCH_STATE or PKM_TEST_RECOVERY_STATE and PKM_AUDIT_LOG; exit 3 unless clean)";
 
@@ -736,6 +942,7 @@ fn arguments() -> io::Result<Arguments> {
         allowed_origins: Vec::new(),
         check: false,
         sync: None,
+        profile: None,
     };
     while let Some(flag) = args.next() {
         let mut folder = || {
@@ -755,6 +962,9 @@ fn arguments() -> io::Result<Arguments> {
             Some("--check") if !parsed.check => parsed.check = true,
             Some("--sync") if parsed.sync.is_none() => {
                 parsed.sync = Some(args.next().ok_or_else(invalid)?.into());
+            }
+            Some("--profile") if parsed.profile.is_none() => {
+                parsed.profile = Some(args.next().ok_or_else(invalid)?.into());
             }
             _ => return Err(invalid()),
         }
@@ -904,6 +1114,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         allowed_origins,
         check,
         sync,
+        profile,
     } = arguments()?;
     if check {
         return check_state(path);
@@ -931,6 +1142,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         session_state("PKM_TEST_RECOVERY_STATE"),
     )?;
     let mut vault = vault;
+    if let Some(file) = profile {
+        // The vault profile lives in app config, outside the vault.
+        let text = std::fs::read(&file)?;
+        let profile: pkm_profile::Profile = serde_json::from_slice(&text)
+            .map_err(|error| format!("profile {}: {error}", file.display()))?;
+        profile
+            .check()
+            .map_err(|error| format!("profile {}: {error}", file.display()))?;
+        eprintln!("pkm-mcp: vault profile {}", profile_hash(&profile));
+        vault.set_profile(profile);
+    }
     vault.set_scopes(scope(&read_scope)?, scope(&write_scope)?)?;
     let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "mcp".into());
     let vault_id = pkm_vault_fs::vault_id(&path);
