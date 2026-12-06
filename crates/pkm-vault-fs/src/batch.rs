@@ -178,6 +178,56 @@ pub(crate) struct BatchStore {
 }
 
 impl BatchStore {
+    /// Lists unfinished journals of this vault for [`Vault::check_state`].
+    pub(crate) fn check(&self, check: &mut crate::check::StateCheck) -> io::Result<()> {
+        let prefix = format!("{}-", self.namespace);
+        let mut names: Vec<String> = Vec::new();
+        for entry in self.directory.entries()? {
+            let name = entry?.file_name();
+            if crate::check::is_name(&name, &prefix, ".json") {
+                names.extend(name.to_str().map(str::to_owned));
+            }
+        }
+        names.sort();
+        for name in names {
+            let journal = match self.load(&name) {
+                Ok(Some(journal)) => journal,
+                Ok(None) => continue,
+                Err(_) => {
+                    check.damaged.push(name);
+                    continue;
+                }
+            };
+            let mut unstarted = false;
+            for (index, entry) in journal.entries.iter().enumerate() {
+                match entry {
+                    Some(Entry::Pending {
+                        after_revision,
+                        recovery_id,
+                        link_revisions,
+                    }) => check
+                        .pending_batch_items
+                        .push(crate::check::PendingBatchItem {
+                            journal: name.clone(),
+                            index,
+                            after_revision: after_revision.clone(),
+                            recovery_id: recovery_id.clone(),
+                            link_notes: link_revisions
+                                .iter()
+                                .map(|(path, _)| path.clone())
+                                .collect(),
+                        }),
+                    Some(Entry::Done(_)) => {}
+                    None => unstarted = true,
+                }
+            }
+            if unstarted {
+                check.unstarted_batch_journals.push(name);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             directory: self.directory.try_clone()?,
@@ -612,6 +662,7 @@ impl Vault {
                                 link_revisions: planned.link_revisions.clone(),
                             });
                             store.save(&name, &journal)?;
+                            crate::crash_point("batch_pending");
                             match self.apply_move(
                                 &planned,
                                 (&request.batch_id, &item.item_id),
@@ -636,6 +687,7 @@ impl Vault {
                             link_revisions: Vec::new(),
                         });
                         store.save(&name, &journal)?;
+                        crate::crash_point("batch_pending");
                         let planned = prepared.planned_write(&item, &request.batch_id, reason);
                         let applied = self.audited(
                             planned,
@@ -655,6 +707,9 @@ impl Vault {
                 }
             };
             if !matches!(journal.entries[index], Some(Entry::Done(_))) {
+                if matches!(outcome, BatchOutcome::Applied { .. }) {
+                    crate::crash_point("batch_applied");
+                }
                 journal.entries[index] = Some(Entry::Done(outcome.clone()));
                 store.save(&name, &journal)?;
             }

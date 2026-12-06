@@ -18,6 +18,7 @@ use staging::StagedFile;
 mod access;
 mod audit;
 mod batch;
+mod check;
 mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
@@ -40,6 +41,7 @@ pub use batch::{
     BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
     PreviewOutcome,
 };
+pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use moves::LinkUpdate;
@@ -57,6 +59,31 @@ pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
 pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Crash points for interruption tests, debug builds only: when
+/// `PKM_TEST_CRASH_AT` names this point, the process aborts here without
+/// unwinding, as a `kill -9` would. Release builds ignore the variable.
+pub const CRASH_POINTS: &[&str] = &[
+    "staged",
+    "audit_intent",
+    "audit_written",
+    "batch_pending",
+    "batch_applied",
+    "recovery_prepared",
+    "recovery_exchanged",
+    "move_renamed",
+    "move_link_updated",
+];
+
+#[inline]
+pub(crate) fn crash_point(name: &'static str) {
+    debug_assert!(CRASH_POINTS.contains(&name));
+    #[cfg(debug_assertions)]
+    if std::env::var("PKM_TEST_CRASH_AT").is_ok_and(|point| point == name) {
+        eprintln!("pkm: aborting at crash point {name}");
+        std::process::abort();
+    }
+}
 
 #[derive(Debug)]
 pub enum VaultError {
@@ -350,6 +377,7 @@ impl Vault {
         let edited = note.apply_edit(expected_revision, range, replacement)?;
         if edited != note {
             let staged = stage_note(&directory, &edited, &original)?;
+            crash_point("staged");
             commit_note(staged, &directory, name, expected_revision)?;
         }
         Ok(EditReceipt {

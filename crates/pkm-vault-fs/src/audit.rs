@@ -206,7 +206,9 @@ impl Vault {
             .sink
             .append(&audit.record(&planned, AuditPhase::Intent, &pair_id))
             .map_err(|_| VaultError::AuditUnavailable)?;
+        crate::crash_point("audit_intent");
         let result = write();
+        crate::crash_point("audit_written");
         let mut record = audit.record(&planned, AuditPhase::Result, &pair_id);
         match &result {
             Ok(value) => {

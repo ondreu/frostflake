@@ -166,10 +166,14 @@ impl RecoveryStore {
         }
         let id = recovery_id.unwrap_or_else(Self::new_id);
         let prepared = self.prepare_with_id(id, path, &base, &original, &proposed)?;
+        crate::crash_point("recovery_prepared");
         prepared
             .verify_target(&directory, name)
             .and_then(|()| Ok(prepared.exchange(&directory, name)?))
-            .and_then(|()| prepared.finish(vault, &directory))
+            .and_then(|()| {
+                crate::crash_point("recovery_exchanged");
+                prepared.finish(vault, &directory)
+            })
             .map_err(|_| VaultError::RecoveryRequired {
                 id: prepared.id.clone(),
             })?;
@@ -370,6 +374,46 @@ impl RecoveryStore {
         marker.replace(ACKNOWLEDGED)?;
         sync_directory(&record.directory)?;
         record.report(vault)
+    }
+
+    /// Lists records needing attention for [`Vault::check_state`].
+    pub(super) fn check(
+        &self,
+        vault: &Vault,
+        check: &mut crate::check::StateCheck,
+    ) -> Result<(), VaultError> {
+        let mut names: Vec<String> = Vec::new();
+        for entry in self.state.entries()? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                names.extend(entry.file_name().to_str().map(str::to_owned));
+            }
+        }
+        names.sort();
+        for name in names {
+            if name.starts_with(QUARANTINE) {
+                check.quarantined_recovery.push(name);
+            } else if name.starts_with(".preparing-") {
+                check.unpublished_recovery.push(name);
+            } else if Uuid::try_parse(&name).is_ok_and(|uuid| uuid.simple().to_string() == name) {
+                let report = match self.load(&name) {
+                    Ok(Some(record)) => record.report(vault),
+                    Ok(None) => continue,
+                    Err(error) => Err(error),
+                };
+                match report {
+                    // An acknowledged `prepared` record was abandoned.
+                    Ok(report)
+                        if report.status != RecoveryStatus::Applied && !report.acknowledged =>
+                    {
+                        check.recovery_needing_review.push(name);
+                    }
+                    Ok(_) => {}
+                    Err(_) => check.damaged.push(name),
+                }
+            }
+        }
+        Ok(())
     }
 
     /// See [`Vault::prune_recovery`]. The caller holds the write locks.

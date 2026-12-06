@@ -225,6 +225,7 @@ impl Vault {
             },
             |_| None,
         )?;
+        crate::crash_point("move_renamed");
         let mut grouped: BTreeMap<&str, Vec<&LinkUpdate>> = BTreeMap::new();
         for update in &planned.updates {
             grouped.entry(&update.path).or_default().push(update);
@@ -237,6 +238,7 @@ impl Vault {
             {
                 conflicts.push(path.to_owned());
             }
+            crate::crash_point("move_link_updated");
         }
         Ok(conflicts)
     }

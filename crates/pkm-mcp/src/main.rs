@@ -609,10 +609,13 @@ struct Arguments {
     http: Option<std::net::SocketAddr>,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
+    check: bool,
 }
 
 const USAGE: &str = "usage: pkm-mcp VAULT [--allow-write] [--read-scope FOLDER]... [--write-scope FOLDER]... \
-     [--http ADDRESS:PORT [--allowed-host HOST]... [--allowed-origin ORIGIN]...]";
+     [--http ADDRESS:PORT [--allowed-host HOST]... [--allowed-origin ORIGIN]...]\n\
+     or: pkm-mcp VAULT --check   (report unfinished writes in the state named by \
+     PKM_BATCH_STATE or PKM_TEST_RECOVERY_STATE and PKM_AUDIT_LOG; exit 3 unless clean)";
 
 fn arguments() -> io::Result<Arguments> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
@@ -629,6 +632,7 @@ fn arguments() -> io::Result<Arguments> {
         http: None,
         allowed_hosts: Vec::new(),
         allowed_origins: Vec::new(),
+        check: false,
     };
     while let Some(flag) = args.next() {
         let mut folder = || {
@@ -645,6 +649,7 @@ fn arguments() -> io::Result<Arguments> {
             }
             Some("--allowed-host") => parsed.allowed_hosts.push(folder()?),
             Some("--allowed-origin") => parsed.allowed_origins.push(folder()?),
+            Some("--check") if !parsed.check => parsed.check = true,
             _ => return Err(invalid()),
         }
     }
@@ -654,6 +659,17 @@ fn arguments() -> io::Result<Arguments> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "--allowed-host and --allowed-origin need --http",
+        ));
+    }
+    if parsed.check
+        && (parsed.allow_write
+            || parsed.http.is_some()
+            || !parsed.read_scope.is_empty()
+            || !parsed.write_scope.is_empty())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--check takes no other flags",
         ));
     }
     if !parsed.write_scope.is_empty() && !parsed.allow_write {
@@ -671,6 +687,24 @@ fn scope(folders: &[String]) -> Result<Option<FolderScope>, VaultError> {
     } else {
         FolderScope::new(folders).map(Some)
     }
+}
+
+/// Prints a read-only check of the write state and exits with status 3
+/// unless it is clean.
+fn check_state(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    let state = |name| env::var_os(name).map(PathBuf::from);
+    let vault = Vault::open_session(
+        path,
+        state("PKM_BATCH_STATE"),
+        state("PKM_TEST_RECOVERY_STATE"),
+    )?;
+    let audit = state("PKM_AUDIT_LOG");
+    let report = vault.check_state(audit.as_deref())?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    if !report.clean {
+        std::process::exit(3);
+    }
+    Ok(())
 }
 
 enum Credentials {
@@ -761,7 +795,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         http,
         allowed_hosts,
         allowed_origins,
+        check,
     } = arguments()?;
+    if check {
+        return check_state(path);
+    }
     // Read the credentials before opening anything, so a bad file fails fast.
     let credentials = match http {
         Some(_) => Some(http_credentials()?),
