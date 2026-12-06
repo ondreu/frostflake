@@ -254,6 +254,18 @@ async def batch_smoke(command, root):
         expired = await client.tool("search", {"query": "UPDATED résumé review", "limit": 1, "cursor": cursor})
         assert expired["structuredContent"] == {"error": "cursor_expired"}, expired
         assert sorted(path.name for path in root.iterdir()) == ["Résumé Review.md", "Today.md"]
+        body = daily.read_bytes()
+        current = (await client.tool("read_note", {"path": daily.name}))["structuredContent"]
+        meta = {"batch_id": "frontmatter", "items": [{"item_id": "tags", "path": daily.name, "operation": {
+            "kind": "set_frontmatter", "expected_revision": current["revision"],
+            "set": {"tags": ["daily", "review"], "reviewed": True}}}]}
+        tagged = (await client.tool("apply_batch", meta))["structuredContent"]
+        assert tagged["items"][0]["status"] == "applied", tagged
+        header = "\ufeff---\r\nreviewed: true\r\ntags: [daily, review]\r\n---\r\n".encode()
+        assert daily.read_bytes() == header + body[3:], daily.read_bytes()
+        found = (await client.tool("search", {"query": "review", "tags": ["review"]}))["structuredContent"]
+        assert {hit["citation"]["path"] for hit in found["hits"]} == {daily.name}, found
+        assert (await client.tool("apply_batch", meta))["structuredContent"] == tagged
 
 
 async def recovery_smoke(command, root):

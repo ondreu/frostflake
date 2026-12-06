@@ -53,6 +53,14 @@ pub enum BatchOperation {
         expected_revision: String,
         line: String,
     },
+    /// Sets and removes top-level frontmatter keys; every other byte stays.
+    SetFrontmatter {
+        expected_revision: String,
+        #[serde(default)]
+        set: serde_json::Map<String, serde_json::Value>,
+        #[serde(default)]
+        remove: Vec<String>,
+    },
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -405,6 +413,42 @@ impl Vault {
                 }
                 (expected_revision, None, None, line)
             }
+            BatchOperation::SetFrontmatter {
+                expected_revision,
+                set,
+                remove,
+            } => {
+                let base: Revision = expected_revision
+                    .parse()
+                    .map_err(|_| item.rejected("invalid_revision", None, None))?;
+                let current = self.read_note(path).map_err(|error| item.failure(error))?;
+                if current.revision() != base {
+                    return Err(item.failure(
+                        EditError::StaleRevision {
+                            actual: current.revision(),
+                        }
+                        .into(),
+                    ));
+                }
+                let edit = pkm_retrieval::metadata::edit_frontmatter(current.source(), set, remove)
+                    .map_err(|reason| item.rejected(reason, None, None))?;
+                let Some(edit) = edit else {
+                    return Err(BatchOutcome::Skipped {
+                        reason: "unchanged".into(),
+                        revision: Some(base.to_string()),
+                    });
+                };
+                let note = current
+                    .apply_edit(base, edit.start_byte..edit.end_byte, &edit.replacement)
+                    .map_err(|error| item.failure(error.into()))?;
+                return Ok(Prepared::Edit {
+                    note,
+                    base,
+                    start: edit.start_byte,
+                    end: edit.end_byte,
+                    replacement: edit.replacement,
+                });
+            }
         };
         let base: Revision = expected
             .parse()
@@ -575,6 +619,9 @@ impl BatchItem {
             }
             | BatchOperation::AppendTask {
                 expected_revision, ..
+            }
+            | BatchOperation::SetFrontmatter {
+                expected_revision, ..
             } => Some(expected_revision.clone()),
         };
         BatchOutcome::Rejected {
@@ -606,6 +653,74 @@ impl BatchItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_frontmatter_edits_keys_replays_and_refuses_unsafe_notes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        let text = "\u{feff}---\r\n# keep me\r\nstatus: draft\r\n---\r\n# Pump\r\nBody\r\n";
+        fs::write(root.path().join("Pump.md"), text)?;
+        fs::write(root.path().join("Broken.md"), "---\ntags: [x\n---\nBody\n")?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let base = vault.read_note("Pump.md")?.revision().to_string();
+        let broken = vault.read_note("Broken.md")?.revision().to_string();
+        let set = |value: serde_json::Value| value.as_object().cloned().unwrap();
+        let request = BatchRequest {
+            batch_id: "frontmatter".into(),
+            items: vec![
+                BatchItem {
+                    item_id: "pump".into(),
+                    path: "Pump.md".into(),
+                    operation: BatchOperation::SetFrontmatter {
+                        expected_revision: base.clone(),
+                        set: set(serde_json::json!({"status": "reviewed", "tags": ["ops"]})),
+                        remove: vec![],
+                    },
+                },
+                BatchItem {
+                    item_id: "broken".into(),
+                    path: "Broken.md".into(),
+                    operation: BatchOperation::SetFrontmatter {
+                        expected_revision: broken,
+                        set: set(serde_json::json!({"status": "x"})),
+                        remove: vec![],
+                    },
+                },
+            ],
+        };
+        let first = serde_json::to_value(vault.apply_batch(request)?)?;
+        assert_eq!(first["items"][0]["status"], "applied", "{first}");
+        assert_eq!(first["items"][1]["status"], "rejected", "{first}");
+        assert_eq!(
+            first["items"][1]["reason"], "invalid_frontmatter",
+            "{first}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("Pump.md"))?,
+            "\u{feff}---\r\n# keep me\r\nstatus: reviewed\r\ntags: [ops]\r\n---\r\n# Pump\r\nBody\r\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("Broken.md"))?,
+            "---\ntags: [x\n---\nBody\n"
+        );
+        // A stale revision is a conflict and leaves the note unchanged.
+        let stale = serde_json::to_value(vault.apply_batch(BatchRequest {
+            batch_id: "frontmatter-stale".into(),
+            items: vec![BatchItem {
+                item_id: "pump".into(),
+                path: "Pump.md".into(),
+                operation: BatchOperation::SetFrontmatter {
+                    expected_revision: base,
+                    set: serde_json::Map::new(),
+                    remove: vec!["status".into()],
+                },
+            }],
+        })?)?;
+        assert_eq!(stale["items"][0]["reason"], "conflict", "{stale}");
+        assert!(fs::read_to_string(root.path().join("Pump.md"))?.contains("status: reviewed"));
+        Ok(())
+    }
 
     #[test]
     fn recovers_a_pending_write_after_reopening_the_journal()

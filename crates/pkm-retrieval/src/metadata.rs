@@ -361,6 +361,222 @@ pub fn links(source: &str) -> Vec<Link> {
     found
 }
 
+/// A byte-range replacement that applies a frontmatter edit.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FrontmatterEdit {
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub replacement: String,
+}
+
+const YAML_WORDS: &[&str] = &[
+    "true", "false", "null", "yes", "no", "on", "off", "y", "n", "~",
+];
+
+fn plain_safe(text: &str) -> bool {
+    let Some(first) = text.chars().next() else {
+        return false;
+    };
+    first.is_alphanumeric()
+        && !text.ends_with(' ')
+        && text
+            .chars()
+            .all(|character| character.is_alphanumeric() || " _-./".contains(character))
+        && !YAML_WORDS.contains(&text.to_lowercase().as_str())
+        && text.parse::<f64>().is_err()
+}
+
+/// Writes a JSON value as one line of YAML flow syntax.
+fn yaml_inline(value: &Value) -> String {
+    match value {
+        Value::String(text) if plain_safe(text) => text.clone(),
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(yaml_inline).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Object(object) => format!(
+            "{{{}}}",
+            object
+                .iter()
+                .map(|(key, value)| format!("{}: {}", yaml_key(key), yaml_inline(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        // JSON scalars are valid YAML 1.2 flow scalars.
+        other => other.to_string(),
+    }
+}
+
+fn yaml_key(key: &str) -> String {
+    if plain_safe(key) {
+        key.to_owned()
+    } else {
+        Value::String(key.to_owned()).to_string()
+    }
+}
+
+/// The top-level key a frontmatter line starts, if any.
+fn line_key(line: &str) -> Option<String> {
+    if line.starts_with([' ', '\t', '#', '-']) || line.is_empty() {
+        return None;
+    }
+    let (key, rest) = if let Some(quoted) = line.strip_prefix('"') {
+        let close = quoted.find('"')?;
+        (quoted[..close].to_owned(), &quoted[close + 1..])
+    } else if let Some(quoted) = line.strip_prefix('\'') {
+        let close = quoted.find('\'')?;
+        (quoted[..close].to_owned(), &quoted[close + 1..])
+    } else {
+        let colon = line.find(':')?;
+        (line[..colon].trim_end().to_owned(), &line[colon..])
+    };
+    let rest = rest.trim_start_matches(' ');
+    let after = rest.strip_prefix(':')?;
+    (after.is_empty() || after.starts_with([' ', '\t'])).then_some(key)
+}
+
+/// Sets and removes top-level frontmatter keys while keeping every other
+/// byte, including comments and the formatting of untouched keys. A note
+/// without frontmatter gets a new block at its start. Returns `Ok(None)` when
+/// nothing would change. Errors name the reason: `invalid_frontmatter` when
+/// the current block is not a YAML mapping, `duplicate_key` when a key to
+/// change appears twice, `invalid_key` for an empty key or one with a line
+/// break, and `unrepresentable` when the result would not read back as
+/// requested.
+pub fn edit_frontmatter(
+    source: &str,
+    set: &Map<String, Value>,
+    remove: &[String],
+) -> Result<Option<FrontmatterEdit>, &'static str> {
+    if set
+        .keys()
+        .chain(remove)
+        .any(|key| key.trim().is_empty() || key.contains(['\r', '\n']) || key != key.trim())
+    {
+        return Err("invalid_key");
+    }
+    let newline = source
+        .find('\n')
+        .filter(|offset| source[..*offset].ends_with('\r'))
+        .map_or("\n", |_| "\r\n");
+    let all = lines(source);
+    let edit = match frontmatter_close(&all) {
+        None => {
+            if set.is_empty() {
+                return Ok(None);
+            }
+            let bom = if source.starts_with('\u{feff}') { 3 } else { 0 };
+            let mut block = format!("---{newline}");
+            for (key, value) in set {
+                block.push_str(&format!(
+                    "{}: {}{newline}",
+                    yaml_key(key),
+                    yaml_inline(value)
+                ));
+            }
+            block.push_str(&format!("---{newline}"));
+            FrontmatterEdit {
+                start_byte: bom,
+                end_byte: bom,
+                replacement: block,
+            }
+        }
+        Some(close) => {
+            let current = frontmatter(source).ok_or("invalid_frontmatter")?;
+            if current.value.is_none() {
+                return Err("invalid_frontmatter");
+            }
+            let body = &all[1..close];
+            // Spans of top-level keys: the key line and its continuation lines.
+            let mut spans: Vec<(String, usize, usize)> = Vec::new();
+            for (index, (_, line)) in body.iter().enumerate() {
+                if let Some(key) = line_key(line) {
+                    spans.push((key, index, index + 1));
+                } else if let Some(last) = spans.last_mut()
+                    && last.2 == index
+                    && (line.starts_with([' ', '\t', '-'])
+                        || (line.trim().is_empty()
+                            && body[index + 1..]
+                                .iter()
+                                .find(|(_, next)| !next.trim().is_empty())
+                                .is_some_and(|(_, next)| next.starts_with([' ', '\t', '-']))))
+                {
+                    last.2 = index + 1;
+                }
+            }
+            for key in set.keys().chain(remove) {
+                if spans.iter().filter(|(name, _, _)| name == key).count() > 1 {
+                    return Err("duplicate_key");
+                }
+            }
+            let mut replaced: Vec<Option<String>> = vec![None; body.len()];
+            let mut dropped = vec![false; body.len()];
+            let mut appended = String::new();
+            for (key, value) in set {
+                let text = format!("{}: {}{newline}", yaml_key(key), yaml_inline(value));
+                match spans.iter().find(|(name, _, _)| name == key) {
+                    Some((_, from, to)) => {
+                        replaced[*from] = Some(text);
+                        for slot in &mut dropped[from + 1..*to] {
+                            *slot = true;
+                        }
+                    }
+                    None => appended.push_str(&text),
+                }
+            }
+            for key in remove {
+                if let Some((_, from, to)) = spans.iter().find(|(name, _, _)| name == key) {
+                    for slot in &mut dropped[*from..*to] {
+                        *slot = true;
+                    }
+                }
+            }
+            let start = all[1].0;
+            let end = all[close].0;
+            let mut replacement = String::new();
+            for (index, (offset, _)) in body.iter().enumerate() {
+                let next = body.get(index + 1).map_or(end, |(next, _)| *next);
+                if let Some(text) = &replaced[index] {
+                    replacement.push_str(text);
+                } else if !dropped[index] {
+                    replacement.push_str(&source[*offset..next]);
+                }
+            }
+            if !appended.is_empty() && !replacement.is_empty() && !replacement.ends_with('\n') {
+                replacement.push_str(newline);
+            }
+            replacement.push_str(&appended);
+            FrontmatterEdit {
+                start_byte: start,
+                end_byte: end,
+                replacement,
+            }
+        }
+    };
+    if source[edit.start_byte..edit.end_byte] == edit.replacement {
+        return Ok(None);
+    }
+    let mut result = source.to_owned();
+    result.replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
+    let Some(Frontmatter {
+        value: Some(Value::Object(object)),
+        ..
+    }) = frontmatter(&result)
+    else {
+        return Err("unrepresentable");
+    };
+    let set_ok = set
+        .iter()
+        .all(|(key, value)| object.get(key) == Some(value));
+    let removed_ok = remove
+        .iter()
+        .all(|key| set.contains_key(key) || !object.contains_key(key));
+    if !set_ok || !removed_ok {
+        return Err("unrepresentable");
+    }
+    Ok(Some(edit))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,5 +668,81 @@ mod tests {
             &NOTE[found[0].start_byte..found[0].end_byte],
             "[[Waste bins#Yellow|bins]]"
         );
+    }
+
+    fn apply(source: &str, set: Value, remove: &[&str]) -> Result<String, &'static str> {
+        let set = set.as_object().cloned().unwrap_or_default();
+        let remove: Vec<String> = remove.iter().map(|key| key.to_string()).collect();
+        Ok(match edit_frontmatter(source, &set, &remove)? {
+            None => source.to_owned(),
+            Some(edit) => {
+                let mut result = source.to_owned();
+                result.replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
+                result
+            }
+        })
+    }
+
+    #[test]
+    fn frontmatter_edits_keep_comments_and_untouched_keys() {
+        let source = "\u{feff}---\r\n# owner comment\r\ntitle: \"Spills\"   # keep\r\ntags:\r\n  - lab\r\n  - safety\r\nupdated: 2026-11-01\r\n---\r\nBody [[link]]\r\n";
+        let result = apply(
+            source,
+            serde_json::json!({"updated": "2026-12-06", "tags": ["lab", "chem/acids"], "reviewed": true}),
+            &["title"],
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            "\u{feff}---\r\n# owner comment\r\ntags: [lab, chem/acids]\r\nupdated: 2026-12-06\r\nreviewed: true\r\n---\r\nBody [[link]]\r\n"
+        );
+        assert_eq!(
+            apply(source, serde_json::json!({"updated": "2026-11-01"}), &[]).unwrap(),
+            source
+        );
+        assert_eq!(
+            apply(source, serde_json::json!({}), &["missing"]).unwrap(),
+            source
+        );
+    }
+
+    #[test]
+    fn frontmatter_edits_create_blocks_quote_values_and_refuse_unsafe_input() {
+        assert_eq!(
+            apply(
+                "Body\n",
+                serde_json::json!({"status": "draft", "note": "a: b # c", "n": "42"}),
+                &[]
+            )
+            .unwrap(),
+            "---\n\"n\": \"42\"\nnote: \"a: b # c\"\nstatus: draft\n---\nBody\n"
+        );
+        assert_eq!(
+            apply("Body\n", serde_json::json!({}), &["x"]).unwrap(),
+            "Body\n"
+        );
+        assert_eq!(
+            apply(
+                "---\ntags: [unclosed\n---\n",
+                serde_json::json!({"a": 1}),
+                &[]
+            ),
+            Err("invalid_frontmatter")
+        );
+        assert_eq!(
+            apply("---\na: 1\na: 2\n---\n", serde_json::json!({"a": 3}), &[]),
+            Err("invalid_frontmatter")
+        );
+        assert_eq!(
+            apply("x\n", serde_json::json!({" a": 1}), &[]),
+            Err("invalid_key")
+        );
+        let nested = apply(
+            "---\nowner:\n  name: Novak\n\n  team: lab\nkeep: yes\n---\n",
+            serde_json::json!({"owner": {"name": "Haddad"}}),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(nested, "---\nowner: {name: Haddad}\nkeep: yes\n---\n");
     }
 }
