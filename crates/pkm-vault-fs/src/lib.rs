@@ -19,6 +19,7 @@ mod access;
 mod audit;
 mod batch;
 mod check;
+mod durable;
 mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
@@ -43,6 +44,7 @@ pub use batch::{
     PreviewOutcome,
 };
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
+pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use moves::LinkUpdate;
@@ -170,6 +172,11 @@ impl std::error::Error for VaultError {
 }
 
 impl VaultError {
+    /// A write became visible but could not be synced to disk.
+    pub fn is_sync_failed(&self) -> bool {
+        matches!(self, Self::Io(error) if durable::is_sync_failed(error))
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidNotePath => "invalid_note_path",
@@ -191,6 +198,7 @@ impl VaultError {
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Io(error) if sealed::is_damaged(error) => "damaged_state",
+            Self::Io(error) if durable::is_sync_failed(error) => "sync_failed",
             Self::Io(error) => match error.kind() {
                 io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "storage_full",
                 io::ErrorKind::NotFound => "note_not_found",
@@ -457,7 +465,7 @@ fn stage_note<'dir>(
     linux_metadata::copy(original, staged.as_file(), permissions)?;
     #[cfg(not(target_os = "linux"))]
     staged.as_file().set_permissions(permissions)?;
-    staged.as_file().sync_all()?;
+    durable::sync_file(staged.as_file(), "staged_file")?;
     Ok(staged)
 }
 
@@ -484,6 +492,7 @@ fn commit_note(
     #[cfg(target_os = "linux")]
     linux_metadata::verify(&current_file, staged.as_file())?;
     staged.replace(name)?;
+    durable::sync_directory_after(directory, "note_directory")?;
     Ok(())
 }
 

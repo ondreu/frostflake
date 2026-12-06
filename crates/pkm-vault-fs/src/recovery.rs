@@ -131,7 +131,7 @@ impl Vault {
             )
             .into());
         }
-        vault.batch_store.as_mut().unwrap().sync_on_save = true;
+        vault.batch_store.as_mut().unwrap().bounded_lock_wait = true;
         vault.recovery = Some(RecoveryStore { state, vault_id });
         Ok(vault)
     }

@@ -32,6 +32,10 @@ export function errorMessage(error: unknown): string {
     if (result.code === "storage_full") {
       return "The disk is full. Nothing was changed. Free some space and try again.";
     }
+    if (result.code === "sync_failed") {
+      return "The change was saved but could not be confirmed on disk, so it may not survive a crash. "
+        + "Reopen the note to check it.";
+    }
     if (result.code === "damaged_state") {
       return "A saved recovery or batch file is damaged, so it was not used. Nothing was changed. "
         + `Run pkm-mcp with --check for details. (${result.message})`;

@@ -1,0 +1,69 @@
+//! File and directory syncs around a write. A sync that fails before the
+//! change is visible aborts the write; one that fails after a rename or link
+//! made it visible is reported as `sync_failed`, because the change may not
+//! survive a crash. Debug builds can fail a named sync with
+//! `PKM_TEST_FAIL_SYNC=<point>` to test both cases.
+
+use std::io;
+
+use cap_std::fs::{Dir, File};
+
+/// Syncs that can be failed in tests.
+pub const SYNC_POINTS: &[&str] = &[
+    // Before the change is visible.
+    "staged_file",
+    "created_file",
+    "journal_file",
+    // After the change is visible.
+    "note_directory",
+    "created_directory",
+    "journal_directory",
+    "move_directories",
+];
+
+#[derive(Debug)]
+struct SyncFailed(String);
+
+impl std::fmt::Display for SyncFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "a write was made but could not be synced to disk, so it may not survive a crash; \
+             read the note again and repeat the request if it is missing ({})",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for SyncFailed {}
+
+pub(crate) fn is_sync_failed(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<SyncFailed>())
+}
+
+fn injected(point: &'static str) -> io::Result<()> {
+    debug_assert!(SYNC_POINTS.contains(&point));
+    #[cfg(debug_assertions)]
+    if std::env::var("PKM_TEST_FAIL_SYNC").is_ok_and(|name| name == point) {
+        eprintln!("pkm: failing sync point {point}");
+        return Err(io::Error::other(format!(
+            "injected sync failure at {point}"
+        )));
+    }
+    Ok(())
+}
+
+/// Syncs a file before it is renamed or linked into place.
+pub(crate) fn sync_file(file: &File, point: &'static str) -> io::Result<()> {
+    injected(point)?;
+    file.sync_all()
+}
+
+/// Syncs a directory after a rename or link that is already visible.
+pub(crate) fn sync_directory_after(directory: &Dir, point: &'static str) -> io::Result<()> {
+    injected(point)
+        .and_then(|()| directory.open(".")?.sync_all())
+        .map_err(|error| io::Error::new(error.kind(), SyncFailed(error.to_string())))
+}

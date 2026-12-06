@@ -219,8 +219,8 @@ impl Vault {
                     .into());
                 }
                 rename_no_replace(&from_dir, from_name, &to_dir, to_name)?;
-                from_dir.open(".")?.sync_all()?;
-                to_dir.open(".")?.sync_all()?;
+                crate::durable::sync_directory_after(&from_dir, "move_directories")?;
+                crate::durable::sync_directory_after(&to_dir, "move_directories")?;
                 Ok(())
             },
             |_| None,
@@ -232,11 +232,10 @@ impl Vault {
         }
         let mut conflicts = Vec::new();
         for (path, updates) in grouped {
-            if self
-                .apply_link_updates(path, &updates, batch, reason)
-                .is_err()
-            {
-                conflicts.push(path.to_owned());
+            match self.apply_link_updates(path, &updates, batch, reason) {
+                Ok(()) => {}
+                Err(error) if error.is_sync_failed() => return Err(error),
+                Err(_) => conflicts.push(path.to_owned()),
             }
             crate::crash_point("move_link_updated");
         }

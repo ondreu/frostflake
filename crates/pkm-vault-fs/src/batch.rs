@@ -178,7 +178,9 @@ pub(crate) struct BatchStore {
     /// Prefix of journal names: the namespace, or the namespace and a client
     /// key, so an authenticated client never sees another client's receipts.
     journals: String,
-    pub(super) sync_on_save: bool,
+    /// Give up on the lock after two seconds instead of waiting (test
+    /// recovery mode, where the desktop and MCP share one state directory).
+    pub(super) bounded_lock_wait: bool,
 }
 
 impl BatchStore {
@@ -245,7 +247,7 @@ impl BatchStore {
             directory: self.directory.try_clone()?,
             namespace: self.namespace.clone(),
             journals: self.journals.clone(),
-            sync_on_save: self.sync_on_save,
+            bounded_lock_wait: self.bounded_lock_wait,
         })
     }
 
@@ -274,7 +276,7 @@ impl BatchStore {
             Err(error) if !create && error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        if self.sync_on_save {
+        if self.bounded_lock_wait {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             loop {
                 match lock.try_lock() {
@@ -309,12 +311,9 @@ impl BatchStore {
     fn save(&self, name: &str, journal: &Journal) -> io::Result<()> {
         let mut staged = crate::staging::StagedFile::new(&self.directory)?;
         staged.write_all(&crate::sealed::seal(journal)?)?;
-        staged.as_file().sync_all()?;
+        crate::durable::sync_file(staged.as_file(), "journal_file")?;
         staged.replace(name)?;
-        if self.sync_on_save {
-            self.directory.open(".")?.sync_all()?;
-        }
-        Ok(())
+        crate::durable::sync_directory_after(&self.directory, "journal_directory")
     }
 }
 
@@ -453,7 +452,7 @@ impl Vault {
             directory: Dir::open_ambient_dir(state, ambient_authority())?,
             journals: namespace.clone(),
             namespace,
-            sync_on_save: false,
+            bounded_lock_wait: false,
         });
         Ok(vault)
     }
@@ -699,6 +698,9 @@ impl Vault {
                                     recovery_id: None,
                                     link_conflicts,
                                 },
+                                // Visible but maybe not durable: keep the item
+                                // pending, so the same request reports it.
+                                Err(error) if error.is_sync_failed() => return Err(error),
                                 Err(error) => item.failure(error),
                             }
                         }
@@ -726,6 +728,7 @@ impl Vault {
                                 recovery_id,
                                 link_conflicts: Vec::new(),
                             },
+                            Err(error) if error.is_sync_failed() => return Err(error),
                             Err(error) => item.failure(error),
                         }
                     }
@@ -970,12 +973,10 @@ impl Vault {
                 let temp = TempDir::new_in(&directory)?;
                 let mut file = temp.create("note")?;
                 file.write_all(note.source().as_bytes())?;
-                file.sync_all()?;
+                crate::durable::sync_file(&file, "created_file")?;
                 drop(file);
                 temp.hard_link("note", &directory, name)?;
-                if self.can_recover() {
-                    directory.open(".")?.sync_all()?;
-                }
+                crate::durable::sync_directory_after(&directory, "created_directory")?;
             }
             Prepared::Edit {
                 base,
