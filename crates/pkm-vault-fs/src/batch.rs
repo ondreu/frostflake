@@ -247,6 +247,9 @@ enum Entry {
         after_revision: String,
         #[serde(default)]
         recovery_id: Option<String>,
+        /// For a move: each linking note's planned revision after its updates.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        link_revisions: Vec<(String, String)>,
     },
     Done(BatchOutcome),
 }
@@ -536,13 +539,16 @@ impl Vault {
                 Some(Entry::Pending {
                     after_revision,
                     recovery_id: Some(id),
+                    ..
                 }) => self.recover_batch_item(&item, after_revision, id)?,
                 Some(Entry::Pending {
                     after_revision,
                     recovery_id: None,
-                }) if self
-                    .read_note(item.written_path())
-                    .is_ok_and(|note| note.revision().to_string() == *after_revision) =>
+                    link_revisions,
+                }) if link_revisions.is_empty()
+                    && self
+                        .read_note(item.written_path())
+                        .is_ok_and(|note| note.revision().to_string() == *after_revision) =>
                 {
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
@@ -550,17 +556,30 @@ impl Vault {
                         link_conflicts: Vec::new(),
                     })
                 }
-                Some(Entry::Pending { .. })
+                Some(Entry::Pending { link_revisions, .. })
                     if matches!(item.operation, BatchOperation::Move { .. })
                         && self.read_note(&item.path).is_err()
                         && self.read_note(item.written_path()).is_ok() =>
                 {
-                    // The rename happened but its link updates may not have.
-                    Some(item.rejected(
-                        "move_interrupted",
-                        None,
-                        Some(item.written_path().to_owned()),
-                    ))
+                    // The rename happened; finish the link updates still due.
+                    let BatchOperation::Move { link_updates, .. } = &item.operation else {
+                        unreachable!("matched a move");
+                    };
+                    let resumed = self.resume_move(
+                        link_updates,
+                        link_revisions,
+                        item.written_path(),
+                        (&request.batch_id, &item.item_id),
+                        reason,
+                    );
+                    Some(match resumed {
+                        Ok((revision, link_conflicts)) => BatchOutcome::Applied {
+                            revision,
+                            recovery_id: None,
+                            link_conflicts,
+                        },
+                        Err(error) => item.failure(error),
+                    })
                 }
                 _ => None,
             };
@@ -582,6 +601,7 @@ impl Vault {
                             journal.entries[index] = Some(Entry::Pending {
                                 after_revision: planned.note.revision().to_string(),
                                 recovery_id: None,
+                                link_revisions: planned.link_revisions.clone(),
                             });
                             store.save(&name, &journal)?;
                             match self.apply_move(
@@ -605,6 +625,7 @@ impl Vault {
                         journal.entries[index] = Some(Entry::Pending {
                             after_revision: after_revision.clone(),
                             recovery_id: recovery_id.clone(),
+                            link_revisions: Vec::new(),
                         });
                         store.save(&name, &journal)?;
                         let planned = prepared.planned_write(&item, &request.batch_id, reason);
@@ -939,7 +960,7 @@ pub(crate) struct Related {
     pub(crate) reason: &'static str,
 }
 
-fn name_key(name: &OsStr) -> String {
+pub(crate) fn name_key(name: &OsStr) -> String {
     Path::new(name)
         .file_stem()
         .and_then(OsStr::to_str)
@@ -1159,6 +1180,93 @@ mod tests {
     }
 
     #[test]
+    fn a_replay_finishes_the_link_updates_of_an_interrupted_move()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        for folder in ["Research", "Archive", "Daily", "Procedures"] {
+            fs::create_dir(root.path().join(folder))?;
+        }
+        let spills = "# Spills\n";
+        let daily = "Read [[Spills]].\n";
+        let kit = "Use [it](../Research/Spills.md).\n";
+        fs::write(root.path().join("Research/Spills.md"), spills)?;
+        fs::write(root.path().join("Daily/Today.md"), daily)?;
+        fs::write(root.path().join("Procedures/Kit.md"), kit)?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let mut request = BatchRequest {
+            batch_id: "interrupted-move".into(),
+            reason: None,
+            items: vec![BatchItem {
+                item_id: "move".into(),
+                path: "Research/Spills.md".into(),
+                operation: BatchOperation::Move {
+                    expected_revision: Note::from_source(spills.into()).revision().to_string(),
+                    new_path: "Archive/Spill kit.md".into(),
+                    link_updates: Vec::new(),
+                },
+            }],
+        };
+        let Ok(Prepared::Move(planned)) = vault.prepare(&request.items[0]) else {
+            panic!("the move prepares");
+        };
+        let BatchOperation::Move { link_updates, .. } = &mut request.items[0].operation else {
+            unreachable!();
+        };
+        link_updates.clone_from(&planned.updates);
+        assert_eq!(planned.updates.len(), 2);
+        // The process stopped after the rename and the first note's update.
+        let store = vault.batch_store.as_ref().unwrap();
+        let name = format!(
+            "{}-{}.json",
+            store.namespace,
+            Note::from_source(request.batch_id.clone()).revision()
+        );
+        store.save(
+            &name,
+            &Journal {
+                request_hash: Note::from_source(serde_json::to_string(&request)?)
+                    .revision()
+                    .to_string(),
+                entries: vec![Some(Entry::Pending {
+                    after_revision: planned.note.revision().to_string(),
+                    recovery_id: None,
+                    link_revisions: planned.link_revisions.clone(),
+                })],
+            },
+        )?;
+        fs::rename(
+            root.path().join("Research/Spills.md"),
+            root.path().join("Archive/Spill kit.md"),
+        )?;
+        let daily_after = "Read [[Spill kit]].\n";
+        fs::write(root.path().join("Daily/Today.md"), daily_after)?;
+        drop(vault);
+
+        let reopened = Vault::open_with_batch_state(root.path(), state.path())?;
+        let replay = serde_json::to_value(reopened.apply_batch(request)?)?;
+        assert_eq!(replay["items"][0]["status"], "applied", "{replay}");
+        assert!(
+            replay["items"][0].get("link_conflicts").is_none(),
+            "{replay}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("Daily/Today.md"))?,
+            daily_after
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("Procedures/Kit.md"))?,
+            "Use [it](../Archive/Spill%20kit.md).\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("Archive/Spill kit.md"))?,
+            spills
+        );
+        assert!(!root.path().join("Research/Spills.md").exists());
+        Ok(())
+    }
+
+    #[test]
     fn recovers_a_pending_write_after_reopening_the_journal()
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
@@ -1211,6 +1319,7 @@ mod tests {
                     Some(Entry::Pending {
                         after_revision,
                         recovery_id: None,
+                        link_revisions: Vec::new(),
                     }),
                     None,
                 ],
@@ -1284,6 +1393,7 @@ mod tests {
                 entries: vec![Some(Entry::Pending {
                     after_revision: prepared.revision(),
                     recovery_id: Some(id.clone()),
+                    link_revisions: Vec::new(),
                 })],
             },
         )?;

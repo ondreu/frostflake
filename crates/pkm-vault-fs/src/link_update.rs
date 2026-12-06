@@ -231,6 +231,50 @@ pub fn plan_link_updates(notes: &[(String, String)], from: &str, to: &str) -> Li
     plan
 }
 
+/// Plans edits for relative Markdown links to non-note files (attachments)
+/// in the moved note, which point elsewhere once its folder changes.
+/// `exists` tells whether a vault-relative file exists.
+pub(crate) fn plan_attachment_updates(
+    source: &str,
+    from: &str,
+    to: &str,
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<LinkEdit> {
+    if folder(from) == folder(to) {
+        return Vec::new();
+    }
+    let mut edits = Vec::new();
+    for target in metadata::relative_targets(source) {
+        if has_md_extension(&target.path) {
+            continue;
+        }
+        let Some(file) = crate::note_info::join(folder(from), &target.path) else {
+            continue;
+        };
+        if !exists(&file) {
+            continue;
+        }
+        let raw = &source[target.start_byte..target.end_byte];
+        let path = relative(folder(to), &file);
+        let percent = raw.contains('%') || (!target.angle && path.contains(' '));
+        let inserted = if percent && !target.angle {
+            encode_markdown(&path)
+        } else {
+            path
+        };
+        if inserted != raw {
+            edits.push(LinkEdit {
+                path: to.to_owned(),
+                start_byte: target.start_byte,
+                end_byte: target.end_byte,
+                removed: raw.to_owned(),
+                inserted,
+            });
+        }
+    }
+    edits
+}
+
 /// Applies planned edits to one source, last edit first.
 #[cfg(test)]
 fn apply_link_edits(source: &str, edits: &[&LinkEdit]) -> String {
@@ -282,6 +326,17 @@ impl Vault {
             },
         )?;
         let mut plan = plan_link_updates(&notes, from, to);
+        if let Some((_, source)) = notes.iter().find(|(path, _)| path == from) {
+            let exists = |path: &str| {
+                self.access.can_read(path)
+                    && self
+                        .root
+                        .symlink_metadata(path)
+                        .is_ok_and(|metadata| metadata.is_file())
+            };
+            plan.edits
+                .extend(plan_attachment_updates(source, from, to, &exists));
+        }
         let mut outside = Vec::new();
         plan.edits.retain(|edit| {
             let writable = self.access.can_write(&edit.path);
@@ -382,6 +437,28 @@ mod tests {
         assert!(plan.edits.is_empty());
         assert_eq!(plan.problems.len(), 1);
         assert_eq!(plan.problems[0].reason, "would_resolve_elsewhere");
+    }
+
+    #[test]
+    fn attachments_of_the_moved_note_follow_it() {
+        let source = "![chart](../assets/Q4%20chart.png) [pdf](<files/a b.pdf>) \
+                      [web](https://example.com/x.png) [[img.png]] [note](Other.md)\n";
+        let existing = ["assets/Q4 chart.png", "Research/files/a b.pdf"];
+        let exists = |path: &str| existing.contains(&path);
+        let edits =
+            plan_attachment_updates(source, "Research/Note.md", "Archive/2026/Note.md", &exists);
+        let rewritten: Vec<_> = edits.iter().map(|edit| edit.inserted.as_str()).collect();
+        assert_eq!(
+            rewritten,
+            [
+                "../../assets/Q4%20chart.png",
+                "../../Research/files/a b.pdf"
+            ]
+        );
+        assert!(
+            plan_attachment_updates(source, "Research/Note.md", "Research/New.md", &exists)
+                .is_empty()
+        );
     }
 
     #[test]

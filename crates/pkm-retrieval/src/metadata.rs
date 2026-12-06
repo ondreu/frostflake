@@ -361,6 +361,71 @@ pub fn links(source: &str) -> Vec<Link> {
     found
 }
 
+/// The target of a relative Markdown link or image to any file, such as an
+/// attachment: `[text](path)` or `![alt](path)` in prose.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RelativeTarget {
+    /// The path part, percent-decoded, without `#anchor`.
+    pub path: String,
+    /// Byte range of the path part as written (inside `<…>` when angled).
+    pub start_byte: usize,
+    pub end_byte: usize,
+    /// The target is written as `<…>`.
+    pub angle: bool,
+}
+
+/// Relative Markdown link and image targets in prose, in source order.
+/// External URLs, `mailto:`, in-note anchors, and vault-absolute `/` paths
+/// are skipped.
+pub fn relative_targets(source: &str) -> Vec<RelativeTarget> {
+    let mut found = Vec::new();
+    for (start, line) in prose_lines(source) {
+        let mut index = 0;
+        while index < line.len() {
+            let rest = &line[index..];
+            if rest.starts_with("[[") {
+                index += 2;
+                continue;
+            }
+            if rest.starts_with('[')
+                && let Some(text_end) = rest.find("](")
+                && let Some(target_end) = rest[text_end + 2..].find(')')
+                && !rest[1..text_end].contains('[')
+            {
+                let inner_start = text_end + 2;
+                let inner = &rest[inner_start..inner_start + target_end];
+                let leading = inner.len() - inner.trim_start().len();
+                let trimmed = inner.trim();
+                let (raw, offset, angle) = match trimmed
+                    .strip_prefix('<')
+                    .and_then(|value| value.strip_suffix('>'))
+                {
+                    Some(angled) => (angled, leading + 1, true),
+                    None => (trimmed, leading, false),
+                };
+                let raw = &raw[..raw.find('#').unwrap_or(raw.len())];
+                let external = raw.contains("://")
+                    || raw.starts_with("mailto:")
+                    || raw.starts_with('/')
+                    || raw.is_empty();
+                if !external {
+                    let from = start + index + inner_start + offset;
+                    found.push(RelativeTarget {
+                        path: percent_decode(raw),
+                        start_byte: from,
+                        end_byte: from + raw.len(),
+                        angle,
+                    });
+                }
+                index += inner_start + target_end + 1;
+                continue;
+            }
+            index += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    found
+}
+
 /// A checkbox task line.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Task {

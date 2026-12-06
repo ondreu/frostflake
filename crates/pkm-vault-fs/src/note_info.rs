@@ -61,7 +61,7 @@ fn folder(path: &str) -> &str {
 
 /// Joins a relative target to a folder, resolving `.` and `..`. Returns
 /// `None` when the target leaves the vault.
-fn join(base: &str, target: &str) -> Option<String> {
+pub(crate) fn join(base: &str, target: &str) -> Option<String> {
     let mut parts: Vec<&str> = if target.starts_with('/') {
         Vec::new()
     } else {

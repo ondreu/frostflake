@@ -308,3 +308,54 @@ fn targets_scopes_and_batch_shape_are_checked() {
     );
     assert_eq!(snapshot(fixture.root.path()), before);
 }
+
+#[test]
+fn a_bare_name_that_becomes_ambiguous_gets_a_path() {
+    let root = tempfile::tempdir().unwrap();
+    for folder in ["Research", "Procedures", "Archive/2026"] {
+        fs::create_dir_all(root.path().join(folder)).unwrap();
+    }
+    fs::write(
+        root.path().join("Research/Spills.md"),
+        "# Research spills\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("Procedures/Spills.md"),
+        "# Procedure spills\n",
+    )
+    .unwrap();
+    // A bare name prefers the linking note's folder: this means Procedures.
+    let kit = "Use [[Spills]] and [[Research/Spills|the study]].\n";
+    fs::write(root.path().join("Procedures/Kit.md"), kit).unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+    let move_request = |batch_id: &str, updates: Value| -> BatchRequest {
+        serde_json::from_value(json!({
+            "batch_id": batch_id,
+            "items": [{"item_id": "move", "path": "Procedures/Spills.md", "operation": {
+                "kind": "move", "expected_revision": revision("# Procedure spills\n"),
+                "new_path": "Archive/2026/Spills.md", "link_updates": updates,
+            }}]
+        }))
+        .unwrap()
+    };
+    let preview =
+        serde_json::to_value(vault.preview_batch(&move_request("p", json!([]))).unwrap()).unwrap();
+    assert_eq!(preview["items"][0]["status"], "would_apply", "{preview}");
+    let updates = preview["items"][0]["link_updates"].clone();
+    let applied =
+        serde_json::to_value(vault.apply_batch(move_request("a", updates)).unwrap()).unwrap();
+    assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
+    // After the move the bare name would mean Research/Spills.md (the
+    // shorter path), so the link names the moved note by path; the other
+    // link is untouched.
+    assert_eq!(
+        fs::read_to_string(root.path().join("Procedures/Kit.md")).unwrap(),
+        "Use [[Archive/2026/Spills]] and [[Research/Spills|the study]].\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("Archive/2026/Spills.md")).unwrap(),
+        "# Procedure spills\n"
+    );
+}
