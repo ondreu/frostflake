@@ -96,12 +96,12 @@ fn parse(payload: &[u8]) -> Option<Record> {
     reader.0.is_empty().then_some(record)
 }
 
-fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+pub(crate) fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend((bytes.len() as u64).to_be_bytes());
     out.extend(bytes);
 }
 
-fn put_op(out: &mut Vec<u8>, op: &Op) {
+pub(crate) fn put_op(out: &mut Vec<u8>, op: &Op) {
     out.extend((op.parents.len() as u64).to_be_bytes());
     for parent in &op.parents {
         out.extend(parent.0);
@@ -132,7 +132,7 @@ fn put_op(out: &mut Vec<u8>, op: &Op) {
     out.extend(op.signature);
 }
 
-fn put_entry(out: &mut Vec<u8>, entry: &Entry) {
+pub(crate) fn put_entry(out: &mut Vec<u8>, entry: &Entry) {
     put_bytes(out, entry.author.device.as_bytes());
     out.extend(entry.author.incarnation.to_be_bytes());
     out.extend(entry.seq.to_be_bytes());
@@ -152,10 +152,10 @@ fn put_entry(out: &mut Vec<u8>, entry: &Entry) {
     out.extend(entry.signature);
 }
 
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl Reader<'_> {
-    fn take(&mut self, count: usize) -> Option<&[u8]> {
+    pub(crate) fn take(&mut self, count: usize) -> Option<&[u8]> {
         if self.0.len() < count {
             return None;
         }
@@ -166,36 +166,36 @@ impl Reader<'_> {
     fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
         self.take(N)?.try_into().ok()
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub(crate) fn u8(&mut self) -> Option<u8> {
         Some(self.take(1)?[0])
     }
-    fn u32(&mut self) -> Option<u32> {
+    pub(crate) fn u32(&mut self) -> Option<u32> {
         Some(u32::from_be_bytes(self.array()?))
     }
-    fn u64(&mut self) -> Option<u64> {
+    pub(crate) fn u64(&mut self) -> Option<u64> {
         Some(u64::from_be_bytes(self.array()?))
     }
-    fn count(&mut self) -> Option<usize> {
+    pub(crate) fn count(&mut self) -> Option<usize> {
         let count = usize::try_from(self.u64()?).ok()?;
         // Every counted item takes at least one byte.
         (count <= self.0.len()).then_some(count)
     }
-    fn bytes(&mut self) -> Option<Vec<u8>> {
+    pub(crate) fn bytes(&mut self) -> Option<Vec<u8>> {
         let count = self.count()?;
         Some(self.take(count)?.to_vec())
     }
-    fn text(&mut self) -> Option<String> {
+    pub(crate) fn text(&mut self) -> Option<String> {
         String::from_utf8(self.bytes()?).ok()
     }
-    fn hashes(&mut self) -> Option<Vec<Hash>> {
+    pub(crate) fn hashes(&mut self) -> Option<Vec<Hash>> {
         let count = self.count()?;
         (0..count).map(|_| Some(Hash(self.array()?))).collect()
     }
-    fn key(&mut self) -> Option<MemberKey> {
+    pub(crate) fn key(&mut self) -> Option<MemberKey> {
         Some(MemberKey(self.array()?))
     }
 
-    fn op(&mut self) -> Option<Op> {
+    pub(crate) fn op(&mut self) -> Option<Op> {
         let parents = self.hashes()?;
         let change = match self.u8()? {
             0 => Change::Create {
@@ -226,7 +226,7 @@ impl Reader<'_> {
         })
     }
 
-    fn entry(&mut self) -> Option<Entry> {
+    pub(crate) fn entry(&mut self) -> Option<Entry> {
         let device = self.text()?;
         let incarnation = self.u32()?;
         let seq = self.u64()?;

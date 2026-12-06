@@ -269,8 +269,22 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   if saving the log fails. Tests (`tests/state.rs`): restart with nothing
   new recorded, a torn record cut off, permissions and the secret never in
   the log, and two devices syncing, restarting, and syncing again.
-- Next: a transport between two processes (Iris's advice requested on iroh
-  versus a plain framed stream for the LAN step).
+- The sync session (`pkm_mesh::session::run`) runs over any ordered,
+  reliable connection that carries whole messages (`Conn`): hello (same
+  vault, same merge algorithm), proofs (each device signs the other's
+  random challenge and the connection's channel binding with its device
+  key), membership both ways and saved, a verdict from each side, and only
+  then history both ways, saved before sending and after receiving. The
+  initiator and responder take turns, so blocking connections never wait
+  on each other with full buffers. Tests (`tests/session.rs`, two threads
+  over channels): a full sync, a removed device that learns of its removal
+  and receives nothing, a relay joining two connections refused by the
+  proofs, another vault refused, and 20 random schedules of sessions
+  dropping after any message that never leak to a removed device and
+  converge. Mutation checks: without the verdict 2 tests fail; without the
+  proof check 1 fails.
+- Next: the transport under `Conn` (Iris's advice requested on iroh versus
+  a framed TCP stream with Noise for the LAN step), then two processes.
 
 ### Case and Unicode spellings (December 6)
 

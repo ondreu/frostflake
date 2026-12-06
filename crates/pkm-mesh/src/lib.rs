@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub mod disk;
 pub mod membership;
+pub mod session;
 pub mod store;
 
 pub use membership::{

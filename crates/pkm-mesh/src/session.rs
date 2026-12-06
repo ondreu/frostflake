@@ -1,0 +1,405 @@
+//! Two devices syncing over any ordered, reliable connection (a QUIC
+//! stream, a TCP stream with Noise, a pipe in a test). The connection
+//! carries whole messages; [`Conn`] frames them.
+//!
+//! The order follows Iris's transport requirements (`docs/p2p.md`):
+//!
+//! 1. `Hello` both ways: the same vault and merge algorithm.
+//! 2. `Proof` both ways: each device signs the other's random challenge and
+//!    the connection's channel binding with its device key, so a relay or
+//!    a man in the middle cannot pose as a device.
+//! 3. Membership: all operations each side lacks, applied and saved, then
+//!    both decide whether the other is a member. Nothing else is sent to a
+//!    device that is not.
+//! 4. Vault history: log summaries, then the entries each side lacks;
+//!    each side saves before it sends and after it receives.
+//!
+//! One side starts (the initiator) and the two take turns, so blocking
+//! connections never wait on each other with full buffers.
+
+use std::collections::BTreeSet;
+
+use ed25519_dalek::Verifier;
+
+use crate::{
+    Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError,
+    membership::{MemberKey, Op, OpId, RosterError, Signer},
+    store::{Reader, put_bytes, put_entry, put_op},
+};
+
+/// A connection that carries whole messages, in order.
+pub trait Conn {
+    fn send(&mut self, message: &[u8]) -> std::io::Result<()>;
+    fn recv(&mut self) -> std::io::Result<Vec<u8>>;
+    /// A value both ends of this connection share and nobody else can
+    /// choose (for example the TLS or Noise handshake hash), so a proof
+    /// made for one connection is useless on another.
+    fn binding(&self) -> [u8; 32];
+}
+
+/// Saving the device: called before sending history and after receiving.
+pub trait Save {
+    fn save(&mut self, device: &mut Device) -> Result<(), String>;
+}
+
+/// No saving, for tests and in-memory devices.
+pub struct NoSave;
+
+impl Save for NoSave {
+    fn save(&mut self, device: &mut Device) -> Result<(), String> {
+        device.sync();
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub enum SessionError {
+    Io(std::io::Error),
+    /// A message that does not parse or comes out of order.
+    Protocol,
+    OtherVault,
+    /// The peer uses a different merge algorithm (and must update).
+    MergeAlgorithm {
+        ours: u16,
+        theirs: u16,
+    },
+    /// The peer's proof of its device key is wrong.
+    BadProof,
+    /// The named device is not a member (by our membership, or the peer
+    /// said so of us).
+    NotMember(MemberKey),
+    Roster(RosterError),
+    Sync(SyncError),
+    Save(String),
+}
+
+impl From<std::io::Error> for SessionError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+const HELLO: u8 = 1;
+const PROOF: u8 = 2;
+const OPS: u8 = 3;
+const VERDICT: u8 = 4;
+const HISTORY: u8 = 5;
+
+struct Hello {
+    create: OpId,
+    merge: u16,
+    key: MemberKey,
+    challenge: [u8; 32],
+}
+
+fn hello(hello: &Hello) -> Vec<u8> {
+    let mut out = vec![HELLO];
+    out.extend(hello.create.0);
+    out.extend(hello.merge.to_be_bytes());
+    out.extend(hello.key.0);
+    out.extend(hello.challenge);
+    out
+}
+
+fn parse_hello(bytes: &[u8]) -> Option<Hello> {
+    let mut reader = Reader(bytes);
+    (reader.u8()? == HELLO).then_some(())?;
+    let create = Hash(reader.take(32)?.try_into().ok()?);
+    let merge = u16::from_be_bytes(reader.take(2)?.try_into().ok()?);
+    let key = reader.key()?;
+    let challenge = reader.take(32)?.try_into().ok()?;
+    reader.0.is_empty().then_some(Hello {
+        create,
+        merge,
+        key,
+        challenge,
+    })
+}
+
+/// What a device signs to prove its key on this connection.
+fn proof_message(
+    binding: &[u8; 32],
+    challenge: &[u8; 32],
+    prover: &MemberKey,
+    verifier: &MemberKey,
+) -> Vec<u8> {
+    let mut out = b"pkm-mesh session 1\0".to_vec();
+    out.extend(binding);
+    out.extend(challenge);
+    out.extend(prover.0);
+    out.extend(verifier.0);
+    out
+}
+
+fn ops_message(have: Option<&BTreeSet<OpId>>, ops: &[Op]) -> Vec<u8> {
+    let mut out = vec![OPS];
+    match have {
+        Some(have) => {
+            out.push(1);
+            out.extend((have.len() as u64).to_be_bytes());
+            for id in have {
+                out.extend(id.0);
+            }
+        }
+        None => out.push(0),
+    }
+    out.extend((ops.len() as u64).to_be_bytes());
+    for op in ops {
+        let mut encoded = Vec::new();
+        put_op(&mut encoded, op);
+        put_bytes(&mut out, &encoded);
+    }
+    out
+}
+
+fn parse_ops(bytes: &[u8]) -> Option<(Option<BTreeSet<OpId>>, Vec<Op>)> {
+    let mut reader = Reader(bytes);
+    (reader.u8()? == OPS).then_some(())?;
+    let have = match reader.u8()? {
+        0 => None,
+        1 => Some(reader.hashes()?.into_iter().collect()),
+        _ => return None,
+    };
+    let count = reader.count()?;
+    let mut ops = Vec::with_capacity(count);
+    for _ in 0..count {
+        let encoded = reader.bytes()?;
+        let mut inner = Reader(&encoded);
+        let op = inner.op()?;
+        inner.0.is_empty().then_some(())?;
+        ops.push(op);
+    }
+    reader.0.is_empty().then_some((have, ops))
+}
+
+fn history_message(frontier: Option<&Frontier>, entries: &[Entry]) -> Vec<u8> {
+    let mut out = vec![HISTORY];
+    match frontier {
+        Some(frontier) => {
+            out.push(1);
+            out.extend((frontier.len() as u64).to_be_bytes());
+            for (author, (count, hash)) in frontier {
+                put_bytes(&mut out, author.device.as_bytes());
+                out.extend(author.incarnation.to_be_bytes());
+                out.extend(count.to_be_bytes());
+                out.extend(hash.0);
+            }
+        }
+        None => out.push(0),
+    }
+    out.extend((entries.len() as u64).to_be_bytes());
+    for entry in entries {
+        let mut encoded = Vec::new();
+        put_entry(&mut encoded, entry);
+        put_bytes(&mut out, &encoded);
+    }
+    out
+}
+
+fn parse_history(bytes: &[u8]) -> Option<(Option<Frontier>, Vec<Entry>)> {
+    let mut reader = Reader(bytes);
+    (reader.u8()? == HISTORY).then_some(())?;
+    let frontier = match reader.u8()? {
+        0 => None,
+        1 => {
+            let count = reader.count()?;
+            let mut frontier = Frontier::new();
+            for _ in 0..count {
+                let device = reader.text()?;
+                let incarnation = reader.u32()?;
+                let length = reader.u64()?;
+                let hash = Hash(reader.take(32)?.try_into().ok()?);
+                frontier.insert(
+                    Author {
+                        device,
+                        incarnation,
+                    },
+                    (length, hash),
+                );
+            }
+            Some(frontier)
+        }
+        _ => return None,
+    };
+    let count = reader.count()?;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let encoded = reader.bytes()?;
+        let mut inner = Reader(&encoded);
+        let entry = inner.entry()?;
+        inner.0.is_empty().then_some(())?;
+        entries.push(entry);
+    }
+    reader.0.is_empty().then_some((frontier, entries))
+}
+
+fn verdict(member: bool) -> Vec<u8> {
+    vec![VERDICT, member as u8]
+}
+
+fn parse_verdict(bytes: &[u8]) -> Option<bool> {
+    match bytes {
+        [VERDICT, 0] => Some(false),
+        [VERDICT, 1] => Some(true),
+        _ => None,
+    }
+}
+
+fn random_challenge() -> [u8; 32] {
+    let mut challenge = [0u8; 32];
+    getrandom::fill(&mut challenge).expect("the system random generator works");
+    challenge
+}
+
+/// What the session learned about the peer.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub peer: MemberKey,
+    /// Entries received.
+    pub received: usize,
+    /// Entries sent.
+    pub sent: usize,
+}
+
+/// Runs one sync with a peer. `initiator` is true on the side that opened
+/// the connection.
+pub fn run(
+    device: &mut Device,
+    save: &mut dyn Save,
+    conn: &mut dyn Conn,
+    initiator: bool,
+) -> Result<Outcome, SessionError> {
+    // Whatever this device holds is saved before any of it leaves.
+    save.save(device).map_err(SessionError::Save)?;
+    let me = device.member_key();
+    let mine = Hello {
+        create: device.roster.create_op().id(),
+        merge: MERGE_ALGORITHM,
+        key: me,
+        challenge: random_challenge(),
+    };
+    let binding = conn.binding();
+
+    // 1. Hello.
+    let theirs = exchange(conn, initiator, hello(&mine))?;
+    let theirs = parse_hello(&theirs).ok_or(SessionError::Protocol)?;
+    if theirs.create != mine.create {
+        return Err(SessionError::OtherVault);
+    }
+    if theirs.merge != MERGE_ALGORITHM {
+        return Err(SessionError::MergeAlgorithm {
+            ours: MERGE_ALGORITHM,
+            theirs: theirs.merge,
+        });
+    }
+    let peer = theirs.key;
+
+    // 2. Proofs of the device keys, bound to this connection.
+    let signature = device
+        .key
+        .sign(&proof_message(&binding, &theirs.challenge, &me, &peer));
+    let mut proof = vec![PROOF];
+    proof.extend(signature);
+    let their_proof = exchange(conn, initiator, proof)?;
+    let [PROOF, signature @ ..] = their_proof.as_slice() else {
+        return Err(SessionError::Protocol);
+    };
+    let signature: [u8; 64] = signature.try_into().map_err(|_| SessionError::Protocol)?;
+    let key =
+        ed25519_dalek::VerifyingKey::from_bytes(&peer.0).map_err(|_| SessionError::BadProof)?;
+    key.verify(
+        &proof_message(&binding, &mine.challenge, &peer, &me),
+        &ed25519_dalek::Signature::from_bytes(&signature),
+    )
+    .map_err(|_| SessionError::BadProof)?;
+
+    // 3. Membership: the initiator sends what it has, the responder
+    // answers with what the initiator lacks and what it has, and the
+    // initiator sends what the responder lacks.
+    if initiator {
+        conn.send(&ops_message(Some(&device.roster.ids()), &[]))?;
+        let (have, ops) = parse_ops(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let have = have.ok_or(SessionError::Protocol)?;
+        device.roster.receive(&ops).map_err(SessionError::Roster)?;
+        conn.send(&ops_message(None, &device.roster.missing_for(&have)))?;
+    } else {
+        let (have, _) = parse_ops(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let have = have.ok_or(SessionError::Protocol)?;
+        let reply = ops_message(
+            Some(&device.roster.ids()),
+            &device.roster.missing_for(&have),
+        );
+        conn.send(&reply)?;
+        let (_, ops) = parse_ops(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        device.roster.receive(&ops).map_err(SessionError::Roster)?;
+    }
+    device.refresh_cutoffs();
+    save.save(device).map_err(SessionError::Save)?;
+    // Both now hold the same operations, so they reach the same verdicts;
+    // each still says so before anything else is sent.
+    let accepted = device.roster.is_member(&peer);
+    let their_verdict = exchange(conn, initiator, verdict(accepted))?;
+    let their_verdict = parse_verdict(&their_verdict).ok_or(SessionError::Protocol)?;
+    if !accepted {
+        return Err(SessionError::NotMember(peer));
+    }
+    if !their_verdict {
+        return Err(SessionError::NotMember(me));
+    }
+
+    // 4. History, with each side saving after it receives.
+    let mut sent = 0;
+    let received;
+    if initiator {
+        conn.send(&history_message(Some(&device.replica.frontier()), &[]))?;
+        let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let frontier = frontier.ok_or(SessionError::Protocol)?;
+        device
+            .replica
+            .check_frontier(&frontier)
+            .map_err(SessionError::Sync)?;
+        received = device
+            .replica
+            .receive(&entries)
+            .map_err(SessionError::Sync)?;
+        device.refresh_cutoffs();
+        save.save(device).map_err(SessionError::Save)?;
+        let missing = device.replica.missing_for(&frontier);
+        sent = missing.len();
+        conn.send(&history_message(None, &missing))?;
+    } else {
+        let (frontier, _) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let frontier = frontier.ok_or(SessionError::Protocol)?;
+        device
+            .replica
+            .check_frontier(&frontier)
+            .map_err(SessionError::Sync)?;
+        let missing = device.replica.missing_for(&frontier);
+        sent += missing.len();
+        conn.send(&history_message(Some(&device.replica.frontier()), &missing))?;
+        let (_, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        received = device
+            .replica
+            .receive(&entries)
+            .map_err(SessionError::Sync)?;
+        device.refresh_cutoffs();
+        save.save(device).map_err(SessionError::Save)?;
+    }
+    Ok(Outcome {
+        peer,
+        received,
+        sent,
+    })
+}
+
+/// The initiator sends first and then reads; the responder reads first.
+fn exchange(conn: &mut dyn Conn, initiator: bool, mine: Vec<u8>) -> Result<Vec<u8>, SessionError> {
+    if initiator {
+        conn.send(&mine)?;
+        Ok(conn.recv()?)
+    } else {
+        let theirs = conn.recv()?;
+        conn.send(&mine)?;
+        Ok(theirs)
+    }
+}
