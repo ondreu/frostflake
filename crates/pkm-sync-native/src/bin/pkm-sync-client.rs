@@ -16,7 +16,10 @@ use std::{
 
 use futures_executor::block_on;
 use pkm_sync::{VaultId, VaultKey, engine::Engine};
-use pkm_sync_native::{FileStateStore, HttpTransport, VaultReplica};
+use pkm_sync_native::{
+    FileStateStore, HttpTransport, VaultReplica,
+    config::{parse_key, read_private},
+};
 use pkm_vault_fs::Vault;
 
 fn usage() -> ExitCode {
@@ -26,35 +29,6 @@ fn usage() -> ExitCode {
          --key-file FILE --device NAME [--watch SECONDS]"
     );
     ExitCode::from(2)
-}
-
-fn read_private(path: &Path) -> Result<String, String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(path)
-            .map_err(|error| format!("{}: {error}", path.display()))?
-            .permissions()
-            .mode();
-        if mode & 0o077 != 0 {
-            return Err(format!("{} must be private (chmod 600)", path.display()));
-        }
-    }
-    std::fs::read_to_string(path)
-        .map(|text| text.trim().to_owned())
-        .map_err(|error| format!("{}: {error}", path.display()))
-}
-
-fn parse_key(text: &str) -> Result<VaultKey, String> {
-    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("the key file must hold 64 hex digits".into());
-    }
-    let mut bytes = [0u8; 32];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(VaultKey::from_bytes(bytes))
 }
 
 fn new_key(path: &Path) -> Result<(), String> {
@@ -141,7 +115,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let state = match FileStateStore::open(&options.state) {
+    let state = match FileStateStore::open_owned(&options.state) {
         Ok(state) => state,
         Err(error) => {
             eprintln!("pkm-sync-client: {}: {error}", options.state.display());

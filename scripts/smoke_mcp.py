@@ -48,7 +48,8 @@ class Client:
 
 
 @asynccontextmanager
-async def connect(command, root, *, writable=False, search=None, extra=(), extra_env=None):
+async def connect(command, root, *, writable=False, search=None, extra=(), extra_env=None,
+                  stderr=None):
     args = [argument.replace("{vault}", str(root)) for argument in command]
     if writable:
         args.append("--allow-write")
@@ -62,7 +63,8 @@ async def connect(command, root, *, writable=False, search=None, extra=(), extra
     else:
         env.setdefault("PKM_SEARCH", search or "bm25")
     process = await asyncio.create_subprocess_exec(
-        *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=env
+        *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=stderr,
+        env=env,
     )
     try:
         client = Client(process)

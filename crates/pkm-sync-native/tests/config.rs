@@ -1,0 +1,107 @@
+//! The sync settings file and the replica owner lock.
+
+use std::{fs, io, path::Path};
+
+use pkm_sync_native::{FileStateStore, SyncConfig};
+
+const KEY: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+const VAULT: &str = "0123456789abcdef0123456789abcdef";
+
+fn private(path: &Path, text: &str) {
+    fs::write(path, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+fn settings(folder: &Path, vault_id: &str) -> std::path::PathBuf {
+    let file = folder.join("sync.json");
+    private(
+        &file,
+        &format!(
+            r#"{{"server": "http://127.0.0.1:1", "vault_id": "{vault_id}", "device": "NAS",
+                "token_file": "token", "key_file": "keys/key", "state": "state"}}"#
+        ),
+    );
+    file
+}
+
+fn folder_with_secrets() -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("keys")).unwrap();
+    private(&folder.path().join("token"), "secret-token\n");
+    private(&folder.path().join("keys/key"), KEY);
+    folder
+}
+
+#[test]
+fn settings_resolve_relative_paths_and_hide_secrets_in_errors() {
+    let folder = folder_with_secrets();
+    let config = SyncConfig::load(&settings(folder.path(), VAULT)).unwrap();
+    assert_eq!(config.token, "secret-token");
+    assert_eq!(config.vault_id.to_string(), VAULT);
+    assert_eq!(config.device, "NAS");
+    assert_eq!(config.state, folder.path().join("state"));
+
+    let error = SyncConfig::load(&settings(folder.path(), "nope"))
+        .err()
+        .unwrap();
+    assert!(error.contains("invalid vault_id"), "{error}");
+    private(&folder.path().join("keys/key"), "short-secret");
+    let error = SyncConfig::load(&settings(folder.path(), VAULT))
+        .err()
+        .unwrap();
+    assert!(
+        error.contains("64 hex digits") && !error.contains("short-secret"),
+        "{error}"
+    );
+}
+
+#[test]
+fn unknown_settings_are_refused() {
+    let folder = folder_with_secrets();
+    let file = folder.path().join("sync.json");
+    private(
+        &file,
+        &format!(
+            r#"{{"server": "http://127.0.0.1:1", "vault_id": "{VAULT}", "device": "NAS",
+                "token_file": "token", "key_file": "keys/key", "state": "state",
+                "token": "inline"}}"#
+        ),
+    );
+    let error = SyncConfig::load(&file).err().unwrap();
+    assert!(error.contains("unknown field"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_and_secrets_must_be_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = folder_with_secrets();
+    let file = settings(folder.path(), VAULT);
+    for path in [
+        file.clone(),
+        folder.path().join("token"),
+        folder.path().join("keys/key"),
+    ] {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let error = SyncConfig::load(&file).err().unwrap();
+        assert!(error.contains("must be private"), "{error}");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(SyncConfig::load(&file).is_ok());
+}
+
+#[test]
+fn a_replica_has_one_owner() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = FileStateStore::open_owned(folder.path()).unwrap();
+    let error = FileStateStore::open_owned(folder.path()).err().unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+    // A plain open, as tests use, is not an owner.
+    FileStateStore::open(folder.path()).unwrap();
+    drop(first);
+    FileStateStore::open_owned(folder.path()).unwrap();
+}

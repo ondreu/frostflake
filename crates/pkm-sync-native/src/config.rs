@@ -1,0 +1,100 @@
+//! The sync settings file shared by `pkm-sync-client` and `pkm-mcp --sync`,
+//! and the private files it names.
+
+use std::path::{Path, PathBuf};
+
+use pkm_sync::{VaultId, VaultKey};
+use serde::Deserialize;
+
+/// What a device needs to sync a vault. Holds the token and the key, so it
+/// has no `Debug` and is never printed.
+pub struct SyncConfig {
+    pub server: String,
+    pub vault_id: VaultId,
+    pub device: String,
+    pub token: String,
+    pub key: VaultKey,
+    /// The replica's private state directory, outside the vault.
+    pub state: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    server: String,
+    vault_id: String,
+    device: String,
+    token_file: PathBuf,
+    key_file: PathBuf,
+    state: PathBuf,
+}
+
+impl SyncConfig {
+    /// Reads a JSON settings file such as
+    ///
+    /// ```json
+    /// {"server": "https://sync.example.internal", "vault_id": "…",
+    ///  "device": "nas", "token_file": "token", "key_file": "key",
+    ///  "state": "state"}
+    /// ```
+    ///
+    /// Relative paths are relative to the file's folder. The settings file,
+    /// the token file, and the key file must be private (mode 0600 on Unix).
+    /// Errors name files and fields, never their secret contents.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = read_private(path)?;
+        let file: File =
+            serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let folder = path.parent().unwrap_or(Path::new("."));
+        let resolve = |relative: PathBuf| folder.join(relative);
+        if file.server.trim().is_empty() || file.device.trim().is_empty() {
+            return Err(format!(
+                "{}: server and device must not be empty",
+                path.display()
+            ));
+        }
+        Ok(Self {
+            server: file.server,
+            vault_id: file
+                .vault_id
+                .parse()
+                .map_err(|_| format!("{}: invalid vault_id", path.display()))?,
+            device: file.device,
+            token: read_private(&resolve(file.token_file))?,
+            key: parse_key(&read_private(&resolve(file.key_file))?)?,
+            state: resolve(file.state),
+        })
+    }
+}
+
+/// Reads a file that must be private (no group or other permissions on
+/// Unix), trimmed.
+pub fn read_private(path: &Path) -> Result<String, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .permissions()
+            .mode();
+        if mode & 0o077 != 0 {
+            return Err(format!("{} must be private (chmod 600)", path.display()));
+        }
+    }
+    std::fs::read_to_string(path)
+        .map(|text| text.trim().to_owned())
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// A vault key written as 64 hex digits.
+pub fn parse_key(text: &str) -> Result<VaultKey, String> {
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("the key file must hold 64 hex digits".into());
+    }
+    let mut bytes = [0u8; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(VaultKey::from_bytes(bytes))
+}

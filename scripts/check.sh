@@ -53,6 +53,8 @@ step "sync server"
 python3 scripts/smoke_sync_server.py "$bin/pkm-sync-server"
 step "two vaults"
 python3 scripts/sync_two_vaults.py "$bin"
+step "MCP with sync"
+python3 scripts/sync_mcp.py "$bin"
 step "power cut (process kills only)"
 python3 scripts/power_cut.py "$bin" --cut kill --rounds 2
 

@@ -390,7 +390,17 @@ while it is synced).
 
 ## Sync inside pkm-mcp
 
-Designed on December 6 with Iris's review; not built yet.
+Designed on December 6 with Iris's review and built the same day
+(`pkm_sync_native::SyncService`, checked by `scripts/sync_mcp.py`). The
+settings file looks like
+
+```json
+{"server": "https://sync.example.internal", "vault_id": "…", "device": "nas",
+ "token_file": "nas.token", "key_file": "vault.key", "state": "nas.sync"}
+```
+
+with paths relative to its folder; it, the token file, and the key file
+must be private (mode 0600).
 
 - `pkm-mcp VAULT --sync FILE` makes the process the owner of the vault's
   replica. `FILE` (mode 0600) names the server URL, vault id, device name,

@@ -58,6 +58,23 @@ pub fn conflict_copy(path: &str, label: &str, taken: &BTreeSet<String>) -> Strin
         .expect("some number is free")
 }
 
+/// The file a conflict copy belongs to, for a name that
+/// [`conflict_copy`] made: `Note (conflict, X13 2026-12-06 14.03).md`
+/// gives `Note.md`. `None` for other names.
+pub fn conflict_origin(path: &str) -> Option<String> {
+    let (folder, name) = match path.rfind('/') {
+        Some(slash) => path.split_at(slash + 1),
+        None => ("", path),
+    };
+    let start = name.rfind(" (conflict, ")?;
+    let end = start + name[start..].find(')')?;
+    let (stem, rest) = (&name[..start], &name[end + 1..]);
+    if stem.is_empty() || !(rest.is_empty() || rest.starts_with('.')) {
+        return None;
+    }
+    Some(format!("{folder}{stem}{rest}"))
+}
+
 /// A live file as the change feed describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
@@ -95,6 +112,27 @@ pub fn resolve_collisions(files: &[Placed]) -> BTreeMap<FileId, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_conflict_copy_names_its_origin() {
+        let taken = BTreeSet::new();
+        for path in ["Notes/Valves.md", "Plan", "a.b/Photo.tar.gz", ".hidden"] {
+            let copy = conflict_copy(path, "X13 2026-12-06 14.03", &taken);
+            assert_eq!(conflict_origin(&copy).as_deref(), Some(path), "{copy}");
+        }
+        let mut taken = BTreeSet::new();
+        taken.insert(path_key(&conflict_copy("Note.md", "X13", &taken)));
+        let second = conflict_copy("Note.md", "X13", &taken);
+        assert_eq!(conflict_origin(&second).as_deref(), Some("Note.md"));
+        for path in [
+            "Note.md",
+            "Note (2).md",
+            "Folder (conflict, x)/Note.md",
+            "(conflict, x).md",
+        ] {
+            assert_eq!(conflict_origin(path), None, "{path}");
+        }
+    }
+
     use super::*;
 
     fn file(byte: u8) -> FileId {

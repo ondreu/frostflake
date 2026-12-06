@@ -17,6 +17,12 @@ use pkm_sync::{
 };
 use pkm_vault_fs::{Vault, VaultError};
 
+pub mod config;
+pub mod service;
+
+pub use config::SyncConfig;
+pub use service::{SyncService, SyncStatus};
+
 // ----- Transport -----
 
 /// The sync server over HTTP(S). Blocking: run it on a sync thread.
@@ -84,6 +90,18 @@ impl HttpTransport {
         Self::read(response)
     }
 
+    /// Waits up to `seconds` (the server caps it at 25) for versions after
+    /// `after`, and tells whether there are any, or the server's history
+    /// was rewound. A cheap way to learn when to sync.
+    pub fn wait_for_changes(&self, after: u64, seconds: u64) -> Result<bool, SyncError> {
+        let page: serde_json::Value =
+            Self::json(&self.get(&format!("/changes?after={after}&limit=1&wait={seconds}"))?)?;
+        Ok(page["rewound"].as_bool() == Some(true)
+            || page["versions"]
+                .as_array()
+                .is_some_and(|versions| !versions.is_empty()))
+    }
+
     fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, SyncError> {
         serde_json::from_slice(bytes).map_err(Self::failed)
     }
@@ -142,6 +160,8 @@ impl Transport for HttpTransport {
 /// synced.
 pub struct FileStateStore {
     root: PathBuf,
+    /// Held while this store is open with [`FileStateStore::open_owned`].
+    _owner: Option<File>,
 }
 
 fn state_error(error: impl std::fmt::Display) -> SyncError {
@@ -204,7 +224,34 @@ impl FileStateStore {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
         }
-        Ok(Self { root })
+        Ok(Self { root, _owner: None })
+    }
+
+    /// Opens the directory as the only owner of the replica: holds an
+    /// exclusive lock on `owner.lock` until the store is dropped. A second
+    /// owner, in this process or another, fails with `WouldBlock`.
+    pub fn open_owned(root: impl Into<PathBuf>) -> io::Result<Self> {
+        let mut store = Self::open(root)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(store.root.join("owner.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    format!(
+                        "{}: another process already syncs this replica",
+                        store.root.display()
+                    ),
+                ));
+            }
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+        }
+        store._owner = Some(lock);
+        Ok(store)
     }
 }
 

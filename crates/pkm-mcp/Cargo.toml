@@ -9,6 +9,8 @@ pkm-core = { path = "../pkm-core" }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
 pkm-embed = { path = "../pkm-embed" }
 pkm-retrieval = { path = "../pkm-retrieval" }
+pkm-sync = { path = "../pkm-sync" }
+pkm-sync-native = { path = "../pkm-sync-native" }
 rmcp = { version = "3.12", default-features = false, features = ["macros", "server", "transport-io", "transport-streamable-http-server"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 schemars = "1"
