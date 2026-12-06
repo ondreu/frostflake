@@ -12,7 +12,7 @@
 //!   additions it saw, and a later addition brings a device back.
 //! - Two devices that remove each other concurrently are both removed.
 //! - An addition signed by a device that another member removes
-//!   concurrently does not count, and neither does anything signed by a
+//!   concurrently does not count (also when it re-adds that device itself), and neither does anything signed by a
 //!   device that only such an addition admitted (repeated until nothing
 //!   changes), so a stolen device cannot add an attacker while it is being
 //!   removed.
@@ -550,7 +550,8 @@ impl Roster {
             }
             let members = self.members_among(&all, &valid, &ancestry);
             // Additions by a device that another member removes
-            // concurrently do not count.
+            // concurrently do not count, even one that would keep the
+            // signer itself a member (a thief re-adding the stolen device).
             let disputed: BTreeSet<OpId> = valid
                 .iter()
                 .copied()
@@ -558,7 +559,6 @@ impl Roster {
                     let op = &self.ops[id];
                     matches!(op.change, Change::Add { .. })
                         && op.signer != self.root
-                        && !members.contains_key(&op.signer)
                         && valid.iter().any(|other| {
                             matches!(&self.ops[other].change, Change::Remove { device, .. } if *device == op.signer)
                                 && !ancestry[other].contains(id)

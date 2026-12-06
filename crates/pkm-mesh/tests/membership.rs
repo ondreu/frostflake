@@ -403,3 +403,29 @@ fn removing_a_stolen_device_can_also_remove_the_devices_it_admitted() {
     connect(&mut devices[0], &mut honest, None).unwrap();
     assert!(honest.replica.view().contains_key("Secret.md"));
 }
+
+/// Iris's counterexample (December 6): the stolen device re-adds itself
+/// before it hears of its removal. The removal has not seen that addition,
+/// so as an observed-remove set it would survive.
+#[test]
+fn a_stolen_device_cannot_keep_itself_by_re_adding_itself() {
+    let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
+    let phone = devices[2].member_key();
+    devices[2].approve(phone, "Phone");
+    devices[0].remove(phone);
+    pair(&mut devices, 1, 2).unwrap();
+    pair(&mut devices, 0, 1).unwrap();
+    for device in &devices[..2] {
+        assert!(
+            !device.roster.is_member(&phone),
+            "{:?}",
+            device.member_key()
+        );
+    }
+    // And a second device approved by the thief concurrently gives no way back.
+    let mut helper = Device::joining(devices[0].roster.create_op().clone()).unwrap();
+    devices[2].approve(helper.member_key(), "Helper");
+    let _ = connect(&mut devices[2], &mut helper, None);
+    let _ = pair(&mut devices, 0, 2);
+    assert!(!devices[0].roster.is_member(&helper.member_key()));
+}
