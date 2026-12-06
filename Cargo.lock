@@ -3734,6 +3734,11 @@ name = "pkm-web"
 version = "0.1.0"
 dependencies = [
  "pkm-core",
+ "pkm-profile",
+ "pkm-vault-fs",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

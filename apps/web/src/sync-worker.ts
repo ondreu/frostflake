@@ -12,6 +12,12 @@ const noCore: Core = {
   applyEdit() {
     throw new Error("the sync worker does not edit notes");
   },
+  newNote() {
+    throw new Error("the sync worker does not create notes");
+  },
+  noteTypes() {
+    throw new Error("the sync worker does not create notes");
+  },
 };
 
 let runner: Promise<SyncRunner> | null = null;

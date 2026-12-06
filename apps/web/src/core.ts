@@ -13,6 +13,8 @@ type Exports = {
     start: number, end: number,
     replacementPtr: number, replacementLen: number,
   ): number;
+  pkm_new_note(ptr: number, len: number): number;
+  pkm_note_types(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -20,12 +22,47 @@ export type EditResult =
   | { ok: false; error: "conflict"; current_revision: string }
   | { ok: false; error: "invalid_range" | "invalid_utf8" | "invalid_revision" };
 
+/** A property value: text, or a list of text (a YAML list). */
+export type PropertyValue = string | string[];
+
+/** A note "new note" would create; the app writes it with its revision-checked create. */
+export type NewNote = {
+  path: string;
+  source: string;
+  metadata: [string, PropertyValue][];
+  missing_required: string[];
+};
+
+export type NewNoteRequest = {
+  /** The vault's profile (as stored in app config), or null for the plain default. */
+  profile: unknown | null;
+  type: string;
+  title: string;
+  /** The user's local wall-clock time; the same for every note of one action. */
+  now: { year: number; month: number; day: number; hour: number; minute: number };
+  metadata?: Record<string, string | number | boolean | null | (string | number | boolean | null)[]>;
+  body?: string;
+};
+
+/** The same codes MCP and the desktop report. */
+export type NoteTypeError = { code: string; message: string };
+
 export type Core = {
   revision(bytes: Uint8Array): string;
   applyEdit(
     bytes: Uint8Array, expectedRevision: string, startByte: number, endByte: number, replacement: string,
   ): EditResult;
+  newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
+  noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
 };
+
+/** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
+export function localNow(date = new Date()): NewNoteRequest["now"] {
+  return {
+    year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(),
+    hour: date.getHours(), minute: date.getMinutes(),
+  };
+}
 
 const ERRORS = { 2: "invalid_range", 3: "invalid_utf8", 4: "invalid_revision" } as const;
 
@@ -65,6 +102,18 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status === 0) return { ok: true, revision: ascii.decode(output.subarray(0, 64)), bytes: output.slice(64) };
       if (status === 1) return { ok: false, error: "conflict", current_revision: ascii.decode(output) };
       return { ok: false, error: ERRORS[status as 2 | 3 | 4] };
+    },
+    newNote(request) {
+      const input = new TextEncoder().encode(JSON.stringify(request));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_new_note(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      return status === 0 ? { ok: true, note: output as NewNote } : { ok: false, error: output as NoteTypeError };
+    },
+    noteTypes(profile) {
+      const input = new TextEncoder().encode(JSON.stringify(profile));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_note_types(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      return status === 0 ? { ok: true, types: output } : { ok: false, error: output as NoteTypeError };
     },
   };
 }

@@ -12,7 +12,7 @@ use std::{
 };
 
 use cap_fs_ext::DirExt;
-use pkm_profile::{Additions, LocalTime, NewNote, Preset, Profile, ProfileError, Value};
+use pkm_profile::{Additions, LocalTime, NewNote, Profile, ProfileError, Value};
 use serde::Serialize;
 
 use crate::{
@@ -23,12 +23,7 @@ use crate::{
 
 /// Without a configured profile: one plain Note type at the vault's root.
 pub(crate) fn default_profile() -> Profile {
-    Profile {
-        preset: Preset::Kepano,
-        nesting: 0,
-        structure: 0,
-        custom_types: Vec::new(),
-    }
+    Profile::plain()
 }
 
 fn type_error(item_id: &str, code: &'static str, message: impl Into<String>) -> VaultError {
@@ -88,43 +83,6 @@ pub fn time_zone_of(now: &str) -> Option<String> {
     }
 }
 
-fn additions(
-    item_id: &str,
-    metadata: &serde_json::Map<String, serde_json::Value>,
-    body: Option<&str>,
-) -> Result<Additions, VaultError> {
-    let scalar = |key: &str, value: &serde_json::Value| -> Result<String, VaultError> {
-        match value {
-            serde_json::Value::String(text) => Ok(text.clone()),
-            serde_json::Value::Number(number) => Ok(number.to_string()),
-            serde_json::Value::Bool(flag) => Ok(flag.to_string()),
-            serde_json::Value::Null => Ok(String::new()),
-            _ => Err(type_error(
-                item_id,
-                "invalid_metadata",
-                format!("{key:?} must be text, a number, true or false, or a list of those"),
-            )),
-        }
-    };
-    let mut values = Vec::with_capacity(metadata.len());
-    for (key, value) in metadata {
-        let value = match value {
-            serde_json::Value::Array(items) => Value::List(
-                items
-                    .iter()
-                    .map(|item| scalar(key, item))
-                    .collect::<Result<_, _>>()?,
-            ),
-            value => Value::Text(scalar(key, value)?),
-        };
-        values.push((key.clone(), value));
-    }
-    Ok(Additions {
-        metadata: values,
-        body: body.map(str::to_owned),
-    })
-}
-
 impl Vault {
     /// The note a `create_note` item would create at `now` (a resolved
     /// time, see [`resolve_now`]), without checking the vault.
@@ -137,23 +95,11 @@ impl Vault {
         body: Option<&str>,
         now: &str,
     ) -> Result<NewNote, VaultError> {
-        let additions = additions(item_id, metadata, body)?;
+        let error = |error: ProfileError| type_error(item_id, error.code(), error.to_string());
+        let additions = Additions::from_json(metadata, body).map_err(error)?;
         self.profile
             .new_note_with(note_type, title, local_time(now)?, &additions)
-            .map_err(|error| {
-                let code = match &error {
-                    ProfileError::UnknownType(_) => "unknown_type",
-                    ProfileError::UnknownMetadata(_) | ProfileError::InvalidMetadata(_) => {
-                        "invalid_metadata"
-                    }
-                    ProfileError::EmptyTitle => "invalid_title",
-                    ProfileError::InvalidFolder(_) => "unsafe_path",
-                    ProfileError::UnknownVariable(_)
-                    | ProfileError::Unclosed(_)
-                    | ProfileError::InvalidLevel => "invalid_profile",
-                };
-                type_error(item_id, code, error.to_string())
-            })
+            .map_err(error)
     }
 
     /// Replaces every `create_note` item with the plain create it stands

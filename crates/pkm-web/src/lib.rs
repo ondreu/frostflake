@@ -17,6 +17,10 @@ pub mod status {
     pub const INVALID_RANGE: i32 = 2;
     pub const INVALID_UTF8: i32 = 3;
     pub const INVALID_REVISION: i32 = 4;
+    /// The request is not the JSON the operation expects.
+    pub const INVALID_REQUEST: i32 = 5;
+    /// The profile refused (result: `{"code", "message"}`).
+    pub const PROFILE_ERROR: i32 = 6;
 }
 
 /// Result of an edit, independent of the WebAssembly ABI.
@@ -78,6 +82,85 @@ pub fn apply_edit(
         },
         Err(EditError::InvalidRange) => EditOutcome::InvalidRange,
     }
+}
+
+/// A typed create from the web app: the same profile rules as desktop
+/// and MCP. The host passes its local date and time (it knows the user's
+/// zone) and creates the note itself through its revision-checked write.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewNoteRequest {
+    /// The vault's profile; `null` for the plain default.
+    pub profile: Option<pkm_profile::Profile>,
+    #[serde(rename = "type")]
+    pub note_type: String,
+    pub title: String,
+    pub now: pkm_profile::LocalTime,
+    #[serde(default)]
+    pub metadata: serde_json::Map<String, serde_json::Value>,
+    pub body: Option<String>,
+}
+
+/// What `pkm_new_note` returns: the note as JSON, or a status and an
+/// error as JSON.
+pub fn new_note(request: &[u8]) -> (i32, String) {
+    let request: NewNoteRequest = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
+            );
+        }
+    };
+    let profile = request.profile.unwrap_or_else(pkm_profile::Profile::plain);
+    let made = pkm_profile::Additions::from_json(&request.metadata, request.body.as_deref())
+        .and_then(|additions| {
+            profile.new_note_with(&request.note_type, &request.title, request.now, &additions)
+        });
+    match made {
+        Ok(note) => (
+            status::OK,
+            serde_json::to_string(&note).expect("a new note serializes"),
+        ),
+        Err(error) => (
+            status::PROFILE_ERROR,
+            serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+        ),
+    }
+}
+
+/// The profile's object types and navigation as JSON, for the "new note"
+/// menu (`null` profile: the plain default).
+pub fn note_types(profile: &[u8]) -> (i32, String) {
+    let profile: Option<pkm_profile::Profile> = match serde_json::from_slice(profile) {
+        Ok(profile) => profile,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
+            );
+        }
+    };
+    let profile = profile.unwrap_or_else(pkm_profile::Profile::plain);
+    if let Err(error) = profile.check() {
+        return (
+            status::PROFILE_ERROR,
+            serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+        );
+    }
+    (
+        status::OK,
+        serde_json::json!({
+            "preset": profile.preset.label(),
+            "navigation": profile.navigation(),
+            "variables": pkm_profile::VARIABLES,
+            "types": profile.object_types(),
+        })
+        .to_string(),
+    )
 }
 
 thread_local! {
@@ -185,5 +268,32 @@ pub unsafe extern "C" fn pkm_apply_edit(
         EditOutcome::InvalidRevision => (status::INVALID_REVISION, Vec::new()),
     };
     set_result(bytes);
+    code
+}
+
+/// Makes a typed note from a JSON request (see [`NewNoteRequest`]). On
+/// success the result is the note as JSON (`path`, `source`, `metadata`,
+/// `missing_required`); otherwise `{"code", "message"}`.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_new_note(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = new_note(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The profile's object types as JSON; the input is the profile as JSON
+/// or `null`.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_note_types(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = note_types(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
     code
 }

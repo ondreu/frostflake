@@ -49,6 +49,19 @@ pub struct Profile {
     pub custom_types: Vec<ObjectType>,
 }
 
+impl Profile {
+    /// Without a configured profile: one plain Note type at the vault's
+    /// root. Desktop, MCP, and the web app all start from this.
+    pub fn plain() -> Self {
+        Self {
+            preset: Preset::Kepano,
+            nesting: 0,
+            structure: 0,
+            custom_types: Vec::new(),
+        }
+    }
+}
+
 /// A kind of note "new note" can create.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,7 +112,7 @@ pub struct Navigation {
 
 /// The local date and time the note is created at; the caller converts
 /// from its clock and time zone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub struct LocalTime {
     pub year: u16,
     pub month: u8,
@@ -151,6 +164,58 @@ pub enum ProfileError {
     UnknownMetadata(Vec<String>),
     /// The caller set a reserved property or an unusable key.
     InvalidMetadata(String),
+    /// A property value that is not text, a number, true or false, or a
+    /// list of those.
+    InvalidValue(String),
+}
+
+impl ProfileError {
+    /// The stable error code MCP, the apps, and the web binding report.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownType(_) => "unknown_type",
+            Self::UnknownMetadata(_) | Self::InvalidMetadata(_) | Self::InvalidValue(_) => {
+                "invalid_metadata"
+            }
+            Self::EmptyTitle => "invalid_title",
+            Self::InvalidFolder(_) => "unsafe_path",
+            Self::UnknownVariable(_) | Self::Unclosed(_) | Self::InvalidLevel => "invalid_profile",
+        }
+    }
+}
+
+impl Additions {
+    /// The caller's property values as JSON (text, numbers, booleans,
+    /// null for empty, or lists of those) and an optional body.
+    pub fn from_json(
+        metadata: &serde_json::Map<String, serde_json::Value>,
+        body: Option<&str>,
+    ) -> Result<Self, ProfileError> {
+        let scalar = |key: &str, value: &serde_json::Value| match value {
+            serde_json::Value::String(text) => Ok(text.clone()),
+            serde_json::Value::Number(number) => Ok(number.to_string()),
+            serde_json::Value::Bool(flag) => Ok(flag.to_string()),
+            serde_json::Value::Null => Ok(String::new()),
+            _ => Err(ProfileError::InvalidValue(key.to_owned())),
+        };
+        let mut values = Vec::with_capacity(metadata.len());
+        for (key, value) in metadata {
+            let value = match value {
+                serde_json::Value::Array(items) => Value::List(
+                    items
+                        .iter()
+                        .map(|item| scalar(key, item))
+                        .collect::<Result<_, _>>()?,
+                ),
+                value => Value::Text(scalar(key, value)?),
+            };
+            values.push((key.clone(), value));
+        }
+        Ok(Self {
+            metadata: values,
+            body: body.map(str::to_owned),
+        })
+    }
 }
 
 impl std::fmt::Display for ProfileError {
@@ -174,6 +239,10 @@ impl std::fmt::Display for ProfileError {
                 write!(formatter, "the type does not declare {}", keys.join(", "))
             }
             Self::InvalidMetadata(key) => write!(formatter, "{key:?} cannot be set"),
+            Self::InvalidValue(key) => write!(
+                formatter,
+                "{key:?} must be text, a number, true or false, or a list of those"
+            ),
         }
     }
 }
