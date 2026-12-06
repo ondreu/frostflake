@@ -82,7 +82,12 @@ fn random_edit(rng: &mut Rng, device: &mut Replica, step: usize) {
 
 #[test]
 fn random_schedules_converge_to_identical_files() {
-    for seed in 1..=40u64 {
+    // PKM_MESH_SEEDS=2000 runs a longer search (Iris runs these on the X13).
+    let seeds: u64 = std::env::var("PKM_MESH_SEEDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(40);
+    for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut devices: Vec<Replica> = ["a", "b", "c", "d"]
             .iter()
