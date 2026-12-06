@@ -331,6 +331,14 @@ async def recovery_smoke(command, root):
         assert note.read_text() == live["source"] + "Reviewed versions.\n"
         retained = (await client.tool("read_recovery", {"id": record_id}))["structuredContent"]
         assert retained["displaced"] == detail["displaced"], retained
+        # Later revision-checked edits keep the review valid.
+        assert retained["acknowledged"], retained
+        second = await client.tool("edit_note", {
+            "path": note.name, "expected_revision": follow_up["structuredContent"]["revision"],
+            "start_byte": 0, "end_byte": 0, "replacement": "> Checked.\n",
+        })
+        assert not second.get("isError") and "error" not in second["structuredContent"], second
+        assert note.read_text() == "> Checked.\n" + live["source"] + "Reviewed versions.\n"
 
 
 async def hybrid_smoke(command, root):

@@ -28,6 +28,8 @@ const JOURNAL: &str = "intent.json";
 const EXCHANGE: &str = "exchange.md";
 const APPLIED: &str = "applied";
 const ACKNOWLEDGED: &str = "acknowledged";
+/// Version of the evidence a review revision covers.
+const REVIEW_RULE: &str = "recovery-review-v2";
 
 pub(super) struct RecoveryStore {
     state: Dir,
@@ -273,7 +275,12 @@ impl RecoveryStore {
                 continue;
             }
             let report = record.report(vault)?;
-            if report.status != RecoveryStatus::Applied && !report.acknowledged {
+            if report.status == RecoveryStatus::Applied {
+                // An exchange observed as applied after a restart has no
+                // marker yet; record the conclusion before the live note
+                // moves on, so the record stays applied.
+                record.mark_applied()?;
+            } else if !report.acknowledged {
                 return Err(VaultError::RecoveryRequired { id: report.id });
             }
         }
@@ -407,11 +414,21 @@ impl Prepared {
                 id: self.id.clone(),
             });
         }
+        Ok(self.mark_applied()?)
+    }
+
+    fn mark_applied(&self) -> io::Result<()> {
+        if self
+            .directory
+            .symlink_metadata(APPLIED)
+            .is_ok_and(|metadata| metadata.is_file())
+        {
+            return Ok(());
+        }
         self.directory
             .open_with(APPLIED, OpenOptions::new().write(true).create_new(true))?
             .sync_all()?;
-        sync_directory(&self.directory)?;
-        Ok(())
+        sync_directory(&self.directory)
     }
 
     fn report(&self, vault: &Vault) -> Result<RecoveryReport, VaultError> {
@@ -461,22 +478,28 @@ impl Prepared {
         } else {
             RecoveryStatus::NeedsReview
         };
-        let live_fingerprint = live.as_ref().ok().map(snapshot_key);
         let displaced_fingerprint = displaced
             .as_ref()
             .and_then(|entry| entry.as_ref().ok())
             .map(snapshot_key);
-        let live_error = live.as_ref().err().map(|error| error.kind().to_string());
         let displaced_error = displaced
             .as_ref()
             .and_then(|entry| entry.as_ref().err())
             .map(|error| error.kind().to_string());
+        // The review covers the record's own evidence, not the live note:
+        // after the exchange every earlier descriptor points at the displaced
+        // inode, so a late write changes its fingerprint, while a later
+        // change of the live path comes from a new open and is caught by the
+        // revision check. Later revision-checked edits therefore keep an
+        // acknowledgment valid. The rule version keeps acknowledgments stored
+        // under an earlier rule from matching.
         let revision = serde_json::to_string(&(
+            REVIEW_RULE,
             &self.id,
             status,
-            live_fingerprint,
+            &self.intent.base_revision,
+            &self.intent.proposed_revision,
             displaced_fingerprint,
-            live_error,
             displaced_error,
         ))
         .map_err(io::Error::other)?;
@@ -876,14 +899,86 @@ mod tests {
         let acknowledged = vault.acknowledge_recovery(&id, &review.review_revision)?;
         assert!(acknowledged.acknowledged);
         assert_source(acknowledged.displaced.as_ref().unwrap(), EXTERNAL);
-        vault.edit_note(NAME, current.revision(), 0..0, "another ")?;
+        let next = vault.edit_note(NAME, current.revision(), 0..0, "another ")?;
 
+        // Later revision-checked edits move the live note without undoing
+        // the review.
+        let review = vault.recovery_report(&id)?;
+        assert!(review.acknowledged);
+        assert_eq!(review.review_revision, acknowledged.review_revision);
+        let next = vault.edit_note(NAME, next.revision(), 0..0, "third ")?;
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, next.source());
+
+        // A further late write into the displaced inode needs a new review.
         external.set_len(0)?;
         use std::io::{Seek, SeekFrom};
         external.seek(SeekFrom::Start(0))?;
         external.write_all(b"later")?;
         external.sync_all()?;
         assert!(!vault.recovery_report(&id)?.acknowledged);
+        assert!(matches!(
+            vault.edit_note(NAME, next.revision(), 0..0, "fourth "),
+            Err(VaultError::RecoveryRequired { id: blocked }) if blocked == id
+        ));
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, next.source());
+        Ok(())
+    }
+
+    #[test]
+    fn an_exchange_found_after_a_crash_stays_applied_through_later_edits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let prepared = fixture.prepared(&vault)?;
+        let (directory, name) = vault.note_location(Path::new(NAME))?;
+        prepared.verify_target(&directory, name)?;
+        // The process stops after the exchange, before the applied marker.
+        prepared.exchange(&directory, name)?;
+        drop(vault);
+
+        let vault = fixture.open()?;
+        assert_eq!(fixture.report()?.status, RecoveryStatus::Applied);
+        let live = vault.read_note(NAME)?;
+        assert_eq!(live.source(), PROPOSED);
+        let edited = vault.edit_note(NAME, live.revision(), 0..0, "next ")?;
+        vault.edit_note(NAME, edited.revision(), 0..0, "again ")?;
+        let reports = vault.recovery_reports()?;
+        assert_eq!(reports.len(), 3);
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.status == RecoveryStatus::Applied),
+            "{reports:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn acknowledging_a_prepared_record_abandons_its_proposal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let prepared = fixture.prepared(&vault)?;
+        drop(vault);
+
+        let vault = fixture.open()?;
+        let report = vault.recovery_report(&prepared.id)?;
+        assert_eq!(report.status, RecoveryStatus::Prepared);
+        let live = vault.read_note(NAME)?;
+        assert!(matches!(
+            vault.edit_note(NAME, live.revision(), 0..0, "x"),
+            Err(VaultError::RecoveryRequired { .. })
+        ));
+        vault.acknowledge_recovery(&prepared.id, &report.review_revision)?;
+        let edited = vault.edit_note(NAME, live.revision(), 0..0, "x")?;
+        assert_eq!(edited.source(), format!("x{BASE}"));
+        assert_eq!(
+            fs::read_to_string(fixture.vault.join(NAME))?,
+            edited.source()
+        );
+        let report = vault.recovery_report(&prepared.id)?;
+        assert_eq!(report.status, RecoveryStatus::Prepared);
+        assert!(report.acknowledged);
         Ok(())
     }
 }
