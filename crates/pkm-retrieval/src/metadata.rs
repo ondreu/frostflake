@@ -361,6 +361,115 @@ pub fn links(source: &str) -> Vec<Link> {
     found
 }
 
+/// A checkbox task line.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Task {
+    /// 1-based line number.
+    pub line: usize,
+    /// Byte range of the line without its line ending.
+    pub start_byte: usize,
+    pub end_byte: usize,
+    /// `open` for `[ ]`, `done` for `[x]`/`[X]`, `cancelled` for `[-]`,
+    /// `in_progress` for `[/]`, otherwise the character itself.
+    pub state: String,
+    /// The text after the checkbox.
+    pub text: String,
+    /// `[due:: YYYY-MM-DD]`, `(due:: YYYY-MM-DD)`, or `📅 YYYY-MM-DD`.
+    pub due: Option<String>,
+    /// Inline tags on the line, normalized.
+    pub tags: Vec<String>,
+}
+
+fn task_state(mark: char) -> String {
+    match mark {
+        ' ' => "open".into(),
+        'x' | 'X' => "done".into(),
+        '-' => "cancelled".into(),
+        '/' => "in_progress".into(),
+        other => other.to_string(),
+    }
+}
+
+fn date_at(text: &str) -> Option<String> {
+    let candidate = text.trim_start().get(..10)?;
+    let bytes = candidate.as_bytes();
+    let valid = bytes.iter().enumerate().all(|(index, byte)| match index {
+        4 | 7 => *byte == b'-',
+        _ => byte.is_ascii_digit(),
+    });
+    valid.then(|| candidate.to_owned())
+}
+
+fn task_due(text: &str) -> Option<String> {
+    for marker in ["[due::", "(due::"] {
+        if let Some(index) = text.find(marker)
+            && let Some(date) = date_at(&text[index + marker.len()..])
+        {
+            return Some(date);
+        }
+    }
+    let index = text.find('📅')?;
+    date_at(&text[index + '📅'.len_utf8()..])
+}
+
+/// Checkbox tasks (`- [ ]`, `* [x]`, `+ [-]`, `1. [ ]`, indented or not)
+/// outside frontmatter and fenced code.
+pub fn tasks(source: &str) -> Vec<Task> {
+    let all = lines(source);
+    let first = frontmatter_close(&all).map_or(0, |close| close + 1);
+    let mut fenced = false;
+    let mut found = Vec::new();
+    for (index, (start, line)) in all.iter().enumerate().skip(first) {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        if line.len() - trimmed.len() <= 3
+            && (trimmed.starts_with("```") || trimmed.starts_with("~~~"))
+        {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let rest = if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .or_else(|| trimmed.strip_prefix("+ "))
+        {
+            rest
+        } else {
+            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+            match trimmed[digits..]
+                .strip_prefix(". ")
+                .or_else(|| trimmed[digits..].strip_prefix(") "))
+            {
+                Some(rest) if digits > 0 => rest,
+                _ => continue,
+            }
+        };
+        let mut characters = rest.chars();
+        let (Some('['), Some(mark), Some(']')) =
+            (characters.next(), characters.next(), characters.next())
+        else {
+            continue;
+        };
+        let after = characters.as_str();
+        if !(after.is_empty() || after.starts_with(' ')) {
+            continue;
+        }
+        let text = after.trim().to_owned();
+        found.push(Task {
+            line: index + 1,
+            start_byte: *start,
+            end_byte: start + line.len(),
+            state: task_state(mark),
+            due: task_due(&text),
+            tags: tags(&format!("{text}\n")),
+            text,
+        });
+    }
+    found
+}
+
 /// A byte-range replacement that applies a frontmatter edit.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FrontmatterEdit {
@@ -744,5 +853,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(nested, "---\nowner: {name: Haddad}\nkeep: yes\n---\n");
+    }
+
+    #[test]
+    fn tasks_cover_states_due_dates_and_tags_outside_code() {
+        let source = "---\nnote: - [ ] not a task\n---\n- [ ] Call Novak [due:: 2026-12-08] #ops\r\n  * [x] Done (due:: 2026-11-30)\n1. [-] Dropped 📅 2026-12-01\n- [/] Halfway\n- [?] Odd\n- [ ]no space\n```\n- [ ] fenced\n```\n- plain item\n";
+        let found = tasks(source);
+        let summary: Vec<_> = found
+            .iter()
+            .map(|task| {
+                (
+                    task.line,
+                    task.state.as_str(),
+                    task.text.as_str(),
+                    task.due.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    4,
+                    "open",
+                    "Call Novak [due:: 2026-12-08] #ops",
+                    Some("2026-12-08")
+                ),
+                (5, "done", "Done (due:: 2026-11-30)", Some("2026-11-30")),
+                (6, "cancelled", "Dropped 📅 2026-12-01", Some("2026-12-01")),
+                (7, "in_progress", "Halfway", None),
+                (8, "?", "Odd", None),
+            ]
+        );
+        assert_eq!(found[0].tags, ["ops"]);
+        assert_eq!(
+            &source[found[0].start_byte..found[0].end_byte],
+            "- [ ] Call Novak [due:: 2026-12-08] #ops"
+        );
+        assert_eq!(
+            &source[found[1].start_byte..found[1].end_byte],
+            "  * [x] Done (due:: 2026-11-30)"
+        );
     }
 }

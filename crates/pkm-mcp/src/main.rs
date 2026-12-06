@@ -4,7 +4,7 @@ use pkm_core::{EditError, Note, Revision};
 use pkm_retrieval::PassageEmbedder;
 use pkm_vault_fs::{
     Backlink, BatchRequest, Citation, DenseState, IndexStatus, ListKind, NoteMetadata, NoteRange,
-    Vault, VaultError,
+    TaskQuery, TaskStateFilter, Vault, VaultError,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -80,6 +80,32 @@ struct ListNotes {
     /// next_cursor from the previous page of the same folder.
     cursor: Option<String>,
     /// Entries per page, 1-100 (default 50).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum TaskStateInput {
+    Open,
+    Done,
+    Any,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListTasks {
+    /// Vault-relative folder; omit for the whole vault.
+    folder: Option<String>,
+    /// open (default), done, or any (also cancelled and custom marks).
+    state: Option<TaskStateInput>,
+    /// Inclusive YYYY-MM-DD bounds on the due date; a bound excludes tasks
+    /// without one.
+    due_from: Option<String>,
+    due_to: Option<String>,
+    /// Tags required on the task line or its note.
+    tags: Option<Vec<String>>,
+    /// next_cursor from the previous page of the same query.
+    cursor: Option<String>,
+    /// Tasks per page, 1-100 (default 50).
     limit: Option<usize>,
 }
 
@@ -264,6 +290,36 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault listing task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. Each task has its note path and revision, line, byte range, state, text, due date ([due:: YYYY-MM-DD], (due:: ...), or 📅 YYYY-MM-DD), and line tags. Change a task with edit_note or apply_batch using the revision and byte range. Pass next_cursor to continue; it marks a position.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_tasks(
+        &self,
+        Parameters(input): Parameters<ListTasks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let tags = input.tags.unwrap_or_default();
+            let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+            let query = TaskQuery {
+                folder: input.folder.as_deref(),
+                state: match input.state {
+                    None | Some(TaskStateInput::Open) => TaskStateFilter::Open,
+                    Some(TaskStateInput::Done) => TaskStateFilter::Done,
+                    Some(TaskStateInput::Any) => TaskStateFilter::Any,
+                },
+                due_from: input.due_from.as_deref(),
+                due_to: input.due_to.as_deref(),
+                tags: &tags,
+            };
+            vault.list_tasks(&query, input.cursor.as_deref(), input.limit.unwrap_or(50))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault task query failed", None))?;
         vault_result(result)
     }
 

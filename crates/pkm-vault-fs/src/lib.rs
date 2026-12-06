@@ -25,6 +25,7 @@ mod recovery;
 mod recovery_report;
 mod search;
 mod staging;
+mod tasks;
 mod vector_store;
 pub use batch::{
     BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
@@ -32,9 +33,11 @@ pub use batch::{
 };
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
+pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
 pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
 pub use search::{Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage};
+pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
 pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());

@@ -90,7 +90,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
-            "read_note", "list_notes", "search", "resolve_citation", "preview_batch"}, tools
+            "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch"}, tools
         assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
@@ -119,6 +119,11 @@ async def smoke(command, root, *, batches=False, recovery=False):
             ("wikilink", "Research", None)], part
         assert part["metadata"]["frontmatter"] is None and part["metadata"]["tags"] == [], part
         assert part["backlinks"] == [], part
+        task_page = (await client.tool("list_tasks", {}))["structuredContent"]
+        [task] = task_page["tasks"]
+        assert task["path"] == note.name and task["state"] == "open", task_page
+        assert task["text"] == "[[Research]] [x-import:: preserve]", task_page
+        assert source.encode()[task["start_byte"]:task["end_byte"]] == "- [ ] [[Research]] [x-import:: preserve]".encode()
         untagged = (await client.tool("search", {"query": "resume", "tags": ["lab"]}))["structuredContent"]
         assert untagged["hits"] == [], untagged
         tagged_list = (await client.tool("list_notes", {"tags": ["lab"]}))["structuredContent"]
@@ -129,7 +134,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
 
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
-        expected = {"read_note", "list_notes", "edit_note", "search", "resolve_citation", "preview_batch"}
+        expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
+                    "preview_batch"}
         if batches:
             expected.add("apply_batch")
         if recovery:

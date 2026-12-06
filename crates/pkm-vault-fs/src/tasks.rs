@@ -1,0 +1,240 @@
+//! Task queries across the vault for agents and the daily view.
+
+use std::io;
+
+use serde::Serialize;
+
+use pkm_retrieval::metadata::{self, Task};
+
+use crate::search::visit_notes;
+use crate::{Vault, VaultError, load_note};
+
+/// Tasks per page at most.
+pub const MAX_TASK_LIMIT: usize = 100;
+
+/// Which task states to return.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskStateFilter {
+    #[default]
+    Open,
+    Done,
+    /// Every state, including cancelled and custom marks.
+    Any,
+}
+
+/// Filters for [`Vault::list_tasks`]. Every given filter must match.
+#[derive(Debug, Default)]
+pub struct TaskQuery<'a> {
+    /// Vault-relative folder; `None` for the whole vault.
+    pub folder: Option<&'a str>,
+    pub state: TaskStateFilter,
+    /// Inclusive bounds on the due date (`YYYY-MM-DD`). A bound excludes
+    /// tasks without a due date.
+    pub due_from: Option<&'a str>,
+    pub due_to: Option<&'a str>,
+    /// Tags required on the task line or on its note (normalized).
+    pub tags: &'a [&'a str],
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskHit {
+    pub path: String,
+    /// Revision of the whole note; edit a task with it and the byte range.
+    pub revision: String,
+    #[serde(flatten)]
+    pub task: Task,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskPage {
+    pub tasks: Vec<TaskHit>,
+    /// A position: tasks added or removed meanwhile do not expire it.
+    pub next_cursor: Option<String>,
+}
+
+/// Sort key: due date (tasks without one last), path, then byte offset.
+fn sort_key(path: &str, task: &Task) -> String {
+    format!(
+        "{}\t{path}\t{:012}",
+        task.due.as_deref().unwrap_or("~"),
+        task.start_byte
+    )
+}
+
+impl Vault {
+    /// Lists checkbox tasks that match `query`, sorted by due date, path, and
+    /// position, `limit` per page (1-100).
+    pub fn list_tasks(
+        &self,
+        query: &TaskQuery<'_>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<TaskPage, VaultError> {
+        let limit = limit.clamp(1, MAX_TASK_LIMIT);
+        if cursor.is_some_and(|cursor| cursor.split('\t').count() != 3) {
+            return Err(VaultError::InvalidCursor);
+        }
+        let folder = query
+            .folder
+            .map(|folder| folder.trim_matches('/'))
+            .filter(|folder| !folder.is_empty());
+        let required: Vec<String> = query
+            .tags
+            .iter()
+            .map(|tag| metadata::normalize_tag(tag))
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        let mut found: Vec<(String, TaskHit)> = Vec::new();
+        visit_notes(&self.root, "", &mut |directory, name, path| {
+            if folder.is_some_and(|folder| {
+                !path
+                    .strip_prefix(folder)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            }) {
+                return Ok(());
+            }
+            let note = match load_note(directory, name.as_ref()) {
+                Ok((note, _)) => note,
+                Err(VaultError::NotRegularFile) => return Ok(()),
+                Err(VaultError::Io(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) =>
+                {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            let note_tags = if required.is_empty() {
+                Vec::new()
+            } else {
+                metadata::tags(note.source())
+            };
+            let revision = note.revision().to_string();
+            for task in metadata::tasks(note.source()) {
+                let state_ok = match query.state {
+                    TaskStateFilter::Open => task.state == "open",
+                    TaskStateFilter::Done => task.state == "done",
+                    TaskStateFilter::Any => true,
+                };
+                let due = task.due.as_deref();
+                let due_ok = query
+                    .due_from
+                    .is_none_or(|from| due.is_some_and(|due| due >= from))
+                    && query
+                        .due_to
+                        .is_none_or(|to| due.is_some_and(|due| due <= to));
+                let tags_ok = required
+                    .iter()
+                    .all(|tag| task.tags.contains(tag) || note_tags.contains(tag));
+                if !(state_ok && due_ok && tags_ok) {
+                    continue;
+                }
+                let key = sort_key(path, &task);
+                if cursor.is_some_and(|cursor| key.as_str() <= cursor) {
+                    continue;
+                }
+                found.push((
+                    key,
+                    TaskHit {
+                        path: path.to_owned(),
+                        revision: revision.clone(),
+                        task,
+                    },
+                ));
+            }
+            Ok(())
+        })?;
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        let more = found.len() > limit;
+        found.truncate(limit);
+        let next_cursor = more
+            .then(|| found.last().map(|(key, _)| key.clone()))
+            .flatten();
+        Ok(TaskPage {
+            tasks: found.into_iter().map(|(_, hit)| hit).collect(),
+            next_cursor,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn filters_sort_and_paginate_tasks() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Daily")).unwrap();
+        fs::write(
+            root.path().join("Daily/2026-12-06.md"),
+            "---\ntags: [daily]\n---\n- [ ] Late [due:: 2026-12-20]\n- [ ] Soon [due:: 2026-12-07] #ops\n- [x] Done [due:: 2026-12-01]\n- [ ] Someday\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("Ops.md"),
+            "- [ ] Pump [due:: 2026-12-07] #ops\n",
+        )
+        .unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+
+        let open = vault.list_tasks(&TaskQuery::default(), None, 2).unwrap();
+        let texts: Vec<_> = open
+            .tasks
+            .iter()
+            .map(|hit| hit.task.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "Soon [due:: 2026-12-07] #ops",
+                "Pump [due:: 2026-12-07] #ops"
+            ]
+        );
+        let next = vault
+            .list_tasks(&TaskQuery::default(), open.next_cursor.as_deref(), 10)
+            .unwrap();
+        let texts: Vec<_> = next
+            .tasks
+            .iter()
+            .map(|hit| hit.task.text.as_str())
+            .collect();
+        assert_eq!(texts, ["Late [due:: 2026-12-20]", "Someday"]);
+        assert!(next.next_cursor.is_none());
+
+        let ranged = TaskQuery {
+            due_from: Some("2026-12-07"),
+            due_to: Some("2026-12-10"),
+            folder: Some("Daily"),
+            ..TaskQuery::default()
+        };
+        let hits = vault.list_tasks(&ranged, None, 10).unwrap();
+        assert_eq!(hits.tasks.len(), 1);
+        assert_eq!(hits.tasks[0].path, "Daily/2026-12-06.md");
+        let source = fs::read_to_string(root.path().join("Daily/2026-12-06.md")).unwrap();
+        let task = &hits.tasks[0].task;
+        assert_eq!(
+            &source[task.start_byte..task.end_byte],
+            "- [ ] Soon [due:: 2026-12-07] #ops"
+        );
+
+        let tagged = TaskQuery {
+            tags: &["daily"],
+            state: TaskStateFilter::Any,
+            ..TaskQuery::default()
+        };
+        assert_eq!(vault.list_tasks(&tagged, None, 10).unwrap().tasks.len(), 4);
+        let done = TaskQuery {
+            state: TaskStateFilter::Done,
+            ..TaskQuery::default()
+        };
+        assert_eq!(vault.list_tasks(&done, None, 10).unwrap().tasks.len(), 1);
+        assert!(matches!(
+            vault.list_tasks(&TaskQuery::default(), Some("bogus"), 10),
+            Err(VaultError::InvalidCursor)
+        ));
+    }
+}
