@@ -84,6 +84,9 @@ impl Transport for Direct<'_> {
 #[derive(Default)]
 struct Memory {
     files: RefCell<BTreeMap<String, Vec<u8>>>,
+    /// Files longer than this are left out of `list`, as `VaultReplica`
+    /// does with its size limit.
+    limit: Cell<Option<usize>>,
 }
 
 impl Memory {
@@ -117,11 +120,23 @@ impl Memory {
 
 impl Replica for Memory {
     fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
+        let limit = self.limit.get().unwrap_or(usize::MAX);
         Ok(self
             .files
             .borrow()
             .iter()
+            .filter(|(_, bytes)| bytes.len() <= limit)
             .map(|(path, bytes)| (path.clone(), revision_of(bytes)))
+            .collect())
+    }
+    fn oversized(&self) -> Result<Vec<String>, SyncError> {
+        let limit = self.limit.get().unwrap_or(usize::MAX);
+        Ok(self
+            .files
+            .borrow()
+            .iter()
+            .filter(|(_, bytes)| bytes.len() > limit)
+            .map(|(path, _)| path.clone())
             .collect())
     }
     fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
@@ -679,4 +694,79 @@ fn attachments_sync_as_bytes_and_conflict_without_merging() {
     assert_eq!(files["Research/pump.jpg"], ours);
     assert_eq!(files[&report.conflicts[0].0], theirs);
     assert!(report.conflicts[0].0.ends_with(".jpg"), "{report:?}");
+}
+
+#[test]
+fn files_over_the_size_limit_stay_on_their_device() {
+    let world = World::new();
+    let laptop = world.device("Laptop");
+    let phone = world.device("Phone");
+    laptop.replica.limit.set(Some(64));
+    let big = "x".repeat(100);
+
+    // A new file over the limit is not sent, and the report names it.
+    laptop.replica.put("Video.md", &big);
+    laptop.replica.put("Note.md", "small\n");
+    let report = laptop.sync();
+    assert_eq!(report.pushed, 1, "{report:?}");
+    assert_eq!(report.skipped, vec!["Video.md".to_owned()]);
+    phone.sync();
+    assert_eq!(phone.replica.text("Video.md"), None);
+    assert_eq!(phone.replica.text("Note.md").as_deref(), Some("small\n"));
+
+    // A synced file that grows past the limit is not deleted elsewhere: the
+    // other devices keep its last synced version.
+    laptop.replica.put("Note.md", &big);
+    let report = laptop.sync();
+    assert_eq!(report.pushed, 0, "{report:?}");
+    phone.sync();
+    assert_eq!(phone.replica.text("Note.md").as_deref(), Some("small\n"));
+
+    // Another device's version of that path goes next to the large local
+    // file as a conflict copy, which syncs; the large file stays as it was.
+    phone.replica.put("Note.md", "small, edited on the phone\n");
+    phone.sync();
+    let report = laptop.sync();
+    assert_eq!(report.conflicts.len(), 1, "{report:?}");
+    let (copy, note) = &report.conflicts[0];
+    assert_eq!(note, "Note.md");
+    assert_eq!(
+        laptop.replica.text("Note.md").as_deref(),
+        Some(big.as_str())
+    );
+    assert_eq!(
+        laptop.replica.text(copy).as_deref(),
+        Some("small, edited on the phone\n")
+    );
+    phone.sync();
+    assert_eq!(
+        phone.replica.text(copy).as_deref(),
+        Some("small, edited on the phone\n")
+    );
+
+    // A new remote file whose path is held by a large untracked local file
+    // also lands as a copy, and nothing is stuck.
+    phone
+        .replica
+        .put("Video.md", "the phone's small video note\n");
+    phone.sync();
+    let report = laptop.sync();
+    assert!(
+        report.conflicts.iter().any(|(_, note)| note == "Video.md"),
+        "{report:?}"
+    );
+    assert_eq!(
+        laptop.replica.text("Video.md").as_deref(),
+        Some(big.as_str())
+    );
+
+    // Back under the limit, the file syncs again as an edit.
+    laptop.replica.put("Note.md", "small again\n");
+    let report = laptop.sync();
+    assert!(report.skipped.iter().all(|path| path != "Note.md"));
+    phone.sync();
+    assert_eq!(
+        phone.replica.text("Note.md").as_deref(),
+        Some("small again\n")
+    );
 }

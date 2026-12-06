@@ -16,6 +16,7 @@ export type SyncStatus = {
   pulled: number;
   pushed: number;
   recent_conflicts: { copy: string; note: string; seconds_ago: number }[];
+  too_large: string[];
 };
 
 type ConflictCopy = { copy: string; note: string; note_exists: boolean };
@@ -134,6 +135,13 @@ export function SyncPanel({ note, open, busy }: {
           <button type="button" className="secondary" disabled={busy}
             onClick={() => void open(note.path)}>Reload the note</button>
         </p>
+      )}
+      {status.too_large.length > 0 && (
+        <details className="sync-too-large">
+          <summary>{status.too_large.length === 1 ? "1 file is" : `${status.too_large.length} files are`}{" "}
+            too large to sync and stay on this device</summary>
+          <ul>{status.too_large.map((path) => <li key={path}>{path}</li>)}</ul>
+        </details>
       )}
       {conflicts.length > 0 && (
         <>

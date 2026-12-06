@@ -11,7 +11,8 @@ with BOM, CRLF, frontmatter, and accents in names and text; a note that is
 not UTF-8; an image; a PDF larger than one blob), hidden folders stay
 untouched and are not copied, edits to different paragraphs merge on both
 sides, overlapping edits keep a conflict copy, an attachment edited on both
-sides keeps a conflict copy instead of merging, renames and deletes follow,
+sides keeps a conflict copy instead of merging, a file over a device's
+size limit stays on it and is reported, renames and deletes follow,
 and an edit shows up on the other device within two seconds with a
 watching client.
 """
@@ -135,6 +136,19 @@ def main(directory):
             assert notes(laptop) == notes(desktop)
             assert (laptop / "Research/pump.png").read_bytes() == PNG + b"laptop"
             assert (laptop / png_copy).read_bytes() == PNG + b"desktop"
+
+            # 3c. Files over a device's size limit stay on that device and
+            # are reported; downloads are not limited.
+            big = bytes(range(256)) * (7 * 4096)  # 7 MiB
+            (desktop / "Research/recording.wav").write_bytes(big)
+            limited = devices["Desktop"][1] + ["--max-file-mb", "6"]
+            result = subprocess.run(limited, capture_output=True, text=True, timeout=60)
+            report = json.loads(result.stdout.strip().splitlines()[-1])
+            assert report["skipped"] == ["Research/recording.wav"], report
+            assert report["pushed"] == 0, report
+            sync("Laptop")
+            assert not (laptop / "Research/recording.wav").exists()
+            (desktop / "Research/recording.wav").unlink()
 
             # 4. A rename on one device and a delete on the other follow.
             (laptop / "Archive").mkdir()

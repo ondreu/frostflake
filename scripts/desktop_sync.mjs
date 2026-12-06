@@ -15,7 +15,8 @@
 // device's edit raises "Sync changed this note" and the reload shows it; with
 // the server down an edit is saved and the panel says offline; after the
 // restart the other device's overlapping edit wins the race and the panel
-// lists the conflict copy, which opens and holds the window's version.
+// lists the conflict copy, which opens and holds the window's version; a file
+// over the size limit stays on the device and the panel lists it.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -166,7 +167,7 @@ try {
   const settings = join(workspace, "desktop-sync.json");
   await writeFile(settings, JSON.stringify({
     server: url, vault_id: vaultId, device: "desktop", token_file: "desktop.token",
-    key_file: "vault.key", state: "desktop.sync",
+    key_file: "vault.key", state: "desktop.sync", max_file_mb: 1,
   }));
   await chmod(settings, 0o600);
   const wrapper = join(workspace, "pkm-desktop-test");
@@ -227,8 +228,15 @@ try {
   syncLaptop();
   assert.deepEqual(await files(desktop), await files(laptop));
 
+  // 6. A file over the 1 MiB limit stays on this device and the panel says so.
+  await writeFile(join(desktop, "Research/recording.wav"), Buffer.alloc(2 << 20, 7));
+  await window.until("return document.querySelector('.sync-too-large summary')?.textContent"
+    + " === '1 file is too large to sync and stay on this device'");
+  syncLaptop();
+  assert.equal((await files(laptop))["Research/recording.wav"], undefined);
+
   console.log(`Desktop sync checks passed: first pull, edits both ways, change notice in ${noticed.toFixed(2)} s, `
-    + "offline state, conflict copy listed and opened.");
+    + "offline state, conflict copy listed and opened, file over the size limit listed.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   server?.kill("SIGKILL");

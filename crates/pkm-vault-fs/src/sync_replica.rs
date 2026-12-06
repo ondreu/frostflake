@@ -61,6 +61,15 @@ impl Stamp {
     }
 }
 
+/// The files a sync scan found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncListing {
+    /// Files within the size limit, with their revisions, sorted by path.
+    pub files: Vec<(String, Revision)>,
+    /// Files over the size limit, never read, with their sizes, sorted.
+    pub oversized: Vec<(String, u64)>,
+}
+
 /// Revisions from the last scan, so a scan reads only files whose stamp
 /// changed. Shared by every handle of a vault.
 #[derive(Default)]
@@ -72,6 +81,12 @@ impl Vault {
     /// and staging files) are left out, as are symbolic links.
     /// Files whose size and times match the last scan are not read again.
     pub fn sync_list(&self) -> Result<Vec<(String, Revision)>, VaultError> {
+        Ok(self.sync_scan(None)?.files)
+    }
+
+    /// Like [`Vault::sync_list`], but files larger than `max_len` bytes are
+    /// never read: they are listed apart, with their sizes.
+    pub fn sync_scan(&self, max_len: Option<u64>) -> Result<SyncListing, VaultError> {
         let previous = std::mem::take(
             &mut *self
                 .sync_hashes
@@ -80,7 +95,10 @@ impl Vault {
                 .map_err(|_| io::Error::other("sync hash cache is poisoned"))?,
         );
         let mut seen = std::collections::HashMap::new();
-        self.sync_walk(&self.root, "", &previous, &mut seen)?;
+        let mut oversized = Vec::new();
+        let limit = max_len.unwrap_or(u64::MAX);
+        self.sync_walk(&self.root, "", &previous, &mut seen, limit, &mut oversized)?;
+        oversized.sort();
         let mut found: Vec<(String, Revision)> = seen
             .iter()
             .map(|(path, (_, revision))| (path.clone(), *revision))
@@ -91,7 +109,10 @@ impl Vault {
             .0
             .lock()
             .map_err(|_| io::Error::other("sync hash cache is poisoned"))? = seen;
-        Ok(found)
+        Ok(SyncListing {
+            files: found,
+            oversized,
+        })
     }
 
     fn sync_walk(
@@ -100,6 +121,8 @@ impl Vault {
         prefix: &str,
         previous: &std::collections::HashMap<String, (Stamp, Revision)>,
         seen: &mut std::collections::HashMap<String, (Stamp, Revision)>,
+        limit: u64,
+        oversized: &mut Vec<(String, u64)>,
     ) -> Result<(), VaultError> {
         for entry in directory.entries()? {
             let entry = entry?;
@@ -116,10 +139,14 @@ impl Vault {
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 if self.access.may_enter(&path) {
-                    self.sync_walk(&entry.open_dir()?, &path, previous, seen)?;
+                    self.sync_walk(&entry.open_dir()?, &path, previous, seen, limit, oversized)?;
                 }
             } else if kind.is_file() && self.access.can_read(&path) {
                 let stamp = Stamp::of(&directory.symlink_metadata(name)?);
+                if stamp.len > limit {
+                    oversized.push((path, stamp.len));
+                    continue;
+                }
                 let revision = match previous.get(&path) {
                     Some((known, revision)) if *known == stamp => *revision,
                     _ => {

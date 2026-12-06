@@ -286,3 +286,37 @@ fn later_scans_see_edits_that_keep_size_and_modification_time() {
     let view = vault.view().unwrap();
     assert_eq!(view.sync_list().unwrap(), [second[1].clone()]);
 }
+
+#[test]
+fn a_size_limited_scan_lists_large_files_apart_without_reading_them() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("Media")).unwrap();
+    fs::write(root.path().join("Note.md"), "# Note\n").unwrap();
+    fs::write(root.path().join("Media/clip.mp4"), vec![7u8; 4096]).unwrap();
+    let vault = Vault::open(root.path()).unwrap();
+
+    let listing = vault.sync_scan(Some(1024)).unwrap();
+    assert_eq!(
+        listing.files,
+        vec![("Note.md".to_owned(), revision(b"# Note\n"))]
+    );
+    assert_eq!(listing.oversized, vec![("Media/clip.mp4".to_owned(), 4096)]);
+    // Without a limit, and once the file is small again, it is listed.
+    assert_eq!(vault.sync_scan(None).unwrap().files.len(), 2);
+    #[cfg(unix)]
+    {
+        // An unreadable large file does not fail the limited scan: it is
+        // never opened.
+        use std::os::unix::fs::PermissionsExt;
+        let clip = root.path().join("Media/clip.mp4");
+        fs::set_permissions(&clip, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&clip).is_err() {
+            assert_eq!(vault.sync_scan(Some(1024)).unwrap().oversized.len(), 1);
+        }
+        fs::set_permissions(&clip, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    fs::write(root.path().join("Media/clip.mp4"), b"small").unwrap();
+    let listing = vault.sync_scan(Some(1024)).unwrap();
+    assert!(listing.oversized.is_empty());
+    assert_eq!(listing.files.len(), 2);
+}

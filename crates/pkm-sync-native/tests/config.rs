@@ -56,6 +56,7 @@ fn settings_resolve_relative_paths_and_hide_secrets_in_errors() {
     assert_eq!(config.vault_id.to_string(), VAULT);
     assert_eq!(config.device, "NAS");
     assert_eq!(config.state, folder.path().join("state"));
+    assert_eq!(config.max_file_bytes, Some(100 << 20));
 
     let error = SyncConfig::load(&settings(folder.path(), "nope"))
         .err()
@@ -149,4 +150,24 @@ fn a_ca_file_is_optional_and_checked() {
             .ca_pem
             .is_none()
     );
+}
+
+#[test]
+fn the_size_limit_is_in_mebibytes_and_zero_turns_it_off() {
+    let folder = folder_with_secrets();
+    let file = folder.path().join("sync.json");
+    let with_limit = |limit: &str| {
+        private(
+            &file,
+            &format!(
+                r#"{{"server": "http://127.0.0.1:1", "vault_id": "{VAULT}", "device": "NAS",
+                    "token_file": "token", "key_file": "keys/key", "state": "state",
+                    "max_file_mb": {limit}}}"#
+            ),
+        );
+        SyncConfig::load(&file)
+    };
+    assert_eq!(with_limit("5").unwrap().max_file_bytes, Some(5 << 20));
+    assert_eq!(with_limit("0").unwrap().max_file_bytes, None);
+    assert!(with_limit("18446744073709551615").is_err());
 }

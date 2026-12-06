@@ -379,9 +379,27 @@ impl StateStore for FileStateStore {
 
 // ----- Replica -----
 
+/// The default size limit for synced files: 100 MiB.
+pub const DEFAULT_MAX_FILE_BYTES: u64 = 100 << 20;
+
 /// The vault, through the shared core.
 pub struct VaultReplica<'a> {
-    pub vault: &'a Vault,
+    vault: &'a Vault,
+    max_file_bytes: Option<u64>,
+    /// Files over the limit at the last listing.
+    oversized: std::sync::Mutex<Vec<String>>,
+}
+
+impl<'a> VaultReplica<'a> {
+    /// A replica that leaves files larger than `max_file_bytes` on this
+    /// device (`None`: no limit).
+    pub fn new(vault: &'a Vault, max_file_bytes: Option<u64>) -> Self {
+        Self {
+            vault,
+            max_file_bytes,
+            oversized: std::sync::Mutex::new(Vec::new()),
+        }
+    }
 }
 
 fn vault_error(error: VaultError) -> SyncError {
@@ -395,13 +413,31 @@ fn revision(text: &str) -> Result<Revision, SyncError> {
 
 impl Replica for VaultReplica<'_> {
     fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
-        Ok(self
+        let listing = self
             .vault
-            .sync_list()
-            .map_err(vault_error)?
+            .sync_scan(self.max_file_bytes)
+            .map_err(vault_error)?;
+        *self
+            .oversized
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = listing
+            .oversized
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        Ok(listing
+            .files
             .into_iter()
             .map(|(path, revision)| (path, revision.to_string()))
             .collect())
+    }
+
+    fn oversized(&self) -> Result<Vec<String>, SyncError> {
+        Ok(self
+            .oversized
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone())
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {

@@ -96,6 +96,9 @@ pub struct SyncStatus {
     pub pushed: u64,
     /// Conflict copies made since this process started, newest first.
     pub recent_conflicts: Vec<Conflict>,
+    /// Files over the size limit at the last round, which stay on this
+    /// device.
+    pub too_large: Vec<String>,
 }
 
 struct Inner {
@@ -115,6 +118,7 @@ struct Inner {
     pulled: u64,
     pushed: u64,
     conflicts: VecDeque<Conflict>,
+    too_large: Vec<String>,
     /// The server reported versions the replica has not pulled.
     remote_changes: bool,
     /// Another round is due at once (the last one did not converge).
@@ -186,6 +190,7 @@ impl SyncService {
                 pulled: 0,
                 pushed: 0,
                 conflicts: VecDeque::new(),
+                too_large: Vec::new(),
                 remote_changes: true,
                 again: false,
                 stop: false,
@@ -245,6 +250,7 @@ impl SyncService {
                     ..conflict.clone()
                 })
                 .collect(),
+            too_large: inner.too_large.clone(),
         }
     }
 }
@@ -316,7 +322,7 @@ fn next_round(shared: &Shared, last_round: Option<Instant>) -> Option<u64> {
 
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {
     let transport = config.transport();
-    let replica = VaultReplica { vault };
+    let replica = VaultReplica::new(vault, config.max_file_bytes);
     let mut last_round = None;
     let mut backoff = shared.timing.min_backoff;
     while let Some(writes) = next_round(shared, last_round) {
@@ -373,6 +379,7 @@ fn record(inner: &mut Inner, report: &Report) {
     inner.pulled += report.pulled as u64;
     inner.pushed += report.pushed as u64;
     inner.rewound |= report.rewound;
+    inner.too_large.clone_from(&report.skipped);
     let at = Instant::now();
     for (copy, note) in &report.conflicts {
         inner.conflicts.push_front(Conflict {

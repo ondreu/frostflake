@@ -2,7 +2,7 @@
 //!
 //!   pkm-sync-client new-key KEY_FILE
 //!   pkm-sync-client VAULT --state DIR --server URL --vault-id ID
-//!       --token-file FILE --key-file FILE --device NAME [--ca-file PEM] [--watch SECONDS]
+//!       --token-file FILE --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]
 //!
 //! Each round prints one JSON line with what it did. KEY_FILE holds the
 //! vault key as 64 hex digits and TOKEN_FILE the device token; both must be
@@ -26,7 +26,7 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: pkm-sync-client new-key KEY_FILE\n       \
          pkm-sync-client VAULT --state DIR --server URL --vault-id ID --token-file FILE \
-         --key-file FILE --device NAME [--ca-file PEM] [--watch SECONDS]"
+         --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]"
     );
     ExitCode::from(2)
 }
@@ -54,6 +54,7 @@ struct Options {
     key: VaultKey,
     device: String,
     ca_pem: Option<Vec<u8>>,
+    max_file_bytes: Option<u64>,
     watch: Option<Duration>,
 }
 
@@ -79,6 +80,17 @@ fn options(arguments: &[String]) -> Result<Options, String> {
         ca_pem: match values.remove("--ca-file") {
             Some(path) => Some(std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?),
             None => None,
+        },
+        max_file_bytes: match values.remove("--max-file-mb") {
+            None => Some(pkm_sync_native::DEFAULT_MAX_FILE_BYTES),
+            Some(text) => match text.parse::<u64>().map_err(|_| "invalid --max-file-mb")? {
+                0 => None,
+                mebibytes => Some(
+                    mebibytes
+                        .checked_mul(1 << 20)
+                        .ok_or("invalid --max-file-mb")?,
+                ),
+            },
         },
         watch: match values.remove("--watch") {
             Some(seconds) => Some(Duration::from_secs_f64(
@@ -139,7 +151,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let replica = VaultReplica { vault: &vault };
+    let replica = VaultReplica::new(&vault, options.max_file_bytes);
     loop {
         let engine = Engine {
             vault: options.vault_id,
@@ -162,6 +174,7 @@ fn main() -> ExitCode {
                 "renamed": report.renamed,
                 "converged": report.converged,
                 "rewound": report.rewound,
+                "skipped": report.skipped,
             }),
             Err(error) => serde_json::json!({ "error": error.to_string() }),
         };

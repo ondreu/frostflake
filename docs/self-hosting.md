@@ -75,7 +75,9 @@ settings file (mode 0600) such as
  "state": "nas.sync", "ca_file": "sync-ca.pem"}
 ```
 
-Leave out `ca_file` with a public certificate. `pkm-sync-client` takes the
+Leave out `ca_file` with a public certificate. `max_file_mb` (default 100,
+0 for no limit) keeps larger files on the device; see `docs/sync.md`,
+"Size limit". `pkm-sync-client` takes the
 same values as flags (`--ca-file` for the certificate). The desktop, web,
 and Android apps will offer the same settings, and pairing by QR code later.
 

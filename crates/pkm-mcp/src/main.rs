@@ -308,7 +308,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Sync state of this vault with the user's other devices: state (starting, syncing, idle, retrying, stopped), pending (local writes not yet on the server), last success, last error, retry time, whether the server was restored from an older backup (rewound), and recent conflict copies. Writes never wait for sync.",
+        description = "Sync state of this vault with the user's other devices: state (starting, syncing, idle, retrying, stopped), pending (local writes not yet on the server), last success, last error, retry time, whether the server was restored from an older backup (rewound), recent conflict copies, and files too large to sync (too_large), which stay on this device. Writes never wait for sync.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn sync_status(&self) -> Result<CallToolResult, ErrorData> {

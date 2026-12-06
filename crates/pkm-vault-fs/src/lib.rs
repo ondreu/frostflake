@@ -34,6 +34,7 @@ mod sealed;
 mod search;
 mod staging;
 mod sync_replica;
+pub use sync_replica::SyncListing;
 mod tasks;
 mod vector_store;
 pub use access::FolderScope;

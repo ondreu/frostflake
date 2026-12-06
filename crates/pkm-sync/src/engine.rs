@@ -51,6 +51,13 @@ pub trait Transport {
 pub trait Replica {
     /// Every synced file and the SHA-256 of its bytes.
     fn list(&self) -> Result<Vec<(String, String)>, SyncError>;
+    /// Files the last [`Replica::list`] left out for being over the
+    /// replica's size limit. They are never pushed or read; a synced file
+    /// that grew past the limit keeps its last synced version everywhere,
+    /// and a remote version for its path goes to a conflict copy.
+    fn oversized(&self) -> Result<Vec<String>, SyncError> {
+        Ok(Vec::new())
+    }
     fn read(&self, path: &str) -> Result<Vec<u8>, SyncError>;
     fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), SyncError>;
     fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError>;
@@ -166,6 +173,8 @@ pub struct Report {
     /// older backup); the device rebuilt its state from the heads and sent
     /// what the server was missing.
     pub rewound: bool,
+    /// Files over the replica's size limit, which stay on this device.
+    pub skipped: Vec<String>,
 }
 
 pub struct Engine<'a, T, R, S> {
@@ -196,7 +205,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.send(&mut state, pending, &mut report).await?;
             }
             self.pull(&mut state, &mut report).await?;
-            let changes = self.scan(&state)?;
+            let changes = self.scan(&state, &mut report)?;
             if changes.is_empty() {
                 report.converged = true;
                 return Ok(report);
@@ -500,7 +509,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         let aside = free_numbered(path, &self.taken(&local));
                         self.replica.rename(path, &aside, current)?;
                     }
-                    self.replica.write(&metadata.path, &theirs, None)?;
+                    self.write_new(&metadata.path, &theirs, &local, report)?;
                 }
                 // A tracked file in the way is a path collision: `settle`
                 // decides who keeps the path once the base is saved.
@@ -529,7 +538,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         path = metadata.path.clone();
                     }
                     match &current {
-                        None => self.replica.write(&path, &theirs, None)?,
+                        None => self.write_new(&path, &theirs, &local, report)?,
                         Some(current) if !edited => {
                             if *current != metadata.revision {
                                 self.replica.write(&path, &theirs, Some(current))?;
@@ -556,6 +565,28 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 pushed: false,
             },
         );
+        Ok(())
+    }
+
+    /// Writes a file where the replica holds none, or, when a local file
+    /// over the size limit holds the path, next to it as a conflict copy.
+    fn write_new(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        local: &BTreeMap<String, String>,
+        report: &mut Report,
+    ) -> Result<(), SyncError> {
+        let key = path_key(path);
+        let oversized = self.replica.oversized()?;
+        if !oversized.iter().any(|large| path_key(large) == key) {
+            return self.replica.write(path, bytes, None);
+        }
+        let mut taken = self.taken(local);
+        taken.extend(oversized.iter().map(|large| path_key(large)));
+        let copy = conflict_copy(path, &self.label(), &taken);
+        self.replica.write(&copy, bytes, None)?;
+        report.conflicts.push((copy, path.to_owned()));
         Ok(())
     }
 
@@ -671,8 +702,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     }
 
     /// Local changes against the synced state, one version each.
-    fn scan(&self, state: &SyncState) -> Result<Vec<Change>, SyncError> {
+    fn scan(&self, state: &SyncState, report: &mut Report) -> Result<Vec<Change>, SyncError> {
         let local = self.local_revisions()?;
+        let oversized: BTreeSet<String> = self.replica.oversized()?.into_iter().collect();
+        report.skipped = oversized.iter().cloned().collect();
         let mut claimed: BTreeSet<&str> = BTreeSet::new();
         let mut changes = Vec::new();
         let mut missing = Vec::new();
@@ -689,6 +722,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         for (id, file) in state.files.iter().filter(|(_, file)| !file.deleted) {
             if owners.get(&path_key(&file.path)) != Some(&(file.created, *id)) {
                 missing.push((*id, file));
+                continue;
+            }
+            if oversized.contains(&file.path) {
+                // Grew past the size limit: its last synced version stays.
                 continue;
             }
             match local.get(&file.path) {

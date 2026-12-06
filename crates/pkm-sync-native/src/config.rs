@@ -19,6 +19,8 @@ pub struct SyncConfig {
     /// Certificate authorities (PEM) that HTTPS trusts instead of the public
     /// web roots, for a server with a private certificate.
     pub ca_pem: Option<Vec<u8>>,
+    /// Files larger than this stay on this device; `None` means no limit.
+    pub max_file_bytes: Option<u64>,
 }
 
 impl SyncConfig {
@@ -45,6 +47,9 @@ struct File {
     state: PathBuf,
     #[serde(default)]
     ca_file: Option<PathBuf>,
+    /// The size limit in MiB; 0 means no limit. Default 100.
+    #[serde(default)]
+    max_file_mb: Option<u64>,
 }
 
 impl SyncConfig {
@@ -57,6 +62,8 @@ impl SyncConfig {
     /// ```
     ///
     /// `ca_file` is optional: without it HTTPS trusts the public web roots.
+    /// `max_file_mb` (default 100, 0 for none) is the size limit: larger
+    /// files stay on this device.
     ///
     /// Relative paths are relative to the file's folder. The settings file,
     /// the token file, and the key file must be private (mode 0600 on Unix).
@@ -83,6 +90,15 @@ impl SyncConfig {
             token: read_private(&resolve(file.token_file))?,
             key: parse_key(&read_private(&resolve(file.key_file))?)?,
             state: resolve(file.state),
+            max_file_bytes: match file.max_file_mb {
+                None => Some(crate::DEFAULT_MAX_FILE_BYTES),
+                Some(0) => None,
+                Some(mebibytes) => Some(
+                    mebibytes
+                        .checked_mul(1 << 20)
+                        .ok_or_else(|| format!("{}: max_file_mb is too large", path.display()))?,
+                ),
+            },
             ca_pem: match file.ca_file {
                 Some(ca) => {
                     let ca = resolve(ca);

@@ -388,6 +388,21 @@ size and modification time only). A file that changes while it is read is
 read again next time. Not yet: a size limit (every file is held in memory
 while it is synced).
 
+## Size limit
+
+Added on December 6. Each device has a size limit for the files it sends,
+100 MiB by default (`max_file_mb` in the settings file, `--max-file-mb` for
+`pkm-sync-client`; 0 turns it off). A file over the limit is never read or
+sent; `sync_status` (`too_large`), the client report (`skipped`), and the
+desktop sync panel list it. A file that was synced and then grew past the
+limit is not deleted elsewhere: the other devices keep its last synced
+version. When another device sends a version of a path that a large local
+file holds, that version is written next to it as a conflict copy, so
+nothing is overwritten and sync does not stall. Back under the limit, the
+file syncs as an ordinary edit. The limit applies to sending only:
+downloads are not limited. A server-side limit and quotas come with hosted
+sync.
+
 ## Sync inside pkm-mcp
 
 Designed on December 6 with Iris's review and built the same day
