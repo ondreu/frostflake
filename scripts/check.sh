@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Every check that needs no root, no network beyond package registries, and
+# no display: formatting, Clippy, tests, the WASM and Windows builds, the
+# frontend type checks, and every rootless harness on synthetic vaults.
+# CI runs this on each push; run it before pushing.
+#
+#   scripts/check.sh            all checks
+#   scripts/check.sh --quick    Rust checks and tests only
+#
+# Each harness prints its own "passed" line; the script stops at the first
+# failure. Checks that need root, a display, or other machines (power-cut
+# runs with dm-flakey, the full-disk harness, desktop window tests, NAS
+# runs) are listed in docs/verification.md.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() { printf '\n== %s\n' "$*"; }
+
+step "format"
+cargo fmt --all -- --check
+step "clippy"
+cargo clippy --locked --workspace --all-targets -- -D warnings
+step "tests"
+cargo test --locked --workspace
+step "wasm (pkm-sync, pkm-web)"
+cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web
+if rustup target list --installed 2>/dev/null | grep -q x86_64-pc-windows-gnu \
+    && command -v x86_64-w64-mingw32-gcc >/dev/null; then
+  step "windows"
+  cargo check --locked --target x86_64-pc-windows-gnu \
+    -p pkm-core -p pkm-vault-fs -p pkm-mcp -p pkm-sync -p pkm-sync-server -p pkm-sync-native
+fi
+
+if [[ "${1:-}" == "--quick" ]]; then
+  exit 0
+fi
+
+step "build"
+cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
+bin=target/debug
+
+step "MCP smoke (plain, batch state, recovery state)"
+python3 scripts/smoke_mcp.py "$bin/pkm-mcp" '{vault}'
+python3 scripts/smoke_mcp.py env 'PKM_BATCH_STATE={state}' "$bin/pkm-mcp" '{vault}'
+python3 scripts/smoke_mcp.py env 'PKM_TEST_RECOVERY_STATE={state}' "$bin/pkm-mcp" '{vault}'
+step "MCP over HTTP"
+python3 scripts/smoke_mcp_http.py "$bin/pkm-mcp"
+step "crash points"
+python3 scripts/crash_mcp.py "$bin/pkm-mcp"
+step "sync failures"
+python3 scripts/sync_fault_mcp.py "$bin/pkm-mcp"
+step "sync server"
+python3 scripts/smoke_sync_server.py "$bin/pkm-sync-server"
+step "two vaults"
+python3 scripts/sync_two_vaults.py "$bin"
+step "power cut (process kills only)"
+python3 scripts/power_cut.py "$bin" --cut kill --rounds 2
+
+if command -v npm >/dev/null; then
+  step "frontend type checks"
+  for app in apps/desktop apps/web; do
+    [[ -d "$app/node_modules" ]] || npm --prefix "$app" ci --no-audit --no-fund
+    (cd "$app" && npx tsc --noEmit)
+  done
+fi
+
+printf '\nAll checks passed.\n'

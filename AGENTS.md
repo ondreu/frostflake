@@ -23,3 +23,5 @@ For Linux recovery verification, launch both clients with `--allow-write` agains
 Delegate native desktop builds and window tests to Iris when the session container lacks WebKitGTK, and record which runs she performed. Iris runs tasks with her own tools only. Do not ask her to make paid model calls (for example through OpenRouter) unless the user approves them.
 
 After starting an Iris task, schedule a check on it (for example with a delayed reminder) instead of waiting for the user to report that she is done.
+
+Run `scripts/check.sh` before pushing; CI runs it on every push to `main`. Add a test that fails without the fix for every bug fixed. Record each verification run's result in `docs/verification.md` (latest result per check) and in `plan.md` (dated history).

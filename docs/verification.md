@@ -1,0 +1,43 @@
+# Verification
+
+What is checked, how to run it, and the latest result of each check. The
+dated history, with the bugs each run found, is in `plan.md` under
+**Status**. Update the table below whenever a check is run on a new
+commit. Use synthetic vaults only.
+
+## Regression checks on every push
+
+`scripts/check.sh` runs every check that needs no root, display, or other
+machine. CI (`.github/workflows/check.yml`) runs it on each push to `main`.
+Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks.
+
+| Check | Command (inside `check.sh`) | What it guards |
+| --- | --- | --- |
+| Format, Clippy | `cargo fmt --check`, `cargo clippy -D warnings` | Style and lints |
+| Unit and integration tests | `cargo test --workspace` | Core edits and byte preservation, merge, sync engine (including server rewinds and lost pushes), sync store, vault writes, scopes, audit, batches, recovery, search |
+| WASM, Windows | `cargo check` for `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu` | Web and Windows builds keep compiling |
+| MCP smoke | `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Read-only mode, saves, external edits, batches and replay, moves, scopes and audit, recovery review |
+| MCP over HTTP | `scripts/smoke_mcp_http.py` | Tokens, Host and Origin checks, sessions, per-client scopes |
+| Crash points | `scripts/crash_mcp.py` | Process aborts at 9 points of a write; old-or-new bytes, `--check`, replay |
+| Sync failures | `scripts/sync_fault_mcp.py` | fsync failures at 8 points |
+| Sync server | `scripts/smoke_sync_server.py` | Auth, blobs, compare-and-swap, replay, groups, paging, rewound history, long poll, SSE, restart |
+| Two vaults | `scripts/sync_two_vaults.py` | Two client processes through a real server: bytes, untouched files, merge, conflict copy, rename, delete, latency |
+| Power cut (kills) | `scripts/power_cut.py --cut kill` | The power-cut harness itself, with process kills |
+| Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
+
+## Checks that need root, a display, or other machines
+
+| Check | Command | Where | Latest result |
+| --- | --- | --- | --- |
+| Power cut | `sudo python3 scripts/power_cut.py target/debug --cut flakey --rounds 10 --work /var/tmp` | X13 (the user runs it; Iris prepares the checkout and reads the log) | 2026-12-06, `0562848`: 30 of 30 rounds passed (vault, server, client), seed 750427521 |
+| Full disk | `scripts/enospc_mcp.py` on a small tmpfs | Session container (root) | 2026-12-06: passed |
+| Desktop window | `scripts/desktop_window.mjs` with tauri-driver | Iris, X13 container with WebKitGTK | 2026-12-06, `aaa273d`: sync_failed message shown |
+| Web stores | `scripts/web_spike.mjs --browser chromium/firefox/webkit` | Iris, X13 | 2026-12-05, `439dfe2`: passed in all three |
+| Sync with the server on the NAS | `pkm-sync-server serve` on the NAS, two `pkm-sync-client` on the X13 | Iris | 2026-12-06, `4c15e65`: bytes, merge, conflict copy, rename, 0.287 s latency, server SIGKILL recovery |
+| MCP through Hermes | Hermes `MCPServerTask` over stdio and HTTP behind Caddy | Iris, NAS | 2026-12-05: passed |
+| Search latency | `scripts/search_latency.py --notes 2000` | Iris, NAS | See `plan.md` |
+| RAG evaluation | `scripts/evaluate_rag.py` | Session container | See `docs/rag-evaluation.md` |
+
+Not run yet: power cuts on the NAS's own storage, real power cuts on the
+Bazzite desktop, Caddy with SSE, sleep and resume, network changes, Windows
+and Android on real devices.
