@@ -1,3 +1,5 @@
+mod http;
+
 use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
@@ -534,10 +536,12 @@ struct Arguments {
     allow_write: bool,
     read_scope: Vec<String>,
     write_scope: Vec<String>,
+    http: Option<std::net::SocketAddr>,
+    allowed_hosts: Vec<String>,
 }
 
-const USAGE: &str =
-    "usage: pkm-mcp VAULT [--allow-write] [--read-scope FOLDER]... [--write-scope FOLDER]...";
+const USAGE: &str = "usage: pkm-mcp VAULT [--allow-write] [--read-scope FOLDER]... [--write-scope FOLDER]... \
+     [--http ADDRESS:PORT [--allowed-host HOST]...]";
 
 fn arguments() -> io::Result<Arguments> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
@@ -551,6 +555,8 @@ fn arguments() -> io::Result<Arguments> {
         allow_write: false,
         read_scope: Vec::new(),
         write_scope: Vec::new(),
+        http: None,
+        allowed_hosts: Vec::new(),
     };
     while let Some(flag) = args.next() {
         let mut folder = || {
@@ -562,8 +568,18 @@ fn arguments() -> io::Result<Arguments> {
             Some("--allow-write") if !parsed.allow_write => parsed.allow_write = true,
             Some("--read-scope") => parsed.read_scope.push(folder()?),
             Some("--write-scope") => parsed.write_scope.push(folder()?),
+            Some("--http") if parsed.http.is_none() => {
+                parsed.http = Some(folder()?.parse().map_err(|_| invalid())?);
+            }
+            Some("--allowed-host") => parsed.allowed_hosts.push(folder()?),
             _ => return Err(invalid()),
         }
+    }
+    if !parsed.allowed_hosts.is_empty() && parsed.http.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--allowed-host needs --http",
+        ));
     }
     if !parsed.write_scope.is_empty() && !parsed.allow_write {
         return Err(io::Error::new(
@@ -600,7 +616,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         allow_write,
         read_scope,
         write_scope,
+        http,
+        allowed_hosts,
     } = arguments()?;
+    // Read the token before opening anything, so a bad file fails fast.
+    let token = match http {
+        Some(_) => {
+            let file = env::var_os("PKM_MCP_TOKEN_FILE").ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "--http needs PKM_MCP_TOKEN_FILE naming a private token file",
+                )
+            })?;
+            Some(http::read_token(std::path::Path::new(&file))?)
+        }
+        None => None,
+    };
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
     let index_dir = pkm_vault_fs::default_index_dir(&path);
     let vault = Vault::open_session(
@@ -637,6 +668,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(_) => {}
         Err(error) => eprintln!("pkm-mcp: embedding failed, search uses BM25: {error}"),
     });
+    if let (Some(address), Some(token)) = (http, token) {
+        return http::serve(server, address, token, allowed_hosts).await;
+    }
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
