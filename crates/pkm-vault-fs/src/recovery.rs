@@ -222,7 +222,37 @@ impl RecoveryStore {
         let fingerprint = linux_metadata::fingerprint(original)?;
         let unpublished = format!(".preparing-{}", Self::new_id());
         mkdirat(&self.state, unpublished.as_str(), Mode::RWXU)?;
-        let directory = self.state.open_dir_nofollow(&unpublished)?;
+        let prepared = self.stage_record(
+            &unpublished,
+            id,
+            path,
+            base,
+            original,
+            proposed,
+            metadata,
+            fingerprint,
+        );
+        if prepared.is_err() {
+            // Nothing was published, so nothing refers to the staging
+            // directory; a full disk must not leave it behind.
+            let _ = self.state.remove_dir_all(&unpublished);
+        }
+        prepared
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_record(
+        &self,
+        unpublished: &str,
+        id: String,
+        path: &Path,
+        base: &Note,
+        original: &File,
+        proposed: &Note,
+        metadata: Metadata,
+        fingerprint: String,
+    ) -> io::Result<Prepared> {
+        let directory = self.state.open_dir_nofollow(unpublished)?;
         let mut staged =
             directory.open_with(EXCHANGE, OpenOptions::new().write(true).create_new(true))?;
         staged.write_all(proposed.source().as_bytes())?;
@@ -252,7 +282,7 @@ impl RecoveryStore {
         sync_directory(&directory)?;
         renameat_with(
             &self.state,
-            unpublished.as_str(),
+            unpublished,
             &self.state,
             id.as_str(),
             RenameFlags::NOREPLACE,

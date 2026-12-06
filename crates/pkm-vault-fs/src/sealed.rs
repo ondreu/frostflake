@@ -40,11 +40,27 @@ pub(crate) fn seal<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
     .map_err(io::Error::other)
 }
 
+/// Marks an error as damaged state rather than a damaged note.
+#[derive(Debug)]
+struct Damaged(String);
+
+impl std::fmt::Display for Damaged {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Damaged {}
+
 fn damaged(what: &str, detail: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
-        format!("damaged {what}: {detail}"),
+        Damaged(format!("damaged {what}: {detail}")),
     )
+}
+
+pub(crate) fn is_damaged(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Damaged>())
 }
 
 /// Reads a sealed value, or a bare value written before sealing.
@@ -91,6 +107,7 @@ mod tests {
         let error = unseal::<Sample>(edited.as_bytes(), "test").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(error.to_string().contains("checksum mismatch"), "{error}");
+        assert_eq!(crate::VaultError::from(error).code(), "damaged_state");
         let future = text.replace("\"format\":2", "\"format\":3");
         assert!(unseal::<Sample>(future.as_bytes(), "test").is_err());
         let torn = &text.as_bytes()[..text.len() / 2];

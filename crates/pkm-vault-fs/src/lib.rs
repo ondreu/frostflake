@@ -190,7 +190,9 @@ impl VaultError {
             Self::MoveUnavailable => "move_unavailable",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
+            Self::Io(error) if sealed::is_damaged(error) => "damaged_state",
             Self::Io(error) => match error.kind() {
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "storage_full",
                 io::ErrorKind::NotFound => "note_not_found",
                 io::ErrorKind::InvalidData => "invalid_note_encoding",
                 io::ErrorKind::PermissionDenied => "permission_denied",

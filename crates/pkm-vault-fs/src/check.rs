@@ -267,8 +267,14 @@ mod tests {
         let name = journal.file_name().unwrap().to_str().unwrap().to_owned();
         assert_eq!(report.damaged, [name, id.clone()]);
         // Damaged state is refused, never trusted or replaced.
-        assert!(vault.recovery_report(&id).is_err());
-        assert!(vault.apply_batch(request()).is_err());
+        assert_eq!(
+            vault.recovery_report(&id).unwrap_err().code(),
+            "damaged_state"
+        );
+        assert!(matches!(
+            vault.apply_batch(request()).map_err(|error| error.code()),
+            Err("damaged_state")
+        ));
         assert!(!vault_path.join("y# A").exists());
         assert_eq!(
             fs::read_to_string(vault_path.join("a.md")).unwrap(),
