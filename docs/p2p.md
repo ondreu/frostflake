@@ -339,8 +339,24 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   cannot sync. Hearing a tag only adds an address: the session checks keys
   and membership. On Android this becomes NSD or a multicast lock; the
   browser cannot listen and will use the internet path.
-- Next: Iris runs `pkm-mesh` between two real machines on the LAN (the X13
-  and the NAS), then with `--discover`; then iroh for the internet path.
+- The internet path (`crates/pkm-mesh-iroh`, December 6): iroh 1.6 with
+  ring, without its default metrics and port mapping. A device's iroh key
+  is its device key, so the membership list doubles as the address book.
+  That is safe because every signature made with the key is
+  domain-separated: TLS 1.3 signs its fixed CertificateVerify prefix, the
+  iroh relay handshake signs 32-byte BLAKE3 keys derived under its own
+  context, and session proofs sign `pkm-mesh session 1\0` followed by
+  more than 32 bytes. Address lookup through n0's DNS (which would publish
+  signed records under the key) and n0's public relays are never enabled:
+  without a relay, devices connect directly (same network, IPv6, a
+  reachable address); with the user's own `iroh-relay` (optionally behind a
+  private CA), devices that know only each other's key find each other and
+  hole-punch, and the relay sees only encrypted traffic and metadata. One
+  QUIC stream carries a session, framed like Noise, and the channel binding
+  is TLS keying material exported under `pkm-mesh session binding`.
+- Next: a `pkm-mesh` command over iroh (dial every member by key through
+  the user's relay), `iroh-relay` in the self-hosting guide, and a run
+  across two networks with Iris.
 
 ### Case and Unicode spellings (December 6)
 

@@ -29,7 +29,7 @@ if rustup target list --installed 2>/dev/null | grep -q x86_64-pc-windows-gnu \
     && command -v x86_64-w64-mingw32-gcc >/dev/null; then
   step "windows"
   cargo check --locked --target x86_64-pc-windows-gnu \
-    -p pkm-core -p pkm-vault-fs -p pkm-mcp -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
+    -p pkm-core -p pkm-vault-fs -p pkm-mcp -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native -p pkm-mesh-iroh
 fi
 
 if [[ "${1:-}" == "--quick" ]]; then
