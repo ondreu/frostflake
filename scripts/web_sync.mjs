@@ -142,6 +142,12 @@ try {
   // The browser joins the vault through the provisional sync panel.
   page.browser = await playwright[options.browser].launch();
   const context = await page.browser.newContext();
+  // Every Content Security Policy violation, in every page.
+  await context.addInitScript(() => {
+    window.cspViolations = [];
+    document.addEventListener("securitypolicyviolation", (event) =>
+      window.cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`));
+  });
   let tab = await context.newPage();
   const consoleErrors = [];
   tab.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
@@ -311,14 +317,37 @@ try {
   assert.equal(after["Projects/Atlas.md"].toString(), "# Atlas\n\nStatus: publishing the river survey.\n");
   assert.equal(after[conflict.copy].toString(), "# Atlas\n\nStatus: archiving the river survey.\n");
 
-  // 5. Secrets stay out of everything the page shows.
+  // 5. The built app runs under its Content Security Policy without
+  // violations, and the policy blocks what it should.
+  const csp = await tab.evaluate(() => ({
+    policy: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? "",
+    violations: window.cspViolations,
+  }));
+  assert.match(csp.policy, /script-src 'self' 'wasm-unsafe-eval'/);
+  assert.deepEqual(csp.violations, []);
+  const blocked = await tab.evaluate(async () => {
+    try {
+      await fetch("http://sync.example.test/");
+      return "fetched";
+    } catch {
+      // The violation event follows the rejected fetch.
+      for (let tries = 0; tries < 50 && window.cspViolations.length === 0; tries += 1) {
+        await new Promise((done) => setTimeout(done, 20));
+      }
+      return window.cspViolations.join(" ");
+    }
+  });
+  assert.match(blocked, /connect-src/, "plain HTTP to a remote host must be blocked");
+
+  // 6. Secrets stay out of everything the page shows.
   const shown = JSON.stringify(await status()) + (await tab.locator("body").innerText());
   for (const secret of [browserToken, laptopToken, key]) assert.ok(!shown.includes(secret));
-  assert.deepEqual(consoleErrors.filter((text) => !/Failed to load resource|ERR_CONNECTION_REFUSED/.test(text)), []);
+  assert.deepEqual(consoleErrors.filter((text) =>
+    !/Failed to load resource|ERR_CONNECTION_REFUSED|sync\.example\.test/.test(text)), []);
 
   console.log(`Web sync passed (${options.browser}): first pull with exact bytes (BOM note, ` +
     `70 KB attachment), idle round without reads, browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
-    "backoff while a write fails, one syncing tab with handover, offline retry keeping the edit, conflict copy on both devices, no secrets in status or page");
+    "backoff while a write fails, one syncing tab with handover, offline retry keeping the edit, conflict copy on both devices, no CSP violations, no secrets in status or page");
 } finally {
   await page.browser?.close();
   await syncServer?.stop();

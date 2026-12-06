@@ -1,7 +1,38 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+
+/**
+ * The Content Security Policy of the built app. The page holds the vault,
+ * a device token, and the vault key, so it runs only its own scripts and
+ * WebAssembly, and talks only to its origin and HTTPS servers (plain HTTP
+ * to loopback, for local tests). The dev server, which injects inline
+ * scripts, runs without it. Hosts should also send `frame-ancestors 'none'`
+ * as a header, which a meta tag cannot set.
+ */
+export const CSP = [
+  "default-src 'none'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "object-src 'none'",
+].join("; ");
+
+function contentSecurityPolicy(): Plugin {
+  return {
+    name: "content-security-policy",
+    apply: "build",
+    transformIndexHtml: () => [
+      { tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: CSP }, injectTo: "head" },
+    ],
+  };
+}
 
 export default defineConfig({
   build: { target: "es2022" },
+  plugins: [contentSecurityPolicy()],
   // The shared editor lives in apps/desktop; resolve React from this app only.
   resolve: { dedupe: ["react", "react-dom"] },
   server: { fs: { allow: ["../.."] } },
