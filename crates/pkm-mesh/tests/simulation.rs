@@ -615,3 +615,22 @@ fn a_note_added_to_a_folder_deleted_concurrently_survives() {
     let view = devices[0].view();
     assert_eq!(view.keys().collect::<Vec<_>>(), vec!["Trip/Photos.md"]);
 }
+
+/// The same bytes reached by different histories (a device that took its
+/// own synced file back in as an edit after a crash) show once, also for
+/// files that never merge.
+#[test]
+fn heads_with_the_same_bytes_are_one_file_not_a_conflict() {
+    let mut devices = vec![Replica::new("a"), Replica::new("b")];
+    devices[0].write("photo.png", Some(vec![1, 2, 3]));
+    settle(&mut devices);
+    devices[0].write("photo.png", Some(vec![9, 9]));
+    // Device b reaches the same bytes on its own, through another version.
+    devices[1].write("photo.png", Some(vec![5]));
+    devices[1].write("photo.png", Some(vec![9, 9]));
+    settle(&mut devices);
+    assert_converged(&devices);
+    let view = devices[0].view();
+    assert_eq!(view.len(), 1, "{:?}", view.keys().collect::<Vec<_>>());
+    assert_eq!(view["photo.png"], vec![9, 9]);
+}

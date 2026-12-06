@@ -1,0 +1,510 @@
+//! Mesh views written to vault folders, and edits made in those folders
+//! taken into the mesh (`pkm_mesh::disk`), on synthetic in-memory folders
+//! that behave like Linux (case-sensitive) or Windows (one file per name in
+//! any case).
+
+use std::{cell::RefCell, collections::BTreeMap};
+
+use pkm_core::paths::path_key;
+use pkm_mesh::{
+    Device, RecoveryKit, connect,
+    disk::{Applied, Disk, Report, reconcile},
+};
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Refused {
+    Changed,
+    Exists,
+    Missing,
+}
+
+/// A folder in memory. With `fold`, names are one file in any case or
+/// Unicode form, and the spelling of the first write is kept.
+struct Folder {
+    fold: bool,
+    files: RefCell<BTreeMap<String, (String, Vec<u8>)>>,
+}
+
+impl Folder {
+    fn new(fold: bool) -> Self {
+        Self {
+            fold,
+            files: RefCell::new(BTreeMap::new()),
+        }
+    }
+    fn key(&self, path: &str) -> String {
+        if self.fold {
+            path_key(path)
+        } else {
+            path.to_owned()
+        }
+    }
+    /// An edit made outside the app.
+    fn put(&self, path: &str, text: &str) {
+        let key = self.key(path);
+        let mut files = self.files.borrow_mut();
+        let spelled = files
+            .get(&key)
+            .map_or(path.to_owned(), |(spelled, _)| spelled.clone());
+        files.insert(key, (spelled, text.as_bytes().to_vec()));
+    }
+    fn remove(&self, path: &str) {
+        self.files.borrow_mut().remove(&self.key(path));
+    }
+    fn rename_outside(&self, from: &str, to: &str) {
+        let (_, bytes) = self.files.borrow_mut().remove(&self.key(from)).unwrap();
+        self.files
+            .borrow_mut()
+            .insert(self.key(to), (to.to_owned(), bytes));
+    }
+    fn contents(&self) -> BTreeMap<String, Vec<u8>> {
+        self.files.borrow().values().cloned().collect()
+    }
+    fn text(&self, path: &str) -> Option<String> {
+        self.files
+            .borrow()
+            .get(&self.key(path))
+            .map(|(_, bytes)| String::from_utf8(bytes.clone()).unwrap())
+    }
+    fn current(&self, path: &str) -> Option<String> {
+        self.files
+            .borrow()
+            .get(&self.key(path))
+            .filter(|(spelled, _)| self.fold || spelled == path)
+            .map(|(_, bytes)| self.revision(bytes))
+    }
+}
+
+impl Disk for Folder {
+    type Error = Refused;
+    fn list(&self) -> Result<Vec<(String, String)>, Refused> {
+        Ok(self
+            .files
+            .borrow()
+            .values()
+            .map(|(path, bytes)| (path.clone(), self.revision(bytes)))
+            .collect())
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, Refused> {
+        self.files
+            .borrow()
+            .get(&self.key(path))
+            .map(|(_, bytes)| bytes.clone())
+            .ok_or(Refused::Missing)
+    }
+    fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), Refused> {
+        match (self.current(path), expected) {
+            (None, None) => {}
+            (Some(_), None) => return Err(Refused::Exists),
+            (Some(actual), Some(expected)) if actual == expected => {}
+            _ => return Err(Refused::Changed),
+        }
+        let key = self.key(path);
+        let mut files = self.files.borrow_mut();
+        let spelled = files
+            .get(&key)
+            .map_or(path.to_owned(), |(spelled, _)| spelled.clone());
+        files.insert(key, (spelled, bytes.to_vec()));
+        Ok(())
+    }
+    fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), Refused> {
+        if self.current(from).as_deref() != Some(expected) {
+            return Err(Refused::Changed);
+        }
+        if self.key(from) != self.key(to) && self.current(to).is_some() {
+            return Err(Refused::Exists);
+        }
+        let (_, bytes) = self.files.borrow_mut().remove(&self.key(from)).unwrap();
+        self.files
+            .borrow_mut()
+            .insert(self.key(to), (to.to_owned(), bytes));
+        Ok(())
+    }
+    fn delete(&self, path: &str, expected: &str) -> Result<(), Refused> {
+        if self.current(path).as_deref() != Some(expected) {
+            return Err(Refused::Changed);
+        }
+        self.files.borrow_mut().remove(&self.key(path));
+        Ok(())
+    }
+    fn revision(&self, bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
+
+/// A device with its vault folder and what it last agreed with.
+struct Node {
+    device: Device,
+    folder: Folder,
+    applied: Applied,
+    saved: Vec<u8>,
+}
+
+impl Node {
+    fn reconcile(&mut self) -> Report {
+        let saved = &mut self.saved;
+        reconcile(
+            &mut self.device,
+            &mut self.applied,
+            &self.folder,
+            &mut |bytes| saved.extend(bytes),
+        )
+        .unwrap_or_else(|error| {
+            panic!(
+                "{error:?}\nfolder: {:?}\nview: {:?}",
+                self.folder.contents().keys().collect::<Vec<_>>(),
+                self.device.replica.view().keys().collect::<Vec<_>>()
+            )
+        })
+    }
+}
+
+fn nodes(folds: &[bool]) -> Vec<Node> {
+    let root = RecoveryKit::generate().root_key("pass");
+    let mut first = Device::first(&root, "Device 0");
+    let mut devices = Vec::new();
+    for index in 1..folds.len() {
+        let mut device = Device::joining(first.roster.create_op().clone()).unwrap();
+        first.approve(device.member_key(), &format!("Device {index}"));
+        connect(&mut first, &mut device, None).unwrap();
+        devices.push(device);
+    }
+    devices.insert(0, first);
+    let mut nodes: Vec<Node> = devices
+        .into_iter()
+        .zip(folds)
+        .map(|(device, fold)| Node {
+            device,
+            folder: Folder::new(*fold),
+            applied: Applied::default(),
+            saved: Vec::new(),
+        })
+        .collect();
+    for index in 1..nodes.len() {
+        meet(&mut nodes, 0, index);
+    }
+    nodes
+}
+
+fn meet(nodes: &mut [Node], i: usize, j: usize) {
+    let (low, high) = (i.min(j), i.max(j));
+    let (left, right) = nodes.split_at_mut(high);
+    connect(&mut left[low].device, &mut right[0].device, None).unwrap();
+}
+
+/// Every node reconciles and meets every other until nothing changes.
+fn settle(nodes: &mut [Node]) {
+    for _ in 0..3 {
+        for i in 0..nodes.len() {
+            nodes[i].reconcile();
+            for j in 0..nodes.len() {
+                if i != j {
+                    meet(nodes, i, j);
+                }
+            }
+        }
+    }
+    for node in nodes.iter_mut() {
+        node.reconcile();
+    }
+}
+
+/// Each folder holds exactly its device's view (in any spelling where the
+/// folder folds names), and every device shows the same view.
+fn assert_in_step(nodes: &[Node]) {
+    let view = nodes[0].device.replica.view();
+    let by_key = |files: BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
+        files
+            .into_iter()
+            .map(|(path, bytes)| (path_key(&path), bytes))
+            .collect()
+    };
+    for node in nodes {
+        assert_eq!(node.device.replica.view(), view);
+        assert_eq!(by_key(node.folder.contents()), by_key(view.clone()));
+    }
+}
+
+#[test]
+fn an_edit_in_one_folder_reaches_the_others_byte_for_byte() {
+    let mut nodes = nodes(&[false, true, false]);
+    // Bytes that must survive exactly: no trailing newline, CRLF, BOM.
+    let text = "\u{feff}# Plan\r\nline one\r\nlast line without newline";
+    nodes[0].folder.put("Notes/Plan.md", text);
+    nodes[1].folder.put("photo.png", "\u{0}binary\u{1}");
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    assert_eq!(nodes[2].folder.text("Notes/Plan.md").as_deref(), Some(text));
+    // An edit in the middle leaves every other byte alone.
+    let edited = text.replace("line one", "line one, edited");
+    nodes[2].folder.put("Notes/Plan.md", &edited);
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    assert_eq!(nodes[1].folder.text("Notes/Plan.md"), Some(edited));
+}
+
+#[test]
+fn deletions_and_concurrent_edits_reach_every_folder() {
+    let mut nodes = nodes(&[false, true]);
+    nodes[0].folder.put("Plan.md", "one\ntwo\nthree\n");
+    nodes[0].folder.put("Old.md", "old\n");
+    settle(&mut nodes);
+    nodes[0].folder.remove("Old.md");
+    nodes[0].folder.put("Plan.md", "ONE\ntwo\nthree\n");
+    nodes[1].folder.put("Plan.md", "one\ntwo\nTHREE\n");
+    nodes[0].reconcile();
+    nodes[1].reconcile();
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    assert_eq!(nodes[1].folder.text("Old.md"), None);
+    assert_eq!(
+        nodes[1].folder.text("Plan.md").as_deref(),
+        Some("ONE\ntwo\nTHREE\n")
+    );
+}
+
+#[test]
+fn an_edit_made_while_writing_is_never_overwritten() {
+    let mut nodes = nodes(&[false, false]);
+    nodes[0].folder.put("Plan.md", "v1\n");
+    settle(&mut nodes);
+    nodes[0].folder.put("Plan.md", "v2 from the mesh\n");
+    nodes[0].reconcile();
+    meet(&mut nodes, 0, 1);
+    // The user edits node 1's file after its scan; the write is refused.
+    nodes[1].folder.put("Plan.md", "edited in an editor\n");
+    let mut stale = nodes[1].applied.clone();
+    let Node { device, folder, .. } = &mut nodes[1];
+    let seen = folder.revision(b"v1\n");
+    let error = reconcile(
+        device,
+        &mut stale,
+        &FolderAfterScan {
+            folder,
+            list_as: vec![("Plan.md".to_owned(), seen)],
+        },
+        &mut |_| {},
+    );
+    assert!(error.is_err());
+    assert_eq!(
+        nodes[1].folder.text("Plan.md").as_deref(),
+        Some("edited in an editor\n")
+    );
+    // The next pass takes the edit in: a conflict with the mesh's v2.
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    let texts: Vec<String> = nodes[0]
+        .folder
+        .contents()
+        .values()
+        .map(|bytes| String::from_utf8(bytes.clone()).unwrap())
+        .collect();
+    assert!(
+        texts.contains(&"edited in an editor\n".to_owned()),
+        "{texts:?}"
+    );
+    assert!(
+        texts.contains(&"v2 from the mesh\n".to_owned()),
+        "{texts:?}"
+    );
+}
+
+/// A folder whose listing is the one seen before the user's edit.
+struct FolderAfterScan<'a> {
+    folder: &'a Folder,
+    list_as: Vec<(String, String)>,
+}
+
+impl Disk for FolderAfterScan<'_> {
+    type Error = Refused;
+    fn list(&self) -> Result<Vec<(String, String)>, Refused> {
+        Ok(self.list_as.clone())
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, Refused> {
+        self.folder.read(path)
+    }
+    fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), Refused> {
+        self.folder.write(path, bytes, expected)
+    }
+    fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), Refused> {
+        Disk::rename(self.folder, from, to, expected)
+    }
+    fn delete(&self, path: &str, expected: &str) -> Result<(), Refused> {
+        self.folder.delete(path, expected)
+    }
+    fn revision(&self, bytes: &[u8]) -> String {
+        self.folder.revision(bytes)
+    }
+}
+
+#[test]
+fn a_crash_before_saving_what_was_applied_records_nothing_new() {
+    let mut nodes = nodes(&[false, false]);
+    nodes[0].folder.put("Plan.md", "v1\n");
+    nodes[0].folder.put("Gone.md", "x\n");
+    settle(&mut nodes);
+    let before = nodes[1].applied.clone();
+    nodes[0].folder.put("Plan.md", "v2\n");
+    nodes[0].folder.remove("Gone.md");
+    nodes[0].folder.put("New.md", "new\n");
+    nodes[0].reconcile();
+    meet(&mut nodes, 0, 1);
+    nodes[1].reconcile();
+    let frontier = nodes[1].device.replica.frontier();
+    let files = nodes[1].folder.contents();
+    // The crash lost node 1's record of what it wrote.
+    nodes[1].applied = before;
+    let report = nodes[1].reconcile();
+    assert_eq!(nodes[1].device.replica.frontier(), frontier, "{report:?}");
+    assert_eq!(nodes[1].folder.contents(), files);
+    // A damaged record of what was applied counts as empty: same result.
+    nodes[1].applied = Applied::from_bytes(b"\x00\x00\x00\x09ab").unwrap_or_default();
+    nodes[1].reconcile();
+    assert_eq!(nodes[1].device.replica.frontier(), frontier);
+    assert_eq!(nodes[1].folder.contents(), files);
+}
+
+#[test]
+fn applied_survives_a_round_trip() {
+    let mut nodes = nodes(&[false]);
+    nodes[0].folder.put("A.md", "a\n");
+    nodes[0].folder.put("Folder/B.md", "b\n");
+    nodes[0].reconcile();
+    let bytes = nodes[0].applied.to_bytes();
+    assert_eq!(Applied::from_bytes(&bytes), Some(nodes[0].applied.clone()));
+}
+
+#[test]
+fn folder_and_case_spellings_follow_what_each_disk_holds() {
+    // Node 0 is Linux, node 1 is Windows.
+    let mut nodes = nodes(&[false, true]);
+    nodes[1].folder.put("Notes/a.md", "a\n");
+    settle(&mut nodes);
+    nodes[0].folder.put("notes/b.md", "b\n");
+    // On Linux this is a second folder; node 0 syncs it as written.
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    // On Windows it lands in the folder that exists.
+    let spelled: Vec<String> = nodes[1].folder.contents().into_keys().collect();
+    assert_eq!(spelled, vec!["Notes/a.md", "Notes/b.md"]);
+    // A rename by case in Explorer reaches Linux as a rename.
+    nodes[1].folder.rename_outside("Notes/a.md", "Notes/A.md");
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    assert!(nodes[0].folder.contents().contains_key("Notes/A.md"));
+    assert!(!nodes[0].folder.contents().contains_key("Notes/a.md"));
+}
+
+#[test]
+fn two_files_with_one_identity_on_linux_sync_one_and_report_the_other() {
+    let mut nodes = nodes(&[false, true]);
+    nodes[0].folder.put("Plan.md", "upper\n");
+    nodes[0].reconcile();
+    nodes[0].folder.put("plan.md", "lower\n");
+    let report = nodes[0].reconcile();
+    assert_eq!(report.shadowed, vec!["plan.md"]);
+    settle(&mut nodes);
+    assert_eq!(nodes[1].folder.text("Plan.md").as_deref(), Some("upper\n"));
+    // The shadowed file is left alone.
+    assert_eq!(nodes[0].folder.text("plan.md").as_deref(), Some("lower\n"));
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Random edits in the folders, reconciles, meetings, and lost records of
+/// what was applied; the folders end equal to one shared view.
+#[test]
+fn random_folder_edits_end_with_every_folder_in_step() {
+    let seeds: u64 = std::env::var("PKM_MESH_SEEDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(40);
+    const PATHS: [&str; 6] = [
+        "Plan.md",
+        "plan.md",
+        "Daily/2026-12-06.md",
+        "daily/Notes.md",
+        "photo.png",
+        "Caf\u{e9}.md",
+    ];
+    for seed in 1..=seeds {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut nodes = nodes(&[false, true, false]);
+        for step in 0..60 {
+            let index = rng.below(nodes.len());
+            let path = PATHS[rng.below(PATHS.len())];
+            match rng.below(8) {
+                0 => nodes[index].folder.remove(path),
+                1 | 2 => {
+                    let old = nodes[index].folder.text(path).unwrap_or_default();
+                    nodes[index]
+                        .folder
+                        .put(path, &format!("{old}{seed} {step}\n"));
+                }
+                3 | 4 => {
+                    nodes[index].reconcile();
+                }
+                5 => {
+                    // Lost record of what was applied.
+                    nodes[index].applied = Applied::default();
+                }
+                _ => {
+                    let other = rng.below(nodes.len());
+                    if other != index {
+                        meet(&mut nodes, index, other);
+                    }
+                }
+            }
+        }
+        settle(&mut nodes);
+        // Files shadowed on Linux (two spellings of one name) stay out of
+        // sync by design; drop them before comparing.
+        for node in &mut nodes {
+            let report = node.reconcile();
+            for path in report.shadowed {
+                node.folder.files.borrow_mut().remove(&path);
+            }
+        }
+        settle(&mut nodes);
+        assert_in_step(&nodes);
+    }
+}
+
+/// The device crashes right after a reconcile and reopens from what it
+/// saved: the folder already shows edits it took in, so they must have
+/// been saved before the folder was touched, or they come back as
+/// conflicting creations.
+#[test]
+fn a_device_that_crashes_after_reconciling_finds_its_folder_in_step() {
+    let mut nodes = nodes(&[false, false]);
+    nodes[0].folder.put("Plan.md", "v1\n");
+    settle(&mut nodes);
+    nodes[0].folder.put("Plan.md", "v2\n");
+    nodes[0].folder.put("New.md", "new\n");
+    nodes[0].reconcile();
+    let saved = nodes[0].device.bytes().to_vec();
+    let key = std::sync::Arc::clone(&nodes[0].device.key);
+    nodes[0].device = Device::open(key, &saved).unwrap().0;
+    nodes[0].reconcile();
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    let paths: Vec<String> = nodes[1].folder.contents().into_keys().collect();
+    assert_eq!(paths, vec!["New.md", "Plan.md"]);
+    assert_eq!(nodes[1].folder.text("Plan.md").as_deref(), Some("v2\n"));
+}

@@ -30,6 +30,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+pub mod disk;
 pub mod membership;
 pub mod store;
 
@@ -43,7 +44,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 1;
+pub const MERGE_ALGORITHM: u16 = 2;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -547,10 +548,14 @@ impl Replica {
     fn resolve(&self, path: &str) -> Option<Resolved> {
         let heads = self.heads(path);
         // An edit concurrent with a deletion wins.
-        let live: Vec<VersionId> = heads
+        let mut live: Vec<VersionId> = heads
             .into_iter()
             .filter(|id| self.versions[id].content.is_some())
             .collect();
+        // Heads with the same bytes (the same change made on two devices,
+        // with different histories) are one file, not a conflict.
+        let mut seen = BTreeSet::new();
+        live.retain(|id| seen.insert(self.versions[id].content.clone()));
         let first = *live.first()?;
         let shown = self.spelling(&live);
         let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
@@ -664,6 +669,73 @@ impl Replica {
         if content.is_some() {
             self.settle(path, content);
         }
+    }
+
+    /// The versions the view of `path` shows: its heads (after hiding),
+    /// or for a conflict copy the version it shows. The base of an edit
+    /// later made to that file on disk.
+    pub fn shows(&self, path: &str) -> Vec<VersionId> {
+        if self.resolve(path).is_none()
+            && let Some((owner, _)) = self.conflict_copy_at(path)
+        {
+            let (_, copies) = self.view_of_owner(&owner);
+            return copies
+                .into_iter()
+                .filter(|(name, _)| path_key(name) == path_key(path))
+                .map(|(_, (id, _))| id)
+                .collect();
+        }
+        self.heads(path)
+    }
+
+    /// Records an edit made outside the mesh (in the vault folder) on top
+    /// of `base`, the heads the file on disk showed, rather than on top of
+    /// whatever arrived since: an editor that saved over an older version
+    /// must not silently replace a newer one. It merges with, or conflicts
+    /// against, anything newer. Bytes equal to what the view shows record
+    /// nothing, whatever the base.
+    /// Returns the version recorded, if any.
+    pub fn write_based(
+        &mut self,
+        path: &str,
+        content: Option<Vec<u8>>,
+        base: &[VersionId],
+    ) -> Option<VersionId> {
+        match self.resolve(path) {
+            Some((shown, current, _)) => {
+                if content.as_ref() == Some(&current) && shown == path {
+                    return None;
+                }
+            }
+            None => {
+                if self.conflict_copy_at(path).is_some() {
+                    // Keeping or dismissing a conflict copy.
+                    let before = self.logs.get(&self.me).map_or(0, Vec::len);
+                    self.write(path, content);
+                    let log = self.logs.get(&self.me)?;
+                    return (log.len() > before).then(|| log[log.len() - 1].0.version.id());
+                }
+                content.as_ref()?;
+            }
+        }
+        let mut parents: Vec<VersionId> = base
+            .iter()
+            .copied()
+            .filter(|id| self.versions.contains_key(id))
+            .collect();
+        parents.sort();
+        parents.dedup();
+        if content.is_none() && parents.is_empty() {
+            return None;
+        }
+        let version = Version {
+            path: path.to_owned(),
+            parents,
+            content,
+        };
+        let id = version.id();
+        self.append(version);
+        Some(id)
     }
 
     /// When `path` names a conflict copy (and no note of its own): the

@@ -216,6 +216,45 @@ for WASM (OPFS later).
   when it knows it was restored (`Replica::restored`). Unsaved edits live in
   the note files, which the step that writes views to disk will reconcile.
 
+### Vault folders (December 6)
+
+`pkm_mesh::disk::reconcile` keeps a vault folder and a device's view in
+step through a `Disk` trait that the shared core implements with
+revision-checked writes (`Vault::sync_*`, as the server path does):
+
+1. Scan the folder. A file whose revision differs from what the mesh last
+   agreed with (`Applied`) is an edit made outside the mesh, recorded on
+   top of the versions that file showed, not on top of whatever arrived
+   since: an editor saving over an older version must not silently replace
+   a newer one; it merges or conflicts instead. A remembered file that is
+   gone was deleted there.
+2. Save the device: nothing reaches the folder before the mesh holds it
+   durably.
+3. Write the view: new files, changed files (only if the file still has
+   the revision just scanned; otherwise the write is refused and the next
+   pass takes the edit in), renames by case, deletions.
+
+- Folders keep the spelling already on disk (`notes/b.md` lands in an
+  existing `Notes/`), because Windows and Android hold one folder for both.
+- Two files with one identity on Linux (`Plan.md` and `plan.md`): the one
+  the mesh knows syncs, the other is left alone and reported as shadowed so
+  the UI can ask the user to rename it; a rename by case never lands on it.
+- Crashes: losing `Applied`, or a damaged copy of it, costs nothing, since
+  re-taking a file equal to the view records nothing. Heads with identical
+  bytes (the same change reached twice) show as one file, so this holds
+  for binary files too (`MERGE_ALGORITHM` is now 2: view rules changed).
+- Tests (`tests/disk.rs`, in-memory folders that behave like Linux or
+  Windows): byte-exact copies (BOM, CRLF, no final newline, binary), an
+  edit in the middle leaving other bytes alone, deletions and concurrent
+  edits, an editor saving during a write (never overwritten; fails when
+  edits are recorded on the current heads), a lost `Applied`, folder and
+  case spellings, shadowed files, a device crashing after a reconcile
+  (fails without saving first), and 40 random schedules of folder edits,
+  reconciles, meetings, and lost `Applied` ending with every folder equal
+  to one shared view.
+- Next: the `Disk` implementation over `pkm_vault_fs::Vault`, checked on a
+  synthetic vault on disk, then two processes on one machine.
+
 ### Case and Unicode spellings (December 6)
 
 Windows and Android shared storage hold one file for `Plan.md` and
