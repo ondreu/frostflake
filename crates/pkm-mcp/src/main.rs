@@ -857,6 +857,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let vault = client_view(&server.vault, &config, allow_write)
                         .map_err(|error| format!("client {}: {error}", config.id))?;
                     let mut vault = vault;
+                    // Each authenticated client has its own batch journals.
+                    vault.set_batch_client(&config.id);
                     if let Some(log) = &audit_log {
                         vault.set_audit(log.clone(), &config.id, &vault_id);
                     }

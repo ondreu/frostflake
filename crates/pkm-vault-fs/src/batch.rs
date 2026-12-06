@@ -173,18 +173,25 @@ pub struct BatchPreview {
 
 pub(crate) struct BatchStore {
     directory: Dir,
+    /// Derived from the vault path; names the shared lock file.
     namespace: String,
+    /// Prefix of journal names: the namespace, or the namespace and a client
+    /// key, so an authenticated client never sees another client's receipts.
+    journals: String,
     pub(super) sync_on_save: bool,
 }
 
 impl BatchStore {
     /// Lists unfinished journals of this vault for [`Vault::check_state`].
     pub(crate) fn check(&self, check: &mut crate::check::StateCheck) -> io::Result<()> {
-        let prefix = format!("{}-", self.namespace);
+        let shared = format!("{}-", self.namespace);
+        let client = format!("{}.", self.namespace);
         let mut names: Vec<String> = Vec::new();
         for entry in self.directory.entries()? {
             let name = entry?.file_name();
-            if crate::check::is_name(&name, &prefix, ".json") {
+            if crate::check::is_name(&name, &shared, ".json")
+                || crate::check::is_name(&name, &client, ".json")
+            {
                 names.extend(name.to_str().map(str::to_owned));
             }
         }
@@ -228,10 +235,16 @@ impl BatchStore {
         Ok(())
     }
 
+    pub(crate) fn set_client(&mut self, client: &str) {
+        let key = Note::from_source(client.to_owned()).revision().to_string();
+        self.journals = format!("{}.{}", self.namespace, &key[..16]);
+    }
+
     pub(crate) fn try_clone(&self) -> io::Result<Self> {
         Ok(Self {
             directory: self.directory.try_clone()?,
             namespace: self.namespace.clone(),
+            journals: self.journals.clone(),
             sync_on_save: self.sync_on_save,
         })
     }
@@ -426,6 +439,7 @@ impl Vault {
         let mut vault = Self::open(root)?;
         vault.batch_store = Some(BatchStore {
             directory: Dir::open_ambient_dir(state, ambient_authority())?,
+            journals: namespace.clone(),
             namespace,
             sync_on_save: false,
         });
@@ -573,7 +587,7 @@ impl Vault {
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let _journal_guard = store.lock()?;
         let key = Note::from_source(request.batch_id.clone()).revision();
-        let name = format!("{}-{key}.json", store.namespace);
+        let name = format!("{}-{key}.json", store.journals);
         let payload = serde_json::to_string(&request).map_err(io::Error::other)?;
         let request_hash = Note::from_source(payload).revision().to_string();
         let mut journal = match store.load(&name)? {

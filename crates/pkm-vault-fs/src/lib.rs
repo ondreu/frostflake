@@ -256,6 +256,17 @@ impl Vault {
         })
     }
 
+    /// Keeps this handle's batch journals apart from other clients': the same
+    /// batch id from another client is a different batch, and a replay never
+    /// returns another client's receipt. Without it, journals are shared by
+    /// every handle of the vault, as between the desktop and a local MCP
+    /// client. Writes still share one lock.
+    pub fn set_batch_client(&mut self, client: &str) {
+        if let Some(store) = &mut self.batch_store {
+            store.set_client(client);
+        }
+    }
+
     /// Opens an existing vault directory without writing to it.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
         Ok(Self {

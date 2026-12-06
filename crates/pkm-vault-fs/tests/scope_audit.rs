@@ -416,3 +416,52 @@ fn views_share_the_vault_with_their_own_scopes_and_client() {
         .collect();
     assert_eq!(clients, ["reader", "reader", "test-agent", "test-agent"]);
 }
+
+#[test]
+fn batch_journals_are_kept_per_client() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let mut hermes = vault.view().unwrap();
+    hermes.set_batch_client("hermes");
+    let mut other = vault.view().unwrap();
+    other.set_batch_client("other");
+    let request = || -> BatchRequest {
+        serde_json::from_value(json!({
+            "batch_id": "shared-id",
+            "items": [{"item_id": "task", "path": "Projects/Alpha/Alpha plan.md",
+                       "operation": {"kind": "append_task",
+                                     "expected_revision": Note::from_source(ALPHA.into()).revision().to_string(),
+                                     "line": "- [ ] Book the pump test"}}]
+        }))
+        .unwrap()
+    };
+    let applied = serde_json::to_value(hermes.apply_batch(request()).unwrap()).unwrap();
+    assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
+    let path = fixture.root.path().join("Projects/Alpha/Alpha plan.md");
+    let after = fs::read(&path).unwrap();
+
+    // The same client gets its stored receipt back.
+    let replay = serde_json::to_value(hermes.apply_batch(request()).unwrap()).unwrap();
+    assert_eq!(replay, applied);
+    // Another client with the same batch id runs its own batch, which
+    // conflicts with the changed note instead of returning the receipt.
+    let foreign = serde_json::to_value(other.apply_batch(request()).unwrap()).unwrap();
+    assert_eq!(foreign["items"][0]["status"], "rejected", "{foreign}");
+    assert_eq!(foreign["items"][0]["reason"], "conflict", "{foreign}");
+    // Handles without a client share journals, as desktop and local MCP do.
+    let local = serde_json::to_value(vault.apply_batch(request()).unwrap()).unwrap();
+    assert_eq!(local["items"][0]["reason"], "conflict", "{local}");
+    let shared = vault.view().unwrap();
+    assert_eq!(
+        serde_json::to_value(shared.apply_batch(request()).unwrap()).unwrap(),
+        local
+    );
+    assert_eq!(fs::read(&path).unwrap(), after);
+    assert_eq!(
+        String::from_utf8(after)
+            .unwrap()
+            .matches("Book the pump test")
+            .count(),
+        1
+    );
+}
