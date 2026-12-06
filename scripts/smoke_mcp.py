@@ -53,6 +53,8 @@ async def connect(command, root, *, writable=False, search=None):
     if writable:
         args.append("--allow-write")
     env = dict(os.environ)
+    # Temporary vaults would leave vector caches behind; keep them in memory.
+    env.setdefault("PKM_INDEX_CACHE", "off")
     if search == "hybrid":
         env.pop("PKM_SEARCH", None)
     else:

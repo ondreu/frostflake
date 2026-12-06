@@ -329,6 +329,7 @@ fn load_embedder() -> Option<Arc<dyn PassageEmbedder>> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (path, allow_write) = arguments()?;
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
+    let index_dir = pkm_vault_fs::default_index_dir(&path);
     let vault = Vault::open_session(
         path,
         session_state("PKM_BATCH_STATE"),
@@ -337,6 +338,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut vault = vault;
     if let Some(embedder) = load_embedder() {
         vault.set_embedder(embedder);
+        if let Some(dir) = index_dir {
+            match vault.persist_vectors(&dir) {
+                Ok(loaded) => eprintln!("pkm-mcp: loaded {loaded} cached passage vectors"),
+                Err(error) => eprintln!("pkm-mcp: vectors stay in memory: {error}"),
+            }
+        }
     }
     eprintln!("pkm-mcp: search ranking {}", vault.ranking());
     let server = Server::new(vault, allow_write);

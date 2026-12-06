@@ -13,6 +13,7 @@ use pkm_retrieval::{
     fuse_zscore, parse_note,
 };
 
+use crate::vector_store::VectorStore;
 use crate::{Vault, VaultError, load_note};
 
 #[derive(Debug, Deserialize, JsonSchema, Serialize)]
@@ -71,7 +72,15 @@ pub(crate) fn fold(text: &str) -> String {
 pub(crate) struct DenseIndex {
     embedder: Arc<dyn PassageEmbedder>,
     vectors: Mutex<HashMap<String, Arc<[f32]>>>,
+    /// Optional persistent copy outside the vault. Failures to write it never
+    /// fail a search; they are counted in `store_errors`.
+    store: Mutex<Option<VectorStore>>,
+    store_errors: std::sync::atomic::AtomicUsize,
 }
+
+/// Compact the vector file when it holds more than this many times the live
+/// passages.
+const COMPACT_FACTOR: usize = 2;
 
 struct Candidate {
     path: Arc<str>,
@@ -94,7 +103,39 @@ impl Vault {
         self.dense = Some(DenseIndex {
             embedder,
             vectors: Mutex::new(HashMap::new()),
+            store: Mutex::new(None),
+            store_errors: std::sync::atomic::AtomicUsize::new(0),
         });
+    }
+
+    /// Keeps passage vectors in `dir`, outside the vault, so a restart does
+    /// not embed unchanged passages again (see [`default_index_dir`]). Call
+    /// after [`Vault::set_embedder`]. Returns the number of vectors loaded.
+    pub fn persist_vectors(&mut self, dir: &std::path::Path) -> io::Result<usize> {
+        let Some(dense) = &self.dense else {
+            return Ok(0);
+        };
+        let (store, entries) = VectorStore::open(dir, &dense.embedder.version())?;
+        let loaded = entries.len();
+        dense
+            .vectors
+            .lock()
+            .map_err(|_| io::Error::other("embedding cache poisoned"))?
+            .extend(entries);
+        *dense
+            .store
+            .lock()
+            .map_err(|_| io::Error::other("vector store poisoned"))? = Some(store);
+        Ok(loaded)
+    }
+
+    /// Writes to the persistent vector store that failed since opening.
+    pub fn vector_store_errors(&self) -> usize {
+        self.dense.as_ref().map_or(0, |dense| {
+            dense
+                .store_errors
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
     }
 
     /// The ranking that `search` uses when every passage can be embedded.
@@ -175,11 +216,34 @@ impl Vault {
             .vectors
             .lock()
             .map_err(|_| "embedding cache poisoned")?;
-        vectors.extend(computed);
+        vectors.extend(computed.iter().cloned());
         let result = keys.iter().map(|key| Arc::clone(&vectors[key])).collect();
+        let mut live_entries = None;
         if prune {
             let live: std::collections::HashSet<&String> = keys.iter().collect();
             vectors.retain(|key, _| live.contains(key));
+            live_entries = Some(
+                vectors
+                    .iter()
+                    .map(|(key, vector)| (key.clone(), Arc::clone(vector)))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        drop(vectors);
+        if let Ok(mut store) = dense.store.lock()
+            && let Some(store) = store.as_mut()
+        {
+            let mut written = store.append(&computed);
+            if let Some(live) = live_entries
+                && store.records() > COMPACT_FACTOR * live.len().max(1)
+            {
+                written = written.and_then(|()| store.rewrite(&live));
+            }
+            if written.is_err() {
+                dense
+                    .store_errors
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         Ok(result)
     }

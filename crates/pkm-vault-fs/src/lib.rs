@@ -23,9 +23,11 @@ mod recovery;
 mod recovery_report;
 mod search;
 mod staging;
+mod vector_store;
 pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
 pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
 pub use search::{Citation, CitationResult, SearchHit, SearchPage};
+pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 

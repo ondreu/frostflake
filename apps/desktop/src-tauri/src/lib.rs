@@ -219,9 +219,17 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
 
 /// Enables hybrid search when the default model is cached (shared with MCP
 /// through `pkm_embed::open_default`); otherwise search stays BM25.
-fn with_search_model(mut vault: Vault) -> Vault {
+fn with_search_model(mut vault: Vault, index_dir: Option<PathBuf>) -> Vault {
     match pkm_embed::open_default() {
-        Ok(Some(embedder)) => vault.set_embedder(Arc::new(embedder)),
+        Ok(Some(embedder)) => {
+            vault.set_embedder(Arc::new(embedder));
+            if let Some(dir) = index_dir {
+                match vault.persist_vectors(&dir) {
+                    Ok(loaded) => eprintln!("pkm-desktop: loaded {loaded} cached passage vectors"),
+                    Err(error) => eprintln!("pkm-desktop: vectors stay in memory: {error}"),
+                }
+            }
+        }
         Ok(None) => {}
         Err(error) => eprintln!("pkm-desktop: no embedding model, search uses BM25: {error}"),
     }
@@ -243,12 +251,13 @@ fn warm_search_index(vault: &Arc<Vault>) {
 pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     let (path, allow_write) = arguments()?;
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
+    let index_dir = pkm_vault_fs::default_index_dir(&path);
     let vault = Vault::open_session(
         path,
         session_state("PKM_BATCH_STATE"),
         session_state("PKM_TEST_RECOVERY_STATE"),
     )?;
-    let vault = Arc::new(with_search_model(vault));
+    let vault = Arc::new(with_search_model(vault, index_dir));
     warm_search_index(&vault);
     with_commands(tauri::Builder::default())
         .manage(Session {
