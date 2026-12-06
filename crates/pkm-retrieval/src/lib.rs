@@ -9,6 +9,7 @@
 //! passages are the non-blank lines outside the frontmatter that are not ATX
 //! headings, indexed as `Title > Heading > Subheading: line`.
 
+pub mod metadata;
 pub mod vector_codec;
 
 use std::collections::HashMap;

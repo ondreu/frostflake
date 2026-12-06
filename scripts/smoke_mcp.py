@@ -106,6 +106,19 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert entry["kind"] == "note" and entry["title"] == "Today", listing
         assert entry["revision"] == read["structuredContent"]["revision"], listing
         assert entry["size"] == len(source.encode()), listing
+        start = source.encode().index("Résumé".encode())
+        part = (await client.tool("read_note", {
+            "path": note.name, "start_byte": start, "end_byte": start + 2, "context_lines": 1,
+            "include_metadata": True, "include_backlinks": True,
+        }))["structuredContent"]
+        assert "source" not in part and part["revision"] == read["structuredContent"]["revision"], part
+        assert part["range"]["text"] == "\r\nRésumé text.\r\n- [ ] [[Research]] [x-import:: preserve]\r\n", part
+        assert source.encode()[part["range"]["start_byte"]:part["range"]["end_byte"]].decode() == part["range"]["text"]
+        links = part["metadata"]["links"]
+        assert [(link["kind"], link["target"], link["resolved_path"]) for link in links] == [
+            ("wikilink", "Research", None)], part
+        assert part["metadata"]["frontmatter"] is None and part["metadata"]["tags"] == [], part
+        assert part["backlinks"] == [], part
         escape = await client.tool("list_notes", {"folder": "../"})
         assert escape["isError"] is True, escape
     assert note.read_bytes() == source.encode()

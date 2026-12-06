@@ -2,7 +2,10 @@ use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_retrieval::PassageEmbedder;
-use pkm_vault_fs::{BatchRequest, Citation, DenseState, IndexStatus, ListKind, Vault, VaultError};
+use pkm_vault_fs::{
+    Backlink, BatchRequest, Citation, DenseState, IndexStatus, ListKind, NoteMetadata, NoteRange,
+    Vault, VaultError,
+};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -17,6 +20,18 @@ use serde_json::json;
 struct ReadNote {
     /// Path to a Markdown file relative to the vault root.
     path: String,
+    /// Return only the whole lines overlapping this UTF-8 byte offset and
+    /// end_byte instead of the full source. The revision still covers the
+    /// whole note.
+    start_byte: Option<usize>,
+    end_byte: Option<usize>,
+    /// Extra lines before and after the range (default 0, at most 20).
+    context_lines: Option<usize>,
+    /// Add parsed frontmatter (raw text kept when YAML fails), normalized
+    /// tags, and outgoing links resolved to vault paths.
+    include_metadata: Option<bool>,
+    /// Add up to 50 links from other notes that resolve to this note.
+    include_backlinks: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -78,7 +93,14 @@ struct AcknowledgeRecovery {
 struct NoteSnapshot {
     path: String,
     revision: String,
-    source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    range: Option<NoteRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata: Option<NoteMetadata>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backlinks: Option<Vec<Backlink>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery_id: Option<String>,
     /// After a write: whether hybrid search has vectors for the note.
@@ -91,7 +113,10 @@ impl NoteSnapshot {
         Self {
             path,
             revision: note.revision().to_string(),
-            source: note.into_source(),
+            source: Some(note.into_source()),
+            range: None,
+            metadata: None,
+            backlinks: None,
             recovery_id: None,
             search_index: None,
         }
@@ -143,18 +168,39 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the exact Markdown source and revision of an existing vault note.",
+        description = "Read the exact Markdown source and revision of an existing vault note. Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_note(
         &self,
-        Parameters(ReadNote { path }): Parameters<ReadNote>,
+        Parameters(input): Parameters<ReadNote>,
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            vault
-                .read_note(&path)
-                .map(|note| NoteSnapshot::new(path, note))
+            let path = input.path;
+            let mut snapshot = match (input.start_byte, input.end_byte) {
+                (None, None) => NoteSnapshot::new(path.clone(), vault.read_note(&path)?),
+                (start, end) => {
+                    let start = start.unwrap_or(0);
+                    let (note, range) = vault.read_range(
+                        &path,
+                        start,
+                        end.unwrap_or(start),
+                        input.context_lines.unwrap_or(0).min(20),
+                    )?;
+                    let mut snapshot = NoteSnapshot::new(path.clone(), note);
+                    snapshot.source = None;
+                    snapshot.range = Some(range);
+                    snapshot
+                }
+            };
+            if input.include_metadata == Some(true) {
+                snapshot.metadata = Some(vault.note_metadata(&path)?);
+            }
+            if input.include_backlinks == Some(true) {
+                snapshot.backlinks = Some(vault.backlinks(&path, 50)?);
+            }
+            Ok::<_, VaultError>(snapshot)
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault read task failed", None))?;
