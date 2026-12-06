@@ -115,6 +115,9 @@ pub struct FileState {
     pub revision: String,
     pub created: u64,
     pub deleted: bool,
+    /// This device sent the version; it was not pulled from another one.
+    #[serde(default)]
+    pub pushed: bool,
 }
 
 /// A push sent but not yet answered.
@@ -247,6 +250,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             revision: revision.clone(),
                             created,
                             deleted: version.content == Content::Tombstone,
+                            pushed: true,
                         },
                     );
                 }
@@ -339,6 +343,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let heads = self.transport.heads().await?;
         let local = self.local_revisions()?;
         let mut unknown = Vec::new();
+        let mut remote = Vec::new();
         let mut kept = BTreeSet::new();
         for head in &heads.heads {
             let version = &head.version;
@@ -351,18 +356,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 continue;
             }
             let metadata = open_metadata(self.key, self.vault, version)?;
-            let deleted = version.content == Content::Tombstone;
-            if !deleted {
-                let bytes = self.content(head, &metadata).await?;
-                self.store.save_base(&metadata.revision, &bytes)?;
+            // A head whose bytes this device has synced before is an older
+            // state of the note: the server lost what came after, so the
+            // local bytes go back as an edit of it. Anything else is news
+            // from another device and is applied like any remote version.
+            let seen = version.content != Content::Tombstone
+                && self.store.load_base(&metadata.revision)?.is_some();
+            if !seen {
+                remote.push(head);
+                continue;
             }
             // Keep the local path when the local bytes differ (the edit then
             // carries the path); take the server's path when they match, so
             // a later local rename is found as a rename.
             let local_revision = local.get(&file.path);
-            let path = if deleted || local_revision == Some(&metadata.revision) {
-                metadata.path.clone()
-            } else if local_revision.is_some() {
+            let path = if local_revision.is_some() && local_revision != Some(&metadata.revision) {
                 file.path.clone()
             } else {
                 metadata.path.clone()
@@ -372,7 +380,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 version: version.version_id,
                 revision: metadata.revision,
                 created: head.file_created,
-                deleted,
+                deleted: false,
+                pushed: false,
             };
         }
         // Files the server lost. Another device may have sent the same note
@@ -385,6 +394,20 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             }
             kept.contains(id)
         });
+        for head in remote {
+            let file = state.files[&head.version.file_id].clone();
+            if file.pushed && !file.deleted && local.get(&file.path) == Some(&file.revision) {
+                // This device's own accepted bytes, which the server lost,
+                // and a newer version from elsewhere that may not contain
+                // them: keep them beside it rather than drop them.
+                let bytes = self.replica.read(&file.path)?;
+                let taken = self.taken(&self.local_revisions()?);
+                let copy = conflict_copy(&file.path, &self.label(), &taken);
+                self.replica.write(&copy, &bytes, None)?;
+                report.conflicts.push((copy, file.path.clone()));
+            }
+            self.apply(state, head, report).await?;
+        }
         for head in unknown {
             let metadata = open_metadata(self.key, self.vault, &head.version)?;
             if let Some(old) = lost.remove(&path_key(&metadata.path)) {
@@ -530,6 +553,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 revision: metadata.revision,
                 created: sequenced.file_created,
                 deleted,
+                pushed: false,
             },
         );
         Ok(())

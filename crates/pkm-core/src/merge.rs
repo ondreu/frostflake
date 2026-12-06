@@ -7,8 +7,10 @@
 //! merge. When both sides only inserted whole lines at the same place (two
 //! devices appending a task to the same daily note), both insertions are
 //! kept, `theirs` first, so every device that merges the same pair gets the
-//! same bytes. Anything else that overlaps is a conflict, and nothing is
-//! guessed.
+//! same bytes; when one insertion starts with the whole other one (a device
+//! that saw fewer of the same appended lines, as after a server lost recent
+//! versions), only the longer one is kept. Anything else that overlaps is a
+//! conflict, and nothing is guessed.
 
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
@@ -36,7 +38,16 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
             Chunk::Stable(text) | Chunk::Resolved(text) => merged.push_str(&text),
             Chunk::Conflict { base, ours, theirs } => {
                 if base.is_empty() && ours.ends_with('\n') && theirs.ends_with('\n') {
-                    // Both inserted whole lines here: keep both.
+                    // Both inserted whole lines here. Lines one side already
+                    // has are not added twice; otherwise keep both.
+                    if ours.starts_with(theirs.as_str()) {
+                        merged.push_str(&ours);
+                        continue;
+                    }
+                    if theirs.starts_with(ours.as_str()) {
+                        merged.push_str(&theirs);
+                        continue;
+                    }
                     merged.push_str(&theirs);
                     merged.push_str(&ours);
                     continue;
@@ -199,6 +210,14 @@ mod tests {
             clean(BASE, &ours, &theirs),
             format!("{BASE}- [ ] Call the supplier\r\n- [ ] Check the valve\r\n")
         );
+    }
+
+    #[test]
+    fn an_insertion_that_extends_the_other_is_kept_once() {
+        let fewer = format!("{BASE}- [ ] Task 6\r\n- [ ] Task 7\r\n");
+        let more = format!("{fewer}- [ ] Task 8\r\n");
+        assert_eq!(clean(BASE, &more, &fewer), more);
+        assert_eq!(clean(BASE, &fewer, &more), more);
     }
 
     #[test]

@@ -575,3 +575,50 @@ fn a_lost_acknowledged_push_is_sent_again() {
     settle(&[&laptop, &phone]);
     assert_eq!(phone.replica.text(DAILY).unwrap(), edited);
 }
+
+#[test]
+fn after_a_rewind_appended_lines_are_neither_lost_nor_doubled() {
+    rewind_with_appended_lines(true);
+    rewind_with_appended_lines(false);
+}
+
+/// The server loses the last versions of a note one device appends to; the
+/// other device had pulled some of them.
+fn rewind_with_appended_lines(first_back_is_laptop: bool) {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop.replica.put(DAILY, TEXT);
+    settle(&[&laptop, &phone]);
+    let saved = tempfile::tempdir().unwrap();
+    backup(world._root.path(), saved.path());
+
+    let mut text = TEXT.to_owned();
+    for task in 1..=3 {
+        text.push_str(&format!("- [ ] Task {task}\r\n"));
+        laptop.replica.put(DAILY, &text);
+        laptop.sync();
+    }
+    phone.sync();
+    for task in 4..=5 {
+        text.push_str(&format!("- [ ] Task {task}\r\n"));
+        laptop.replica.put(DAILY, &text);
+        laptop.sync();
+    }
+
+    let restored = Store::open(saved.path()).unwrap();
+    laptop.transport.store.set(&restored);
+    phone.transport.store.set(&restored);
+    // Either device may come back first.
+    let (first, second) = if first_back_is_laptop {
+        (&laptop, &phone)
+    } else {
+        (&phone, &laptop)
+    };
+    for device in [first, second] {
+        let report = device.sync();
+        assert!(report.rewound && report.conflicts.is_empty(), "{report:?}");
+    }
+    settle(&[&laptop, &phone]);
+    assert_eq!(laptop.replica.text(DAILY).unwrap(), text);
+    assert_eq!(laptop.replica.snapshot().len(), 1);
+}

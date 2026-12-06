@@ -376,15 +376,19 @@ def scenario_vault(build, disk, work, rng):
     report = json.loads(check.stdout)
     findings = sorted(key for key, value in report.items() if key != "clean" and value)
 
-    replayed = "nothing sent"
-    if sent:
+    # A client resends, with the same ids, every batch whose task is not on
+    # disk: the last one it sent, and those acknowledged while the cut was
+    # being made, whose writes the device dropped.
+    replayed = "nothing to resend"
+    if survived < sent:
         client = Client(binary, vault, env)
-        result = client.tool("apply_batch", requests[sent])
+        for k in range(survived + 1, sent + 1):
+            result = client.tool("apply_batch", requests[k])
+            item = result["items"][0]
+            assert item["status"] == "applied", (k, result)
         client.close()
-        item = result["items"][0]
-        assert item["status"] == "applied", result
-        assert (vault / DAILY).read_bytes() == expected(sent), "the replay did not finish"
-        replayed = f"replayed task {sent}"
+        assert (vault / DAILY).read_bytes() == expected(sent), "the resent batches did not finish"
+        replayed = f"resent tasks {survived + 1} to {sent}"
     leftovers = [str(p.relative_to(vault)) for p in vault.rglob(".pkm-staging*")]
     return (f"sent {sent}, acknowledged {durable} before the cut and {acked[0]} in all, "
             f"on disk {survived}, {replayed}; "
@@ -496,10 +500,18 @@ def scenario_client(build, disk, work, rng):
     assert not any(report.get("rewound") for report in reports), reports
     conflicts = [c for report in reports for c in report["conflicts"]]
     assert not conflicts, conflicts
-    assert notes(laptop_vault) == notes(work / "Desktop") == {"Laptop.md": data}
+    # Lines pushed while the cut was being made may come back from the
+    # server although the device lost them.
+    final = notes(laptop_vault)
+    assert final == notes(work / "Desktop"), "the vaults differ after converging"
+    assert list(final) == ["Laptop.md"], sorted(final)
+    restored = next((m for m in range(kept, written[0] + 1)
+                     if final["Laptop.md"] == lines_of("Laptop", m)), None)
+    assert restored is not None, f"Laptop.md is not {kept} to {written[0]} lines: " \
+        f"{final['Laptop.md'][-80:]!r}"
     leftovers = [str(p.relative_to(laptop_vault)) for p in laptop_vault.rglob(".pkm-staging*")]
-    return (f"saved {durable} before the cut, {written[0]} in all, {kept} on disk "
-            f"(pushed {acked[0]}); converged"
+    return (f"saved {durable} before the cut, {written[0]} in all, {kept} on disk, "
+            f"{restored} after converging (pushed {acked[0]})"
             + (f"; staging leftovers {leftovers}" if leftovers else ""))
 
 

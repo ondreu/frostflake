@@ -346,10 +346,19 @@ stored (`at` and `at_seq`). That includes the client's own accepted
 pushes: the December 6 power-cut run on the X13 showed a server losing
 pushes it had just acknowledged to a client that was killed before pulling
 anything after them, which then believed it was in sync while the other
-device never got its edits (test `a_lost_acknowledged_push_is_sent_again`). On `rewound`, the client rebuilds its state from the heads without
-writing to the vault: each file the server still has is set back to its
-head there (its bytes become the merge base) and the local bytes are
-pushed as an edit when they differ; files the server lost are sent again as
+device never got its edits (test `a_lost_acknowledged_push_is_sent_again`). On `rewound`, the client rebuilds its state from the heads. A head whose
+bytes this device has synced before is an older state of the note: the
+file is set back to it and the local bytes are pushed as an edit when they
+differ. Any other head is news from another device (for example the
+newer copy that device sent again after its own rewind) and is applied like
+any remote version: merged into local edits, or taken when there are none.
+Pushing local bytes over every head, as the first version did, let a device
+that had only pulled a note send its older copy over the author's newer one
+(the second X13 power-cut run lost appended lines this way; test
+`after_a_rewind_appended_lines_are_neither_lost_nor_doubled`, both orders).
+When this device pushed the lost version itself and the head is news, its
+bytes are also kept as a conflict copy, never dropped. `merge3` keeps only
+the longer of two line insertions when one starts with the whole other; files the server lost are sent again as
 new files, and when another device has already sent the same path, it is
 merged with the bytes this device last synced as the base instead of
 becoming a duplicate. A second rewind within one sync is an error. The
