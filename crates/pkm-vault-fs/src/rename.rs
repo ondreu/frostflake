@@ -9,6 +9,7 @@ use cap_std::fs::Dir;
 /// `renameat2(RENAME_NOREPLACE)`. Elsewhere it links the target and then
 /// removes the source, so the target is never overwritten but a crash can
 /// leave both names; the caller's audit intent records which move it was.
+#[allow(dead_code)] // Used by the move operation, which is next.
 pub(crate) fn rename_no_replace(
     from_dir: &Dir,
     from: &OsStr,
@@ -47,7 +48,10 @@ mod tests {
         let b = dir.open_dir("B").unwrap();
         let error = rename_no_replace(&dir, "a.md".as_ref(), &b, "taken.md".as_ref()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read_to_string(root.path().join("B/taken.md")).unwrap(), "taken");
+        assert_eq!(
+            fs::read_to_string(root.path().join("B/taken.md")).unwrap(),
+            "taken"
+        );
         rename_no_replace(&dir, "a.md".as_ref(), &b, "moved.md".as_ref()).unwrap();
         assert!(!root.path().join("a.md").exists());
         assert_eq!(
