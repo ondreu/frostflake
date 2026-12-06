@@ -293,8 +293,8 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   `pkm_mesh_native::noise::NoiseConn` frames messages into Noise chunks.
 - `pkm-mesh` (in `pkm-mesh-native`) is a command-line tool for synthetic
   vaults: `create` (recovery words to a private file, never the terminal),
-  `invite` (a pairing code: the vault's create operation, standing in for
-  the QR code), `join`, `approve`, `remove` (with what the device
+  `invite` and `join` (first a pasted create operation, replaced by code
+  pairing below), `approve`, `remove` (with what the device
   admitted), `serve`, and `sync` (reconcile, one session, reconcile;
   vault writes need `--allow-write`). Test `tests/processes.rs`: two
   processes pair, sync byte-exact notes (BOM, CRLF, no final newline) over
