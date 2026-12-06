@@ -178,6 +178,14 @@ pub(crate) struct BatchStore {
 }
 
 impl BatchStore {
+    pub(crate) fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            directory: self.directory.try_clone()?,
+            namespace: self.namespace.clone(),
+            sync_on_save: self.sync_on_save,
+        })
+    }
+
     pub(crate) fn lock(&self) -> io::Result<File> {
         let lock = self
             .directory

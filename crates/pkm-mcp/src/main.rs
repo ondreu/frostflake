@@ -538,10 +538,11 @@ struct Arguments {
     write_scope: Vec<String>,
     http: Option<std::net::SocketAddr>,
     allowed_hosts: Vec<String>,
+    allowed_origins: Vec<String>,
 }
 
 const USAGE: &str = "usage: pkm-mcp VAULT [--allow-write] [--read-scope FOLDER]... [--write-scope FOLDER]... \
-     [--http ADDRESS:PORT [--allowed-host HOST]...]";
+     [--http ADDRESS:PORT [--allowed-host HOST]... [--allowed-origin ORIGIN]...]";
 
 fn arguments() -> io::Result<Arguments> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
@@ -557,6 +558,7 @@ fn arguments() -> io::Result<Arguments> {
         write_scope: Vec::new(),
         http: None,
         allowed_hosts: Vec::new(),
+        allowed_origins: Vec::new(),
     };
     while let Some(flag) = args.next() {
         let mut folder = || {
@@ -572,13 +574,16 @@ fn arguments() -> io::Result<Arguments> {
                 parsed.http = Some(folder()?.parse().map_err(|_| invalid())?);
             }
             Some("--allowed-host") => parsed.allowed_hosts.push(folder()?),
+            Some("--allowed-origin") => parsed.allowed_origins.push(folder()?),
             _ => return Err(invalid()),
         }
     }
-    if !parsed.allowed_hosts.is_empty() && parsed.http.is_none() {
+    if (!parsed.allowed_hosts.is_empty() || !parsed.allowed_origins.is_empty())
+        && parsed.http.is_none()
+    {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "--allowed-host needs --http",
+            "--allowed-host and --allowed-origin need --http",
         ));
     }
     if !parsed.write_scope.is_empty() && !parsed.allow_write {
@@ -596,6 +601,73 @@ fn scope(folders: &[String]) -> Result<Option<FolderScope>, VaultError> {
     } else {
         FolderScope::new(folders).map(Some)
     }
+}
+
+enum Credentials {
+    /// One token from `PKM_MCP_TOKEN_FILE`, with the command-line scopes.
+    Token(String),
+    /// Token digests and per-client scopes from `PKM_MCP_CLIENTS`.
+    Clients(Vec<(http::ClientConfig, http::TokenDigest)>),
+}
+
+fn http_credentials() -> io::Result<Credentials> {
+    match (
+        env::var_os("PKM_MCP_TOKEN_FILE"),
+        env::var_os("PKM_MCP_CLIENTS"),
+    ) {
+        (Some(file), None) => http::read_token(std::path::Path::new(&file)).map(Credentials::Token),
+        (None, Some(file)) => {
+            http::read_clients(std::path::Path::new(&file)).map(Credentials::Clients)
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--http needs either PKM_MCP_TOKEN_FILE (one private token file) or \
+             PKM_MCP_CLIENTS (a private file of clients with token digests and scopes)",
+        )),
+    }
+}
+
+/// A view of the vault for one HTTP client. Its scopes lie inside the
+/// command-line scopes; an empty list inherits them.
+fn client_view(
+    vault: &Vault,
+    config: &http::ClientConfig,
+    allow_write: bool,
+) -> Result<Vault, String> {
+    if config.allow_write && !allow_write {
+        return Err("allow_write needs --allow-write".into());
+    }
+    if !config.write_scope.is_empty() && !config.allow_write {
+        return Err("write_scope needs allow_write".into());
+    }
+    let within = |own: &[String], ceiling: Option<&FolderScope>| -> Result<_, String> {
+        let own = scope(own).map_err(|error| error.to_string())?;
+        match (own, ceiling) {
+            (None, ceiling) => Ok(ceiling.cloned()),
+            (Some(own), Some(ceiling)) if !ceiling.covers(&own) => Err(format!(
+                "scope {} is outside the server scope {}",
+                own.folders().join(", "),
+                ceiling.folders().join(", ")
+            )),
+            (Some(own), _) => Ok(Some(own)),
+        }
+    };
+    let read = within(&config.read_scope, vault.read_scope())?;
+    // A read-only client has no write tools; its write scope only has to be
+    // valid.
+    let write = if config.allow_write {
+        within(&config.write_scope, vault.write_scope())?
+    } else {
+        read.clone()
+    };
+    let mut view = vault.view().map_err(|error| error.to_string())?;
+    view.set_scopes(read, write)
+        .map_err(|_| "the write scope must lie inside the read scope".to_owned())?;
+    Ok(view)
+}
+
+fn describe(scope: Option<&FolderScope>) -> String {
+    scope.map_or_else(|| "whole vault".into(), |scope| scope.folders().join(", "))
 }
 
 /// Loads the default embedding model; see [`pkm_embed::open_default`].
@@ -618,18 +690,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         write_scope,
         http,
         allowed_hosts,
+        allowed_origins,
     } = arguments()?;
-    // Read the token before opening anything, so a bad file fails fast.
-    let token = match http {
-        Some(_) => {
-            let file = env::var_os("PKM_MCP_TOKEN_FILE").ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "--http needs PKM_MCP_TOKEN_FILE naming a private token file",
-                )
-            })?;
-            Some(http::read_token(std::path::Path::new(&file))?)
-        }
+    // Read the credentials before opening anything, so a bad file fails fast.
+    let credentials = match http {
+        Some(_) => Some(http_credentials()?),
         None => None,
     };
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
@@ -641,11 +706,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut vault = vault;
     vault.set_scopes(scope(&read_scope)?, scope(&write_scope)?)?;
+    let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "mcp".into());
+    let vault_id = pkm_vault_fs::vault_id(&path);
+    let mut audit_log: Option<Arc<FileAuditLog>> = None;
     if let Some(log) = env::var_os("PKM_AUDIT_LOG").filter(|_| allow_write) {
-        let log = FileAuditLog::open(PathBuf::from(log), &path)?;
-        let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "mcp".into());
+        let log = Arc::new(FileAuditLog::open(PathBuf::from(log), &path)?);
         eprintln!("pkm-mcp: recording writes in {}", log.path().display());
-        vault.set_audit(Arc::new(log), &client, &pkm_vault_fs::vault_id(&path));
+        vault.set_audit(log.clone(), &client, &vault_id);
+        audit_log = Some(log);
     }
     if let Some(embedder) = load_embedder() {
         vault.set_embedder(embedder);
@@ -668,8 +736,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(_) => {}
         Err(error) => eprintln!("pkm-mcp: embedding failed, search uses BM25: {error}"),
     });
-    if let (Some(address), Some(token)) = (http, token) {
-        return http::serve(server, address, token, allowed_hosts).await;
+    if let (Some(address), Some(credentials)) = (http, credentials) {
+        let clients = match credentials {
+            Credentials::Token(token) => vec![http::Client {
+                id: client,
+                token: http::digest(&token),
+                server,
+            }],
+            Credentials::Clients(configs) => {
+                let mut clients = Vec::new();
+                for (config, token) in configs {
+                    let vault = client_view(&server.vault, &config, allow_write)
+                        .map_err(|error| format!("client {}: {error}", config.id))?;
+                    let mut vault = vault;
+                    if let Some(log) = &audit_log {
+                        vault.set_audit(log.clone(), &config.id, &vault_id);
+                    }
+                    eprintln!(
+                        "pkm-mcp: client {}: read {}, write {}",
+                        config.id,
+                        describe(vault.read_scope()),
+                        if config.allow_write {
+                            describe(vault.write_scope())
+                        } else {
+                            "none".into()
+                        }
+                    );
+                    clients.push(http::Client {
+                        id: config.id,
+                        token,
+                        server: Server::new(vault, config.allow_write),
+                    });
+                }
+                clients
+            }
+        };
+        return http::serve(clients, address, allowed_hosts, allowed_origins).await;
     }
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;

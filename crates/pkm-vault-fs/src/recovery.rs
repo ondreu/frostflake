@@ -133,6 +133,13 @@ impl Vault {
 }
 
 impl RecoveryStore {
+    pub(super) fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(Self {
+            state: self.state.try_clone()?,
+            vault_id: self.vault_id,
+        })
+    }
+
     pub(super) fn edit(
         &self,
         vault: &Vault,

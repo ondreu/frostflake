@@ -146,12 +146,12 @@ impl Vault {
     /// Enables hybrid search with a local embedding model. Without it, search
     /// ranks with BM25 alone.
     pub fn set_embedder(&mut self, embedder: Arc<dyn PassageEmbedder>) {
-        self.dense = Some(DenseIndex {
+        self.dense = Some(Arc::new(DenseIndex {
             embedder,
             vectors: Mutex::new(HashMap::new()),
             store: Mutex::new(StoreState::default()),
             store_errors: std::sync::atomic::AtomicUsize::new(0),
-        });
+        }));
     }
 
     /// Keeps passage vectors in `dir`, outside the vault, so a restart does

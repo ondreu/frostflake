@@ -355,3 +355,64 @@ fn scopes_and_logs_are_validated() {
         );
     }
 }
+
+#[test]
+fn views_share_the_vault_with_their_own_scopes_and_client() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let mut narrow = vault.view().unwrap();
+    narrow
+        .set_scopes(Some(FolderScope::new(&["Projects/Beta"]).unwrap()), None)
+        .unwrap();
+    let log = FileAuditLog::open(&fixture.audit, fixture.root.path()).unwrap();
+    narrow.set_audit(Arc::new(log), "reader", "vault-1");
+
+    // The view reads only its own scope; the original keeps its scopes.
+    assert_eq!(
+        code(narrow.read_note("Projects/Alpha/Alpha plan.md")),
+        "out_of_scope"
+    );
+    assert_eq!(
+        narrow.read_note("Projects/Beta/Beta.md").unwrap().source(),
+        BETA
+    );
+    assert_eq!(code(vault.read_note("Private/Salary.md")), "out_of_scope");
+    assert!(vault.read_note("Projects/Beta/Beta.md").is_ok());
+
+    // The view writes in its own scope under its own client name; the
+    // original sees the edit, and a second edit from the old revision
+    // conflicts.
+    let base = Note::from_source(BETA.into()).revision();
+    let edited = narrow
+        .edit_note_with_reason("Projects/Beta/Beta.md", base, 2..6, "Gamma", Some("view"))
+        .unwrap();
+    assert_eq!(
+        fs::read(fixture.root.path().join("Projects/Beta/Beta.md")).unwrap(),
+        BETA.replacen("Beta", "Gamma", 1).as_bytes()
+    );
+    assert_eq!(
+        vault.read_note("Projects/Beta/Beta.md").unwrap().revision(),
+        edited.note.revision()
+    );
+    assert_eq!(
+        code(narrow.edit_note_with_reason("Projects/Beta/Beta.md", base, 0..0, "x", None)),
+        "conflict"
+    );
+
+    let start = ALPHA.find("Ship").unwrap();
+    vault
+        .edit_note_with_reason(
+            "Projects/Alpha/Alpha plan.md",
+            Note::from_source(ALPHA.into()).revision(),
+            start..start + 4,
+            "Finish",
+            None,
+        )
+        .unwrap();
+    let clients: Vec<String> = read_audit_log(&fixture.audit)
+        .unwrap()
+        .into_iter()
+        .map(|record| record.client)
+        .collect();
+    assert_eq!(clients, ["reader", "reader", "test-agent", "test-agent"]);
+}

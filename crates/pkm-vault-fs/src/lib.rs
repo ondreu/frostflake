@@ -4,7 +4,7 @@ use std::{
     io::{self, Read, Write},
     ops::Range,
     path::{Component, Path},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
@@ -191,8 +191,9 @@ pub struct EditReceipt {
 pub struct Vault {
     root: Dir,
     batch_store: Option<batch::BatchStore>,
-    dense: Option<search::DenseIndex>,
-    terms: search::TermCache,
+    /// Shared with views of this vault, so each client ranks from one cache.
+    dense: Option<Arc<search::DenseIndex>>,
+    terms: Arc<search::TermCache>,
     access: access::Access,
     audit: Option<audit::Audit>,
     #[cfg(target_os = "linux")]
@@ -200,13 +201,38 @@ pub struct Vault {
 }
 
 impl Vault {
+    /// Another handle on the same vault for a different client. It shares
+    /// the search caches, batch journal, recovery state, and write locks, and
+    /// starts with this vault's scopes and audit; narrow them with
+    /// [`Vault::set_scopes`] and [`Vault::set_audit`].
+    pub fn view(&self) -> Result<Self, VaultError> {
+        Ok(Self {
+            root: self.root.try_clone()?,
+            batch_store: self
+                .batch_store
+                .as_ref()
+                .map(batch::BatchStore::try_clone)
+                .transpose()?,
+            dense: self.dense.clone(),
+            terms: Arc::clone(&self.terms),
+            access: self.access.clone(),
+            audit: self.audit.clone(),
+            #[cfg(target_os = "linux")]
+            recovery: self
+                .recovery
+                .as_ref()
+                .map(recovery::RecoveryStore::try_clone)
+                .transpose()?,
+        })
+    }
+
     /// Opens an existing vault directory without writing to it.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
         Ok(Self {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
             batch_store: None,
             dense: None,
-            terms: search::TermCache::default(),
+            terms: Arc::default(),
             access: access::Access::default(),
             audit: None,
             #[cfg(target_os = "linux")]

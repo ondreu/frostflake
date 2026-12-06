@@ -93,6 +93,7 @@ pub(crate) struct PlannedWrite<'a> {
     pub(crate) reason: Option<&'a str>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Audit {
     sink: Arc<dyn AuditSink>,
     client: String,
