@@ -89,7 +89,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
     note.write_bytes(source.encode())
     async with connect(command, root) as client:
         tools = (await client.result("tools/list", {}))["tools"]
-        assert {tool["name"] for tool in tools} == {"read_note", "search", "resolve_citation"}, tools
+        assert {tool["name"] for tool in tools} == {
+            "read_note", "list_notes", "search", "resolve_citation"}, tools
         assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
@@ -100,11 +101,18 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert "error" in denied or denied["result"]["isError"] is True, denied
         search = (await client.tool("search", {"query": "resume"}))["structuredContent"]
         assert search["hits"][0]["excerpt"] == "Résumé text.", search
+        listing = (await client.tool("list_notes", {}))["structuredContent"]
+        entry = next(item for item in listing["entries"] if item["path"] == note.name)
+        assert entry["kind"] == "note" and entry["title"] == "Today", listing
+        assert entry["revision"] == read["structuredContent"]["revision"], listing
+        assert entry["size"] == len(source.encode()), listing
+        escape = await client.tool("list_notes", {"folder": "../"})
+        assert escape["isError"] is True, escape
     assert note.read_bytes() == source.encode()
 
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
-        expected = {"read_note", "edit_note", "search", "resolve_citation"}
+        expected = {"read_note", "list_notes", "edit_note", "search", "resolve_citation"}
         if batches:
             expected.add("apply_batch")
         if recovery:

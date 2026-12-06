@@ -18,6 +18,7 @@ use staging::StagedFile;
 mod batch;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
+mod listing;
 #[cfg(target_os = "linux")]
 mod recovery;
 mod recovery_report;
@@ -25,6 +26,7 @@ mod search;
 mod staging;
 mod vector_store;
 pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
+pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
 pub use search::{Citation, CitationResult, SearchHit, SearchPage};
 pub use vector_store::default_index_dir;

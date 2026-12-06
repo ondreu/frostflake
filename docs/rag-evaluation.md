@@ -253,3 +253,16 @@ The product ranks with `crates/pkm-retrieval`, which has no I/O and mirrors the 
 The Python reference used `ORT_ENABLE_ALL`, whose extended fusions round the dynamically quantized activations differently. Python with basic optimizations differs from it by the same amount as both Rust runtimes, so a minimum cosine near 0.9985 is the noise floor of this 8-bit model, and exact dense top-10 order is too strict a gate. At retrieval level, `cargo run --release -p pkm-embed --example golden_check -- <model cache>` replaces the recorded cosines with tract's: the hybrid top-three set matched for all 60 queries, Hit@3 matched (13/13 dev, 35/35 dev2), and MRR@10 matched (0.962 dev, 0.914 dev2). Only the deep tail of the top 20 differed, on near ties. tract is the default because it needs no native library or build-time download and can run on Android, iOS, and WASM; ORT is about eight times faster per text and can sit behind the same `PassageEmbedder` interface if indexing speed matters.
 
 The MCP `search` tool now uses this code: the hybrid when the model is in `PKM_MODEL_CACHE` (default `~/.cache/rust-pkm-models`, filled by `scripts/fetch_model.sh`), otherwise BM25, with the ranking named in every response. `evaluate_rag.py --mcp-search bm25|hybrid` scores the MCP column end to end and passes each query's folder to the tool. On December 6, through MCP and with every top-five citation resolved, Rust BM25 matched Python `bm25@title` (Hit@3 12/13 on dev and 34/35 on dev2, MRR@10 0.846 and 0.905), and the Rust hybrid matched the Python hybrid (13/13 and 35/35, MRR@10 0.962 and 0.914).
+
+## Persistent vectors and latency
+
+Passage vectors persist outside the vault in `PKM_INDEX_CACHE`, `$XDG_CACHE_HOME/rust-pkm/index`, or `~/.cache/rust-pkm/index`, in a folder named by the SHA-256 of the canonical vault path, with one append-only file per model version (`PKM_INDEX_CACHE=off` keeps vectors in memory). Records are keyed by the SHA-256 of the chunk text, so a restart, a rename, or an edit embeds only passages whose chunk changed. A torn record, a foreign header, or a damaged file only costs re-embedding. The file is compacted when it holds more than twice the live passages.
+
+On December 6, `scripts/search_latency.py` measured the release `pkm-mcp` in the 4-CPU cloud container on a generated English vault, with tract on one thread and 20 queries per start:
+
+| Vault | Passages | Cold warm-up | Warm start | Query p50 / max | Peak RSS cold / warm | Vector file |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 notes | 1,821 | 31.7 s | 0.45 s | 38 / 49 ms | 87 / 77 MiB | 2.9 MB |
+| 2,000 notes | 18,189 | 307 s | 0.48 s | 284 / 344 ms (cold), 270 / 341 ms (warm) | 176 / 157 MiB | 29.1 MB |
+
+The first embedding costs about 17 ms per passage, so a large vault needs minutes once; after that, starts take under half a second. Query time grows linearly because every query reads and parses the whole vault before ranking; caching parsed notes by file identity and size would remove most of it. A faster first pass could batch passages or use `ort` behind the same interface.

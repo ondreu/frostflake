@@ -1,0 +1,252 @@
+//! Paginated listing of one folder's direct children, for building a vault tree.
+
+use std::io;
+
+use cap_fs_ext::DirExt;
+use cap_std::fs::Dir;
+use serde::Serialize;
+
+use pkm_retrieval::parse_note;
+
+use crate::{Vault, VaultError, load_note};
+
+/// Entries per page at most.
+pub const MAX_LIST_LIMIT: usize = 100;
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ListEntry {
+    Folder {
+        path: String,
+        name: String,
+    },
+    Note {
+        path: String,
+        name: String,
+        /// The first level-one heading, or the file name without `.md`.
+        title: String,
+        revision: String,
+        size: u64,
+        /// `updated` from the frontmatter.
+        updated: Option<String>,
+        archived: bool,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListPage {
+    /// The listed folder, `""` for the vault root.
+    pub folder: String,
+    pub entries: Vec<ListEntry>,
+    /// Pass back to continue after the last entry. The cursor names a position,
+    /// so entries added or removed meanwhile do not invalidate it.
+    pub next_cursor: Option<String>,
+}
+
+/// Which children to list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListKind {
+    #[default]
+    All,
+    Folders,
+    Notes,
+}
+
+fn is_markdown(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+/// Sort key: folders before notes, then by name.
+fn key(is_folder: bool, name: &str) -> String {
+    format!("{}/{name}", if is_folder { "folder" } else { "note" })
+}
+
+impl Vault {
+    /// Lists the visible direct children of `folder` (vault-relative, `""` for
+    /// the root): folders first, then Markdown notes, each sorted by name.
+    /// Hidden entries and symbolic links are skipped. Opening never writes.
+    pub fn list_notes(
+        &self,
+        folder: &str,
+        kind: ListKind,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<ListPage, VaultError> {
+        let limit = limit.clamp(1, MAX_LIST_LIMIT);
+        let folder = folder.trim_matches('/');
+        if let Some(cursor) = cursor
+            && !(cursor.starts_with("folder/") || cursor.starts_with("note/"))
+        {
+            return Err(VaultError::InvalidCursor);
+        }
+        let mut directory: Dir = self.root.try_clone()?;
+        if !folder.is_empty() {
+            for part in folder.split('/') {
+                if part.is_empty() || part == "." || part == ".." || part.starts_with('.') {
+                    return Err(VaultError::InvalidNotePath);
+                }
+                directory = directory.open_dir_nofollow(part)?;
+            }
+        }
+        let mut children: Vec<(String, bool, String)> = Vec::new();
+        for entry in directory.entries()? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
+                continue;
+            };
+            let file_type = entry.file_type()?;
+            let is_folder = file_type.is_dir();
+            let wanted = match kind {
+                ListKind::All => is_folder || (file_type.is_file() && is_markdown(name)),
+                ListKind::Folders => is_folder,
+                ListKind::Notes => file_type.is_file() && is_markdown(name),
+            };
+            let sort = key(is_folder, name);
+            if wanted && cursor.is_none_or(|cursor| sort.as_str() > cursor) {
+                children.push((sort, is_folder, name.to_owned()));
+            }
+        }
+        children.sort();
+        let more = children.len() > limit;
+        children.truncate(limit);
+        let path_of = |name: &str| {
+            if folder.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{folder}/{name}")
+            }
+        };
+        let mut entries = Vec::with_capacity(children.len());
+        for (_, is_folder, name) in &children {
+            let path = path_of(name);
+            if *is_folder {
+                entries.push(ListEntry::Folder {
+                    path,
+                    name: name.clone(),
+                });
+                continue;
+            }
+            let (note, file) = match load_note(&directory, name.as_ref()) {
+                Ok(loaded) => loaded,
+                // Removed meanwhile, not UTF-8, or not a regular file: skip it.
+                Err(VaultError::NotRegularFile) => continue,
+                Err(VaultError::Io(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let meta = parse_note(&path, note.source()).meta;
+            entries.push(ListEntry::Note {
+                size: file.metadata()?.len(),
+                revision: note.revision().to_string(),
+                path,
+                name: name.clone(),
+                title: meta.title,
+                updated: meta.updated,
+                archived: meta.archived,
+            });
+        }
+        let next_cursor = more
+            .then(|| children.last().map(|(sort, _, _)| sort.clone()))
+            .flatten();
+        Ok(ListPage {
+            folder: folder.to_owned(),
+            entries,
+            next_cursor,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn lists_direct_children_in_pages_without_touching_the_vault() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("Research/Deep")).unwrap();
+        fs::create_dir(root.path().join(".obsidian")).unwrap();
+        fs::create_dir(root.path().join("Archive")).unwrap();
+        fs::write(root.path().join("Research/a.md"), "# Alpha\n\nText.\n").unwrap();
+        fs::write(
+            root.path().join("Research/b.MD"),
+            "---\nupdated: 2026-11-30\nstatus: archived\n---\nNo heading.\n",
+        )
+        .unwrap();
+        fs::write(root.path().join("Research/c.txt"), "skip").unwrap();
+        fs::write(root.path().join("Research/.hidden.md"), "skip").unwrap();
+        fs::write(root.path().join("Research/Deep/d.md"), "deep").unwrap();
+        fs::write(root.path().join("top.md"), "Résumé\n").unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+
+        let page = vault.list_notes("", ListKind::All, None, 10).unwrap();
+        let paths: Vec<_> = page
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                ListEntry::Folder { path, .. } | ListEntry::Note { path, .. } => path.as_str(),
+            })
+            .collect();
+        assert_eq!(paths, ["Archive", "Research", "top.md"]);
+
+        let first = vault
+            .list_notes("Research/", ListKind::All, None, 2)
+            .unwrap();
+        assert_eq!(first.folder, "Research");
+        assert_eq!(first.entries.len(), 2);
+        let cursor = first.next_cursor.clone().expect("a second page");
+        // A note added before the cursor does not shift the next page.
+        fs::write(root.path().join("Research/0.md"), "zero").unwrap();
+        let second = vault
+            .list_notes("Research", ListKind::All, Some(&cursor), 2)
+            .unwrap();
+        assert!(second.next_cursor.is_none());
+        match &second.entries[..] {
+            [
+                ListEntry::Note {
+                    path,
+                    title,
+                    updated,
+                    archived,
+                    revision,
+                    size,
+                    ..
+                },
+            ] => {
+                assert_eq!(path, "Research/b.MD");
+                assert_eq!(title, "b");
+                assert_eq!(updated.as_deref(), Some("2026-11-30"));
+                assert!(*archived);
+                assert_eq!(revision.len(), 64);
+                assert_eq!(*size, 57);
+            }
+            other => panic!("unexpected page {other:?}"),
+        }
+        let notes = vault
+            .list_notes("Research", ListKind::Notes, None, 10)
+            .unwrap();
+        assert_eq!(notes.entries.len(), 3);
+        let folders = vault
+            .list_notes("Research", ListKind::Folders, None, 10)
+            .unwrap();
+        assert_eq!(folders.entries.len(), 1);
+        assert!(matches!(
+            vault.list_notes("../x", ListKind::All, None, 10),
+            Err(VaultError::InvalidNotePath)
+        ));
+        assert!(matches!(
+            vault.list_notes("", ListKind::All, Some("bogus"), 10),
+            Err(VaultError::InvalidCursor)
+        ));
+    }
+}

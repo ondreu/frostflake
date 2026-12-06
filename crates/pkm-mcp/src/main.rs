@@ -2,7 +2,7 @@ use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_retrieval::PassageEmbedder;
-use pkm_vault_fs::{BatchRequest, Citation, Vault, VaultError};
+use pkm_vault_fs::{BatchRequest, Citation, ListKind, Vault, VaultError};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -40,6 +40,26 @@ struct Search {
     /// next_cursor from the previous page of the same query.
     cursor: Option<String>,
     /// Hits per page, 1-20 (default 5).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum ListKindInput {
+    All,
+    Folders,
+    Notes,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListNotes {
+    /// Vault-relative folder; omit or pass "" for the vault root.
+    folder: Option<String>,
+    /// Which children to return (default all).
+    kind: Option<ListKindInput>,
+    /// next_cursor from the previous page of the same folder.
+    cursor: Option<String>,
+    /// Entries per page, 1-100 (default 50).
     limit: Option<usize>,
 }
 
@@ -139,6 +159,33 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault search task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag. Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_notes(
+        &self,
+        Parameters(input): Parameters<ListNotes>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let kind = match input.kind {
+            None | Some(ListKindInput::All) => ListKind::All,
+            Some(ListKindInput::Folders) => ListKind::Folders,
+            Some(ListKindInput::Notes) => ListKind::Notes,
+        };
+        let result = tokio::task::spawn_blocking(move || {
+            vault.list_notes(
+                input.folder.as_deref().unwrap_or(""),
+                kind,
+                input.cursor.as_deref(),
+                input.limit.unwrap_or(50),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault listing task failed", None))?;
         vault_result(result)
     }
 
