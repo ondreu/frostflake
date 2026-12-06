@@ -411,8 +411,9 @@ must be private (mode 0600).
 - Sync is independent of `--allow-write`, which governs only what agents
   may do. A replica that pulled but never pushed would diverge as soon as
   the vault is edited outside the core, so the owner always pushes local
-  changes. (Iris suggested pull-only without `--allow-write`; open
-  question for the user.)
+  changes. (Iris suggested pull-only without `--allow-write`. Decided on
+  December 6 with the user: always push; nothing edits the NAS vault
+  directly today, but pushing is the safer default if that changes.)
 - A sync thread runs a round at start (in the background: tools serve the
   local replica at once), about 0.5 s after an MCP write, on each server
   event (long poll first, SSE later), and every 30 s for external edits.
