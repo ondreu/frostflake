@@ -130,6 +130,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
         }
         updated_text = source.replace(old_text, patch["replacement"])
         updated = (await client.tool("edit_note", patch))["structuredContent"]
+        index_status = updated.pop("search_index")
+        assert index_status["dense"] == "unavailable", index_status
+        assert index_status["ranking"].startswith("bm25-"), index_status
         if recovery:
             record_id = updated.pop("recovery_id")
             report = (await client.tool("read_recovery", {"id": record_id}))["structuredContent"]
@@ -328,6 +331,27 @@ async def hybrid_smoke(command, root):
         info = await client.result("tools/list", {})
         description = next(tool for tool in info["tools"] if tool["name"] == "search")["description"]
         assert "conflict" in description and "note_updated" in description, description
+    async with connect(command, root, writable=True, search="hybrid") as client:
+        read = (await client.tool("read_note", {"path": "Kitchen/Bread.md"}))["structuredContent"]
+        old = "forty minutes".encode()
+        start = read["source"].encode().index(old)
+        edited = (await client.tool("edit_note", {
+            "path": "Kitchen/Bread.md", "expected_revision": read["revision"],
+            "start_byte": start, "end_byte": start + len(old), "replacement": "half an hour",
+        }))["structuredContent"]
+        status = edited["search_index"]
+        assert status["ranking"].startswith("hybrid-") and status["dense"] == "pending", status
+        assert status["pending_passages"] == 1, status
+        before["Kitchen/Bread.md"] = (root / "Kitchen/Bread.md").read_bytes()
+        found = (await client.tool("search", {"query": "how long does the bread bake"}))["structuredContent"]
+        assert "half an hour" in found["hits"][0]["excerpt"], found
+    async with connect(command, root, writable=True, search="bm25") as client:
+        read = (await client.tool("read_note", {"path": "Kitchen/Bread.md"}))["structuredContent"]
+        edited = (await client.tool("edit_note", {
+            "path": "Kitchen/Bread.md", "expected_revision": read["revision"],
+            "start_byte": 0, "end_byte": 0, "replacement": "",
+        }))["structuredContent"]
+        assert edited["search_index"]["dense"] == "unavailable", edited
     assert {path: (root / path).read_bytes() for path in notes} == before
     assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == sorted(
         ["Archive", "Field", "Kitchen", *notes]), list(root.rglob("*"))
@@ -339,7 +363,7 @@ if __name__ == "__main__":
         command = command[1:]
         with TemporaryDirectory(prefix="pkm-mcp-hybrid-") as directory:
             asyncio.run(hybrid_smoke(command, Path(directory)))
-        print("MCP hybrid smoke passed: paraphrase beyond BM25, metadata, folder scope, re-index after edit, citations")
+        print("MCP hybrid smoke passed: paraphrase beyond BM25, metadata, folder scope, re-index after edit, citations, write index status")
         raise SystemExit(0)
     if not any("{vault}" in argument for argument in command):
         raise SystemExit(__doc__)

@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use pkm_retrieval::{
-    Bm25, DENSE_SHARE, LEXICAL_VERSION, NoteMeta, Passage, PassageEmbedder, duplicate_key,
-    fuse_zscore, parse_note,
+    Bm25, DENSE_SHARE, LEXICAL_VERSION, NoteMeta, Passage, PassageEmbedder, TermCounts,
+    duplicate_key, fuse_zscore, parse_note,
 };
 
-use crate::vector_store::VectorStore;
+use crate::vector_store::{Entries, Persisted, VectorStore};
 use crate::{Vault, VaultError, load_note};
 
 #[derive(Debug, Deserialize, JsonSchema, Serialize)]
@@ -55,6 +55,29 @@ pub struct SearchPage {
     pub next_cursor: Option<String>,
 }
 
+/// Whether hybrid search has vectors for a set of notes. Lexical search has no
+/// index: every query reads the saved Markdown, so it always reflects writes.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DenseState {
+    /// No embedding model; search ranks with BM25 alone.
+    Unavailable,
+    /// Every passage of the notes has a vector.
+    Current,
+    /// Some passages have no vector yet. The next hybrid search embeds them
+    /// before ranking, so results still reflect the saved text, only slower.
+    Pending,
+}
+
+#[derive(Debug, Serialize)]
+pub struct IndexStatus {
+    /// The ranking search uses when every passage can be embedded.
+    pub ranking: String,
+    pub dense: DenseState,
+    /// Passages of the notes without a vector.
+    pub pending_passages: usize,
+}
+
 /// Results beyond this rank are not returned; agents refine the query instead.
 pub const MAX_RESULTS: usize = 50;
 /// Longer passages are cited and shown up to this many bytes.
@@ -74,15 +97,28 @@ pub(crate) struct DenseIndex {
     vectors: Mutex<HashMap<String, Arc<[f32]>>>,
     /// Optional persistent copy outside the vault. Failures to write it never
     /// fail a search; they are counted in `store_errors`.
-    store: Mutex<Option<VectorStore>>,
+    store: Mutex<StoreState>,
     store_errors: std::sync::atomic::AtomicUsize,
+}
+
+#[derive(Default)]
+struct StoreState {
+    store: Option<VectorStore>,
+    /// Vectors not yet written because another process held the lock.
+    unsaved: Entries,
 }
 
 /// Compact the vector file when it holds more than this many times the live
 /// passages.
 const COMPACT_FACTOR: usize = 2;
 
+/// BM25 terms of chunks seen so far, keyed like vectors by chunk text hash.
+#[derive(Default)]
+pub(crate) struct TermCache(Mutex<HashMap<String, Arc<TermCounts>>>);
+
 struct Candidate {
+    /// SHA-256 of `chunk`, the key for cached terms and vectors.
+    key: String,
     path: Arc<str>,
     revision: Arc<str>,
     meta: Arc<NoteMeta>,
@@ -103,7 +139,7 @@ impl Vault {
         self.dense = Some(DenseIndex {
             embedder,
             vectors: Mutex::new(HashMap::new()),
-            store: Mutex::new(None),
+            store: Mutex::new(StoreState::default()),
             store_errors: std::sync::atomic::AtomicUsize::new(0),
         });
     }
@@ -115,7 +151,8 @@ impl Vault {
         let Some(dense) = &self.dense else {
             return Ok(0);
         };
-        let (store, entries) = VectorStore::open(dir, &dense.embedder.version())?;
+        let (store, entries) =
+            VectorStore::open(dir, &dense.embedder.version(), &dense.embedder.identity())?;
         let loaded = entries.len();
         dense
             .vectors
@@ -125,7 +162,10 @@ impl Vault {
         *dense
             .store
             .lock()
-            .map_err(|_| io::Error::other("vector store poisoned"))? = Some(store);
+            .map_err(|_| io::Error::other("vector store poisoned"))? = StoreState {
+            store: Some(store),
+            unsaved: Vec::new(),
+        };
         Ok(loaded)
     }
 
@@ -170,11 +210,15 @@ impl Vault {
             let revision: Arc<str> = note.revision().to_string().into();
             let meta = Arc::new(parsed.meta.clone());
             for passage in &parsed.passages {
+                let chunk = parsed.chunk_text(passage);
                 candidates.push(Candidate {
+                    key: pkm_core::Note::from_source(chunk.clone())
+                        .revision()
+                        .to_string(),
                     path: Arc::clone(&path),
                     revision: Arc::clone(&revision),
                     meta: Arc::clone(&meta),
-                    chunk: parsed.chunk_text(passage),
+                    chunk,
                     passage: passage.clone(),
                 });
             }
@@ -192,11 +236,7 @@ impl Vault {
     ) -> Result<Vec<Arc<[f32]>>, String> {
         let keys: Vec<String> = candidates
             .iter()
-            .map(|candidate| {
-                pkm_core::Note::from_source(candidate.chunk.clone())
-                    .revision()
-                    .to_string()
-            })
+            .map(|candidate| candidate.key.clone())
             .collect();
         let missing: Vec<usize> = {
             let vectors = dense
@@ -217,7 +257,31 @@ impl Vault {
             .lock()
             .map_err(|_| "embedding cache poisoned")?;
         vectors.extend(computed.iter().cloned());
-        let result = keys.iter().map(|key| Arc::clone(&vectors[key])).collect();
+        // A concurrent call that pruned with an older view of the vault may
+        // have removed a vector that was present when `missing` was computed.
+        let mut slots: Vec<Option<Arc<[f32]>>> =
+            keys.iter().map(|key| vectors.get(key).cloned()).collect();
+        if slots.iter().any(Option::is_none) {
+            drop(vectors);
+            let mut refilled = Vec::new();
+            for (index, slot) in slots.iter_mut().enumerate() {
+                if slot.is_none() {
+                    let vector: Arc<[f32]> = dense
+                        .embedder
+                        .embed_document(&candidates[index].chunk)?
+                        .into();
+                    *slot = Some(Arc::clone(&vector));
+                    refilled.push((keys[index].clone(), vector));
+                }
+            }
+            vectors = dense
+                .vectors
+                .lock()
+                .map_err(|_| "embedding cache poisoned")?;
+            vectors.extend(refilled.iter().cloned());
+            computed.extend(refilled);
+        }
+        let result = slots.into_iter().flatten().collect();
         let mut live_entries = None;
         if prune {
             let live: std::collections::HashSet<&String> = keys.iter().collect();
@@ -230,22 +294,130 @@ impl Vault {
             );
         }
         drop(vectors);
-        if let Ok(mut store) = dense.store.lock()
-            && let Some(store) = store.as_mut()
-        {
-            let mut written = store.append(&computed);
-            if let Some(live) = live_entries
-                && store.records() > COMPACT_FACTOR * live.len().max(1)
-            {
-                written = written.and_then(|()| store.rewrite(&live));
-            }
-            if written.is_err() {
-                dense
-                    .store_errors
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut state) = dense.store.lock() {
+            let StoreState { store, unsaved } = &mut *state;
+            if let Some(store) = store.as_mut() {
+                unsaved.extend(computed);
+                let mut outcome = store.append(unsaved);
+                if matches!(outcome, Ok(Persisted::Written)) {
+                    unsaved.clear();
+                    if let Some(live) = live_entries
+                        && store.records() > COMPACT_FACTOR * live.len().max(1)
+                    {
+                        outcome = store.rewrite(&live);
+                    }
+                }
+                // A busy lock is not an error: the vectors stay in memory and
+                // a later call writes them.
+                if outcome.is_err() {
+                    dense
+                        .store_errors
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             }
         }
         Ok(result)
+    }
+
+    /// Candidates from the given vault-relative notes; missing notes are skipped.
+    fn note_candidates(&self, paths: &[&str]) -> Result<Vec<Candidate>, VaultError> {
+        let mut candidates = Vec::new();
+        for path in paths {
+            let note = match self.read_note(path) {
+                Ok(note) => note,
+                Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(VaultError::NotRegularFile) => continue,
+                Err(error) => return Err(error),
+            };
+            let parsed = parse_note(path, note.source());
+            let shared: Arc<str> = (*path).into();
+            let revision: Arc<str> = note.revision().to_string().into();
+            let meta = Arc::new(parsed.meta.clone());
+            for passage in &parsed.passages {
+                let chunk = parsed.chunk_text(passage);
+                candidates.push(Candidate {
+                    key: pkm_core::Note::from_source(chunk.clone())
+                        .revision()
+                        .to_string(),
+                    path: Arc::clone(&shared),
+                    revision: Arc::clone(&revision),
+                    meta: Arc::clone(&meta),
+                    chunk,
+                    passage: passage.clone(),
+                });
+            }
+        }
+        Ok(candidates)
+    }
+
+    /// Reports whether hybrid search has vectors for every passage of `paths`,
+    /// for example right after a write.
+    pub fn index_status(&self, paths: &[&str]) -> Result<IndexStatus, VaultError> {
+        let Some(dense) = &self.dense else {
+            return Ok(IndexStatus {
+                ranking: self.ranking(),
+                dense: DenseState::Unavailable,
+                pending_passages: 0,
+            });
+        };
+        let candidates = self.note_candidates(paths)?;
+        let vectors = dense
+            .vectors
+            .lock()
+            .map_err(|_| io::Error::other("embedding cache poisoned"))?;
+        let pending = candidates
+            .iter()
+            .filter(|candidate| !vectors.contains_key(&candidate.key))
+            .count();
+        Ok(IndexStatus {
+            ranking: self.ranking(),
+            dense: if pending == 0 {
+                DenseState::Current
+            } else {
+                DenseState::Pending
+            },
+            pending_passages: pending,
+        })
+    }
+
+    /// Embeds passages of `paths` that have no vector yet. Returns how many.
+    pub fn embed_notes(&self, paths: &[&str]) -> Result<usize, VaultError> {
+        let Some(dense) = &self.dense else {
+            return Ok(0);
+        };
+        let candidates = self.note_candidates(paths)?;
+        let before = self.index_status(paths)?.pending_passages;
+        let all: Vec<&Candidate> = candidates.iter().collect();
+        Self::passage_vectors(dense, &all, false).map_err(io::Error::other)?;
+        Ok(before)
+    }
+
+    /// Builds BM25 over the candidates from cached terms, tokenizing only new
+    /// chunks, and forgets terms of chunks no longer in the vault.
+    fn bm25(&self, candidates: &[Candidate]) -> Result<Bm25, VaultError> {
+        let mut cache = self
+            .terms
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("term cache poisoned"))?;
+        let documents: Vec<Arc<TermCounts>> = candidates
+            .iter()
+            .map(|candidate| {
+                Arc::clone(
+                    cache
+                        .entry(candidate.key.clone())
+                        .or_insert_with(|| Arc::new(TermCounts::new(&candidate.chunk))),
+                )
+            })
+            .collect();
+        if cache.len() > 2 * candidates.len().max(1) {
+            let live: std::collections::HashSet<&str> = candidates
+                .iter()
+                .map(|candidate| candidate.key.as_str())
+                .collect();
+            cache.retain(|key, _| live.contains(key.as_str()));
+        }
+        Ok(Bm25::from_counts(documents))
     }
 
     /// Embeds every passage in the vault so the first search does not wait.
@@ -289,7 +461,7 @@ impl Vault {
         } else {
             self.candidates()?
         };
-        let index = Bm25::new(candidates.iter().map(|candidate| candidate.chunk.as_str()));
+        let index = self.bm25(&candidates)?;
         let keyword = index.scores(query);
         let scope: Vec<usize> = (0..candidates.len())
             .filter(|&index| {

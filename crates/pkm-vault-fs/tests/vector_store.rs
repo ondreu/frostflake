@@ -139,3 +139,35 @@ fn a_damaged_store_only_costs_re_embedding() {
     let (_, _, loaded) = open(vault.path(), index.path());
     assert_eq!(loaded, 2);
 }
+
+#[test]
+fn index_status_reports_pending_passages_until_they_are_embedded() {
+    use pkm_vault_fs::DenseState;
+    let vault = tempfile::tempdir().unwrap();
+    let index = tempfile::tempdir().unwrap();
+    fs::write(vault.path().join("a.md"), "# A\n\nOne line.\nTwo lines.\n").unwrap();
+    let lexical = Vault::open(vault.path()).unwrap();
+    let status = lexical.index_status(&["a.md"]).unwrap();
+    assert_eq!(status.dense, DenseState::Unavailable);
+    assert!(status.ranking.starts_with("bm25-"));
+
+    let (hybrid, embedder, _) = open(vault.path(), index.path());
+    let status = hybrid.index_status(&["a.md", "missing.md"]).unwrap();
+    assert_eq!(
+        (status.dense, status.pending_passages),
+        (DenseState::Pending, 2)
+    );
+    assert_eq!(hybrid.embed_notes(&["a.md"]).unwrap(), 2);
+    let status = hybrid.index_status(&["a.md"]).unwrap();
+    assert_eq!(
+        (status.dense, status.pending_passages),
+        (DenseState::Current, 0)
+    );
+    fs::write(
+        vault.path().join("a.md"),
+        "# A\n\nOne line.\nTwo changed lines.\n",
+    )
+    .unwrap();
+    assert_eq!(hybrid.index_status(&["a.md"]).unwrap().pending_passages, 1);
+    assert_eq!(embedder.documents.load(Ordering::Relaxed), 2);
+}

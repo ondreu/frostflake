@@ -28,7 +28,7 @@ mod vector_store;
 pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
-pub use search::{Citation, CitationResult, SearchHit, SearchPage};
+pub use search::{Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage};
 pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -139,6 +139,7 @@ pub struct Vault {
     root: Dir,
     batch_store: Option<batch::BatchStore>,
     dense: Option<search::DenseIndex>,
+    terms: search::TermCache,
     #[cfg(target_os = "linux")]
     recovery: Option<recovery::RecoveryStore>,
 }
@@ -150,6 +151,7 @@ impl Vault {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
             batch_store: None,
             dense: None,
+            terms: search::TermCache::default(),
             #[cfg(target_os = "linux")]
             recovery: None,
         })

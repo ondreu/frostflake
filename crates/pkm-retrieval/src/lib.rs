@@ -9,7 +9,10 @@
 //! passages are the non-blank lines outside the frontmatter that are not ATX
 //! headings, indexed as `Title > Heading > Subheading: line`.
 
+pub mod vector_codec;
+
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -279,47 +282,70 @@ pub fn tokens(text: &str) -> Vec<String> {
     terms
 }
 
+/// The BM25 terms of one document. Computing them is the expensive part of
+/// indexing, so callers may cache them per document text and reuse them.
+#[derive(Debug, Default)]
+pub struct TermCounts {
+    counts: HashMap<String, usize>,
+    length: usize,
+}
+
+impl TermCounts {
+    pub fn new(text: &str) -> Self {
+        let terms = tokens(text);
+        let length = terms.len();
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for term in terms {
+            *counts.entry(term).or_default() += 1;
+        }
+        Self { counts, length }
+    }
+}
+
 /// A BM25 index over a fixed list of documents.
 pub struct Bm25 {
-    documents: Vec<HashMap<String, usize>>,
-    lengths: Vec<usize>,
+    documents: Vec<Arc<TermCounts>>,
     average: f64,
     idf: HashMap<String, f64>,
 }
 
 impl Bm25 {
     pub fn new<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut documents = Vec::new();
-        let mut lengths = Vec::new();
-        let mut frequency: HashMap<String, usize> = HashMap::new();
-        for text in texts {
-            let terms = tokens(text);
-            lengths.push(terms.len());
-            let mut counts: HashMap<String, usize> = HashMap::new();
-            for term in terms {
-                *counts.entry(term).or_default() += 1;
+        Self::from_counts(
+            texts
+                .into_iter()
+                .map(|text| Arc::new(TermCounts::new(text))),
+        )
+    }
+
+    /// Builds the index from precomputed terms, with the same scores as [`Bm25::new`].
+    pub fn from_counts(documents: impl IntoIterator<Item = Arc<TermCounts>>) -> Self {
+        let documents: Vec<Arc<TermCounts>> = documents.into_iter().collect();
+        let mut frequency: HashMap<&str, usize> = HashMap::new();
+        for document in &documents {
+            for term in document.counts.keys() {
+                *frequency.entry(term.as_str()).or_default() += 1;
             }
-            for term in counts.keys() {
-                *frequency.entry(term.clone()).or_default() += 1;
-            }
-            documents.push(counts);
         }
         let count = documents.len() as f64;
-        let average = if lengths.is_empty() {
+        let average = if documents.is_empty() {
             0.0
         } else {
-            lengths.iter().sum::<usize>() as f64 / count
+            documents
+                .iter()
+                .map(|document| document.length)
+                .sum::<usize>() as f64
+                / count
         };
         let idf = frequency
             .into_iter()
             .map(|(term, n)| {
                 let n = n as f64;
-                (term, (1.0 + (count - n + 0.5) / (n + 0.5)).ln())
+                (term.to_owned(), (1.0 + (count - n + 0.5) / (n + 0.5)).ln())
             })
             .collect();
         Self {
             documents,
-            lengths,
             average,
             idf,
         }
@@ -340,13 +366,13 @@ impl Bm25 {
         terms.dedup();
         self.documents
             .iter()
-            .zip(&self.lengths)
-            .map(|(counts, length)| {
-                let norm = BM25_K1 * (1.0 - BM25_B + BM25_B * *length as f64 / self.average);
+            .map(|document| {
+                let norm =
+                    BM25_K1 * (1.0 - BM25_B + BM25_B * document.length as f64 / self.average);
                 terms
                     .iter()
                     .filter_map(|term| {
-                        let tf = *counts.get(term)? as f64;
+                        let tf = *document.counts.get(term)? as f64;
                         Some(self.idf[term] * tf * (BM25_K1 + 1.0) / (tf + norm))
                     })
                     .sum()
@@ -400,7 +426,14 @@ pub fn duplicate_key(text: &str) -> String {
 /// Embeds queries and passages for dense retrieval. Implementations hold a
 /// pinned model; `version` names it so vectors from different models never mix.
 pub trait PassageEmbedder: Send + Sync {
+    /// A short name for rankings and cursors.
     fn version(&self) -> String;
+    /// Everything that determines the vectors, such as the full model
+    /// revision, file hashes, and pooling. Persisted vectors are reused only
+    /// for an equal identity.
+    fn identity(&self) -> String {
+        self.version()
+    }
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, String>;
     fn embed_document(&self, text: &str) -> Result<Vec<f32>, String>;
 }

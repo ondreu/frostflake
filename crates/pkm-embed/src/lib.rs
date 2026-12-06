@@ -311,6 +311,25 @@ impl pkm_retrieval::PassageEmbedder for Embedder {
         self.spec.version()
     }
 
+    fn identity(&self) -> String {
+        let spec = self.spec;
+        let files: Vec<String> = spec
+            .files
+            .iter()
+            .map(|(name, sha256)| format!("{name}={sha256}"))
+            .collect();
+        format!(
+            "{}@{} pooling={:?} query_prefix={:?} document_prefix={:?} max_tokens={} {}",
+            spec.repo,
+            spec.revision,
+            spec.pooling,
+            spec.query_prefix,
+            spec.document_prefix,
+            spec.max_tokens,
+            files.join(" ")
+        )
+    }
+
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
         self.embed(text, Role::Query)
             .map_err(|error| error.to_string())

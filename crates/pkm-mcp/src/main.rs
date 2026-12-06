@@ -2,7 +2,7 @@ use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_retrieval::PassageEmbedder;
-use pkm_vault_fs::{BatchRequest, Citation, ListKind, Vault, VaultError};
+use pkm_vault_fs::{BatchRequest, Citation, DenseState, IndexStatus, ListKind, Vault, VaultError};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -81,6 +81,9 @@ struct NoteSnapshot {
     source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery_id: Option<String>,
+    /// After a write: whether hybrid search has vectors for the note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    search_index: Option<IndexStatus>,
 }
 
 impl NoteSnapshot {
@@ -90,8 +93,26 @@ impl NoteSnapshot {
             revision: note.revision().to_string(),
             source: note.into_source(),
             recovery_id: None,
+            search_index: None,
         }
     }
+}
+
+/// Reports the index state of written notes, then embeds their new passages
+/// in the background so the next hybrid search does not wait for them.
+fn index_after_write(vault: &Arc<Vault>, paths: Vec<String>) -> Option<IndexStatus> {
+    let borrowed: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let status = vault.index_status(&borrowed).ok()?;
+    if status.dense == DenseState::Pending {
+        let vault = Arc::clone(vault);
+        std::thread::spawn(move || {
+            let borrowed: Vec<&str> = paths.iter().map(String::as_str).collect();
+            if let Err(error) = vault.embed_notes(&borrowed) {
+                eprintln!("pkm-mcp: embedding written notes failed: {error}");
+            }
+        });
+    }
+    Some(status)
 }
 
 #[derive(Clone)]
@@ -205,7 +226,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. After an interrupted reply resend the exact request with the same batch_id. Use a new batch_id to repair rejected items.",
+        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. After an interrupted reply resend the exact request with the same batch_id. Use a new batch_id to repair rejected items. search_index reports whether hybrid search has vectors for the batch's notes, as for edit_note.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -218,9 +239,21 @@ impl Server {
         Parameters(request): Parameters<BatchRequest>,
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || vault.apply_batch(request))
-            .await
-            .map_err(|_| ErrorData::internal_error("Vault batch task failed", None))?;
+        let result = tokio::task::spawn_blocking(move || {
+            let result = vault.apply_batch(request)?;
+            let paths = result.items.iter().map(|item| item.path.clone()).collect();
+            let status = index_after_write(&vault, paths);
+            let mut value = serde_json::to_value(&result).map_err(io::Error::other)?;
+            if let (Some(object), Some(status)) = (value.as_object_mut(), status) {
+                object.insert(
+                    "search_index".into(),
+                    serde_json::to_value(status).map_err(io::Error::other)?,
+                );
+            }
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault batch task failed", None))?;
         vault_result(result)
     }
 
@@ -278,7 +311,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Replace a UTF-8 byte range in an existing test-vault note. A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit.",
+        description = "Replace a UTF-8 byte range in an existing test-vault note. A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit. search_index tells whether hybrid search already has vectors for the note; search always reads the saved text, and pending passages only make the next hybrid search slower.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -304,8 +337,10 @@ impl Server {
                     &edit.replacement,
                 )
                 .map(|receipt| {
+                    let status = index_after_write(&vault, vec![edit.path.clone()]);
                     let mut snapshot = NoteSnapshot::new(edit.path, receipt.note);
                     snapshot.recovery_id = receipt.recovery_id;
+                    snapshot.search_index = status;
                     snapshot
                 })
         })
