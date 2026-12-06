@@ -318,6 +318,18 @@ narrowed the first wording, which claimed it unconditionally.
   made after the removal). A kit re-adding the stolen key itself would
   give it access again, so the kit restores owner devices, and the UI
   warns before re-adding a device that was removed as stolen.
+- Iris's second round (at `14a210a`): a device that had already been
+  removed could still call remove; its removal silently did not count, so
+  after the kit restored that device the thief was back. `Device::remove`
+  and `Device::approve` now refuse when the device is not a member
+  (`NotAMember`), and the kit's root key removes instead
+  (`Device::remove_with`; test `a_removed_device_cannot_remove_and_the_kit_can`).
+  Re-adding a removed device with the kit under the same key restores it
+  fully, including what was written while it was removed; to replace a
+  stolen device, pair a new device (new key) instead. `Device::remove_stolen`
+  removes a device and everything it admitted in one call, so the removal
+  screen cannot leave an accomplice behind
+  (test `remove_stolen_takes_the_devices_it_admitted_too`).
 - Transport requirements (Iris's review), because the in-process
   `connect` gets ordering for free and a network does not:
   - Membership and notes travel on one ordered QUIC stream, or notes wait

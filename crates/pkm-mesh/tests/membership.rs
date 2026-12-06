@@ -18,7 +18,7 @@ fn vault(names: &[&str]) -> (RootKey, Vec<Device>) {
     let mut devices = Vec::new();
     for name in &names[1..] {
         let mut device = Device::joining(first.roster.create_op().clone()).unwrap();
-        first.approve(device.member_key(), name);
+        first.approve(device.member_key(), name).unwrap();
         connect(&mut first, &mut device, None).unwrap();
         devices.push(device);
     }
@@ -85,7 +85,7 @@ fn an_approved_device_syncs_and_an_unknown_one_is_refused() {
 fn any_device_can_remove_a_stolen_one_and_the_removal_spreads() {
     let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let phone = devices[2].member_key();
-    devices[1].remove(phone);
+    devices[1].remove(phone).unwrap();
     // The desktop learns of it from the laptop, then refuses the phone.
     pair(&mut devices, 0, 1).unwrap();
     assert!(!devices[0].roster.is_member(&phone));
@@ -100,8 +100,8 @@ fn a_stolen_device_cannot_admit_an_attacker_while_it_is_being_removed() {
     // The thief, offline, approves their own device on the stolen phone,
     // while the owner removes the phone from the laptop.
     let attacker = DeviceKey::generate();
-    devices[2].approve(attacker.member_key(), "Attacker");
-    devices[1].remove(phone);
+    devices[2].approve(attacker.member_key(), "Attacker").unwrap();
+    devices[1].remove(phone).unwrap();
     // The phone's operations reach the desktop before the removal does.
     let ops = devices[2].roster.missing_for(&devices[0].roster.ids());
     devices[0].roster.receive(&ops).unwrap();
@@ -123,13 +123,13 @@ fn an_attacker_admitted_in_a_dispute_cannot_remove_the_owner_devices() {
     let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let (phone, desktop) = (devices[2].member_key(), devices[0].member_key());
     let attacker = DeviceKey::generate();
-    devices[2].approve(attacker.member_key(), "Attacker");
+    devices[2].approve(attacker.member_key(), "Attacker").unwrap();
     // The attacker's device, admitted only by the stolen phone, removes
     // the desktop.
     devices[2]
         .roster
         .remove(&attacker, desktop, Default::default());
-    devices[1].remove(phone);
+    devices[1].remove(phone).unwrap();
     let ops = devices[2].roster.missing_for(&devices[1].roster.ids());
     devices[1].roster.receive(&ops).unwrap();
     let members = devices[1].roster.members();
@@ -141,8 +141,8 @@ fn an_attacker_admitted_in_a_dispute_cannot_remove_the_owner_devices() {
 fn devices_that_remove_each_other_are_both_removed_and_the_kit_restores_the_owner() {
     let (root, mut devices) = vault(&["Desktop", "Phone"]);
     let (desktop, phone) = (devices[0].member_key(), devices[1].member_key());
-    devices[0].remove(phone);
-    devices[1].remove(desktop);
+    devices[0].remove(phone).unwrap();
+    devices[1].remove(desktop).unwrap();
     let ops = devices[1].roster.missing_for(&devices[0].roster.ids());
     devices[0].roster.receive(&ops).unwrap();
     assert!(devices[0].roster.members().is_empty());
@@ -157,10 +157,10 @@ fn devices_that_remove_each_other_are_both_removed_and_the_kit_restores_the_owne
 fn members_do_not_depend_on_arrival_order() {
     let (_, mut devices) = vault(&["A", "B", "C", "D"]);
     let keys: Vec<_> = devices.iter().map(Device::member_key).collect();
-    devices[0].remove(keys[3]);
-    devices[3].remove(keys[2]);
-    devices[1].approve(DeviceKey::generate().member_key(), "E");
-    devices[2].remove(keys[1]);
+    devices[0].remove(keys[3]).unwrap();
+    devices[3].remove(keys[2]).unwrap();
+    devices[1].approve(DeviceKey::generate().member_key(), "E").unwrap();
+    devices[2].remove(keys[1]).unwrap();
     let mut views = Vec::new();
     for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
         let mut roster = devices[0].roster.clone();
@@ -177,7 +177,7 @@ fn members_do_not_depend_on_arrival_order() {
 #[test]
 fn a_tampered_or_foreign_operation_is_refused() {
     let (_, mut devices) = vault(&["Desktop", "Phone"]);
-    devices[1].approve(DeviceKey::generate().member_key(), "Tablet");
+    devices[1].approve(DeviceKey::generate().member_key(), "Tablet").unwrap();
     let mut ops = devices[1].roster.missing_for(&devices[0].roster.ids());
     if let pkm_mesh::Change::Add { name, .. } = &mut ops[0].change {
         *name = "Renamed".into();
@@ -209,10 +209,10 @@ fn an_approval_after_the_removal_brings_a_device_back() {
     // approves the phone again on purpose; the device map shows who did.
     let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let (desktop, phone) = (devices[0].member_key(), devices[2].member_key());
-    devices[1].remove(phone);
+    devices[1].remove(phone).unwrap();
     pair(&mut devices, 0, 1).unwrap();
     assert!(!devices[0].roster.is_member(&phone));
-    devices[0].approve(phone, "Phone (again)");
+    devices[0].approve(phone, "Phone (again)").unwrap();
     pair(&mut devices, 0, 1).unwrap();
     let members = devices[1].roster.members();
     assert_eq!(members[&phone].name, "Phone (again)");
@@ -226,7 +226,7 @@ fn a_stolen_device_writes_after_its_removal_reach_no_one() {
     write(&mut devices[2], "Plan.md", "honest edit\n");
     pair(&mut devices, 1, 2).unwrap();
     // The laptop removes the phone after accepting its honest edit.
-    devices[1].remove(phone);
+    devices[1].remove(phone).unwrap();
     // The thief writes, and the desktop, which has not heard of the
     // removal yet, still syncs with the phone.
     write(&mut devices[2], "Plan.md", "thief's edit\n");
@@ -254,7 +254,7 @@ fn a_stolen_device_writes_after_its_removal_reach_no_one() {
     assert_eq!(devices[0].replica.view(), devices[1].replica.view());
     // A device that joins later never receives it either.
     let mut tablet = Device::joining(devices[1].roster.create_op().clone()).unwrap();
-    devices[1].approve(tablet.member_key(), "Tablet");
+    devices[1].approve(tablet.member_key(), "Tablet").unwrap();
     connect(&mut devices[1], &mut tablet, None).unwrap();
     connect(&mut devices[0], &mut tablet, None).unwrap();
     assert_eq!(tablet.replica.view(), devices[1].replica.view());
@@ -267,7 +267,7 @@ fn an_edit_built_on_a_hidden_entry_still_syncs() {
     write(&mut devices[2], "Plan.md", "v1\n");
     pair(&mut devices, 0, 2).unwrap();
     pair(&mut devices, 0, 1).unwrap();
-    devices[1].remove(phone);
+    devices[1].remove(phone).unwrap();
     write(&mut devices[2], "Plan.md", "v1\nthief\n");
     pair(&mut devices, 0, 2).unwrap();
     // The desktop's user edits the note on top of the thief's version.
@@ -326,7 +326,7 @@ fn a_removed_device_never_receives_what_is_written_after_its_removal() {
         let thief = 4;
         let stolen = devices[thief].member_key();
         let remover = rng.below(thief);
-        devices[remover].remove(stolen);
+        devices[remover].remove(stolen).unwrap();
         let mut secrets = Vec::new();
         for step in 0..60 {
             if rng.below(3) == 0 {
@@ -383,17 +383,17 @@ fn removing_a_stolen_device_can_also_remove_the_devices_it_admitted() {
     let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let phone = devices[2].member_key();
     let mut attacker = Device::joining(devices[2].roster.create_op().clone()).unwrap();
-    devices[2].approve(attacker.member_key(), "Attacker");
+    devices[2].approve(attacker.member_key(), "Attacker").unwrap();
     connect(&mut devices[2], &mut attacker, None).unwrap();
     let mut honest = Device::joining(devices[0].roster.create_op().clone()).unwrap();
-    devices[0].approve(honest.member_key(), "Tablet");
+    devices[0].approve(honest.member_key(), "Tablet").unwrap();
     connect(&mut devices[0], &mut honest, None).unwrap();
     // The thief's device reaches the laptop through the phone.
     pair(&mut devices, 1, 2).unwrap();
     assert_eq!(devices[1].admitted_by(phone), vec![attacker.member_key()]);
     // The laptop removes the phone and what it admitted.
     for device in std::iter::once(phone).chain(devices[1].admitted_by(phone)) {
-        devices[1].remove(device);
+        devices[1].remove(device).unwrap();
     }
     write(&mut devices[1], "Secret.md", "after the theft\n");
     pair(&mut devices, 0, 1).unwrap();
@@ -412,8 +412,8 @@ fn removing_a_stolen_device_can_also_remove_the_devices_it_admitted() {
 fn a_stolen_device_cannot_keep_itself_by_re_adding_itself() {
     let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let phone = devices[2].member_key();
-    devices[2].approve(phone, "Phone");
-    devices[0].remove(phone);
+    devices[2].approve(phone, "Phone").unwrap();
+    devices[0].remove(phone).unwrap();
     pair(&mut devices, 1, 2).unwrap();
     pair(&mut devices, 0, 1).unwrap();
     for device in &devices[..2] {
@@ -425,7 +425,7 @@ fn a_stolen_device_cannot_keep_itself_by_re_adding_itself() {
     }
     // And a second device approved by the thief concurrently gives no way back.
     let mut helper = Device::joining(devices[0].roster.create_op().clone()).unwrap();
-    devices[2].approve(helper.member_key(), "Helper");
+    devices[2].approve(helper.member_key(), "Helper").unwrap();
     let _ = connect(&mut devices[2], &mut helper, None);
     let _ = pair(&mut devices, 0, 2);
     assert!(!devices[0].roster.is_member(&helper.member_key()));
@@ -439,8 +439,8 @@ fn a_stolen_device_cannot_keep_itself_by_re_adding_itself() {
 fn a_removal_wins_over_a_concurrent_re_approval_of_the_same_device() {
     let (root, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let phone = devices[2].member_key();
-    devices[1].approve(phone, "Phone");
-    devices[0].remove(phone);
+    devices[1].approve(phone, "Phone").unwrap();
+    devices[0].remove(phone).unwrap();
     pair(&mut devices, 0, 1).unwrap();
     for device in &devices[..2] {
         assert!(!device.roster.is_member(&phone));
@@ -449,4 +449,52 @@ fn a_removal_wins_over_a_concurrent_re_approval_of_the_same_device() {
     devices[0].roster.add(&root, phone, "Phone");
     pair(&mut devices, 0, 1).unwrap();
     assert!(devices[1].roster.is_member(&phone));
+}
+
+/// Iris's review, round 2: a device that has already been removed tries to
+/// remove the thief. Its removal would not count, so it is refused instead
+/// of silently doing nothing; after the kit restores the owner's device,
+/// the kit removes the thief.
+#[test]
+fn a_removed_device_cannot_remove_and_the_kit_can() {
+    let (root, mut devices) = vault(&["Desktop", "Phone"]);
+    let (desktop, phone) = (devices[0].member_key(), devices[1].member_key());
+    devices[1].remove(desktop).unwrap();
+    pair(&mut devices, 0, 1).unwrap_err();
+    assert!(!devices[0].roster.is_member(&desktop));
+    assert_eq!(
+        devices[0].remove(phone),
+        Err(pkm_mesh::NotAMember(desktop))
+    );
+    // The user restores the desktop and removes the thief with the kit.
+    devices[0].roster.add(&root, desktop, "Desktop");
+    devices[0].remove_with(&root, phone);
+    assert!(devices[0].roster.is_member(&desktop));
+    assert!(!devices[0].roster.is_member(&phone));
+    write(&mut devices[0], "Secret.md", "after the restore\n");
+    assert!(pair(&mut devices, 0, 1).is_err());
+    assert!(!devices[1].replica.view().contains_key("Secret.md"));
+}
+
+/// Removing a stolen device also removes the devices it admitted.
+#[test]
+fn remove_stolen_takes_the_devices_it_admitted_too() {
+    let (_, mut devices) = vault(&["Desktop", "Phone"]);
+    let phone = devices[1].member_key();
+    let mut accomplice = Device::joining(devices[1].roster.create_op().clone()).unwrap();
+    devices[1].approve(accomplice.member_key(), "Accomplice").unwrap();
+    let mut second = Device::joining(devices[1].roster.create_op().clone()).unwrap();
+    accomplice
+        .roster
+        .receive(&devices[1].roster.missing_for(&accomplice.roster.ids()))
+        .unwrap();
+    accomplice.approve(second.member_key(), "Second").unwrap();
+    connect(&mut accomplice, &mut second, None).unwrap();
+    connect(&mut devices[1], &mut accomplice, None).unwrap();
+    pair(&mut devices, 0, 1).unwrap();
+    let removed = devices[0].remove_stolen(phone).unwrap();
+    assert_eq!(removed.len(), 3);
+    for key in [phone, accomplice.member_key(), second.member_key()] {
+        assert!(!devices[0].roster.is_member(&key));
+    }
 }

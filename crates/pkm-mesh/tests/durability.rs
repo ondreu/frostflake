@@ -25,7 +25,7 @@ fn vault(count: usize) -> Vec<Device> {
     let mut devices = Vec::new();
     for index in 1..count {
         let mut device = Device::joining(first.roster.create_op().clone()).unwrap();
-        first.approve(device.member_key(), &format!("Device {index}"));
+        first.approve(device.member_key(), &format!("Device {index}")).unwrap();
         connect(&mut first, &mut device, None).unwrap();
         devices.push(device);
     }
@@ -56,7 +56,7 @@ fn a_device_reads_back_what_it_saved() {
     write(&mut devices[1], "Plan.md", "one\n");
     write(&mut devices[2], "Ideas.md", "two\n");
     let removed = devices[2].member_key();
-    devices[0].remove(removed);
+    devices[0].remove(removed).unwrap();
     pair(&mut devices, 0, 1).unwrap();
     devices[1].sync();
     let again = reopen(&devices[1], devices[1].bytes());

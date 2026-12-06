@@ -169,7 +169,7 @@ fn nodes(folds: &[bool]) -> Vec<Node> {
     let mut devices = Vec::new();
     for index in 1..folds.len() {
         let mut device = Device::joining(first.roster.create_op().clone()).unwrap();
-        first.approve(device.member_key(), &format!("Device {index}"));
+        first.approve(device.member_key(), &format!("Device {index}")).unwrap();
         connect(&mut first, &mut device, None).unwrap();
         devices.push(device);
     }

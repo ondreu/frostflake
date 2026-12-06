@@ -973,17 +973,53 @@ impl Device {
     }
 
     /// Approves another device (for example after scanning its QR code).
-    pub fn approve(&mut self, device: MemberKey, name: &str) {
+    /// Refused when this device is no longer a member: its approval would
+    /// not count.
+    pub fn approve(&mut self, device: MemberKey, name: &str) -> Result<(), NotAMember> {
+        self.check_member()?;
         self.roster.add(self.key.as_ref(), device, name);
+        Ok(())
     }
 
     /// Removes a device from the mesh, for example a stolen one. The
     /// removal records how much of that device's history this device has
-    /// accepted; every device refuses anything it wrote beyond that.
-    pub fn remove(&mut self, device: MemberKey) {
+    /// accepted; whatever it wrote later is hidden everywhere. Refused when
+    /// this device is no longer a member (its removal would silently not
+    /// count); the recovery kit can remove instead ([`Device::remove_with`]).
+    pub fn remove(&mut self, device: MemberKey) -> Result<(), NotAMember> {
+        self.check_member()?;
+        let key = self.key.clone();
+        self.remove_with(key.as_ref(), device);
+        Ok(())
+    }
+
+    /// Removes a device with another signer, such as the recovery kit's
+    /// root key, which always counts.
+    pub fn remove_with(&mut self, signer: &dyn Signer, device: MemberKey) {
         let accepted = self.replica.accepted_from(&device);
-        self.roster.remove(self.key.as_ref(), device, accepted);
+        self.roster.remove(signer, device, accepted);
         self.refresh_cutoffs();
+    }
+
+    /// Removes a stolen device and every device it admitted, directly or
+    /// through one it admitted (a thief may have approved its own devices
+    /// before the theft was noticed). Returns the removed devices.
+    pub fn remove_stolen(&mut self, device: MemberKey) -> Result<Vec<MemberKey>, NotAMember> {
+        let admitted = self.admitted_by(device);
+        self.remove(device)?;
+        for other in &admitted {
+            self.remove(*other)?;
+        }
+        Ok(std::iter::once(device).chain(admitted).collect())
+    }
+
+    fn check_member(&self) -> Result<(), NotAMember> {
+        let me = self.member_key();
+        if self.roster.is_member(&me) {
+            Ok(())
+        } else {
+            Err(NotAMember(me))
+        }
     }
 }
 
@@ -1007,6 +1043,10 @@ impl Device {
         found
     }
 }
+
+/// This device is not a member, so a change it signs would not count.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotAMember(pub MemberKey);
 
 /// Why two devices did not sync.
 #[derive(Debug, PartialEq, Eq)]
