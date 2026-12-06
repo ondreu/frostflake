@@ -30,10 +30,22 @@ copy in English and keep it ready for translation (Czech later).
   or pair with another device by QR code (show and scan).
 - Vault key backup: E2EE means a lost key loses the synced data. Offer an
   export or recovery code, explain it once, and remind the user later.
+- Vault profile (see `plan.md`, "Vault profiles"): a short setup step on
+  create, import, or first open. A preset dropdown (Kepano (flat), Folders,
+  PARA, Johnny Decimal) above two sliders, folder nesting (flat to deep)
+  and structure (plain notes to templates with required metadata). Presets
+  only move the sliders. Changing it later in settings never moves files;
+  a separate, previewed migration does.
 
 ### Main layout
 - Sidebar: folder tree (create, rename, move, delete), favorites or recent
-  notes, tags.
+  notes, tags. The profile decides: a flat profile hides the folder tree and
+  shows saved views (filtered tables or lists over metadata, Bases-style); a
+  folder-first profile shows the tree; a mixed one shows both.
+- "New note" creates an object of a type (Note, Person, Project, Meeting,
+  ...), each with a template, target folder, and default metadata; folder and
+  values can use variables like `{{year}}` and `{{title}}`. Show where the
+  note will land before creating it.
 - Note area with tabs or history (back and forward).
 - Side panel: outline (headings), backlinks, outgoing and unresolved links,
   properties (frontmatter), tags.
