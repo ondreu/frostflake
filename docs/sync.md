@@ -368,3 +368,20 @@ new note, a rename, and a delete after the backup; the other device edits
 the new note before the first device returns; both converge without
 conflict copies and a new device receives the same vault).
 
+## Attachments
+
+Added on December 6. Sync carries every regular file outside hidden
+folders, not only notes: images, PDFs, notes that are not UTF-8, any other
+file. Files and folders whose names start with a dot (`.obsidian`, staging
+files) and symbolic links are never synced. A file's revision is the
+SHA-256 of its bytes. A UTF-8 note is still replaced through the note edit
+path; any other file is staged next to it, synced, checked against the
+revision again, renamed over it, and the directory synced. New files are
+staged under a hidden name and renamed without replacing (`RENAME_NOREPLACE`,
+also on Android, where hard links are denied). Content larger than one blob
+travels as several chunks. Only UTF-8 text is merged; an attachment edited
+on two devices keeps a conflict copy with its extension (`Name (conflict,
+Device, date).png`). Not yet: a size limit, and a scan that hashes only
+files whose size or modification time changed (today every scan reads
+every file).
+

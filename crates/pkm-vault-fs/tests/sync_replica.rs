@@ -1,23 +1,26 @@
 use std::{fs, sync::Arc};
 
-use pkm_core::Note;
 use pkm_vault_fs::{FileAuditLog, FolderScope, Vault};
 
-fn revision(text: &str) -> pkm_core::Revision {
-    Note::from_source(text.to_owned()).revision()
+fn revision(bytes: &[u8]) -> pkm_core::Revision {
+    pkm_core::Revision::of(bytes)
 }
 
 #[test]
-fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
+fn whole_file_operations_check_revisions_and_preserve_other_bytes() {
     let root = tempfile::tempdir().unwrap();
     let vault_path = root.path().join("vault");
     fs::create_dir_all(vault_path.join("Daily")).unwrap();
     fs::create_dir_all(vault_path.join(".obsidian")).unwrap();
     let daily = "\u{feff}# Daily\r\n\r\nPlan the pump check.\r\n";
+    let image: &[u8] = b"\x89PNG\r\n\x1a\n\x00\xff";
     fs::write(vault_path.join("Daily/2026-12-06.md"), daily).unwrap();
-    fs::write(vault_path.join(".obsidian/workspace.md"), "hidden").unwrap();
+    fs::write(vault_path.join(".obsidian/workspace.json"), "hidden").unwrap();
     fs::write(vault_path.join("Daily/latin1.md"), b"caf\xe9\n").unwrap();
-    fs::write(vault_path.join("Daily/image.png"), b"\x89PNG").unwrap();
+    fs::write(vault_path.join("Daily/pump.png"), image).unwrap();
+    fs::write(vault_path.join("Daily/.pkm-staging-0.tmp"), "leftover").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("2026-12-06.md", vault_path.join("Daily/link.md")).unwrap();
     let mut vault = Vault::open(&vault_path).unwrap();
     let log = root.path().join("audit.jsonl");
     vault.set_audit(
@@ -25,27 +28,41 @@ fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
         "sync",
         "vault",
     );
-    let untouched = |vault_path: &std::path::Path| {
+    let hidden = |vault_path: &std::path::Path| {
         (
-            fs::read(vault_path.join(".obsidian/workspace.md")).unwrap(),
-            fs::read(vault_path.join("Daily/latin1.md")).unwrap(),
-            fs::read(vault_path.join("Daily/image.png")).unwrap(),
+            fs::read(vault_path.join(".obsidian/workspace.json")).unwrap(),
+            fs::read(vault_path.join("Daily/.pkm-staging-0.tmp")).unwrap(),
         )
     };
-    let before = untouched(&vault_path);
+    let before = hidden(&vault_path);
 
+    // Every regular file outside hidden folders, notes or not; no links.
     assert_eq!(
         vault.sync_list().unwrap(),
-        [("Daily/2026-12-06.md".to_owned(), revision(daily))]
+        [
+            ("Daily/2026-12-06.md".to_owned(), revision(daily.as_bytes())),
+            ("Daily/latin1.md".to_owned(), revision(b"caf\xe9\n")),
+            ("Daily/pump.png".to_owned(), revision(image)),
+        ]
     );
+    assert_eq!(vault.sync_read("Daily/pump.png").unwrap(), image);
 
-    // Replace against the current revision; a stale one is refused.
+    // A note is replaced against its current revision; a stale one is
+    // refused.
     let edited = daily.replace("pump", "valve");
     vault
-        .sync_write("Daily/2026-12-06.md", &edited, Some(revision(daily)))
+        .sync_write(
+            "Daily/2026-12-06.md",
+            edited.as_bytes(),
+            Some(revision(daily.as_bytes())),
+        )
         .unwrap();
     let stale = vault
-        .sync_write("Daily/2026-12-06.md", "x", Some(revision(daily)))
+        .sync_write(
+            "Daily/2026-12-06.md",
+            b"x",
+            Some(revision(daily.as_bytes())),
+        )
         .unwrap_err();
     assert_eq!(stale.code(), "conflict");
     assert_eq!(
@@ -53,20 +70,49 @@ fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
         edited
     );
 
+    // Any other file too: an image, and a note that is not UTF-8.
+    let photo: &[u8] = b"\x89PNG\r\n\x1a\n\x01\x02";
+    vault
+        .sync_write("Daily/pump.png", photo, Some(revision(image)))
+        .unwrap();
+    assert_eq!(
+        vault
+            .sync_write("Daily/pump.png", b"x", Some(revision(image)))
+            .unwrap_err()
+            .code(),
+        "conflict"
+    );
+    vault
+        .sync_write(
+            "Daily/latin1.md",
+            b"caf\xe9s\n",
+            Some(revision(b"caf\xe9\n")),
+        )
+        .unwrap();
+    assert_eq!(fs::read(vault_path.join("Daily/pump.png")).unwrap(), photo);
+    assert_eq!(
+        fs::read(vault_path.join("Daily/latin1.md")).unwrap(),
+        b"caf\xe9s\n"
+    );
+
     // Create makes missing folders and never replaces a file.
     vault
-        .sync_write("Research/Pumps/Valves.md", "# Valves\n", None)
+        .sync_write("Research/Pumps/Valves.md", b"# Valves\n", None)
+        .unwrap();
+    vault
+        .sync_write("Research/Pumps/diagram.pdf", b"%PDF-1.7\n", None)
         .unwrap();
     assert!(
         vault
-            .sync_write("Research/Pumps/Valves.md", "# Other\n", None)
+            .sync_write("Research/Pumps/Valves.md", b"# Other\n", None)
             .is_err()
     );
     assert_eq!(
         fs::read_to_string(vault_path.join("Research/Pumps/Valves.md")).unwrap(),
         "# Valves\n"
     );
-    assert!(vault.sync_write(".obsidian/x.md", "x", None).is_err());
+    assert!(vault.sync_write(".obsidian/x.md", b"x", None).is_err());
+    assert!(vault.sync_write("Daily/.hidden.png", b"x", None).is_err());
 
     // Rename checks the revision and never replaces the destination.
     assert!(
@@ -74,7 +120,7 @@ fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
             .sync_rename(
                 "Research/Pumps/Valves.md",
                 "Daily/2026-12-06.md",
-                revision("# Valves\n")
+                revision(b"# Valves\n")
             )
             .is_err()
     );
@@ -83,7 +129,7 @@ fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
             .sync_rename(
                 "Research/Pumps/Valves.md",
                 "Archive/Valves.md",
-                revision("stale")
+                revision(b"stale")
             )
             .is_err()
     );
@@ -91,7 +137,14 @@ fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
         .sync_rename(
             "Research/Pumps/Valves.md",
             "Archive/Valves.md",
-            revision("# Valves\n"),
+            revision(b"# Valves\n"),
+        )
+        .unwrap();
+    vault
+        .sync_rename(
+            "Research/Pumps/diagram.pdf",
+            "Archive/diagram.pdf",
+            revision(b"%PDF-1.7\n"),
         )
         .unwrap();
     assert!(!vault_path.join("Research/Pumps/Valves.md").exists());
@@ -99,11 +152,14 @@ fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
     // Delete checks the revision.
     assert!(
         vault
-            .sync_delete("Archive/Valves.md", revision("stale"))
+            .sync_delete("Archive/Valves.md", revision(b"stale"))
             .is_err()
     );
     vault
-        .sync_delete("Archive/Valves.md", revision("# Valves\n"))
+        .sync_delete("Archive/Valves.md", revision(b"# Valves\n"))
+        .unwrap();
+    vault
+        .sync_delete("Archive/diagram.pdf", revision(b"%PDF-1.7\n"))
         .unwrap();
     assert_eq!(
         vault
@@ -112,9 +168,16 @@ fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
             .into_iter()
             .map(|(path, _)| path)
             .collect::<Vec<_>>(),
-        ["Daily/2026-12-06.md"]
+        ["Daily/2026-12-06.md", "Daily/latin1.md", "Daily/pump.png"]
     );
-    assert_eq!(untouched(&vault_path), before);
+    assert_eq!(hidden(&vault_path), before);
+    #[cfg(unix)]
+    assert!(
+        fs::symlink_metadata(vault_path.join("Daily/link.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
 
     // Every write is audited with its kind and the sync reason.
     let records: Vec<serde_json::Value> = fs::read_to_string(&log)
@@ -136,12 +199,18 @@ fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
         kinds,
         [
             ("edit", "applied"),
+            ("edit", "applied"),
+            ("edit", "failed"),
+            ("edit", "applied"),
+            ("create", "applied"),
             ("create", "applied"),
             ("create", "failed"),
             ("move", "failed"),
             ("move", "failed"),
             ("move", "applied"),
+            ("move", "applied"),
             ("delete", "failed"),
+            ("delete", "applied"),
             ("delete", "applied"),
         ]
     );
@@ -173,14 +242,14 @@ fn scopes_limit_what_sync_sees_and_writes() {
     );
     assert_eq!(
         vault
-            .sync_write("Personal/new.md", "x", None)
+            .sync_write("Personal/new.md", b"x", None)
             .unwrap_err()
             .code(),
         "out_of_scope"
     );
     assert_eq!(
         vault
-            .sync_delete("Personal/diary.md", revision("private"))
+            .sync_delete("Personal/diary.md", revision(b"private"))
             .unwrap_err()
             .code(),
         "out_of_scope"

@@ -17,7 +17,7 @@ pub(crate) fn rename_no_replace(
     to_dir: &Dir,
     to: &OsStr,
 ) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     {
         use rustix::fs::{RenameFlags, renameat_with};
         match renameat_with(from_dir, from, to_dir, to, RenameFlags::NOREPLACE) {

@@ -270,11 +270,6 @@ fn revision(text: &str) -> Result<Revision, SyncError> {
         .map_err(|_| SyncError::Replica("invalid revision".into()))
 }
 
-fn utf8(bytes: &[u8]) -> Result<&str, SyncError> {
-    std::str::from_utf8(bytes)
-        .map_err(|_| SyncError::Replica("only UTF-8 notes are synced so far".into()))
-}
-
 impl Replica for VaultReplica<'_> {
     fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
         Ok(self
@@ -287,16 +282,13 @@ impl Replica for VaultReplica<'_> {
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
-        self.vault
-            .read_note(path)
-            .map(|note| note.source().as_bytes().to_vec())
-            .map_err(vault_error)
+        self.vault.sync_read(path).map_err(vault_error)
     }
 
     fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), SyncError> {
         let expected = expected.map(revision).transpose()?;
         self.vault
-            .sync_write(path, utf8(bytes)?, expected)
+            .sync_write(path, bytes, expected)
             .map_err(vault_error)
     }
 

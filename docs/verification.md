@@ -21,7 +21,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks.
 | Crash points | `scripts/crash_mcp.py` | Process aborts at 9 points of a write; old-or-new bytes, `--check`, replay |
 | Sync failures | `scripts/sync_fault_mcp.py` | fsync failures at 8 points |
 | Sync server | `scripts/smoke_sync_server.py` | Auth, blobs, compare-and-swap, replay, groups, paging, rewound history, long poll, SSE, restart |
-| Two vaults | `scripts/sync_two_vaults.py` | Two client processes through a real server: bytes, untouched files, merge, conflict copy, rename, delete, latency |
+| Two vaults | `scripts/sync_two_vaults.py` | Two client processes through a real server: notes and attachments (image, non-UTF-8 note, 5 MiB PDF) byte for byte, hidden files untouched, merge, conflict copies for a note and an attachment, rename, delete, latency |
 | Power cut (kills) | `scripts/power_cut.py --cut kill` | The power-cut harness itself, with process kills |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 

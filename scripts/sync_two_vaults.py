@@ -6,12 +6,14 @@ Example: python3 scripts/sync_two_vaults.py target/debug
 
 Needs `pkm-sync-server` and `pkm-sync-client` in the given directory. The
 script creates a server state, a vault, two devices, and two synthetic
-vaults, and checks: the first device's notes arrive byte for byte (BOM,
-CRLF, frontmatter, accents in names and text), files sync does not handle
-(hidden folders, non-UTF-8 notes, attachments) stay untouched and are not
-copied, edits to different paragraphs merge on both sides, overlapping
-edits keep a conflict copy, renames and deletes follow, and an edit shows
-up on the other device within two seconds with a watching client.
+vaults, and checks: the first device's files arrive byte for byte (notes
+with BOM, CRLF, frontmatter, and accents in names and text; a note that is
+not UTF-8; an image; a PDF larger than one blob), hidden folders stay
+untouched and are not copied, edits to different paragraphs merge on both
+sides, overlapping edits keep a conflict copy, an attachment edited on both
+sides keeps a conflict copy instead of merging, renames and deletes follow,
+and an edit shows up on the other device within two seconds with a
+watching client.
 """
 
 import json
@@ -28,21 +30,19 @@ DAILY_TEXT = ("﻿---\r\ntags: [daily]\r\n---\r\n# Daily\r\n\r\nPlan the pump ch
               "\r\nCall Ana about the filters.\r\n")
 RESEARCH = "Research/Résumé of pumps.md"
 RESEARCH_TEXT = "# Résumé\n\nCentrifugal pumps move water. [[Daily/2026-12-06]]\n"
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
+# Larger than one 4 MiB blob, so it travels as two chunks.
+PDF = b"%PDF-1.7\n" + bytes((i * 7) % 251 for i in range(5 * 1024 * 1024))
 
 
 def notes(vault):
-    """Every synced note: .md files outside hidden folders."""
+    """Every synced file: regular files outside hidden folders."""
     found = {}
-    for path in sorted(vault.rglob("*.md")):
+    for path in sorted(vault.rglob("*")):
         relative = path.relative_to(vault)
-        if any(part.startswith(".") for part in relative.parts):
+        if any(part.startswith(".") for part in relative.parts) or not path.is_file():
             continue
-        data = path.read_bytes()
-        try:
-            data.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        found[str(relative)] = data
+        found[str(relative)] = path.read_bytes()
     return found
 
 
@@ -83,7 +83,7 @@ def main(directory):
 
         laptop, desktop = devices["Laptop"][0], devices["Desktop"][0]
         try:
-            # 1. The laptop's notes arrive byte for byte; other files stay put.
+            # 1. The laptop's files arrive byte for byte; hidden ones stay put.
             (laptop / "Daily").mkdir()
             (laptop / "Research").mkdir()
             (laptop / ".obsidian").mkdir()
@@ -91,16 +91,16 @@ def main(directory):
             (laptop / RESEARCH).write_bytes(RESEARCH_TEXT.encode())
             (laptop / ".obsidian/workspace.md").write_bytes(b"hidden")
             (laptop / "Research/latin1.md").write_bytes(b"caf\xe9\n")
-            (laptop / "Research/pump.png").write_bytes(b"\x89PNG\r\n")
-            others = {p: (laptop / p).read_bytes() for p in
-                      (".obsidian/workspace.md", "Research/latin1.md", "Research/pump.png")}
-            assert sync("Laptop")["pushed"] == 2
-            assert sync("Desktop")["pulled"] == 2
+            (laptop / "Research/pump.png").write_bytes(PNG)
+            (laptop / "Research/manual.pdf").write_bytes(PDF)
+            assert sync("Laptop")["pushed"] == 5
+            assert sync("Desktop")["pulled"] == 5
             assert notes(desktop) == notes(laptop) == {
-                DAILY: DAILY_TEXT.encode(), RESEARCH: RESEARCH_TEXT.encode()}
-            assert {p: (laptop / p).read_bytes() for p in others} == others
+                DAILY: DAILY_TEXT.encode(), RESEARCH: RESEARCH_TEXT.encode(),
+                "Research/latin1.md": b"caf\xe9\n", "Research/pump.png": PNG,
+                "Research/manual.pdf": PDF}
+            assert (laptop / ".obsidian/workspace.md").read_bytes() == b"hidden"
             assert not (desktop / ".obsidian").exists()
-            assert not (desktop / "Research/pump.png").exists()
 
             # 2. Edits to different paragraphs merge on both devices.
             (laptop / DAILY).write_bytes(DAILY_TEXT.replace("pump", "valve").encode())
@@ -123,6 +123,18 @@ def main(directory):
             assert notes(laptop) == notes(desktop)
             assert (laptop / DAILY).read_bytes() == merged.replace(b"valve", b"seal")
             assert (laptop / copy).read_bytes() == merged.replace(b"valve", b"gasket")
+
+            # 3b. An attachment edited on both devices is never merged.
+            (laptop / "Research/pump.png").write_bytes(PNG + b"laptop")
+            (desktop / "Research/pump.png").write_bytes(PNG + b"desktop")
+            sync("Laptop")
+            report = sync("Desktop")
+            assert len(report["conflicts"]) == 1 and not report["merged"], report
+            png_copy = report["conflicts"][0][0]
+            sync("Laptop")
+            assert notes(laptop) == notes(desktop)
+            assert (laptop / "Research/pump.png").read_bytes() == PNG + b"laptop"
+            assert (laptop / png_copy).read_bytes() == PNG + b"desktop"
 
             # 4. A rename on one device and a delete on the other follow.
             (laptop / "Archive").mkdir()
@@ -161,7 +173,8 @@ def main(directory):
         finally:
             server.terminate()
             server.wait(timeout=30)
-    print(f"Two-vault sync passed: bytes, untouched files, merge, conflict copy, rename, "
+    print(f"Two-vault sync passed: bytes, attachments, hidden files untouched, merge, "
+          f"conflict copies for a note and an attachment, rename, "
           f"delete, latency {latency:.2f} s")
 
 

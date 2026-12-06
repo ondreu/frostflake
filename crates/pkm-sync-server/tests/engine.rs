@@ -622,3 +622,61 @@ fn rewind_with_appended_lines(first_back_is_laptop: bool) {
     assert_eq!(laptop.replica.text(DAILY).unwrap(), text);
     assert_eq!(laptop.replica.snapshot().len(), 1);
 }
+
+#[test]
+fn attachments_sync_as_bytes_and_conflict_without_merging() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    // Larger than one blob, so it travels as several chunks.
+    let size = pkm_sync::envelope::CHUNK_SIZE * 2 + 1000;
+    let photo: Vec<u8> = (0..size).map(|i| (i * 7 % 251) as u8).collect();
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.jpg".into(), photo.clone());
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/latin1.md".into(), b"caf\xe9\n".to_vec());
+    settle(&[&laptop, &phone]);
+    assert_eq!(phone.replica.files.borrow()["Research/pump.jpg"], photo);
+
+    // An edit on one side follows.
+    let mut edited = photo.clone();
+    edited[10] ^= 0xff;
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.jpg".into(), edited.clone());
+    settle(&[&laptop, &phone]);
+    assert_eq!(phone.replica.files.borrow()["Research/pump.jpg"], edited);
+
+    // Edits on both sides are never merged: one keeps the path, the other
+    // becomes a conflict copy, on both devices.
+    let mut ours = edited.clone();
+    ours[0] = 1;
+    let mut theirs = edited.clone();
+    theirs[0] = 2;
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.jpg".into(), ours.clone());
+    phone
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.jpg".into(), theirs.clone());
+    laptop.sync();
+    let report = phone.sync();
+    assert_eq!(report.conflicts.len(), 1, "{report:?}");
+    assert!(report.merged.is_empty(), "{report:?}");
+    settle(&[&laptop, &phone]);
+    let files = laptop.replica.snapshot();
+    assert_eq!(files["Research/pump.jpg"], ours);
+    assert_eq!(files[&report.conflicts[0].0], theirs);
+    assert!(report.conflicts[0].0.ends_with(".jpg"), "{report:?}");
+}

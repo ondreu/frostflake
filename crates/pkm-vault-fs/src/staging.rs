@@ -42,6 +42,35 @@ impl<'dir> StagedFile<'dir> {
         }
     }
 
+    /// A staged file that will get a name of its own, never replacing one:
+    /// always written under a hidden name and committed with
+    /// [`Self::commit_new`].
+    pub(crate) fn new_named(directory: &'dir Dir) -> io::Result<Self> {
+        Named::create(directory).map(Self::Named)
+    }
+
+    /// Gives a file from [`Self::new_named`] its name, failing if one is
+    /// already there.
+    pub(crate) fn commit_new(self, destination: &OsStr) -> io::Result<()> {
+        let Self::Named(mut named) = self else {
+            return Err(io::Error::other("commit_new needs a named staged file"));
+        };
+        let name = named
+            .name
+            .take()
+            .expect("a named staged file keeps its name");
+        let result = crate::rename::rename_no_replace(
+            named.directory,
+            OsStr::new(&name),
+            named.directory,
+            destination,
+        );
+        if result.is_err() {
+            named.name = Some(name);
+        }
+        result
+    }
+
     pub(crate) fn as_file(&self) -> &File {
         match self {
             Self::Anonymous(file) => file.as_file(),

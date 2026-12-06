@@ -35,6 +35,13 @@ impl FromStr for Revision {
     }
 }
 
+impl Revision {
+    /// The revision of any bytes: their SHA-256, as for a note's source.
+    pub fn of(bytes: &[u8]) -> Self {
+        Revision(Sha256::digest(bytes).into())
+    }
+}
+
 impl fmt::Display for Revision {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         for byte in self.0 {
@@ -72,7 +79,7 @@ pub struct Note {
 
 impl Note {
     pub fn from_source(source: String) -> Self {
-        let revision = Revision(Sha256::digest(source.as_bytes()).into());
+        let revision = Revision::of(source.as_bytes());
         Self { source, revision }
     }
 

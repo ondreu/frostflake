@@ -1,29 +1,32 @@
-//! Whole-note operations for the sync client: list every note with its
-//! revision, and replace, create, rename, or delete a note against the
-//! revision the client saw. They go through the same scopes, save lock,
-//! audit, and durable writes as every other write; the audit `kind` names
-//! the operation and the reason is `sync`.
+//! Whole-file operations for the sync client: list every file with its
+//! revision (the SHA-256 of its bytes), and read, replace, create, rename,
+//! or delete one against the revision the client saw. Notes and
+//! attachments (images, PDFs, any other file) alike; a UTF-8 note is
+//! replaced through the note edit path. They go through the same scopes,
+//! save lock, audit, and durable writes as every other write; the audit
+//! `kind` names the operation and the reason is `sync`.
 
 use std::{
     ffi::OsStr,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Component, Path},
 };
 
-use cap_std::fs::Dir;
-use cap_tempfile::TempDir;
-use pkm_core::{EditError, Note, Revision};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, File, OpenOptions};
+use pkm_core::{EditError, Revision};
 
 use crate::{
-    SAVE_LOCK, Vault, VaultError, audit, batch, durable, load_note, rename::rename_no_replace,
+    SAVE_LOCK, Vault, VaultError, audit, batch, durable, rename::rename_no_replace,
+    staging::StagedFile,
 };
 
 const REASON: Option<&str> = Some("sync");
 
 impl Vault {
-    /// Every note the client may read, with its revision, sorted by path.
-    /// Folders whose names start with a dot (such as `.obsidian`) and notes
-    /// that are not valid UTF-8 are left out.
+    /// Every file the client may read, with its revision, sorted by path.
+    /// Files and folders whose names start with a dot (such as `.obsidian`
+    /// and staging files) are left out, as are symbolic links.
     pub fn sync_list(&self) -> Result<Vec<(String, Revision)>, VaultError> {
         let mut found = Vec::new();
         self.sync_walk(&self.root, "", &mut found)?;
@@ -54,45 +57,111 @@ impl Vault {
                 if self.access.may_enter(&path) {
                     self.sync_walk(&entry.open_dir()?, &path, found)?;
                 }
-            } else if kind.is_file()
-                && Path::new(name)
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-                && self.access.can_read(&path)
-            {
-                match load_note(directory, OsStr::new(name)) {
-                    Ok((note, _)) => found.push((path, note.revision())),
-                    Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::InvalidData => {}
-                    Err(error) => return Err(error),
-                }
+            } else if kind.is_file() && self.access.can_read(&path) {
+                let (bytes, _) = load_bytes(directory, OsStr::new(name))?;
+                found.push((path, Revision::of(&bytes)));
             }
         }
         Ok(())
     }
 
-    /// Replaces a note's whole text if its revision is still `expected`, or
+    /// A file's bytes, for the sync client.
+    pub fn sync_read(&self, path: &str) -> Result<Vec<u8>, VaultError> {
+        self.check_read(Path::new(path))?;
+        valid_sync_path(path)?;
+        let (directory, name) = self.file_location(path)?;
+        Ok(load_bytes(&directory, name)?.0)
+    }
+
+    /// Replaces a file's bytes if its revision is still `expected`, or
     /// creates it when `expected` is `None` and nothing is at the path.
     pub fn sync_write(
         &self,
         path: &str,
-        text: &str,
+        bytes: &[u8],
         expected: Option<Revision>,
     ) -> Result<(), VaultError> {
         let Some(expected) = expected else {
-            return self.sync_create(path, text);
+            return self.sync_create(path, bytes);
         };
-        let current = self.read_note(path)?;
-        if current.revision() != expected {
-            return Err(EditError::StaleRevision {
-                actual: current.revision(),
+        let is_note = Path::new(path)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+        if is_note && let Ok(text) = std::str::from_utf8(bytes) {
+            match self.read_note(path) {
+                Ok(current) => {
+                    if current.revision() != expected {
+                        return Err(EditError::StaleRevision {
+                            actual: current.revision(),
+                        }
+                        .into());
+                    }
+                    return self
+                        .edit_note_with_reason(
+                            path,
+                            expected,
+                            0..current.source().len(),
+                            text,
+                            REASON,
+                        )
+                        .map(|_| ());
+                }
+                // A note that is not UTF-8 yet is replaced as a file.
+                Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::InvalidData => {}
+                Err(error) => return Err(error),
             }
-            .into());
         }
-        self.edit_note_with_reason(path, expected, 0..current.source().len(), text, REASON)
-            .map(|_| ())
+        self.sync_replace(path, bytes, expected)
     }
 
-    fn sync_create(&self, path: &str, text: &str) -> Result<(), VaultError> {
+    /// Replaces any file: staged next to it, synced, checked against the
+    /// revision again, renamed over it, and the directory synced.
+    fn sync_replace(&self, path: &str, bytes: &[u8], expected: Revision) -> Result<(), VaultError> {
+        self.check_write(Path::new(path))?;
+        valid_sync_path(path)?;
+        let _guard = SAVE_LOCK
+            .lock()
+            .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        self.audited(
+            audit::PlannedWrite {
+                kind: "edit",
+                batch: None,
+                path,
+                new_path: None,
+                base: Some(expected),
+                planned: Revision::of(bytes),
+                start: 0,
+                end: 0,
+                inserted: bytes.len(),
+                reason: REASON,
+            },
+            || {
+                let (directory, name) = self.file_location(path)?;
+                let check = |directory: &Dir| -> Result<File, VaultError> {
+                    let (current, file) = load_bytes(directory, name)?;
+                    let actual = Revision::of(&current);
+                    if actual != expected {
+                        return Err(EditError::StaleRevision { actual }.into());
+                    }
+                    Ok(file)
+                };
+                let original = check(&directory)?;
+                let mut staged = StagedFile::new(&directory)?;
+                staged.write_all(bytes)?;
+                staged
+                    .as_file()
+                    .set_permissions(original.metadata()?.permissions())?;
+                durable::sync_file(staged.as_file(), "staged_file")?;
+                check(&directory)?;
+                staged.replace(name)?;
+                durable::sync_directory_after(&directory, "note_directory")?;
+                Ok(())
+            },
+            |_| None,
+        )
+    }
+
+    fn sync_create(&self, path: &str, bytes: &[u8]) -> Result<(), VaultError> {
         self.check_write(Path::new(path))?;
         valid_sync_path(path)?;
         let _guard = SAVE_LOCK
@@ -103,7 +172,6 @@ impl Vault {
             .as_ref()
             .map(batch::BatchStore::lock)
             .transpose()?;
-        let note = Note::from_source(text.to_owned());
         self.audited(
             audit::PlannedWrite {
                 kind: "create",
@@ -111,21 +179,19 @@ impl Vault {
                 path,
                 new_path: None,
                 base: None,
-                planned: note.revision(),
+                planned: Revision::of(bytes),
                 start: 0,
                 end: 0,
-                inserted: text.len(),
+                inserted: bytes.len(),
                 reason: REASON,
             },
             || {
                 let (directory, name) = self.sync_location(path)?;
-                let temp = TempDir::new_in(&directory)?;
-                let mut file = temp.create("note")?;
-                file.write_all(text.as_bytes())?;
-                durable::sync_file(&file, "created_file")?;
-                drop(file);
-                // Linking fails if a file appeared at the path meanwhile.
-                temp.hard_link("note", &directory, name)?;
+                let mut staged = StagedFile::new_named(&directory)?;
+                staged.write_all(bytes)?;
+                durable::sync_file(staged.as_file(), "created_file")?;
+                // Fails if a file appeared at the path meanwhile.
+                staged.commit_new(name)?;
                 durable::sync_directory_after(&directory, "created_directory")?;
                 Ok(())
             },
@@ -161,14 +227,11 @@ impl Vault {
                 reason: REASON,
             },
             || {
-                let (from_dir, from_name) = self.note_location(Path::new(from))?;
+                let (from_dir, from_name) = self.file_location(from)?;
                 let (to_dir, to_name) = self.sync_location(to)?;
-                let (current, _) = load_note(&from_dir, from_name)?;
-                if current.revision() != expected {
-                    return Err(EditError::StaleRevision {
-                        actual: current.revision(),
-                    }
-                    .into());
+                let actual = Revision::of(&load_bytes(&from_dir, from_name)?.0);
+                if actual != expected {
+                    return Err(EditError::StaleRevision { actual }.into());
                 }
                 rename_no_replace(&from_dir, from_name, &to_dir, to_name)?;
                 durable::sync_directory_after(&from_dir, "move_directories")?;
@@ -203,13 +266,10 @@ impl Vault {
                 reason: REASON,
             },
             || {
-                let (directory, name) = self.note_location(Path::new(path))?;
-                let (current, _) = load_note(&directory, name)?;
-                if current.revision() != expected {
-                    return Err(EditError::StaleRevision {
-                        actual: current.revision(),
-                    }
-                    .into());
+                let (directory, name) = self.file_location(path)?;
+                let actual = Revision::of(&load_bytes(&directory, name)?.0);
+                if actual != expected {
+                    return Err(EditError::StaleRevision { actual }.into());
                 }
                 directory.remove_file(name)?;
                 durable::sync_directory_after(&directory, "note_directory")?;
@@ -219,7 +279,23 @@ impl Vault {
         )
     }
 
-    /// Like `note_location`, creating missing folders durably; the path was
+    /// The folder and name of an existing file, without following links.
+    fn file_location<'path>(&self, path: &'path str) -> Result<(Dir, &'path OsStr), VaultError> {
+        let mut components = Path::new(path).components();
+        let Some(Component::Normal(name)) = components.next_back() else {
+            return Err(VaultError::InvalidNotePath);
+        };
+        let mut directory = self.root.try_clone()?;
+        for component in components {
+            let Component::Normal(folder) = component else {
+                return Err(VaultError::InvalidNotePath);
+            };
+            directory = directory.open_dir_nofollow(folder)?;
+        }
+        Ok((directory, name))
+    }
+
+    /// Like `file_location`, creating missing folders durably; the path was
     /// checked with `valid_sync_path`.
     fn sync_location<'path>(&self, path: &'path str) -> Result<(Dir, &'path OsStr), VaultError> {
         let path = Path::new(path);
@@ -227,12 +303,6 @@ impl Vault {
         let Some(Component::Normal(name)) = components.next_back() else {
             return Err(VaultError::InvalidNotePath);
         };
-        if !Path::new(name)
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-        {
-            return Err(VaultError::InvalidNotePath);
-        }
         let mut directory = self.root.try_clone()?;
         for component in components {
             let Component::Normal(folder) = component else {
@@ -243,18 +313,16 @@ impl Vault {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error.into()),
             }
-            directory = cap_fs_ext::DirExt::open_dir_nofollow(&directory, folder)?;
+            directory = directory.open_dir_nofollow(folder)?;
         }
         Ok((directory, name))
     }
 }
 
-/// A note path sync may create: a `.md` name in folders that are not hidden.
+/// A path sync may use: names that are UTF-8 and not hidden, all the way.
 fn valid_sync_path(path: &str) -> Result<(), VaultError> {
     let path = Path::new(path);
-    let valid = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+    let valid = path.components().next().is_some()
         && path.components().all(|component| {
             matches!(component, Component::Normal(part)
                 if part.to_str().is_some_and(|part| !part.starts_with('.')))
@@ -264,4 +332,21 @@ fn valid_sync_path(path: &str) -> Result<(), VaultError> {
     } else {
         Err(VaultError::InvalidNotePath)
     }
+}
+
+/// A regular file's bytes, read without following a link.
+fn load_bytes(directory: &Dir, name: &OsStr) -> Result<(Vec<u8>, File), VaultError> {
+    if !directory.symlink_metadata(name)?.is_file() {
+        return Err(VaultError::NotRegularFile);
+    }
+    let mut file = directory.open_with(
+        name,
+        OpenOptions::new().read(true).follow(FollowSymlinks::No),
+    )?;
+    if !file.metadata()?.is_file() {
+        return Err(VaultError::NotRegularFile);
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes, file))
 }

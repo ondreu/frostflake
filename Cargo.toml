@@ -16,3 +16,17 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.tokenizers]
 opt-level = 3
+
+# Hashing and encryption are far too slow unoptimized for tests that sync
+# multi-megabyte attachments; optimize just these dependencies.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+# The AEAD's generic code is instantiated in the crate that calls it.
+[profile.dev.package.pkm-sync]
+opt-level = 1
