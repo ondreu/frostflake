@@ -1,0 +1,370 @@
+//! What clients and the sync server exchange. Everything the server sees is
+//! here: ids, parents, groups, content modes, blob ids, sequences, and
+//! sealed metadata. Paths, names, and text exist only inside sealed objects.
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    envelope::{self, Binding, CHUNK_SIZE, EnvelopeError, Part, VaultKey},
+    ids::{BlobId, FileId, GroupId, VaultId, VersionId},
+};
+
+/// The most versions in one push (one group).
+pub const MAX_GROUP: usize = 64;
+
+/// A version's content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum Content {
+    /// Sealed chunks of the file, in order; an empty file has none.
+    Chunks { blobs: Vec<BlobId> },
+    /// The parent's content: a rename or move with unchanged bytes.
+    Inherit,
+    /// The file was deleted.
+    Tombstone,
+}
+
+impl Content {
+    /// Bound into the metadata record, so the server cannot change the mode.
+    pub fn code(&self) -> u8 {
+        match self {
+            Self::Chunks { .. } => 1,
+            Self::Inherit => 2,
+            Self::Tombstone => 3,
+        }
+    }
+}
+
+/// An immutable version, as pushed and stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    pub version_id: VersionId,
+    pub file_id: FileId,
+    /// The head this version replaces; none for a new file.
+    pub parent: Option<VersionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupId>,
+    pub content: Content,
+    /// The sealed [`Metadata`], base64.
+    pub metadata: String,
+}
+
+/// The private part of a version, sealed into [`Version::metadata`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Metadata {
+    /// The vault-relative path, with `/` separators.
+    pub path: String,
+    /// SHA-256 of the plaintext bytes (for a tombstone, of the last bytes).
+    pub revision: String,
+    pub size: u64,
+    /// The device's display name.
+    pub device: String,
+    /// The device's clock, for display only; never used for ordering.
+    pub display_time_ms: u64,
+}
+
+/// A version with its place in the vault's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sequenced {
+    pub seq: u64,
+    /// The sequence of the file's first version; the lower one keeps a
+    /// path when two files claim it.
+    pub file_created: u64,
+    pub version: Version,
+}
+
+/// `GET /heads`: the current version of every file, from one transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Heads {
+    pub sequence: u64,
+    pub heads: Vec<Sequenced>,
+}
+
+/// `GET /changes`: versions after a sequence; never ends inside a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changes {
+    pub versions: Vec<Sequenced>,
+    /// The vault's sequence when the page was read.
+    pub sequence: u64,
+    pub more: bool,
+}
+
+/// `POST /versions`: one group, or one version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Push {
+    pub versions: Vec<Version>,
+}
+
+/// The outcome of a push, for all its versions together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PushResult {
+    Accepted {
+        /// The sequence of each version, in push order.
+        seqs: Vec<u64>,
+    },
+    /// A parent is no longer the head; nothing was applied.
+    Conflict { heads: Vec<Sequenced> },
+    /// Upload these blobs, then push again; nothing was applied.
+    MissingBlobs { blobs: Vec<BlobId> },
+    /// Malformed: an empty or oversized push, mixed groups, a repeated file,
+    /// or a version id reused with different contents.
+    Invalid { reason: String },
+}
+
+impl Push {
+    /// Checks what the server checks without its state.
+    pub fn validate(&self) -> Result<(), String> {
+        let versions = &self.versions;
+        if versions.is_empty() || versions.len() > MAX_GROUP {
+            return Err(format!("a push holds 1 to {MAX_GROUP} versions"));
+        }
+        if versions.len() > 1 {
+            let group = versions[0].group;
+            if group.is_none() || versions.iter().any(|version| version.group != group) {
+                return Err("versions pushed together must share one group".into());
+            }
+        }
+        let mut files: Vec<_> = versions.iter().map(|version| version.file_id).collect();
+        files.sort();
+        files.dedup();
+        if files.len() != versions.len() {
+            return Err("a push changes each file once".into());
+        }
+        for version in versions {
+            if version.parent.is_none() && version.content == Content::Inherit {
+                return Err("a new file cannot inherit content".into());
+            }
+            if STANDARD.decode(&version.metadata).is_err() {
+                return Err("metadata is not base64".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Seals a version's metadata.
+pub fn seal_metadata(
+    key: &VaultKey,
+    vault: VaultId,
+    version: &Version,
+    metadata: &Metadata,
+) -> Result<String, EnvelopeError> {
+    let json = serde_json::to_vec(metadata).map_err(|_| EnvelopeError::Invalid)?;
+    let sealed = envelope::seal(key, &metadata_binding(vault, version), &json)?;
+    Ok(STANDARD.encode(sealed))
+}
+
+/// Opens a version's metadata; fails unless it was sealed for this version
+/// and content mode.
+pub fn open_metadata(
+    key: &VaultKey,
+    vault: VaultId,
+    version: &Version,
+) -> Result<Metadata, EnvelopeError> {
+    let sealed = STANDARD
+        .decode(&version.metadata)
+        .map_err(|_| EnvelopeError::Invalid)?;
+    let json = envelope::open(key, &metadata_binding(vault, version), &sealed)?;
+    serde_json::from_slice(&json).map_err(|_| EnvelopeError::Invalid)
+}
+
+fn metadata_binding(vault: VaultId, version: &Version) -> Binding {
+    Binding {
+        vault,
+        file: version.file_id,
+        version: version.version_id,
+        part: Part::Metadata {
+            mode: version.content.code(),
+        },
+    }
+}
+
+/// Seals file bytes into chunks, returning each blob with its id.
+pub fn seal_content(
+    key: &VaultKey,
+    vault: VaultId,
+    file: FileId,
+    version: VersionId,
+    bytes: &[u8],
+) -> Result<Vec<(BlobId, Vec<u8>)>, EnvelopeError> {
+    bytes
+        .chunks(CHUNK_SIZE)
+        .enumerate()
+        .map(|(index, chunk)| {
+            let index = u32::try_from(index).map_err(|_| EnvelopeError::TooLarge)?;
+            let blob = envelope::seal(key, &chunk_binding(vault, file, version, index), chunk)?;
+            Ok((BlobId::of(&blob), blob))
+        })
+        .collect()
+}
+
+/// Opens a version's chunks, given in order, and checks that each blob is
+/// the one the version names.
+pub fn open_content(
+    key: &VaultKey,
+    vault: VaultId,
+    version: &Version,
+    blobs: &[Vec<u8>],
+) -> Result<Vec<u8>, EnvelopeError> {
+    let Content::Chunks { blobs: ids } = &version.content else {
+        return Err(EnvelopeError::Invalid);
+    };
+    if ids.len() != blobs.len() {
+        return Err(EnvelopeError::Invalid);
+    }
+    let mut bytes = Vec::new();
+    for (index, (id, blob)) in ids.iter().zip(blobs).enumerate() {
+        if BlobId::of(blob) != *id {
+            return Err(EnvelopeError::Invalid);
+        }
+        let index = u32::try_from(index).map_err(|_| EnvelopeError::Invalid)?;
+        let binding = chunk_binding(vault, version.file_id, version.version_id, index);
+        let chunk = envelope::open(key, &binding, blob)?;
+        // Every chunk but the last is full, so a file has one chunking.
+        if index as usize + 1 < ids.len() && chunk.len() != CHUNK_SIZE {
+            return Err(EnvelopeError::Invalid);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn chunk_binding(vault: VaultId, file: FileId, version: VersionId, index: u32) -> Binding {
+    Binding {
+        vault,
+        file,
+        version,
+        part: Part::Chunk { index },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids() -> (VaultKey, VaultId, FileId, VersionId) {
+        (
+            VaultKey::generate().unwrap(),
+            VaultId::random().unwrap(),
+            FileId::random().unwrap(),
+            VersionId::random().unwrap(),
+        )
+    }
+
+    fn metadata(bytes: &[u8]) -> Metadata {
+        Metadata {
+            path: "Daily/2026-12-06.md".into(),
+            revision: pkm_core::Note::from_source(String::from_utf8_lossy(bytes).into_owned())
+                .revision()
+                .to_string(),
+            size: bytes.len() as u64,
+            device: "X13".into(),
+            display_time_ms: 1_796_556_000_000,
+        }
+    }
+
+    #[test]
+    fn seals_and_opens_a_version() {
+        let (key, vault, file, version_id) = ids();
+        let bytes = "\u{feff}# Daily\r\n\r\nPlan the pump check.\r\n".as_bytes();
+        let blobs = seal_content(&key, vault, file, version_id, bytes).unwrap();
+        let mut version = Version {
+            version_id,
+            file_id: file,
+            parent: None,
+            group: None,
+            content: Content::Chunks {
+                blobs: blobs.iter().map(|(id, _)| *id).collect(),
+            },
+            metadata: String::new(),
+        };
+        let private = metadata(bytes);
+        version.metadata = seal_metadata(&key, vault, &version, &private).unwrap();
+        Push {
+            versions: vec![version.clone()],
+        }
+        .validate()
+        .unwrap();
+
+        // What the server sees: no path, no text.
+        let wire = serde_json::to_string(&version).unwrap();
+        assert!(!wire.contains("Daily") && !wire.contains("pump"), "{wire}");
+        let version: Version = serde_json::from_str(&wire).unwrap();
+        assert_eq!(open_metadata(&key, vault, &version).unwrap(), private);
+        let sealed: Vec<_> = blobs.into_iter().map(|(_, blob)| blob).collect();
+        assert_eq!(open_content(&key, vault, &version, &sealed).unwrap(), bytes);
+
+        // The server cannot turn the version into a tombstone or a rename.
+        let mut changed = version.clone();
+        changed.content = Content::Tombstone;
+        assert!(open_metadata(&key, vault, &changed).is_err());
+        changed.content = Content::Inherit;
+        assert!(open_metadata(&key, vault, &changed).is_err());
+        // Nor swap in another blob.
+        let other = seal_content(&key, vault, file, version_id, b"other").unwrap();
+        assert!(open_content(&key, vault, &version, &[other[0].1.clone()]).is_err());
+    }
+
+    #[test]
+    fn splits_large_files_into_ordered_full_chunks() {
+        let (key, vault, file, version_id) = ids();
+        let bytes: Vec<u8> = (0..CHUNK_SIZE * 2 + 10).map(|i| (i % 253) as u8).collect();
+        let blobs = seal_content(&key, vault, file, version_id, &bytes).unwrap();
+        assert_eq!(blobs.len(), 3);
+        let version = Version {
+            version_id,
+            file_id: file,
+            parent: None,
+            group: None,
+            content: Content::Chunks {
+                blobs: blobs.iter().map(|(id, _)| *id).collect(),
+            },
+            metadata: String::new(),
+        };
+        let mut sealed: Vec<_> = blobs.into_iter().map(|(_, blob)| blob).collect();
+        assert_eq!(open_content(&key, vault, &version, &sealed).unwrap(), bytes);
+        sealed.swap(0, 1);
+        assert!(open_content(&key, vault, &version, &sealed).is_err());
+        // An empty file has no chunks.
+        assert!(
+            seal_content(&key, vault, file, version_id, b"")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn validates_pushes() {
+        let version = |group: Option<GroupId>, parent: bool| Version {
+            version_id: VersionId::random().unwrap(),
+            file_id: FileId::random().unwrap(),
+            parent: parent.then(|| VersionId::random().unwrap()),
+            group,
+            content: Content::Inherit,
+            metadata: String::new(),
+        };
+        let group = Some(GroupId::random().unwrap());
+        let ok = Push {
+            versions: vec![version(group, true), version(group, true)],
+        };
+        assert!(ok.validate().is_ok());
+        let push = |versions| Push { versions }.validate().is_err();
+        assert!(push(vec![]));
+        assert!(push(vec![version(None, true), version(None, true)]));
+        assert!(push(vec![
+            version(group, true),
+            version(Some(GroupId::random().unwrap()), true)
+        ]));
+        assert!(push(vec![version(None, false)]));
+        let first = version(group, true);
+        let mut same_file = version(group, true);
+        same_file.file_id = first.file_id;
+        assert!(push(vec![first, same_file]));
+        assert!(push(
+            (0..=MAX_GROUP).map(|_| version(group, true)).collect()
+        ));
+    }
+}

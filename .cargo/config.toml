@@ -1,0 +1,5 @@
+# Browser builds get randomness from the host page: pkm-web defines the
+# custom getrandom backend (see getrandom's "custom" backend), so the module
+# keeps a plain linear-memory ABI without generated JS glue.
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", 'getrandom_backend="custom"']

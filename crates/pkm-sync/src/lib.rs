@@ -1,0 +1,13 @@
+//! Sync protocol and client building blocks; see `docs/sync.md`.
+//!
+//! This crate holds what every endpoint shares: identifiers, the encryption
+//! envelope with padding, and the messages exchanged with the sync server.
+//! The server and the client loop build on it.
+
+pub mod envelope;
+pub mod ids;
+pub mod protocol;
+
+pub use envelope::{EnvelopeError, VaultKey};
+pub use ids::{BlobId, DeviceId, FileId, GroupId, InvalidId, VaultId, VersionId};
+pub use protocol::{Changes, Content, Heads, Metadata, Push, PushResult, Sequenced, Version};
