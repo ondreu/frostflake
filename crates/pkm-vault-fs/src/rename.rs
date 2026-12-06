@@ -6,7 +6,9 @@ use cap_std::fs::Dir;
 
 /// Moves `from` in `from_dir` to `to` in `to_dir`, failing with
 /// `AlreadyExists` when the target exists. On Linux this is one
-/// `renameat2(RENAME_NOREPLACE)`. Elsewhere it links the target and then
+/// `renameat2(RENAME_NOREPLACE)`; on macOS and iOS one
+/// `renameatx_np(RENAME_EXCL)`. Elsewhere (Windows, or a filesystem without
+/// the flag) it links the target and then
 /// removes the source, so the target is never overwritten but a crash can
 /// leave both names; the caller's audit intent records which move it was.
 pub(crate) fn rename_no_replace(
@@ -15,13 +17,15 @@ pub(crate) fn rename_no_replace(
     to_dir: &Dir,
     to: &OsStr,
 ) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_vendor = "apple"))]
     {
         use rustix::fs::{RenameFlags, renameat_with};
         match renameat_with(from_dir, from, to_dir, to, RenameFlags::NOREPLACE) {
             Ok(()) => return Ok(()),
             // Some filesystems lack the flag; fall back to link and unlink.
-            Err(rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS) => {}
+            Err(
+                rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS | rustix::io::Errno::NOTSUP,
+            ) => {}
             Err(error) => return Err(error.into()),
         }
     }
