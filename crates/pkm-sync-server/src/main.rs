@@ -111,7 +111,7 @@ async fn serve(server: std::sync::Arc<Server>, address: SocketAddr) -> ExitCode 
     };
     eprintln!(
         "pkm-sync-server: listening on {}",
-        listener.local_addr().map_or(address, |bound| bound)
+        listener.local_addr().unwrap_or(address)
     );
     // Ctrl-C, or SIGTERM from systemd or a container runtime.
     let shutdown = async {
