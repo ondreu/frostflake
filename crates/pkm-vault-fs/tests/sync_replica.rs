@@ -1,0 +1,188 @@
+use std::{fs, sync::Arc};
+
+use pkm_core::Note;
+use pkm_vault_fs::{FileAuditLog, FolderScope, Vault};
+
+fn revision(text: &str) -> pkm_core::Revision {
+    Note::from_source(text.to_owned()).revision()
+}
+
+#[test]
+fn whole_note_operations_check_revisions_and_preserve_other_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let vault_path = root.path().join("vault");
+    fs::create_dir_all(vault_path.join("Daily")).unwrap();
+    fs::create_dir_all(vault_path.join(".obsidian")).unwrap();
+    let daily = "\u{feff}# Daily\r\n\r\nPlan the pump check.\r\n";
+    fs::write(vault_path.join("Daily/2026-12-06.md"), daily).unwrap();
+    fs::write(vault_path.join(".obsidian/workspace.md"), "hidden").unwrap();
+    fs::write(vault_path.join("Daily/latin1.md"), b"caf\xe9\n").unwrap();
+    fs::write(vault_path.join("Daily/image.png"), b"\x89PNG").unwrap();
+    let mut vault = Vault::open(&vault_path).unwrap();
+    let log = root.path().join("audit.jsonl");
+    vault.set_audit(
+        Arc::new(FileAuditLog::open(&log, &vault_path).unwrap()),
+        "sync",
+        "vault",
+    );
+    let untouched = |vault_path: &std::path::Path| {
+        (
+            fs::read(vault_path.join(".obsidian/workspace.md")).unwrap(),
+            fs::read(vault_path.join("Daily/latin1.md")).unwrap(),
+            fs::read(vault_path.join("Daily/image.png")).unwrap(),
+        )
+    };
+    let before = untouched(&vault_path);
+
+    assert_eq!(
+        vault.sync_list().unwrap(),
+        [("Daily/2026-12-06.md".to_owned(), revision(daily))]
+    );
+
+    // Replace against the current revision; a stale one is refused.
+    let edited = daily.replace("pump", "valve");
+    vault
+        .sync_write("Daily/2026-12-06.md", &edited, Some(revision(daily)))
+        .unwrap();
+    let stale = vault
+        .sync_write("Daily/2026-12-06.md", "x", Some(revision(daily)))
+        .unwrap_err();
+    assert_eq!(stale.code(), "conflict");
+    assert_eq!(
+        fs::read_to_string(vault_path.join("Daily/2026-12-06.md")).unwrap(),
+        edited
+    );
+
+    // Create makes missing folders and never replaces a file.
+    vault
+        .sync_write("Research/Pumps/Valves.md", "# Valves\n", None)
+        .unwrap();
+    assert!(
+        vault
+            .sync_write("Research/Pumps/Valves.md", "# Other\n", None)
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(vault_path.join("Research/Pumps/Valves.md")).unwrap(),
+        "# Valves\n"
+    );
+    assert!(vault.sync_write(".obsidian/x.md", "x", None).is_err());
+
+    // Rename checks the revision and never replaces the destination.
+    assert!(
+        vault
+            .sync_rename(
+                "Research/Pumps/Valves.md",
+                "Daily/2026-12-06.md",
+                revision("# Valves\n")
+            )
+            .is_err()
+    );
+    assert!(
+        vault
+            .sync_rename(
+                "Research/Pumps/Valves.md",
+                "Archive/Valves.md",
+                revision("stale")
+            )
+            .is_err()
+    );
+    vault
+        .sync_rename(
+            "Research/Pumps/Valves.md",
+            "Archive/Valves.md",
+            revision("# Valves\n"),
+        )
+        .unwrap();
+    assert!(!vault_path.join("Research/Pumps/Valves.md").exists());
+
+    // Delete checks the revision.
+    assert!(
+        vault
+            .sync_delete("Archive/Valves.md", revision("stale"))
+            .is_err()
+    );
+    vault
+        .sync_delete("Archive/Valves.md", revision("# Valves\n"))
+        .unwrap();
+    assert_eq!(
+        vault
+            .sync_list()
+            .unwrap()
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>(),
+        ["Daily/2026-12-06.md"]
+    );
+    assert_eq!(untouched(&vault_path), before);
+
+    // Every write is audited with its kind and the sync reason.
+    let records: Vec<serde_json::Value> = fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|record: &serde_json::Value| record["phase"] == "result")
+        .collect();
+    let kinds: Vec<(&str, &str)> = records
+        .iter()
+        .map(|record| {
+            (
+                record["kind"].as_str().unwrap(),
+                record["outcome"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("edit", "applied"),
+            ("create", "applied"),
+            ("create", "failed"),
+            ("move", "failed"),
+            ("move", "failed"),
+            ("move", "applied"),
+            ("delete", "failed"),
+            ("delete", "applied"),
+        ]
+    );
+    assert!(records.iter().all(|record| record["reason"] == "sync"));
+}
+
+#[test]
+fn scopes_limit_what_sync_sees_and_writes() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("Projects/Alpha")).unwrap();
+    fs::create_dir_all(root.path().join("Personal")).unwrap();
+    fs::write(root.path().join("Projects/Alpha/a.md"), "a").unwrap();
+    fs::write(root.path().join("Personal/diary.md"), "private").unwrap();
+    let mut vault = Vault::open(root.path()).unwrap();
+    vault
+        .set_scopes(
+            Some(FolderScope::new(&["Projects"]).unwrap()),
+            Some(FolderScope::new(&["Projects/Alpha"]).unwrap()),
+        )
+        .unwrap();
+    assert_eq!(
+        vault
+            .sync_list()
+            .unwrap()
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>(),
+        ["Projects/Alpha/a.md"]
+    );
+    assert_eq!(
+        vault
+            .sync_write("Personal/new.md", "x", None)
+            .unwrap_err()
+            .code(),
+        "out_of_scope"
+    );
+    assert_eq!(
+        vault
+            .sync_delete("Personal/diary.md", revision("private"))
+            .unwrap_err()
+            .code(),
+        "out_of_scope"
+    );
+}

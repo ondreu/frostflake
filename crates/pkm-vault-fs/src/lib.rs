@@ -33,6 +33,7 @@ mod rename;
 mod sealed;
 mod search;
 mod staging;
+mod sync_replica;
 mod tasks;
 mod vector_store;
 pub use access::FolderScope;
