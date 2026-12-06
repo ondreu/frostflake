@@ -1,0 +1,48 @@
+//! The serverless mesh (`pkm-mesh`) on a vault folder: the shared core's
+//! revision-checked sync writes, so the mesh writes notes the same way the
+//! app, MCP, and the server path do.
+
+use pkm_core::Revision;
+use pkm_mesh::disk::Disk;
+use pkm_vault_fs::{Vault, VaultError};
+
+/// A vault folder as the mesh sees it.
+pub struct VaultDisk<'a>(pub &'a Vault);
+
+fn revision(text: &str) -> Result<Revision, VaultError> {
+    text.parse().map_err(|_| VaultError::InvalidNotePath)
+}
+
+impl Disk for VaultDisk<'_> {
+    type Error = VaultError;
+
+    fn list(&self) -> Result<Vec<(String, String)>, VaultError> {
+        Ok(self
+            .0
+            .sync_list()?
+            .into_iter()
+            .map(|(path, revision)| (path, revision.to_string()))
+            .collect())
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, VaultError> {
+        self.0.sync_read(path)
+    }
+
+    fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), VaultError> {
+        self.0
+            .sync_write(path, bytes, expected.map(revision).transpose()?)
+    }
+
+    fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), VaultError> {
+        self.0.sync_rename(from, to, revision(expected)?)
+    }
+
+    fn delete(&self, path: &str, expected: &str) -> Result<(), VaultError> {
+        self.0.sync_delete(path, revision(expected)?)
+    }
+
+    fn revision(&self, bytes: &[u8]) -> String {
+        Revision::of(bytes).to_string()
+    }
+}

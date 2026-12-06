@@ -1757,6 +1757,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-mesh-native"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-mesh",
+ "pkm-vault-fs",
+ "tempfile",
+]
+
+[[package]]
 name = "pkm-profile"
 version = "0.1.0"
 dependencies = [

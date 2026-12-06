@@ -252,8 +252,17 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   (fails without saving first), and 40 random schedules of folder edits,
   reconciles, meetings, and lost `Applied` ending with every folder equal
   to one shared view.
-- Next: the `Disk` implementation over `pkm_vault_fs::Vault`, checked on a
-  synthetic vault on disk, then two processes on one machine.
+- `pkm-mesh-native::VaultDisk` implements `Disk` with the shared core's
+  `Vault::sync_*` (revision-checked, staged, synced, audited), so the mesh
+  writes notes exactly as the server path does. Checked on two synthetic
+  vaults in temporary folders, edited directly on disk
+  (`crates/pkm-mesh-native/tests/vaults.rs`): byte-exact notes (BOM, front
+  matter, CRLF, no final newline) and binary attachments, an edit in the
+  middle leaving every other byte alone, deletions, concurrent edits that
+  merge, overlapping edits that leave a conflict copy file, and hidden
+  folders (`.obsidian`) untouched.
+- Next: saving the device's records, key, and `Applied` in a private state
+  folder, then a transport between two processes.
 
 ### Case and Unicode spellings (December 6)
 
