@@ -29,6 +29,13 @@ export function errorMessage(error: unknown): string {
   const result = error as CommandError | null;
   if (result?.kind === "failed") {
     if (result.code === "cursor_expired") return "The results have changed. Search again.";
+    if (result.code === "storage_full") {
+      return "The disk is full. Nothing was changed. Free some space and try again.";
+    }
+    if (result.code === "damaged_state") {
+      return "A saved recovery or batch file is damaged, so it was not used. Nothing was changed. "
+        + `Run pkm-mcp with --check for details. (${result.message})`;
+    }
     return result.message;
   }
   if (error instanceof Error) return error.message;
