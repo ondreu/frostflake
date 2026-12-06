@@ -1,0 +1,127 @@
+# Serving MCP over HTTP
+
+`pkm-mcp` serves the same tools over stdio and Streamable HTTP. Use stdio
+when the agent can start the binary itself, locally or over SSH. Use HTTP
+when a long-running agent on another host, such as Hermes on the NAS, needs
+the vault. This guide describes the HTTP setup that Iris recommended for the
+NAS. Every example uses a synthetic vault and placeholder names.
+
+## Shape
+
+```
+Hermes ──TLS──▶ Caddy (pkm.example.internal:443) ──HTTP──▶ pkm-mcp (127.0.0.1:8765/mcp)
+```
+
+- `pkm-mcp` binds a loopback address only. Never bind `0.0.0.0` or publish the
+  port on the LAN. TLS terminates in the proxy, not in the process.
+- Run one replica. Sessions live in memory; a second replica would need
+  sticky sessions.
+- If Hermes runs in a container, give it the proxy URL or a private container
+  network, not host networking.
+
+## Credentials
+
+Each token belongs to one client. The token alone selects the client, never a
+header that the client sends. Every client has its own folder scopes, its own
+write permission, its own sessions, and its own audit client id.
+
+1. Generate one token per agent and keep it in that agent's secret store:
+
+   ```sh
+   head -c 32 /dev/urandom | base64 | tr -d '/+=' > hermes.token
+   chmod 600 hermes.token
+   printf %s "$(cat hermes.token)" | sha256sum   # the digest for the clients file
+   ```
+
+2. Write the clients file. It holds digests, not tokens. It must have mode
+   0600 and must not be readable by group or others.
+
+   ```json
+   {"clients": [
+     {"id": "hermes", "token_sha256": "<64 hex digits>",
+      "read_scope": ["Projects"], "write_scope": ["Projects/Alpha"], "allow_write": true},
+     {"id": "reader", "token_sha256": "<64 hex digits>", "read_scope": ["Projects/Beta"]}
+   ]}
+   ```
+
+   - `id` is 1 to 64 letters, digits, `.`, `_`, or `-`. It is recorded as the
+     client in the audit log.
+   - When `read_scope` or `write_scope` is omitted, the client inherits the
+     command-line scopes. A client scope outside the command-line scope stops
+     the server from starting.
+   - `allow_write` requires `--allow-write`. A read-only client has no
+     `edit_note` or `apply_batch`.
+
+   For a single client, set `PKM_MCP_TOKEN_FILE` to a private file holding the
+   token itself. That client uses the command-line scopes and `PKM_CLIENT_ID`.
+
+## Running pkm-mcp
+
+```sh
+PKM_MCP_CLIENTS=/srv/pkm/state/clients.json \
+PKM_AUDIT_LOG=/srv/pkm/state/audit.jsonl \
+PKM_BATCH_STATE=/srv/pkm/state/batches \
+PKM_INDEX_CACHE=/srv/pkm/cache/index \
+pkm-mcp /srv/pkm/vault --allow-write --read-scope Projects \
+  --http 127.0.0.1:8765 --allowed-host pkm.example.internal
+```
+
+- `--allowed-host` lists every `Host` value that reaches the server through
+  the proxy. Caddy passes the client's `Host` through unchanged. Loopback
+  names are always allowed. A name alone allows any port; `name:port` allows
+  only that port. Other hosts get `421` before authentication. This is the
+  DNS-rebinding defense, together with the loopback binding.
+- Requests that carry an `Origin` header get `403` unless `--allowed-origin`
+  lists it (for example `https://app.example.internal:443`). Agents send no
+  `Origin`.
+- Keep the vault, the state directory (`0700`), and the index cache on
+  persistent storage. The audit log and the batch state must be outside the
+  vault.
+
+## Caddy
+
+```caddyfile
+pkm.example.internal {
+	tls internal
+	reverse_proxy 127.0.0.1:8765 {
+		# Event streams must not be buffered.
+		flush_interval -1
+		transport http {
+			# Above Hermes's 300 s tool timeout.
+			read_timeout 360s
+			response_header_timeout 360s
+		}
+	}
+}
+```
+
+- Keep the default pass-through of `Host` and `Authorization`.
+- Do not rewrite or redirect `/mcp` to `/mcp/`, because a redirect can drop
+  the session header.
+- With nginx instead, set `proxy_buffering off` and `proxy_read_timeout 360s`.
+  `pkm-mcp` already sends `X-Accel-Buffering: no`.
+
+## Responses an agent sees
+
+| Situation | Status |
+| --- | --- |
+| Missing or wrong bearer token | `401` with `WWW-Authenticate: Bearer` |
+| Unknown `Host` | `421` |
+| Foreign `Origin` | `403` |
+| Unknown or expired session id, including after a restart | `404` (the client initializes again) |
+| Body over 1 MiB | `413` |
+
+Tool errors are the same as over stdio: `conflict` with `current_revision`,
+`out_of_scope`, `links_changed`, and the others.
+
+## Checks
+
+```sh
+cargo build --locked --release -p pkm-mcp
+python3 scripts/smoke_mcp_http.py target/release/pkm-mcp
+```
+
+The smoke test creates its own synthetic vault, token file, and clients file.
+It checks authentication, Host and Origin handling, sessions, a
+revision-checked edit, an external-edit conflict, and two clients with
+different scopes and one audit log.

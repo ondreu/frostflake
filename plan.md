@@ -219,7 +219,7 @@ PKM_MCP_TOKEN_FILE=/path/to/token pkm-mcp '{vault}' --http 127.0.0.1:8765 [--all
 PKM_MCP_CLIENTS=/path/to/clients.json pkm-mcp '{vault}' --allow-write --http 127.0.0.1:8765
 ```
 
-A clients file (mode 0600) holds token digests (`printf %s "$TOKEN" | sha256sum`), never tokens:
+See [docs/mcp-http.md](docs/mcp-http.md) for the NAS setup behind Caddy. A clients file (mode 0600) holds token digests (`printf %s "$TOKEN" | sha256sum`), never tokens:
 
 ```json
 {"clients": [
