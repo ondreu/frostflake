@@ -800,21 +800,44 @@ pub enum ConnectError {
 
 /// Two devices meet: they first share membership changes both ways, then
 /// each refuses the other unless it is a member, then they exchange vault
-/// history. `limit` caps the vault entries each way (a dropped connection).
+/// history. `limit` caps how many items (membership operations, then vault
+/// entries) each direction delivers: a dropped connection. Membership always
+/// travels first, so a device can only hold an entry written after a
+/// removal once it has heard of that removal, and from then on it refuses
+/// the removed device. This is why the mesh needs no vault key to rotate
+/// (`docs/p2p.md`, **Removal without key rotation**).
 pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(), ConnectError> {
     if a.roster.create_op() != b.roster.create_op() {
         return Err(ConnectError::Roster(RosterError::OtherVault));
     }
     let for_b = a.roster.missing_for(&b.roster.ids());
     let for_a = b.roster.missing_for(&a.roster.ids());
-    b.roster.receive(&for_b).map_err(ConnectError::Roster)?;
-    a.roster.receive(&for_a).map_err(ConnectError::Roster)?;
+    let cut = |count: usize| limit.is_some_and(|limit| count > limit);
+    let take = |ops: Vec<Op>| match limit {
+        Some(limit) => ops.into_iter().take(limit).collect::<Vec<_>>(),
+        None => ops,
+    };
+    let dropped = cut(for_b.len()) || cut(for_a.len());
+    b.roster
+        .receive(&take(for_b.clone()))
+        .map_err(ConnectError::Roster)?;
+    a.roster
+        .receive(&take(for_a.clone()))
+        .map_err(ConnectError::Roster)?;
+    if dropped {
+        // The connection dropped while membership was still travelling.
+        a.refresh_cutoffs();
+        b.refresh_cutoffs();
+        return Ok(());
+    }
     for (judge, other) in [(&a.roster, b.member_key()), (&b.roster, a.member_key())] {
         if !judge.is_member(&other) {
             return Err(ConnectError::NotMember(other));
         }
     }
-    meet(&mut a.replica, &mut b.replica, limit).map_err(ConnectError::Sync)?;
+    // What is left of each direction's budget after membership.
+    let rest = limit.map(|limit| limit - for_b.len().max(for_a.len()));
+    meet(&mut a.replica, &mut b.replica, rest).map_err(ConnectError::Sync)?;
     // Entries removed devices wrote after their removal stay in the history
     // but are hidden on both sides.
     a.refresh_cutoffs();

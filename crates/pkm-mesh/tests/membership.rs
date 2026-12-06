@@ -292,3 +292,84 @@ fn a_forged_entry_is_refused() {
         "{error:?}"
     );
 }
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Why the mesh needs no vault-key rotation (`docs/p2p.md`): every
+/// connection exchanges membership before any notes, so a device can only
+/// hold a note written after a removal if it has heard of that removal,
+/// and then it refuses the removed device. Through any chain of meetings,
+/// the removed device never receives what was written by a device that
+/// already knew it was removed.
+#[test]
+fn a_removed_device_never_receives_what_is_written_after_its_removal() {
+    let seeds: u64 = std::env::var("PKM_MESH_SEEDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(40);
+    for seed in 1..=seeds {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let (_, mut devices) = vault(&["Desktop", "Laptop", "Tablet", "Phone", "Stolen"]);
+        let thief = 4;
+        let stolen = devices[thief].member_key();
+        let remover = rng.below(thief);
+        devices[remover].remove(stolen);
+        let mut secrets = Vec::new();
+        for step in 0..60 {
+            if rng.below(3) == 0 {
+                let writer = rng.below(devices.len());
+                let path = format!("{seed}-{step}.md");
+                write(&mut devices[writer], &path, "text\n");
+                if writer != thief && !devices[writer].roster.is_member(&stolen) {
+                    secrets.push(path);
+                }
+            } else {
+                let (i, j) = (rng.below(devices.len()), rng.below(devices.len()));
+                if i != j {
+                    // Some connections drop part way, possibly between
+                    // membership and notes.
+                    let limit = (rng.below(3) == 0).then(|| rng.below(4));
+                    let (low, high) = (i.min(j), i.max(j));
+                    let (left, right) = devices.split_at_mut(high);
+                    // Refusals are expected once the removal has spread.
+                    let _ = connect(&mut left[low], &mut right[0], limit);
+                }
+            }
+            let seen = devices[thief].replica.view();
+            for secret in &secrets {
+                assert!(
+                    !seen.contains_key(secret),
+                    "seed {seed}: the removed device received {secret}"
+                );
+            }
+        }
+        // The members still exchange everything among themselves.
+        for _ in 0..2 {
+            for i in 0..thief {
+                for j in 0..thief {
+                    if i < j {
+                        pair(&mut devices, i, j).unwrap();
+                    }
+                }
+            }
+        }
+        for secret in &secrets {
+            assert!(
+                devices[0].replica.view().contains_key(secret),
+                "seed {seed}"
+            );
+        }
+    }
+}

@@ -185,6 +185,36 @@ Decisions taken in the first model (`crates/pkm-mesh`, December 6):
   synced with a stolen device before hearing of its removal agree with the
   others once they meet, and edits built on hidden entries still sync.
 
+### Removal without key rotation (December 6)
+
+The plan called for rotating the vault key after a removal so new data
+stays out of a removed device's reach. In the mesh the membership check
+already does this, and there is no shared vault key to rotate:
+
+- Every connection is between two device keys and exchanges membership
+  operations before any notes. A device therefore holds a note written
+  after a removal (by a device that knew of it) only once it has heard of
+  that removal itself, and from then on it refuses the removed device.
+  Through any chain of meetings, the removed device never receives such a
+  note. Test: `a_removed_device_never_receives_what_is_written_after_its_removal`
+  (random meetings among five devices, writes, and connections that drop
+  part way, including between membership and notes). It fails when the
+  membership check is skipped, and when notes travel before membership and
+  a connection drops between the two.
+- So the transport must keep that order: membership operations complete,
+  then the membership check, then notes, all on the same authenticated
+  connection. A connection that drops during membership sends no notes.
+- What stays out of reach of any design: notes the removed device already
+  holds, and notes written by a device that had not yet heard of the
+  removal (they reach the removed device the same way they would with a
+  rotated key, because that device would still use the old one).
+- Where a key is still needed: anything that stores the vault for devices
+  that are not members, such as the optional self-hosted server, hosted
+  sync later, or an encrypted backup. Those keep the vault key of
+  `docs/sync.md`, and a removal there must rotate it (wrap the new key to
+  each remaining device's key, re-encrypt head versions). That design
+  belongs with the server path, not the mesh.
+
 ## What the current protocol needs from "a server"
 
 Sync today (`docs/sync.md`) relies on one place that:
