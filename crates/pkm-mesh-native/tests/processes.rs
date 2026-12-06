@@ -189,6 +189,18 @@ fn joined_key(output: &str) -> String {
         .to_owned()
 }
 
+/// Whether `condition` holds within ten seconds.
+fn eventually(condition: impl Fn() -> bool) -> bool {
+    let started = std::time::Instant::now();
+    while started.elapsed().as_secs() < 10 {
+        if condition() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    condition()
+}
+
 fn read(vault: &Path, name: &str) -> Option<Vec<u8>> {
     fs::read(vault.join(name)).ok()
 }
@@ -375,7 +387,11 @@ fn two_running_devices_pass_an_edit_made_while_they_run() {
     );
     assert!(b_lines.any(|line| line.starts_with("synced with ")));
     assert_eq!(read(vault_b.path(), "Plan.md").unwrap(), b"from a\n");
-    assert_eq!(read(vault_a.path(), "Ideas.md").unwrap(), b"from b\n");
+    // A writes what it received after the session, a moment after B
+    // reports it.
+    assert!(eventually(
+        || read(vault_a.path(), "Ideas.md").as_deref() == Some(b"from b\n")
+    ));
 
     // An edit on A while both run reaches B on a later round.
     fs::write(vault_a.path().join("Plan.md"), "from a, edited\n").unwrap();
