@@ -23,14 +23,74 @@ use crate::{
 
 const REASON: Option<&str> = Some("sync");
 
+/// What identifies a file's bytes without reading them: its size and
+/// modification time, and on Unix its inode and change time, which no
+/// ordinary tool can set back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    /// Matches no file, so the next scan reads it.
+    const NEVER: Self = Self {
+        len: u64::MAX,
+        modified: None,
+        #[cfg(unix)]
+        inode: u64::MAX,
+        #[cfg(unix)]
+        changed: (i64::MIN, i64::MIN),
+    };
+
+    fn of(metadata: &cap_std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use cap_std::fs::MetadataExt;
+        Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok().map(|time| time.into_std()),
+            #[cfg(unix)]
+            inode: metadata.ino(),
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
+/// Revisions from the last scan, so a scan reads only files whose stamp
+/// changed. Shared by every handle of a vault.
+#[derive(Default)]
+pub(crate) struct HashCache(std::sync::Mutex<std::collections::HashMap<String, (Stamp, Revision)>>);
+
 impl Vault {
     /// Every file the client may read, with its revision, sorted by path.
     /// Files and folders whose names start with a dot (such as `.obsidian`
     /// and staging files) are left out, as are symbolic links.
+    /// Files whose size and times match the last scan are not read again.
     pub fn sync_list(&self) -> Result<Vec<(String, Revision)>, VaultError> {
-        let mut found = Vec::new();
-        self.sync_walk(&self.root, "", &mut found)?;
+        let previous = std::mem::take(
+            &mut *self
+                .sync_hashes
+                .0
+                .lock()
+                .map_err(|_| io::Error::other("sync hash cache is poisoned"))?,
+        );
+        let mut seen = std::collections::HashMap::new();
+        self.sync_walk(&self.root, "", &previous, &mut seen)?;
+        let mut found: Vec<(String, Revision)> = seen
+            .iter()
+            .map(|(path, (_, revision))| (path.clone(), *revision))
+            .collect();
         found.sort_by(|a, b| a.0.cmp(&b.0));
+        *self
+            .sync_hashes
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("sync hash cache is poisoned"))? = seen;
         Ok(found)
     }
 
@@ -38,7 +98,8 @@ impl Vault {
         &self,
         directory: &Dir,
         prefix: &str,
-        found: &mut Vec<(String, Revision)>,
+        previous: &std::collections::HashMap<String, (Stamp, Revision)>,
+        seen: &mut std::collections::HashMap<String, (Stamp, Revision)>,
     ) -> Result<(), VaultError> {
         for entry in directory.entries()? {
             let entry = entry?;
@@ -55,11 +116,24 @@ impl Vault {
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 if self.access.may_enter(&path) {
-                    self.sync_walk(&entry.open_dir()?, &path, found)?;
+                    self.sync_walk(&entry.open_dir()?, &path, previous, seen)?;
                 }
             } else if kind.is_file() && self.access.can_read(&path) {
-                let (bytes, _) = load_bytes(directory, OsStr::new(name))?;
-                found.push((path, Revision::of(&bytes)));
+                let stamp = Stamp::of(&directory.symlink_metadata(name)?);
+                let revision = match previous.get(&path) {
+                    Some((known, revision)) if *known == stamp => *revision,
+                    _ => {
+                        let (bytes, file) = load_bytes(directory, OsStr::new(name))?;
+                        let revision = Revision::of(&bytes);
+                        // A file that changed while it was read is read
+                        // again next time: its revision is not kept.
+                        let after = Stamp::of(&file.metadata()?);
+                        let kept = if after == stamp { stamp } else { Stamp::NEVER };
+                        seen.insert(path, (kept, revision));
+                        continue;
+                    }
+                };
+                seen.insert(path, (stamp, revision));
             }
         }
         Ok(())

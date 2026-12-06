@@ -238,6 +238,8 @@ pub struct Vault {
     terms: Arc<search::TermCache>,
     access: access::Access,
     audit: Option<audit::Audit>,
+    /// File revisions from earlier sync scans, by size and times.
+    sync_hashes: Arc<sync_replica::HashCache>,
     #[cfg(target_os = "linux")]
     recovery: Option<recovery::RecoveryStore>,
 }
@@ -259,6 +261,7 @@ impl Vault {
             terms: Arc::clone(&self.terms),
             access: self.access.clone(),
             audit: self.audit.clone(),
+            sync_hashes: Arc::clone(&self.sync_hashes),
             #[cfg(target_os = "linux")]
             recovery: self
                 .recovery
@@ -288,6 +291,7 @@ impl Vault {
             terms: Arc::default(),
             access: access::Access::default(),
             audit: None,
+            sync_hashes: Arc::default(),
             #[cfg(target_os = "linux")]
             recovery: None,
         })

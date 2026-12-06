@@ -381,7 +381,10 @@ staged under a hidden name and renamed without replacing (`RENAME_NOREPLACE`,
 also on Android, where hard links are denied). Content larger than one blob
 travels as several chunks. Only UTF-8 text is merged; an attachment edited
 on two devices keeps a conflict copy with its extension (`Name (conflict,
-Device, date).png`). Not yet: a size limit, and a scan that hashes only
-files whose size or modification time changed (today every scan reads
-every file).
+Device, date).png`). A scan reads only files whose stamp changed since the
+last scan in the same process: size and modification time, and on Unix the
+inode and change time, which ordinary tools cannot set back (Windows has
+size and modification time only). A file that changes while it is read is
+read again next time. Not yet: a size limit (every file is held in memory
+while it is synced).
 

@@ -255,3 +255,34 @@ fn scopes_limit_what_sync_sees_and_writes() {
         "out_of_scope"
     );
 }
+
+#[test]
+fn later_scans_see_edits_that_keep_size_and_modification_time() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("pump.png"), b"\x89PNG-one").unwrap();
+    fs::write(root.path().join("note.md"), "# Note\n").unwrap();
+    let vault = Vault::open(root.path()).unwrap();
+    let first = vault.sync_list().unwrap();
+    assert_eq!(first[1], ("pump.png".to_owned(), revision(b"\x89PNG-one")));
+    // Unchanged files keep their revision from the cache.
+    assert_eq!(vault.sync_list().unwrap(), first);
+
+    // Same size, and the modification time set back: the change time (and
+    // on other systems the size or time of most edits) still shows it.
+    let path = root.path().join("pump.png");
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, b"\x89PNG-two").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let second = vault.sync_list().unwrap();
+    assert_eq!(second[1], ("pump.png".to_owned(), revision(b"\x89PNG-two")));
+
+    // A view of the vault shares the cache, and removed files leave it.
+    fs::remove_file(root.path().join("note.md")).unwrap();
+    let view = vault.view().unwrap();
+    assert_eq!(view.sync_list().unwrap(), [second[1].clone()]);
+}
