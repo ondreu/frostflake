@@ -9,6 +9,7 @@ from scripts/fetch_model.sh in PKM_MODEL_CACHE or ~/.cache/rust-pkm-models.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -485,6 +486,18 @@ async def typed_smoke(command, root, state):
     async with connect(command, root, extra=["--profile", str(profile)]) as client:
         types = (await client.tool("list_note_types", {}))["structuredContent"]
         assert not any(kind["available"] for kind in types["types"]), types
+        named_hash = types["profile_hash"]
+    # Without --profile, the profile comes from app config, named by the vault ID.
+    profiles = Path(state) / "profiles"
+    profiles.mkdir()
+    vault_id = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:16]
+    (profiles / f"{vault_id}.json").write_text(json.dumps(PROFILE))
+    async with connect(command, root, extra_env={"PKM_PROFILE_DIR": str(profiles)}) as client:
+        types = (await client.tool("list_note_types", {}))["structuredContent"]
+        assert types["profile_hash"] == named_hash, types
+    async with connect(command, root, extra_env={"PKM_PROFILE_DIR": str(state)}) as client:
+        types = (await client.tool("list_note_types", {}))["structuredContent"]
+        assert [kind["name"] for kind in types["types"]] == ["Note"], types
     assert (root / "Kept.md").read_bytes() == kept.encode()
     assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [
         "Kept.md", "Meetings", "Meetings/2026", path]

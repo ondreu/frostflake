@@ -62,7 +62,10 @@ pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
 };
 pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
-pub use typed::{resolve_now, time_zone_of};
+pub use typed::{
+    NoteTypeInfo, NoteTypes, PropertyDefault, default_profile_path, find_profile, profile_hash,
+    read_profile, resolve_now, time_zone_of,
+};
 pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());

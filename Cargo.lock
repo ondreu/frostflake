@@ -1607,7 +1607,6 @@ dependencies = [
  "axum",
  "pkm-core",
  "pkm-embed",
- "pkm-profile",
  "pkm-retrieval",
  "pkm-sync-native",
  "pkm-vault-fs",

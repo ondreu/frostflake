@@ -8,11 +8,12 @@
 
 use std::{
     io,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 use cap_fs_ext::DirExt;
 use pkm_profile::{Additions, LocalTime, NewNote, Preset, Profile, ProfileError, Value};
+use serde::Serialize;
 
 use crate::{
     Vault, VaultError,
@@ -268,5 +269,140 @@ impl Vault {
             prefix.push('/');
         }
         Ok(None)
+    }
+}
+
+/// Where the apps and MCP look for a vault's profile when none is named:
+/// app configuration outside the vault (`PKM_PROFILE_DIR`, else
+/// `$XDG_CONFIG_HOME/rust-pkm/profiles`, `~/.config/rust-pkm/profiles`, or
+/// `%APPDATA%\rust-pkm\profiles`), in a file named by the vault's ID.
+pub fn default_profile_path(vault: &Path) -> Option<PathBuf> {
+    let dir = env_dir("PKM_PROFILE_DIR")
+        .or_else(|| env_dir("XDG_CONFIG_HOME").map(|dir| dir.join("rust-pkm/profiles")))
+        .or_else(|| env_dir("HOME").map(|dir| dir.join(".config/rust-pkm/profiles")))
+        .or_else(|| env_dir("APPDATA").map(|dir| dir.join("rust-pkm").join("profiles")))?;
+    Some(dir.join(format!("{}.json", crate::vault_id(vault))))
+}
+
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Reads and checks a profile file (JSON).
+pub fn read_profile(path: &Path) -> Result<Profile, VaultError> {
+    let invalid = |message: String| -> VaultError {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("profile {}: {message}", path.display()),
+        )
+        .into()
+    };
+    let text = std::fs::read(path)?;
+    let profile: Profile =
+        serde_json::from_slice(&text).map_err(|error| invalid(error.to_string()))?;
+    profile
+        .check()
+        .map_err(|error| invalid(error.to_string()))?;
+    Ok(profile)
+}
+
+/// The profile named by `explicit`, else the one at the default path when
+/// that file exists, else `None` (the built-in default applies).
+pub fn find_profile(vault: &Path, explicit: Option<&Path>) -> Result<Option<Profile>, VaultError> {
+    if let Some(path) = explicit {
+        return read_profile(path).map(Some);
+    }
+    match default_profile_path(vault) {
+        Some(path) if path.is_file() => read_profile(&path).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// The SHA-256 of a profile's JSON, so every client can show which profile
+/// it uses.
+pub fn profile_hash(profile: &Profile) -> String {
+    let text = serde_json::to_string(profile).unwrap_or_default();
+    pkm_core::Note::from_source(text).revision().to_string()
+}
+
+/// The note types a client may create, for `list_note_types` and the apps.
+#[derive(Debug, Serialize)]
+pub struct NoteTypes {
+    pub profile_hash: String,
+    pub preset: &'static str,
+    pub nesting: u8,
+    pub structure: u8,
+    pub variables: Vec<&'static str>,
+    pub types: Vec<NoteTypeInfo>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NoteTypeInfo {
+    pub name: String,
+    pub folder: String,
+    pub file_name: String,
+    pub metadata: Vec<PropertyDefault>,
+    pub required: Vec<String>,
+    pub template: String,
+    pub additional_properties: bool,
+    /// Where a note titled "Example" would go now, when the type can place one.
+    pub example_path: Option<String>,
+    /// Whether this client may create the type: writes are enabled and the
+    /// example path lies in the write scope.
+    pub available: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PropertyDefault {
+    pub key: String,
+    pub default: Value,
+}
+
+impl Vault {
+    /// The profile's note types; `can_create` says whether this client may
+    /// write at all.
+    pub fn note_types(&self, can_create: bool) -> Result<NoteTypes, VaultError> {
+        let now = resolve_now(None, None)?;
+        let empty = serde_json::Map::new();
+        let types = self
+            .profile
+            .object_types()
+            .into_iter()
+            .map(|kind| {
+                let example_path = self
+                    .plan_note("example", &kind.name, "Example", &empty, None, &now)
+                    .ok()
+                    .map(|note| note.path);
+                let available = can_create
+                    && example_path
+                        .as_deref()
+                        .is_some_and(|path| self.access.can_write(path));
+                NoteTypeInfo {
+                    metadata: kind
+                        .metadata
+                        .into_iter()
+                        .map(|(key, default)| PropertyDefault { key, default })
+                        .collect(),
+                    name: kind.name,
+                    folder: kind.folder,
+                    file_name: kind.file_name,
+                    required: kind.required,
+                    template: kind.template,
+                    additional_properties: kind.additional_properties,
+                    example_path,
+                    available,
+                }
+            })
+            .collect();
+        Ok(NoteTypes {
+            profile_hash: profile_hash(&self.profile),
+            preset: self.profile.preset.label(),
+            nesting: self.profile.nesting,
+            structure: self.profile.structure,
+            variables: pkm_profile::VARIABLES.to_vec(),
+            types,
+        })
     }
 }

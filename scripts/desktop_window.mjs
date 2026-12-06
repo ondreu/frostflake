@@ -61,6 +61,15 @@ class Window {
   run(script, ...args) {
     return this.call("POST", "/execute/sync", { script, args });
   }
+  /** Calls a Tauri command the way the app does: `{ok}` or `{error}`. */
+  invoke(command, args = {}) {
+    return this.call("POST", "/execute/async", {
+      script: `const done = arguments[arguments.length - 1];
+        window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])
+          .then((ok) => done({ ok }), (error) => done({ error }));`,
+      args: [command, args],
+    });
+  }
   async click(element) {
     await this.call("POST", `/element/${element}/click`, {});
   }
@@ -275,7 +284,16 @@ try {
   }
   await mkdir(batchState, { mode: 0o700 });
   const moveWrapper = join(workspace, "pkm-desktop-move");
-  await writeFile(moveWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${batchState}'\nexec '${desktopBinary}' '${moveVault}' --allow-write\n`);
+  // A vault profile outside the vault, for the typed-note check below.
+  const profile = join(workspace, "profile.json");
+  await writeFile(profile, JSON.stringify({
+    preset: "kepano", nesting: 0, structure: 0,
+    custom_types: [{
+      name: "Meeting", folder: "Meetings/{{year}}", file_name: "{{date}} {{title}}",
+      metadata: [["date", "{{date}}"], ["attendees", []]], required: ["attendees"],
+    }],
+  }));
+  await writeFile(moveWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${batchState}'\nexec '${desktopBinary}' '${moveVault}' --allow-write --profile '${profile}'\n`);
   await chmod(moveWrapper, 0o755);
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: moveWrapper } } },
@@ -301,8 +319,29 @@ try {
   expectedMove[RENAMED] = beforeMove[SOURCES];
   expectedMove[DAILY] = sha256(encode(fixture[DAILY].replace("[[Research/Café sources|", "[[Research/Survey sources|")));
   assert.deepEqual(moved, expectedMove);
+
+  // Typed notes through the app's own commands and the shared core.
+  const types = await mover.invoke("note_types");
+  const meeting = types.ok?.types.find((kind) => kind.name === "Meeting");
+  assert.ok(meeting?.available && meeting.required[0] === "attendees", JSON.stringify(types));
+  const typed = (metadata, batch_id) => mover.invoke("apply_batch", { request: {
+    batch_id, now: "2026-03-07T09:05:00+01:00",
+    items: [{ item_id: "meeting", operation: {
+      kind: "create_note", note_type: "Meeting", title: "Standup", metadata } }],
+  } });
+  const missing = await typed({}, "typed-0");
+  assert.equal(missing.error?.code, "missing_required", JSON.stringify(missing));
+  const created = await typed({ attendees: ["Ada"] }, "typed-1");
+  const meetingPath = "Meetings/2026/2026-03-07 Standup.md";
+  assert.equal(created.ok?.items[0].status, "applied", JSON.stringify(created));
+  assert.equal(created.ok.items[0].path, meetingPath);
+  const afterTyped = await files(moveVault);
+  assert.ok(afterTyped[meetingPath], JSON.stringify(Object.keys(afterTyped)));
+  delete afterTyped[meetingPath];
+  assert.deepEqual(afterTyped, moved, "a typed create changes no other file");
   console.log(JSON.stringify({
     moved_link_updates: planned,
+    typed_note: meetingPath,
     daily_revision: sha256(encode(daily)),
     unchanged_files: Object.keys(original).filter((path) => finalFiles[path] === original[path]).length,
     recovery_records: recoveries.records?.length ?? recoveries,

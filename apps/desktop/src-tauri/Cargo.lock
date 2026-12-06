@@ -3063,6 +3063,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-profile"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-retrieval"
 version = "0.1.0"
 dependencies = [
@@ -3107,7 +3115,9 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "cap-tempfile",
+ "jiff 1.1.0",
  "pkm-core",
+ "pkm-profile",
  "pkm-retrieval",
  "rustix",
  "schemars 1.2.3",

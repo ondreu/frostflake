@@ -3,7 +3,7 @@ use std::{env, io, path::PathBuf, sync::Arc};
 use pkm_core::{EditError, Note, Revision};
 use pkm_sync_native::{ConflictCopy, FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, RecoveryReport,
+    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, NoteTypes, RecoveryReport,
     RecoverySummary, SearchPage, Vault, VaultError,
 };
 use serde::Serialize;
@@ -178,6 +178,15 @@ async fn sync_conflicts(
     vault_task(move || pkm_sync_native::conflict_copies(&vault)).await
 }
 
+/// The vault profile's note types; a batch item of kind `create_note`
+/// creates one. Available in read-only mode, where no type is available.
+#[tauri::command]
+async fn note_types(session: tauri::State<'_, Session>) -> Result<NoteTypes, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    let can_create = session.allow_write && vault.can_batch();
+    vault_task(move || vault.note_types(can_create)).await
+}
+
 /// Plans a batch without writing; available in read-only mode too.
 #[tauri::command]
 async fn preview_batch(
@@ -244,13 +253,14 @@ struct Arguments {
     vault: PathBuf,
     allow_write: bool,
     sync: Option<PathBuf>,
+    profile: Option<PathBuf>,
 }
 
 fn arguments() -> io::Result<Arguments> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: pkm-desktop VAULT [--allow-write] [--sync SETTINGS_FILE]",
+            "usage: pkm-desktop VAULT [--allow-write] [--sync SETTINGS_FILE] [--profile PROFILE_FILE]",
         )
     };
     let mut args = env::args_os().skip(1);
@@ -262,12 +272,16 @@ fn arguments() -> io::Result<Arguments> {
         vault: vault.into(),
         allow_write: false,
         sync: None,
+        profile: None,
     };
     while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--allow-write") if !parsed.allow_write => parsed.allow_write = true,
             Some("--sync") if parsed.sync.is_none() => {
                 parsed.sync = Some(args.next().ok_or_else(invalid)?.into());
+            }
+            Some("--profile") if parsed.profile.is_none() => {
+                parsed.profile = Some(args.next().ok_or_else(invalid)?.into());
             }
             _ => return Err(invalid()),
         }
@@ -290,6 +304,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         resolve_citation,
         preview_batch,
         apply_batch,
+        note_types,
         sync_status,
         sync_conflicts
     ])
@@ -334,6 +349,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         vault: path,
         allow_write,
         sync,
+        profile,
     } = arguments()?;
     // Take the replica before anything else, so a second owner fails fast.
     let sync = match sync {
@@ -351,6 +367,14 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         session_state("PKM_BATCH_STATE"),
         session_state("PKM_TEST_RECOVERY_STATE"),
     )?;
+    // The vault profile lives in app config, outside the vault, shared with MCP.
+    if let Some(profile) = pkm_vault_fs::find_profile(&path, profile.as_deref())? {
+        eprintln!(
+            "pkm-desktop: vault profile {}",
+            pkm_vault_fs::profile_hash(&profile)
+        );
+        vault.set_profile(profile);
+    }
     let mut audit_log = None;
     if let Some(log) = session_state("PKM_AUDIT_LOG") {
         let log = Arc::new(pkm_vault_fs::FileAuditLog::open(log, &path)?);
