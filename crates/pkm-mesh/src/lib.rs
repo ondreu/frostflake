@@ -551,7 +551,7 @@ impl Replica {
             .filter(|id| self.versions[id].content.is_some())
             .collect();
         let first = *live.first()?;
-        let shown = self.versions[&first].path.clone();
+        let shown = self.spelling(&live);
         let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
         if live.len() == 1 {
             return Some((shown, content(&first).to_vec(), Vec::new()));
@@ -560,6 +560,27 @@ impl Replica {
             return Some((shown, merged, Vec::new()));
         }
         Some((shown, content(&first).to_vec(), live[1..].to_vec()))
+    }
+
+    /// The spelling a path is shown under when its live heads disagree: a
+    /// spelling that differs from their common ancestor's is a deliberate
+    /// rename (by case) and wins over the old one; among several, and
+    /// without an ancestor, the lowest version ID decides.
+    fn spelling(&self, live: &[VersionId]) -> String {
+        let path = |id: &VersionId| &self.versions[id].path;
+        let first = path(&live[0]);
+        if live.iter().all(|id| path(id) == first) {
+            return first.clone();
+        }
+        let Some(base) = self.merge_base(live) else {
+            return first.clone();
+        };
+        let old = path(&base);
+        live.iter()
+            .map(path)
+            .find(|spelling| *spelling != old)
+            .unwrap_or(first)
+            .clone()
     }
 
     fn merge(&self, path: &str, live: &[VersionId]) -> Option<Vec<u8>> {

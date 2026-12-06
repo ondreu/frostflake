@@ -197,14 +197,17 @@ server path uses), so on every platform those spellings are one file:
   spelling, and the other is a conflict copy named after that spelling.
 - Writing another spelling of an existing note renames it (a rename by case
   in Explorer), and deleting any spelling deletes it.
-- Known limits: when a rename by case is concurrent with an edit, the
-  merged note shows the spelling of the lowest-ID head, so the rename may
-  not survive; and folders that differ only in spelling (`Notes/` and
-  `notes/`) hold distinct files, so writing them to disk must use one
-  folder spelling. Both belong to the step that writes views to disk.
+- When heads disagree on spelling, a spelling that differs from their
+  common ancestor's wins (a rename by case concurrent with an edit keeps
+  both); otherwise the lowest version ID decides.
+- Known limit: folders that differ only in spelling (`Notes/` and
+  `notes/`) hold distinct files, so writing views to disk must use one
+  folder spelling. That belongs to the step that writes views to disk.
 - Tests: `names_differing_only_in_case_or_unicode_form_are_one_file`,
   `a_rename_by_case_only_is_one_file_with_the_new_spelling`,
-  `a_case_rename_concurrent_with_an_edit_merges`, and the random schedules,
+  `a_case_rename_concurrent_with_an_edit_keeps_both` (eight texts, so both
+  ID orders occur; it fails when the lowest ID picks the spelling), and the
+  random schedules,
   which now mix spellings and check that no view shows two files with one
   identity. Without folding, all four fail.
 

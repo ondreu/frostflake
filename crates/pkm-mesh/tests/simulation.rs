@@ -574,15 +574,26 @@ fn a_rename_by_case_only_is_one_file_with_the_new_spelling() {
 }
 
 #[test]
-fn a_case_rename_concurrent_with_an_edit_merges() {
-    let mut devices = vec![Replica::new("a"), Replica::new("b")];
-    write(&mut devices[0], "Plan.md", "one\ntwo\nthree\n");
-    settle(&mut devices);
-    write(&mut devices[0], "plan.md", "one\ntwo\nthree\n");
-    write(&mut devices[1], "Plan.md", "one\ntwo\nthree\nfour\n");
-    settle(&mut devices);
-    assert_converged(&devices);
-    let view = devices[0].view();
-    assert_eq!(view.len(), 1, "{:?}", view.keys().collect::<Vec<_>>());
-    assert_eq!(view.values().next().unwrap(), b"one\ntwo\nthree\nfour\n");
+fn a_case_rename_concurrent_with_an_edit_keeps_both() {
+    // Several texts, so the renamed head's ID is sometimes the lower one
+    // and sometimes the higher one.
+    for round in 0..8 {
+        let base = format!("round {round}\ntwo\nthree\n");
+        let edited = format!("{base}four\n");
+        let mut devices = vec![Replica::new("a"), Replica::new("b")];
+        write(&mut devices[0], "Plan.md", &base);
+        settle(&mut devices);
+        write(&mut devices[0], "plan.md", &base);
+        write(&mut devices[1], "Plan.md", &edited);
+        settle(&mut devices);
+        assert_converged(&devices);
+        let view = devices[0].view();
+        // The edit merges in, and the rename by case is kept.
+        assert_eq!(
+            view.keys().collect::<Vec<_>>(),
+            vec!["plan.md"],
+            "round {round}"
+        );
+        assert_eq!(view["plan.md"], edited.as_bytes(), "round {round}");
+    }
 }
