@@ -33,6 +33,8 @@ export type SyncStatus = {
   too_large: string[];
   /** Web only: another tab of this browser syncs the vault; this one waits. */
   other_tab: boolean;
+  /** Web only: files the last round read to learn their revision. */
+  files_read: number;
 };
 
 type Round = {
@@ -113,7 +115,10 @@ function checkName(name: string) {
 }
 
 /** The engine's view of this browser: the vault, the state folder, and fetch. */
-export function syncHost(vault: OpfsStore, state: OpfsSyncState, maxFileBytes: number | null): SyncHost {
+export function syncHost(
+  vault: OpfsStore, state: OpfsSyncState, maxFileBytes: number | null,
+): SyncHost & { takeReads(): number } {
+  let reads = 0;
   let oversized: string[] = [];
   // Revisions by path, reused while a file's size and modification time
   // stay the same, so a round reads only files that changed. Every write
@@ -138,6 +143,7 @@ export function syncHost(vault: OpfsStore, state: OpfsSyncState, maxFileBytes: n
           continue;
         }
         const bytes = await vault.readBytes(file.path);
+        reads += 1;
         // Deleted between the listing and the read: the next round sees it.
         if (bytes === null) continue;
         const revision = await sha256(bytes);
@@ -150,6 +156,12 @@ export function syncHost(vault: OpfsStore, state: OpfsSyncState, maxFileBytes: n
     },
     async oversized() {
       return oversized;
+    },
+    /** Files read for their revision since the last call. */
+    takeReads() {
+      const count = reads;
+      reads = 0;
+      return count;
     },
     async read(path) {
       const bytes = await vault.readBytes(path);
@@ -187,6 +199,63 @@ export function syncHost(vault: OpfsStore, state: OpfsSyncState, maxFileBytes: n
   };
 }
 
+/** Runs the engine's steps, on this thread or in a worker. */
+export interface SyncRunner {
+  /** One round; `reads` counts files read for their revision. */
+  round(settingsJson: string, nowMs: number): Promise<{ outcome: string; reads: number }>;
+  wait(settingsJson: string, after: number, seconds: number): Promise<boolean>;
+}
+
+/** Runs the engine on this thread, over `host`. */
+export function localRunner(host: SyncHost & { takeReads(): number }): SyncRunner {
+  return {
+    async round(settingsJson, nowMs) {
+      await loadSyncModule();
+      host.takeReads();
+      const outcome = await syncOnce(settingsJson, host, nowMs);
+      return { outcome, reads: host.takeReads() };
+    },
+    async wait(settingsJson, after, seconds) {
+      await loadSyncModule();
+      return waitForChanges(settingsJson, host, after, seconds);
+    },
+  };
+}
+
+/** Where the vault and its sync state live in OPFS. */
+export type SyncLocation = { vault: string; state: string; maxFileBytes: number | null };
+
+/**
+ * Runs the engine in a dedicated worker (`sync-worker.ts`), so hashing,
+ * encryption, and merging never block the page. The worker opens the
+ * same OPFS folders; Web Locks keep its writes and editor saves apart.
+ */
+export function workerRunner(location: SyncLocation): SyncRunner {
+  const worker = new Worker(new URL("./sync-worker.ts", import.meta.url), { type: "module" });
+  let next = 0;
+  const waiting = new Map<number, { resolve: (value: never) => void; reject: (error: Error) => void }>();
+  worker.onmessage = (event: MessageEvent<{ id: number; value?: unknown; error?: string }>) => {
+    const call = waiting.get(event.data.id);
+    if (!call) return;
+    waiting.delete(event.data.id);
+    if (event.data.error === undefined) call.resolve(event.data.value as never);
+    else call.reject(new Error(event.data.error));
+  };
+  worker.onerror = (event) => {
+    for (const call of waiting.values()) call.reject(new Error(`the sync worker failed: ${event.message}`));
+    waiting.clear();
+  };
+  const call = <T>(message: object) => new Promise<T>((resolve, reject) => {
+    const id = next++;
+    waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+    worker.postMessage({ id, location, ...message });
+  });
+  return {
+    round: (settingsJson, nowMs) => call({ op: "round", settingsJson, nowMs }),
+    wait: (settingsJson, after, seconds) => call({ op: "wait", settingsJson, after, seconds }),
+  };
+}
+
 export type Timing = { debounceMs: number; intervalMs: number; minBackoffMs: number; maxBackoffMs: number; pollSeconds: number };
 export const TIMING: Timing = { debounceMs: 500, intervalMs: 30_000, minBackoffMs: 1000, maxBackoffMs: 60_000, pollSeconds: 25 };
 
@@ -211,13 +280,13 @@ export class WebSync {
   private listeners = new Set<() => void>();
   private settingsJson: string;
 
-  constructor(private settings: SyncSettings, private host: SyncHost, private timing: Timing = TIMING) {
+  constructor(private settings: SyncSettings, private runner: SyncRunner, private timing: Timing = TIMING) {
     this.settingsJson = JSON.stringify(settings);
     this.backoff = timing.minBackoffMs;
     this.status = {
       state: "starting", device: settings.device, server_sequence: 0, pending: false,
       last_success_seconds_ago: null, last_error: null, retry_in_seconds: null, rewound: false,
-      rounds: 0, pulled: 0, pushed: 0, recent_conflicts: [], too_large: [], other_tab: false,
+      rounds: 0, pulled: 0, pushed: 0, recent_conflicts: [], too_large: [], other_tab: false, files_read: 0,
     };
   }
 
@@ -309,8 +378,9 @@ export class WebSync {
     this.changed();
     let next = this.timing.intervalMs;
     try {
-      await loadSyncModule();
-      const outcome = JSON.parse(await syncOnce(this.settingsJson, this.host, Date.now())) as Outcome;
+      const { outcome: json, reads } = await this.runner.round(this.settingsJson, Date.now());
+      const outcome = JSON.parse(json) as Outcome;
+      this.status.files_read = reads;
       if ("ok" in outcome) {
         const round = outcome.ok;
         this.syncedWrites = writesBefore;
@@ -359,8 +429,7 @@ export class WebSync {
     let backoff = this.timing.minBackoffMs;
     while (!this.stopped) {
       try {
-        await loadSyncModule();
-        const news = await waitForChanges(this.settingsJson, this.host, this.status.server_sequence, this.timing.pollSeconds);
+        const news = await this.runner.wait(this.settingsJson, this.status.server_sequence, this.timing.pollSeconds);
         backoff = this.timing.minBackoffMs;
         if (news && !this.stopped) {
           const rounds = this.status.rounds;

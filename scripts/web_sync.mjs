@@ -179,21 +179,20 @@ try {
   assert.deepEqual(first["Attachments/map.png"], picture);
 
   // 1b. A round with nothing new reads no file: revisions come from a cache
-  // keyed by size and modification time.
-  const reads = await tab.evaluate(async () => {
-    const { store, sync } = window.pkmSpike;
-    const read = store.readBytes.bind(store);
-    let count = 0;
-    store.readBytes = (path) => { count += 1; return read(path); };
+  // keyed by size and modification time. The engine runs in a worker.
+  const idle = await tab.evaluate(async () => {
+    const { sync } = window.pkmSpike;
     const rounds = sync.current().rounds;
     sync.notifyWrite();
     while (sync.current().rounds === rounds || sync.current().state !== "idle") {
       await new Promise((done) => setTimeout(done, 50));
     }
-    store.readBytes = read;
-    return count;
+    return sync.current();
   });
-  assert.equal(reads, 0, "an idle round read files");
+  assert.equal(idle.files_read, 0, "an idle round read files");
+  const workers = await tab.evaluate(() => performance.getEntriesByType("resource")
+    .filter((entry) => entry.initiatorType === "other" || /sync-worker/.test(entry.name)).map((entry) => entry.name));
+  assert.ok(workers.some((name) => /sync-worker/.test(name)), `no sync worker loaded: ${workers}`);
 
   // 2. A browser edit, through the same revision-checked write path as the
   // editor, reaches the laptop.
@@ -346,7 +345,7 @@ try {
     !/Failed to load resource|ERR_CONNECTION_REFUSED|sync\.example\.test/.test(text)), []);
 
   console.log(`Web sync passed (${options.browser}): first pull with exact bytes (BOM note, ` +
-    `70 KB attachment), idle round without reads, browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
+    `70 KB attachment), engine in a worker, idle round without reads, browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
     "backoff while a write fails, one syncing tab with handover, offline retry keeping the edit, conflict copy on both devices, no CSP violations, no secrets in status or page");
 } finally {
   await page.browser?.close();

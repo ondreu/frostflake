@@ -274,7 +274,9 @@ the scan is a safety net there.
   (wasm-bindgen) runs the same engine and API code as native clients; the
   page supplies a host object (`apps/web/src/sync.ts`) with the OPFS
   replica, a state folder in OPFS outside the vault (`rust-pkm-sync/`), and
-  `fetch`, and schedules rounds like the native `SyncService` (debounce,
+  `fetch`, and schedules rounds like the native `SyncService`; the engine
+  itself runs in a dedicated worker (`apps/web/src/sync-worker.ts`), so
+  hashing, encryption, and merging never block the page (debounce,
   long poll, interval, backoff). Writes are revision-checked under the same
   Web Locks as editor saves. One tab per browser syncs a vault (a Web
   Lock); other tabs send it their writes over a BroadcastChannel and take

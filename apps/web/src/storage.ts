@@ -40,11 +40,11 @@ function segments(path: string): string[] {
 
 export class OpfsStore implements NoteStore {
   readonly kind = "opfs";
-  constructor(private root: FileSystemDirectoryHandle, private core: Core) {}
+  constructor(private root: FileSystemDirectoryHandle, private core: Core, readonly name: string) {}
 
   static async open(core: Core, name = "rust-pkm-spike"): Promise<OpfsStore> {
     const origin = await navigator.storage.getDirectory();
-    return new OpfsStore(await origin.getDirectoryHandle(name, { create: true }), core);
+    return new OpfsStore(await origin.getDirectoryHandle(name, { create: true }), core, name);
   }
 
   private async parent(path: string, create: boolean) {

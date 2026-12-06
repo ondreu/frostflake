@@ -6,7 +6,7 @@ import "../../desktop/src/style.css";
 import { browserHost } from "./browser-host.ts";
 import { loadCore } from "./core.ts";
 import { OpfsStore, openStore, type NoteStore } from "./storage.ts";
-import { OpfsSyncState, WebSync, syncHost, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
+import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
 
 /** Provisional sync settings and status until the designed UI replaces it. */
 function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSync) => void }) {
@@ -19,8 +19,9 @@ function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSy
   async function start() {
     try {
       const parsed = JSON.parse(settings) as SyncSettings;
-      const state = await OpfsSyncState.open(`vault-${parsed.vault_id}`);
-      const sync = new WebSync(parsed, syncHost(store as OpfsStore, state, DEFAULT_MAX_FILE_BYTES));
+      const sync = new WebSync(parsed, workerRunner({
+        vault: (store as OpfsStore).name, state: `vault-${parsed.vault_id}`, maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+      }));
       sync.subscribe(() => setStatus(sync.current()));
       sync.start();
       onStart(sync);
