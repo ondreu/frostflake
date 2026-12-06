@@ -38,6 +38,9 @@ pub struct Server {
     store: Store,
     events: Mutex<HashMap<VaultId, broadcast::Sender<u64>>>,
     allowed_hosts: Vec<String>,
+    /// Web app origins (`https://app.example.com`) that may call the API
+    /// from a browser. Requests carrying any other `Origin` are refused.
+    allowed_origins: Vec<String>,
     /// Set once the process is stopping: open long polls and event streams
     /// end at once, so a graceful shutdown does not wait for them.
     stopping: tokio::sync::watch::Sender<bool>,
@@ -60,8 +63,26 @@ impl Server {
             store,
             events: Mutex::new(HashMap::new()),
             allowed_hosts: hosts,
+            allowed_origins: Vec::new(),
             stopping: tokio::sync::watch::Sender::new(false),
         })
+    }
+
+    /// Like [`Server::new`], and browsers on `origins` (scheme, host, and
+    /// port, such as `https://app.example.com`) may call the API. Tokens
+    /// travel in the `Authorization` header, never in cookies, so allowing
+    /// an origin grants nothing without a device token.
+    pub fn with_origins(
+        store: Store,
+        allowed_hosts: Vec<String>,
+        origins: Vec<String>,
+    ) -> Arc<Self> {
+        let mut server = Arc::into_inner(Self::new(store, allowed_hosts)).expect("a new server");
+        server.allowed_origins = origins
+            .into_iter()
+            .map(|origin| origin.trim_end_matches('/').to_ascii_lowercase())
+            .collect();
+        Arc::new(server)
     }
 
     /// Ends open long polls and event streams; call it when shutdown starts.
@@ -116,20 +137,56 @@ pub fn router(server: Arc<Server>) -> Router {
         .with_state(server)
 }
 
-/// Refuses requests for other host names (DNS rebinding) and marks every
-/// response unbuffered for reverse proxies.
+/// Refuses requests for other host names (DNS rebinding) and from web
+/// origins that are not allowed, answers CORS preflights for allowed ones,
+/// and marks every response unbuffered for reverse proxies.
 async fn check_host(State(server): State<Arc<Server>>, request: Request, next: Next) -> Response {
     let host = request
         .headers()
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
         .map(|host| strip_port(host).to_ascii_lowercase());
-    let mut response = if host.is_some_and(|host| server.allowed_hosts.contains(&host)) {
-        next.run(request).await
-    } else {
+    // `None`: no Origin header, as from native clients.
+    let origin = request.headers().get(header::ORIGIN).map(|value| {
+        value
+            .to_str()
+            .ok()
+            .map(|origin| origin.to_ascii_lowercase())
+            .filter(|origin| server.allowed_origins.contains(origin))
+    });
+    let mut response = if !host.is_some_and(|host| server.allowed_hosts.contains(&host)) {
         error(StatusCode::MISDIRECTED_REQUEST, "unknown_host")
+    } else if let Some(None) = origin {
+        error(StatusCode::FORBIDDEN, "unknown_origin")
+    } else if request.method() == axum::http::Method::OPTIONS && origin.is_some() {
+        let mut preflight = StatusCode::NO_CONTENT.into_response();
+        let headers = preflight.headers_mut();
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("authorization, content-type"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+        preflight
+    } else {
+        next.run(request).await
     };
-    response.headers_mut().insert(
+    let headers = response.headers_mut();
+    if let Some(Some(origin)) = origin
+        && let Ok(value) = HeaderValue::from_str(&origin)
+    {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
+    if !server.allowed_origins.is_empty() {
+        headers.insert(header::VARY, HeaderValue::from_static("origin"));
+    }
+    headers.insert(
         HeaderName::from_static("x-accel-buffering"),
         HeaderValue::from_static("no"),
     );

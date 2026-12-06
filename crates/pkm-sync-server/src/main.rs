@@ -7,8 +7,11 @@
 //!                                   with --token-file the token goes to a new
 //!                                   private file (mode 0600) instead
 //!   revoke-device DEVICE
-//!   serve ADDRESS [--allowed-host HOST]...
-//!                                   (also PKM_SYNC_ALLOWED_HOSTS, comma-separated)
+//!   serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]...
+//!                                   (also PKM_SYNC_ALLOWED_HOSTS and
+//!                                   PKM_SYNC_ALLOWED_ORIGINS, comma-separated);
+//!                                   an origin is a web app's scheme, host, and
+//!                                   port, such as https://app.example.com
 //!
 //! STATE is a private directory (mode 0700 on Unix) on the server's disk.
 
@@ -25,7 +28,7 @@ fn usage() -> ExitCode {
         "usage: pkm-sync-server STATE create-vault\n       \
          pkm-sync-server STATE add-device VAULT NAME [--token-file FILE]\n       \
          pkm-sync-server STATE revoke-device DEVICE\n       \
-         pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]..."
+         pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]..."
     );
     ExitCode::from(2)
 }
@@ -119,21 +122,26 @@ async fn main() -> ExitCode {
                 return usage();
             };
             // PKM_SYNC_ALLOWED_HOSTS (comma-separated) suits containers.
-            let mut hosts: Vec<String> = std::env::var("PKM_SYNC_ALLOWED_HOSTS")
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim)
-                .filter(|host| !host.is_empty())
-                .map(String::from)
-                .collect();
+            let list = |name: &str| -> Vec<String> {
+                std::env::var(name)
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(String::from)
+                    .collect()
+            };
+            let mut hosts = list("PKM_SYNC_ALLOWED_HOSTS");
+            let mut origins = list("PKM_SYNC_ALLOWED_ORIGINS");
             let mut options = options.iter();
             while let Some(option) = options.next() {
                 match (option.as_str(), options.next()) {
                     ("--allowed-host", Some(host)) => hosts.push(host.clone()),
+                    ("--allowed-origin", Some(origin)) => origins.push(origin.clone()),
                     _ => return usage(),
                 }
             }
-            return serve(Server::new(store, hosts), address).await;
+            return serve(Server::with_origins(store, hosts, origins), address).await;
         }
         _ => return usage(),
     };

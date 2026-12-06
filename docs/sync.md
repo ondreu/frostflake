@@ -213,8 +213,13 @@ the scan is a safety net there.
     sequence when the head advances, and a heartbeat comment every 15
     seconds. Clients do not rely on `Last-Event-ID`: every connect and
     reconnect first reads `/changes`. Long polling is the fallback.
-- The same Host and Origin checks, body limit, and `X-Accel-Buffering: no`
-  as `pkm-mcp --http`. Behind Caddy, SSE needs `flush_interval -1`, no
+- The same Host check, body limit, and `X-Accel-Buffering: no` as
+  `pkm-mcp --http`. Browsers reach the server through CORS: only origins
+  listed with `--allowed-origin` or `PKM_SYNC_ALLOWED_ORIGINS` get CORS
+  headers and preflight answers, and a request with any other `Origin`
+  header is refused with `unknown_origin`. Device tokens travel in the
+  `Authorization` header, never in cookies, so an allowed origin grants
+  nothing without a token. Behind Caddy, SSE needs `flush_interval -1`, no
   compression for `text/event-stream`, and timeouts longer than the long
   poll; `docs/mcp-http.md` will gain the sync server block, tested with a
   proxy restart, 502 and 504 responses, reconnect storms, and a slow client

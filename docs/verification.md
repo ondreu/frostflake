@@ -20,7 +20,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | MCP over HTTP | `scripts/smoke_mcp_http.py` | Tokens, Host and Origin checks, sessions, per-client scopes |
 | Crash points | `scripts/crash_mcp.py` | Process aborts at 9 points of a write; old-or-new bytes, `--check`, replay |
 | Sync failures | `scripts/sync_fault_mcp.py` | fsync failures at 8 points |
-| Sync server | `scripts/smoke_sync_server.py` | Auth, blobs, compare-and-swap, replay, groups, paging, rewound history, long poll, SSE, prompt shutdown with open long polls and SSE, restart |
+| Sync server | `scripts/smoke_sync_server.py` | Auth, blobs, compare-and-swap, replay, groups, paging, rewound history, long poll, SSE, prompt shutdown with open long polls and SSE, restart, CORS origin allowlist (preflight, allowed and refused origins) |
 | Two vaults | `scripts/sync_two_vaults.py` | Two client processes through a real server: notes and attachments (image, non-UTF-8 note, 5 MiB PDF) byte for byte, hidden files untouched, merge, conflict copies for a note and an attachment, a file over the size limit kept on its device and reported, rename, delete, latency |
 | MCP with sync | `scripts/sync_mcp.py` | `pkm-mcp --sync` with a server behind HTTPS with a private CA (a client without the CA refuses it) and a second device; tokens written by `add-device --token-file`, never printed; one owner per replica, background pull, edits both ways within seconds (long poll), server outage with warnings and retries, conflict copy in `sync_status` and `list_sync_conflicts`, scopes, no secrets in output, `sync` audit entries |
 | Power cut (kills) | `scripts/power_cut.py --cut kill` | The power-cut harness itself, with process kills |

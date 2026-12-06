@@ -42,8 +42,8 @@ def device(binary, state, vault, name):
 
 
 class Server:
-    def __init__(self, binary, state):
-        self.process = subprocess.Popen([binary, state, "serve", "127.0.0.1:0"],
+    def __init__(self, binary, state, *options):
+        self.process = subprocess.Popen([binary, state, "serve", "127.0.0.1:0", *options],
                                         stderr=subprocess.PIPE, text=True)
         line = self.process.stderr.readline()
         self.port = int(re.search(r":(\d+)$", line.strip()).group(1))
@@ -59,9 +59,9 @@ class Client:
         self.port, self.vault, self.token = port, vault, token
         self.host = host or f"127.0.0.1:{port}"
 
-    def request(self, method, path, body=None, raw=False, timeout=30):
+    def request(self, method, path, body=None, raw=False, timeout=30, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        headers = {"Host": self.host}
+        headers = {"Host": self.host, **(headers or {})}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         if body is not None and not raw:
@@ -250,18 +250,44 @@ def main(binary):
         finally:
             server.stop()
 
-        # Restart: everything is still there.
-        server = Server(binary, state)
+        # Restart: everything is still there. This time a web app origin
+        # may call the API from a browser (CORS); other origins may not.
+        app = "https://app.example.test"
+        server = Server(binary, state, "--allowed-origin", app + "/")
         try:
             client = Client(server.port, vault, token)
-            status, heads, _ = client.request("GET", "/heads")
+            status, heads, response = client.request("GET", "/heads")
             assert heads["sequence"] == 7 and len(heads["heads"]) == 6, heads
+            assert response.getheader("Access-Control-Allow-Origin") is None
             status, stored, _ = client.request("GET", f"/blobs/{blob}", raw=True)
             assert stored == data
+
+            preflight = {"Origin": app, "Access-Control-Request-Method": "PUT",
+                         "Access-Control-Request-Headers": "authorization,content-type"}
+            status, body, response = Client(server.port, vault, None).request(
+                "OPTIONS", f"/blobs/{blob}", headers=preflight)
+            assert status == 204, (status, body)
+            assert response.getheader("Access-Control-Allow-Origin") == app
+            assert "PUT" in response.getheader("Access-Control-Allow-Methods")
+            assert "authorization" in response.getheader("Access-Control-Allow-Headers")
+            status, heads, response = client.request("GET", "/heads", headers={"Origin": app})
+            assert status == 200 and heads["sequence"] == 7, (status, heads)
+            assert response.getheader("Access-Control-Allow-Origin") == app
+            assert response.getheader("Vary") == "origin"
+            # Without a token an allowed origin gets nothing more than anyone.
+            status, body, response = Client(server.port, vault, None).request(
+                "GET", "/heads", headers={"Origin": app})
+            assert (status, body) == (404, {"error": "not_found"}), (status, body)
+            for other in ("https://evil.example", "http://app.example.test", "null"):
+                for method, headers in (("GET", {"Origin": other}),
+                                        ("OPTIONS", {**preflight, "Origin": other})):
+                    status, body, response = client.request(method, "/heads", headers=headers)
+                    assert (status, body) == (403, {"error": "unknown_origin"}), (other, status, body)
+                    assert response.getheader("Access-Control-Allow-Origin") is None
         finally:
             server.stop()
     print("Sync server smoke passed: auth, Host, blobs, push, replay, conflict, groups, "
-          "paging, rewound history, long poll, SSE, prompt shutdown, restart")
+          "paging, rewound history, long poll, SSE, prompt shutdown, restart, CORS origins")
 
 
 if __name__ == "__main__":

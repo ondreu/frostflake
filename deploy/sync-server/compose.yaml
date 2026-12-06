@@ -21,6 +21,9 @@ services:
     environment:
       # Host names the server answers to, besides localhost.
       PKM_SYNC_ALLOWED_HOSTS: ${SYNC_HOST:?set SYNC_HOST in .env}
+      # Web app addresses allowed to sync from a browser (comma-separated),
+      # such as https://notes.example.com; empty allows none.
+      PKM_SYNC_ALLOWED_ORIGINS: ${SYNC_WEB_ORIGINS:-}
     volumes:
       - sync-data:/data
     # Not published: only Caddy reaches it.

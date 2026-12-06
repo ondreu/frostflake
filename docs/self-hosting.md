@@ -102,7 +102,19 @@ Leave out `ca_file` with a public certificate. `max_file_mb` (default 100,
 0 for no limit) keeps larger files on the device; see `docs/sync.md`,
 "Size limit". `pkm-sync-client` takes the same values as flags
 (`--ca-file`, `--max-file-mb`). The desktop app takes the same file as
-`--sync`; web and Android, and pairing by QR code, come later.
+`--sync`; Android and pairing by QR code come later.
+
+The web app syncs from the browser, which only talks to servers its own
+address is allowed for. Add the address you open the web app at to `.env`
+(several separated by commas) and run `docker compose up -d` again:
+
+```sh
+SYNC_WEB_ORIGINS=https://notes.example.com
+```
+
+A browser cannot be given `ca_file`: with `SYNC_TLS=internal`, either
+install Caddy's root certificate in the browser's or system's trust store,
+or use a public certificate.
 
 ## 4. Backups
 
@@ -163,7 +175,8 @@ docker run -d --name pkm-sync -p 127.0.0.1:8080:8080 \
 
 Put your own reverse proxy with TLS in front of it. It must pass the `Host`
 header through, and `PKM_SYNC_ALLOWED_HOSTS` (comma-separated) must list the
-name clients use; other names are refused. Do not buffer responses (the
+name clients use; other names are refused. `PKM_SYNC_ALLOWED_ORIGINS`
+lists web app addresses allowed to sync from a browser. Do not buffer responses (the
 server sends `X-Accel-Buffering: no`) and allow requests of at least 30
 seconds, for long polls. A bind mount instead of a volume must be owned by
 user 10001 with mode 700.
@@ -183,5 +196,8 @@ user 10001 with mode 700.
   `HOME=/volume1/docker/pkm-sync docker compose ...`.
 - **`the input device is not a TTY`.** Add `-T` after `exec` or `run`, as
   in the commands above.
+- **`unknown_origin` (HTTP 403), or a CORS error in the browser.** The web
+  app's address is not in `SYNC_WEB_ORIGINS`; it must match exactly,
+  including `https://` and any port.
 - **Port already in use.** Set `SYNC_HTTPS_PORT` and `SYNC_HTTP_PORT` in
   `.env` (step 1).
