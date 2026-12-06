@@ -46,7 +46,10 @@ pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
-pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
+pub use recovery_report::{
+    PruneCandidate, PruneOptions, PruneReport, RecoveryReport, RecoveryStatus, RecoverySummary,
+    RecoveryVersion,
+};
 pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
 };

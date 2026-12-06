@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    EditReceipt, RecoveryReport, RecoveryStatus, RecoveryVersion, Vault, VaultError, linux_metadata,
+    EditReceipt, PruneCandidate, PruneOptions, PruneReport, RecoveryReport, RecoveryStatus,
+    RecoveryVersion, Vault, VaultError, audit::PlannedWrite, linux_metadata,
 };
 
 const JOURNAL: &str = "intent.json";
@@ -30,6 +31,8 @@ const APPLIED: &str = "applied";
 const ACKNOWLEDGED: &str = "acknowledged";
 /// Version of the evidence a review revision covers.
 const REVIEW_RULE: &str = "recovery-review-v2";
+/// Prefix of a record directory moved aside while it is being removed.
+const QUARANTINE: &str = "prune-";
 
 pub(super) struct RecoveryStore {
     state: Dir,
@@ -263,6 +266,7 @@ impl RecoveryStore {
         let mut reports = self
             .records()?
             .iter()
+            .filter(|record| record.readable(vault))
             .map(|record| record.report(vault))
             .collect::<Result<Vec<_>, _>>()?;
         reports.sort_by(|left, right| left.id.cmp(&right.id));
@@ -331,6 +335,7 @@ impl RecoveryStore {
         id: &str,
     ) -> Result<Option<RecoveryReport>, VaultError> {
         self.load(id)?
+            .filter(|record| record.readable(vault))
             .map(|record| record.report(vault))
             .transpose()
     }
@@ -341,7 +346,11 @@ impl RecoveryStore {
         id: &str,
         revision: &str,
     ) -> Result<RecoveryReport, VaultError> {
-        let record = self.load(id)?.ok_or(VaultError::RecoveryNotFound)?;
+        let record = self
+            .load(id)?
+            .filter(|record| record.readable(vault))
+            .ok_or(VaultError::RecoveryNotFound)?;
+        vault.check_write(&record.intent.path)?;
         let report = record.report(vault)?;
         if report.review_revision != revision {
             return Err(VaultError::RecoveryChanged);
@@ -362,9 +371,195 @@ impl RecoveryStore {
         sync_directory(&record.directory)?;
         record.report(vault)
     }
+
+    /// See [`Vault::prune_recovery`]. The caller holds the write locks.
+    pub(super) fn prune(
+        &self,
+        vault: &Vault,
+        options: &PruneOptions,
+        reason: Option<&str>,
+        now: std::time::SystemTime,
+    ) -> Result<PruneReport, VaultError> {
+        self.restore_quarantined()?;
+        let now_ms = now
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as i128);
+        let quiet_ms = options.quiet.as_millis() as i128;
+        // Every record of a path counts for "newest", readable or not.
+        let mut records: Vec<(i128, Prepared)> = self
+            .records()?
+            .into_iter()
+            .map(|record| Ok((record.created_ms()?, record)))
+            .collect::<io::Result<_>>()?;
+        records.sort_by(|(left_time, left), (right_time, right)| {
+            (&left.intent.path, std::cmp::Reverse(*left_time), &left.id).cmp(&(
+                &right.intent.path,
+                std::cmp::Reverse(*right_time),
+                &right.id,
+            ))
+        });
+        let mut candidates = Vec::new();
+        let mut kept_for_path = 0;
+        let mut previous_path: Option<PathBuf> = None;
+        for (_, record) in records {
+            if previous_path.as_ref() != Some(&record.intent.path) {
+                previous_path = Some(record.intent.path.clone());
+                kept_for_path = 0;
+            }
+            if kept_for_path < options.keep_per_path {
+                kept_for_path += 1;
+                continue;
+            }
+            if !record.readable(vault) {
+                continue;
+            }
+            let report = record.report(vault)?;
+            let last_modified = record.last_modified_ms()?;
+            // A modification time in the future disqualifies a record.
+            let quiet = last_modified <= now_ms && now_ms - last_modified >= quiet_ms;
+            if quiet && eligible(&report) {
+                candidates.push((record, report, last_modified));
+            }
+        }
+        let mut pruned = Vec::new();
+        let mut changed = Vec::new();
+        let mut listed = Vec::new();
+        for (record, report, last_modified) in candidates {
+            let writable = vault.check_write(&record.intent.path).is_ok();
+            let chosen = options
+                .only
+                .as_ref()
+                .is_none_or(|only| only.contains(&record.id));
+            if !options.dry_run && writable && chosen {
+                let base = record
+                    .intent
+                    .base_revision
+                    .parse()
+                    .map_err(|_| io::Error::other("invalid recovery base revision"))?;
+                let path = record.intent.path.to_string_lossy();
+                let removed = vault.audited(
+                    PlannedWrite {
+                        kind: "recovery_prune",
+                        batch: None,
+                        path: &path,
+                        new_path: None,
+                        base: Some(base),
+                        planned: report.proposed.revision(),
+                        start: 0,
+                        end: 0,
+                        inserted: 0,
+                        reason,
+                    },
+                    || self.remove(vault, &record, &report.review_revision),
+                    |_| Some(record.id.clone()),
+                );
+                match removed {
+                    Ok(()) => pruned.push(record.id.clone()),
+                    Err(VaultError::RecoveryChanged) => changed.push(record.id.clone()),
+                    Err(error) => return Err(error),
+                }
+            }
+            listed.push(PruneCandidate {
+                id: record.id.clone(),
+                path: record.intent.path.clone(),
+                status: report.status,
+                acknowledged: report.acknowledged,
+                last_modified_ms: u64::try_from(last_modified).unwrap_or(0),
+                writable,
+            });
+        }
+        Ok(PruneReport {
+            dry_run: options.dry_run,
+            candidates: listed,
+            pruned,
+            changed,
+        })
+    }
+
+    /// Moves the record aside, checks it again through its open directory,
+    /// and removes it, or moves it back when its evidence changed.
+    fn remove(&self, vault: &Vault, record: &Prepared, expected: &str) -> Result<(), VaultError> {
+        let quarantine = format!("{QUARANTINE}{}", record.id);
+        renameat_with(
+            &self.state,
+            record.id.as_str(),
+            &self.state,
+            quarantine.as_str(),
+            RenameFlags::NOREPLACE,
+        )
+        .map_err(io::Error::from)?;
+        sync_directory(&self.state)?;
+        let report = record.report(vault);
+        let unchanged = report
+            .as_ref()
+            .is_ok_and(|report| report.review_revision == expected && eligible(report));
+        if !unchanged {
+            renameat_with(
+                &self.state,
+                quarantine.as_str(),
+                &self.state,
+                record.id.as_str(),
+                RenameFlags::NOREPLACE,
+            )
+            .map_err(io::Error::from)?;
+            sync_directory(&self.state)?;
+            report?;
+            return Err(VaultError::RecoveryChanged);
+        }
+        self.state.remove_dir_all(&quarantine)?;
+        sync_directory(&self.state)?;
+        Ok(())
+    }
+
+    /// Moves back records left aside by a removal that stopped midway, so
+    /// they are judged again like any other record.
+    fn restore_quarantined(&self) -> io::Result<()> {
+        let mut restored = false;
+        for entry in self.state.entries()? {
+            let name = entry?.file_name();
+            let Some(id) = name.to_str().and_then(|name| name.strip_prefix(QUARANTINE)) else {
+                continue;
+            };
+            if !Uuid::try_parse(id).is_ok_and(|uuid| uuid.simple().to_string() == id) {
+                continue;
+            }
+            match renameat_with(&self.state, &name, &self.state, id, RenameFlags::NOREPLACE) {
+                Ok(()) => restored = true,
+                // A record with the same id exists; leave both for review.
+                Err(Errno::EXIST) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if restored {
+            sync_directory(&self.state)?;
+        }
+        Ok(())
+    }
 }
 
 impl Prepared {
+    fn readable(&self, vault: &Vault) -> bool {
+        self.intent
+            .path
+            .to_str()
+            .is_some_and(|path| vault.access.can_read(path))
+    }
+
+    /// The newest modification time among the record's files and the
+    /// directory itself, in milliseconds since the Unix epoch.
+    fn last_modified_ms(&self) -> io::Result<i128> {
+        let mut newest = millis(&self.directory.dir_metadata()?);
+        for entry in self.directory.entries()? {
+            newest = newest.max(millis(&entry?.metadata()?));
+        }
+        Ok(newest)
+    }
+
+    /// When the intent was written, to order a path's records.
+    fn created_ms(&self) -> io::Result<i128> {
+        Ok(millis(&self.directory.symlink_metadata(JOURNAL)?))
+    }
+
     fn verify_target(&self, directory: &Dir, name: &OsStr) -> Result<(), VaultError> {
         let (current, file) = read_entry(directory, name)?;
         if current.revision().to_string() != self.intent.base_revision {
@@ -549,6 +744,17 @@ fn read_entry(directory: &Dir, name: &OsStr) -> io::Result<(Note, File)> {
     let mut source = String::new();
     file.read_to_string(&mut source)?;
     Ok((Note::from_source(source), file))
+}
+
+fn millis(metadata: &Metadata) -> i128 {
+    i128::from(metadata.mtime()) * 1000 + i128::from(metadata.mtime_nsec()) / 1_000_000
+}
+
+/// `applied`, or `needs_review` with a current acknowledgment. `prepared`
+/// records are never removed, acknowledged or not.
+fn eligible(report: &RecoveryReport) -> bool {
+    report.status == RecoveryStatus::Applied
+        || (report.status == RecoveryStatus::NeedsReview && report.acknowledged)
 }
 
 fn snapshot_key(snapshot: &Snapshot) -> (FileId, String, &str) {
@@ -979,6 +1185,295 @@ mod tests {
         let report = vault.recovery_report(&prepared.id)?;
         assert_eq!(report.status, RecoveryStatus::Prepared);
         assert!(report.acknowledged);
+        Ok(())
+    }
+
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+    fn prune(
+        vault: &Vault,
+        keep_per_path: usize,
+        dry_run: bool,
+        after: std::time::Duration,
+    ) -> Result<PruneReport, VaultError> {
+        let options = PruneOptions {
+            quiet: 7 * DAY,
+            keep_per_path,
+            dry_run,
+            only: None,
+        };
+        let now = std::time::SystemTime::now() + after;
+        vault
+            .recovery
+            .as_ref()
+            .unwrap()
+            .prune(vault, &options, None, now)
+    }
+
+    /// Five applied edits of `other.md`, oldest first, and one late write
+    /// into the note's displaced inode.
+    fn history(
+        fixture: &Fixture,
+        vault: &Vault,
+    ) -> Result<(String, Vec<String>), Box<dyn std::error::Error>> {
+        fs::write(fixture.vault.join("other.md"), "# Other\n")?;
+        let mut ids = Vec::new();
+        for step in 0..5 {
+            let note = vault.read_note("other.md")?;
+            let receipt = vault.edit_note_with_receipt(
+                "other.md",
+                note.revision(),
+                0..0,
+                &format!("{step} "),
+            )?;
+            ids.push(receipt.recovery_id.unwrap());
+            // Distinct creation times order the records.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let base = vault.read_note(NAME)?;
+        let mut external = StdOptions::new()
+            .write(true)
+            .open(fixture.vault.join(NAME))?;
+        let late = vault
+            .edit_note_with_receipt(NAME, base.revision(), 0..base.source().len(), PROPOSED)?
+            .recovery_id
+            .unwrap();
+        external.set_len(0)?;
+        external.write_all(EXTERNAL.as_bytes())?;
+        external.sync_all()?;
+        Ok((late, ids))
+    }
+
+    fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files: Vec<_> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let bytes = fs::read(&path).unwrap();
+                (path, bytes)
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn pruning_keeps_new_quiet_and_unreviewed_records() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let (late, ids) = history(&fixture, &vault)?;
+        let notes = files(&fixture.vault);
+
+        // Nothing is quiet yet.
+        assert!(
+            prune(&vault, 0, true, std::time::Duration::ZERO)?
+                .candidates
+                .is_empty()
+        );
+        // After the quiet period the two oldest applied records of other.md
+        // are candidates; the newest three and the unreviewed record stay.
+        let listed = prune(&vault, 3, true, 8 * DAY)?;
+        let candidates: Vec<&str> = listed.candidates.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(candidates, [ids[1].as_str(), ids[0].as_str()]);
+        assert!(
+            listed
+                .candidates
+                .iter()
+                .all(|c| c.writable && c.status == RecoveryStatus::Applied)
+        );
+        assert!(listed.pruned.is_empty());
+        let unreviewed = prune(&vault, 0, true, 8 * DAY)?;
+        assert!(unreviewed.candidates.iter().all(|c| c.id != late));
+        assert_eq!(unreviewed.candidates.len(), 5);
+
+        // An acknowledged record becomes a candidate.
+        let review = vault.recovery_report(&late)?;
+        vault.acknowledge_recovery(&late, &review.review_revision)?;
+        assert!(
+            prune(&vault, 0, true, 8 * DAY)?
+                .candidates
+                .iter()
+                .any(|c| c.id == late)
+        );
+
+        // With `only`, removal is limited to the ids given.
+        let store = vault.recovery.as_ref().unwrap();
+        let limited = store.prune(
+            &vault,
+            &PruneOptions {
+                quiet: 7 * DAY,
+                keep_per_path: 0,
+                dry_run: false,
+                only: Some(vec![ids[0].clone()]),
+            },
+            None,
+            std::time::SystemTime::now() + 8 * DAY,
+        )?;
+        assert_eq!(limited.pruned, [ids[0].clone()]);
+        assert!(fixture.state.join(&ids[1]).exists());
+
+        // Removal takes only the listed records; notes are untouched.
+        let removed = prune(&vault, 3, false, 8 * DAY)?;
+        assert_eq!(removed.pruned, [ids[1].clone()]);
+        assert!(removed.changed.is_empty());
+        for id in &ids[..2] {
+            assert!(!fixture.state.join(id).exists());
+        }
+        for id in ids[2..].iter().chain([&late]) {
+            assert!(fixture.state.join(id).join(JOURNAL).exists());
+        }
+        assert_eq!(files(&fixture.vault), notes);
+        assert_eq!(vault.recovery_reports()?.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn pruning_refuses_future_times_and_restores_changed_or_interrupted_records()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let (_, ids) = history(&fixture, &vault)?;
+        let store = vault.recovery.as_ref().unwrap();
+
+        // A file dated in the future disqualifies its record.
+        let future = std::time::SystemTime::now() + 30 * DAY;
+        fs::File::options()
+            .write(true)
+            .open(fixture.state.join(&ids[0]).join(APPLIED))?
+            .set_modified(future)?;
+        let listed = prune(&vault, 3, true, 8 * DAY)?;
+        assert_eq!(listed.candidates.len(), 1);
+        assert_eq!(listed.candidates[0].id, ids[1]);
+
+        // A record whose evidence no longer matches is moved back.
+        let record = store.load(&ids[1])?.unwrap();
+        assert!(matches!(
+            store.remove(&vault, &record, "outdated"),
+            Err(VaultError::RecoveryChanged)
+        ));
+        assert!(fixture.state.join(&ids[1]).join(JOURNAL).exists());
+        assert!(
+            !fixture
+                .state
+                .join(format!("{QUARANTINE}{}", ids[1]))
+                .exists()
+        );
+
+        // A record left aside by an interrupted removal is restored and
+        // judged again.
+        fs::rename(
+            fixture.state.join(&ids[1]),
+            fixture.state.join(format!("{QUARANTINE}{}", ids[1])),
+        )?;
+        assert_eq!(vault.recovery_reports()?.len(), 5);
+        let listed = prune(&vault, 3, true, 8 * DAY)?;
+        assert_eq!(listed.candidates.len(), 1);
+        assert!(fixture.state.join(&ids[1]).join(JOURNAL).exists());
+        assert_eq!(vault.recovery_reports()?.len(), 6);
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_records_and_pruning_follow_scopes_and_are_audited()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        for folder in ["Team", "Private"] {
+            fs::create_dir(fixture.vault.join(folder))?;
+            fs::write(fixture.vault.join(folder).join("n.md"), "# Note\n")?;
+        }
+        let vault = fixture.open()?;
+        let mut ids = std::collections::BTreeMap::new();
+        for folder in ["Team", "Private"] {
+            let path = format!("{folder}/n.md");
+            let note = vault.read_note(&path)?;
+            let id = vault
+                .edit_note_with_receipt(&path, note.revision(), 0..0, "x")?
+                .recovery_id
+                .unwrap();
+            ids.insert(folder, id);
+        }
+
+        let mut scoped = vault.view()?;
+        scoped.set_scopes(
+            Some(crate::FolderScope::new(&["Team", "Private"])?),
+            Some(crate::FolderScope::new(&["Team"])?),
+        )?;
+        let log = fixture.root.path().join("audit.jsonl");
+        scoped.set_audit(
+            std::sync::Arc::new(crate::FileAuditLog::open(&log, &fixture.vault)?),
+            "pruner",
+            "vault",
+        );
+        let mut team_only = vault.view()?;
+        team_only.set_scopes(Some(crate::FolderScope::new(&["Team"])?), None)?;
+
+        // Records outside the read scope are invisible.
+        let visible: Vec<String> = team_only
+            .recovery_reports()?
+            .into_iter()
+            .map(|report| report.id)
+            .collect();
+        assert_eq!(visible, [ids["Team"].clone()]);
+        assert!(matches!(
+            team_only.recovery_report(&ids["Private"]),
+            Err(VaultError::RecoveryNotFound)
+        ));
+        let review = vault.recovery_report(&ids["Private"])?;
+        assert!(matches!(
+            team_only.acknowledge_recovery(&ids["Private"], &review.review_revision),
+            Err(VaultError::RecoveryNotFound)
+        ));
+        assert!(matches!(
+            scoped.acknowledge_recovery(&ids["Private"], &review.review_revision),
+            Err(VaultError::OutOfScope)
+        ));
+        let options = PruneOptions {
+            quiet: 7 * DAY,
+            keep_per_path: 0,
+            dry_run: false,
+            only: None,
+        };
+        let later = std::time::SystemTime::now() + 8 * DAY;
+        let store = vault.recovery.as_ref().unwrap();
+        let listed = store.prune(
+            &team_only,
+            &PruneOptions {
+                dry_run: true,
+                ..options.clone()
+            },
+            None,
+            later,
+        )?;
+        assert_eq!(listed.candidates.len(), 1);
+        assert_eq!(listed.candidates[0].id, ids["Team"]);
+
+        // Removal needs the write scope; a readable record outside it stays.
+        let removed = store.prune(&scoped, &options, Some("weekly cleanup"), later)?;
+        assert_eq!(removed.candidates.len(), 2);
+        assert_eq!(removed.pruned, [ids["Team"].clone()]);
+        let private = removed
+            .candidates
+            .iter()
+            .find(|c| c.id == ids["Private"])
+            .unwrap();
+        assert!(!private.writable);
+        assert!(fixture.state.join(&ids["Private"]).exists());
+        assert!(!fixture.state.join(&ids["Team"]).exists());
+
+        let records = crate::read_audit_log(&log)?;
+        assert_eq!(records.len(), 2);
+        for record in &records {
+            assert_eq!(record.kind, "recovery_prune");
+            assert_eq!(record.client, "pruner");
+            assert_eq!(record.path, "Team/n.md");
+            assert_eq!(record.reason.as_deref(), Some("weekly cleanup"));
+        }
+        assert_eq!(records[1].outcome.as_deref(), Some("applied"));
+        assert_eq!(
+            records[1].recovery_id.as_deref(),
+            Some(ids["Team"].as_str())
+        );
+        assert!(!fs::read_to_string(&log)?.contains("# Note"));
         Ok(())
     }
 }

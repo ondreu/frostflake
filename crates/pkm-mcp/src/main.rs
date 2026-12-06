@@ -125,6 +125,38 @@ struct AcknowledgeRecovery {
     review_revision: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PruneRecovery {
+    /// List candidates without removing anything. Defaults to true.
+    #[serde(default = "default_true")]
+    dry_run: bool,
+    /// Days every file of a record must have been unchanged. Defaults to 7.
+    #[serde(default = "default_quiet_days")]
+    quiet_days: u32,
+    /// The newest records of each path that are always kept. Defaults to 3.
+    #[serde(default = "default_keep")]
+    keep_per_path: usize,
+    /// Remove only these ids, normally the candidates a dry run listed.
+    /// Without it, every candidate found at removal time is removed.
+    ids: Option<Vec<String>>,
+    /// Why the records are removed, recorded in the audit log (one line, at
+    /// most 200 characters).
+    reason: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_quiet_days() -> u32 {
+    7
+}
+
+fn default_keep() -> usize {
+    3
+}
+
 #[derive(Serialize)]
 struct NoteSnapshot {
     path: String,
@@ -194,7 +226,12 @@ impl Server {
             tool_router.remove_route("apply_batch");
         }
         if !allow_write || !vault.can_recover() {
-            for name in ["list_recoveries", "read_recovery", "acknowledge_recovery"] {
+            for name in [
+                "list_recoveries",
+                "read_recovery",
+                "acknowledge_recovery",
+                "prune_recovery",
+            ] {
                 tool_router.remove_route(name);
             }
         }
@@ -461,6 +498,39 @@ impl Server {
                 .map_err(|_| {
                     ErrorData::internal_error("Recovery acknowledgment task failed", None)
                 })?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Remove old recovery records on request. Candidates are records that are applied, or needs_review and acknowledged, whose files have been unchanged for quiet_days, and that are not among the newest keep_per_path records of their note; prepared and unacknowledged records are never removed. With dry_run (the default) nothing is removed. Otherwise each candidate (only those in ids when given; pass the ids the dry run listed) inside the write scope is checked again and removed, and each removal is audited; records that changed meanwhile are listed in changed and kept. Notes are never touched.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn prune_recovery(
+        &self,
+        Parameters(PruneRecovery {
+            dry_run,
+            quiet_days,
+            keep_per_path,
+            ids,
+            reason,
+        }): Parameters<PruneRecovery>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let options = pkm_vault_fs::PruneOptions {
+            quiet: std::time::Duration::from_secs(u64::from(quiet_days) * 24 * 60 * 60),
+            keep_per_path,
+            dry_run,
+            only: ids,
+        };
+        let result =
+            tokio::task::spawn_blocking(move || vault.prune_recovery(&options, reason.as_deref()))
+                .await
+                .map_err(|_| ErrorData::internal_error("Recovery prune task failed", None))?;
         vault_result(result)
     }
 

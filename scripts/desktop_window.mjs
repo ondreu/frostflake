@@ -220,6 +220,15 @@ try {
   const recoveries = await mcp.tool("list_recoveries", {});
   await mcp.close();
 
+  // Cleanup lists records first; nothing in a fresh run is old enough, so
+  // nothing is offered for removal and the recovery state is unchanged.
+  const beforeCleanup = await files(state);
+  await window.click(await window.find("xpath", "//button[normalize-space()='Find old records']"));
+  await window.until(`return [...document.querySelectorAll('#recovery p[role=status]')]
+    .some((p) => p.textContent === 'No old records to remove.')`);
+  assert.equal(await window.run("return document.querySelector('#recovery .cleanup')"), null);
+  assert.deepEqual(await files(state), beforeCleanup, "listing old records changed the recovery state");
+
   // Search shows the ranking and each hit's title, headings, date, and archive flag.
   const beforeSearch = await files(vault);
   await window.type(await window.find("xpath", "//label[contains(., 'Search the vault')]/input"), "survey interviews");

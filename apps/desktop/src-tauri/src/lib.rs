@@ -98,6 +98,24 @@ async fn acknowledge_recovery(
 }
 
 #[tauri::command]
+async fn prune_recovery(
+    session: tauri::State<'_, Session>,
+    dry_run: bool,
+    quiet_days: u32,
+    keep_per_path: usize,
+    ids: Option<Vec<String>>,
+) -> Result<pkm_vault_fs::PruneReport, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    let options = pkm_vault_fs::PruneOptions {
+        quiet: std::time::Duration::from_secs(u64::from(quiet_days) * 24 * 60 * 60),
+        keep_per_path,
+        dry_run,
+        only: ids,
+    };
+    vault_task(move || vault.prune_recovery(&options, Some("desktop cleanup"))).await
+}
+
+#[tauri::command]
 async fn search(
     session: tauri::State<'_, Session>,
     query: String,
@@ -219,6 +237,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_recoveries,
         read_recovery,
         acknowledge_recovery,
+        prune_recovery,
         read_note,
         edit_note,
         search,

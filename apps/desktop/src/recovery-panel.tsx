@@ -20,6 +20,17 @@ type Report = Summary & {
   review_revision: string;
 };
 
+type Prune = {
+  dry_run: boolean;
+  candidates: (Summary & { writable: boolean; last_modified_ms: number })[];
+  pruned: string[];
+  changed: string[];
+};
+
+/** Records older than this many days, beyond the newest three of each note. */
+const QUIET_DAYS = 7;
+const KEEP_PER_NOTE = 3;
+
 const statusLabel = { prepared: "Prepared", applied: "Applied", needs_review: "Needs review" };
 
 function VersionView({ label, version }: { label: string; version: Version | null }) {
@@ -42,6 +53,7 @@ export function RecoveryPanel({ selected, select }: {
   const [refresh, setRefresh] = useState(0);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState("");
+  const [cleanup, setCleanup] = useState<Prune>();
 
   useEffect(() => {
     let current = true;
@@ -81,11 +93,58 @@ export function RecoveryPanel({ selected, select }: {
     }
   }
 
+  async function prune(dryRun: boolean, ids?: string[]) {
+    setPending(true);
+    setStatus("");
+    try {
+      const result = await invoke<Prune>("prune_recovery", {
+        dryRun, quietDays: QUIET_DAYS, keepPerPath: KEEP_PER_NOTE, ids: ids ?? null,
+      });
+      if (dryRun) {
+        setCleanup(result);
+        if (result.candidates.length === 0) setStatus("No old records to remove.");
+      } else {
+        setCleanup(undefined);
+        setStatus(`Removed ${result.pruned.length} old records.`
+          + (result.changed.length ? ` Kept ${result.changed.length} that changed meanwhile.` : ""));
+        setRefresh((value) => value + 1);
+      }
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const removable = cleanup?.candidates.filter((candidate) => candidate.writable) ?? [];
+
   return (
     <section className="vault-panel" id="recovery">
       <h2>Recovery records</h2>
       <button type="button" className="secondary" disabled={pending}
         onClick={() => setRefresh((value) => value + 1)}>Refresh recovery records</button>
+      <button type="button" className="secondary" disabled={pending} onClick={() => void prune(true)}>
+        Find old records
+      </button>
+      {removable.length > 0 && (
+        <div className="cleanup">
+          <p>
+            {removable.length} records are older than {QUIET_DAYS} days and not among the newest
+            {" "}{KEEP_PER_NOTE} of their note. Notes are not changed.
+          </p>
+          <ul className="batch-items">
+            {removable.map((candidate) => (
+              <li key={candidate.id}>
+                {candidate.path} · {statusLabel[candidate.status]}
+                {candidate.acknowledged ? " · Acknowledged" : ""} · {candidate.id}
+              </li>
+            ))}
+          </ul>
+          <button type="button" disabled={pending} onClick={() => void prune(false, removable.map((candidate) => candidate.id))}>
+            Remove {removable.length} old records
+          </button>
+        </div>
+      )}
       {status && <p role="status">{status}</p>}
       {records.length > 0 && (
         <ul className="batch-items">

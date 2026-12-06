@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf};
+use std::{io, path::PathBuf, time::Duration};
 
 use pkm_core::Note;
 use serde::{Serialize, Serializer, ser::SerializeStruct};
@@ -77,7 +77,81 @@ impl From<RecoveryReport> for RecoverySummary {
     }
 }
 
+/// Which recovery records [`Vault::prune_recovery`] may remove.
+#[derive(Clone, Debug)]
+pub struct PruneOptions {
+    /// How long every file of a record must have been unchanged.
+    pub quiet: Duration,
+    /// The newest records of each path are kept whatever their state.
+    pub keep_per_path: usize,
+    /// List the candidates without removing anything.
+    pub dry_run: bool,
+    /// Remove only these records, normally the ids a dry run listed, so
+    /// nothing is removed that the caller has not seen. Other candidates are
+    /// still listed.
+    pub only: Option<Vec<String>>,
+}
+
+impl Default for PruneOptions {
+    fn default() -> Self {
+        Self {
+            quiet: Duration::from_secs(7 * 24 * 60 * 60),
+            keep_per_path: 3,
+            dry_run: true,
+            only: None,
+        }
+    }
+}
+
+/// A record that may be removed: `applied`, or `needs_review` and
+/// acknowledged, quiet long enough, and not among the newest of its path.
+#[derive(Debug, Serialize)]
+pub struct PruneCandidate {
+    pub id: String,
+    pub path: PathBuf,
+    pub status: RecoveryStatus,
+    pub acknowledged: bool,
+    /// The newest modification time among the record's files, in
+    /// milliseconds since the Unix epoch.
+    pub last_modified_ms: u64,
+    /// Inside the write scope; only these are removed.
+    pub writable: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PruneReport {
+    pub dry_run: bool,
+    /// Candidates inside the read scope.
+    pub candidates: Vec<PruneCandidate>,
+    /// Records removed.
+    pub pruned: Vec<String>,
+    /// Candidates kept because they changed while being removed.
+    pub changed: Vec<String>,
+}
+
 impl Vault {
+    /// Removes old recovery records on request only, never on its own. A
+    /// record is removed only when it is a candidate (see [`PruneCandidate`])
+    /// inside the write scope and unchanged when checked again after moving
+    /// it aside; each removal is audited. `prepared` and unacknowledged
+    /// `needs_review` records are never removed.
+    pub fn prune_recovery(
+        &self,
+        _options: &PruneOptions,
+        _reason: Option<&str>,
+    ) -> Result<PruneReport, VaultError> {
+        crate::audit::valid_reason(_reason)?;
+        #[cfg(target_os = "linux")]
+        if let Some(store) = &self.recovery {
+            let _guard = crate::SAVE_LOCK
+                .lock()
+                .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+            let _journal = self.batch_store.as_ref().unwrap().lock()?;
+            return store.prune(self, _options, _reason, std::time::SystemTime::now());
+        }
+        Err(VaultError::RecoveryUnavailable)
+    }
+
     /// Opens a client session with one optional state directory for test writes.
     pub fn open_session(
         root: PathBuf,

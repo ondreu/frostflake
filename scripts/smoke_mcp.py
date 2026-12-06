@@ -142,7 +142,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
         if batches:
             expected.add("apply_batch")
         if recovery:
-            expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery"})
+            expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
+                             "prune_recovery"})
         assert {tool["name"] for tool in tools} == expected, tools
         original = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
         old_text = "Résumé text"
@@ -339,6 +340,28 @@ async def recovery_smoke(command, root):
         })
         assert not second.get("isError") and "error" not in second["structuredContent"], second
         assert note.read_text() == "> Checked.\n" + live["source"] + "Reviewed versions.\n"
+
+        # Pruning lists before it removes, keeps the newest record, and never
+        # touches the note. Three records exist: the reviewed one and two
+        # applied edits.
+        kept_bytes = note.read_bytes()
+        listed = (await client.tool("prune_recovery", {}))["structuredContent"]
+        assert listed["dry_run"] and listed["candidates"] == [] and listed["pruned"] == [], listed
+        everything = {"quiet_days": 0, "keep_per_path": 1}
+        listed = (await client.tool("prune_recovery", everything))["structuredContent"]
+        ids = {candidate["id"] for candidate in listed["candidates"]}
+        daily = {c["id"] for c in listed["candidates"] if c["path"] == note.name}
+        assert record_id in daily and len(daily) == 2 and listed["pruned"] == [], listed
+        removed = (await client.tool("prune_recovery", {
+            **everything, "dry_run": False, "ids": sorted(ids),
+            "reason": "smoke cleanup"}))["structuredContent"]
+        assert set(removed["pruned"]) == ids and removed["changed"] == [], removed
+        remaining = [r for r in (await client.tool("list_recoveries", {}))["structuredContent"]["records"]
+                     if r["path"] == note.name]
+        assert [r["id"] for r in remaining] == [second["structuredContent"]["recovery_id"]], remaining
+        gone = await client.tool("read_recovery", {"id": record_id})
+        assert gone["structuredContent"]["error"] == "recovery_not_found", gone
+        assert note.read_bytes() == kept_bytes
 
 
 async def hybrid_smoke(command, root):
@@ -552,5 +575,5 @@ if __name__ == "__main__":
         if recovery:
             with TemporaryDirectory(prefix="pkm-mcp-recovery-") as directory:
                 asyncio.run(recovery_smoke(command, Path(directory)))
-            print("MCP recovery smoke passed: receipts, restart, late write and acknowledgment")
+            print("MCP recovery smoke passed: receipts, restart, late write, acknowledgment across edits, pruning")
     print("MCP smoke test passed: read-only, save, read-back, external edit conflict")
