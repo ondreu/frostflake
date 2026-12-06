@@ -285,7 +285,10 @@ the scan is a safety net there.
   same, the settings are
   typed into a provisional panel, the server needs a certificate the
   browser trusts and the app's origin in `PKM_SYNC_ALLOWED_ORIGINS`, and
-  the token and key live in the browser's storage for the origin.
+  the token and key live in the browser's storage for the origin. The
+  built app carries a strict Content Security Policy (`apps/web/vite.config.ts`:
+  only its own scripts and WebAssembly, connections only to its origin,
+  HTTPS, and loopback); hosts should also send `frame-ancestors 'none'`.
 
 ## Order of work
 
