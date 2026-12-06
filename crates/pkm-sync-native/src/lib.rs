@@ -94,8 +94,14 @@ impl Transport for HttpTransport {
         Self::json(&self.get("/heads")?)
     }
 
-    async fn changes(&self, after: u64, at: Option<VersionId>) -> Result<Changes, SyncError> {
-        let at = at.map(|at| format!("&at={at}")).unwrap_or_default();
+    async fn changes(
+        &self,
+        after: u64,
+        checkpoint: Option<(u64, VersionId)>,
+    ) -> Result<Changes, SyncError> {
+        let at = checkpoint
+            .map(|(seq, version)| format!("&at_seq={seq}&at={version}"))
+            .unwrap_or_default();
         Self::json(&self.get(&format!("/changes?after={after}{at}&limit=200"))?)
     }
 

@@ -178,6 +178,11 @@ def main(binary):
             assert page["rewound"] is True and page["versions"] == [], page
             status, page, _ = client.request("GET", "/changes?after=99&wait=5")
             assert page["rewound"] is True and page["sequence"] == 5, page
+            # The checkpoint may be newer than `after`: a device's own push.
+            status, page, _ = client.request("GET", f"/changes?after=0&at_seq=1&at={at}&limit=1")
+            assert [v["seq"] for v in page["versions"]] == [1] and "rewound" not in page, page
+            status, page, _ = client.request("GET", f"/changes?after=0&at_seq=9&at={at}")
+            assert page["rewound"] is True, page
             status, body, _ = client.request("GET", "/changes?after=1&at=nothex")
             assert status == 400 and body["error"] == "invalid_version", (status, body)
 

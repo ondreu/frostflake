@@ -188,12 +188,14 @@ the scan is a safety net there.
   cannot be enumerated.
   - `GET  /heads` returns the head of every file and the vault sequence from
     one transaction: the starting point for a new device.
-  - `GET  /changes?after=SEQ&at=VERSION&limit=N` returns versions in
-    sequence order and the current sequence, never ending a page inside a
-    group; `wait=25` turns it into a long poll. `at` is the version the
-    client applied at `SEQ`. When the server holds another version there,
-    or its sequence is below `SEQ`, it answers an empty page with
-    `rewound: true` (see "Server restored from a backup").
+  - `GET  /changes?after=SEQ&at_seq=CHECK&at=VERSION&limit=N` returns
+    versions in sequence order and the current sequence, never ending a
+    page inside a group; `wait=25` turns it into a long poll. `at` is the
+    newest version the client knows the server stored, pulled or pushed by
+    itself, and `at_seq` its sequence (default `SEQ`). When the server
+    holds another version there or none, or its sequence is below `SEQ`, it
+    answers an empty page with `rewound: true` (see "Server restored from a
+    backup").
   - A version with inherited content (a rename) comes with `source`, the
     earlier version whose chunks hold its bytes, so a device that never saw
     that version (a new one starting from the heads) can read them; the
@@ -339,8 +341,12 @@ case and no Android background job in the prototype.
 Added on December 6. A server restored from an older backup, or one whose
 disk lost acknowledged writes, has a shorter or different history than its
 devices saw. Sequences alone cannot show this once other devices push
-again, so every pull names the version the client applied at its sequence
-(`at`). On `rewound`, the client rebuilds its state from the heads without
+again, so every pull names the newest version the client knows the server
+stored (`at` and `at_seq`). That includes the client's own accepted
+pushes: the December 6 power-cut run on the X13 showed a server losing
+pushes it had just acknowledged to a client that was killed before pulling
+anything after them, which then believed it was in sync while the other
+device never got its edits (test `a_lost_acknowledged_push_is_sent_again`). On `rewound`, the client rebuilds its state from the heads without
 writing to the vault: each file the server still has is set back to its
 head there (its bytes become the merge base) and the local bytes are
 pushed as an edit when they differ; files the server lost are sent again as

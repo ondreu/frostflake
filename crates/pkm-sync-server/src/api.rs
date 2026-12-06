@@ -214,8 +214,10 @@ async fn heads(
 struct ChangesQuery {
     #[serde(default)]
     after: u64,
-    /// The version the client applied at `after`.
+    /// A version the client knows the server stored, at `at_seq` (default
+    /// `after`).
     at: Option<String>,
+    at_seq: Option<u64>,
     #[serde(default = "default_limit")]
     limit: usize,
     #[serde(default)]
@@ -235,10 +237,11 @@ async fn changes(
     let result = async {
         let (vault, _) = authorize(&server, &vault, &headers).await?;
         let at = match &query.at {
-            Some(text) => Some(
+            Some(text) => Some((
+                query.at_seq.unwrap_or(query.after),
                 text.parse::<VersionId>()
                     .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_version"))?,
-            ),
+            )),
             None => None,
         };
         // Subscribe before reading, so a push in between is not missed.

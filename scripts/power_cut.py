@@ -95,7 +95,7 @@ class KillDisk:
 
     name = "kill"
 
-    def __init__(self, work):
+    def __init__(self, work, label=""):
         self.mount = work / "disk"
         self.mount.mkdir()
 
@@ -114,7 +114,7 @@ class FlakeyDisk:
 
     name = "flakey"
 
-    def __init__(self, work, size_mb=256):
+    def __init__(self, work, size_mb=256, label=""):
         if os.geteuid() != 0:
             raise SystemExit("--cut flakey needs root (losetup, dmsetup, mount)")
         self.image = work / "disk.img"
@@ -122,7 +122,7 @@ class FlakeyDisk:
             image.truncate(size_mb << 20)
         self.loop = run("losetup", "--find", "--show", str(self.image)).stdout.strip()
         self.sectors = int(run("blockdev", "--getsz", self.loop).stdout)
-        self.dm = f"pkm-power-cut-{os.getpid()}"
+        self.dm = f"pkm-power-cut-{os.getpid()}{label}"
         self.device = f"/dev/mapper/{self.dm}"
         run("dmsetup", "create", self.dm, "--table", self.table(up=True))
         run("mkfs.ext4", "-q", "-F", self.device)
@@ -162,8 +162,22 @@ class FlakeyDisk:
         run("mount", self.device, str(self.mount))
 
     def close(self):
-        run("umount", str(self.mount), check=False)
-        run("dmsetup", "remove", self.dm, check=False)
+        """Removes the mount, the device, and the loop; raises if any stays,
+        so later rounds do not run on top of it."""
+        for _ in range(50):
+            mounted = run("findmnt", "--noheadings", str(self.mount), check=False)
+            if not mounted.stdout.strip():
+                break
+            run("umount", str(self.mount), check=False)
+            time.sleep(0.2)
+        run("udevadm", "settle", check=False)
+        for _ in range(50):
+            if run("dmsetup", "info", self.dm, check=False).returncode != 0:
+                break
+            run("dmsetup", "remove", "--retry", self.dm, check=False)
+            time.sleep(0.2)
+        else:
+            raise RuntimeError(f"could not remove {self.dm}; remove it by hand")
         run("losetup", "-d", self.loop, check=False)
 
 
@@ -203,8 +217,12 @@ def kill(process):
         process.wait(timeout=30)
 
 
-def cut_after(disk, delay, processes, workloads):
+def cut_after(disk, delay, processes, workloads, before=lambda: None):
+    """Cuts the power after `delay`. `before` runs just before the cut and
+    returns what was durable then: writes acknowledged while the cut is
+    being made (dmsetup takes a moment) may be lost, as in a real outage."""
     time.sleep(delay)
+    durable = before()
     disk.cut()
     for workload in workloads:
         workload.stop.set()
@@ -213,6 +231,7 @@ def cut_after(disk, delay, processes, workloads):
     for workload in workloads:
         workload.halt()
     disk.restore()
+    return durable
 
 
 class SyncServer:
@@ -339,7 +358,8 @@ def scenario_vault(build, disk, work, rng):
         acked[0] = k
 
     workload = Workload(step)
-    cut_after(disk, rng.uniform(0.3, 2.0), lambda: [client.process], [workload])
+    durable = cut_after(disk, rng.uniform(0.3, 2.0), lambda: [client.process], [workload],
+                        before=lambda: acked[0])
     if workload.error:
         raise workload.error
     sent = max(requests, default=0)
@@ -347,7 +367,8 @@ def scenario_vault(build, disk, work, rng):
     data = (vault / DAILY).read_bytes()
     survived = next((m for m in range(sent, -1, -1) if data == expected(m)), None)
     assert survived is not None, f"{DAILY} is not a whole prefix of the tasks: {data[-200:]!r}"
-    assert survived >= acked[0], f"acknowledged task {acked[0]} was lost (kept {survived})"
+    assert survived >= durable, f"task {durable}, acknowledged before the cut, was lost " \
+        f"(kept {survived}; {acked[0]} acknowledged by the time the processes died)"
     for path, original in UNTOUCHED.items():
         assert (vault / path).read_bytes() == original, f"{path} changed"
     check = run(binary, str(vault), "--check", env=env, check=False)
@@ -365,12 +386,14 @@ def scenario_vault(build, disk, work, rng):
         assert (vault / DAILY).read_bytes() == expected(sent), "the replay did not finish"
         replayed = f"replayed task {sent}"
     leftovers = [str(p.relative_to(vault)) for p in vault.rglob(".pkm-staging*")]
-    return (f"sent {sent}, acknowledged {acked[0]}, on disk {survived}, {replayed}; "
+    return (f"sent {sent}, acknowledged {durable} before the cut and {acked[0]} in all, "
+            f"on disk {survived}, {replayed}; "
             f"--check findings {findings or 'none'}"
             + (f"; staging leftovers {leftovers}" if leftovers else ""))
 
 
-def append_and_sync(world, name, command, note, prefix, written, acked, durable=False):
+def append_and_sync(world, name, command, note, prefix, written, acked, durable=False,
+                    pushed=None):
     def step(k):
         data = lines_of(prefix, k)
         if durable:
@@ -381,6 +404,8 @@ def append_and_sync(world, name, command, note, prefix, written, acked, durable=
         report = world.sync(name, command)
         if report is not None and "error" not in report and report["pushed"]:
             acked[0] = k
+            if pushed is not None:
+                pushed[0] += report["pushed"]
     return step
 
 
@@ -406,27 +431,33 @@ def blob_paths(state, vault_id):
 def scenario_server(build, disk, work, rng):
     world = SyncWorld(build, work, disk.mount / "server")
     world.start()
-    devices, steps, counters = {}, [], {}
+    devices, steps, counters, pushed = {}, [], {}, [0]
     for name in ("Laptop", "Desktop"):
         vault = work / name
         devices[name] = world.device(name, vault, work / f"{name}.sync")
         note = vault / f"{name}.md"
         counters[name] = ([0], [0])
-        steps.append(append_and_sync(world, name, devices[name], note, name, *counters[name]))
+        steps.append(append_and_sync(world, name, devices[name], note, name, *counters[name],
+                                     pushed=pushed))
     workloads = [Workload(step) for step in steps]
-    cut_after(disk, rng.uniform(0.5, 3.0),
-              lambda: [world.server.process, *world.current.values()], workloads)
+    # Versions accepted before the cut must all be on disk after it.
+    accepted = cut_after(disk, rng.uniform(0.5, 3.0),
+                         lambda: [world.server.process, *world.current.values()], workloads,
+                         before=lambda: pushed[0])
     for workload in workloads:
         if workload.error:
             raise workload.error
     versions = blob_paths(world.state, world.vault_id)
+    assert versions >= accepted, \
+        f"{accepted} versions were accepted before the cut, {versions} are on disk"
     world.start()
     try:
         reports = world.converge(devices)
     finally:
         kill(world.server.process)
-    assert not any(report.get("rewound") for report in reports), \
-        "a client saw the server rewound: acknowledged pushes were lost"
+    # Pushes accepted while the cut was being made may be lost; the clients
+    # must then find out and send them again.
+    rewound = sum(bool(report.get("rewound")) for report in reports)
     laptop, desktop = notes(work / "Laptop"), notes(work / "Desktop")
     assert laptop == desktop, "the vaults differ after converging"
     assert sorted(laptop) == ["Desktop.md", "Laptop.md"], sorted(laptop)
@@ -434,7 +465,8 @@ def scenario_server(build, disk, work, rng):
         assert laptop[f"{name}.md"] == lines_of(name, written[0]), f"{name}.md lost lines"
     summary = ", ".join(f"{name} wrote {w[0]} (acknowledged {a[0]})"
                         for name, (w, a) in counters.items())
-    return f"{summary}; {versions} versions on disk after the cut; converged"
+    return (f"{summary}; {accepted} versions accepted before the cut, {versions} on disk; "
+            f"{rewound} rewound syncs; converged")
 
 
 def scenario_client(build, disk, work, rng):
@@ -448,13 +480,16 @@ def scenario_client(build, disk, work, rng):
     workload = Workload(append_and_sync(world, "Laptop", laptop, note, "Laptop",
                                         written, acked, durable=True))
     try:
-        cut_after(disk, rng.uniform(0.5, 3.0), lambda: list(world.current.values()),
-                  [workload])
+        durable = cut_after(disk, rng.uniform(0.5, 3.0), lambda: list(world.current.values()),
+                            [workload], before=lambda: written[0])
         if workload.error:
             raise workload.error
         data = note.read_bytes() if note.exists() else b""
-        assert data == lines_of("Laptop", written[0]), \
-            f"a durably saved line was lost: wrote {written[0]}, on disk {data[-60:]!r}"
+        kept = next((m for m in range(written[0], -1, -1) if data == lines_of("Laptop", m)),
+                    None)
+        assert kept is not None, f"the note is not a whole prefix: {data[-60:]!r}"
+        assert kept >= durable, \
+            f"line {durable}, saved durably before the cut, was lost (kept {kept})"
         reports = world.converge({"Laptop": laptop, "Desktop": desktop})
     finally:
         kill(world.server.process)
@@ -463,7 +498,8 @@ def scenario_client(build, disk, work, rng):
     assert not conflicts, conflicts
     assert notes(laptop_vault) == notes(work / "Desktop") == {"Laptop.md": data}
     leftovers = [str(p.relative_to(laptop_vault)) for p in laptop_vault.rglob(".pkm-staging*")]
-    return (f"wrote {written[0]} (pushed {acked[0]}); converged"
+    return (f"saved {durable} before the cut, {written[0]} in all, {kept} on disk "
+            f"(pushed {acked[0]}); converged"
             + (f"; staging leftovers {leftovers}" if leftovers else ""))
 
 
@@ -492,7 +528,8 @@ def main():
             work = Path(tempfile.mkdtemp(prefix=f"pkm-power-cut-{name}-", dir=arguments.work))
             disk = None
             try:
-                disk = (FlakeyDisk if arguments.cut == "flakey" else KillDisk)(work)
+                disk = (FlakeyDisk if arguments.cut == "flakey" else KillDisk)(
+                    work, label=f"-{name}-{round_number}")
                 outcome = SCENARIOS[name](arguments.build, disk, work, rng)
                 print(f"{name} round {round_number}: passed: {outcome}", flush=True)
             except Exception as error:  # noqa: BLE001 - report and go on
@@ -501,7 +538,10 @@ def main():
                       flush=True)
             finally:
                 if disk is not None:
-                    disk.close()
+                    try:
+                        disk.close()
+                    except Exception as error:  # noqa: BLE001
+                        raise SystemExit(f"cleanup failed, stopping: {error}") from error
                 shutil.rmtree(work, ignore_errors=True)
     total = len(names) * arguments.rounds
     if failures:

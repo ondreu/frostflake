@@ -19,6 +19,9 @@ struct Direct<'a> {
     device: DeviceId,
     /// Apply the next push but report a network failure.
     drop_reply: Cell<bool>,
+    /// Fail the n-th next pull (1 = the next one), as if the device were
+    /// killed there.
+    fail_pull: Cell<u32>,
 }
 
 impl<'a> Direct<'a> {
@@ -35,7 +38,19 @@ impl Transport for Direct<'_> {
     async fn heads(&self) -> Result<Heads, SyncError> {
         self.store().heads(self.vault).map_err(server)
     }
-    async fn changes(&self, after: u64, at: Option<VersionId>) -> Result<Changes, SyncError> {
+    async fn changes(
+        &self,
+        after: u64,
+        at: Option<(u64, VersionId)>,
+    ) -> Result<Changes, SyncError> {
+        match self.fail_pull.get() {
+            0 => {}
+            1 => {
+                self.fail_pull.set(0);
+                return Err(SyncError::Transport("killed".into()));
+            }
+            n => self.fail_pull.set(n - 1),
+        }
         // Small pages, to exercise paging.
         self.store()
             .changes(self.vault, after, at, 2)
@@ -235,6 +250,7 @@ impl World {
                 vault: self.vault,
                 device,
                 drop_reply: Cell::new(false),
+                fail_pull: Cell::new(0),
             },
             replica: Memory::default(),
             state: MemoryState::default(),
@@ -520,4 +536,42 @@ fn a_server_restored_from_an_older_backup_gets_back_what_it_lost() {
     tablet.transport.store.set(&restored);
     tablet.sync();
     assert_eq!(tablet.replica.snapshot(), expected);
+}
+
+#[test]
+fn a_lost_acknowledged_push_is_sent_again() {
+    // A power cut on the server loses the last pushes it acknowledged; the
+    // device that pushed them pulled nothing since, so only its own pushes
+    // can tell it.
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop.replica.put(DAILY, TEXT);
+    settle(&[&laptop, &phone]);
+    let saved = tempfile::tempdir().unwrap();
+    backup(world._root.path(), saved.path());
+
+    let edited = TEXT.replace("pump", "valve");
+    laptop.replica.put(DAILY, &edited);
+    // The push is accepted, then the device stops before pulling it back.
+    laptop.transport.fail_pull.set(2);
+    let engine = Engine {
+        vault: world.vault,
+        key: &world.key,
+        device: "X13".into(),
+        now_ms: 0,
+        transport: &laptop.transport,
+        replica: &laptop.replica,
+        store: &laptop.state,
+    };
+    assert!(block_on(engine.sync()).is_err());
+    assert_eq!(world.store.sequence(world.vault).unwrap(), 2);
+
+    let restored = Store::open(saved.path()).unwrap();
+    laptop.transport.store.set(&restored);
+    phone.transport.store.set(&restored);
+    let report = laptop.sync();
+    assert!(report.rewound, "{report:?}");
+    assert_eq!(report.pushed, 1, "{report:?}");
+    settle(&[&laptop, &phone]);
+    assert_eq!(phone.replica.text(DAILY).unwrap(), edited);
 }

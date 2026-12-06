@@ -196,31 +196,34 @@ impl Store {
     }
 
     /// Versions after `after`, at most `limit` (raised to finish a group).
-    /// `at` is the version the client applied at `after`; when the history
-    /// holds another one there (or ends before `after`), the page is empty
-    /// and marked `rewound`.
+    /// `checkpoint` is a version the client knows the server stored, with
+    /// its sequence; when the history holds another one there, or ends
+    /// before it or before `after`, the page is empty and marked `rewound`.
     pub fn changes(
         &self,
         vault: VaultId,
         after: u64,
-        at: Option<VersionId>,
+        checkpoint: Option<(u64, VersionId)>,
         limit: usize,
     ) -> Result<Changes> {
         let limit = limit.clamp(1, MAX_PAGE);
         let mut database = self.database();
         let transaction = database.transaction()?;
         let sequence = sequence(&transaction, vault)?;
-        let found: Option<String> = match at {
-            Some(_) if after > 0 => transaction
-                .query_row(
-                    "SELECT version_id FROM versions WHERE vault_id = ?1 AND seq = ?2",
-                    params![vault.to_string(), to_sql(after)],
-                    |row| row.get(0),
-                )
-                .optional()?,
-            _ => None,
+        let lost = match checkpoint {
+            Some((seq, version)) => {
+                let found: Option<String> = transaction
+                    .query_row(
+                        "SELECT version_id FROM versions WHERE vault_id = ?1 AND seq = ?2",
+                        params![vault.to_string(), to_sql(seq)],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                found != Some(version.to_string())
+            }
+            None => false,
         };
-        if after > sequence || at.is_some_and(|at| after > 0 && found != Some(at.to_string())) {
+        if after > sequence || lost {
             transaction.commit()?;
             return Ok(Changes {
                 versions: Vec::new(),

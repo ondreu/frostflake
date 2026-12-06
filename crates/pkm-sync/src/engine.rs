@@ -30,9 +30,15 @@ pub const MAX_ROUNDS: usize = 4;
 #[allow(async_fn_in_trait)]
 pub trait Transport {
     async fn heads(&self) -> Result<Heads, SyncError>;
-    /// Versions after `after`; `at` is the version applied at `after`, so
-    /// the server can tell a client whose history it no longer has.
-    async fn changes(&self, after: u64, at: Option<VersionId>) -> Result<Changes, SyncError>;
+    /// Versions after `after`. `checkpoint` is the newest version this
+    /// device knows to be in the history, pulled or pushed, with its
+    /// sequence, so the server can tell a device whose history it no longer
+    /// has.
+    async fn changes(
+        &self,
+        after: u64,
+        checkpoint: Option<(u64, VersionId)>,
+    ) -> Result<Changes, SyncError>;
     async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError>;
     async fn put_blob(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError>;
     async fn get_blob(&self, blob: BlobId) -> Result<Vec<u8>, SyncError>;
@@ -123,11 +129,22 @@ pub struct Pending {
 pub struct SyncState {
     /// The last vault sequence applied to the replica.
     pub applied: u64,
-    /// The version at `applied`, which the server checks on every pull.
+    /// The newest version this device knows the server stored, pulled or
+    /// pushed, with its sequence; the server checks it on every pull. Own
+    /// pushes count: a server that lost an acknowledged push must be found
+    /// out even when this device pulled nothing after it.
     #[serde(default)]
-    pub applied_version: Option<VersionId>,
+    pub checkpoint: Option<(u64, VersionId)>,
     pub files: BTreeMap<FileId, FileState>,
     pub pending: Option<Pending>,
+}
+
+impl SyncState {
+    fn advance(&mut self, seq: u64, version: VersionId) {
+        if self.checkpoint.is_none_or(|(known, _)| seq > known) {
+            self.checkpoint = Some((seq, version));
+        }
+    }
 }
 
 /// What one call to [`Engine::sync`] did.
@@ -220,6 +237,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 for ((version, (path, revision)), seq) in
                     pending.push.versions.iter().zip(&pending.records).zip(seqs)
                 {
+                    state.advance(seq, version.version_id);
                     let created = state.files.get(&version.file_id).map_or(seq, |f| f.created);
                     state.files.insert(
                         version.file_id,
@@ -264,7 +282,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         loop {
             let page = self
                 .transport
-                .changes(state.applied, state.applied_version)
+                .changes(state.applied, state.checkpoint)
                 .await?;
             if page.rewound {
                 if report.rewound {
@@ -278,7 +296,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             for sequenced in &page.versions {
                 self.apply(state, sequenced, report).await?;
                 state.applied = sequenced.seq;
-                state.applied_version = Some(sequenced.version.version_id);
+                state.advance(sequenced.seq, sequenced.version.version_id);
             }
             if !page.versions.is_empty() {
                 self.settle(state, report)?;
@@ -302,11 +320,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// at their sequence.
     fn applied_heads(&self, state: &mut SyncState, heads: &Heads) {
         state.applied = heads.sequence;
-        state.applied_version = heads
+        state.checkpoint = heads
             .heads
             .iter()
             .find(|head| head.seq == heads.sequence)
-            .map(|head| head.version.version_id);
+            .map(|head| (head.seq, head.version.version_id));
     }
 
     /// The server lost versions this device had applied or pushed. Every
