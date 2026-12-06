@@ -31,6 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub mod membership;
+pub mod store;
 
 pub use membership::{
     Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey, Roster,
@@ -765,6 +766,19 @@ pub struct Device {
     pub key: std::sync::Arc<DeviceKey>,
     pub roster: Roster,
     pub replica: Replica,
+    /// The durable records (see [`store`]): what the caller has written to
+    /// disk, plus what [`Device::sync`] appended since.
+    bytes: Vec<u8>,
+    saved: store::Saved,
+}
+
+/// Why a device's saved bytes could not be opened.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OpenError {
+    /// The first record is not the vault's create operation.
+    NoVault,
+    Roster(RosterError),
+    Sync(SyncError),
 }
 
 impl Device {
@@ -789,7 +803,83 @@ impl Device {
             key,
             roster,
             replica,
+            bytes: Vec::new(),
+            saved: store::Saved::default(),
         }
+    }
+
+    /// Appends what changed since the last sync to [`Device::bytes`] and
+    /// returns the new bytes; the caller writes them and makes them
+    /// durable before anything leaves the device. [`connect`] calls it.
+    pub fn sync(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let ops = self.roster.missing_for(&self.saved.ops);
+        for op in ops {
+            self.saved.ops.insert(op.id());
+            out.extend(store::frame(&store::Record::Op(op)));
+        }
+        for entry in self.replica.missing_for(&self.saved.frontier) {
+            out.extend(store::frame(&store::Record::Entry(entry)));
+        }
+        self.saved.frontier = self.replica.frontier();
+        self.bytes.extend(&out);
+        out
+    }
+
+    /// Everything saved so far.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// A device read back from its saved bytes (after a restart or a
+    /// crash). A record torn by the crash, and anything after it, is
+    /// dropped; the returned length is what was kept, so the caller can
+    /// truncate the file there.
+    pub fn open(key: std::sync::Arc<DeviceKey>, bytes: &[u8]) -> Result<(Self, usize), OpenError> {
+        let (records, kept) = store::read(bytes);
+        let mut records = records.into_iter();
+        let Some(store::Record::Op(create)) = records.next() else {
+            return Err(OpenError::NoVault);
+        };
+        let roster = Roster::join(create).map_err(OpenError::Roster)?;
+        let mut device = Self {
+            replica: Replica::with_key(key.clone()),
+            key,
+            roster,
+            bytes: bytes[..kept].to_vec(),
+            saved: store::Saved::default(),
+        };
+        for record in records {
+            match record {
+                store::Record::Op(op) => {
+                    device.roster.receive(&[op]).map_err(OpenError::Roster)?;
+                }
+                store::Record::Entry(entry) => {
+                    device.replica.receive(&[entry]).map_err(OpenError::Sync)?;
+                }
+            }
+        }
+        // Continue the newest incarnation this device has written in. When
+        // bytes were dropped, peers may hold entries this device lost, and
+        // reusing their positions would fork its log: start a new one.
+        let me = device.member_key().hex();
+        let newest = device
+            .replica
+            .authors()
+            .filter(|author| author.device == me)
+            .map(|author| author.incarnation)
+            .max();
+        device.replica.me.incarnation = match (newest, kept < bytes.len()) {
+            (Some(newest), false) => newest,
+            (Some(newest), true) => newest + 1,
+            (None, _) => 0,
+        };
+        device.saved = store::Saved {
+            ops: device.roster.ids(),
+            frontier: device.replica.frontier(),
+        };
+        device.refresh_cutoffs();
+        Ok((device, kept))
     }
 
     pub fn member_key(&self) -> MemberKey {
@@ -867,6 +957,9 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
     if a.roster.create_op() != b.roster.create_op() {
         return Err(ConnectError::Roster(RosterError::OtherVault));
     }
+    // Nothing leaves a device before it is durable there.
+    a.sync();
+    b.sync();
     let for_b = a.roster.missing_for(&b.roster.ids());
     let for_a = b.roster.missing_for(&a.roster.ids());
     let cut = |count: usize| limit.is_some_and(|limit| count > limit);

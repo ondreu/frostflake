@@ -186,6 +186,36 @@ Decisions taken in the first model (`crates/pkm-mesh`, December 6):
   synced with a stolen device before hearing of its removal agree with the
   others once they meet, and edits built on hidden entries still sync.
 
+### Saved state and crashes (December 6)
+
+A device's membership operations and log entries are saved as framed
+records (`pkm_mesh::store`: length, checksum, payload), kept outside the
+vault like the batch and recovery state. The module decides what to append
+and reads it back; the caller writes and syncs the file, so it also builds
+for WASM (OPFS later).
+
+- Nothing leaves a device before it is saved: `connect` saves both devices
+  first. A device that sent an entry it had not saved and then crashed
+  would write a different entry at the same position, and every peer
+  refuses that fork (test `sending_unsaved_entries_then_crashing_forks_the_log`,
+  which shows why the order matters; crashes in the random search below
+  cannot fall inside one `connect`, so this test is what covers the order).
+- Opening reads records until one is short or damaged and keeps that
+  prefix, so a write torn by a crash costs only what it was writing. If
+  bytes were dropped, peers may hold entries the device lost, so it starts
+  a new incarnation instead of reusing those positions (test
+  `damaged_bytes_keep_the_prefix_and_start_a_new_incarnation`, which fails
+  without the new incarnation). Signatures are checked on reading, so
+  tampering at rest is refused like tampering in transit.
+- Random search: three devices write, meet (some connections drop), crash
+  between connections (unsaved edits are lost) or while saving (the new
+  bytes torn at a random byte), 40 seeds by default; no fork, and the
+  devices converge (`crashes_at_random_points_never_fork_and_devices_converge`).
+- Not covered yet: restoring the saved state from a backup copy, which the
+  device cannot detect when opening; the app must start a new incarnation
+  when it knows it was restored (`Replica::restored`). Unsaved edits live in
+  the note files, which the step that writes views to disk will reconcile.
+
 ### Case and Unicode spellings (December 6)
 
 Windows and Android shared storage hold one file for `Plan.md` and
