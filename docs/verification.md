@@ -35,7 +35,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Desktop window | `scripts/desktop_window.mjs` with tauri-driver | Iris, X13 container with WebKitGTK | 2026-12-06, `aaa273d`: sync_failed message shown |
 | Web stores | `scripts/web_spike.mjs --browser chromium/firefox/webkit` | Iris, X13 | 2026-12-05, `439dfe2`: passed in all three |
 | Sync with the server on the NAS | `pkm-sync-server serve` on the NAS, two `pkm-sync-client` on the X13 | Iris | 2026-12-06, `4c15e65`: bytes, merge, conflict copy, rename, 0.287 s latency, server SIGKILL recovery |
-| MCP with sync on the NAS | `pkm-mcp --sync` behind Caddy (HTTP), second device on the X13 build | Iris | 2026-12-06, `0cdffa1`: harness passed; edits both ways in about 1.06 s (1 s client watch), outage warning and recovery, second owner refused, no secrets in logs. TLS not tested yet |
+| MCP with sync on the NAS | `pkm-mcp --sync` behind Caddy over HTTPS (`tls internal`, `ca_file`), second device on the NAS host | Iris | 2026-12-06, `9c47adf`: MCP edit to the other device 1.318 s, the reverse 0.804 s (other device on a 1 s watch), client without the CA refused (`UnknownIssuer`), outage warning and recovery, tokens only in 0600 files, no secrets in logs. Earlier at `0cdffa1` over HTTP: harness passed, second owner refused |
 | MCP through Hermes | Hermes `MCPServerTask` over stdio and HTTP behind Caddy | Iris, NAS | 2026-12-05: passed |
 | Search latency | `scripts/search_latency.py --notes 2000` | Iris, NAS | See `plan.md` |
 | RAG evaluation | `scripts/evaluate_rag.py` | Session container | See `docs/rag-evaluation.md` |
