@@ -323,9 +323,20 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   tests) and `pkm-mesh join --code` use it; `approve --device KEY` stays
   for adding by key. In the apps the code would sit next to a QR code
   carrying the same code and the member's address.
+- LAN discovery (`pkm_mesh_native::discovery`, December 6): with
+  `--discover PORT`, `pkm-mesh run` broadcasts a 35-byte UDP datagram every
+  interval (prefix, version, a random number per process to ignore its own,
+  a 16-byte tag, its TCP port) and syncs with every device of the vault it
+  hears. The tag is SHA-256 over the vault's identity (its create
+  operation's id) and the hour, so another network's devices see random
+  bytes that change each hour; tags from the hour before and after are
+  accepted for clock skew. A former member still knows the vault's identity
+  and could notice the vault's devices on a network it is on; it still
+  cannot sync. Hearing a tag only adds an address: the session checks keys
+  and membership. On Android this becomes NSD or a multicast lock; the
+  browser cannot listen and will use the internet path.
 - Next: Iris runs `pkm-mesh` between two real machines on the LAN (the X13
-  and the NAS); then LAN discovery instead of `--peers`; then iroh for the
-  internet path.
+  and the NAS), then with `--discover`; then iroh for the internet path.
 
 ### Case and Unicode spellings (December 6)
 

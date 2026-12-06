@@ -11,7 +11,8 @@
 //!   pkm-mesh serve   --state DIR --vault DIR --listen ADDR --allow-write
 //!   pkm-mesh sync    --state DIR --vault DIR --peer ADDR --allow-write
 //!   pkm-mesh run     --state DIR --vault DIR --listen ADDR [--peers A,B]
-//!                    [--interval SECONDS] [--rounds N] --allow-write
+//!                    [--interval SECONDS] [--rounds N] [--discover PORT
+//!                    [--announce ADDR]] --allow-write
 //!
 //! `pair` and `join` bring a new device in: the member device shows a
 //! code, the new device's user types it, the member device's user approves
@@ -22,20 +23,24 @@
 //! `serve` reconciles the vault, accepts one peer, syncs, and reconciles
 //! again; `sync` does the same as the connecting side. `run` keeps going:
 //! it accepts peers at any time and, every interval, reconciles the vault
-//! and syncs with each listed peer (`--rounds` stops it, for tests). The
+//! and syncs with each listed peer (`--rounds` stops it, for tests). With
+//! `--discover`, it also broadcasts on that UDP port that it is here and
+//! syncs with the vault's devices it hears (see
+//! `pkm_mesh_native::discovery`); `--announce` changes where it sends,
+//! by default the local network's broadcast address. The
 //! vault is written only with `--allow-write`. The recovery kit's words go to a private file
 //! (0600), never to the terminal or a log.
 
 use std::{
-    collections::HashMap,
-    net::{TcpListener, TcpStream},
+    collections::{BTreeSet, HashMap},
+    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::PathBuf,
     process::ExitCode,
     sync::Mutex,
 };
 
 use pkm_mesh::{MemberKey, RecoveryKit, membership::DeviceKey, pairing};
-use pkm_mesh_native::{noise::NoiseConn, state::MeshState};
+use pkm_mesh_native::{discovery, noise::NoiseConn, state::MeshState};
 use pkm_vault_fs::Vault;
 
 struct Args {
@@ -128,20 +133,61 @@ fn keep_running(
     vault: Vault,
     listener: TcpListener,
     peers: Vec<String>,
+    discovery: Option<(UdpSocket, SocketAddr)>,
     interval: u64,
     rounds: Option<u64>,
 ) -> Result<(), String> {
+    let vault_id = state.device.roster.create_op().id().hex();
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let instance = discovery::instance();
     let state = Mutex::new(state);
+    let heard: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
     let vault = &vault;
     std::thread::scope(|scope| {
-        let state = &state;
+        let (state, heard) = (&state, &heard);
         scope.spawn(move || {
             for stream in listener.incoming().flatten() {
                 session(state, vault, stream, false);
             }
         });
+        let announce = discovery.map(|(socket, to)| {
+            let listening = socket.try_clone().expect("a UDP socket can be cloned");
+            let vault_id = vault_id.clone();
+            scope.spawn(move || {
+                let mut buffer = [0u8; 64];
+                while let Ok((length, from)) = listening.recv_from(&mut buffer) {
+                    let hour = discovery::hour_now();
+                    if let Some(port) =
+                        discovery::decode(&buffer[..length], instance, &vault_id, hour)
+                    {
+                        let peer = SocketAddr::new(from.ip(), port).to_string();
+                        let mut heard = heard.lock().unwrap_or_else(|p| p.into_inner());
+                        if heard.insert(peer.clone()) {
+                            println!("discovered {peer}");
+                        }
+                    }
+                }
+            });
+            (socket, to)
+        });
         let mut round = 0;
         loop {
+            if let Some((socket, to)) = &announce {
+                let tag = discovery::tag(&vault_id, discovery::hour_now());
+                if let Err(error) = socket.send_to(&discovery::encode(instance, &tag, port), to) {
+                    println!("announce failed: {error}");
+                }
+            }
+            let mut peers = peers.clone();
+            peers.extend(
+                heard
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .iter()
+                    .cloned(),
+            );
+            peers.sort();
+            peers.dedup();
             {
                 let mut state = state
                     .lock()
@@ -151,7 +197,7 @@ fn keep_running(
                 }
             }
             for peer in &peers {
-                match TcpStream::connect(peer) {
+                match TcpStream::connect(peer.as_str()) {
                     Ok(stream) => session(state, vault, stream, true),
                     Err(error) => println!("{peer} unreachable: {error}"),
                 }
@@ -332,7 +378,20 @@ fn run() -> Result<(), String> {
                 Ok(text) => Some(text.parse().map_err(|_| "rounds is not a number")?),
                 Err(_) => None,
             };
-            keep_running(state, vault, listener, peers, interval, rounds)?;
+            let discovery = match args.get("--discover") {
+                Ok(port) => {
+                    let port: u16 = port.parse().map_err(|_| "discover is not a port")?;
+                    let socket = discovery::socket(port).map_err(|error| error.to_string())?;
+                    let to: SocketAddr = args
+                        .get("--announce")
+                        .unwrap_or(&format!("255.255.255.255:{port}"))
+                        .parse()
+                        .map_err(|_| "announce is not an address")?;
+                    Some((socket, to))
+                }
+                Err(_) => None,
+            };
+            keep_running(state, vault, listener, peers, discovery, interval, rounds)?;
         }
         other => return Err(format!("unknown command {other}")),
     }

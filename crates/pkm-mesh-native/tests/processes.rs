@@ -435,3 +435,52 @@ fn a_wrong_code_or_a_refusal_leaves_the_new_device_outside() {
     assert!(!state_b.path().join("device.key").exists());
     assert_eq!(read(vault_b.path(), "Plan.md"), None);
 }
+
+#[test]
+fn running_devices_find_each_other_on_the_local_network() {
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (vault_a, vault_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let kit = tempfile::tempdir().unwrap();
+    create(&state_a, &kit.path().join("kit"));
+    let (member, joiner) = pair(
+        (path(&state_a), path(&vault_a)),
+        (path(&state_b), path(&vault_b)),
+        None,
+        str::to_owned,
+    );
+    member.unwrap();
+    joiner.unwrap();
+    fs::write(vault_a.path().join("Plan.md"), "from a\n").unwrap();
+
+    // Neither is told the other's address: both broadcast on the loopback
+    // network's broadcast address and listen on the same UDP port.
+    let port = (40_000 + std::process::id() % 20_000).to_string();
+    let announce = format!("127.255.255.255:{port}");
+    let discover = [
+        "--discover",
+        &port,
+        "--announce",
+        &announce,
+        "--interval",
+        "1",
+    ];
+    let (mut a, _, _a_lines) = start(path(&state_a), path(&vault_a), &discover);
+    let (mut b, _, b_lines) = start(path(&state_b), path(&vault_b), &discover);
+    let mut seen = Vec::new();
+    for line in b_lines {
+        seen.push(line);
+        if read(vault_b.path(), "Plan.md").as_deref() == Some(b"from a\n") || seen.len() > 60 {
+            break;
+        }
+    }
+    let _ = (a.kill(), b.kill(), a.wait(), b.wait());
+    assert_eq!(
+        read(vault_b.path(), "Plan.md").as_deref(),
+        Some(&b"from a\n"[..]),
+        "{seen:#?}"
+    );
+    assert!(
+        seen.iter().any(|line| line.starts_with("discovered ")),
+        "{seen:#?}"
+    );
+}
