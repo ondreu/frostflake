@@ -67,6 +67,7 @@ def run(binary, point):
             request = batch_request(faulty)
             result = faulty.tool("apply_batch", request)
             assert result.get("error") == "sync_failed", result
+            assert "same batch_id" in result.get("message", ""), result
             assert snapshot(vault) == {**before, DAILY: TASKED}, point
             faulty.close()
             report = check(binary, vault, env)

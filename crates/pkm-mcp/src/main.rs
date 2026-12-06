@@ -417,7 +417,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. A move must be alone in its batch and carry the link_updates from preview_batch; if the vault changed since, it is rejected with links_changed and nothing is written, so preview again. After an interrupted reply resend the exact request with the same batch_id. Use a new batch_id to repair rejected items. search_index reports whether hybrid search has vectors for the batch's notes, as for edit_note.",
+        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. A move must be alone in its batch and carry the link_updates from preview_batch; if the vault changed since, it is rejected with links_changed and nothing is written, so preview again. After an interrupted reply or a sync_failed error, resend the exact request with the same batch_id. Use a new batch_id to repair rejected items. search_index reports whether hybrid search has vectors for the batch's notes, as for edit_note.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -596,6 +596,12 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
         Err(VaultError::RecoveryRequired { id }) => {
             json!({"error": "recovery_required", "recovery_id": id})
         }
+        Err(error) if error.is_sync_failed() => json!({
+            "error": "sync_failed",
+            "message": "The write is visible but was not confirmed on disk, so it may not survive a crash. \
+                Read the note to check it. For apply_batch, resend the exact request with the same \
+                batch_id to learn each item's outcome; do not start a new batch_id for it.",
+        }),
         Err(error) => json!({"error": error.code()}),
     };
     Ok(CallToolResult::structured_error(error))
