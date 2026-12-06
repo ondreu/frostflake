@@ -224,6 +224,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn damaged_state_is_reported_and_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let vault_path = root.path().join("vault");
+        let state = root.path().join("state");
+        fs::create_dir_all(&vault_path).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(&state).unwrap();
+        fs::write(vault_path.join("a.md"), "# A\n").unwrap();
+        let vault = Vault::open_with_recovery(&vault_path, &state).unwrap();
+        let note = vault.read_note("a.md").unwrap();
+        let id = vault
+            .edit_note_with_receipt("a.md", note.revision(), 0..0, "x")
+            .unwrap()
+            .recovery_id
+            .unwrap();
+        let request = || -> crate::BatchRequest {
+            serde_json::from_value(serde_json::json!({
+                "batch_id": "b", "items": [{"item_id": "c", "path": "b.md",
+                "operation": {"kind": "create", "source": "# B\n"}}]
+            }))
+            .unwrap()
+        };
+        vault.apply_batch(request()).unwrap();
+        assert!(vault.check_state(None).unwrap().clean);
+
+        // A hand edit of the proposal breaks the intent's checksum.
+        let intent = state.join(&id).join("intent.json");
+        let text = fs::read_to_string(&intent).unwrap();
+        assert!(text.starts_with("{\"format\":2,\"sha256\":"), "{text}");
+        fs::write(&intent, text.replace("x# A", "y# A")).unwrap();
+        let journal = fs::read_dir(&state)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .unwrap();
+        let text = fs::read_to_string(&journal).unwrap();
+        fs::write(&journal, text.replace("applied", "rejected")).unwrap();
+
+        let report = vault.check_state(None).unwrap();
+        assert!(!report.clean);
+        let name = journal.file_name().unwrap().to_str().unwrap().to_owned();
+        assert_eq!(report.damaged, [name, id.clone()]);
+        // Damaged state is refused, never trusted or replaced.
+        assert!(vault.recovery_report(&id).is_err());
+        assert!(vault.apply_batch(request()).is_err());
+        assert!(!vault_path.join("y# A").exists());
+        assert_eq!(
+            fs::read_to_string(vault_path.join("a.md")).unwrap(),
+            "x# A\n"
+        );
+    }
+
     fn walk(path: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
         let mut found = Vec::new();
         for entry in fs::read_dir(path).unwrap() {

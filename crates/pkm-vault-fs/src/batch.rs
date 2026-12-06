@@ -285,9 +285,7 @@ impl BatchStore {
             Ok(mut file) => {
                 let mut bytes = Vec::new();
                 file.read_to_end(&mut bytes)?;
-                serde_json::from_slice(&bytes)
-                    .map(Some)
-                    .map_err(io::Error::other)
+                crate::sealed::unseal(&bytes, "batch journal").map(Some)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
@@ -296,7 +294,7 @@ impl BatchStore {
 
     fn save(&self, name: &str, journal: &Journal) -> io::Result<()> {
         let mut staged = crate::staging::StagedFile::new(&self.directory)?;
-        serde_json::to_writer(&mut staged, journal).map_err(io::Error::other)?;
+        staged.write_all(&crate::sealed::seal(journal)?)?;
         staged.as_file().sync_all()?;
         staged.replace(name)?;
         if self.sync_on_save {

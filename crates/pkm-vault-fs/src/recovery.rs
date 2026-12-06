@@ -246,7 +246,7 @@ impl RecoveryStore {
             staged: staged.metadata()?.into(),
         };
         let mut journal = TempFile::new(&directory)?;
-        serde_json::to_writer(&mut journal, &intent).map_err(io::Error::other)?;
+        journal.write_all(&crate::sealed::seal(&intent)?)?;
         journal.as_file().sync_all()?;
         journal.replace(JOURNAL)?;
         sync_directory(&directory)?;
@@ -325,7 +325,10 @@ impl RecoveryStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        let intent: Intent = serde_json::from_reader(journal).map_err(io::Error::other)?;
+        let mut bytes = Vec::new();
+        let mut journal = journal;
+        journal.read_to_end(&mut bytes)?;
+        let intent: Intent = crate::sealed::unseal(&bytes, "recovery intent")?;
         Ok((intent.vault == self.vault_id).then(|| Prepared {
             id: id.into(),
             directory,

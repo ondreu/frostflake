@@ -29,6 +29,7 @@ mod note_info;
 mod recovery;
 mod recovery_report;
 mod rename;
+mod sealed;
 mod search;
 mod staging;
 mod tasks;
