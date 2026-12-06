@@ -1,0 +1,9 @@
+[package]
+name = "pkm-mesh"
+version = "0.1.0"
+edition = "2024"
+description = "Serverless sync model: per-device logs, deterministic file views, pairwise reconciliation"
+
+[dependencies]
+pkm-core = { path = "../pkm-core" }
+sha2 = "0.10"

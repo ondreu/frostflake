@@ -21,24 +21,33 @@ the main path.
 
 What this means, plainly:
 
-- **No server holds the vault, even encrypted.** Devices authenticate each
-  other with keys exchanged at QR pairing.
+- **No server stores the vault, even encrypted.** Devices authenticate
+  each other with keys exchanged at QR pairing. Connecting across the
+  internet may still use helpers (see below), which see encrypted traffic
+  and connection metadata but no notes.
 - **A change needs a path of meetings.** If the phone is only online by day
   and the laptop only at night, they sync only when some device meets
   both. An always-on device the user already has (the NAS, a home
   desktop) can run as an ordinary peer that is simply online more often.
-  It is not special and the others do not depend on it.
+  The protocol treats it like any other device, but in practice it is the
+  one that makes sync timely, and it holds a full copy of the vault.
 - **Finding each other.** On the same network, devices find each other
   directly (local discovery). Across the internet, two devices behind home
   or mobile routers usually need a meeting point to start a connection
   (hole punching), and sometimes a relay that forwards encrypted bytes it
-  cannot read. That relay stores nothing. A setting can turn it off, so
-  sync then runs only on the local network or through reachable devices.
+  cannot read. That relay stores no notes, but it sees IP addresses,
+  timing, and sizes. A setting can turn it off; then devices behind
+  different routers usually cannot connect, and sync runs on the local
+  network or with a device reachable from the internet.
 - **Prior art.** Syncthing already syncs files between devices without a
-  server. The difference here is that sync is built into the notes app
-  (Markdown-aware merges, conflict copies the editor understands, pairing
-  by QR, end-to-end encryption, the same rules on desktop, Android, and
-  the web), with no separate tool to install and configure.
+  server, with encrypted transport. The difference here is the
+  integration: Markdown-aware merges, conflict copies the editor
+  understands, pairing by QR, and one app, with no separate tool to
+  install and configure.
+- **Not every device is equal.** Desktops and a NAS can be online all the
+  time. Android syncs while the app is open (or with a visible background
+  notification). The web app syncs only while its tab is open, by
+  connecting out to one of the user's devices.
 
 ## Mesh design sketch (for review with Iris)
 
@@ -76,6 +85,77 @@ conflict copies, deletions, a device returning after a long time, a
 revoked device), then two real devices on one network, then QR pairing,
 then the internet path with hole punching and the optional relay, then
 Android and the web.
+
+## Review with Iris: the mesh (December 6)
+
+Iris reviewed the sketch above as a design. Her verdict: the goal is
+coherent, but four things decide correctness and the sketch left them
+open: what a device proves it has, how concurrent versions are ordered,
+when deletions may be forgotten, and who may change membership. Her
+points, adopted unless noted:
+
+- **History is per-device signed append-only logs**, hash-chained, with a
+  device incarnation that changes on restore or reinstall. Version vectors
+  are at most a derived index. A "highest counter seen" summary cannot show
+  holes when versions are forwarded one by one; whole logs travelling in
+  order can. Signatures come with membership.
+- **No CRDT for note text.** External editors write whole files; content
+  merging stays a deterministic policy.
+- **Visible files are a function of the set of heads.** Version IDs come
+  from the path, sorted parents, and content hash, never from a device,
+  time, or arrival order. Concurrent heads are ordered by ID; a clean
+  merge needs one common ancestor and the same merge algorithm version
+  (pinned, compared before syncing); otherwise the lowest ID keeps the
+  path and every other head becomes a copy named by its version ID
+  (`Plan (conflict 3f9edc47).md`, lengthened if taken), never by a device
+  name or clock. Repeated delivery creates no new copies. Binary files
+  never merge.
+- **Deletions are never collected on a timer.** They stay while any member
+  may still hold the file; a device restored from backup loses its old
+  acknowledgements. Reclaiming them needs explicit membership removal or a
+  signed compaction floor with a visible user decision.
+- **Membership is a hash-chained, signed log with epochs.** A single device
+  must not silently add another (a stolen device could add an attacker).
+  Options: a vault root key kept in the recovery kit, or a quorum of
+  current devices, with a deliberate exception so the last remaining
+  device can revoke a lost one. Revocation is eventual, and it cannot
+  erase what a revoked device already copied; rotate the vault key so new
+  data is protected. Not decided yet: root key or quorum.
+- **Roles differ by platform.** Desktop and NAS are full peers; Android is
+  an occasional peer (Doze, background limits; a foreground service is a
+  visible trade-off; push would need Google's servers); a web tab is an
+  outbound-only client while open. The merge rules are the same everywhere,
+  the availability is not.
+- **Simulation before transport.** Twelve test groups: convergence under
+  random schedules and permutations, forwarding holes, chains of
+  intermediaries, merge determinism, conflict copies, deletion and rename
+  cases, rewind and restore, membership and revocation, crash and
+  durability, scale, web and Android interruptions, and security. No QUIC
+  work until groups 1 to 9 pass.
+- **Wording.** "No server at all" overstates it: a relay, hole-punching
+  helpers, and the web app's host are servers, and an always-on NAS peer
+  holds a vault copy. The accurate promise: no server stores the vault;
+  optional relays see only encrypted traffic and connection metadata (IP
+  addresses, timing, sizes). With the relay off, devices behind different
+  routers usually cannot connect. Syncthing also encrypts transport, so
+  encryption is not the difference; the integration is. The plain-language
+  section above is corrected accordingly.
+
+Decisions taken in the first model (`crates/pkm-mesh`, December 6):
+
+- A path is a file's identity; a rename is a delete and a create, so an
+  edit concurrent with a rename stays at the old path. (Stable file IDs
+  would break when external editors move files.)
+- An edit concurrent with a delete wins; the note stays.
+- A clean merge is a view computed from the heads, not a stored version:
+  every device holding the same entries shows the same bytes, and the
+  merge becomes a version when a device next writes the file.
+- Writing a conflicted note settles it with the written bytes; writing a
+  conflict copy keeps it as a note of its own and settles the original in
+  favor of the shown winner; deleting a copy dismisses it.
+- Peers compare log summaries before exchanging anything, so a log that
+  differs at a shared position (a restore that kept its incarnation) is
+  refused as a fork, never skipped or merged.
 
 ## What the current protocol needs from "a server"
 

@@ -1621,6 +1621,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-mesh"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "pkm-profile"
 version = "0.1.0"
 dependencies = [

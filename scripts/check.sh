@@ -23,8 +23,8 @@ step "clippy"
 cargo clippy --locked --workspace --all-targets -- -D warnings
 step "tests"
 cargo test --locked --workspace
-step "wasm (pkm-sync, pkm-web, pkm-sync-web, pkm-profile)"
-cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web -p pkm-sync-web -p pkm-profile
+step "wasm (pkm-sync, pkm-web, pkm-sync-web, pkm-profile, pkm-mesh)"
+cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web -p pkm-sync-web -p pkm-profile -p pkm-mesh
 if rustup target list --installed 2>/dev/null | grep -q x86_64-pc-windows-gnu \
     && command -v x86_64-w64-mingw32-gcc >/dev/null; then
   step "windows"
