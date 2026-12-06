@@ -201,3 +201,55 @@ user 10001 with mode 700.
   including `https://` and any port.
 - **Port already in use.** Set `SYNC_HTTPS_PORT` and `SYNC_HTTP_PORT` in
   `.env` (step 1).
+
+## Your own relay for serverless sync
+
+Serverless sync (`pkm-mesh`, `pkm-mesh-net`) needs no server: devices on one
+network find each other, and devices that can reach each other's address
+connect directly. Between two home or mobile networks, devices usually need
+a relay to find each other and punch through their routers. The apps never
+use a public relay; you can run your own (for example on a NAS). It stores
+nothing: it forwards end-to-end encrypted traffic between your devices and
+sees only their keys, IP addresses, timing, and sizes.
+
+The relay is n0's open-source `iroh-relay` (the version that matches the
+`iroh` crate the mesh uses, 1.6). Install it with
+`cargo install iroh-relay --version 1.6.0 --features server`, then write
+`relay.toml`:
+
+```toml
+enable_relay = true
+http_bind_addr = "[::]:3340"
+# Helps devices learn their public address for hole punching.
+enable_quic_addr_discovery = true
+enable_metrics = false
+
+[tls]
+cert_mode = "Manual"
+manual_cert_path = "/etc/iroh-relay/relay.crt"
+manual_key_path = "/etc/iroh-relay/relay.key"
+https_bind_addr = "[::]:3443"
+
+# Only your devices: the keys `pkm-mesh-net` prints as `device ...`.
+[access]
+allowlist = [
+  "<desktop device key>",
+  "<laptop device key>",
+]
+```
+
+Start it with `iroh-relay --config-path relay.toml`. Open TCP 3443 and the
+QUIC port (UDP, 7842 by default) on the router to the relay's machine. A
+certificate from a private CA (such as Caddy's internal CA) works: give the
+devices the CA's certificate with `--relay-ca`. Each device then runs:
+
+```sh
+pkm-mesh-net run --state STATE --vault VAULT --bind 0.0.0.0:0 \
+  --relay https://relay.example.home:3443 --relay-ca ca.pem --allow-write
+```
+
+and dials every other device of the vault by its key through the relay.
+Without `--relay`, give addresses instead with
+`--peer KEY@HOST:PORT`. Not yet verified on real hardware: the steps above
+come from `iroh-relay` 1.6's configuration and the mesh's tests, which run a
+relay on one machine.

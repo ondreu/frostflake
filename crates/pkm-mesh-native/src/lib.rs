@@ -4,6 +4,7 @@
 
 pub mod discovery;
 pub mod noise;
+pub mod running;
 pub mod state;
 
 use pkm_core::Revision;

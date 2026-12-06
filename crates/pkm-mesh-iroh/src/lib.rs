@@ -37,6 +37,7 @@ pub const ALPN: &[u8] = b"pkm-mesh/1";
 const BINDING_LABEL: &[u8] = b"pkm-mesh session binding";
 /// The largest message a peer may announce (as with Noise).
 const MAX_MESSAGE: u64 = 1 << 32;
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum IrohError {
@@ -140,11 +141,12 @@ impl Node {
         }
         let addr = EndpointAddr::from_parts(key, addrs);
         self.runtime.block_on(async {
-            let connection = self
-                .endpoint
-                .connect(addr, ALPN)
-                .await
-                .map_err(|error| IrohError::Connect(error.to_string()))?;
+            // A member that is offline must not hold up the others.
+            let connection =
+                tokio::time::timeout(CONNECT_TIMEOUT, self.endpoint.connect(addr, ALPN))
+                    .await
+                    .map_err(|_| IrohError::Connect("timed out".into()))?
+                    .map_err(|error| IrohError::Connect(error.to_string()))?;
             let (send, recv) = connection
                 .open_bi()
                 .await

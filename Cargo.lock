@@ -3612,7 +3612,10 @@ dependencies = [
  "iroh",
  "iroh-relay",
  "pkm-mesh",
+ "pkm-mesh-native",
+ "pkm-vault-fs",
  "rustls-pki-types",
+ "tempfile",
  "tokio",
 ]
 

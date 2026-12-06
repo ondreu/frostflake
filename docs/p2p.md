@@ -357,9 +357,16 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   hole-punch, and the relay sees only encrypted traffic and metadata. One
   QUIC stream carries a session, framed like Noise, and the channel binding
   is TLS keying material exported under `pkm-mesh session binding`.
-- Next: a `pkm-mesh` command over iroh (dial every member by key through
-  the user's relay), `iroh-relay` in the self-hosting guide, and a run
-  across two networks with Iris.
+- `pkm-mesh-net run` (in `pkm-mesh-iroh`) is the internet counterpart of
+  `pkm-mesh run`: each interval it dials every other member by key, through
+  the user's relay (`--relay URL [--relay-ca PEM]`) and at any
+  `--peer KEY@HOST:PORT`, and it accepts sessions all the time. Pairing
+  stays on the local network (`pkm-mesh pair`). `docs/self-hosting.md`
+  shows the user's own `iroh-relay` with an allowlist of the vault's device
+  keys, so the relay serves no one else.
+- Next: Iris runs `iroh-relay` on the NAS and syncs the X13 and the NAS
+  through it; across two real networks the relay must be reachable from
+  the internet (a port forward, the user's decision).
 
 ### Case and Unicode spellings (December 6)
 
