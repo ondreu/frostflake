@@ -48,34 +48,41 @@ pub trait Transport {
 /// The local vault. Paths are vault-relative with `/` separators. Writes
 /// are revision-checked like every write through the core: `expected` is
 /// the revision the caller saw, or `None` when the file must not exist.
+#[allow(async_fn_in_trait)]
 pub trait Replica {
     /// Every synced file and the SHA-256 of its bytes.
-    fn list(&self) -> Result<Vec<(String, String)>, SyncError>;
+    async fn list(&self) -> Result<Vec<(String, String)>, SyncError>;
     /// Files the last [`Replica::list`] left out for being over the
     /// replica's size limit. They are never pushed or read; a synced file
     /// that grew past the limit keeps its last synced version everywhere,
     /// and a remote version for its path goes to a conflict copy.
-    fn oversized(&self) -> Result<Vec<String>, SyncError> {
+    async fn oversized(&self) -> Result<Vec<String>, SyncError> {
         Ok(Vec::new())
     }
-    fn read(&self, path: &str) -> Result<Vec<u8>, SyncError>;
-    fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), SyncError>;
-    fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError>;
-    fn delete(&self, path: &str, expected: &str) -> Result<(), SyncError>;
+    async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError>;
+    async fn write(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected: Option<&str>,
+    ) -> Result<(), SyncError>;
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError>;
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), SyncError>;
 }
 
 /// Durable sync state outside the vault.
+#[allow(async_fn_in_trait)]
 pub trait StateStore {
-    fn load(&self) -> Result<Option<SyncState>, SyncError>;
+    async fn load(&self) -> Result<Option<SyncState>, SyncError>;
     /// Replaces the state durably before returning.
-    fn save(&self, state: &SyncState) -> Result<(), SyncError>;
+    async fn save(&self, state: &SyncState) -> Result<(), SyncError>;
     /// The plaintext of a synced revision, kept as a merge base.
-    fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError>;
-    fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError>;
+    async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError>;
+    async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError>;
     /// Sealed blobs of the unfinished push, so a retry sends the same ids.
-    fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError>;
-    fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError>;
-    fn clear_outgoing(&self) -> Result<(), SyncError>;
+    async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError>;
+    async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError>;
+    async fn clear_outgoing(&self) -> Result<(), SyncError>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,22 +205,22 @@ pub fn revision_of(bytes: &[u8]) -> String {
 
 impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     pub async fn sync(&self) -> Result<Report, SyncError> {
-        let mut state = self.store.load()?.unwrap_or_default();
+        let mut state = self.store.load().await?.unwrap_or_default();
         let mut report = Report::default();
         for _ in 0..MAX_ROUNDS {
             if let Some(pending) = state.pending.clone() {
                 self.send(&mut state, pending, &mut report).await?;
             }
             self.pull(&mut state, &mut report).await?;
-            let changes = self.scan(&state, &mut report)?;
+            let changes = self.scan(&state, &mut report).await?;
             if changes.is_empty() {
                 report.converged = true;
                 return Ok(report);
             }
             for change in changes {
-                let pending = self.prepare(change)?;
+                let pending = self.prepare(change).await?;
                 state.pending = Some(pending.clone());
-                self.store.save(&state)?;
+                self.store.save(&state).await?;
                 if !self.send(&mut state, pending, &mut report).await? {
                     // Lost a compare-and-swap: pull and merge first.
                     break;
@@ -241,7 +248,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             })
             .collect();
         for blob in self.transport.missing_blobs(&blobs).await? {
-            let bytes = self.store.load_outgoing(blob)?;
+            let bytes = self.store.load_outgoing(blob).await?;
             self.transport.put_blob(blob, &bytes).await?;
         }
         let accepted = match self.transport.push(&pending.push).await? {
@@ -276,8 +283,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             PushResult::Invalid { reason } => return Err(SyncError::Invalid(reason)),
         };
         state.pending = None;
-        self.store.save(state)?;
-        self.store.clear_outgoing()?;
+        self.store.save(state).await?;
+        self.store.clear_outgoing().await?;
         Ok(accepted)
     }
 
@@ -289,8 +296,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.apply(state, head, report).await?;
             }
             self.applied_heads(state, &heads);
-            self.settle(state, report)?;
-            self.store.save(state)?;
+            self.settle(state, report).await?;
+            self.store.save(state).await?;
         }
         loop {
             let page = self
@@ -312,8 +319,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 state.advance(sequenced.seq, sequenced.version.version_id);
             }
             if !page.versions.is_empty() {
-                self.settle(state, report)?;
-                self.store.save(state)?;
+                self.settle(state, report).await?;
+                self.store.save(state).await?;
             }
             if !page.more {
                 return Ok(());
@@ -348,9 +355,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     async fn rewind(&self, state: &mut SyncState, report: &mut Report) -> Result<(), SyncError> {
         report.rewound = true;
         state.pending = None;
-        self.store.clear_outgoing()?;
+        self.store.clear_outgoing().await?;
         let heads = self.transport.heads().await?;
-        let local = self.local_revisions()?;
+        let local = self.local_revisions().await?;
         let mut unknown = Vec::new();
         let mut remote = Vec::new();
         let mut kept = BTreeSet::new();
@@ -370,7 +377,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             // local bytes go back as an edit of it. Anything else is news
             // from another device and is applied like any remote version.
             let seen = version.content != Content::Tombstone
-                && self.store.load_base(&metadata.revision)?.is_some();
+                && self.store.load_base(&metadata.revision).await?.is_some();
             if !seen {
                 remote.push(head);
                 continue;
@@ -409,10 +416,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // This device's own accepted bytes, which the server lost,
                 // and a newer version from elsewhere that may not contain
                 // them: keep them beside it rather than drop them.
-                let bytes = self.replica.read(&file.path)?;
-                let taken = self.taken(&self.local_revisions()?);
+                let bytes = self.replica.read(&file.path).await?;
+                let taken = self.taken(&self.local_revisions().await?);
                 let copy = conflict_copy(&file.path, &self.label(), &taken);
-                self.replica.write(&copy, &bytes, None)?;
+                self.replica.write(&copy, &bytes, None).await?;
                 report.conflicts.push((copy, file.path.clone()));
             }
             self.apply(state, head, report).await?;
@@ -431,8 +438,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             self.apply(state, head, report).await?;
         }
         self.applied_heads(state, &heads);
-        self.settle(state, report)?;
-        self.store.save(state)
+        self.settle(state, report).await?;
+        self.store.save(state).await
     }
 
     async fn content(
@@ -443,7 +450,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let version = &sequenced.version;
         let bytes = match (&version.content, &sequenced.source) {
             (Content::Chunks { blobs }, _) => self.chunks(version, blobs).await?,
-            (Content::Inherit, source) => match self.store.load_base(&metadata.revision)? {
+            (Content::Inherit, source) => match self.store.load_base(&metadata.revision).await? {
                 Some(bytes) => bytes,
                 None => {
                     let source = source.as_ref().ok_or_else(|| {
@@ -487,7 +494,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let metadata = open_metadata(self.key, self.vault, version)?;
         let theirs = self.content(sequenced, &metadata).await?;
         report.pulled += 1;
-        let local = self.local_revisions()?;
+        let local = self.local_revisions().await?;
         let deleted = version.content == Content::Tombstone;
 
         match known.filter(|file| !file.deleted) {
@@ -507,9 +514,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // under a free name; the next scan pushes it.
                     if let Some((path, current)) = occupant {
                         let aside = free_numbered(path, &self.taken(&local));
-                        self.replica.rename(path, &aside, current)?;
+                        self.replica.rename(path, &aside, current).await?;
                     }
-                    self.write_new(&metadata.path, &theirs, &local, report)?;
+                    self.write_new(&metadata.path, &theirs, &local, report)
+                        .await?;
                 }
                 // A tracked file in the way is a path collision: `settle`
                 // decides who keeps the path once the base is saved.
@@ -524,35 +532,36 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             // Never lose an edit to a delete: keep it as a
                             // new file under a conflict name.
                             let copy = conflict_copy(&path, &self.label(), &self.taken(&local));
-                            self.replica.rename(&path, &copy, current)?;
+                            self.replica.rename(&path, &copy, current).await?;
                             report.conflicts.push((copy, path.clone()));
                         } else {
-                            self.replica.delete(&path, current)?;
+                            self.replica.delete(&path, current).await?;
                         }
                     }
                 } else {
                     if metadata.path != path {
                         if let Some(current) = &current {
-                            self.replica.rename(&path, &metadata.path, current)?;
+                            self.replica.rename(&path, &metadata.path, current).await?;
                         }
                         path = metadata.path.clone();
                     }
                     match &current {
-                        None => self.write_new(&path, &theirs, &local, report)?,
+                        None => self.write_new(&path, &theirs, &local, report).await?,
                         Some(current) if !edited => {
                             if *current != metadata.revision {
-                                self.replica.write(&path, &theirs, Some(current))?;
+                                self.replica.write(&path, &theirs, Some(current)).await?;
                             }
                         }
                         Some(current) => {
-                            self.merge_into(&file, &path, current, &theirs, report)?;
+                            self.merge_into(&file, &path, current, &theirs, report)
+                                .await?;
                         }
                     }
                 }
             }
         }
         if !deleted {
-            self.store.save_base(&metadata.revision, &theirs)?;
+            self.store.save_base(&metadata.revision, &theirs).await?;
         }
         state.files.insert(
             version.file_id,
@@ -570,7 +579,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
 
     /// Writes a file where the replica holds none, or, when a local file
     /// over the size limit holds the path, next to it as a conflict copy.
-    fn write_new(
+    async fn write_new(
         &self,
         path: &str,
         bytes: &[u8],
@@ -578,14 +587,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         report: &mut Report,
     ) -> Result<(), SyncError> {
         let key = path_key(path);
-        let oversized = self.replica.oversized()?;
+        let oversized = self.replica.oversized().await?;
         if !oversized.iter().any(|large| path_key(large) == key) {
-            return self.replica.write(path, bytes, None);
+            return self.replica.write(path, bytes, None).await;
         }
         let mut taken = self.taken(local);
         taken.extend(oversized.iter().map(|large| path_key(large)));
         let copy = conflict_copy(path, &self.label(), &taken);
-        self.replica.write(&copy, bytes, None)?;
+        self.replica.write(&copy, bytes, None).await?;
         report.conflicts.push((copy, path.to_owned()));
         Ok(())
     }
@@ -593,7 +602,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// Merges a remote version into a locally edited file. A clean merge is
     /// written and pushed by the next scan; an overlap keeps the local bytes
     /// as a conflict copy and takes the remote version.
-    fn merge_into(
+    async fn merge_into(
         &self,
         file: &FileState,
         path: &str,
@@ -601,8 +610,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         theirs: &[u8],
         report: &mut Report,
     ) -> Result<(), SyncError> {
-        let ours = self.replica.read(path)?;
-        let base = self.store.load_base(&file.revision)?;
+        let ours = self.replica.read(path).await?;
+        let base = self.store.load_base(&file.revision).await?;
         let merged = match (
             base.as_deref().map(std::str::from_utf8),
             std::str::from_utf8(&ours),
@@ -614,14 +623,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         };
         match merged {
             Merge::Clean(text) => {
-                self.replica.write(path, text.as_bytes(), Some(current))?;
+                self.replica
+                    .write(path, text.as_bytes(), Some(current))
+                    .await?;
                 report.merged.push(path.to_owned());
             }
             Merge::Conflict => {
-                let local = self.local_revisions()?;
+                let local = self.local_revisions().await?;
                 let copy = conflict_copy(path, &self.label(), &self.taken(&local));
-                self.replica.write(&copy, &ours, None)?;
-                self.replica.write(path, theirs, Some(current))?;
+                self.replica.write(&copy, &ours, None).await?;
+                self.replica.write(path, theirs, Some(current)).await?;
                 report.conflicts.push((copy, path.to_owned()));
             }
         }
@@ -631,7 +642,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// Puts files that lost a path collision under their deterministic
     /// names and the winner's bytes at the path. The next scan pushes each
     /// loser's rename.
-    fn settle(&self, state: &mut SyncState, report: &mut Report) -> Result<(), SyncError> {
+    async fn settle(&self, state: &mut SyncState, report: &mut Report) -> Result<(), SyncError> {
         let live: Vec<Placed> = state
             .files
             .iter()
@@ -652,45 +663,53 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 .min_by_key(|placed| (placed.created, placed.file))
                 .map(|placed| state.files[&placed.file].clone())
                 .expect("a collision has a winner");
-            let base = |revision: &str| {
-                self.store.load_base(revision)?.ok_or_else(|| {
-                    SyncError::State("a collision needs a synced version that is not stored".into())
-                })
-            };
-            let local = self.local_revisions()?;
+            let local = self.local_revisions().await?;
             if !local.keys().any(|path| path_key(path) == path_key(&to)) {
-                self.replica.write(&to, &base(&lost.revision)?, None)?;
+                self.replica
+                    .write(&to, &self.collision_base(&lost.revision).await?, None)
+                    .await?;
             }
             // On a case-sensitive file system the loser may sit next to the
             // winner under a case variant of the path.
             if lost.path != winner.path && local.get(&lost.path) == Some(&lost.revision) {
-                self.replica.delete(&lost.path, &lost.revision)?;
+                self.replica.delete(&lost.path, &lost.revision).await?;
             }
             match local.get(&winner.path) {
                 Some(current) if *current == winner.revision => {}
                 Some(current) if *current == lost.revision => {
+                    let bytes = self.collision_base(&winner.revision).await?;
                     self.replica
-                        .write(&winner.path, &base(&winner.revision)?, Some(current))?;
+                        .write(&winner.path, &bytes, Some(current))
+                        .await?;
                 }
                 Some(current) => {
-                    let bytes = self.replica.read(&winner.path)?;
+                    let bytes = self.replica.read(&winner.path).await?;
                     let copy = conflict_copy(&winner.path, &self.label(), &self.taken(&local));
-                    self.replica.write(&copy, &bytes, None)?;
+                    self.replica.write(&copy, &bytes, None).await?;
+                    let bytes = self.collision_base(&winner.revision).await?;
                     self.replica
-                        .write(&winner.path, &base(&winner.revision)?, Some(current))?;
+                        .write(&winner.path, &bytes, Some(current))
+                        .await?;
                     report.conflicts.push((copy, winner.path.clone()));
                 }
-                None => self
-                    .replica
-                    .write(&winner.path, &base(&winner.revision)?, None)?,
+                None => {
+                    let bytes = self.collision_base(&winner.revision).await?;
+                    self.replica.write(&winner.path, &bytes, None).await?;
+                }
             }
             report.renamed.push((lost.path, to));
         }
         Ok(())
     }
 
-    fn local_revisions(&self) -> Result<BTreeMap<String, String>, SyncError> {
-        Ok(self.replica.list()?.into_iter().collect())
+    async fn collision_base(&self, revision: &str) -> Result<Vec<u8>, SyncError> {
+        self.store.load_base(revision).await?.ok_or_else(|| {
+            SyncError::State("a collision needs a synced version that is not stored".into())
+        })
+    }
+
+    async fn local_revisions(&self) -> Result<BTreeMap<String, String>, SyncError> {
+        Ok(self.replica.list().await?.into_iter().collect())
     }
 
     fn taken(&self, local: &BTreeMap<String, String>) -> BTreeSet<String> {
@@ -702,9 +721,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     }
 
     /// Local changes against the synced state, one version each.
-    fn scan(&self, state: &SyncState, report: &mut Report) -> Result<Vec<Change>, SyncError> {
-        let local = self.local_revisions()?;
-        let oversized: BTreeSet<String> = self.replica.oversized()?.into_iter().collect();
+    async fn scan(&self, state: &SyncState, report: &mut Report) -> Result<Vec<Change>, SyncError> {
+        let local = self.local_revisions().await?;
+        let oversized: BTreeSet<String> = self.replica.oversized().await?.into_iter().collect();
         report.skipped = oversized.iter().cloned().collect();
         let mut claimed: BTreeSet<&str> = BTreeSet::new();
         let mut changes = Vec::new();
@@ -777,17 +796,17 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     }
 
     /// Seals a change into a pending push; its blobs go to the outbox.
-    fn prepare(&self, change: Change) -> Result<Pending, SyncError> {
+    async fn prepare(&self, change: Change) -> Result<Pending, SyncError> {
         let version_id =
             VersionId::random().map_err(|error| SyncError::State(error.to_string()))?;
         let (file, parent, path, bytes, content) = match change {
             Change::Create { path } => {
                 let file = FileId::random().map_err(|error| SyncError::State(error.to_string()))?;
-                let bytes = self.replica.read(&path)?;
+                let bytes = self.replica.read(&path).await?;
                 (file, None, path, Some(bytes), None)
             }
             Change::Edit { file, parent, path } => {
-                let bytes = self.replica.read(&path)?;
+                let bytes = self.replica.read(&path).await?;
                 (file, Some(parent), path, Some(bytes), None)
             }
             Change::Rename {
@@ -819,9 +838,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             (Some(bytes), _) => {
                 let blobs = seal_content(self.key, self.vault, file, version_id, &bytes)?;
                 for (blob, sealed) in &blobs {
-                    self.store.save_outgoing(*blob, sealed)?;
+                    self.store.save_outgoing(*blob, sealed).await?;
                 }
-                self.store.save_base(&revision_of(&bytes), &bytes)?;
+                self.store.save_base(&revision_of(&bytes), &bytes).await?;
                 (
                     Content::Chunks {
                         blobs: blobs.into_iter().map(|(blob, _)| blob).collect(),

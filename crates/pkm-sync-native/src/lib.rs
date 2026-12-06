@@ -12,8 +12,9 @@ use std::{
 
 use pkm_core::Revision;
 use pkm_sync::{
-    BlobId, Changes, Heads, Push, PushResult, VaultId, VersionId,
-    engine::{Replica, StateStore, SyncError, SyncState, Transport},
+    BlobId, VaultId,
+    api::{ApiTransport, Http},
+    engine::{Replica, StateStore, SyncError, SyncState},
 };
 use pkm_vault_fs::{Vault, VaultError};
 
@@ -56,39 +57,19 @@ pub fn conflict_copies(vault: &Vault) -> Result<Vec<ConflictCopy>, VaultError> {
 
 // ----- Transport -----
 
-/// The sync server over HTTP(S). Blocking: run it on a sync thread.
-pub struct HttpTransport {
+/// Blocking HTTP(S) for [`ApiTransport`]: run it on a sync thread.
+pub struct UreqHttp {
     agent: ureq::Agent,
-    base: String,
-    authorization: String,
 }
 
-impl HttpTransport {
-    /// `server` is the base URL, such as `https://sync.example.internal`.
-    /// HTTPS trusts the public web roots.
-    pub fn new(server: &str, vault: VaultId, token: &str) -> Self {
-        Self::with_roots(server, vault, token, None)
-    }
+/// The sync server over HTTP(S). Blocking: run it on a sync thread.
+pub type HttpTransport = ApiTransport<UreqHttp>;
 
-    /// Like [`HttpTransport::new`], but HTTPS trusts only the certificate
-    /// authorities in `ca_pem` (PEM), such as a self-hosted server's private
-    /// CA, when given.
-    pub fn with_ca(
-        server: &str,
-        vault: VaultId,
-        token: &str,
-        ca_pem: Option<&[u8]>,
-    ) -> Result<Self, String> {
-        let roots = ca_pem.map(parse_ca).transpose()?;
-        Ok(Self::with_roots(server, vault, token, roots))
-    }
-
-    fn with_roots(
-        server: &str,
-        vault: VaultId,
-        token: &str,
-        roots: Option<Vec<ureq::tls::Certificate<'static>>>,
-    ) -> Self {
+impl UreqHttp {
+    /// HTTPS trusts the public web roots, or only the certificate
+    /// authorities in `roots` when given, such as a self-hosted server's
+    /// private CA.
+    pub fn new(roots: Option<Vec<ureq::tls::Certificate<'static>>>) -> Self {
         let mut config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(60)));
@@ -99,71 +80,54 @@ impl HttpTransport {
                     .build(),
             );
         }
-        let agent = config.build().new_agent();
         Self {
-            agent,
-            base: format!("{}/v1/vaults/{vault}", server.trim_end_matches('/')),
-            authorization: format!("Bearer {token}"),
+            agent: config.build().new_agent(),
         }
     }
+}
 
-    fn failed(error: impl std::fmt::Display) -> SyncError {
-        SyncError::Transport(error.to_string())
-    }
+/// The transport for `server` (such as `https://sync.example.internal`),
+/// trusting only the certificate authorities in `ca_pem` (PEM) when given.
+pub fn http_transport(
+    server: &str,
+    vault: VaultId,
+    token: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<HttpTransport, String> {
+    let roots = ca_pem.map(parse_ca).transpose()?;
+    Ok(ApiTransport::new(
+        UreqHttp::new(roots),
+        server,
+        vault,
+        token,
+    ))
+}
 
-    fn read(mut response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, SyncError> {
-        let status = response.status();
+impl Http for UreqHttp {
+    async fn request(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), SyncError> {
+        let failed = |error: ureq::Error| SyncError::Transport(error.to_string());
+        let mut request = ureq::http::Request::builder().method(method).uri(url);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request
+            .body(body.unwrap_or_default().to_vec())
+            .map_err(|error| SyncError::Transport(error.to_string()))?;
+        let mut response = self.agent.run(request).map_err(failed)?;
+        let status = response.status().as_u16();
         let body = response
             .body_mut()
             .with_config()
-            .limit(8 << 20)
+            .limit(pkm_sync::api::MAX_RESPONSE_BYTES as u64)
             .read_to_vec()
-            .map_err(Self::failed)?;
-        if !status.is_success() {
-            let code = serde_json::from_slice::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|value| value["error"].as_str().map(str::to_owned))
-                .unwrap_or_default();
-            return Err(SyncError::Transport(format!("HTTP {status} {code}")));
-        }
-        Ok(body)
-    }
-
-    fn get(&self, path: &str) -> Result<Vec<u8>, SyncError> {
-        let response = self
-            .agent
-            .get(format!("{}{path}", self.base))
-            .header("Authorization", &self.authorization)
-            .call()
-            .map_err(Self::failed)?;
-        Self::read(response)
-    }
-
-    fn post<T: serde::Serialize>(&self, path: &str, body: &T) -> Result<Vec<u8>, SyncError> {
-        let response = self
-            .agent
-            .post(format!("{}{path}", self.base))
-            .header("Authorization", &self.authorization)
-            .header("Content-Type", "application/json")
-            .send(&serde_json::to_vec(body).map_err(Self::failed)?[..])
-            .map_err(Self::failed)?;
-        Self::read(response)
-    }
-
-    /// Waits up to `seconds` (the server caps it at 25) for versions after
-    /// `after`, and tells whether there are any, or the server's history
-    /// was rewound. A cheap way to learn when to sync.
-    pub fn wait_for_changes(&self, after: u64, seconds: u64) -> Result<bool, SyncError> {
-        let page: serde_json::Value =
-            Self::json(&self.get(&format!("/changes?after={after}&limit=1&wait={seconds}"))?)?;
-        Ok(page["rewound"].as_bool() == Some(true)
-            || page["versions"]
-                .as_array()
-                .is_some_and(|versions| !versions.is_empty()))
-    }
-
-    fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, SyncError> {
-        serde_json::from_slice(bytes).map_err(Self::failed)
+            .map_err(failed)?;
+        Ok((status, body))
     }
 }
 
@@ -181,51 +145,6 @@ pub fn parse_ca(pem: &[u8]) -> Result<Vec<ureq::tls::Certificate<'static>>, Stri
         return Err("the CA file holds no certificate".into());
     }
     Ok(certificates)
-}
-
-impl Transport for HttpTransport {
-    async fn heads(&self) -> Result<Heads, SyncError> {
-        Self::json(&self.get("/heads")?)
-    }
-
-    async fn changes(
-        &self,
-        after: u64,
-        checkpoint: Option<(u64, VersionId)>,
-    ) -> Result<Changes, SyncError> {
-        let at = checkpoint
-            .map(|(seq, version)| format!("&at_seq={seq}&at={version}"))
-            .unwrap_or_default();
-        Self::json(&self.get(&format!("/changes?after={after}{at}&limit=200"))?)
-    }
-
-    async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError> {
-        if blobs.is_empty() {
-            return Ok(Vec::new());
-        }
-        let value: serde_json::Value =
-            Self::json(&self.post("/blobs/missing", &serde_json::json!({ "blobs": blobs }))?)?;
-        serde_json::from_value(value["missing"].clone()).map_err(Self::failed)
-    }
-
-    async fn put_blob(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
-        let response = self
-            .agent
-            .put(format!("{}/blobs/{blob}", self.base))
-            .header("Authorization", &self.authorization)
-            .header("Content-Type", "application/octet-stream")
-            .send(bytes)
-            .map_err(Self::failed)?;
-        Self::read(response).map(|_| ())
-    }
-
-    async fn get_blob(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
-        self.get(&format!("/blobs/{blob}"))
-    }
-
-    async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
-        Self::json(&self.post("/versions", push)?)
-    }
 }
 
 // ----- State store -----
@@ -332,19 +251,19 @@ impl FileStateStore {
 }
 
 impl StateStore for FileStateStore {
-    fn load(&self) -> Result<Option<SyncState>, SyncError> {
+    async fn load(&self) -> Result<Option<SyncState>, SyncError> {
         read_optional(&self.root.join("state.json"))
             .map_err(state_error)?
             .map(|bytes| serde_json::from_slice(&bytes).map_err(state_error))
             .transpose()
     }
 
-    fn save(&self, state: &SyncState) -> Result<(), SyncError> {
+    async fn save(&self, state: &SyncState) -> Result<(), SyncError> {
         let bytes = serde_json::to_vec(state).map_err(state_error)?;
         write_durably(&self.root, "state.json", &bytes).map_err(state_error)
     }
 
-    fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
+    async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
         let name = hex_name(revision)?;
         let directory = self.root.join("bases");
         if directory.join(name).exists() {
@@ -353,22 +272,22 @@ impl StateStore for FileStateStore {
         write_durably(&directory, name, bytes).map_err(state_error)
     }
 
-    fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
+    async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
         let name = hex_name(revision)?;
         read_optional(&self.root.join("bases").join(name)).map_err(state_error)
     }
 
-    fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+    async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
         write_durably(&self.root.join("outgoing"), &blob.to_string(), bytes).map_err(state_error)
     }
 
-    fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
+    async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
         read_optional(&self.root.join("outgoing").join(blob.to_string()))
             .map_err(state_error)?
             .ok_or_else(|| SyncError::State(format!("outgoing blob {blob} is missing")))
     }
 
-    fn clear_outgoing(&self) -> Result<(), SyncError> {
+    async fn clear_outgoing(&self) -> Result<(), SyncError> {
         match fs::remove_dir_all(self.root.join("outgoing")) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -412,7 +331,7 @@ fn revision(text: &str) -> Result<Revision, SyncError> {
 }
 
 impl Replica for VaultReplica<'_> {
-    fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
+    async fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
         let listing = self
             .vault
             .sync_scan(self.max_file_bytes)
@@ -432,7 +351,7 @@ impl Replica for VaultReplica<'_> {
             .collect())
     }
 
-    fn oversized(&self) -> Result<Vec<String>, SyncError> {
+    async fn oversized(&self) -> Result<Vec<String>, SyncError> {
         Ok(self
             .oversized
             .lock()
@@ -440,24 +359,29 @@ impl Replica for VaultReplica<'_> {
             .clone())
     }
 
-    fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
+    async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
         self.vault.sync_read(path).map_err(vault_error)
     }
 
-    fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), SyncError> {
+    async fn write(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected: Option<&str>,
+    ) -> Result<(), SyncError> {
         let expected = expected.map(revision).transpose()?;
         self.vault
             .sync_write(path, bytes, expected)
             .map_err(vault_error)
     }
 
-    fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError> {
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError> {
         self.vault
             .sync_rename(from, to, revision(expected)?)
             .map_err(vault_error)
     }
 
-    fn delete(&self, path: &str, expected: &str) -> Result<(), SyncError> {
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), SyncError> {
         self.vault
             .sync_delete(path, revision(expected)?)
             .map_err(vault_error)

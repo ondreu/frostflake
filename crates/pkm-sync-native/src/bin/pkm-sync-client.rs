@@ -17,8 +17,9 @@ use std::{
 use futures_executor::block_on;
 use pkm_sync::{VaultId, VaultKey, engine::Engine};
 use pkm_sync_native::{
-    FileStateStore, HttpTransport, VaultReplica,
+    FileStateStore, VaultReplica,
     config::{parse_key, read_private},
+    http_transport,
 };
 use pkm_vault_fs::Vault;
 
@@ -139,7 +140,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let transport = match HttpTransport::with_ca(
+    let transport = match http_transport(
         &options.server,
         options.vault_id,
         &options.token,

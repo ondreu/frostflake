@@ -1,0 +1,191 @@
+//! The sync server's HTTP API as a [`Transport`], over any HTTP client.
+//!
+//! Native clients and the web app share the paths, JSON bodies, and error
+//! mapping here; each supplies only an [`Http`] that sends one request.
+
+use crate::{
+    BlobId, Changes, Heads, Push, PushResult, VaultId, VersionId,
+    engine::{SyncError, Transport},
+};
+
+/// Responses larger than this are refused (blobs are at most a few MiB).
+pub const MAX_RESPONSE_BYTES: usize = 8 << 20;
+
+/// One HTTP request. Implementations add nothing but the transport: the
+/// path already holds the query, and the headers are the ones given.
+#[allow(async_fn_in_trait)]
+pub trait Http {
+    /// Sends `method url` with the headers and body, and returns the status
+    /// and the body. A failure to connect or read is a
+    /// [`SyncError::Transport`]; an HTTP error status is not an error here.
+    async fn request(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), SyncError>;
+}
+
+/// The vault's API on one server, authenticated with a device token.
+pub struct ApiTransport<H> {
+    http: H,
+    base: String,
+    authorization: String,
+}
+
+impl<H: Http> ApiTransport<H> {
+    /// `server` is the base URL, such as `https://sync.example.internal`.
+    pub fn new(http: H, server: &str, vault: VaultId, token: &str) -> Self {
+        Self {
+            http,
+            base: format!("{}/v1/vaults/{vault}", server.trim_end_matches('/')),
+            authorization: format!("Bearer {token}"),
+        }
+    }
+
+    pub fn http(&self) -> &H {
+        &self.http
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        content_type: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<Vec<u8>, SyncError> {
+        let mut headers = vec![("Authorization", self.authorization.as_str())];
+        if let Some(content_type) = content_type {
+            headers.push(("Content-Type", content_type));
+        }
+        let url = format!("{}{path}", self.base);
+        let (status, body) = self.http.request(method, &url, &headers, body).await?;
+        if body.len() > MAX_RESPONSE_BYTES {
+            return Err(SyncError::Transport("the response is too large".into()));
+        }
+        if !(200..300).contains(&status) {
+            return Err(SyncError::Transport(status_error(status, &body)));
+        }
+        Ok(body)
+    }
+
+    async fn get(&self, path: &str) -> Result<Vec<u8>, SyncError> {
+        self.call("GET", path, None, None).await
+    }
+
+    async fn post<T: serde::Serialize>(&self, path: &str, body: &T) -> Result<Vec<u8>, SyncError> {
+        let body = serde_json::to_vec(body).map_err(failed)?;
+        self.call("POST", path, Some("application/json"), Some(&body))
+            .await
+    }
+
+    /// Waits up to `seconds` (the server caps it at 25) for versions after
+    /// `after`, and tells whether there are any, or the server's history
+    /// was rewound. A cheap way to learn when to sync.
+    pub async fn wait_for_changes(&self, after: u64, seconds: u64) -> Result<bool, SyncError> {
+        let page: serde_json::Value = json(
+            &self
+                .get(&format!("/changes?after={after}&limit=1&wait={seconds}"))
+                .await?,
+        )?;
+        Ok(page["rewound"].as_bool() == Some(true)
+            || page["versions"]
+                .as_array()
+                .is_some_and(|versions| !versions.is_empty()))
+    }
+}
+
+/// `HTTP 404 not_found`: the status and the server's error code, never the
+/// rest of the body.
+fn status_error(status: u16, body: &[u8]) -> String {
+    let code = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| value["error"].as_str().map(str::to_owned))
+        .filter(|code| {
+            code.len() <= 64
+                && code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+        .unwrap_or_default();
+    format!("HTTP {status} {code}").trim_end().to_owned()
+}
+
+fn failed(error: impl std::fmt::Display) -> SyncError {
+    SyncError::Transport(error.to_string())
+}
+
+fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, SyncError> {
+    serde_json::from_slice(bytes).map_err(failed)
+}
+
+impl<H: Http> Transport for ApiTransport<H> {
+    async fn heads(&self) -> Result<Heads, SyncError> {
+        json(&self.get("/heads").await?)
+    }
+
+    async fn changes(
+        &self,
+        after: u64,
+        checkpoint: Option<(u64, VersionId)>,
+    ) -> Result<Changes, SyncError> {
+        let at = checkpoint
+            .map(|(seq, version)| format!("&at_seq={seq}&at={version}"))
+            .unwrap_or_default();
+        json(
+            &self
+                .get(&format!("/changes?after={after}{at}&limit=200"))
+                .await?,
+        )
+    }
+
+    async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError> {
+        if blobs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let value: serde_json::Value = json(
+            &self
+                .post("/blobs/missing", &serde_json::json!({ "blobs": blobs }))
+                .await?,
+        )?;
+        serde_json::from_value(value["missing"].clone()).map_err(failed)
+    }
+
+    async fn put_blob(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+        self.call(
+            "PUT",
+            &format!("/blobs/{blob}"),
+            Some("application/octet-stream"),
+            Some(bytes),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn get_blob(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
+        self.get(&format!("/blobs/{blob}")).await
+    }
+
+    async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
+        json(&self.post("/versions", push).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_carry_only_the_status_and_a_plain_code() {
+        assert_eq!(
+            status_error(404, br#"{"error":"not_found"}"#),
+            "HTTP 404 not_found"
+        );
+        assert_eq!(status_error(502, b"<html>Bad gateway</html>"), "HTTP 502");
+        assert_eq!(
+            status_error(400, br#"{"error":"token abc def"}"#),
+            "HTTP 400"
+        );
+    }
+}

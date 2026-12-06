@@ -173,7 +173,7 @@ impl SyncService {
         store: FileStateStore,
         timing: Timing,
     ) -> Self {
-        let state = store.load().ok().flatten();
+        let state = block_on(store.load()).ok().flatten();
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
                 phase: Phase::Starting,
@@ -336,7 +336,7 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             store,
         };
         let result = block_on(engine.sync());
-        let state = store.load().ok().flatten();
+        let state = block_on(store.load()).ok().flatten();
         last_round = Some(Instant::now());
         let mut inner = shared.lock();
         inner.rounds += 1;
@@ -405,7 +405,7 @@ fn run_polls(shared: &Shared, transport: &HttpTransport) {
             }
             (inner.server_sequence, inner.rounds)
         };
-        match transport.wait_for_changes(after, shared.timing.poll_seconds) {
+        match block_on(transport.wait_for_changes(after, shared.timing.poll_seconds)) {
             Ok(false) => backoff = shared.timing.min_backoff,
             Ok(true) => {
                 backoff = shared.timing.min_backoff;

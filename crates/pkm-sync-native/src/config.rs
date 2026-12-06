@@ -26,7 +26,7 @@ pub struct SyncConfig {
 impl SyncConfig {
     /// The transport these settings describe.
     pub fn transport(&self) -> crate::HttpTransport {
-        crate::HttpTransport::with_ca(
+        crate::http_transport(
             &self.server,
             self.vault_id,
             &self.token,

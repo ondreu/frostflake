@@ -119,7 +119,7 @@ impl Memory {
 }
 
 impl Replica for Memory {
-    fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
+    async fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
         let limit = self.limit.get().unwrap_or(usize::MAX);
         Ok(self
             .files
@@ -129,7 +129,7 @@ impl Replica for Memory {
             .map(|(path, bytes)| (path.clone(), revision_of(bytes)))
             .collect())
     }
-    fn oversized(&self) -> Result<Vec<String>, SyncError> {
+    async fn oversized(&self) -> Result<Vec<String>, SyncError> {
         let limit = self.limit.get().unwrap_or(usize::MAX);
         Ok(self
             .files
@@ -139,26 +139,31 @@ impl Replica for Memory {
             .map(|(path, _)| path.clone())
             .collect())
     }
-    fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
+    async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
         self.files
             .borrow()
             .get(path)
             .cloned()
             .ok_or_else(|| SyncError::Replica(format!("{path} missing")))
     }
-    fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), SyncError> {
+    async fn write(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected: Option<&str>,
+    ) -> Result<(), SyncError> {
         self.check(path, expected)?;
         self.files.borrow_mut().insert(path.into(), bytes.to_vec());
         Ok(())
     }
-    fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError> {
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError> {
         self.check(from, Some(expected))?;
         self.check(to, None)?;
         let bytes = self.files.borrow_mut().remove(from).unwrap();
         self.files.borrow_mut().insert(to.into(), bytes);
         Ok(())
     }
-    fn delete(&self, path: &str, expected: &str) -> Result<(), SyncError> {
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), SyncError> {
         self.check(path, Some(expected))?;
         self.files.borrow_mut().remove(path);
         Ok(())
@@ -173,34 +178,34 @@ struct MemoryState {
 }
 
 impl StateStore for MemoryState {
-    fn load(&self) -> Result<Option<SyncState>, SyncError> {
+    async fn load(&self) -> Result<Option<SyncState>, SyncError> {
         Ok(self.state.borrow().clone())
     }
-    fn save(&self, state: &SyncState) -> Result<(), SyncError> {
+    async fn save(&self, state: &SyncState) -> Result<(), SyncError> {
         *self.state.borrow_mut() = Some(state.clone());
         Ok(())
     }
-    fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
+    async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
         self.bases
             .borrow_mut()
             .insert(revision.into(), bytes.to_vec());
         Ok(())
     }
-    fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
+    async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
         Ok(self.bases.borrow().get(revision).cloned())
     }
-    fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+    async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
         self.outgoing.borrow_mut().insert(blob, bytes.to_vec());
         Ok(())
     }
-    fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
+    async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
         self.outgoing
             .borrow()
             .get(&blob)
             .cloned()
             .ok_or_else(|| SyncError::State("outgoing blob missing".into()))
     }
-    fn clear_outgoing(&self) -> Result<(), SyncError> {
+    async fn clear_outgoing(&self) -> Result<(), SyncError> {
         self.outgoing.borrow_mut().clear();
         Ok(())
     }
