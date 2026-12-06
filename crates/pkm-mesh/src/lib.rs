@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub mod disk;
 pub mod membership;
+pub mod pairing;
 pub mod session;
 pub mod store;
 
@@ -866,7 +867,13 @@ impl Device {
     /// A device joining from a pairing code that carries the vault's
     /// create operation; a member must still approve it with `add`.
     pub fn joining(create: Op) -> Result<Self, RosterError> {
-        Ok(Self::with(DeviceKey::generate(), Roster::join(create)?))
+        Self::joining_with(create, DeviceKey::generate())
+    }
+
+    /// A joining device with a key made beforehand, as pairing does: the
+    /// key is shown to the approving device before the vault is known.
+    pub fn joining_with(create: Op, key: DeviceKey) -> Result<Self, RosterError> {
+        Ok(Self::with(key, Roster::join(create)?))
     }
 
     fn with(key: DeviceKey, roster: Roster) -> Self {

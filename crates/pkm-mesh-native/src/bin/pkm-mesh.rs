@@ -2,14 +2,22 @@
 //! vaults until the prototype exists.
 //!
 //!   pkm-mesh create  --state DIR --name NAME --kit-file FILE
-//!   pkm-mesh invite  --state DIR                  (prints a pairing code)
-//!   pkm-mesh join    --state DIR --invite CODE    (prints this device's key)
+//!   pkm-mesh pair    --state DIR --vault DIR --listen ADDR --allow-write [--yes]
+//!                    (prints a six-digit code, asks before approving)
+//!   pkm-mesh join    --state DIR --vault DIR --peer ADDR --code CODE
+//!                    --name NAME --allow-write
 //!   pkm-mesh approve --state DIR --device KEY --name NAME
 //!   pkm-mesh remove  --state DIR --device KEY     (and what it admitted)
 //!   pkm-mesh serve   --state DIR --vault DIR --listen ADDR --allow-write
 //!   pkm-mesh sync    --state DIR --vault DIR --peer ADDR --allow-write
 //!   pkm-mesh run     --state DIR --vault DIR --listen ADDR [--peers A,B]
 //!                    [--interval SECONDS] [--rounds N] --allow-write
+//!
+//! `pair` and `join` bring a new device in: the member device shows a
+//! code, the new device's user types it, the member device's user approves
+//! the named device, and both sync over the same connection. A wrong code
+//! ends the pairing; the next one needs a new code. `--yes` approves
+//! without asking, for tests. `approve` adds a device by its key instead.
 //!
 //! `serve` reconciles the vault, accepts one peer, syncs, and reconciles
 //! again; `sync` does the same as the connecting side. `run` keeps going:
@@ -26,23 +34,9 @@ use std::{
     sync::Mutex,
 };
 
-use pkm_mesh::{
-    MemberKey, RecoveryKit, Signer,
-    store::{Record, frame, read},
-};
+use pkm_mesh::{MemberKey, RecoveryKit, membership::DeviceKey, pairing};
 use pkm_mesh_native::{noise::NoiseConn, state::MeshState};
 use pkm_vault_fs::Vault;
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    (0..text.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(text.get(index..index + 2)?, 16).ok())
-        .collect()
-}
 
 struct Args {
     command: String,
@@ -57,7 +51,7 @@ impl Args {
         let mut values = HashMap::new();
         let mut flags = Vec::new();
         while let Some(arg) = args.next() {
-            if arg == "--allow-write" {
+            if arg == "--allow-write" || arg == "--yes" {
                 flags.push(arg);
                 continue;
             }
@@ -203,20 +197,69 @@ fn run() -> Result<(), String> {
                 state.device.member_key().hex()
             );
         }
-        "invite" => {
-            let state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
-            let create = state.device.roster.create_op().clone();
-            println!("{}", hex(&frame(&Record::Op(create))));
+        "pair" => {
+            let vault = open_vault(&args)?;
+            let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            report(&mut state, &vault, "before")?;
+            let listener =
+                TcpListener::bind(args.get("--listen")?).map_err(|error| error.to_string())?;
+            let code = pairing::new_code();
+            println!("pairing code: {code}");
+            println!(
+                "listening on {}",
+                listener.local_addr().map_err(|e| e.to_string())?
+            );
+            let stream = listener.accept().map_err(|error| error.to_string())?.0;
+            let mut conn =
+                NoiseConn::handshake(stream, false).map_err(|error| error.to_string())?;
+            let yes = args.flags.iter().any(|flag| flag == "--yes");
+            let approved = pairing::host(&mut state.device, &mut conn, &code, &mut |name, key| {
+                if yes {
+                    return Some(name.to_owned());
+                }
+                println!("approve device \"{name}\" ({})? [y/N]", &key.hex()[..16]);
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer).ok()?;
+                matches!(answer.trim(), "y" | "Y" | "yes").then(|| name.to_owned())
+            })
+            .map_err(|error| format!("pairing: {error:?}"))?;
+            state.flush().map_err(|error| error.to_string())?;
+            println!("approved {}", approved.hex());
+            let outcome = state
+                .sync_over(&mut conn, false)
+                .map_err(|error| format!("session: {error:?}"))?;
+            println!(
+                "synced: {} received, {} sent",
+                outcome.received, outcome.sent
+            );
+            report(&mut state, &vault, "after")?;
         }
         "join" => {
-            let bytes = unhex(args.get("--invite")?).ok_or("invite is not hex")?;
-            let (records, _) = read(&bytes);
-            let Some(Record::Op(create)) = records.into_iter().next() else {
-                return Err("invite is not a pairing code".into());
-            };
-            let state = MeshState::create_joining(&state_dir, create)
+            let vault = open_vault(&args)?;
+            if MeshState::exists(&state_dir) {
+                return Err("a device already lives in this state folder".into());
+            }
+            let stream =
+                TcpStream::connect(args.get("--peer")?).map_err(|error| error.to_string())?;
+            let mut conn = NoiseConn::handshake(stream, true).map_err(|error| error.to_string())?;
+            let device = pairing::join(
+                &mut conn,
+                args.get("--code")?,
+                args.get("--name")?,
+                DeviceKey::generate(),
+            )
+            .map_err(|error| format!("pairing: {error:?}"))?;
+            let mut state = MeshState::create_paired(&state_dir, device)
                 .map_err(|error| format!("{error:?}"))?;
-            println!("{}", state.device.key.member_key().hex());
+            println!("joined; this device is {}", state.device.member_key().hex());
+            let outcome = state
+                .sync_over(&mut conn, true)
+                .map_err(|error| format!("session: {error:?}"))?;
+            println!(
+                "synced: {} received, {} sent",
+                outcome.received, outcome.sent
+            );
+            report(&mut state, &vault, "after")?;
         }
         "approve" => {
             let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;

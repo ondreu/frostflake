@@ -306,9 +306,26 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   edit leaves in the next session. One session runs at a time; a failed or
   unreachable peer is printed and skipped. Test: an edit made while two
   `run` processes are going reaches the other vault.
-- Next: Iris runs `pkm-mesh run` between two real machines on the LAN (the
-  X13 and the NAS); then pairing with a short code and approval on screen
-  (PAKE), and LAN discovery instead of `--peers`.
+- Pairing (`pkm_mesh::pairing`, December 6) replaces the pasted invite. A
+  member device shows a six-digit code; the new device's user types it.
+  Both run SPAKE2 (RustCrypto `spake2` 0.4, Ed25519 group, the code as the
+  password) over the encrypted connection, so the code never crosses it
+  and an eavesdropper or relay has nothing to test offline. Whoever
+  connects gets one guess: the member ends the pairing on a wrong code and
+  the code is not reused (one in a million per attempt). The new device
+  then sends its device key and proposed name with an HMAC under the
+  exchanged key over the channel binding; the member checks it, asks its
+  user to approve the named device (names are at most 64 bytes, without
+  control characters), records the approval, and answers with the vault's
+  create operation, tagged the same way. A session follows on the same
+  connection, so the new device leaves with its approval and the vault.
+  `pkm-mesh pair` (shows the code, asks y/N on the terminal, `--yes` for
+  tests) and `pkm-mesh join --code` use it; `approve --device KEY` stays
+  for adding by key. In the apps the code would sit next to a QR code
+  carrying the same code and the member's address.
+- Next: Iris runs `pkm-mesh` between two real machines on the LAN (the X13
+  and the NAS); then LAN discovery instead of `--peers`; then iroh for the
+  internet path.
 
 ### Case and Unicode spellings (December 6)
 

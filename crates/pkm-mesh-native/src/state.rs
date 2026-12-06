@@ -122,6 +122,17 @@ impl MeshState {
         Self::create(dir, |_| Device::joining(create).map_err(StateError::Roster))
     }
 
+    /// A device that pairing just brought in ([`pkm_mesh::pairing::join`]).
+    pub fn create_paired(dir: &Path, device: Device) -> Result<Self, StateError> {
+        Self::create(dir, |_| Ok(device))
+    }
+
+    /// Whether a device already lives in `dir` (checked before pairing, so
+    /// a code is not used up on a folder that cannot take the device).
+    pub fn exists(dir: &Path) -> bool {
+        dir.join(KEY).exists() || dir.join(LOG).exists()
+    }
+
     fn create(
         dir: &Path,
         device: impl FnOnce(()) -> Result<Device, StateError>,

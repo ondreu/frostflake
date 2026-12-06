@@ -87,6 +87,108 @@ fn sync(
     (server, client)
 }
 
+/// `member` runs `pair` (approving with `answer` typed on its terminal, or
+/// `--yes` when `None`); the new device runs `join` with the code `typed`
+/// returns from the shown one. Returns both outputs.
+fn pair(
+    member: (&str, &str),
+    joiner: (&str, &str),
+    answer: Option<&str>,
+    typed: impl FnOnce(&str) -> String,
+) -> (Result<String, String>, Result<String, String>) {
+    let mut command = Command::new(BIN);
+    command.args([
+        "pair",
+        "--state",
+        member.0,
+        "--vault",
+        member.1,
+        "--listen",
+        "127.0.0.1:0",
+        "--allow-write",
+    ]);
+    if answer.is_none() {
+        command.arg("--yes");
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if let Some(answer) = answer {
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), answer.as_bytes()).unwrap();
+    }
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut code = String::new();
+    let address = loop {
+        let line = lines.next().expect("pair prints its address").unwrap();
+        if let Some(shown) = line.strip_prefix("pairing code: ") {
+            code = shown.to_owned();
+        }
+        if let Some(address) = line.strip_prefix("listening on ") {
+            break address.to_owned();
+        }
+    };
+    let joined = Command::new(BIN)
+        .args([
+            "join",
+            "--state",
+            joiner.0,
+            "--vault",
+            joiner.1,
+            "--peer",
+            &address,
+            "--code",
+            &typed(&code),
+            "--name",
+            "Laptop",
+            "--allow-write",
+        ])
+        .output()
+        .unwrap();
+    let mut member_out = String::new();
+    for line in lines {
+        member_out.push_str(&line.unwrap());
+        member_out.push('\n');
+    }
+    let status = child.wait().unwrap();
+    let mut member_err = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut member_err).unwrap();
+    let member = if status.success() {
+        Ok(member_out)
+    } else {
+        Err(member_err)
+    };
+    let joiner = if joined.status.success() {
+        Ok(String::from_utf8(joined.stdout).unwrap())
+    } else {
+        Err(String::from_utf8(joined.stderr).unwrap())
+    };
+    (member, joiner)
+}
+
+fn create(state: &tempfile::TempDir, kit: &Path) {
+    run(&[
+        "create",
+        "--state",
+        path(state),
+        "--name",
+        "Desktop",
+        "--kit-file",
+        kit.to_str().unwrap(),
+    ]);
+}
+
+/// The new device's key, as `join` prints it.
+fn joined_key(output: &str) -> String {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix("joined; this device is "))
+        .expect("join prints the device key")
+        .to_owned()
+}
+
 fn read(vault: &Path, name: &str) -> Option<Vec<u8>> {
     fs::read(vault.join(name)).ok()
 }
@@ -113,27 +215,20 @@ fn two_processes_pair_sync_and_a_removed_device_gets_nothing_new() {
             .count(),
         24
     );
-    let invite = run(&["invite", "--state", path(&state_a)]);
-    let key_b = run(&["join", "--state", path(&state_b), "--invite", invite.trim()]);
-    run(&[
-        "approve",
-        "--state",
-        path(&state_a),
-        "--device",
-        key_b.trim(),
-        "--name",
-        "Laptop",
-    ]);
-
     // A note with bytes that must survive exactly.
     let note = "\u{feff}# Plan\r\nfirst line\r\nno final newline";
     fs::write(vault_a.path().join("Plan.md"), note).unwrap();
-    let (server, client) = sync(
+    // Pairing with the code, approved on the member's terminal, brings the
+    // vault along in the same connection.
+    let (member, joiner) = pair(
         (path(&state_a), path(&vault_a)),
         (path(&state_b), path(&vault_b)),
+        Some("y\n"),
+        str::to_owned,
     );
-    server.unwrap();
-    client.unwrap();
+    let member = member.unwrap();
+    assert!(member.contains("approve device \"Laptop\""), "{member}");
+    let key_b = joined_key(&joiner.unwrap());
     assert_eq!(read(vault_b.path(), "Plan.md").unwrap(), note.as_bytes());
 
     // Edits on both sides, the other way round.
@@ -256,17 +351,14 @@ fn two_running_devices_pass_an_edit_made_while_they_run() {
         "--kit-file",
         kit.path().join("kit").to_str().unwrap(),
     ]);
-    let invite = run(&["invite", "--state", path(&state_a)]);
-    let key_b = run(&["join", "--state", path(&state_b), "--invite", invite.trim()]);
-    run(&[
-        "approve",
-        "--state",
-        path(&state_a),
-        "--device",
-        key_b.trim(),
-        "--name",
-        "Laptop",
-    ]);
+    let (member, joiner) = pair(
+        (path(&state_a), path(&vault_a)),
+        (path(&state_b), path(&vault_b)),
+        None,
+        str::to_owned,
+    );
+    member.unwrap();
+    joiner.unwrap();
     fs::write(vault_a.path().join("Plan.md"), "from a\n").unwrap();
     fs::write(vault_b.path().join("Ideas.md"), "from b\n").unwrap();
 
@@ -296,4 +388,50 @@ fn two_running_devices_pass_an_edit_made_while_they_run() {
         b"from a, edited\n",
         "after {arrived} lines"
     );
+}
+
+#[test]
+fn a_wrong_code_or_a_refusal_leaves_the_new_device_outside() {
+    let (state_a, vault_a) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let kit = tempfile::tempdir().unwrap();
+    create(&state_a, &kit.path().join("kit"));
+    fs::write(vault_a.path().join("Plan.md"), "private\n").unwrap();
+    // A wrong code: both sides fail, nothing is asked or written.
+    let (state_b, vault_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (member, joiner) = pair(
+        (path(&state_a), path(&vault_a)),
+        (path(&state_b), path(&vault_b)),
+        Some("y\n"),
+        |shown| format!("{:06}", (shown.parse::<u32>().unwrap() + 1) % 1_000_000),
+    );
+    assert!(
+        member
+            .as_ref()
+            .is_err_and(|error| error.contains("WrongCode")),
+        "{member:?}"
+    );
+    assert!(joiner.is_err());
+    assert!(!state_b.path().join("device.key").exists());
+    assert_eq!(read(vault_b.path(), "Plan.md"), None);
+    // The right code, refused on the member's terminal.
+    let (member, joiner) = pair(
+        (path(&state_a), path(&vault_a)),
+        (path(&state_b), path(&vault_b)),
+        Some("n\n"),
+        str::to_owned,
+    );
+    assert!(
+        member
+            .as_ref()
+            .is_err_and(|error| error.contains("Declined")),
+        "{member:?}"
+    );
+    assert!(
+        joiner
+            .as_ref()
+            .is_err_and(|error| error.contains("Declined")),
+        "{joiner:?}"
+    );
+    assert!(!state_b.path().join("device.key").exists());
+    assert_eq!(read(vault_b.path(), "Plan.md"), None);
 }
