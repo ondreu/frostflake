@@ -284,6 +284,17 @@ fn two_processes_pair_sync_and_a_removed_device_gets_nothing_new() {
     );
     assert!(server.is_err() && client.is_err(), "{server:?} {client:?}");
     assert_eq!(read(vault_b.path(), "Secret.md"), None);
+
+    // The device map's data on A: itself, and the laptop removed, with
+    // the sessions they completed.
+    let devices = run(&["devices", "--state", path(&state_a)]);
+    let laptop = devices
+        .lines()
+        .find(|line| line.contains("\"Laptop\""))
+        .unwrap_or_else(|| panic!("{devices}"));
+    assert!(laptop.contains("(removed)"), "{devices}");
+    assert!(laptop.contains("over Lan, 2 sessions"), "{devices}");
+    assert!(devices.contains("\"Desktop\" (this device)"), "{devices}");
 }
 
 #[test]

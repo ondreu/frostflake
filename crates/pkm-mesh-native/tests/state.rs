@@ -114,3 +114,64 @@ fn two_devices_sync_restart_and_keep_syncing() {
         b"from a\nand b\n"
     );
 }
+
+#[test]
+fn the_device_map_lists_this_device_members_and_removed_ones_with_their_contacts() {
+    use pkm_mesh::session::Outcome;
+    use pkm_mesh_native::{
+        contacts::{Contacts, FILE, Via},
+        state::DeviceStatus,
+    };
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = MeshState::create_first(state_a.path(), &root(), "Desktop").unwrap();
+    let b = MeshState::create_joining(state_b.path(), a.device.roster.create_op().clone()).unwrap();
+    let laptop = b.device.member_key();
+    a.device.approve(laptop, "Laptop").unwrap();
+    a.flush().unwrap();
+    let outcome = Outcome {
+        peer: laptop,
+        received: 3,
+        sent: 1,
+    };
+    a.record_contact(laptop, Via::Lan, &outcome).unwrap();
+    a.record_contact(laptop, Via::Internet, &outcome).unwrap();
+    let devices = a.devices();
+    assert_eq!(devices.len(), 2);
+    let me = devices
+        .iter()
+        .find(|d| d.key == a.device.member_key())
+        .unwrap();
+    assert_eq!(me.status, DeviceStatus::ThisDevice);
+    assert_eq!(me.name, "Desktop");
+    let other = devices.iter().find(|d| d.key == laptop).unwrap();
+    assert_eq!(other.status, DeviceStatus::Member);
+    assert_eq!(other.added_by, Some(a.device.member_key()));
+    let contact = other.contact.clone().unwrap();
+    assert_eq!(
+        (
+            contact.sessions,
+            contact.received,
+            contact.sent,
+            contact.via
+        ),
+        (2, 6, 2, Via::Internet)
+    );
+
+    // Removed (stolen): still on the map, in grey, with its history; and
+    // all of it survives a restart.
+    a.device.remove(laptop).unwrap();
+    a.flush().unwrap();
+    drop(a);
+    let a = MeshState::open(state_a.path()).unwrap();
+    let other = a.devices().into_iter().find(|d| d.key == laptop).unwrap();
+    assert_eq!(other.status, DeviceStatus::Removed);
+    assert_eq!(other.name, "Laptop");
+    assert_eq!(other.contact.unwrap().sessions, 2);
+
+    // A torn or edited contacts file loses only the broken lines.
+    let path = state_a.path().join(FILE);
+    let mut text = fs::read_to_string(&path).unwrap();
+    text.push_str("not a line\nabc 1 2 3 4 lan\n");
+    fs::write(&path, &text).unwrap();
+    assert_eq!(Contacts::load(state_a.path()).0.len(), 1);
+}

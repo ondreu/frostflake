@@ -2,6 +2,7 @@
 //! revision-checked sync writes, so the mesh writes notes the same way the
 //! app, MCP, and the server path do.
 
+pub mod contacts;
 pub mod discovery;
 pub mod noise;
 pub mod running;

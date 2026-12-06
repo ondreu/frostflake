@@ -89,6 +89,12 @@ copy in English and keep it ready for translation (Czech later).
   inside a sphere around it. Each node shows its name, platform, last seen,
   and whether it is online now; removing a device starts from its node.
   Devices whose membership is unverified (see the recovery kit) are marked.
+  Data available in the core (December 6): `MeshState::devices()` gives
+  every device the vault has named (this one, members, removed ones),
+  who admitted it, and this device's last completed session with it
+  (time, local network or internet, counts). A device's contacts with
+  others are known only on that device; edges between two other devices
+  are not shown yet. Platform and online-now are not recorded yet.
 - **Removing a device.** The removal screen names who approved each device
   and lists the devices the removed one approved, directly or through
   them, checked by default with "Also remove": a thief may have approved

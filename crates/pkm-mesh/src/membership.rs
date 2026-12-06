@@ -587,6 +587,24 @@ impl Roster {
         }
     }
 
+    /// Every device the vault has ever named, members and removed ones,
+    /// with its name (when it was named more than once, the name in the
+    /// operation with the greatest id, so every device agrees).
+    pub fn named(&self) -> BTreeMap<MemberKey, String> {
+        let mut ops: Vec<&Op> = self.ops.values().collect();
+        ops.sort_by_key(|op| op.id());
+        let mut out = BTreeMap::new();
+        for op in ops {
+            match &op.change {
+                Change::Create { device, name, .. } | Change::Add { device, name } => {
+                    out.insert(*device, name.clone());
+                }
+                Change::Remove { .. } => {}
+            }
+        }
+        out
+    }
+
     pub fn is_member(&self, key: &MemberKey) -> bool {
         self.members().contains_key(key)
     }

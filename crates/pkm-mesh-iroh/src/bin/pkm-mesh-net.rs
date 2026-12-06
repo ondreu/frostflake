@@ -18,6 +18,7 @@ use std::{collections::HashMap, net::SocketAddr, path::PathBuf, process::ExitCod
 use pkm_mesh::MemberKey;
 use pkm_mesh_iroh::{Address, Node, Relay};
 use pkm_mesh_native::{
+    contacts::Via,
     running::{self, report},
     state::MeshState,
 };
@@ -134,7 +135,7 @@ fn run() -> Result<(), String> {
             loop {
                 match node.accept() {
                     Ok((mut conn, _)) => {
-                        running::session(state, vault, &mut conn, false);
+                        running::session(state, vault, &mut conn, false, Via::Internet);
                         conn.finish();
                     }
                     Err(pkm_mesh_iroh::IrohError::Closed) => break,
@@ -162,7 +163,7 @@ fn run() -> Result<(), String> {
                 }
                 match node.connect(&to) {
                     Ok(mut conn) => {
-                        running::session(state, vault, &mut conn, true);
+                        running::session(state, vault, &mut conn, true, Via::Internet);
                         conn.finish();
                     }
                     Err(error) => println!("{} unreachable: {error:?}", &member.hex()[..16]),

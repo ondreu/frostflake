@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 use pkm_mesh::session::Conn;
 use pkm_vault_fs::Vault;
 
-use crate::state::MeshState;
+use crate::{contacts::Via, state::MeshState};
 
 /// Takes the folder's edits in and writes the mesh's view out, printing
 /// what happened.
@@ -40,7 +40,13 @@ fn wait_briefly(state: &Mutex<MeshState>) -> Option<MutexGuard<'_, MeshState>> {
 
 /// One session over an open connection, reconciling before and after;
 /// failures are printed and the device carries on (peers come and go).
-pub fn session(state: &Mutex<MeshState>, vault: &Vault, conn: &mut dyn Conn, initiator: bool) {
+pub fn session(
+    state: &Mutex<MeshState>,
+    vault: &Vault,
+    conn: &mut dyn Conn,
+    initiator: bool,
+    via: Via,
+) {
     let result = (|| {
         let mut state = if initiator {
             state
@@ -58,6 +64,9 @@ pub fn session(state: &Mutex<MeshState>, vault: &Vault, conn: &mut dyn Conn, ini
             .sync_over(conn, initiator)
             .map_err(|error| format!("{error:?}"))?;
         report(&mut state, vault, "after a session")?;
+        if let Err(error) = state.record_contact(outcome.peer, via, &outcome) {
+            println!("contacts not saved: {error}");
+        }
         Ok::<_, String>(outcome)
     })();
     match result {

@@ -8,6 +8,7 @@
 //!                    --name NAME --allow-write
 //!   pkm-mesh approve --state DIR --device KEY --name NAME
 //!   pkm-mesh remove  --state DIR --device KEY     (and what it admitted)
+//!   pkm-mesh devices --state DIR                  (the device map's data)
 //!   pkm-mesh serve   --state DIR --vault DIR --listen ADDR --allow-write
 //!   pkm-mesh sync    --state DIR --vault DIR --peer ADDR --allow-write
 //!   pkm-mesh run     --state DIR --vault DIR --listen ADDR [--peers A,B]
@@ -41,10 +42,11 @@ use std::{
 
 use pkm_mesh::{MemberKey, RecoveryKit, membership::DeviceKey, pairing};
 use pkm_mesh_native::{
+    contacts::Via,
     discovery,
     noise::NoiseConn,
     running::{self, report},
-    state::MeshState,
+    state::{DeviceStatus, MeshState},
 };
 use pkm_vault_fs::Vault;
 
@@ -95,7 +97,7 @@ fn open_vault(args: &Args) -> Result<Vault, String> {
 /// One session over a fresh TCP connection with Noise.
 fn session(state: &Mutex<MeshState>, vault: &Vault, stream: TcpStream, initiator: bool) {
     match NoiseConn::handshake(stream, initiator) {
-        Ok(mut conn) => running::session(state, vault, &mut conn, initiator),
+        Ok(mut conn) => running::session(state, vault, &mut conn, initiator, Via::Lan),
         Err(error) => println!("session failed: {error}"),
     }
 }
@@ -246,6 +248,9 @@ fn run() -> Result<(), String> {
             let outcome = state
                 .sync_over(&mut conn, false)
                 .map_err(|error| format!("session: {error:?}"))?;
+            if let Err(error) = state.record_contact(outcome.peer, Via::Lan, &outcome) {
+                println!("contacts not saved: {error}");
+            }
             println!(
                 "synced: {} received, {} sent",
                 outcome.received, outcome.sent
@@ -273,6 +278,9 @@ fn run() -> Result<(), String> {
             let outcome = state
                 .sync_over(&mut conn, true)
                 .map_err(|error| format!("session: {error:?}"))?;
+            if let Err(error) = state.record_contact(outcome.peer, Via::Lan, &outcome) {
+                println!("contacts not saved: {error}");
+            }
             println!(
                 "synced: {} received, {} sent",
                 outcome.received, outcome.sent
@@ -320,6 +328,9 @@ fn run() -> Result<(), String> {
             let outcome = state
                 .sync_over(&mut conn, initiator)
                 .map_err(|error| format!("session: {error:?}"))?;
+            if let Err(error) = state.record_contact(outcome.peer, Via::Lan, &outcome) {
+                println!("contacts not saved: {error}");
+            }
             println!(
                 "synced with {}: {} received, {} sent",
                 outcome.peer.hex(),
@@ -364,6 +375,33 @@ fn run() -> Result<(), String> {
                 Err(_) => None,
             };
             keep_running(state, vault, listener, peers, discovery, interval, rounds)?;
+        }
+        "devices" => {
+            let state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            let now = pkm_mesh_native::contacts::now();
+            for device in state.devices() {
+                let status = match device.status {
+                    DeviceStatus::ThisDevice => "this device",
+                    DeviceStatus::Member => "member",
+                    DeviceStatus::Removed => "removed",
+                };
+                let seen = match &device.contact {
+                    Some(contact) => format!(
+                        "last synced {}s ago over {:?}, {} sessions, {} received, {} sent",
+                        now.saturating_sub(contact.last),
+                        contact.via,
+                        contact.sessions,
+                        contact.received,
+                        contact.sent
+                    ),
+                    None => "never synced with this device".into(),
+                };
+                println!(
+                    "{} {:?} ({status}): {seen}",
+                    &device.key.hex()[..16],
+                    device.name
+                );
+            }
         }
         other => return Err(format!("unknown command {other}")),
     }
