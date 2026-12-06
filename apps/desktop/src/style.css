@@ -111,6 +111,7 @@ button:disabled { opacity: .53; cursor: default; }
 }
 
 .search-results p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.search-context, .search-ranking { color: #555; font-size: 0.9em; }
 .batch-items li { overflow-wrap: anywhere; }
 .batch-items button { margin-left: 12px; }
 .batch-items code { display: block; }

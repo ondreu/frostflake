@@ -4,8 +4,16 @@ import { item, requestId, type DraftItem } from "./batch-item";
 import { errorMessage, type Snapshot } from "./host";
 
 type Citation = { path: string; revision: string; start_byte: number; end_byte: number };
-type Hit = { citation: Citation; excerpt: string; score: number };
-type SearchPage = { hits: Hit[]; next_cursor: string | null };
+type Hit = {
+  citation: Citation; excerpt: string; score: number; title: string; heading_path: string[];
+  note_updated: string | null; note_archived: boolean;
+};
+type SearchPage = { ranking: string; hits: Hit[]; next_cursor: string | null };
+
+/** Names the ranking for people; the full tag stays in the tooltip. */
+export function rankingLabel(ranking: string): string {
+  return ranking.startsWith("hybrid-") ? "Keyword and meaning (local model)" : "Keyword only";
+}
 type CitationResult = { status: "current" | "stale" | "invalid" };
 
 export function SearchPanel({ open, busy }: { open: (path: string) => Promise<void>; busy: boolean }) {
@@ -61,15 +69,23 @@ export function SearchPanel({ open, busy }: { open: (path: string) => Promise<vo
       </form>
       {status && <p role="status">{status}</p>}
       {page?.hits.length ? (
-        <ol className="search-results">
-          {page.hits.map(({ citation, excerpt }) => (
-            <li key={JSON.stringify([citation.path, citation.start_byte])}>
-              <button type="button" className="secondary" disabled={pending || busy}
-                onClick={() => void openHit(citation)}>{citation.path}</button>
-              <p>{excerpt}</p>
-            </li>
-          ))}
-        </ol>
+        <>
+          <p className="search-ranking" title={page.ranking}>Ranking: {rankingLabel(page.ranking)}</p>
+          <ol className="search-results">
+            {page.hits.map(({ citation, excerpt, title, heading_path, note_updated, note_archived }) => (
+              <li key={JSON.stringify([citation.path, citation.start_byte])}>
+                <button type="button" className="secondary" disabled={pending || busy}
+                  onClick={() => void openHit(citation)}>{citation.path}</button>
+                <p className="search-context">
+                  {[title, ...heading_path].join(" › ")}
+                  {note_updated && <> · Note updated {note_updated}</>}
+                  {note_archived && <> · <strong>Archived</strong></>}
+                </p>
+                <p>{excerpt}</p>
+              </li>
+            ))}
+          </ol>
+        </>
       ) : null}
       {page?.next_cursor && query.trim() === submitted && (
         <button type="button" className="secondary" disabled={pending || busy}
