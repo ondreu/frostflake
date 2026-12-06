@@ -74,6 +74,25 @@ impl Vault {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<ListPage, VaultError> {
+        self.list_notes_tagged(folder, kind, &[], cursor, limit)
+    }
+
+    /// Like [`Vault::list_notes`], keeping only notes that carry every tag in
+    /// `tags` (normalized); folders stay listed so a tree can still expand.
+    /// The filter applies before pagination.
+    pub fn list_notes_tagged(
+        &self,
+        folder: &str,
+        kind: ListKind,
+        tags: &[&str],
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<ListPage, VaultError> {
+        let required: Vec<String> = tags
+            .iter()
+            .map(|tag| pkm_retrieval::metadata::normalize_tag(tag))
+            .filter(|tag| !tag.is_empty())
+            .collect();
         let limit = limit.clamp(1, MAX_LIST_LIMIT);
         let folder = folder.trim_matches('/');
         if let Some(cursor) = cursor
@@ -110,6 +129,15 @@ impl Vault {
             }
         }
         children.sort();
+        if !required.is_empty() {
+            children.retain(|(_, is_folder, name)| {
+                *is_folder
+                    || load_note(&directory, name.as_ref()).is_ok_and(|(note, _)| {
+                        let tags = pkm_retrieval::metadata::tags(note.source());
+                        required.iter().all(|tag| tags.contains(tag))
+                    })
+            });
+        }
         let more = children.len() > limit;
         children.truncate(limit);
         let path_of = |name: &str| {
@@ -240,6 +268,22 @@ mod tests {
             .list_notes("Research", ListKind::Folders, None, 10)
             .unwrap();
         assert_eq!(folders.entries.len(), 1);
+        fs::write(
+            root.path().join("Research/tagged.md"),
+            "Has #Lab and #safety\n",
+        )
+        .unwrap();
+        let tagged = vault
+            .list_notes_tagged("Research", ListKind::All, &["#lab", "Safety"], None, 10)
+            .unwrap();
+        let names: Vec<_> = tagged
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                ListEntry::Folder { name, .. } | ListEntry::Note { name, .. } => name.as_str(),
+            })
+            .collect();
+        assert_eq!(names, ["Deep", "tagged.md"]);
         assert!(matches!(
             vault.list_notes("../x", ListKind::All, None, 10),
             Err(VaultError::InvalidNotePath)

@@ -52,6 +52,9 @@ struct Search {
     query: String,
     /// Optional vault-relative folder; only notes under it are ranked.
     folder: Option<String>,
+    /// Only notes carrying every one of these tags are ranked (frontmatter
+    /// or inline; compared without `#` and case).
+    tags: Option<Vec<String>>,
     /// next_cursor from the previous page of the same query.
     cursor: Option<String>,
     /// Hits per page, 1-20 (default 5).
@@ -72,6 +75,8 @@ struct ListNotes {
     folder: Option<String>,
     /// Which children to return (default all).
     kind: Option<ListKindInput>,
+    /// Keep only notes carrying every one of these tags; folders stay listed.
+    tags: Option<Vec<String>>,
     /// next_cursor from the previous page of the same folder.
     cursor: Option<String>,
     /// Entries per page, 1-100 (default 50).
@@ -217,9 +222,12 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            vault.search_in(
+            let tags = input.tags.unwrap_or_default();
+            let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+            vault.search_filtered(
                 &input.query,
                 input.folder.as_deref(),
+                &tags,
                 input.cursor.as_deref(),
                 input.limit.unwrap_or(5),
             )
@@ -244,9 +252,12 @@ impl Server {
             Some(ListKindInput::Notes) => ListKind::Notes,
         };
         let result = tokio::task::spawn_blocking(move || {
-            vault.list_notes(
+            let tags = input.tags.unwrap_or_default();
+            let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+            vault.list_notes_tagged(
                 input.folder.as_deref().unwrap_or(""),
                 kind,
+                &tags,
                 input.cursor.as_deref(),
                 input.limit.unwrap_or(50),
             )

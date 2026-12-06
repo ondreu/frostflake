@@ -119,6 +119,8 @@ pub(crate) struct TermCache(Mutex<HashMap<String, Arc<TermCounts>>>);
 struct Candidate {
     /// SHA-256 of `chunk`, the key for cached terms and vectors.
     key: String,
+    /// The note carries every tag the search requires.
+    tagged: bool,
     path: Arc<str>,
     revision: Arc<str>,
     meta: Arc<NoteMeta>,
@@ -190,6 +192,12 @@ impl Vault {
     }
 
     fn candidates(&self) -> Result<Vec<Candidate>, VaultError> {
+        self.tagged_candidates(&[])
+    }
+
+    /// All passages; with `required` tags (normalized), `tagged` marks the
+    /// passages of notes that carry every one of them.
+    fn tagged_candidates(&self, required: &[String]) -> Result<Vec<Candidate>, VaultError> {
         let mut candidates = Vec::new();
         visit_notes(&self.root, "", &mut |directory, name, path| {
             let note = match load_note(directory, name.as_ref()) {
@@ -206,6 +214,10 @@ impl Vault {
                 Err(error) => return Err(error),
             };
             let parsed = parse_note(path, note.source());
+            let tagged = required.is_empty() || {
+                let tags = pkm_retrieval::metadata::tags(note.source());
+                required.iter().all(|tag| tags.contains(tag))
+            };
             let path: Arc<str> = path.into();
             let revision: Arc<str> = note.revision().to_string().into();
             let meta = Arc::new(parsed.meta.clone());
@@ -215,6 +227,7 @@ impl Vault {
                     key: pkm_core::Note::from_source(chunk.clone())
                         .revision()
                         .to_string(),
+                    tagged,
                     path: Arc::clone(&path),
                     revision: Arc::clone(&revision),
                     meta: Arc::clone(&meta),
@@ -339,6 +352,7 @@ impl Vault {
                     key: pkm_core::Note::from_source(chunk.clone())
                         .revision()
                         .to_string(),
+                    tagged: true,
                     path: Arc::clone(&shared),
                     revision: Arc::clone(&revision),
                     meta: Arc::clone(&meta),
@@ -452,25 +466,47 @@ impl Vault {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<SearchPage, VaultError> {
+        self.search_filtered(query, folder, &[], cursor, limit)
+    }
+
+    /// Like [`Vault::search_in`], ranking only notes that carry every tag in
+    /// `tags` (compared after [`pkm_retrieval::metadata::normalize_tag`]).
+    /// The filter applies before ranking and pagination.
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        folder: Option<&str>,
+        tags: &[&str],
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<SearchPage, VaultError> {
         let limit = limit.clamp(1, 20);
+        let mut tags: Vec<String> = tags
+            .iter()
+            .map(|tag| pkm_retrieval::metadata::normalize_tag(tag))
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        tags.sort();
+        tags.dedup();
         let folder = folder
             .map(|folder| folder.trim_matches('/'))
             .filter(|folder| !folder.is_empty());
         let candidates = if query.trim().is_empty() {
             Vec::new()
         } else {
-            self.candidates()?
+            self.tagged_candidates(&tags)?
         };
         let index = self.bm25(&candidates)?;
         let keyword = index.scores(query);
         let scope: Vec<usize> = (0..candidates.len())
             .filter(|&index| {
-                folder.is_none_or(|folder| {
-                    candidates[index]
-                        .path
-                        .strip_prefix(folder)
-                        .is_some_and(|rest| rest.starts_with('/'))
-                })
+                candidates[index].tagged
+                    && folder.is_none_or(|folder| {
+                        candidates[index]
+                            .path
+                            .strip_prefix(folder)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                    })
             })
             .collect();
 
@@ -485,7 +521,8 @@ impl Vault {
         {
             let in_scope: Vec<&Candidate> = scope.iter().map(|&index| &candidates[index]).collect();
             let dense_scores = dense.embedder.embed_query(query).and_then(|vector| {
-                let vectors = Self::passage_vectors(dense, &in_scope, folder.is_none())?;
+                let whole_vault = folder.is_none() && tags.is_empty();
+                let vectors = Self::passage_vectors(dense, &in_scope, whole_vault)?;
                 Ok(vectors
                     .iter()
                     .map(|passage| vector.iter().zip(passage.iter()).map(|(a, b)| a * b).sum())
@@ -532,8 +569,8 @@ impl Vault {
             })
             .collect();
 
-        let snapshot =
-            serde_json::to_string(&(&ranking, query, folder, &hits)).map_err(io::Error::other)?;
+        let snapshot = serde_json::to_string(&(&ranking, query, folder, &tags, &hits))
+            .map_err(io::Error::other)?;
         let revision = pkm_core::Note::from_source(snapshot).revision().to_string();
         let offset = match cursor {
             None => 0,

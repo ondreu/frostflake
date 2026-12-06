@@ -119,6 +119,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
             ("wikilink", "Research", None)], part
         assert part["metadata"]["frontmatter"] is None and part["metadata"]["tags"] == [], part
         assert part["backlinks"] == [], part
+        untagged = (await client.tool("search", {"query": "resume", "tags": ["lab"]}))["structuredContent"]
+        assert untagged["hits"] == [], untagged
+        tagged_list = (await client.tool("list_notes", {"tags": ["lab"]}))["structuredContent"]
+        assert all(entry["kind"] == "folder" for entry in tagged_list["entries"]), tagged_list
         escape = await client.tool("list_notes", {"folder": "../"})
         assert escape["isError"] is True, escape
     assert note.read_bytes() == source.encode()

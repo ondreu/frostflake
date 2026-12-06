@@ -190,3 +190,52 @@ fn replacement_preserves_note_permissions() -> Result<(), Box<dyn std::error::Er
     assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o640);
     Ok(())
 }
+
+#[test]
+fn search_tag_filter_applies_before_ranking_and_pagination() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("a.md"),
+        "---\ntags: [lab]\n---\nThe pump is noisy.\nThe pump was fixed.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("b.md"),
+        "The pump is noisy here too. #Lab #ops\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("c.md"),
+        "The pump is noisy without tags.\n",
+    )
+    .unwrap();
+    let vault = pkm_vault_fs::Vault::open(root.path()).unwrap();
+    let all = vault.search_filtered("pump", None, &[], None, 20).unwrap();
+    assert_eq!(all.hits.len(), 4);
+    let lab = vault
+        .search_filtered("pump", None, &["#LAB"], None, 1)
+        .unwrap();
+    assert_eq!(lab.hits.len(), 1);
+    let next = vault
+        .search_filtered("pump", None, &["lab"], lab.next_cursor.as_deref(), 20)
+        .unwrap();
+    let mut paths: Vec<_> = lab
+        .hits
+        .iter()
+        .chain(&next.hits)
+        .map(|hit| hit.citation.path.clone())
+        .collect();
+    paths.sort();
+    assert_eq!(paths, ["a.md", "a.md", "b.md"]);
+    let both = vault
+        .search_filtered("pump", None, &["lab", "ops"], None, 20)
+        .unwrap();
+    assert_eq!(both.hits.len(), 1);
+    assert_eq!(both.hits[0].citation.path, "b.md");
+    // A cursor from another tag filter is refused.
+    assert!(
+        vault
+            .search_filtered("pump", None, &["ops"], lab.next_cursor.as_deref(), 20)
+            .is_err()
+    );
+}
