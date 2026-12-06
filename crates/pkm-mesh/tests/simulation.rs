@@ -364,3 +364,123 @@ fn copy_names_keep_the_folder_and_extension() {
     );
     assert_eq!(copy_name(".hidden", "ab"), ".hidden (conflict ab)");
 }
+
+#[test]
+fn a_new_note_at_a_deleted_path_replaces_the_deletion() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", "old\n");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("Plan.md", None);
+    meet(&mut a, &mut b, None).unwrap();
+    write(&mut b, "Plan.md", "a new plan\n");
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        assert_eq!(
+            text(&device.view(), "Plan.md").as_deref(),
+            Some("a new plan\n")
+        );
+    }
+}
+
+#[test]
+fn a_rename_concurrent_with_an_edit_keeps_both() {
+    // A rename is a delete and a create, so the edit stays at the old path.
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("Plan.md", None);
+    write(&mut a, "Archive/Plan.md", "v0\n");
+    write(&mut b, "Plan.md", "v0\nedited on b\n");
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        let view = device.view();
+        assert_eq!(text(&view, "Archive/Plan.md").as_deref(), Some("v0\n"));
+        assert_eq!(text(&view, "Plan.md").as_deref(), Some("v0\nedited on b\n"));
+    }
+}
+
+#[test]
+fn two_renames_of_one_note_keep_both_targets() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("Plan.md", None);
+    write(&mut a, "Work/Plan.md", "v0\n");
+    b.write("Plan.md", None);
+    write(&mut b, "Home/Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    let view = a.view();
+    assert_eq!(view, b.view());
+    assert_eq!(
+        view.keys().collect::<Vec<_>>(),
+        ["Home/Plan.md", "Work/Plan.md"]
+    );
+}
+
+#[test]
+fn many_files_and_devices_stay_fast() {
+    // Group 10 of Iris's list: 10,000 files, five devices.
+    let started = std::time::Instant::now();
+    let mut devices: Vec<Replica> = ["a", "b", "c", "d", "e"]
+        .iter()
+        .map(|d| Replica::new(d))
+        .collect();
+    for index in 0..10_000 {
+        let device = index % devices.len();
+        write(
+            &mut devices[device],
+            &format!("Notes/{index:05}.md"),
+            &format!("note {index}\n"),
+        );
+    }
+    settle(&mut devices);
+    for round in 0..200 {
+        let device = round % devices.len();
+        let path = format!("Notes/{:05}.md", round * 37 % 10_000);
+        write(
+            &mut devices[device],
+            &path,
+            &format!("edited in round {round}\n"),
+        );
+    }
+    settle(&mut devices);
+    assert_converged(&devices);
+    assert_eq!(devices[0].view().len(), 10_000);
+    let elapsed = started.elapsed();
+    // Under 2 s in a debug build; the old whole-vault rescan per write took 47 s.
+    assert!(elapsed.as_secs() < 15, "took {elapsed:?}");
+    eprintln!("10,000 files on five devices converged in {elapsed:?}");
+}
+
+#[test]
+fn a_copy_name_taken_by_a_real_note_is_lengthened_the_same_way_everywhere() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    write(&mut a, "Plan.md", "from a\n");
+    write(&mut b, "Plan.md", "from b\n");
+    // Find the copy name this conflict will get, and take it with a note.
+    let mut probe_a = a.clone();
+    let mut probe_b = b.clone();
+    meet(&mut probe_a, &mut probe_b, None).unwrap();
+    let short = probe_a.view().into_keys().find(|path| path.contains("(conflict ")).unwrap();
+    write(&mut a, &short, "a real note with that name\n");
+    meet(&mut a, &mut b, None).unwrap();
+    let view = a.view();
+    assert_eq!(view, b.view());
+    assert_eq!(text(&view, &short).as_deref(), Some("a real note with that name\n"));
+    let long = view
+        .keys()
+        .find(|path| path.contains("(conflict ") && **path != short)
+        .unwrap()
+        .clone();
+    assert_eq!(long.len(), short.len() + 4, "{long}");
+    // Keeping the lengthened copy works like any other copy.
+    write(&mut b, &long, "kept\n");
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        let view = device.view();
+        assert_eq!(view.len(), 3, "{:?}", view.keys());
+        assert_eq!(text(&view, &long).as_deref(), Some("kept\n"));
+    }
+}

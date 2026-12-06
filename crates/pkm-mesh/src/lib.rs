@@ -468,30 +468,21 @@ impl Replica {
     /// the path it belongs to.
     fn view_with_copies(&self) -> (BTreeMap<String, Vec<u8>>, Copies) {
         let mut files = BTreeMap::new();
-        let mut losers = Vec::new();
+        let mut all_copies = Copies::new();
         for path in self.by_path.keys() {
-            if let Some((content, rest)) = self.resolve(path) {
+            let (content, copies) = self.view_of_owner(path);
+            if let Some(content) = content {
                 files.insert(path.clone(), content);
-                losers.extend(rest.into_iter().map(|id| (path.clone(), id)));
+            }
+            for (name, (id, owner)) in copies {
+                files.insert(
+                    name.clone(),
+                    self.versions[&id].content.clone().expect("live"),
+                );
+                all_copies.insert(name, (id, owner));
             }
         }
-        losers.sort_by_key(|loser| loser.1);
-        let mut copies = BTreeMap::new();
-        for (path, id) in losers {
-            let hex = id.hex();
-            let mut length = 8;
-            let name = loop {
-                let candidate = copy_name(&path, &hex[..length]);
-                if !files.contains_key(&candidate) || length == hex.len() {
-                    break candidate;
-                }
-                length += 4;
-            };
-            let content = self.versions[&id].content.clone().expect("live");
-            files.insert(name.clone(), content);
-            copies.insert(name, (id, path));
-        }
-        (files, copies)
+        (files, all_copies)
     }
 
     /// Records the user's write of `path` (`None` deletes it). A write
@@ -501,20 +492,72 @@ impl Replica {
     /// it the same way. Writing a conflicted path settles it with the
     /// written bytes.
     pub fn write(&mut self, path: &str, content: Option<Vec<u8>>) {
-        let (files, copies) = self.view_with_copies();
-        if files.get(path) == content.as_ref() {
-            // Unchanged, or deleting what is already gone.
+        // Only this path is looked at, so a write costs the same in a vault
+        // of ten notes or ten thousand.
+        if let Some((current, _)) = self.resolve(path) {
+            if content.as_ref() != Some(&current) {
+                self.settle(path, content);
+            }
             return;
         }
-        if let Some((_, owner)) = copies.get(path).cloned() {
-            let winner = files.get(&owner).cloned();
+        if let Some((owner, copy)) = self.conflict_copy_at(path) {
+            if content.as_ref() == Some(&copy) {
+                return;
+            }
+            let winner = self.resolve(&owner).map(|(bytes, _)| bytes);
             self.settle(&owner, winner);
             if let Some(content) = content {
                 self.settle(path, Some(content));
             }
             return;
         }
-        self.settle(path, content);
+        if content.is_some() {
+            self.settle(path, content);
+        }
+    }
+
+    /// When `path` names a conflict copy (and no note of its own): the
+    /// note it belongs to and the bytes it shows.
+    fn conflict_copy_at(&self, path: &str) -> Option<(String, Vec<u8>)> {
+        let (folder, name) = match path.rfind('/') {
+            Some(index) => (&path[..=index], &path[index + 1..]),
+            None => ("", path),
+        };
+        let start = name.find(" (conflict ")?;
+        let rest = &name[start + " (conflict ".len()..];
+        let end = rest.find(')')?;
+        let tag = &rest[..end];
+        let owner = format!("{folder}{}{}", &name[..start], &rest[end + 1..]);
+        let (_, losers) = self.resolve(&owner)?;
+        let id = losers.into_iter().find(|id| id.hex().starts_with(tag))?;
+        // The name must be the one the view gives this copy; any other
+        // spelling is an ordinary new note.
+        let (_, copies) = self.view_of_owner(&owner);
+        let shown = copies.into_iter().find(|(_, (copy, _))| *copy == id)?;
+        (shown.0 == path).then(|| (owner, self.versions[&id].content.clone().expect("live")))
+    }
+
+    /// Conflict copies of one note, named as in [`Replica::view`].
+    fn view_of_owner(&self, owner: &str) -> (Option<Vec<u8>>, Copies) {
+        let Some((content, mut losers)) = self.resolve(owner) else {
+            return (None, Copies::new());
+        };
+        losers.sort();
+        let mut copies = Copies::new();
+        for id in losers {
+            let hex = id.hex();
+            let mut length = 8;
+            let name = loop {
+                let candidate = copy_name(owner, &hex[..length]);
+                let taken = self.resolve(&candidate).is_some() || copies.contains_key(&candidate);
+                if !taken || length == hex.len() {
+                    break candidate;
+                }
+                length += 4;
+            };
+            copies.insert(name, (id, owner.to_owned()));
+        }
+        (Some(content), copies)
     }
 
     fn settle(&mut self, path: &str, content: Option<Vec<u8>>) {
