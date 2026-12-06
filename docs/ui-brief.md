@@ -1,0 +1,117 @@
+# UI brief
+
+A checklist for drafting the unified UI of Rust PKM. Desktop (Windows,
+Linux), web, and Android share one design system and one set of screens,
+adapted to screen size and input. Draft with synthetic notes only. Write all
+copy in English and keep it ready for translation (Czech later).
+
+## Principles
+
+- The vault is a folder of plain Markdown files and attachments; the app
+  never locks notes in. Edits change only what the user changed.
+- Works offline first; sync runs in the background and never blocks typing
+  or saving.
+- One look everywhere: shared tokens (color, type, spacing, radius,
+  shadow, motion) and components; light and dark themes.
+- Keyboard first on desktop and web, touch first on Android; both fully
+  usable on each.
+- Accessible: contrast, focus rings, screen reader labels, text scaling,
+  reduced motion, touch targets of at least 44 px.
+- Calm and dense enough for long notes; a custom look, not a stock template.
+
+## Screens and areas
+
+### First run and vaults
+- Create or open a vault: a folder on desktop, browser storage on web, app
+  storage or a chosen folder on Android. Switch between vaults.
+- External vaults (such as an existing Obsidian folder) can open read-only;
+  show that state clearly.
+- Set up sync: server address, optional private certificate, device name;
+  or pair with another device by QR code (show and scan).
+- Vault key backup: E2EE means a lost key loses the synced data. Offer an
+  export or recovery code, explain it once, and remind the user later.
+
+### Main layout
+- Sidebar: folder tree (create, rename, move, delete), favorites or recent
+  notes, tags.
+- Note area with tabs or history (back and forward).
+- Side panel: outline (headings), backlinks, outgoing and unresolved links,
+  properties (frontmatter), tags.
+- Mobile: one pane at a time with clear back navigation; bottom or top bar
+  for search, new note, and sync status.
+
+### Editor
+- Rich editing (Tiptap) with a source Markdown mode toggle.
+- Headings, lists, task checkboxes, quotes, code blocks, tables, links,
+  `[[wikilinks]]` with autocomplete, tags, embedded images and attachments
+  (paste and drag and drop).
+- Properties editor for frontmatter (keeps unknown YAML as text).
+- Save state always visible: saved, saving, not saved (with the reason).
+- The note changed elsewhere (another device, an agent, or another app)
+  while being edited: show it and offer reload, compare, or keep editing
+  into a merge.
+- Files that are not UTF-8 text open read-only or as attachments.
+- Android: a toolbar above the keyboard for Markdown actions.
+
+### Finding things
+- Quick open by note name (Ctrl+P), command palette.
+- Search over all notes with highlighted passages; filters by folder and
+  tag; results jump to the passage.
+- Tasks view: open and done tasks across the vault, filters by folder, tag,
+  and date.
+- Move or rename with a preview of the links that will be updated.
+
+### Sync
+- A small status indicator everywhere: synced, syncing, changes waiting,
+  offline or retrying, stopped (with the reason).
+- Details: server, this device, last sync, error text, retry time.
+- Conflicts: a list of conflict copies; side-by-side compare; keep one,
+  keep both, or merge by hand. Never delete a version without the user.
+- Devices: list, add by QR code, revoke a lost device.
+- Notices: "the server was restored from a backup, this device sent back
+  what it had"; a file too large to sync.
+
+### Agents (MCP)
+- Which agents have access: read or write, folder scopes, tokens (create,
+  revoke; a token is shown once).
+- Activity: the audit log of agent and sync writes, filterable by agent,
+  note, and time, with a diff for each change.
+- Recovery review: interrupted writes with the live, proposed, and
+  displaced versions; acknowledge after review.
+- Optionally highlight recent agent changes inside notes.
+
+### Settings
+- Appearance (theme, font, size, density), editor defaults, sync, agents,
+  keyboard shortcuts, language (later), storage and privacy (E2EE, key
+  export), about and version.
+
+## States to design
+- Empty vault, empty search, no tasks, no conflicts.
+- Loading and first index of a large vault (thousands of notes).
+- Errors: disk full, permission denied, "saved, but not confirmed on disk"
+  (the write may not survive a crash), sync stopped, wrong vault key.
+- Offline; read-only vault; web storage not persistent (ask the browser to
+  keep data).
+
+## Platform details
+- Desktop: menus and shortcuts that fit Windows and Linux; window title
+  shows the vault and note.
+- Web: storage persistence prompt, browser storage limits, installable as an
+  app.
+- Android: back button, share-to-app (save text or a file as a note), small
+  screens and landscape, background sync limits.
+
+## Reserve space for later
+- Note history (versions of one note).
+- Share links for one note: read or edit, expiry, password, single use,
+  revoke.
+- Note graph (links and similar notes).
+- Peer-to-peer sync status (direct, through your own device, or relayed).
+- Hosted sync account and plan.
+
+## What a draft should contain
+- Static HTML and CSS (or similar) with the tokens as CSS variables.
+- Desktop and phone widths, light and dark themes.
+- A component sheet: buttons, inputs, lists, tree, tabs, dialogs, toasts,
+  status badges, diff view, empty states.
+- Synthetic sample notes only.
