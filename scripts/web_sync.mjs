@@ -141,7 +141,8 @@ try {
 
   // The browser joins the vault through the provisional sync panel.
   page.browser = await playwright[options.browser].launch();
-  const tab = await page.browser.newPage();
+  const context = await page.browser.newContext();
+  let tab = await context.newPage();
   const consoleErrors = [];
   tab.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
   await tab.goto(`${origin}/`);
@@ -229,6 +230,42 @@ try {
   await until("the unblocked note", async () => (await status()).state === "idle" &&
     (await browserFiles())["Inbox/Blocked.md"]?.toString() === "# Blocked\n", 30_000);
 
+  // 3c. A second tab waits instead of syncing, sends its writes to the tab
+  // that syncs, and takes over when that tab closes.
+  const second = await context.newPage();
+  second.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
+  await second.goto(`${origin}/`);
+  await second.locator(".sync-settings").fill(JSON.stringify({
+    server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key,
+  }));
+  await second.getByRole("button", { name: "Start sync" }).click();
+  const secondStatus = () => second.evaluate(() => window.pkmSpike.sync?.current() ?? null);
+  await until("the second tab waiting", async () => (await secondStatus())?.other_tab === true);
+  assert.equal((await secondStatus()).rounds, 0);
+  await second.evaluate(async () => {
+    const { store, sync } = window.pkmSpike;
+    const path = "Daily/2026-12-06.md";
+    const note = await store.read(path);
+    const source = new TextDecoder().decode(note.bytes);
+    const startByte = new TextEncoder().encode(source).length;
+    const result = await store.edit({ path, expectedRevision: note.revision, startByte, endByte: startByte,
+      replacement: "- [ ] Written in a second tab\n" });
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    sync.notifyWrite();
+  });
+  await until("the second tab's write on the server", async () => {
+    laptopSync();
+    return (await readFile(join(laptop, "Daily/2026-12-06.md"), "utf8")).includes("second tab");
+  }, 10_000);
+  // The second tab becomes the one that syncs; keep using it.
+  const firstTab = tab;
+  tab = second;
+  await firstTab.close();
+  await until("the second tab taking over", async () => {
+    const current = await status();
+    return !current.other_tab && current.state === "idle" && current.rounds >= 1;
+  });
+
   // 4. Offline: the browser keeps its edit, says so, and retries; the laptop
   // edits the same line meanwhile and pushes first, so the browser's
   // version becomes a conflict copy on both devices.
@@ -264,7 +301,7 @@ try {
 
   console.log(`Web sync passed (${options.browser}): first pull with exact bytes (BOM note, ` +
     `70 KB attachment), browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
-    "backoff while a write fails, offline retry keeping the edit, conflict copy on both devices, no secrets in status or page");
+    "backoff while a write fails, one syncing tab with handover, offline retry keeping the edit, conflict copy on both devices, no secrets in status or page");
 } finally {
   await page.browser?.close();
   await syncServer?.stop();

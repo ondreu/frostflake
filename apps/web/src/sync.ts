@@ -31,6 +31,8 @@ export type SyncStatus = {
   pushed: number;
   recent_conflicts: { copy: string; note: string; seconds_ago: number }[];
   too_large: string[];
+  /** Web only: another tab of this browser syncs the vault; this one waits. */
+  other_tab: boolean;
 };
 
 type Round = {
@@ -196,22 +198,56 @@ export class WebSync {
     this.status = {
       state: "starting", device: settings.device, server_sequence: 0, pending: false,
       last_success_seconds_ago: null, last_error: null, retry_in_seconds: null, rewound: false,
-      rounds: 0, pulled: 0, pushed: 0, recent_conflicts: [], too_large: [],
+      rounds: 0, pulled: 0, pushed: 0, recent_conflicts: [], too_large: [], other_tab: false,
     };
   }
 
+  private channel: BroadcastChannel | null = null;
+  private leading = false;
+  private release: (() => void) | null = null;
+
+  /**
+   * Starts syncing once this tab holds the vault's sync lock: one tab per
+   * browser syncs, so tabs do not race the state folder or duplicate long
+   * polls. Other tabs send their writes to it and take over when it closes.
+   */
   start() {
+    const name = `rust-pkm-sync:${this.settings.vault_id}`;
+    this.channel = new BroadcastChannel(name);
+    this.channel.onmessage = (event) => {
+      if (this.leading && event.data === "write") this.notifyWrite(false);
+    };
+    void navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+      if (lock) return this.lead();
+      this.status.other_tab = true;
+      this.changed();
+      return navigator.locks.request(name, () => this.lead());
+    });
+  }
+
+  private lead(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    this.leading = true;
+    this.status.other_tab = false;
+    this.changed();
     this.schedule(0);
     void this.poll();
+    return new Promise((resolve) => (this.release = resolve));
   }
 
   stop() {
     this.stopped = true;
     window.clearTimeout(this.timer);
+    this.channel?.close();
+    this.release?.();
   }
 
   /** Call after every local write, so it syncs shortly. */
-  notifyWrite() {
+  notifyWrite(broadcast = true) {
+    if (!this.leading) {
+      if (broadcast) this.channel?.postMessage("write");
+      return;
+    }
     this.writes += 1;
     this.changed();
     if (this.status.state !== "retrying" && this.status.state !== "stopped") this.schedule(this.timing.debounceMs);

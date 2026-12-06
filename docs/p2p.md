@@ -1,7 +1,8 @@
 # Peer-to-peer sync (design draft)
 
-Draft of December 6 for review with Iris and the user; nothing here is
-built. The goal, from the user: devices pair by scanning a QR code and then
+Draft of December 6, reviewed by Iris the same day (see **Review with
+Iris** at the end, which takes precedence where it differs); nothing here
+is built. The goal, from the user: devices pair by scanning a QR code and then
 sync with no further setup, with as little dependence on a server as
 possible. The connection order agreed with the user is a direct connection
 first, then the user's own always-on device, then a free public relay with
@@ -124,3 +125,52 @@ also applies to servers.
 - Should a phone ever be the hub? (Background limits on Android make it a
   poor one.)
 - PAKE choice and the approval flow; how the web app pairs.
+
+## Review with Iris (December 6)
+
+Iris accepted the hub as the first step and raised these points; they are
+part of the design now.
+
+- **Name and promise.** Call it hub sync in the UI and docs. "Direct first"
+  means direct to the hub; two other devices cannot sync while the hub is
+  off. Edits stay local and queued, and the UI says "hub offline".
+  Device-to-device sync stays a later step.
+- **The hub is a service.** On Linux and Windows it runs in the background
+  with the UI closed; on the NAS it is a container. A desktop that sleeps is
+  not an always-on hub. The hub's own vault is an ordinary client of its
+  own store, not a special code path.
+- **Hub moves need an epoch.** Pin the hub's public key and a hub epoch;
+  devices refuse an older epoch, and the old hub must be demoted or revoked
+  explicitly, so a returning old hub cannot create a second history.
+  Tests: a restored store, a replaced hub device, an old hub returning with
+  stale state, two devices edited while the hub was off, conflict copies
+  after a move.
+- **Headless approval.** A NAS has no screen: approve a new device from an
+  already-paired device, an authenticated admin page, or a CLI command.
+- **Transport.** iroh for the first spike; libp2p only if iroh disappoints
+  on Android, NAT, or relays; WebRTC only for browsers. The HTTP API does
+  not run over QUIC as is: choose HTTP/3 or a small framed request and
+  response protocol over QUIC streams before phase 3. Keep the engine on
+  the `Transport` trait (`pkm_sync::api` already separates the API from
+  the HTTP client).
+- **Phase 1 uses HTTPS,** with an internal CA if needed; plain HTTP on the
+  LAN would expose tokens and metadata.
+- **QR payload:** the hub public key, a relay URL or ticket, and current
+  addresses, so the first connection works behind NAT and a device that
+  changes networks can find the hub; expiry, one use, an attempt limit, no
+  vault key, never logged, and a device name or fingerprint shown before
+  approval. Use a vetted CPace or SPAKE2 library; the secret never reaches
+  the relay. Test that the secret and key never appear in hub or relay logs.
+- **Relays** see ciphertext plus timing, sizes, IP addresses, and device
+  keys; say so. Caps need authenticated device identity, not only IP
+  limits. Measure the relayed share before calling direct connections the
+  common case (carrier and symmetric NATs relay).
+- **Bind device tokens to the QUIC identity key,** so a stolen token alone
+  cannot connect, and revocation removes both.
+- **Phones are not hubs** by default (Android background limits, battery,
+  storage); at most a temporary foreground hub with a warning.
+- **The web app** cannot hold a QUIC identity or speak raw QUIC. It reaches
+  a hub or server over HTTPS (so the hub must expose HTTPS for web clients)
+  and pairs separately: a QR code scanned by a paired phone, or a URL with
+  the one-time secret in the fragment, then approval on the hub, which
+  returns a token and the vault key.

@@ -34,7 +34,8 @@ function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSy
       <h2 id="sync-heading">Sync</h2>
       {status ? (
         <p className="sync-state" role="status" data-state={status.state} data-pending={status.pending}>
-          {status.state}{status.last_error ? `: ${status.last_error}` : ""}
+          {status.other_tab ? "Another tab is syncing this vault" : status.state}
+          {status.last_error ? `: ${status.last_error}` : ""}
         </p>
       ) : (
         <>
