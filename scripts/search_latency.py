@@ -79,7 +79,7 @@ async def run(binary, vault, env, queries, warm_timeout):
         while line := await process.stderr.readline():
             text = line.decode(errors="replace").rstrip()
             log.append(text)
-            if "embedded" in text or "embedding failed" in text:
+            if "search index ready" in text or "embedding failed" in text:
                 warm_seconds = time.monotonic() - started
                 ready.set()
             if "search ranking bm25" in text:

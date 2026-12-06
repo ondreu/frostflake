@@ -69,6 +69,14 @@ pub enum DenseState {
     Pending,
 }
 
+/// What [`Vault::warm_index`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WarmedIndex {
+    pub passages: usize,
+    /// Passages embedded by this call rather than loaded from the cache.
+    pub embedded: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct IndexStatus {
     /// The ranking search uses when every passage can be embedded.
@@ -440,17 +448,33 @@ impl Vault {
     }
 
     /// Embeds every passage in the vault so the first search does not wait.
-    /// Returns the number of passages, or the embedding error.
-    pub fn warm_index(&self) -> Result<usize, VaultError> {
+    /// Returns how many passages the vault has and how many were embedded
+    /// now (the others came from the cache), or the embedding error.
+    pub fn warm_index(&self) -> Result<WarmedIndex, VaultError> {
         let Some(dense) = &self.dense else {
-            return Ok(0);
+            return Ok(WarmedIndex::default());
         };
         let candidates = self.candidates()?;
         let all: Vec<&Candidate> = candidates.iter().collect();
+        let embedded = {
+            let vectors = dense
+                .vectors
+                .lock()
+                .map_err(|_| io::Error::other("embedding cache poisoned"))?;
+            let missing: std::collections::HashSet<&str> = all
+                .iter()
+                .map(|candidate| candidate.key.as_str())
+                .filter(|key| !vectors.contains_key(*key))
+                .collect();
+            missing.len()
+        };
         // A scoped client sees part of the vault and must not prune the
         // vectors other clients share.
         Self::passage_vectors(dense, &all, self.access.read.is_none()).map_err(io::Error::other)?;
-        Ok(all.len())
+        Ok(WarmedIndex {
+            passages: all.len(),
+            embedded,
+        })
     }
 
     /// Searches current UTF-8 Markdown source. Each page is a fresh read of the vault.

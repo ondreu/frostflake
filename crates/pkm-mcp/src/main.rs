@@ -630,7 +630,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let warm = Arc::clone(&server.vault);
     // Embed the vault in the background so the first search does not wait for it.
     std::thread::spawn(move || match warm.warm_index() {
-        Ok(count) if count > 0 => eprintln!("pkm-mcp: embedded {count} passages"),
+        Ok(warmed) if warmed.passages > 0 => eprintln!(
+            "pkm-mcp: search index ready: {} passages, {} newly embedded",
+            warmed.passages, warmed.embedded
+        ),
         Ok(_) => {}
         Err(error) => eprintln!("pkm-mcp: embedding failed, search uses BM25: {error}"),
     });

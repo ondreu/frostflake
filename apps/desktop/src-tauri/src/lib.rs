@@ -241,7 +241,10 @@ fn with_search_model(mut vault: Vault, index_dir: Option<PathBuf>) -> Vault {
 fn warm_search_index(vault: &Arc<Vault>) {
     let vault = Arc::clone(vault);
     std::thread::spawn(move || match vault.warm_index() {
-        Ok(count) if count > 0 => eprintln!("pkm-desktop: embedded {count} passages"),
+        Ok(warmed) if warmed.passages > 0 => eprintln!(
+            "pkm-desktop: search index ready: {} passages, {} newly embedded",
+            warmed.passages, warmed.embedded
+        ),
         Ok(_) => {}
         Err(error) => eprintln!("pkm-desktop: embedding failed, search uses BM25: {error}"),
     });

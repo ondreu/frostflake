@@ -42,7 +42,9 @@ pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
 pub use recovery_report::{RecoveryReport, RecoveryStatus, RecoverySummary, RecoveryVersion};
-pub use search::{Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage};
+pub use search::{
+    Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
+};
 pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
 pub use vector_store::default_index_dir;
 

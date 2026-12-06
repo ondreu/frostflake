@@ -77,14 +77,16 @@ fn restart_reuses_vectors_and_edits_embed_only_changed_passages() {
 
     let (first, embedder, loaded) = open(vault.path(), index.path());
     assert_eq!(loaded, 0);
-    assert_eq!(first.warm_index().unwrap(), 3);
+    let warmed = first.warm_index().unwrap();
+    assert_eq!((warmed.passages, warmed.embedded), (3, 3));
     assert_eq!(embedder.documents.load(Ordering::Relaxed), 3);
     let ranking = first.search("noisy pump", None, 5).unwrap();
     drop(first);
 
     let (second, embedder, loaded) = open(vault.path(), index.path());
     assert_eq!(loaded, 3);
-    second.warm_index().unwrap();
+    let warmed = second.warm_index().unwrap();
+    assert_eq!((warmed.passages, warmed.embedded), (3, 0));
     assert_eq!(
         embedder.documents.load(Ordering::Relaxed),
         0,
