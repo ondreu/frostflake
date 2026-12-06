@@ -120,7 +120,15 @@ points, adopted unless noted:
   current devices, with a deliberate exception so the last remaining
   device can revoke a lost one. Revocation is eventual, and it cannot
   erase what a revoked device already copied; rotate the vault key so new
-  data is protected. Not decided yet: root key or quorum.
+  data is protected. Iris's follow-up recommendation: a root key, not a
+  quorum. With 2 to 4 devices a quorum has no usable setting (1-of-n lets
+  one stolen device rewrite membership, 2-of-n deadlocks when a device is
+  lost), and a "last device may revoke" exception lets two partitions
+  each sign a valid-looking roster. The root key lives only in the
+  recovery kit (mnemonic plus passphrase) and is derived when a membership
+  change is made; it signs a roster with an epoch. Without the kit, an
+  existing device may add a replacement but not remove devices, and the
+  roster shows as unverified. Waiting for the user's decision.
 - **Roles differ by platform.** Desktop and NAS are full peers; Android is
   an occasional peer (Doze, background limits; a foreground service is a
   visible trade-off; push would need Google's servers); a web tab is an
