@@ -23,6 +23,7 @@ assert.ok(desktopBinary && mcpBinary, "usage: desktop_window.mjs PKM_DESKTOP PKM
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
 const DAILY = "Daily/2026-12-05.md";
+const ARCHIVED = "Archive/Old survey.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
@@ -217,6 +218,26 @@ try {
   const recoveries = await mcp.tool("list_recoveries", {});
   await mcp.close();
 
+  // Search shows the ranking and each hit's title, headings, date, and archive flag.
+  const beforeSearch = await files(vault);
+  await window.type(await window.find("xpath", "//label[contains(., 'Search the vault')]/input"), "survey interviews");
+  await window.click(await window.find("xpath", "//form[.//label[contains(., 'Search the vault')]]//button"));
+  const results = await window.until(`
+    const items = [...document.querySelectorAll('.search-results li')];
+    return items.length > 0 && {
+      ranking: document.querySelector('.search-ranking').textContent,
+      hits: items.map((item) => ({
+        path: item.querySelector('button').textContent,
+        context: item.querySelector('.search-context').textContent,
+      })),
+    };
+  `);
+  assert.match(results.ranking, /^Ranking: (Keyword and meaning \(local model\)|Keyword only)$/);
+  const archived = results.hits.find((hit) => hit.path === ARCHIVED);
+  assert.ok(archived, JSON.stringify(results));
+  assert.equal(archived.context, "Old survey › Method · Note updated 2025-03-14 · Archived");
+  assert.deepEqual(await files(vault), beforeSearch, "searching changed the vault");
+
   // Record which browser storage APIs this WebView offers to a future shared web store.
   const webview = await window.run(`return {
     user_agent: navigator.userAgent,
@@ -233,6 +254,7 @@ try {
     daily_revision: sha256(encode(daily)),
     unchanged_files: Object.keys(original).filter((path) => finalFiles[path] === original[path]).length,
     recovery_records: recoveries.records?.length ?? recoveries,
+    search: results,
     webview,
   }, null, 2));
   console.log("Desktop window checks passed.");

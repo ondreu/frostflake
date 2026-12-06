@@ -26,6 +26,7 @@ mod note_info;
 #[cfg(target_os = "linux")]
 mod recovery;
 mod recovery_report;
+mod rename;
 mod search;
 mod staging;
 mod tasks;
