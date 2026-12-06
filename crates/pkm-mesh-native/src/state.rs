@@ -1,0 +1,199 @@
+//! A device's private mesh state folder, outside the vault: its key, its
+//! records (membership and history), and what its vault folder last agreed
+//! with. Like the batch and recovery state, it never lives in the vault.
+//!
+//! - `device.key`: the device's secret key, created once, readable only by
+//!   the owner (0600 in a 0700 folder on Unix).
+//! - `mesh.log`: records appended and synced before anything leaves the
+//!   device; a record torn by a crash is cut off when opening.
+//! - `applied`: replaced atomically (written aside, synced, renamed).
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use pkm_mesh::{
+    Device, DeviceKey, Op, OpenError, RootKey, RosterError,
+    disk::{Applied, ReconcileError, Report, reconcile},
+};
+use pkm_vault_fs::{Vault, VaultError};
+
+use crate::VaultDisk;
+
+const KEY: &str = "device.key";
+const LOG: &str = "mesh.log";
+const APPLIED: &str = "applied";
+
+#[derive(Debug)]
+pub enum StateError {
+    Io(io::Error),
+    /// The folder already holds a device.
+    Exists,
+    /// The key file is not a key.
+    BadKey,
+    Open(OpenError),
+    Roster(RosterError),
+    Vault(VaultError),
+}
+
+impl From<io::Error> for StateError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+pub struct MeshState {
+    dir: PathBuf,
+    log: File,
+    /// How much of `device.bytes()` is in `mesh.log`.
+    persisted: usize,
+    pub device: Device,
+    pub applied: Applied,
+}
+
+fn private_folder(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn sync_folder(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+impl MeshState {
+    /// The first device of a new vault mesh, admitted by the recovery
+    /// kit's root key.
+    pub fn create_first(dir: &Path, root: &RootKey, name: &str) -> Result<Self, StateError> {
+        Self::create(dir, |_| Ok(Device::first(root, name)))
+    }
+
+    /// A device joining a vault mesh from its create operation (carried by
+    /// the pairing code); a member must still approve it.
+    pub fn create_joining(dir: &Path, create: Op) -> Result<Self, StateError> {
+        Self::create(dir, |_| Device::joining(create).map_err(StateError::Roster))
+    }
+
+    fn create(
+        dir: &Path,
+        device: impl FnOnce(()) -> Result<Device, StateError>,
+    ) -> Result<Self, StateError> {
+        private_folder(dir)?;
+        if dir.join(KEY).exists() || dir.join(LOG).exists() {
+            return Err(StateError::Exists);
+        }
+        let device = device(())?;
+        create_private(&dir.join(KEY), &device.key.secret())?;
+        create_private(&dir.join(LOG), &[])?;
+        sync_folder(dir)?;
+        let log = OpenOptions::new().append(true).open(dir.join(LOG))?;
+        let mut state = Self {
+            dir: dir.to_owned(),
+            log,
+            persisted: 0,
+            device,
+            applied: Applied::default(),
+        };
+        state.flush()?;
+        Ok(state)
+    }
+
+    /// Opens the device saved in `dir`. A record torn by a crash is cut
+    /// off the log.
+    pub fn open(dir: &Path) -> Result<Self, StateError> {
+        let mut secret = Vec::new();
+        File::open(dir.join(KEY))?.read_to_end(&mut secret)?;
+        let secret: [u8; 32] = secret.try_into().map_err(|_| StateError::BadKey)?;
+        let key = Arc::new(DeviceKey::from_secret(secret));
+        let bytes = fs::read(dir.join(LOG))?;
+        let (device, kept) = Device::open(key, &bytes).map_err(StateError::Open)?;
+        let log = OpenOptions::new().append(true).open(dir.join(LOG))?;
+        if kept < bytes.len() {
+            log.set_len(kept as u64)?;
+            log.sync_all()?;
+        }
+        let applied = match fs::read(dir.join(APPLIED)) {
+            Ok(bytes) => Applied::from_bytes(&bytes).unwrap_or_default(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Applied::default(),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self {
+            dir: dir.to_owned(),
+            log,
+            persisted: kept,
+            device,
+            applied,
+        })
+    }
+
+    /// Saves what changed and syncs it. Call before anything leaves the
+    /// device.
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.device.sync();
+        let bytes = &self.device.bytes()[self.persisted..];
+        if !bytes.is_empty() {
+            self.log.write_all(bytes)?;
+            self.log.sync_all()?;
+            self.persisted += bytes.len();
+        }
+        Ok(())
+    }
+
+    /// Takes edits made in the vault folder into the mesh and writes the
+    /// mesh's view there, then saves what the folder now agrees with.
+    pub fn reconcile(&mut self, vault: &Vault) -> Result<Report, StateError> {
+        let Self {
+            log,
+            persisted,
+            device,
+            applied,
+            ..
+        } = self;
+        let mut save = |bytes: &[u8]| -> Result<(), String> {
+            log.write_all(bytes)
+                .and_then(|()| log.sync_all())
+                .map_err(|error| error.to_string())?;
+            *persisted += bytes.len();
+            Ok(())
+        };
+        let result = reconcile(device, applied, &VaultDisk(vault), &mut save);
+        // What the folder agrees with is saved even after a refused write.
+        self.save_applied()?;
+        result.map_err(|error| match error {
+            ReconcileError::Disk(error) => StateError::Vault(error),
+            ReconcileError::Save(message) => StateError::Io(io::Error::other(message)),
+        })
+    }
+
+    fn save_applied(&self) -> io::Result<()> {
+        let aside = self.dir.join(format!("{APPLIED}.new"));
+        let _ = fs::remove_file(&aside);
+        create_private(&aside, &self.applied.to_bytes())?;
+        fs::rename(&aside, self.dir.join(APPLIED))?;
+        sync_folder(&self.dir)
+    }
+}

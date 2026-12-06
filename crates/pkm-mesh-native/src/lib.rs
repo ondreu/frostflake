@@ -2,6 +2,8 @@
 //! revision-checked sync writes, so the mesh writes notes the same way the
 //! app, MCP, and the server path do.
 
+pub mod state;
+
 use pkm_core::Revision;
 use pkm_mesh::disk::Disk;
 use pkm_vault_fs::{Vault, VaultError};

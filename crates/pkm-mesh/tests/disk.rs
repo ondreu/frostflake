@@ -151,7 +151,10 @@ impl Node {
             &mut self.device,
             &mut self.applied,
             &self.folder,
-            &mut |bytes| saved.extend(bytes),
+            &mut |bytes| {
+                saved.extend(bytes);
+                Ok(())
+            },
         )
         .unwrap_or_else(|error| {
             panic!(
@@ -289,7 +292,7 @@ fn an_edit_made_while_writing_is_never_overwritten() {
             folder,
             list_as: vec![("Plan.md".to_owned(), seen)],
         },
-        &mut |_| {},
+        &mut |_| Ok(()),
     );
     assert!(error.is_err());
     assert_eq!(

@@ -77,6 +77,17 @@ impl DeviceKey {
         getrandom::fill(&mut secret).expect("the system random generator works");
         Self(SigningKey::from_bytes(&secret))
     }
+
+    /// The key saved in the device's private state folder.
+    pub fn from_secret(secret: [u8; 32]) -> Self {
+        Self(SigningKey::from_bytes(&secret))
+    }
+
+    /// The secret, for saving in the device's private state folder only.
+    /// Never log it or send it anywhere.
+    pub fn secret(&self) -> [u8; 32] {
+        self.0.to_bytes()
+    }
 }
 
 impl Signer for DeviceKey {

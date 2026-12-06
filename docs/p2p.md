@@ -261,8 +261,16 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   middle leaving every other byte alone, deletions, concurrent edits that
   merge, overlapping edits that leave a conflict copy file, and hidden
   folders (`.obsidian`) untouched.
-- Next: saving the device's records, key, and `Applied` in a private state
-  folder, then a transport between two processes.
+- `pkm_mesh_native::state::MeshState` keeps a device in a private state
+  folder outside the vault: `device.key` (created once, 0600 in a 0700
+  folder on Unix), `mesh.log` (records appended and synced before anything
+  leaves the device; a torn record is cut off when opening), and `applied`
+  (replaced atomically). `reconcile` stops before touching the vault folder
+  if saving the log fails. Tests (`tests/state.rs`): restart with nothing
+  new recorded, a torn record cut off, permissions and the secret never in
+  the log, and two devices syncing, restarting, and syncing again.
+- Next: a transport between two processes (Iris's advice requested on iroh
+  versus a plain framed stream for the LAN step).
 
 ### Case and Unicode spellings (December 6)
 

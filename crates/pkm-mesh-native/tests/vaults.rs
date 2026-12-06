@@ -24,7 +24,7 @@ impl Node {
             &mut self.device,
             &mut self.applied,
             &VaultDisk(&vault),
-            &mut |_| {},
+            &mut |_| Ok(()),
         )
         .unwrap();
     }

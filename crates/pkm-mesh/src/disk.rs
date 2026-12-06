@@ -62,6 +62,8 @@ pub struct Report {
 #[derive(Debug)]
 pub enum ReconcileError<E> {
     Disk(E),
+    /// Saving the device failed, so nothing was written to the folder.
+    Save(String),
 }
 
 impl Applied {
@@ -150,7 +152,7 @@ pub fn reconcile<D: Disk>(
     device: &mut Device,
     applied: &mut Applied,
     disk: &D,
-    save: &mut dyn FnMut(&[u8]),
+    save: &mut dyn FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<Report, ReconcileError<D::Error>> {
     let mut report = Report::default();
     // 1. Disk changes become writes on top of what the disk showed.
@@ -223,7 +225,7 @@ pub fn reconcile<D: Disk>(
     // 2. Nothing reaches the disk before the mesh holds it durably.
     let bytes = device.sync();
     if !bytes.is_empty() {
-        save(&bytes);
+        save(&bytes).map_err(ReconcileError::Save)?;
     }
     // 3. The view is written to disk.
     let view = device.replica.view();
