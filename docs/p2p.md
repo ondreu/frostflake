@@ -177,6 +177,13 @@ Decisions taken in the first model (`crates/pkm-mesh`, December 6):
 - Peers compare log summaries before exchanging anything, so a log that
   differs at a shared position (a restore that kept its incarnation) is
   refused as a fork, never skipped or merged.
+- Every log entry is signed by its author device; the author is the
+  device's public key. A removal records how much of the removed device's
+  history the remover had accepted. Whatever that device wrote later stays
+  in the history but is hidden on every device that knows the removal (a
+  hidden head gives way to its nearest visible ancestors), so devices that
+  synced with a stolen device before hearing of its removal agree with the
+  others once they meet, and edits built on hidden entries still sync.
 
 ## What the current protocol needs from "a server"
 

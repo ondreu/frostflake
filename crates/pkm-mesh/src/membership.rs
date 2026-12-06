@@ -37,6 +37,17 @@ impl MemberKey {
     pub fn hex(&self) -> String {
         self.0.iter().map(|byte| format!("{byte:02x}")).collect()
     }
+
+    pub fn from_hex(text: &str) -> Option<Self> {
+        if text.len() != 64 {
+            return None;
+        }
+        let mut key = [0u8; 32];
+        for (index, byte) in key.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(text.get(index * 2..index * 2 + 2)?, 16).ok()?;
+        }
+        Some(Self(key))
+    }
 }
 
 impl std::fmt::Debug for MemberKey {
@@ -53,6 +64,12 @@ pub trait Signer {
 
 /// A device's own key pair. Its secret never leaves the device.
 pub struct DeviceKey(SigningKey);
+
+impl std::fmt::Debug for DeviceKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "DeviceKey({:?})", self.member_key())
+    }
+}
 
 impl DeviceKey {
     pub fn generate() -> Self {
@@ -139,8 +156,11 @@ pub enum Change {
         device: MemberKey,
         name: String,
     },
+    /// `accepted`: how many entries of each incarnation of the device's
+    /// vault history the remover had accepted; later ones are refused.
     Remove {
         device: MemberKey,
+        accepted: BTreeMap<u32, u64>,
     },
 }
 
@@ -186,9 +206,14 @@ impl Op {
                 out.extend(device.0);
                 name(label, &mut out);
             }
-            Change::Remove { device } => {
+            Change::Remove { device, accepted } => {
                 out.push(2);
                 out.extend(device.0);
+                out.extend((accepted.len() as u64).to_be_bytes());
+                for (incarnation, count) in accepted {
+                    out.extend(incarnation.to_be_bytes());
+                    out.extend(count.to_be_bytes());
+                }
             }
         }
         out.extend(signer.0);
@@ -328,8 +353,13 @@ impl Roster {
     }
 
     /// Removes a device, for example a stolen one.
-    pub fn remove(&mut self, signer: &dyn Signer, device: MemberKey) -> OpId {
-        self.record(Change::Remove { device }, signer)
+    pub fn remove(
+        &mut self,
+        signer: &dyn Signer,
+        device: MemberKey,
+        accepted: BTreeMap<u32, u64>,
+    ) -> OpId {
+        self.record(Change::Remove { device, accepted }, signer)
     }
 
     pub fn ids(&self) -> BTreeSet<OpId> {
@@ -451,7 +481,7 @@ impl Roster {
                         added_by: (op.signer != self.root).then_some(op.signer),
                     },
                 )),
-                Change::Remove { device } => removals.push((*id, *device)),
+                Change::Remove { device, .. } => removals.push((*id, *device)),
             }
         }
         let mut members = BTreeMap::new();
@@ -470,6 +500,32 @@ impl Roster {
 
     /// The current members, with who added each.
     pub fn members(&self) -> BTreeMap<MemberKey, Member> {
+        self.evaluate().0
+    }
+
+    /// How many entries of `device`'s vault history (in `incarnation`) to
+    /// accept: `None` for all (a member), else the most any counted
+    /// removal kept; 0 for a device that never belonged.
+    pub fn accepts_until(&self, device: &MemberKey, incarnation: u32) -> Option<u64> {
+        let (members, valid) = self.evaluate();
+        if members.contains_key(device) {
+            return None;
+        }
+        let kept = valid
+            .iter()
+            .filter_map(|id| match &self.ops[id].change {
+                Change::Remove {
+                    device: target,
+                    accepted,
+                } if target == device => Some(accepted.get(&incarnation).copied().unwrap_or(0)),
+                _ => None,
+            })
+            .max();
+        Some(kept.unwrap_or(0))
+    }
+
+    /// The members and the operations that count.
+    fn evaluate(&self) -> (BTreeMap<MemberKey, Member>, BTreeSet<OpId>) {
         let order = self.order();
         let ancestry: HashMap<OpId, BTreeSet<OpId>> =
             order.iter().map(|id| (*id, self.ancestors(*id))).collect();
@@ -504,14 +560,14 @@ impl Roster {
                         && op.signer != self.root
                         && !members.contains_key(&op.signer)
                         && valid.iter().any(|other| {
-                            matches!(self.ops[other].change, Change::Remove { device } if device == op.signer)
+                            matches!(&self.ops[other].change, Change::Remove { device, .. } if *device == op.signer)
                                 && !ancestry[other].contains(id)
                                 && !ancestry[id].contains(other)
                         })
                 })
                 .collect();
             if disputed.is_subset(&excluded) {
-                return members;
+                return (members, valid);
             }
             excluded.extend(disputed);
         }

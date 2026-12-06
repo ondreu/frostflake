@@ -112,6 +112,8 @@ pub struct Entry {
     /// The previous entry's hash; all zero for the first.
     pub prev: Hash,
     pub version: Version,
+    /// The author device's Ed25519 signature over the entry's hash.
+    pub signature: [u8; 64],
 }
 
 impl Entry {
@@ -125,6 +127,22 @@ impl Entry {
         hasher.update(self.prev.0);
         hasher.update(self.version.id().0);
         Hash(hasher.finalize().into())
+    }
+
+    /// Whether the author's device key signed this entry.
+    pub fn verify(&self) -> bool {
+        use ed25519_dalek::Verifier;
+        let Some(key) = MemberKey::from_hex(&self.author.device) else {
+            return false;
+        };
+        let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&key.0) else {
+            return false;
+        };
+        key.verify(
+            &self.hash().0,
+            &ed25519_dalek::Signature::from_bytes(&self.signature),
+        )
+        .is_ok()
     }
 }
 
@@ -143,6 +161,8 @@ pub enum SyncError {
     Gap { author: Author, seq: u64 },
     /// A parent version is unknown, so the entry cannot be placed.
     UnknownParent { author: Author, seq: u64 },
+    /// The entry is not signed by its author's device key.
+    BadSignature { author: Author, seq: u64 },
 }
 
 /// Conflict copy paths, each with the version it shows and its note's path.
@@ -152,22 +172,39 @@ type Copies = BTreeMap<String, (VersionId, String)>;
 #[derive(Clone, Debug)]
 pub struct Replica {
     me: Author,
+    key: std::sync::Arc<DeviceKey>,
     logs: BTreeMap<Author, Vec<(Entry, Hash)>>,
     versions: HashMap<VersionId, Version>,
     /// Version IDs per path, in arrival order.
     by_path: BTreeMap<String, Vec<VersionId>>,
+    /// The log entries that carry each version.
+    carriers: HashMap<VersionId, Vec<(Author, u64)>>,
+    /// Per removed author: entries from this position on are hidden (see
+    /// [`Replica::set_cutoffs`]).
+    cutoffs: BTreeMap<Author, u64>,
 }
 
 impl Replica {
-    pub fn new(device: &str) -> Self {
+    /// A replica with a fresh device key. `label` is only for test output;
+    /// the author's device is the key.
+    pub fn new(label: &str) -> Self {
+        let _ = label;
+        Self::with_key(std::sync::Arc::new(DeviceKey::generate()))
+    }
+
+    /// A replica that signs its entries with `key`.
+    pub fn with_key(key: std::sync::Arc<DeviceKey>) -> Self {
         Self {
             me: Author {
-                device: device.to_owned(),
+                device: key.member_key().hex(),
                 incarnation: 0,
             },
+            key,
             logs: BTreeMap::new(),
             versions: HashMap::new(),
             by_path: BTreeMap::new(),
+            carriers: HashMap::new(),
+            cutoffs: BTreeMap::new(),
         }
     }
 
@@ -323,6 +360,12 @@ impl Replica {
                     seq: entry.seq,
                 });
             }
+            if !entry.verify() {
+                return Err(SyncError::BadSignature {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
             if entry
                 .version
                 .parents
@@ -350,6 +393,10 @@ impl Replica {
                 .push(id);
             self.versions.insert(id, entry.version.clone());
         }
+        self.carriers
+            .entry(id)
+            .or_default()
+            .push((entry.author.clone(), entry.seq));
         self.logs
             .entry(entry.author.clone())
             .or_default()
@@ -358,13 +405,26 @@ impl Replica {
 
     fn append(&mut self, version: Version) {
         let log = self.logs.entry(self.me.clone()).or_default();
-        let entry = Entry {
+        let mut entry = Entry {
             author: self.me.clone(),
             seq: log.len() as u64,
             prev: log.last().map_or(Hash([0; 32]), |(_, hash)| *hash),
             version,
+            signature: [0; 64],
         };
+        entry.signature = self.key.sign(&entry.hash().0);
         self.insert(entry);
+    }
+
+    /// How many entries of each incarnation of `device` this replica
+    /// holds, for a removal of that device.
+    pub fn accepted_from(&self, device: &MemberKey) -> BTreeMap<u32, u64> {
+        let hex = device.hex();
+        self.logs
+            .iter()
+            .filter(|(author, _)| author.device == hex)
+            .map(|(author, log)| (author.incarnation, log.len() as u64))
+            .collect()
     }
 
     /// The versions at `path` that no other version there replaces.
@@ -376,14 +436,65 @@ impl Replica {
             .iter()
             .flat_map(|id| self.versions[id].parents.iter().copied())
             .collect();
-        let mut heads: Vec<VersionId> = ids
+        let raw: Vec<VersionId> = ids
             .iter()
             .copied()
             .filter(|id| !replaced.contains(id))
             .collect();
-        heads.sort();
-        heads.dedup();
-        heads
+        if self.cutoffs.is_empty() {
+            let mut heads = raw;
+            heads.sort();
+            heads.dedup();
+            return heads;
+        }
+        // A hidden head gives way to its nearest visible ancestors.
+        let mut visible = BTreeSet::new();
+        let mut stack = raw;
+        let mut seen = BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if self.hidden(id) {
+                stack.extend(self.versions[&id].parents.iter().copied());
+            } else {
+                visible.insert(id);
+            }
+        }
+        // Keep only versions no other visible one descends from.
+        let candidates: Vec<VersionId> = visible.iter().copied().collect();
+        candidates
+            .iter()
+            .copied()
+            .filter(|id| {
+                !candidates
+                    .iter()
+                    .any(|other| other != id && self.ancestors(*other).contains(id))
+            })
+            .collect()
+    }
+
+    /// Whether every entry carrying `id` lies beyond its author's cutoff.
+    fn hidden(&self, id: VersionId) -> bool {
+        self.carriers[&id].iter().all(|(author, seq)| {
+            self.cutoffs
+                .get(author)
+                .is_some_and(|cutoff| *seq >= *cutoff)
+        })
+    }
+
+    /// Hides what removed devices wrote after their removal: entries of
+    /// `author` from position `cutoff` on stay in the history (so later
+    /// entries built on them still fit) but never show in the view. A
+    /// device that learns of a removal calls this, so every device that
+    /// knows the same membership shows the same files.
+    pub fn set_cutoffs(&mut self, cutoffs: BTreeMap<Author, u64>) {
+        self.cutoffs = cutoffs;
+    }
+
+    /// The authors whose entries this replica holds.
+    pub fn authors(&self) -> impl Iterator<Item = &Author> {
+        self.logs.keys()
     }
 
     fn ancestors(&self, id: VersionId) -> BTreeSet<VersionId> {
@@ -615,7 +726,7 @@ pub fn meet(a: &mut Replica, b: &mut Replica, limit: Option<usize>) -> Result<()
 /// A device in a vault's mesh: its key, its copy of the membership, and its
 /// copy of the vault.
 pub struct Device {
-    pub key: DeviceKey,
+    pub key: std::sync::Arc<DeviceKey>,
     pub roster: Roster,
     pub replica: Replica,
 }
@@ -636,7 +747,8 @@ impl Device {
     }
 
     fn with(key: DeviceKey, roster: Roster) -> Self {
-        let replica = Replica::new(&key.member_key().hex());
+        let key = std::sync::Arc::new(key);
+        let replica = Replica::with_key(key.clone());
         Self {
             key,
             roster,
@@ -648,16 +760,32 @@ impl Device {
         self.key.member_key()
     }
 
-    /// Approves another device (for example after scanning its QR code).
-    pub fn approve(&mut self, device: MemberKey, name: &str) {
-        let key = &self.key;
-        self.roster.add(key, device, name);
+    /// Hides what removed devices wrote after their removal.
+    pub fn refresh_cutoffs(&mut self) {
+        let cutoffs = self
+            .replica
+            .authors()
+            .filter_map(|author| {
+                let key = MemberKey::from_hex(&author.device)?;
+                let limit = self.roster.accepts_until(&key, author.incarnation)?;
+                Some((author.clone(), limit))
+            })
+            .collect();
+        self.replica.set_cutoffs(cutoffs);
     }
 
-    /// Removes a device from the mesh, for example a stolen one.
+    /// Approves another device (for example after scanning its QR code).
+    pub fn approve(&mut self, device: MemberKey, name: &str) {
+        self.roster.add(self.key.as_ref(), device, name);
+    }
+
+    /// Removes a device from the mesh, for example a stolen one. The
+    /// removal records how much of that device's history this device has
+    /// accepted; every device refuses anything it wrote beyond that.
     pub fn remove(&mut self, device: MemberKey) {
-        let key = &self.key;
-        self.roster.remove(key, device);
+        let accepted = self.replica.accepted_from(&device);
+        self.roster.remove(self.key.as_ref(), device, accepted);
+        self.refresh_cutoffs();
     }
 }
 
@@ -686,5 +814,10 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
             return Err(ConnectError::NotMember(other));
         }
     }
-    meet(&mut a.replica, &mut b.replica, limit).map_err(ConnectError::Sync)
+    meet(&mut a.replica, &mut b.replica, limit).map_err(ConnectError::Sync)?;
+    // Entries removed devices wrote after their removal stay in the history
+    // but are hidden on both sides.
+    a.refresh_cutoffs();
+    b.refresh_cutoffs();
+    Ok(())
 }

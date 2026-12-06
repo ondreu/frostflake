@@ -126,7 +126,9 @@ fn an_attacker_admitted_in_a_dispute_cannot_remove_the_owner_devices() {
     devices[2].approve(attacker.member_key(), "Attacker");
     // The attacker's device, admitted only by the stolen phone, removes
     // the desktop.
-    devices[2].roster.remove(&attacker, desktop);
+    devices[2]
+        .roster
+        .remove(&attacker, desktop, Default::default());
     devices[1].remove(phone);
     let ops = devices[2].roster.missing_for(&devices[1].roster.ids());
     devices[1].roster.receive(&ops).unwrap();
@@ -195,7 +197,9 @@ fn a_device_cannot_sign_for_a_vault_it_does_not_belong_to() {
     let (_, mut devices) = vault(&["Desktop", "Phone"]);
     let outsider = DeviceKey::generate();
     let victim = devices[1].member_key();
-    devices[0].roster.remove(&outsider, victim);
+    devices[0]
+        .roster
+        .remove(&outsider, victim, Default::default());
     assert!(devices[0].roster.is_member(&victim));
 }
 
@@ -212,4 +216,79 @@ fn a_removal_takes_away_only_the_additions_it_has_seen() {
     let members = devices[1].roster.members();
     assert_eq!(members[&phone].name, "Phone (again)");
     assert_eq!(members[&phone].added_by, Some(desktop));
+}
+
+#[test]
+fn a_stolen_device_writes_after_its_removal_reach_no_one() {
+    let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
+    let phone = devices[2].member_key();
+    write(&mut devices[2], "Plan.md", "honest edit\n");
+    pair(&mut devices, 1, 2).unwrap();
+    // The laptop removes the phone after accepting its honest edit.
+    devices[1].remove(phone);
+    // The thief writes, and the desktop, which has not heard of the
+    // removal yet, still syncs with the phone.
+    write(&mut devices[2], "Plan.md", "thief's edit\n");
+    pair(&mut devices, 0, 2).unwrap();
+    // Before it hears of the removal, the desktop shows the thief's edit,
+    // and its user edits on top of it.
+    assert_eq!(
+        devices[0].replica.view()["Plan.md"],
+        b"thief's edit\n".to_vec()
+    );
+    write(&mut devices[0], "Notes.md", "unrelated desktop note\n");
+    // Once the desktop meets the laptop, both show the same files again:
+    // the thief's entry stays in the history but is hidden everywhere.
+    pair(&mut devices, 0, 1).unwrap();
+    for device in &devices[..2] {
+        let view = device.replica.view();
+        assert_eq!(
+            view["Plan.md"],
+            b"honest edit\n".to_vec(),
+            "{:?}",
+            device.member_key()
+        );
+        assert_eq!(view["Notes.md"], b"unrelated desktop note\n".to_vec());
+    }
+    assert_eq!(devices[0].replica.view(), devices[1].replica.view());
+    // A device that joins later never receives it either.
+    let mut tablet = Device::joining(devices[1].roster.create_op().clone()).unwrap();
+    devices[1].approve(tablet.member_key(), "Tablet");
+    connect(&mut devices[1], &mut tablet, None).unwrap();
+    connect(&mut devices[0], &mut tablet, None).unwrap();
+    assert_eq!(tablet.replica.view(), devices[1].replica.view());
+}
+
+#[test]
+fn an_edit_built_on_a_hidden_entry_still_syncs() {
+    let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
+    let phone = devices[2].member_key();
+    write(&mut devices[2], "Plan.md", "v1\n");
+    pair(&mut devices, 0, 2).unwrap();
+    pair(&mut devices, 0, 1).unwrap();
+    devices[1].remove(phone);
+    write(&mut devices[2], "Plan.md", "v1\nthief\n");
+    pair(&mut devices, 0, 2).unwrap();
+    // The desktop's user edits the note on top of the thief's version.
+    write(&mut devices[0], "Plan.md", "v1\nthief\ndesktop line\n");
+    pair(&mut devices, 0, 1).unwrap();
+    let view = devices[1].replica.view();
+    assert_eq!(view, devices[0].replica.view());
+    // The user's own edit is kept (it includes what they saw).
+    assert_eq!(view["Plan.md"], b"v1\nthief\ndesktop line\n".to_vec());
+}
+
+#[test]
+fn a_forged_entry_is_refused() {
+    let (_, mut devices) = vault(&["Desktop", "Phone"]);
+    write(&mut devices[0], "Plan.md", "real\n");
+    let mut entries = devices[0]
+        .replica
+        .missing_for(&devices[1].replica.frontier());
+    entries[0].version.content = Some(b"forged\n".to_vec());
+    let error = devices[1].replica.receive(&entries).unwrap_err();
+    assert!(
+        matches!(error, pkm_mesh::SyncError::BadSignature { .. }),
+        "{error:?}"
+    );
 }
