@@ -24,6 +24,8 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
 const DAILY = "Daily/2026-12-05.md";
 const ARCHIVED = "Archive/Old survey.md";
+const SOURCES = "Research/Café sources.md";
+const RENAMED = "Research/Survey sources.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
@@ -250,7 +252,48 @@ try {
 
   const finalFiles = await files(vault);
   assert.deepEqual(Object.keys(finalFiles).sort(), Object.keys(original).sort());
+
+  // Moves need batch state (test-recovery mode refuses them): a second
+  // session on a fresh copy previews a rename, lists the link update, and
+  // applies exactly that plan.
+  await webdriver("DELETE", `/session/${session}`);
+  session = undefined;
+  const moveVault = join(workspace, "move-vault");
+  const batchState = join(workspace, "batch");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(moveVault, path)), { recursive: true });
+    await writeFile(join(moveVault, path), encode(text));
+  }
+  await mkdir(batchState, { mode: 0o700 });
+  const moveWrapper = join(workspace, "pkm-desktop-move");
+  await writeFile(moveWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${batchState}'\nexec '${desktopBinary}' '${moveVault}' --allow-write\n`);
+  await chmod(moveWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: moveWrapper } } },
+  })).sessionId;
+  const mover = new Window(session);
+  await mover.until("return document.body.innerText.includes('Batch changes')");
+  await mover.type(await mover.css("form.open-note input"), SOURCES);
+  await mover.click(await mover.button("Open"));
+  await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await mover.type(await mover.find("xpath", "//form[contains(@class, 'move-note')]//input"), RENAMED);
+  await mover.click(await mover.button("Preview move"));
+  const planned = await mover.until(`
+    const items = [...document.querySelectorAll('[aria-label="Link updates"] li')];
+    return items.length > 0 && items.map((item) => item.textContent);
+  `);
+  assert.deepEqual(planned, ["Daily/2026-12-05.md → Research/Survey sources"]);
+  const beforeMove = await files(moveVault);
+  await mover.click(await mover.button("Confirm move"));
+  await mover.until("return document.body.innerText.includes('Moved to Research/Survey sources.md.')");
+  const moved = await files(moveVault);
+  const expectedMove = { ...beforeMove };
+  delete expectedMove[SOURCES];
+  expectedMove[RENAMED] = beforeMove[SOURCES];
+  expectedMove[DAILY] = sha256(encode(fixture[DAILY].replace("[[Research/Café sources|", "[[Research/Survey sources|")));
+  assert.deepEqual(moved, expectedMove);
   console.log(JSON.stringify({
+    moved_link_updates: planned,
     daily_revision: sha256(encode(daily)),
     unchanged_files: Object.keys(original).filter((path) => finalFiles[path] === original[path]).length,
     recovery_records: recoveries.records?.length ?? recoveries,

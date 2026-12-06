@@ -2,8 +2,8 @@ use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_vault_fs::{
-    BatchRequest, BatchResult, Citation, CitationResult, RecoveryReport, RecoverySummary,
-    SearchPage, Vault, VaultError,
+    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, RecoveryReport,
+    RecoverySummary, SearchPage, Vault, VaultError,
 };
 use serde::Serialize;
 
@@ -131,6 +131,16 @@ async fn apply_batch(
     vault_task(move || vault.apply_batch(request)).await
 }
 
+/// Plans a batch without writing; available in read-only mode too.
+#[tauri::command]
+async fn preview_batch(
+    session: tauri::State<'_, Session>,
+    request: BatchRequest,
+) -> Result<BatchPreview, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.preview_batch(&request)).await
+}
+
 async fn vault_task<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, VaultError> + Send + 'static,
 ) -> Result<T, CommandError> {
@@ -213,6 +223,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         edit_note,
         search,
         resolve_citation,
+        preview_batch,
         apply_batch
     ])
 }
@@ -269,10 +280,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     let vault = Arc::new(with_search_model(vault, index_dir));
     warm_search_index(&vault);
     with_commands(tauri::Builder::default())
-        .manage(Session {
-            vault,
-            allow_write,
-        })
+        .manage(Session { vault, allow_write })
         .run(tauri::generate_context!())?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState, type FormEvent } from "react";
-import { item, requestId, type DraftItem } from "./batch-item";
+import { item, requestId, type DraftItem, type LinkUpdate } from "./batch-item";
 import { errorMessage, type Snapshot } from "./host";
 
 type Citation = { path: string; revision: string; start_byte: number; end_byte: number };
@@ -108,7 +108,106 @@ const reasonLabel: Record<string, string> = {
   equivalent_candidate: "A note with a similar name and different accents already exists.",
   task_exists: "The note already contains this task.",
   unchanged: "The content is unchanged.",
+  exists: "A note already exists at that path.",
+  folder_not_found: "The target folder does not exist.",
+  links_changed: "Notes changed since the preview. Preview the move again.",
+  link_problems: "Some links cannot be kept pointing at this note.",
+  move_not_alone: "A move must be the only change in its batch.",
+  move_unavailable: "Moves are not available in test-recovery mode.",
+  out_of_scope: "The path is outside the folders this client may change.",
 };
+
+type LinkProblem = { path: string; reason: string };
+type MovePreview = {
+  status: "would_apply" | "would_skip" | "rejected";
+  reason?: string; new_path?: string; link_updates?: LinkUpdate[]; link_problems?: LinkProblem[];
+  related_path?: string;
+};
+
+/** Previews a move of the open note, lists every link update, and applies
+ * exactly that plan after confirmation. */
+function MoveNote({ note, busy, setBusy }: {
+  note: Snapshot; busy: boolean; setBusy: (busy: boolean) => void;
+}) {
+  const [target, setTarget] = useState("");
+  const [plan, setPlan] = useState<MovePreview>();
+  const [status, setStatus] = useState("");
+
+  function request(link_updates: LinkUpdate[]): BatchRequest {
+    return { batch_id: requestId(), items: [item(note.path, {
+      kind: "move", expected_revision: note.revision, new_path: target.trim(), link_updates,
+    })] };
+  }
+
+  async function preview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setStatus("");
+    try {
+      const result = await invoke<{ items: MovePreview[] }>("preview_batch", { request: request([]) });
+      setPlan(result.items[0]);
+    } catch (error) {
+      setPlan(undefined);
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    if (plan?.status !== "would_apply") return;
+    setBusy(true);
+    try {
+      const result = await invoke<BatchResult>("apply_batch", { request: request(plan.link_updates ?? []) });
+      const [outcome] = result.items;
+      setPlan(undefined);
+      setStatus(outcome.status === "applied"
+        ? `Moved to ${target.trim()}. Open the note at its new path.`
+        : `Not moved: ${reasonLabel[outcome.reason ?? ""] ?? outcome.reason}`);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="batch-form move-note" onSubmit={preview}>
+      <label>
+        Move or rename {note.path} to
+        <input required value={target} disabled={busy}
+          onChange={(event) => { setTarget(event.currentTarget.value); setPlan(undefined); }} />
+      </label>
+      <button className="secondary" disabled={busy || !target.trim()}>Preview move</button>
+      {plan?.status === "would_apply" && (
+        <div className="move-plan">
+          <p>{plan.link_updates?.length
+            ? `${plan.link_updates.length} link${plan.link_updates.length === 1 ? "" : "s"} will be updated:`
+            : "No links need updating."}</p>
+          <ul className="batch-items" aria-label="Link updates">
+            {plan.link_updates?.map((update) => (
+              <li key={`${update.path}:${update.start_byte}`}>{update.path} → <code>{update.replacement}</code></li>
+            ))}
+          </ul>
+          <button type="button" disabled={busy} onClick={() => void confirm()}>Confirm move</button>
+        </div>
+      )}
+      {plan && plan.status !== "would_apply" && (
+        <div className="move-plan" role="status">
+          <p>{reasonLabel[plan.reason ?? ""] ?? plan.reason}{plan.related_path && ` (${plan.related_path})`}</p>
+          {plan.link_problems?.length ? (
+            <ul className="batch-items" aria-label="Link problems">
+              {plan.link_problems.map((problem, index) => (
+                <li key={index}>{problem.path || "A note you cannot read"} · {problem.reason}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      )}
+      {status && <p role="status">{status}</p>}
+    </form>
+  );
+}
 
 export function BatchPanel({
   queue, setQueue, note, busy, setBusy, review,
@@ -218,13 +317,15 @@ export function BatchPanel({
           {queue.map((entry) => (
             <li key={entry.item_id}>
               {entry.path} · {entry.operation.kind === "create" ? "new note" :
-                entry.operation.kind === "edit" ? "edit selection" : "new task"}
+                entry.operation.kind === "edit" ? "edit selection" :
+                entry.operation.kind === "move" ? "move" : "new task"}
               <button type="button" className="secondary" disabled={busy}
                 onClick={() => setQueue(queue.filter((candidate) => candidate !== entry))}>Remove</button>
             </li>
           ))}
         </ul>
       )}
+      {note && <MoveNote note={note} busy={busy} setBusy={setBusy} />}
       <div className="actions">
         <button type="button" disabled={busy || !queue.length || last?.items === queue}
           onClick={() => void apply({ batch_id: requestId(), items: queue })}>Apply batch</button>
