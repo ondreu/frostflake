@@ -204,13 +204,14 @@ fn a_device_cannot_sign_for_a_vault_it_does_not_belong_to() {
 }
 
 #[test]
-fn a_removal_takes_away_only_the_additions_it_has_seen() {
-    // The laptop removes the phone before it has heard that the desktop
-    // admitted the phone again; that later admission stands, and the
-    // device map shows who admitted it.
+fn an_approval_after_the_removal_brings_a_device_back() {
+    // The desktop hears that the laptop removed the phone, and the user
+    // approves the phone again on purpose; the device map shows who did.
     let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let (desktop, phone) = (devices[0].member_key(), devices[2].member_key());
     devices[1].remove(phone);
+    pair(&mut devices, 0, 1).unwrap();
+    assert!(!devices[0].roster.is_member(&phone));
     devices[0].approve(phone, "Phone (again)");
     pair(&mut devices, 0, 1).unwrap();
     let members = devices[1].roster.members();
@@ -428,4 +429,24 @@ fn a_stolen_device_cannot_keep_itself_by_re_adding_itself() {
     let _ = connect(&mut devices[2], &mut helper, None);
     let _ = pair(&mut devices, 0, 2);
     assert!(!devices[0].roster.is_member(&helper.member_key()));
+}
+
+/// Iris's review, item 2: a member that has not heard of the removal
+/// approves the stolen device again (the thief asks it to). A removal wins
+/// over an addition of the same device it did not see; only an addition
+/// made after the removal brings a device back.
+#[test]
+fn a_removal_wins_over_a_concurrent_re_approval_of_the_same_device() {
+    let (root, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
+    let phone = devices[2].member_key();
+    devices[1].approve(phone, "Phone");
+    devices[0].remove(phone);
+    pair(&mut devices, 0, 1).unwrap();
+    for device in &devices[..2] {
+        assert!(!device.roster.is_member(&phone));
+    }
+    // An addition made after the removal (here by the kit) restores it.
+    devices[0].roster.add(&root, phone, "Phone");
+    pair(&mut devices, 0, 1).unwrap();
+    assert!(devices[1].roster.is_member(&phone));
 }

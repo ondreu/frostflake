@@ -597,3 +597,21 @@ fn a_case_rename_concurrent_with_an_edit_keeps_both() {
         assert_eq!(view["plan.md"], edited.as_bytes(), "round {round}");
     }
 }
+
+/// Folders are not tracked: deleting one deletes the notes it held, and a
+/// note another device added there concurrently keeps the folder alive.
+#[test]
+fn a_note_added_to_a_folder_deleted_concurrently_survives() {
+    let mut devices = vec![Replica::new("a"), Replica::new("b")];
+    write(&mut devices[0], "Trip/Packing.md", "socks\n");
+    write(&mut devices[0], "Trip/Route.md", "north\n");
+    settle(&mut devices);
+    for path in ["Trip/Packing.md", "Trip/Route.md"] {
+        devices[0].write(path, None);
+    }
+    write(&mut devices[1], "Trip/Photos.md", "new\n");
+    settle(&mut devices);
+    assert_converged(&devices);
+    let view = devices[0].view();
+    assert_eq!(view.keys().collect::<Vec<_>>(), vec!["Trip/Photos.md"]);
+}

@@ -8,8 +8,8 @@
 //!
 //! - An operation counts when its signer was a member in its causal past
 //!   (everything it follows), or when the root key signed it.
-//! - Membership is an observed-remove set: a removal takes away the
-//!   additions it saw, and a later addition brings a device back.
+//! - A removal wins: it takes away the additions of that device it saw and
+//!   those made concurrently; only a later addition brings a device back.
 //! - Two devices that remove each other concurrently are both removed.
 //! - An addition signed by a device that another member removes
 //!   concurrently does not count (also when it re-adds that device itself), and neither does anything signed by a
@@ -452,8 +452,8 @@ impl Roster {
         seen
     }
 
-    /// Members given by the valid operations among `scope`: additions not
-    /// taken away by a removal that saw them.
+    /// Members given by the valid operations among `scope`: additions that
+    /// follow every removal of their device.
     fn members_among(
         &self,
         scope: &BTreeSet<OpId>,
@@ -488,9 +488,12 @@ impl Roster {
         // Later additions (in a fixed order) supply the shown name.
         additions.sort_by_key(|(id, ..)| *id);
         for (id, device, member) in additions {
+            // A removal takes away the additions it saw and those made
+            // concurrently; only an addition made after it brings the
+            // device back.
             let removed = removals
                 .iter()
-                .any(|(removal, target)| *target == device && ancestry[removal].contains(&id));
+                .any(|(removal, target)| *target == device && !ancestry[&id].contains(removal));
             if !removed {
                 members.insert(device, member);
             }

@@ -133,9 +133,10 @@ points, adopted unless noted:
   device may add a device it approves and remove any device; the recovery
   kit's root key overrides devices. Rules: membership changes are signed
   operations in a DAG; an operation counts when its signer was a member in
-  its causal past (or it is signed by the root key); membership is an
-  observed-remove set, so a removal takes away the additions it saw and a
-  later addition restores a device; devices that remove each other
+  its causal past (or it is signed by the root key); a removal wins, so it
+  takes away the additions of that device it saw and those made
+  concurrently, and only a later addition restores a device (changed from
+  an observed-remove set after Iris's review of December 6); devices that remove each other
   concurrently are both removed, and the kit restores the owner's; an
   addition signed by a device that another member removes concurrently
   does not count (repeated until nothing changes), so a stolen device
@@ -215,7 +216,10 @@ server path uses), so on every platform those spellings are one file:
 
 The plan called for rotating the vault key after a removal so new data
 stays out of a removed device's reach. In the mesh the membership check
-already does this, and there is no shared vault key to rotate:
+does this instead, and there is no shared vault key to rotate. It holds
+while the device stays removed, every peer enforces membership on every
+connection, and the transport keeps the order below; Iris's review (below)
+narrowed the first wording, which claimed it unconditionally.
 
 - Every connection is between two device keys and exchanges membership
   operations before any notes. A device therefore holds a note written
@@ -235,9 +239,31 @@ already does this, and there is no shared vault key to rotate:
   `a_stolen_device_cannot_keep_itself_by_re_adding_itself`, which fails
   without the fix). The cost: an approval a device made while someone was
   removing it must be repeated after the recovery kit restores it.
-- So the transport must keep that order: membership operations complete,
-  then the membership check, then notes, all on the same authenticated
-  connection. A connection that drops during membership sends no notes.
+- Also from Iris's review: a member that had not heard of the removal
+  could approve the stolen device again (the thief asks it to), and the
+  observed-remove set kept that approval. Now a removal wins over an
+  addition of the same device made concurrently; only an addition made
+  after the removal (a deliberate re-approval, or the kit) brings it back
+  (test `a_removal_wins_over_a_concurrent_re_approval_of_the_same_device`;
+  the earlier test that encoded the opposite rule now checks a re-approval
+  made after the removal). A kit re-adding the stolen key itself would
+  give it access again, so the kit restores owner devices, and the UI
+  warns before re-adding a device that was removed as stolen.
+- Transport requirements (Iris's review), because the in-process
+  `connect` gets ordering for free and a network does not:
+  - Membership and notes travel on one ordered QUIC stream, or notes wait
+    for an explicit acknowledgement that the peer has applied the complete
+    membership. Separate streams have no ordering between them.
+  - Each connection carries a membership generation. When membership
+    changes, open connections exchange it again or close; notes from a
+    connection set up under an older generation are refused. This also
+    fences concurrent connections from the same peer.
+  - No 0-RTT or resumed session carries notes before a full membership
+    exchange.
+  - A relay that only forwards bytes cannot break this. Anything that
+    stores and later serves notes (an always-on NAS replica) is a peer and
+    follows the same rules; a stale NAS roster could otherwise leak notes.
+  - A connection that drops during membership sends no notes.
 - What stays out of reach of any design: notes the removed device already
   holds, and notes written by a device that had not yet heard of the
   removal (they reach the removed device the same way they would with a
