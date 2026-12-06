@@ -99,6 +99,46 @@ pub struct BatchResult {
     pub items: Vec<BatchItemResult>,
 }
 
+/// What applying one item would do, without writing.
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PreviewOutcome {
+    WouldApply {
+        /// The revision the item expects, or `None` when it creates a note.
+        current_revision: Option<String>,
+        planned_revision: String,
+        /// The replaced bytes as UTF-8 offsets in the note the item sees.
+        start_byte: usize,
+        end_byte: usize,
+        removed: String,
+        inserted: String,
+    },
+    WouldSkip {
+        reason: String,
+        revision: Option<String>,
+    },
+    Rejected {
+        reason: String,
+        expected_revision: Option<String>,
+        current_revision: Option<String>,
+        related_path: Option<String>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct PreviewItem {
+    pub item_id: String,
+    pub path: String,
+    #[serde(flatten)]
+    pub outcome: PreviewOutcome,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BatchPreview {
+    pub batch_id: String,
+    pub items: Vec<PreviewItem>,
+}
+
 pub(crate) struct BatchStore {
     directory: Dir,
     namespace: String,
@@ -239,6 +279,98 @@ impl Vault {
     }
 
     /// Applies an ordered batch and records each item separately before moving to the next.
+    /// Plans a batch with the same validation as [`Vault::apply_batch`] and
+    /// reports each item's outcome and exact change without writing anything,
+    /// journal included. Items see the planned results of earlier items. The
+    /// preview ignores whether the batch ID was already applied.
+    pub fn preview_batch(&self, request: &BatchRequest) -> Result<BatchPreview, VaultError> {
+        let mut ids = HashSet::new();
+        if !valid_id(&request.batch_id)
+            || !(1..=6).contains(&request.items.len())
+            || request
+                .items
+                .iter()
+                .any(|item| !valid_id(&item.item_id) || !ids.insert(&item.item_id))
+        {
+            return Err(VaultError::InvalidBatch);
+        }
+        let planned: std::cell::RefCell<std::collections::HashMap<String, Note>> =
+            Default::default();
+        let mut items = Vec::with_capacity(request.items.len());
+        for item in &request.items {
+            let read = |path: &Path| -> Result<Note, VaultError> {
+                match planned.borrow().get(&item.path) {
+                    Some(note) => Ok(Note::from_source(note.source().to_owned())),
+                    None => self.read_note(path),
+                }
+            };
+            let exists = |path: &str| planned.borrow().contains_key(path);
+            let before = read(Path::new(&item.path)).ok();
+            let outcome = match self.prepare_with(item, &read, &exists) {
+                Ok(Prepared::Create(note)) => {
+                    let outcome = PreviewOutcome::WouldApply {
+                        current_revision: None,
+                        planned_revision: note.revision().to_string(),
+                        start_byte: 0,
+                        end_byte: 0,
+                        removed: String::new(),
+                        inserted: note.source().to_owned(),
+                    };
+                    planned.borrow_mut().insert(item.path.clone(), note);
+                    outcome
+                }
+                Ok(Prepared::Edit {
+                    note,
+                    base,
+                    start,
+                    end,
+                    replacement,
+                }) => {
+                    let removed = before
+                        .as_ref()
+                        .and_then(|before| before.source().get(start..end))
+                        .unwrap_or_default()
+                        .to_owned();
+                    let outcome = PreviewOutcome::WouldApply {
+                        current_revision: Some(base.to_string()),
+                        planned_revision: note.revision().to_string(),
+                        start_byte: start,
+                        end_byte: end,
+                        removed,
+                        inserted: replacement,
+                    };
+                    planned.borrow_mut().insert(item.path.clone(), note);
+                    outcome
+                }
+                Err(BatchOutcome::Skipped { reason, revision }) => {
+                    PreviewOutcome::WouldSkip { reason, revision }
+                }
+                Err(BatchOutcome::Rejected {
+                    reason,
+                    expected_revision,
+                    current_revision,
+                    related_path,
+                    ..
+                }) => PreviewOutcome::Rejected {
+                    reason,
+                    expected_revision,
+                    current_revision,
+                    related_path,
+                },
+                Err(BatchOutcome::Applied { .. }) => unreachable!("prepare never applies"),
+            };
+            items.push(PreviewItem {
+                item_id: item.item_id.clone(),
+                path: item.path.clone(),
+                outcome,
+            });
+        }
+        Ok(BatchPreview {
+            batch_id: request.batch_id.clone(),
+            items,
+        })
+    }
+
     pub fn apply_batch(&self, request: BatchRequest) -> Result<BatchResult, VaultError> {
         let store = self
             .batch_store
@@ -376,6 +508,17 @@ impl Vault {
     }
 
     fn prepare(&self, item: &BatchItem) -> Result<Prepared, BatchOutcome> {
+        self.prepare_with(item, &|path: &Path| self.read_note(path), &|_| false)
+    }
+
+    /// Validates and plans one item. `read` returns the note an item sees,
+    /// and `planned_exists` reports notes created earlier in a previewed batch.
+    fn prepare_with(
+        &self,
+        item: &BatchItem,
+        read: &dyn Fn(&Path) -> Result<Note, VaultError>,
+        planned_exists: &dyn Fn(&str) -> bool,
+    ) -> Result<Prepared, BatchOutcome> {
         let path = Path::new(&item.path);
         let (_, name) = self
             .note_location(path)
@@ -387,6 +530,9 @@ impl Vault {
                     .map_err(|error| item.failure(error))?
                 {
                     return Err(item.rejected(related.reason, None, Some(related.path)));
+                }
+                if planned_exists(&item.path) {
+                    return Err(item.rejected("exists", None, Some(item.path.clone())));
                 }
                 return Ok(Prepared::Create(Note::from_source(source.clone())));
             }
@@ -421,7 +567,7 @@ impl Vault {
                 let base: Revision = expected_revision
                     .parse()
                     .map_err(|_| item.rejected("invalid_revision", None, None))?;
-                let current = self.read_note(path).map_err(|error| item.failure(error))?;
+                let current = read(path).map_err(|error| item.failure(error))?;
                 if current.revision() != base {
                     return Err(item.failure(
                         EditError::StaleRevision {
@@ -453,7 +599,7 @@ impl Vault {
         let base: Revision = expected
             .parse()
             .map_err(|_| item.rejected("invalid_revision", None, None))?;
-        let current = self.read_note(path).map_err(|error| item.failure(error))?;
+        let current = read(path).map_err(|error| item.failure(error))?;
         if current.revision() != base {
             return Err(item.failure(
                 EditError::StaleRevision {
@@ -653,6 +799,83 @@ impl BatchItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_plans_items_in_order_without_writing() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let text = "\u{feff}# Today\r\n";
+        fs::write(root.path().join("Today.md"), text)?;
+        let vault = Vault::open(root.path())?;
+        let base = vault.read_note("Today.md")?.revision().to_string();
+        let after_task = Note::from_source(format!("{text}- [ ] Review [[Research]]\r\n"));
+        let request = BatchRequest {
+            batch_id: "preview".into(),
+            items: vec![
+                BatchItem {
+                    item_id: "task".into(),
+                    path: "Today.md".into(),
+                    operation: BatchOperation::AppendTask {
+                        expected_revision: base.clone(),
+                        line: "- [ ] Review [[Research]]".into(),
+                    },
+                },
+                BatchItem {
+                    item_id: "tag".into(),
+                    path: "Today.md".into(),
+                    operation: BatchOperation::SetFrontmatter {
+                        expected_revision: after_task.revision().to_string(),
+                        set: serde_json::json!({"tags": ["daily"]})
+                            .as_object()
+                            .cloned()
+                            .unwrap(),
+                        remove: vec![],
+                    },
+                },
+                BatchItem {
+                    item_id: "stale".into(),
+                    path: "Today.md".into(),
+                    operation: BatchOperation::Edit {
+                        expected_revision: base.clone(),
+                        start_byte: 0,
+                        end_byte: 0,
+                        replacement: "x".into(),
+                    },
+                },
+                BatchItem {
+                    item_id: "create".into(),
+                    path: "Research.md".into(),
+                    operation: BatchOperation::Create {
+                        source: "Research\n".into(),
+                    },
+                },
+                BatchItem {
+                    item_id: "again".into(),
+                    path: "Research.md".into(),
+                    operation: BatchOperation::Create {
+                        source: "Other\n".into(),
+                    },
+                },
+            ],
+        };
+        let preview = serde_json::to_value(vault.preview_batch(&request)?)?;
+        let items = &preview["items"];
+        assert_eq!(items[0]["status"], "would_apply", "{preview}");
+        assert_eq!(
+            items[0]["planned_revision"],
+            after_task.revision().to_string()
+        );
+        assert_eq!(items[0]["inserted"], "- [ ] Review [[Research]]\r\n");
+        assert_eq!(items[1]["status"], "would_apply", "{preview}");
+        assert_eq!(items[1]["inserted"], "---\r\ntags: [daily]\r\n---\r\n");
+        assert_eq!(items[2]["status"], "rejected", "{preview}");
+        assert_eq!(items[2]["reason"], "conflict");
+        assert_eq!(items[3]["status"], "would_apply", "{preview}");
+        assert_eq!(items[4]["reason"], "exists", "{preview}");
+        assert_eq!(fs::read_to_string(root.path().join("Today.md"))?, text);
+        assert!(!root.path().join("Research.md").exists());
+        assert_eq!(fs::read_dir(root.path())?.count(), 1);
+        Ok(())
+    }
 
     #[test]
     fn set_frontmatter_edits_keys_replays_and_refuses_unsafe_notes()

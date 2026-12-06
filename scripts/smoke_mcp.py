@@ -90,7 +90,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
-            "read_note", "list_notes", "search", "resolve_citation"}, tools
+            "read_note", "list_notes", "search", "resolve_citation", "preview_batch"}, tools
         assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
@@ -129,7 +129,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
 
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
-        expected = {"read_note", "list_notes", "edit_note", "search", "resolve_citation"}
+        expected = {"read_note", "list_notes", "edit_note", "search", "resolve_citation", "preview_batch"}
         if batches:
             expected.add("apply_batch")
         if recovery:
@@ -259,7 +259,11 @@ async def batch_smoke(command, root):
         meta = {"batch_id": "frontmatter", "items": [{"item_id": "tags", "path": daily.name, "operation": {
             "kind": "set_frontmatter", "expected_revision": current["revision"],
             "set": {"tags": ["daily", "review"], "reviewed": True}}}]}
+        preview = (await client.tool("preview_batch", meta))["structuredContent"]
+        assert preview["items"][0]["status"] == "would_apply", preview
+        assert daily.read_bytes() == body, "preview wrote to the vault"
         tagged = (await client.tool("apply_batch", meta))["structuredContent"]
+        assert tagged["items"][0]["revision"] == preview["items"][0]["planned_revision"], (preview, tagged)
         assert tagged["items"][0]["status"] == "applied", tagged
         header = "\ufeff---\r\nreviewed: true\r\ntags: [daily, review]\r\n---\r\n".encode()
         assert daily.read_bytes() == header + body[3:], daily.read_bytes()

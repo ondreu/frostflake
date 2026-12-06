@@ -26,7 +26,10 @@ mod recovery_report;
 mod search;
 mod staging;
 mod vector_store;
-pub use batch::{BatchOperation, BatchOutcome, BatchRequest, BatchResult};
+pub use batch::{
+    BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
+    PreviewOutcome,
+};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
