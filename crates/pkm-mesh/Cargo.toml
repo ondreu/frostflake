@@ -5,5 +5,8 @@ edition = "2024"
 description = "Serverless sync model: per-device logs, deterministic file views, pairwise reconciliation"
 
 [dependencies]
+bip39 = "2"
+ed25519-dalek = "2"
+getrandom = "0.3"
 pkm-core = { path = "../pkm-core" }
 sha2 = "0.10"

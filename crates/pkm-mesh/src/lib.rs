@@ -30,6 +30,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+pub mod membership;
+
+pub use membership::{
+    Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey, Roster,
+    RosterError, Signer,
+};
+
 use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
@@ -603,4 +610,81 @@ pub fn meet(a: &mut Replica, b: &mut Replica, limit: Option<usize>) -> Result<()
     b.receive(&cap(for_b))?;
     a.receive(&cap(for_a))?;
     Ok(())
+}
+
+/// A device in a vault's mesh: its key, its copy of the membership, and its
+/// copy of the vault.
+pub struct Device {
+    pub key: DeviceKey,
+    pub roster: Roster,
+    pub replica: Replica,
+}
+
+impl Device {
+    /// The first device of a new vault, admitted by the recovery kit's
+    /// root key.
+    pub fn first(root: &RootKey, name: &str) -> Self {
+        let key = DeviceKey::generate();
+        let roster = Roster::create(root, key.member_key(), name);
+        Self::with(key, roster)
+    }
+
+    /// A device joining from a pairing code that carries the vault's
+    /// create operation; a member must still approve it with `add`.
+    pub fn joining(create: Op) -> Result<Self, RosterError> {
+        Ok(Self::with(DeviceKey::generate(), Roster::join(create)?))
+    }
+
+    fn with(key: DeviceKey, roster: Roster) -> Self {
+        let replica = Replica::new(&key.member_key().hex());
+        Self {
+            key,
+            roster,
+            replica,
+        }
+    }
+
+    pub fn member_key(&self) -> MemberKey {
+        self.key.member_key()
+    }
+
+    /// Approves another device (for example after scanning its QR code).
+    pub fn approve(&mut self, device: MemberKey, name: &str) {
+        let key = &self.key;
+        self.roster.add(key, device, name);
+    }
+
+    /// Removes a device from the mesh, for example a stolen one.
+    pub fn remove(&mut self, device: MemberKey) {
+        let key = &self.key;
+        self.roster.remove(key, device);
+    }
+}
+
+/// Why two devices did not sync.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConnectError {
+    Roster(RosterError),
+    /// The named device is not a member in the other's membership.
+    NotMember(MemberKey),
+    Sync(SyncError),
+}
+
+/// Two devices meet: they first share membership changes both ways, then
+/// each refuses the other unless it is a member, then they exchange vault
+/// history. `limit` caps the vault entries each way (a dropped connection).
+pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(), ConnectError> {
+    if a.roster.create_op() != b.roster.create_op() {
+        return Err(ConnectError::Roster(RosterError::OtherVault));
+    }
+    let for_b = a.roster.missing_for(&b.roster.ids());
+    let for_a = b.roster.missing_for(&a.roster.ids());
+    b.roster.receive(&for_b).map_err(ConnectError::Roster)?;
+    a.roster.receive(&for_a).map_err(ConnectError::Roster)?;
+    for (judge, other) in [(&a.roster, b.member_key()), (&b.roster, a.member_key())] {
+        if !judge.is_member(&other) {
+            return Err(ConnectError::NotMember(other));
+        }
+    }
+    meet(&mut a.replica, &mut b.replica, limit).map_err(ConnectError::Sync)
 }

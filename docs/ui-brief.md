@@ -79,7 +79,16 @@ copy in English and keep it ready for translation (Czech later).
 - Details: server, this device, last sync, error text, retry time.
 - Conflicts: a list of conflict copies; side-by-side compare; keep one,
   keep both, or merge by hand. Never delete a version without the user.
-- Devices: list, add by QR code, revoke a lost device.
+- Devices: list, add by QR code, remove a lost or stolen device.
+- **Device map (user request, December 6).** Settings shows the whole sync
+  network as a picture, not only a list: every paired device (for example
+  two PCs, a phone, a sync server) as a node. With direct sync (the mesh),
+  devices are joined mesh style: connections active now in the accent
+  color, connections that existed before but are not active in grey. With
+  a sync server in use as well, the devices connected to that server sit
+  inside a sphere around it. Each node shows its name, platform, last seen,
+  and whether it is online now; removing a device starts from its node.
+  Devices whose membership is unverified (see the recovery kit) are marked.
 - Notices: "the server was restored from a backup, this device sent back
   what it had"; a file too large to sync.
 

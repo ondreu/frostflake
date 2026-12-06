@@ -128,7 +128,20 @@ points, adopted unless noted:
   recovery kit (mnemonic plus passphrase) and is derived when a membership
   change is made; it signs a roster with an epoch. Without the kit, an
   existing device may add a replacement but not remove devices, and the
-  roster shows as unverified. Waiting for the user's decision.
+  roster shows as unverified.
+- **User decision (December 6):** devices approve each other. Any member
+  device may add a device it approves and remove any device; the recovery
+  kit's root key overrides devices. Rules: membership changes are signed
+  operations in a DAG; an operation counts when its signer was a member in
+  its causal past (or it is signed by the root key); membership is an
+  observed-remove set, so a removal takes away the additions it saw and a
+  later addition restores a device; devices that remove each other
+  concurrently are both removed, and the kit restores the owner's; an
+  addition signed by a device that another member removes concurrently
+  does not count (repeated until nothing changes), so a stolen device
+  cannot add an attacker while it is being removed. Additions it made
+  before anyone removed it stay, and the device map shows who added each
+  device so the user can remove those as well.
 - **Roles differ by platform.** Desktop and NAS are full peers; Android is
   an occasional peer (Doze, background limits; a foreground service is a
   visible trade-off; push would need Google's servers); a web tab is an

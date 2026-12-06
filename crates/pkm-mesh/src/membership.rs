@@ -1,0 +1,527 @@
+//! Who belongs to a vault's mesh: signed membership changes and the
+//! recovery kit (user decision of December 6, `docs/p2p.md`).
+//!
+//! Every change (create the vault, add a device, remove a device) is an
+//! operation signed by a member device or by the vault's root key, and
+//! names the operations it follows, so the changes form a DAG that every
+//! device can merge in any order. The members are computed from that DAG:
+//!
+//! - An operation counts when its signer was a member in its causal past
+//!   (everything it follows), or when the root key signed it.
+//! - Membership is an observed-remove set: a removal takes away the
+//!   additions it saw, and a later addition brings a device back.
+//! - Two devices that remove each other concurrently are both removed.
+//! - An addition signed by a device that another member removes
+//!   concurrently does not count, and neither does anything signed by a
+//!   device that only such an addition admitted (repeated until nothing
+//!   changes), so a stolen device cannot add an attacker while it is being
+//!   removed.
+//!
+//! The root key comes from the recovery kit (24 words and a passphrase)
+//! and is derived only when a change needs it; it is never stored on a
+//! device. It overrides devices: with it, the user restores devices a thief
+//! removed.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use ed25519_dalek::{Signature, SigningKey, Verifier, VerifyingKey};
+use sha2::{Digest, Sha256};
+
+use crate::Hash;
+
+/// A member's public key.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MemberKey(pub [u8; 32]);
+
+impl MemberKey {
+    pub fn hex(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+impl std::fmt::Debug for MemberKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", &self.hex()[..8])
+    }
+}
+
+/// Something that signs membership changes: a device or the root key.
+pub trait Signer {
+    fn member_key(&self) -> MemberKey;
+    fn sign(&self, message: &[u8]) -> [u8; 64];
+}
+
+/// A device's own key pair. Its secret never leaves the device.
+pub struct DeviceKey(SigningKey);
+
+impl DeviceKey {
+    pub fn generate() -> Self {
+        let mut secret = [0u8; 32];
+        getrandom::fill(&mut secret).expect("the system random generator works");
+        Self(SigningKey::from_bytes(&secret))
+    }
+}
+
+impl Signer for DeviceKey {
+    fn member_key(&self) -> MemberKey {
+        MemberKey(self.0.verifying_key().to_bytes())
+    }
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        use ed25519_dalek::Signer as _;
+        self.0.sign(message).to_bytes()
+    }
+}
+
+/// The vault's root key, derived from the recovery kit when needed.
+pub struct RootKey(SigningKey);
+
+impl Signer for RootKey {
+    fn member_key(&self) -> MemberKey {
+        MemberKey(self.0.verifying_key().to_bytes())
+    }
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        use ed25519_dalek::Signer as _;
+        self.0.sign(message).to_bytes()
+    }
+}
+
+/// The 24 words the user keeps on paper or in a password manager.
+pub struct RecoveryKit(bip39::Mnemonic);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidKit;
+
+impl RecoveryKit {
+    pub fn generate() -> Self {
+        let mut entropy = [0u8; 32];
+        getrandom::fill(&mut entropy).expect("the system random generator works");
+        Self(bip39::Mnemonic::from_entropy(&entropy).expect("32 bytes make 24 words"))
+    }
+
+    /// Reads the words back, ignoring case and extra spaces.
+    pub fn from_words(words: &str) -> Result<Self, InvalidKit> {
+        let normalized = words
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        bip39::Mnemonic::parse(normalized)
+            .map(Self)
+            .map_err(|_| InvalidKit)
+    }
+
+    pub fn words(&self) -> Vec<&'static str> {
+        self.0.words().collect()
+    }
+
+    /// The root key for these words and passphrase. A different passphrase
+    /// gives a different key, which the vault will not accept.
+    pub fn root_key(&self, passphrase: &str) -> RootKey {
+        let seed = self.0.to_seed(passphrase);
+        let mut hasher = Sha256::new();
+        hasher.update(b"pkm-mesh root key 1\0");
+        hasher.update(seed);
+        RootKey(SigningKey::from_bytes(&hasher.finalize().into()))
+    }
+}
+
+/// A membership change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// The vault's first operation, signed by the root key: names the root
+    /// key and the first device.
+    Create {
+        root: MemberKey,
+        device: MemberKey,
+        name: String,
+    },
+    Add {
+        device: MemberKey,
+        name: String,
+    },
+    Remove {
+        device: MemberKey,
+    },
+}
+
+pub type OpId = Hash;
+
+/// A signed membership operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Op {
+    /// The operations it follows, sorted.
+    pub parents: Vec<OpId>,
+    pub change: Change,
+    pub signer: MemberKey,
+    pub signature: [u8; 64],
+}
+
+impl Op {
+    fn payload(parents: &[OpId], change: &Change, signer: &MemberKey) -> Vec<u8> {
+        let mut out = b"pkm-mesh membership 1\0".to_vec();
+        out.extend((parents.len() as u64).to_be_bytes());
+        for parent in parents {
+            out.extend(parent.0);
+        }
+        let name = |text: &str, out: &mut Vec<u8>| {
+            out.extend((text.len() as u64).to_be_bytes());
+            out.extend(text.as_bytes());
+        };
+        match change {
+            Change::Create {
+                root,
+                device,
+                name: label,
+            } => {
+                out.push(0);
+                out.extend(root.0);
+                out.extend(device.0);
+                name(label, &mut out);
+            }
+            Change::Add {
+                device,
+                name: label,
+            } => {
+                out.push(1);
+                out.extend(device.0);
+                name(label, &mut out);
+            }
+            Change::Remove { device } => {
+                out.push(2);
+                out.extend(device.0);
+            }
+        }
+        out.extend(signer.0);
+        out
+    }
+
+    fn new(parents: Vec<OpId>, change: Change, signer: &dyn Signer) -> Self {
+        let key = signer.member_key();
+        let signature = signer.sign(&Self::payload(&parents, &change, &key));
+        Self {
+            parents,
+            change,
+            signer: key,
+            signature,
+        }
+    }
+
+    pub fn id(&self) -> OpId {
+        let mut hasher = Sha256::new();
+        hasher.update(Self::payload(&self.parents, &self.change, &self.signer));
+        hasher.update(self.signature);
+        Hash(hasher.finalize().into())
+    }
+
+    fn verify(&self) -> bool {
+        let Ok(key) = VerifyingKey::from_bytes(&self.signer.0) else {
+            return false;
+        };
+        key.verify(
+            &Self::payload(&self.parents, &self.change, &self.signer),
+            &Signature::from_bytes(&self.signature),
+        )
+        .is_ok()
+    }
+}
+
+/// Why operations from a peer were refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RosterError {
+    BadSignature,
+    UnknownParent,
+    /// The operations belong to a different vault.
+    OtherVault,
+    /// A second `Create`, or one not signed by the root it names.
+    InvalidCreate,
+}
+
+/// What the device map shows about a member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub name: String,
+    /// Who admitted it; `None` for the root key (the recovery kit).
+    pub added_by: Option<MemberKey>,
+}
+
+/// A vault's membership operations and the members they give.
+#[derive(Clone, Debug)]
+pub struct Roster {
+    create: OpId,
+    root: MemberKey,
+    ops: HashMap<OpId, Op>,
+}
+
+impl Roster {
+    /// A new vault: the root key admits the first device.
+    pub fn create(root: &RootKey, first: MemberKey, name: &str) -> Self {
+        let op = Op::new(
+            Vec::new(),
+            Change::Create {
+                root: root.member_key(),
+                device: first,
+                name: name.to_owned(),
+            },
+            root,
+        );
+        let id = op.id();
+        Self {
+            create: id,
+            root: root.member_key(),
+            ops: HashMap::from([(id, op)]),
+        }
+    }
+
+    /// A device joining an existing vault starts from its `Create`
+    /// operation (from the pairing code) and receives the rest.
+    pub fn join(create: Op) -> Result<Self, RosterError> {
+        let Change::Create { root, .. } = create.change else {
+            return Err(RosterError::InvalidCreate);
+        };
+        if !create.parents.is_empty() || create.signer != root || !create.verify() {
+            return Err(RosterError::InvalidCreate);
+        }
+        let id = create.id();
+        Ok(Self {
+            create: id,
+            root,
+            ops: HashMap::from([(id, create)]),
+        })
+    }
+
+    pub fn create_op(&self) -> &Op {
+        &self.ops[&self.create]
+    }
+
+    fn heads(&self) -> Vec<OpId> {
+        let followed: BTreeSet<OpId> = self
+            .ops
+            .values()
+            .flat_map(|op| op.parents.iter().copied())
+            .collect();
+        let mut heads: Vec<OpId> = self
+            .ops
+            .keys()
+            .copied()
+            .filter(|id| !followed.contains(id))
+            .collect();
+        heads.sort();
+        heads
+    }
+
+    fn record(&mut self, change: Change, signer: &dyn Signer) -> OpId {
+        let op = Op::new(self.heads(), change, signer);
+        let id = op.id();
+        self.ops.insert(id, op);
+        id
+    }
+
+    /// Admits a device. Counts only if `signer` is a member (or the root).
+    pub fn add(&mut self, signer: &dyn Signer, device: MemberKey, name: &str) -> OpId {
+        self.record(
+            Change::Add {
+                device,
+                name: name.to_owned(),
+            },
+            signer,
+        )
+    }
+
+    /// Removes a device, for example a stolen one.
+    pub fn remove(&mut self, signer: &dyn Signer, device: MemberKey) -> OpId {
+        self.record(Change::Remove { device }, signer)
+    }
+
+    pub fn ids(&self) -> BTreeSet<OpId> {
+        self.ops.keys().copied().collect()
+    }
+
+    /// Operations a peer holding `have` lacks, parents first.
+    pub fn missing_for(&self, have: &BTreeSet<OpId>) -> Vec<Op> {
+        self.order()
+            .into_iter()
+            .filter(|id| !have.contains(id))
+            .map(|id| self.ops[&id].clone())
+            .collect()
+    }
+
+    /// Takes a peer's operations (parents first). Signatures are checked
+    /// here; whether a signer was allowed is decided when members are
+    /// computed, so the result does not depend on arrival order.
+    pub fn receive(&mut self, ops: &[Op]) -> Result<usize, RosterError> {
+        let mut added = 0;
+        for op in ops {
+            let id = op.id();
+            if self.ops.contains_key(&id) {
+                continue;
+            }
+            if matches!(op.change, Change::Create { .. }) {
+                return Err(if op.parents.is_empty() {
+                    RosterError::OtherVault
+                } else {
+                    RosterError::InvalidCreate
+                });
+            }
+            if !op.verify() {
+                return Err(RosterError::BadSignature);
+            }
+            if op.parents.is_empty()
+                || op
+                    .parents
+                    .iter()
+                    .any(|parent| !self.ops.contains_key(parent))
+            {
+                return Err(RosterError::UnknownParent);
+            }
+            self.ops.insert(id, op.clone());
+            added += 1;
+        }
+        Ok(added)
+    }
+
+    /// Operation IDs in a deterministic topological order.
+    fn order(&self) -> Vec<OpId> {
+        let mut waiting: BTreeMap<OpId, usize> = self
+            .ops
+            .iter()
+            .map(|(id, op)| (*id, op.parents.len()))
+            .collect();
+        let mut children: HashMap<OpId, Vec<OpId>> = HashMap::new();
+        for (id, op) in &self.ops {
+            for parent in &op.parents {
+                children.entry(*parent).or_default().push(*id);
+            }
+        }
+        let mut ready: BTreeSet<OpId> = waiting
+            .iter()
+            .filter(|(_, count)| **count == 0)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut order = Vec::with_capacity(self.ops.len());
+        while let Some(id) = ready.pop_first() {
+            order.push(id);
+            for child in children.get(&id).into_iter().flatten() {
+                let count = waiting.get_mut(child).expect("known");
+                *count -= 1;
+                if *count == 0 {
+                    ready.insert(*child);
+                }
+            }
+        }
+        order
+    }
+
+    fn ancestors(&self, id: OpId) -> BTreeSet<OpId> {
+        let mut seen = BTreeSet::new();
+        let mut stack: Vec<OpId> = self.ops[&id].parents.clone();
+        while let Some(next) = stack.pop() {
+            if seen.insert(next) {
+                stack.extend(self.ops[&next].parents.iter().copied());
+            }
+        }
+        seen
+    }
+
+    /// Members given by the valid operations among `scope`: additions not
+    /// taken away by a removal that saw them.
+    fn members_among(
+        &self,
+        scope: &BTreeSet<OpId>,
+        valid: &BTreeSet<OpId>,
+        ancestry: &HashMap<OpId, BTreeSet<OpId>>,
+    ) -> BTreeMap<MemberKey, Member> {
+        let mut additions: Vec<(OpId, MemberKey, Member)> = Vec::new();
+        let mut removals: Vec<(OpId, MemberKey)> = Vec::new();
+        for id in scope.intersection(valid) {
+            let op = &self.ops[id];
+            match &op.change {
+                Change::Create { device, name, .. } => additions.push((
+                    *id,
+                    *device,
+                    Member {
+                        name: name.clone(),
+                        added_by: None,
+                    },
+                )),
+                Change::Add { device, name } => additions.push((
+                    *id,
+                    *device,
+                    Member {
+                        name: name.clone(),
+                        added_by: (op.signer != self.root).then_some(op.signer),
+                    },
+                )),
+                Change::Remove { device } => removals.push((*id, *device)),
+            }
+        }
+        let mut members = BTreeMap::new();
+        // Later additions (in a fixed order) supply the shown name.
+        additions.sort_by_key(|(id, ..)| *id);
+        for (id, device, member) in additions {
+            let removed = removals
+                .iter()
+                .any(|(removal, target)| *target == device && ancestry[removal].contains(&id));
+            if !removed {
+                members.insert(device, member);
+            }
+        }
+        members
+    }
+
+    /// The current members, with who added each.
+    pub fn members(&self) -> BTreeMap<MemberKey, Member> {
+        let order = self.order();
+        let ancestry: HashMap<OpId, BTreeSet<OpId>> =
+            order.iter().map(|id| (*id, self.ancestors(*id))).collect();
+        let all: BTreeSet<OpId> = order.iter().copied().collect();
+        let mut excluded: BTreeSet<OpId> = BTreeSet::new();
+        loop {
+            let mut valid = BTreeSet::new();
+            for id in &order {
+                if excluded.contains(id) {
+                    continue;
+                }
+                let op = &self.ops[id];
+                let allowed = if *id == self.create || op.signer == self.root {
+                    true
+                } else {
+                    self.members_among(&ancestry[id], &valid, &ancestry)
+                        .contains_key(&op.signer)
+                };
+                if allowed {
+                    valid.insert(*id);
+                }
+            }
+            let members = self.members_among(&all, &valid, &ancestry);
+            // Additions by a device that another member removes
+            // concurrently do not count.
+            let disputed: BTreeSet<OpId> = valid
+                .iter()
+                .copied()
+                .filter(|id| {
+                    let op = &self.ops[id];
+                    matches!(op.change, Change::Add { .. })
+                        && op.signer != self.root
+                        && !members.contains_key(&op.signer)
+                        && valid.iter().any(|other| {
+                            matches!(self.ops[other].change, Change::Remove { device } if device == op.signer)
+                                && !ancestry[other].contains(id)
+                                && !ancestry[id].contains(other)
+                        })
+                })
+                .collect();
+            if disputed.is_subset(&excluded) {
+                return members;
+            }
+            excluded.extend(disputed);
+        }
+    }
+
+    pub fn is_member(&self, key: &MemberKey) -> bool {
+        self.members().contains_key(key)
+    }
+
+    pub fn root(&self) -> MemberKey {
+        self.root
+    }
+}
