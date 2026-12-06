@@ -250,16 +250,30 @@ impl BatchStore {
     }
 
     pub(crate) fn lock(&self) -> io::Result<File> {
-        let lock = self
-            .directory
-            .open_with(
-                format!("{}.lock", self.namespace),
-                OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .follow(FollowSymlinks::No),
-            )?
-            .into_std();
+        self.lock_with(true)
+            .map(|lock| lock.expect("a created lock file exists"))
+    }
+
+    /// Takes the lock for reading without creating the lock file, so a
+    /// read-only listing works on a full disk. No lock file means no write
+    /// has ever run, and state files are replaced atomically, so there is
+    /// nothing to wait for.
+    pub(crate) fn lock_for_reading(&self) -> io::Result<Option<File>> {
+        self.lock_with(false)
+    }
+
+    fn lock_with(&self, create: bool) -> io::Result<Option<File>> {
+        let lock = match self.directory.open_with(
+            format!("{}.lock", self.namespace),
+            OpenOptions::new()
+                .write(true)
+                .create(create)
+                .follow(FollowSymlinks::No),
+        ) {
+            Ok(lock) => lock.into_std(),
+            Err(error) if !create && error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
         if self.sync_on_save {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             loop {
@@ -274,7 +288,7 @@ impl BatchStore {
         } else {
             lock.lock()?;
         }
-        Ok(lock)
+        Ok(Some(lock))
     }
 
     fn load(&self, name: &str) -> io::Result<Option<Journal>> {

@@ -188,7 +188,7 @@ impl Vault {
     pub fn recovery_reports(&self) -> Result<Vec<RecoveryReport>, VaultError> {
         #[cfg(target_os = "linux")]
         if let Some(store) = &self.recovery {
-            let _guard = self.batch_store.as_ref().unwrap().lock()?;
+            let _guard = self.batch_store.as_ref().unwrap().lock_for_reading()?;
             return store.reports(self);
         }
         Err(VaultError::RecoveryUnavailable)
@@ -205,7 +205,7 @@ impl Vault {
     pub fn recovery_report(&self, _id: &str) -> Result<RecoveryReport, VaultError> {
         #[cfg(target_os = "linux")]
         if let Some(store) = &self.recovery {
-            let _guard = self.batch_store.as_ref().unwrap().lock()?;
+            let _guard = self.batch_store.as_ref().unwrap().lock_for_reading()?;
             return store.report(self, _id)?.ok_or(VaultError::RecoveryNotFound);
         }
         Err(VaultError::RecoveryUnavailable)

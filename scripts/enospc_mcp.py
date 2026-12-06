@@ -24,6 +24,7 @@ from pathlib import Path
 NOTE = "Daily.md"
 TEXT = "﻿# Daily\r\n\r\nPlan the pump check.\r\n"
 BIG = "x" * (256 * 1024)
+REFUSED = ("storage_full", "audit_unavailable")
 
 
 class Client:
@@ -108,7 +109,9 @@ def scenario(binary, root, mode):
     # 1. An edit larger than the free space fails and changes nothing.
     filler = fill(root, 16 * 1024)
     result = edit(client, BIG)
-    assert result.get("error") == "storage_full", result
+    # Btrfs can refuse even the small audit intent while some data space is
+    # left; the write is then refused before it starts.
+    assert result.get("error") in REFUSED, result
     assert snapshot(vault) == before, mode
     report = check(binary, vault, env)
     assert not report["staging_files"] and not report["unpublished_recovery"], report
@@ -120,21 +123,27 @@ def scenario(binary, root, mode):
     request = {"batch_id": "big-note", "items": [{"item_id": "create", "path": "Big.md",
                "operation": {"kind": "create", "source": BIG}}]}
     first = client.tool("apply_batch", request)
-    outcome = first["items"][0]
-    assert outcome["status"] == "rejected" and outcome["reason"] == "storage_full", first
-    assert client.tool("apply_batch", request) == first
+    if "error" in first:
+        # Not even the journal entry fit: nothing was recorded or written.
+        assert first["error"] in REFUSED, first
+    else:
+        outcome = first["items"][0]
+        assert outcome["status"] == "rejected" and outcome["reason"] in REFUSED, first
+        assert client.tool("apply_batch", request) == first
     assert snapshot(vault) == before, mode
 
     # 3. With no space at all, not even the audit intent fits: the write is
     # refused before it starts.
     filler.unlink()
+    os.sync()
     filler = fill(root, 0)
     result = edit(client, "valve")
-    assert result.get("error") in ("audit_unavailable", "storage_full"), result
+    assert result.get("error") in REFUSED, result
     assert snapshot(vault) == before, mode
 
     # 4. Once space is freed, the same edits succeed.
     filler.unlink()
+    os.sync()
     result = edit(client, "valve")
     assert "error" not in result, result
     expected = TEXT.replace("pump", "valve").encode()

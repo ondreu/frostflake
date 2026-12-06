@@ -67,7 +67,7 @@ impl Vault {
     pub fn check_state(&self, audit_log: Option<&Path>) -> Result<StateCheck, VaultError> {
         let mut check = StateCheck::default();
         if let Some(store) = &self.batch_store {
-            let _guard = store.lock()?;
+            let _guard = store.lock_for_reading()?;
             store.check(&mut check)?;
         }
         #[cfg(target_os = "linux")]
@@ -75,7 +75,7 @@ impl Vault {
             let _guard = self
                 .batch_store
                 .as_ref()
-                .map(|store| store.lock())
+                .map(|store| store.lock_for_reading())
                 .transpose()?;
             store.check(self, &mut check)?;
         }
