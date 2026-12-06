@@ -789,6 +789,27 @@ impl Device {
     }
 }
 
+impl Device {
+    /// The current members that `device` admitted, directly or through a
+    /// device it admitted. A thief can approve its own devices before the
+    /// theft is noticed; the removal screen offers to remove these too.
+    pub fn admitted_by(&self, device: MemberKey) -> Vec<MemberKey> {
+        let members = self.roster.members();
+        let mut found: Vec<MemberKey> = Vec::new();
+        let mut frontier = vec![device];
+        while let Some(admitter) = frontier.pop() {
+            for (key, member) in &members {
+                if member.added_by == Some(admitter) && *key != device && !found.contains(key) {
+                    found.push(*key);
+                    frontier.push(*key);
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+}
+
 /// Why two devices did not sync.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConnectError {

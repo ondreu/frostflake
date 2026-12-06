@@ -89,6 +89,11 @@ copy in English and keep it ready for translation (Czech later).
   inside a sphere around it. Each node shows its name, platform, last seen,
   and whether it is online now; removing a device starts from its node.
   Devices whose membership is unverified (see the recovery kit) are marked.
+- **Removing a device.** The removal screen names who approved each device
+  and lists the devices the removed one approved, directly or through
+  them, checked by default with "Also remove": a thief may have approved
+  its own devices before the theft was noticed. It says plainly that the
+  removed device keeps what it already copied, and gets nothing new.
 - Notices: "the server was restored from a backup, this device sent back
   what it had"; a file too large to sync.
 

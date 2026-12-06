@@ -208,6 +208,13 @@ already does this, and there is no shared vault key to rotate:
   holds, and notes written by a device that had not yet heard of the
   removal (they reach the removed device the same way they would with a
   rotated key, because that device would still use the old one).
+- A thief can approve devices of its own before the theft is noticed.
+  Those are members, so removing only the stolen device leaves them
+  receiving new notes. Additions made concurrently with the removal do not
+  count (the dispute rule); earlier ones must be removed as well.
+  `Device::admitted_by` lists the current members a device admitted,
+  directly or through one it admitted, and the removal screen offers them
+  (test `removing_a_stolen_device_can_also_remove_the_devices_it_admitted`).
 - Where a key is still needed: anything that stores the vault for devices
   that are not members, such as the optional self-hosted server, hosted
   sync later, or an encrypted backup. Those keep the vault key of

@@ -373,3 +373,33 @@ fn a_removed_device_never_receives_what_is_written_after_its_removal() {
         }
     }
 }
+
+/// A thief approves a device of its own before the theft is noticed. That
+/// device is a real member, so removing only the stolen one would leave it
+/// receiving new notes; the removal also offers the devices it admitted.
+#[test]
+fn removing_a_stolen_device_can_also_remove_the_devices_it_admitted() {
+    let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
+    let phone = devices[2].member_key();
+    let mut attacker = Device::joining(devices[2].roster.create_op().clone()).unwrap();
+    devices[2].approve(attacker.member_key(), "Attacker");
+    connect(&mut devices[2], &mut attacker, None).unwrap();
+    let mut honest = Device::joining(devices[0].roster.create_op().clone()).unwrap();
+    devices[0].approve(honest.member_key(), "Tablet");
+    connect(&mut devices[0], &mut honest, None).unwrap();
+    // The thief's device reaches the laptop through the phone.
+    pair(&mut devices, 1, 2).unwrap();
+    assert_eq!(devices[1].admitted_by(phone), vec![attacker.member_key()]);
+    // The laptop removes the phone and what it admitted.
+    for device in std::iter::once(phone).chain(devices[1].admitted_by(phone)) {
+        devices[1].remove(device);
+    }
+    write(&mut devices[1], "Secret.md", "after the theft\n");
+    pair(&mut devices, 0, 1).unwrap();
+    assert!(connect(&mut devices[0], &mut attacker, None).is_err());
+    assert!(connect(&mut devices[1], &mut attacker, None).is_err());
+    assert!(!attacker.replica.view().contains_key("Secret.md"));
+    // The tablet the owner approved stays.
+    connect(&mut devices[0], &mut honest, None).unwrap();
+    assert!(honest.replica.view().contains_key("Secret.md"));
+}
