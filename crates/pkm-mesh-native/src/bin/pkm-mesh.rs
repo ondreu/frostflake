@@ -8,10 +8,14 @@
 //!   pkm-mesh remove  --state DIR --device KEY     (and what it admitted)
 //!   pkm-mesh serve   --state DIR --vault DIR --listen ADDR --allow-write
 //!   pkm-mesh sync    --state DIR --vault DIR --peer ADDR --allow-write
+//!   pkm-mesh run     --state DIR --vault DIR --listen ADDR [--peers A,B]
+//!                    [--interval SECONDS] [--rounds N] --allow-write
 //!
 //! `serve` reconciles the vault, accepts one peer, syncs, and reconciles
-//! again; `sync` does the same as the connecting side. The vault is written
-//! only with `--allow-write`. The recovery kit's words go to a private file
+//! again; `sync` does the same as the connecting side. `run` keeps going:
+//! it accepts peers at any time and, every interval, reconciles the vault
+//! and syncs with each listed peer (`--rounds` stops it, for tests). The
+//! vault is written only with `--allow-write`. The recovery kit's words go to a private file
 //! (0600), never to the terminal or a log.
 
 use std::{
@@ -19,6 +23,7 @@ use std::{
     net::{TcpListener, TcpStream},
     path::PathBuf,
     process::ExitCode,
+    sync::Mutex,
 };
 
 use pkm_mesh::{
@@ -94,6 +99,81 @@ fn report(state: &mut MeshState, vault: &Vault, when: &str) -> Result<(), String
         report.shadowed.len()
     );
     Ok(())
+}
+
+/// One session over a fresh connection, then a reconcile; failures are
+/// printed and the device carries on (peers come and go).
+fn session(state: &Mutex<MeshState>, vault: &Vault, stream: TcpStream, initiator: bool) {
+    let result = NoiseConn::handshake(stream, initiator)
+        .map_err(|error| error.to_string())
+        .and_then(|mut conn| {
+            let mut state = state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Edits made since the last reconcile go out in this session.
+            report(&mut state, vault, "before a session")?;
+            let outcome = state
+                .sync_over(&mut conn, initiator)
+                .map_err(|error| format!("{error:?}"))?;
+            report(&mut state, vault, "after a session")?;
+            Ok(outcome)
+        });
+    match result {
+        Ok(outcome) => println!(
+            "synced with {}: {} received, {} sent",
+            outcome.peer.hex(),
+            outcome.received,
+            outcome.sent
+        ),
+        Err(message) => println!("session failed: {message}"),
+    }
+}
+
+fn keep_running(
+    state: MeshState,
+    vault: Vault,
+    listener: TcpListener,
+    peers: Vec<String>,
+    interval: u64,
+    rounds: Option<u64>,
+) -> Result<(), String> {
+    let state = Mutex::new(state);
+    let vault = &vault;
+    std::thread::scope(|scope| {
+        let state = &state;
+        scope.spawn(move || {
+            for stream in listener.incoming().flatten() {
+                session(state, vault, stream, false);
+            }
+        });
+        let mut round = 0;
+        loop {
+            {
+                let mut state = state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Err(message) = report(&mut state, vault, "on schedule") {
+                    println!("{message}");
+                }
+            }
+            for peer in &peers {
+                match TcpStream::connect(peer) {
+                    Ok(stream) => session(state, vault, stream, true),
+                    Err(error) => println!("{peer} unreachable: {error}"),
+                }
+            }
+            round += 1;
+            if rounds.is_some_and(|rounds| round >= rounds) {
+                // Wait for a session in progress, then exit, leaving the
+                // listener behind.
+                let _quiet = state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                std::process::exit(0);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(interval));
+        }
+    })
 }
 
 fn run() -> Result<(), String> {
@@ -186,6 +266,30 @@ fn run() -> Result<(), String> {
                 outcome.sent
             );
             report(&mut state, &vault, "after")?;
+        }
+        "run" => {
+            let vault = open_vault(&args)?;
+            let state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            let listener =
+                TcpListener::bind(args.get("--listen")?).map_err(|error| error.to_string())?;
+            println!(
+                "listening on {}",
+                listener.local_addr().map_err(|e| e.to_string())?
+            );
+            let peers: Vec<String> = args
+                .get("--peers")
+                .map(|list| list.split(',').map(str::to_owned).collect())
+                .unwrap_or_default();
+            let interval: u64 = args
+                .get("--interval")
+                .unwrap_or("5")
+                .parse()
+                .map_err(|_| "interval is not a number")?;
+            let rounds: Option<u64> = match args.get("--rounds") {
+                Ok(text) => Some(text.parse().map_err(|_| "rounds is not a number")?),
+                Err(_) => None,
+            };
+            keep_running(state, vault, listener, peers, interval, rounds)?;
         }
         other => return Err(format!("unknown command {other}")),
     }

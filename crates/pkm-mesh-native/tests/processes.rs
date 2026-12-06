@@ -207,3 +207,89 @@ fn syncing_without_allow_write_is_refused() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--allow-write"));
 }
+
+/// Starts `pkm-mesh run` and returns it with its address.
+fn start(
+    state: &str,
+    vault: &str,
+    extra: &[&str],
+) -> (std::process::Child, String, impl Iterator<Item = String> + use<>) {
+    let mut child = Command::new(BIN)
+        .args([
+            "run",
+            "--state",
+            state,
+            "--vault",
+            vault,
+            "--listen",
+            "127.0.0.1:0",
+            "--allow-write",
+        ])
+        .args(extra)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(Result::unwrap);
+    let address = lines
+        .find_map(|line| line.strip_prefix("listening on ").map(str::to_owned))
+        .expect("run prints its address");
+    (child, address, lines)
+}
+
+#[test]
+fn two_running_devices_pass_an_edit_made_while_they_run() {
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (vault_a, vault_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let kit = tempfile::tempdir().unwrap();
+    run(&[
+        "create",
+        "--state",
+        path(&state_a),
+        "--name",
+        "Desktop",
+        "--kit-file",
+        kit.path().join("kit").to_str().unwrap(),
+    ]);
+    let invite = run(&["invite", "--state", path(&state_a)]);
+    let key_b = run(&["join", "--state", path(&state_b), "--invite", invite.trim()]);
+    run(&[
+        "approve",
+        "--state",
+        path(&state_a),
+        "--device",
+        key_b.trim(),
+        "--name",
+        "Laptop",
+    ]);
+    fs::write(vault_a.path().join("Plan.md"), "from a\n").unwrap();
+    fs::write(vault_b.path().join("Ideas.md"), "from b\n").unwrap();
+
+    // A only listens; B connects to A every second.
+    let (mut a, address, _a_lines) = start(
+        path(&state_a),
+        path(&vault_a),
+        &["--interval", "1", "--rounds", "30"],
+    );
+    let (mut b, _, mut b_lines) = start(
+        path(&state_b),
+        path(&vault_b),
+        &["--peers", &address, "--interval", "1", "--rounds", "30"],
+    );
+    assert!(b_lines.any(|line| line.starts_with("synced with ")));
+    assert_eq!(read(vault_b.path(), "Plan.md").unwrap(), b"from a\n");
+    assert_eq!(read(vault_a.path(), "Ideas.md").unwrap(), b"from b\n");
+
+    // An edit on A while both run reaches B on a later round.
+    fs::write(vault_a.path().join("Plan.md"), "from a, edited\n").unwrap();
+    let arrived = b_lines
+        .take_while(|_| read(vault_b.path(), "Plan.md").unwrap() != b"from a, edited\n")
+        .count();
+    let _ = (a.kill(), b.kill(), a.wait(), b.wait());
+    assert_eq!(
+        read(vault_b.path(), "Plan.md").unwrap(),
+        b"from a, edited\n",
+        "after {arrived} lines"
+    );
+}

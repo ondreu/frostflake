@@ -300,9 +300,15 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   processes pair, sync byte-exact notes (BOM, CRLF, no final newline) over
   localhost, merge edits made on both sides, and a removed device's session
   is refused with nothing new reaching its vault.
-- Next: Iris runs `pkm-mesh` between two real machines on the LAN (the X13
-  and the NAS); then pairing with a short code and approval on screen
-  (PAKE), and running continuously instead of once.
+- `pkm-mesh run` keeps a device going: it accepts peers at any time and,
+  every `--interval` seconds, reconciles the vault and syncs with each
+  `--peers` address; each session reconciles before and after, so a local
+  edit leaves in the next session. One session runs at a time; a failed or
+  unreachable peer is printed and skipped. Test: an edit made while two
+  `run` processes are going reaches the other vault.
+- Next: Iris runs `pkm-mesh run` between two real machines on the LAN (the
+  X13 and the NAS); then pairing with a short code and approval on screen
+  (PAKE), and LAN discovery instead of `--peers`.
 
 ### Case and Unicode spellings (December 6)
 
