@@ -388,3 +388,41 @@ size and modification time only). A file that changes while it is read is
 read again next time. Not yet: a size limit (every file is held in memory
 while it is synced).
 
+## Sync inside pkm-mcp
+
+Designed on December 6 with Iris's review; not built yet.
+
+- `pkm-mcp VAULT --sync FILE` makes the process the owner of the vault's
+  replica. `FILE` (mode 0600) names the server URL, vault id, device name,
+  token file, key file, and state directory. One owner per replica: the
+  process takes an exclusive lock on the state directory, and a second
+  process fails to start with sync (Hermes may start several stdio
+  processes; the HTTP server is the natural owner).
+- Sync is independent of `--allow-write`, which governs only what agents
+  may do. A replica that pulled but never pushed would diverge as soon as
+  the vault is edited outside the core, so the owner always pushes local
+  changes. (Iris suggested pull-only without `--allow-write`; open
+  question for the user.)
+- A sync thread runs a round at start (in the background: tools serve the
+  local replica at once), about 0.5 s after an MCP write, on each server
+  event (long poll first, SSE later), and every 30 s for external edits.
+  Transport errors back off from 1 s to 60 s; state or envelope errors stop
+  the thread and MCP keeps serving.
+- Agents learn about sync through `sync_status` (state, server sequence,
+  last success, pending push, last error, backoff, rewound, recent conflict
+  paths), a `list_sync_conflicts` tool, a compact `sync` field in write
+  results (pending, state, recent conflicts), and the server instructions.
+  MCP notifications are for operators only; they do not reach the model
+  reliably. Writes are never blocked by sync: the stale-revision conflict
+  stays the gate; a result warns when the write is only local, loudly when
+  sync stopped or the server rewound.
+- Folder scopes are an MCP boundary, not a filesystem one: a replica holds
+  every note. The NAS endpoint is trusted. Keys and tokens never appear in
+  `sync_status`, errors, or logs.
+- Audit: each applied remote version is audited with kind `sync` so the log
+  shows what sync changed; the log grows with every pull, which is
+  acceptable for the prototype.
+- Behind Caddy, verify long poll first, then SSE (`flush_interval -1`, no
+  compression for `text/event-stream`, timeouts above 25 s, reconnect via
+  `/changes`).
+

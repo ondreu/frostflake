@@ -9,7 +9,7 @@ commit. Use synthetic vaults only.
 
 `scripts/check.sh` runs every check that needs no root, display, or other
 machine. CI (`.github/workflows/check.yml`) runs it on each push to `main`.
-Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks.
+Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. First green CI run: `26216a9`, 2026-12-06.
 
 | Check | Command (inside `check.sh`) | What it guards |
 | --- | --- | --- |
