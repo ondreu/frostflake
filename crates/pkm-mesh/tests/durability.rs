@@ -25,7 +25,9 @@ fn vault(count: usize) -> Vec<Device> {
     let mut devices = Vec::new();
     for index in 1..count {
         let mut device = Device::joining(first.roster.create_op().clone()).unwrap();
-        first.approve(device.member_key(), &format!("Device {index}")).unwrap();
+        first
+            .approve(device.member_key(), &format!("Device {index}"))
+            .unwrap();
         connect(&mut first, &mut device, None).unwrap();
         devices.push(device);
     }

@@ -100,7 +100,9 @@ fn a_stolen_device_cannot_admit_an_attacker_while_it_is_being_removed() {
     // The thief, offline, approves their own device on the stolen phone,
     // while the owner removes the phone from the laptop.
     let attacker = DeviceKey::generate();
-    devices[2].approve(attacker.member_key(), "Attacker").unwrap();
+    devices[2]
+        .approve(attacker.member_key(), "Attacker")
+        .unwrap();
     devices[1].remove(phone).unwrap();
     // The phone's operations reach the desktop before the removal does.
     let ops = devices[2].roster.missing_for(&devices[0].roster.ids());
@@ -123,7 +125,9 @@ fn an_attacker_admitted_in_a_dispute_cannot_remove_the_owner_devices() {
     let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let (phone, desktop) = (devices[2].member_key(), devices[0].member_key());
     let attacker = DeviceKey::generate();
-    devices[2].approve(attacker.member_key(), "Attacker").unwrap();
+    devices[2]
+        .approve(attacker.member_key(), "Attacker")
+        .unwrap();
     // The attacker's device, admitted only by the stolen phone, removes
     // the desktop.
     devices[2]
@@ -159,7 +163,9 @@ fn members_do_not_depend_on_arrival_order() {
     let keys: Vec<_> = devices.iter().map(Device::member_key).collect();
     devices[0].remove(keys[3]).unwrap();
     devices[3].remove(keys[2]).unwrap();
-    devices[1].approve(DeviceKey::generate().member_key(), "E").unwrap();
+    devices[1]
+        .approve(DeviceKey::generate().member_key(), "E")
+        .unwrap();
     devices[2].remove(keys[1]).unwrap();
     let mut views = Vec::new();
     for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
@@ -177,7 +183,9 @@ fn members_do_not_depend_on_arrival_order() {
 #[test]
 fn a_tampered_or_foreign_operation_is_refused() {
     let (_, mut devices) = vault(&["Desktop", "Phone"]);
-    devices[1].approve(DeviceKey::generate().member_key(), "Tablet").unwrap();
+    devices[1]
+        .approve(DeviceKey::generate().member_key(), "Tablet")
+        .unwrap();
     let mut ops = devices[1].roster.missing_for(&devices[0].roster.ids());
     if let pkm_mesh::Change::Add { name, .. } = &mut ops[0].change {
         *name = "Renamed".into();
@@ -383,7 +391,9 @@ fn removing_a_stolen_device_can_also_remove_the_devices_it_admitted() {
     let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
     let phone = devices[2].member_key();
     let mut attacker = Device::joining(devices[2].roster.create_op().clone()).unwrap();
-    devices[2].approve(attacker.member_key(), "Attacker").unwrap();
+    devices[2]
+        .approve(attacker.member_key(), "Attacker")
+        .unwrap();
     connect(&mut devices[2], &mut attacker, None).unwrap();
     let mut honest = Device::joining(devices[0].roster.create_op().clone()).unwrap();
     devices[0].approve(honest.member_key(), "Tablet").unwrap();
@@ -462,10 +472,7 @@ fn a_removed_device_cannot_remove_and_the_kit_can() {
     devices[1].remove(desktop).unwrap();
     pair(&mut devices, 0, 1).unwrap_err();
     assert!(!devices[0].roster.is_member(&desktop));
-    assert_eq!(
-        devices[0].remove(phone),
-        Err(pkm_mesh::NotAMember(desktop))
-    );
+    assert_eq!(devices[0].remove(phone), Err(pkm_mesh::NotAMember(desktop)));
     // The user restores the desktop and removes the thief with the kit.
     devices[0].roster.add(&root, desktop, "Desktop");
     devices[0].remove_with(&root, phone);
@@ -482,7 +489,9 @@ fn remove_stolen_takes_the_devices_it_admitted_too() {
     let (_, mut devices) = vault(&["Desktop", "Phone"]);
     let phone = devices[1].member_key();
     let mut accomplice = Device::joining(devices[1].roster.create_op().clone()).unwrap();
-    devices[1].approve(accomplice.member_key(), "Accomplice").unwrap();
+    devices[1]
+        .approve(accomplice.member_key(), "Accomplice")
+        .unwrap();
     let mut second = Device::joining(devices[1].roster.create_op().clone()).unwrap();
     accomplice
         .roster
