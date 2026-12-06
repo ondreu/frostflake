@@ -169,6 +169,18 @@ def main(binary):
             status, page, _ = client.request("GET", "/changes?after=0&limit=1")
             assert [v["seq"] for v in page["versions"]] == [1] and page["more"], page
 
+            # A client whose history the server no longer has is told so:
+            # another version at `after`, or `after` past the sequence.
+            at = first["version_id"]
+            status, page, _ = client.request("GET", f"/changes?after=1&at={at}&limit=1")
+            assert [v["seq"] for v in page["versions"]] == [2] and "rewound" not in page, page
+            status, page, _ = client.request("GET", f"/changes?after=1&at={hex_id()}")
+            assert page["rewound"] is True and page["versions"] == [], page
+            status, page, _ = client.request("GET", "/changes?after=99&wait=5")
+            assert page["rewound"] is True and page["sequence"] == 5, page
+            status, body, _ = client.request("GET", "/changes?after=1&at=nothex")
+            assert status == 400 and body["error"] == "invalid_version", (status, body)
+
             # Long poll: returns as soon as another device pushes.
             def later():
                 time.sleep(0.5)
@@ -225,7 +237,7 @@ def main(binary):
         finally:
             server.stop()
     print("Sync server smoke passed: auth, Host, blobs, push, replay, conflict, groups, "
-          "paging, long poll, SSE, restart")
+          "paging, rewound history, long poll, SSE, restart")
 
 
 if __name__ == "__main__":

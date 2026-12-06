@@ -30,7 +30,9 @@ pub const MAX_ROUNDS: usize = 4;
 #[allow(async_fn_in_trait)]
 pub trait Transport {
     async fn heads(&self) -> Result<Heads, SyncError>;
-    async fn changes(&self, after: u64) -> Result<Changes, SyncError>;
+    /// Versions after `after`; `at` is the version applied at `after`, so
+    /// the server can tell a client whose history it no longer has.
+    async fn changes(&self, after: u64, at: Option<VersionId>) -> Result<Changes, SyncError>;
     async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError>;
     async fn put_blob(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError>;
     async fn get_blob(&self, blob: BlobId) -> Result<Vec<u8>, SyncError>;
@@ -121,6 +123,9 @@ pub struct Pending {
 pub struct SyncState {
     /// The last vault sequence applied to the replica.
     pub applied: u64,
+    /// The version at `applied`, which the server checks on every pull.
+    #[serde(default)]
+    pub applied_version: Option<VersionId>,
     pub files: BTreeMap<FileId, FileState>,
     pub pending: Option<Pending>,
 }
@@ -137,6 +142,10 @@ pub struct Report {
     pub renamed: Vec<(String, String)>,
     /// False when changes kept racing and another round is needed.
     pub converged: bool,
+    /// The server had lost history this device had seen (a restore from an
+    /// older backup); the device rebuilt its state from the heads and sent
+    /// what the server was missing.
+    pub rewound: bool,
 }
 
 pub struct Engine<'a, T, R, S> {
@@ -248,15 +257,28 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             for head in &heads.heads {
                 self.apply(state, head, report).await?;
             }
-            state.applied = heads.sequence;
+            self.applied_heads(state, &heads);
             self.settle(state, report)?;
             self.store.save(state)?;
         }
         loop {
-            let page = self.transport.changes(state.applied).await?;
+            let page = self
+                .transport
+                .changes(state.applied, state.applied_version)
+                .await?;
+            if page.rewound {
+                if report.rewound {
+                    return Err(SyncError::Invalid(
+                        "the server's history changed again while rebuilding".into(),
+                    ));
+                }
+                self.rewind(state, report).await?;
+                continue;
+            }
             for sequenced in &page.versions {
                 self.apply(state, sequenced, report).await?;
                 state.applied = sequenced.seq;
+                state.applied_version = Some(sequenced.version.version_id);
             }
             if !page.versions.is_empty() {
                 self.settle(state, report)?;
@@ -268,20 +290,126 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         }
     }
 
-    async fn content(&self, version: &Version, metadata: &Metadata) -> Result<Vec<u8>, SyncError> {
-        let bytes = match &version.content {
-            Content::Chunks { blobs } => {
-                let mut sealed = Vec::with_capacity(blobs.len());
-                for blob in blobs {
-                    sealed.push(self.transport.get_blob(*blob).await?);
-                }
-                open_content(self.key, self.vault, version, &sealed)?
+    async fn chunks(&self, version: &Version, blobs: &[BlobId]) -> Result<Vec<u8>, SyncError> {
+        let mut sealed = Vec::with_capacity(blobs.len());
+        for blob in blobs {
+            sealed.push(self.transport.get_blob(*blob).await?);
+        }
+        Ok(open_content(self.key, self.vault, version, &sealed)?)
+    }
+
+    /// The newest version is always a head, so the heads name the version
+    /// at their sequence.
+    fn applied_heads(&self, state: &mut SyncState, heads: &Heads) {
+        state.applied = heads.sequence;
+        state.applied_version = heads
+            .heads
+            .iter()
+            .find(|head| head.seq == heads.sequence)
+            .map(|head| head.version.version_id);
+    }
+
+    /// The server lost versions this device had applied or pushed. Every
+    /// file the server still has is set back to its head there, keeping the
+    /// local bytes, so the next scan pushes whatever the server lacks as an
+    /// edit of that head; files the server never kept become new files
+    /// again. Nothing local is written or lost.
+    async fn rewind(&self, state: &mut SyncState, report: &mut Report) -> Result<(), SyncError> {
+        report.rewound = true;
+        state.pending = None;
+        self.store.clear_outgoing()?;
+        let heads = self.transport.heads().await?;
+        let local = self.local_revisions()?;
+        let mut unknown = Vec::new();
+        let mut kept = BTreeSet::new();
+        for head in &heads.heads {
+            let version = &head.version;
+            let Some(file) = state.files.get_mut(&version.file_id) else {
+                unknown.push(head);
+                continue;
+            };
+            kept.insert(version.file_id);
+            if file.version == version.version_id {
+                continue;
             }
-            Content::Inherit => self
-                .store
-                .load_base(&metadata.revision)?
-                .ok_or_else(|| SyncError::State("the inherited content is not known".into()))?,
-            Content::Tombstone => return Ok(Vec::new()),
+            let metadata = open_metadata(self.key, self.vault, version)?;
+            let deleted = version.content == Content::Tombstone;
+            if !deleted {
+                let bytes = self.content(head, &metadata).await?;
+                self.store.save_base(&metadata.revision, &bytes)?;
+            }
+            // Keep the local path when the local bytes differ (the edit then
+            // carries the path); take the server's path when they match, so
+            // a later local rename is found as a rename.
+            let local_revision = local.get(&file.path);
+            let path = if deleted || local_revision == Some(&metadata.revision) {
+                metadata.path.clone()
+            } else if local_revision.is_some() {
+                file.path.clone()
+            } else {
+                metadata.path.clone()
+            };
+            *file = FileState {
+                path,
+                version: version.version_id,
+                revision: metadata.revision,
+                created: head.file_created,
+                deleted,
+            };
+        }
+        // Files the server lost. Another device may have sent the same note
+        // again as a new file; it is then merged with the bytes this device
+        // last synced as the base, as if it were the same file.
+        let mut lost: BTreeMap<String, FileState> = BTreeMap::new();
+        state.files.retain(|id, file| {
+            if !kept.contains(id) && !file.deleted {
+                lost.insert(path_key(&file.path), file.clone());
+            }
+            kept.contains(id)
+        });
+        for head in unknown {
+            let metadata = open_metadata(self.key, self.vault, &head.version)?;
+            if let Some(old) = lost.remove(&path_key(&metadata.path)) {
+                state.files.insert(
+                    head.version.file_id,
+                    FileState {
+                        created: head.file_created,
+                        ..old
+                    },
+                );
+            }
+            self.apply(state, head, report).await?;
+        }
+        self.applied_heads(state, &heads);
+        self.settle(state, report)?;
+        self.store.save(state)
+    }
+
+    async fn content(
+        &self,
+        sequenced: &Sequenced,
+        metadata: &Metadata,
+    ) -> Result<Vec<u8>, SyncError> {
+        let version = &sequenced.version;
+        let bytes = match (&version.content, &sequenced.source) {
+            (Content::Chunks { blobs }, _) => self.chunks(version, blobs).await?,
+            (Content::Inherit, source) => match self.store.load_base(&metadata.revision)? {
+                Some(bytes) => bytes,
+                None => {
+                    let source = source.as_ref().ok_or_else(|| {
+                        SyncError::State("the inherited content is not known".into())
+                    })?;
+                    let from = Version {
+                        version_id: source.version_id,
+                        content: Content::Chunks {
+                            blobs: source.blobs.clone(),
+                        },
+                        ..version.clone()
+                    };
+                    self.chunks(&from, &source.blobs).await?
+                }
+            },
+            (Content::Tombstone, _) => return Ok(Vec::new()),
         };
         if revision_of(&bytes) != metadata.revision {
             return Err(SyncError::Envelope(
@@ -307,7 +435,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             return Ok(()); // Our own push, coming back.
         }
         let metadata = open_metadata(self.key, self.vault, version)?;
-        let theirs = self.content(version, &metadata).await?;
+        let theirs = self.content(sequenced, &metadata).await?;
         report.pulled += 1;
         let local = self.local_revisions()?;
         let deleted = version.content == Content::Tombstone;
@@ -321,7 +449,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         !file.deleted && path_key(&file.path) == key && file.path == **path
                     })
                 });
-                if !deleted && !tracked {
+                let same = occupant.is_some_and(|(path, current)| {
+                    *path == metadata.path && *current == metadata.revision
+                });
+                if !deleted && !tracked && !same {
                     // An untracked local file in the way keeps its bytes
                     // under a free name; the next scan pushes it.
                     if let Some((path, current)) = occupant {

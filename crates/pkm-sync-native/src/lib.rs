@@ -12,7 +12,7 @@ use std::{
 
 use pkm_core::Revision;
 use pkm_sync::{
-    BlobId, Changes, Heads, Push, PushResult, VaultId,
+    BlobId, Changes, Heads, Push, PushResult, VaultId, VersionId,
     engine::{Replica, StateStore, SyncError, SyncState, Transport},
 };
 use pkm_vault_fs::{Vault, VaultError};
@@ -94,8 +94,9 @@ impl Transport for HttpTransport {
         Self::json(&self.get("/heads")?)
     }
 
-    async fn changes(&self, after: u64) -> Result<Changes, SyncError> {
-        Self::json(&self.get(&format!("/changes?after={after}&limit=200"))?)
+    async fn changes(&self, after: u64, at: Option<VersionId>) -> Result<Changes, SyncError> {
+        let at = at.map(|at| format!("&at={at}")).unwrap_or_default();
+        Self::json(&self.get(&format!("/changes?after={after}{at}&limit=200"))?)
     }
 
     async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError> {

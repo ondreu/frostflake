@@ -11,8 +11,8 @@ use std::{
 };
 
 use pkm_sync::{
-    BlobId, Changes, Content, DeviceId, FileId, Heads, Push, PushResult, Sequenced, VaultId,
-    Version, envelope::MAX_BLOB,
+    BlobId, Changes, Content, DeviceId, FileId, Heads, Push, PushResult, Sequenced, Source,
+    VaultId, Version, VersionId, envelope::MAX_BLOB,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
@@ -189,16 +189,46 @@ impl Store {
              WHERE h.vault_id = ?1 ORDER BY h.seq",
             params![vault.to_string()],
         )?;
+        let mut heads = heads;
+        with_sources(&transaction, vault, &mut heads)?;
         transaction.commit()?;
         Ok(Heads { sequence, heads })
     }
 
     /// Versions after `after`, at most `limit` (raised to finish a group).
-    pub fn changes(&self, vault: VaultId, after: u64, limit: usize) -> Result<Changes> {
+    /// `at` is the version the client applied at `after`; when the history
+    /// holds another one there (or ends before `after`), the page is empty
+    /// and marked `rewound`.
+    pub fn changes(
+        &self,
+        vault: VaultId,
+        after: u64,
+        at: Option<VersionId>,
+        limit: usize,
+    ) -> Result<Changes> {
         let limit = limit.clamp(1, MAX_PAGE);
         let mut database = self.database();
         let transaction = database.transaction()?;
         let sequence = sequence(&transaction, vault)?;
+        let found: Option<String> = match at {
+            Some(_) if after > 0 => transaction
+                .query_row(
+                    "SELECT version_id FROM versions WHERE vault_id = ?1 AND seq = ?2",
+                    params![vault.to_string(), to_sql(after)],
+                    |row| row.get(0),
+                )
+                .optional()?,
+            _ => None,
+        };
+        if after > sequence || at.is_some_and(|at| after > 0 && found != Some(at.to_string())) {
+            transaction.commit()?;
+            return Ok(Changes {
+                versions: Vec::new(),
+                sequence,
+                more: false,
+                rewound: true,
+            });
+        }
         let mut versions = query_versions(
             &transaction,
             "SELECT v.seq, h.created_seq, v.body FROM versions v
@@ -225,12 +255,14 @@ impl Store {
                     .take_while(|next| next.version.group == Some(group)),
             );
         }
+        with_sources(&transaction, vault, &mut versions)?;
         transaction.commit()?;
         let last = versions.last().map_or(after, |last| last.seq);
         Ok(Changes {
             more: last < sequence,
             versions,
             sequence,
+            rewound: false,
         })
     }
 
@@ -491,9 +523,43 @@ fn query_versions(
             seq: from_sql(seq),
             file_created: from_sql(created),
             version,
+            source: None,
         })
     })
     .collect()
+}
+
+/// Names the chunks behind each inherited content, following parents.
+fn with_sources(connection: &Connection, vault: VaultId, versions: &mut [Sequenced]) -> Result<()> {
+    for sequenced in versions {
+        let mut parent = sequenced.version.parent;
+        while sequenced.version.content == Content::Inherit {
+            let Some(id) = parent else { break };
+            let body: Option<String> = connection
+                .query_row(
+                    "SELECT body FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                    params![vault.to_string(), id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(body) = body else { break };
+            let ancestor: Version = serde_json::from_str(&body).map_err(|error| {
+                StoreError::Io(io::Error::new(io::ErrorKind::InvalidData, error))
+            })?;
+            match ancestor.content {
+                Content::Chunks { blobs } => {
+                    sequenced.source = Some(Source {
+                        version_id: ancestor.version_id,
+                        blobs,
+                    });
+                    break;
+                }
+                Content::Inherit => parent = ancestor.parent,
+                Content::Tombstone => break,
+            }
+        }
+    }
+    Ok(())
 }
 
 fn head_of(transaction: &Transaction<'_>, vault: VaultId, file: FileId) -> Result<Sequenced> {

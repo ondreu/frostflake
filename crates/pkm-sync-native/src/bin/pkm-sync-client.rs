@@ -171,6 +171,7 @@ fn main() -> ExitCode {
                 "conflicts": report.conflicts,
                 "renamed": report.renamed,
                 "converged": report.converged,
+                "rewound": report.rewound,
             }),
             Err(error) => serde_json::json!({ "error": error.to_string() }),
         };

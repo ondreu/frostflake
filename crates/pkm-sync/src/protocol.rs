@@ -73,6 +73,18 @@ pub struct Sequenced {
     /// path when two files claim it.
     pub file_created: u64,
     pub version: Version,
+    /// For inherited content (a rename): the earlier version whose chunks
+    /// hold the bytes, sealed under that version's id. A device that never
+    /// saw that version, such as a new one starting from the heads, reads
+    /// them from there; the revision in the metadata still checks them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    pub version_id: VersionId,
+    pub blobs: Vec<BlobId>,
 }
 
 /// `GET /heads`: the current version of every file, from one transaction.
@@ -89,6 +101,12 @@ pub struct Changes {
     /// The vault's sequence when the page was read.
     pub sequence: u64,
     pub more: bool,
+    /// The server's history no longer holds the version the client named
+    /// at `after` (or is shorter than `after`): it was restored from an
+    /// older backup or lost acknowledged writes. `versions` is empty; the
+    /// client starts again from the heads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewound: bool,
 }
 
 /// `POST /versions`: one group, or one version.

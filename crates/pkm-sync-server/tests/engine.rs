@@ -7,17 +7,24 @@ use std::{
 
 use futures_executor::block_on;
 use pkm_sync::{
-    BlobId, Changes, DeviceId, Heads, Push, PushResult, VaultId, VaultKey,
+    BlobId, Changes, DeviceId, Heads, Push, PushResult, VaultId, VaultKey, VersionId,
     engine::{Engine, Replica, Report, StateStore, SyncError, SyncState, Transport, revision_of},
 };
 use pkm_sync_server::store::Store;
 
 struct Direct<'a> {
-    store: &'a Store,
+    /// Swapped for a copy restored from an older backup.
+    store: Cell<&'a Store>,
     vault: VaultId,
     device: DeviceId,
     /// Apply the next push but report a network failure.
     drop_reply: Cell<bool>,
+}
+
+impl<'a> Direct<'a> {
+    fn store(&self) -> &'a Store {
+        self.store.get()
+    }
 }
 
 fn server(error: impl std::fmt::Display) -> SyncError {
@@ -26,24 +33,30 @@ fn server(error: impl std::fmt::Display) -> SyncError {
 
 impl Transport for Direct<'_> {
     async fn heads(&self) -> Result<Heads, SyncError> {
-        self.store.heads(self.vault).map_err(server)
+        self.store().heads(self.vault).map_err(server)
     }
-    async fn changes(&self, after: u64) -> Result<Changes, SyncError> {
+    async fn changes(&self, after: u64, at: Option<VersionId>) -> Result<Changes, SyncError> {
         // Small pages, to exercise paging.
-        self.store.changes(self.vault, after, 2).map_err(server)
+        self.store()
+            .changes(self.vault, after, at, 2)
+            .map_err(server)
     }
     async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError> {
-        self.store.missing_blobs(self.vault, blobs).map_err(server)
+        self.store()
+            .missing_blobs(self.vault, blobs)
+            .map_err(server)
     }
     async fn put_blob(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
-        self.store.put_blob(self.vault, blob, bytes).map_err(server)
+        self.store()
+            .put_blob(self.vault, blob, bytes)
+            .map_err(server)
     }
     async fn get_blob(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
-        self.store.get_blob(self.vault, blob).map_err(server)
+        self.store().get_blob(self.vault, blob).map_err(server)
     }
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
         let result = self
-            .store
+            .store()
             .push(self.vault, self.device, push)
             .map_err(server)?;
         if self.drop_reply.replace(false) {
@@ -218,7 +231,7 @@ impl World {
             name: name.into(),
             key: &self.key,
             transport: Direct {
-                store: &self.store,
+                store: Cell::new(&self.store),
                 vault: self.vault,
                 device,
                 drop_reply: Cell::new(false),
@@ -347,6 +360,12 @@ fn renames_and_deletes_follow_the_file() {
         laptop.replica.text(&report.conflicts[0].0).unwrap(),
         format!("{TEXT}Late note.\r\n")
     );
+
+    // A new device starts from heads that include the rename, whose bytes
+    // live in an earlier version's chunks.
+    let tablet = world.device("Tablet");
+    tablet.sync();
+    assert_eq!(tablet.replica.snapshot(), laptop.replica.snapshot());
 }
 
 #[test]
@@ -421,4 +440,84 @@ fn another_key_cannot_read_the_vault() {
         Err(SyncError::Envelope(_))
     ));
     assert!(stranger.replica.snapshot().is_empty());
+}
+
+/// Copies a store's directory while nothing writes to it, as a backup.
+fn backup(from: &std::path::Path, to: &std::path::Path) {
+    for entry in walk(from) {
+        let target = to.join(entry.strip_prefix(from).unwrap());
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::copy(&entry, target).unwrap();
+    }
+}
+
+fn walk(directory: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(walk(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[test]
+fn a_server_restored_from_an_older_backup_gets_back_what_it_lost() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop.replica.put(DAILY, TEXT);
+    laptop.replica.put("Research/Pumps.md", "# Pumps\n");
+    laptop.replica.put("Old.md", "# Old\n");
+    settle(&[&laptop, &phone]);
+    let saved = tempfile::tempdir().unwrap();
+    backup(world._root.path(), saved.path());
+
+    // After the backup: an edit, a new note, a rename, and a delete, all
+    // acknowledged and pulled by the phone.
+    laptop.replica.put(DAILY, &TEXT.replace("pump", "valve"));
+    laptop.replica.put("Research/Valves.md", "# Valves\n");
+    let pumps = laptop
+        .replica
+        .files
+        .borrow_mut()
+        .remove("Research/Pumps.md")
+        .unwrap();
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Archive/Pumps.md".into(), pumps);
+    laptop.replica.files.borrow_mut().remove("Old.md");
+    settle(&[&laptop, &phone]);
+    let expected = laptop.replica.snapshot();
+
+    // The server is restored from the backup; then the phone edits.
+    let restored = Store::open(saved.path()).unwrap();
+    laptop.transport.store.set(&restored);
+    phone.transport.store.set(&restored);
+    phone
+        .replica
+        .put("Research/Valves.md", "# Valves\n\nCheck the seals.\n");
+    let report = phone.sync();
+    assert!(report.rewound, "{report:?}");
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    let report = laptop.sync();
+    assert!(report.rewound, "{report:?}");
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    settle(&[&laptop, &phone]);
+
+    let mut expected = expected;
+    expected.insert(
+        "Research/Valves.md".into(),
+        b"# Valves\n\nCheck the seals.\n".to_vec(),
+    );
+    assert_eq!(laptop.replica.snapshot(), expected);
+    // The server holds it all again: a new device receives the same vault.
+    let tablet = world.device("Tablet");
+    tablet.transport.store.set(&restored);
+    tablet.sync();
+    assert_eq!(tablet.replica.snapshot(), expected);
 }

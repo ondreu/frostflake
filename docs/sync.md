@@ -188,9 +188,16 @@ the scan is a safety net there.
   cannot be enumerated.
   - `GET  /heads` returns the head of every file and the vault sequence from
     one transaction: the starting point for a new device.
-  - `GET  /changes?after=SEQ&limit=N` returns versions in sequence order and
-    the current sequence, never ending a page inside a group;
-    `wait=25` turns it into a long poll.
+  - `GET  /changes?after=SEQ&at=VERSION&limit=N` returns versions in
+    sequence order and the current sequence, never ending a page inside a
+    group; `wait=25` turns it into a long poll. `at` is the version the
+    client applied at `SEQ`. When the server holds another version there,
+    or its sequence is below `SEQ`, it answers an empty page with
+    `rewound: true` (see "Server restored from a backup").
+  - A version with inherited content (a rename) comes with `source`, the
+    earlier version whose chunks hold its bytes, so a device that never saw
+    that version (a new one starting from the heads) can read them; the
+    revision in the metadata still checks them.
   - `PUT  /blobs/{id}` stores one blob of at most 4 MiB plus overhead; the
     server checks the SHA-256 of the body and is idempotent. Large files are
     resumable because each chunk is a separate blob: the client re-sends only
@@ -291,6 +298,8 @@ From Iris's review; each becomes a test or a harness scenario.
 4. Sleep and resume and network changes during push and pull; the queue
    replays without duplicates; half-open connections are not trusted.
 5. Clock skew of days in both directions changes nothing.
+5a. The server restored from an older backup, or losing acknowledged
+   writes to a disk that ignores flushes (see below).
 6. Caddy and SSE: buffering, compression, idle timeouts, HTTP/2, proxy
    restart, reconnect storms, long-poll fallback, a slow client.
 7. Path collisions and platform path rules: daily notes, case-only and
@@ -324,3 +333,23 @@ separate daemon; SSE behind Caddy has explicit settings and reconnects
 always read `/changes`; web keys are wrapped, not non-extractable; padding
 covers metadata and uses larger buckets for attachments; no template special
 case and no Android background job in the prototype.
+
+## Server restored from a backup
+
+Added on December 6. A server restored from an older backup, or one whose
+disk lost acknowledged writes, has a shorter or different history than its
+devices saw. Sequences alone cannot show this once other devices push
+again, so every pull names the version the client applied at its sequence
+(`at`). On `rewound`, the client rebuilds its state from the heads without
+writing to the vault: each file the server still has is set back to its
+head there (its bytes become the merge base) and the local bytes are
+pushed as an edit when they differ; files the server lost are sent again as
+new files, and when another device has already sent the same path, it is
+merged with the bytes this device last synced as the base instead of
+becoming a duplicate. A second rewind within one sync is an error. The
+outbox is dropped, since the next scan prepares everything again. Test:
+`a_server_restored_from_an_older_backup_gets_back_what_it_lost` (an edit, a
+new note, a rename, and a delete after the backup; the other device edits
+the new note before the first device returns; both converge without
+conflict copies and a new device receives the same vault).
+

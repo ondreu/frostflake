@@ -257,11 +257,11 @@ fn groups_apply_whole_and_pages_never_split_them() {
     assert_eq!(accepted(f.push(moved.clone())), [6, 7, 8, 9]);
 
     // A page of two after sequence 5 holds the whole group of four.
-    let page = f.store.changes(f.vault, 5, 2).unwrap();
+    let page = f.store.changes(f.vault, 5, None, 2).unwrap();
     assert_eq!(page.versions.len(), 4);
     assert!(!page.more && page.sequence == 9);
     assert!(page.versions.iter().all(|v| v.version.group == group));
-    let page = f.store.changes(f.vault, 0, 2).unwrap();
+    let page = f.store.changes(f.vault, 0, None, 2).unwrap();
     assert_eq!(
         page.versions.iter().map(|v| v.seq).collect::<Vec<_>>(),
         [1, 2]

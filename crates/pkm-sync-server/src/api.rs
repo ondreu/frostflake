@@ -21,7 +21,7 @@ use axum::{
     routing::{get, post, put},
 };
 use futures_util::{Stream, stream};
-use pkm_sync::{BlobId, DeviceId, Push, PushResult, VaultId, envelope::MAX_BLOB};
+use pkm_sync::{BlobId, DeviceId, Push, PushResult, VaultId, VersionId, envelope::MAX_BLOB};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -214,6 +214,8 @@ async fn heads(
 struct ChangesQuery {
     #[serde(default)]
     after: u64,
+    /// The version the client applied at `after`.
+    at: Option<String>,
     #[serde(default = "default_limit")]
     limit: usize,
     #[serde(default)]
@@ -232,15 +234,22 @@ async fn changes(
 ) -> Response {
     let result = async {
         let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let at = match &query.at {
+            Some(text) => Some(
+                text.parse::<VersionId>()
+                    .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_version"))?,
+            ),
+            None => None,
+        };
         // Subscribe before reading, so a push in between is not missed.
         let mut receiver = server.sender(vault).subscribe();
         let read = |server: &Arc<Server>| {
             let (after, limit) = (query.after, query.limit);
-            blocking(server, move |store| store.changes(vault, after, limit))
+            blocking(server, move |store| store.changes(vault, after, at, limit))
         };
         let page = read(&server).await?;
         let wait = Duration::from_secs(query.wait.min(MAX_WAIT_SECONDS));
-        if !page.versions.is_empty() || wait.is_zero() {
+        if !page.versions.is_empty() || page.rewound || wait.is_zero() {
             return Ok(page);
         }
         let _ = tokio::time::timeout(wait, receiver.recv()).await;
