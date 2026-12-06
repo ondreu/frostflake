@@ -82,6 +82,17 @@ impl Node {
         bind: SocketAddr,
         relay: Option<Relay>,
     ) -> Result<Self, IrohError> {
+        Self::bind_with(secret, bind, relay, false)
+    }
+
+    /// Like [`Node::bind`]; `relay_only` keeps every connection on the
+    /// relay (no direct paths), as a browser must, having no UDP.
+    pub fn bind_with(
+        secret: [u8; 32],
+        bind: SocketAddr,
+        relay: Option<Relay>,
+        relay_only: bool,
+    ) -> Result<Self, IrohError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -101,14 +112,20 @@ impl Node {
             _ => CaTlsConfig::embedded(),
         };
         let endpoint = runtime.block_on(async {
-            Endpoint::builder(presets::Minimal)
+            let builder = Endpoint::builder(presets::Minimal)
                 .secret_key(SecretKey::from_bytes(&secret))
                 .alpns(vec![ALPN.to_vec()])
                 .relay_mode(relay_mode)
                 .ca_tls_config(ca)
-                .clear_address_lookup()
-                .bind_addr(bind)
-                .map_err(|error| IrohError::Bind(error.to_string()))?
+                .clear_address_lookup();
+            let builder = if relay_only {
+                builder.clear_ip_transports()
+            } else {
+                builder
+                    .bind_addr(bind)
+                    .map_err(|error| IrohError::Bind(error.to_string()))?
+            };
+            builder
                 .bind()
                 .await
                 .map_err(|error| IrohError::Bind(error.to_string()))
@@ -183,8 +200,8 @@ impl Node {
 /// One session's stream.
 pub struct IrohConn<'a> {
     runtime: &'a Runtime,
-    // Kept so the connection stays open while the stream is used.
-    _connection: Connection,
+    // Kept open while the stream is used, and asked for its path.
+    connection: Connection,
     send: SendStream,
     recv: RecvStream,
     binding: [u8; 32],
@@ -203,7 +220,7 @@ impl<'a> IrohConn<'a> {
             .map_err(|error| format!("{error:?}"))?;
         Ok(Self {
             runtime,
-            _connection: connection,
+            connection,
             send,
             recv,
             binding,
@@ -253,5 +270,12 @@ impl Conn for IrohConn<'_> {
 
     fn binding(&self) -> [u8; 32] {
         self.binding
+    }
+
+    fn through_relay(&self) -> bool {
+        self.connection
+            .paths()
+            .iter()
+            .any(|path| path.is_selected() && path.is_relay())
     }
 }

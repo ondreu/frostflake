@@ -64,6 +64,13 @@ pub fn session(
             .sync_over(conn, initiator)
             .map_err(|error| format!("{error:?}"))?;
         report(&mut state, vault, "after a session")?;
+        // Checked at the end: a connection that started on the relay may
+        // have moved to a direct path by now.
+        let via = if conn.through_relay() {
+            Via::Relay
+        } else {
+            via
+        };
         if let Err(error) = state.record_contact(outcome.peer, via, &outcome) {
             println!("contacts not saved: {error}");
         }

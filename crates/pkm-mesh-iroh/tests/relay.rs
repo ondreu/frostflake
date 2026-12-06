@@ -116,3 +116,59 @@ fn a_relay_with_a_certificate_from_another_ca_is_not_used() {
     assert!(started.elapsed().as_secs() < 60);
     drop(node_p);
 }
+
+#[test]
+fn a_session_knows_whether_it_runs_through_the_relay() {
+    use pkm_mesh::session::Conn;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (_server, relay) = own_relay(&runtime);
+    let root = RecoveryKit::generate().root_key("pass");
+    let desktop = Device::first(&root, "Desktop");
+    let phone = Device::joining(desktop.roster.create_op().clone()).unwrap();
+    let bind = "127.0.0.1:0".parse().unwrap();
+    // Relay only, as a browser: the connection stays on the relay.
+    let node_d = Node::bind_with(desktop.key.secret(), bind, Some(relay.clone()), true).unwrap();
+    let node_p = Node::bind_with(phone.key.secret(), bind, Some(relay.clone()), true).unwrap();
+    let to = Address {
+        key: phone.member_key().0,
+        relay: Some(relay.url.clone()),
+        direct: Vec::new(),
+    };
+    let (ours, theirs) = std::thread::scope(|scope| {
+        let accepting = scope.spawn(|| {
+            let (mut conn, _) = node_p.accept().unwrap();
+            assert_eq!(conn.recv().unwrap(), b"hello");
+            conn.send(b"back").unwrap();
+            let relayed = conn.through_relay();
+            conn.finish();
+            relayed
+        });
+        let mut conn = node_d.connect(&to).unwrap();
+        conn.send(b"hello").unwrap();
+        assert_eq!(conn.recv().unwrap(), b"back");
+        let relayed = conn.through_relay();
+        conn.finish();
+        (relayed, accepting.join().unwrap())
+    });
+    assert!(ours && theirs, "{ours} {theirs}");
+
+    // Directly, with no relay at all: not relayed.
+    let node_a = Node::bind(desktop.key.secret(), bind, None).unwrap();
+    let node_b = Node::bind(phone.key.secret(), bind, None).unwrap();
+    let to = node_b.address();
+    let relayed = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (mut conn, _) = node_b.accept().unwrap();
+            conn.recv().unwrap();
+            conn.send(b"back").unwrap();
+            conn.finish();
+        });
+        let mut conn = node_a.connect(&to).unwrap();
+        conn.send(b"hello").unwrap();
+        conn.recv().unwrap();
+        let relayed = conn.through_relay();
+        conn.finish();
+        relayed
+    });
+    assert!(!relayed);
+}

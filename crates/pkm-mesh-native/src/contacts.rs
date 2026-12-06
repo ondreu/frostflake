@@ -20,8 +20,10 @@ pub const FILE: &str = "contacts";
 pub enum Via {
     /// The local network, at an address given or found by discovery.
     Lan,
-    /// The internet path (iroh), directly or through the user's relay.
+    /// The internet path (iroh), directly between the devices.
     Internet,
+    /// The internet path through the user's relay.
+    Relay,
 }
 
 impl Via {
@@ -29,12 +31,14 @@ impl Via {
         match self {
             Self::Lan => "lan",
             Self::Internet => "internet",
+            Self::Relay => "relay",
         }
     }
     fn parse(text: &str) -> Option<Self> {
         match text {
             "lan" => Some(Self::Lan),
             "internet" => Some(Self::Internet),
+            "relay" => Some(Self::Relay),
             _ => None,
         }
     }

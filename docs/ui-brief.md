@@ -92,7 +92,7 @@ copy in English and keep it ready for translation (Czech later).
   Data available in the core (December 6): `MeshState::devices()` gives
   every device the vault has named (this one, members, removed ones),
   who admitted it, and this device's last completed session with it
-  (time, local network or internet, counts). A device's contacts with
+  (time, local network, internet directly, or through the user's relay, and counts). A device's contacts with
   others are known only on that device; edges between two other devices
   are not shown yet. Platform and online-now are not recorded yet.
 - **Removing a device.** The removal screen names who approved each device

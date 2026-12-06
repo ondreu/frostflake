@@ -35,6 +35,11 @@ pub trait Conn {
     /// choose (for example the TLS or Noise handshake hash), so a proof
     /// made for one connection is useless on another.
     fn binding(&self) -> [u8; 32];
+    /// Whether the connection currently runs through a relay (for the
+    /// device map); transports without relays keep the default.
+    fn through_relay(&self) -> bool {
+        false
+    }
 }
 
 /// Saving the device: called before sending history and after receiving.
