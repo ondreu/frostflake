@@ -1,3 +1,5 @@
+pub mod merge;
+
 use std::{fmt, ops::Range, str::FromStr};
 
 use sha2::{Digest, Sha256};
