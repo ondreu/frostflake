@@ -148,6 +148,11 @@ body[data-theme="dark"] .dialog-demo:before{background:rgba(0,0,0,.35)}
 .dline.add{background:var(--moss-soft);color:var(--moss)}
 .dline.ctx{color:var(--muted)}
 .diff-actions{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}
+.diff-actions .btn svg{width:11px;height:11px}
+.diff-actions .btn.keep-old{background:var(--clay-soft);border-color:var(--clay);border-width:1.5px;color:var(--clay)}
+.diff-actions .btn.keep-old:hover{background:color-mix(in srgb,var(--clay) 20%,var(--panel))}
+.diff-actions .btn.keep-new{background:var(--moss-soft);border-color:var(--moss);border-width:1.5px;color:var(--moss)}
+.diff-actions .btn.keep-new:hover{background:color-mix(in srgb,var(--moss) 20%,var(--panel))}
 
 /* empty states */
 .empties{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -185,6 +190,8 @@ footer{max-width:1280px;margin:0 auto;padding:0 32px 30px;font-size:10.5px;color
   <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.4 1.4"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.4-1.4"/></symbol>
   <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5Z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
 </defs></svg>
 
 <header class="page-head">
@@ -323,7 +330,7 @@ footer{max-width:1280px;margin:0 auto;padding:0 32px 30px;font-size:10.5px;color
       <div class="dline del">− Inertia is a by-product of generation.</div>
       <div class="dline add">+ Inertia has to be bought.</div>
       <div class="dline ctx">…who pays for frequency control.</div>
-      <div class="diff-actions"><button class="btn ghost sm">Keep mine</button><button class="btn sm">Accept</button></div>
+      <div class="diff-actions"><button class="btn sm keep-old" title="Keep my current text"><svg><use href="#i-x"/></svg>Keep mine</button><button class="btn sm keep-new" title="Accept the incoming change"><svg><use href="#i-check"/></svg>Accept new</button></div>
     </div>
   </section>
 
