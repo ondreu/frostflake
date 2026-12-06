@@ -15,8 +15,10 @@ clients sync through it byte for byte, `docker stop` with an open long poll
 is prompt, and the data survives a restart. Then the Compose file: with
 SYNC_HOST=localhost and SYNC_TLS=internal, Caddy serves HTTPS with its own
 CA, a client with that CA as --ca-file syncs and a client without it is
-refused, an edit arrives through Caddy's long poll, and the backup commands
-from docs/self-hosting.md produce an archive with the database and blobs.
+refused, an edit arrives through Caddy's long poll, and the backup and
+restore commands from docs/self-hosting.md work: a private archive with the
+database and blobs, and a restore after which the devices send back what the
+server lost.
 """
 
 import http.client
@@ -169,13 +171,12 @@ def image_checks(client, root):
 
 def compose_checks(client, root):
     project = "pkm-sync-compose-check"
-    env = dict(os.environ, SYNC_HOST="localhost", SYNC_TLS="internal")
+    # An IP address as the host: clients send no SNI, which Caddy must
+    # accept. Ports through the variables the guide documents.
+    env = dict(os.environ, SYNC_HOST=os.environ.get("CHECK_SYNC_HOST", "127.0.0.1"),
+               SYNC_TLS="internal", SYNC_HTTPS_PORT=str(free_port()),
+               SYNC_HTTP_PORT=str(free_port()))
     compose = ["compose", "-f", str(COMPOSE), "-p", project]
-    # Publish Caddy on free local ports instead of 80 and 443.
-    override = root / "override.yaml"
-    override.write_text("services:\n  caddy:\n    ports: !override\n"
-                        "      - \"127.0.0.1::443\"\n")
-    compose += ["-f", str(override)]
     try:
         docker(*compose, "up", "-d", "--no-build", env=env)
         port = int(docker(*compose, "port", "caddy", "443", env=env)
@@ -193,7 +194,7 @@ def compose_checks(client, root):
                 break
             assert time.monotonic() < deadline, copied.stderr
             time.sleep(0.5)
-        url = f"https://localhost:{port}"
+        url = f"https://{env['SYNC_HOST']}:{port}"
         devices = Devices(client, root, url, vault_id, tokens, key, ca=ca)
         laptop, phone = devices.vault("Laptop"), devices.vault("Phone")
         (laptop / "Daily").mkdir(exist_ok=True)
@@ -224,20 +225,44 @@ def compose_checks(client, root):
             watcher.terminate()
             watcher.wait(timeout=10)
 
-        # The backup commands from docs/self-hosting.md.
-        docker(*compose, "stop", "sync", env=env)
-        docker("run", "--rm", "-v", f"{project}_sync-data:/data", "-v", f"{root}:/backup",
-               "debian:bookworm-slim", "tar", "-czf", "/backup/sync-data.tar.gz", "-C", "/data",
-               ".")
-        listing = subprocess.run(["tar", "-tzf", str(root / "sync-data.tar.gz")],
-                                 capture_output=True, text=True, check=True).stdout.split()
+        # The backup and restore commands from docs/self-hosting.md.
+        archive = root / "sync-data.tar.gz"
+        shell = lambda script: subprocess.run(
+            ["sh", "-c", f"umask 077; {script}"], cwd=root, env=env, check=True,
+            capture_output=True, timeout=300)
+        dc = "docker compose -f " + str(COMPOSE) + " -p " + project
+        shell(f"{dc} stop sync")
+        shell(f"{dc} run --rm --no-deps -T --entrypoint tar sync -czf - -C /data . "
+              f"> sync-data.tar.gz")
+        assert archive.stat().st_mode & 0o077 == 0
+        listing = subprocess.run(["tar", "-tzf", str(archive)], capture_output=True, text=True,
+                                 check=True).stdout.split()
         assert "./sync.sqlite3" in listing and "./blobs/" in listing, listing
-        docker(*compose, "start", "sync", env=env)
+        shell(f"{dc} start sync")
         time.sleep(1)
+        # A change after the backup, then a restore: the devices send back
+        # what the restored server lost.
+        latest = TEXT.replace(b"pump", b"gasket")
+        (laptop / NOTE).write_bytes(latest)
+        devices.sync("Laptop")
+        shell(f"{dc} stop sync")
+        shell(f"{dc} run --rm --no-deps -T --entrypoint sh sync "
+              f"-c 'find /data -mindepth 1 -delete && tar -xzf - -C /data' < sync-data.tar.gz")
+        shell(f"{dc} start sync")
+        time.sleep(1)
+        assert devices.sync("Laptop")["rewound"] is True
         devices.sync("Phone")
+        assert (phone / NOTE).read_bytes() == latest
         return latency
     finally:
         docker(*compose, "down", "-v", env=env, check=False)
+
+
+def free_port():
+    import socket
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 def main(directory):
@@ -251,7 +276,7 @@ def main(directory):
         latency = compose_checks(client, root / "compose")
     print(f"Docker sync server passed: non-root private /data, admin via exec, no tokens in "
           f"logs, allowed hosts, sync, stop in {stopped:.2f} s, restart; Compose with Caddy "
-          f"internal TLS, CA trusted and required, edit through Caddy in {latency:.2f} s, backup")
+          f"internal TLS, CA trusted and required, edit through Caddy in {latency:.2f} s, backup and restore")
 
 
 if __name__ == "__main__":

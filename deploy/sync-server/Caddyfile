@@ -3,6 +3,12 @@
 # ca_file, see docs/self-hosting.md) or an email address for a public
 # certificate from Let's Encrypt, which needs SYNC_HOST to be a public DNS
 # name pointing here with ports 80 and 443 open.
+{
+	# Clients connecting to an IP address send no server name (SNI); use
+	# this site's certificate for them.
+	default_sni {$SYNC_HOST}
+}
+
 {$SYNC_HOST} {
 	tls {$SYNC_TLS}
 	reverse_proxy sync:8080 {

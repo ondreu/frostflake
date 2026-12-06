@@ -6,8 +6,8 @@ on a NAS, a home server, or a small virtual server, with as much disk as
 your vault and its history.
 
 This guide uses Docker Compose with Caddy, which adds HTTPS in front of the
-server. `scripts/docker_sync_server.py` tests this setup, including the backup
-commands below.
+server. `scripts/docker_sync_server.py` tests this setup, including the
+backup and restore commands below.
 
 ## 1. Build and start
 
@@ -23,7 +23,9 @@ EOF
 docker compose up -d --build
 ```
 
-`SYNC_HOST` is the name your devices use to reach the server.
+Run every `docker compose` command in `deploy/sync-server`, where `.env` is.
+
+`SYNC_HOST` is the name or address your devices use to reach the server.
 `SYNC_TLS` picks the certificate:
 
 - **A public certificate.** Set `SYNC_TLS` to your email address. Caddy gets
@@ -31,26 +33,46 @@ docker compose up -d --build
   that points to this machine, with ports 80 and 443 reachable from the
   internet.
 - **Your own network only.** Set `SYNC_TLS=internal` and `SYNC_HOST` to the
-  machine's LAN name or IP address. Caddy issues the certificate from its
-  own private certificate authority, and your devices need its root
-  certificate (step 3).
+  machine's LAN name or IP address (such as `192.168.1.20`). Caddy issues
+  the certificate from its own private certificate authority, and your
+  devices need its root certificate (step 3).
+
+Caddy publishes ports 443 (HTTPS) and 80 (a redirect to HTTPS). If other
+services already use them, as is common on a NAS, add for example
+
+```sh
+SYNC_HTTPS_PORT=18443
+SYNC_HTTP_PORT=18080
+```
+
+to `.env`; devices then use `https://SYNC_HOST:18443`. A public certificate
+needs the real ports 80 and 443.
+
+The Compose project is called `pkm-sync`, so its volumes are
+`pkm-sync_sync-data` and so on. To run a second copy on the same machine,
+pass `-p ANOTHER_NAME` to every `docker compose` command and use that name
+in the volume names below.
 
 ## 2. Create a vault and devices
 
-Admin commands run inside the server container:
+Admin commands run inside the server container (`-T` makes them work over
+SSH and in scripts too):
 
 ```sh
-docker compose exec sync pkm-sync-server /data create-vault
-docker compose exec sync pkm-sync-server /data add-device VAULT_ID laptop
-docker compose exec sync pkm-sync-server /data add-device VAULT_ID phone
+docker compose exec -T sync pkm-sync-server /data create-vault
+umask 077
+docker compose exec -T sync pkm-sync-server /data add-device VAULT_ID laptop > laptop.device
+docker compose exec -T sync pkm-sync-server /data add-device VAULT_ID phone > phone.device
 ```
 
 `create-vault` prints the vault id. `add-device` prints the device id and its
-token once; the token does not appear in `docker compose logs`. Give each
-device its own token. To lock out a lost device:
+token once; `umask 077` keeps the files that hold them private, and the
+token never appears in `docker compose logs`. Copy each token to its device
+(its `token_file`, mode 0600) and delete the `.device` files. To lock out a
+lost device:
 
 ```sh
-docker compose exec sync pkm-sync-server /data revoke-device DEVICE_ID
+docker compose exec -T sync pkm-sync-server /data revoke-device DEVICE_ID
 ```
 
 The vault key never reaches the server. The first device creates it
@@ -75,35 +97,51 @@ settings file (mode 0600) such as
  "state": "nas.sync", "ca_file": "sync-ca.pem"}
 ```
 
+Add the port to `server` if you changed it (`https://192.168.1.20:18443`).
 Leave out `ca_file` with a public certificate. `max_file_mb` (default 100,
 0 for no limit) keeps larger files on the device; see `docs/sync.md`,
-"Size limit". `pkm-sync-client` takes the
-same values as flags (`--ca-file` for the certificate). The desktop, web,
-and Android apps will offer the same settings, and pairing by QR code later.
+"Size limit". `pkm-sync-client` takes the same values as flags
+(`--ca-file`, `--max-file-mb`). The desktop app takes the same file as
+`--sync`; web and Android, and pairing by QR code, come later.
 
 ## 4. Backups
 
-Everything is in the `sync-data` volume: `sync.sqlite3` (with its `-wal`
-file) and `blobs/`. Back it up while the server is stopped, so the database
-and the blobs match:
+Everything is in the `pkm-sync_sync-data` volume: `sync.sqlite3` (with its
+`-wal` file) and `blobs/`. Back it up while the server is stopped, so the
+database and the blobs match. These commands run as the server's own user
+and write a private archive:
 
 ```sh
+umask 077
 docker compose stop sync
-docker run --rm -v sync-server_sync-data:/data -v "$PWD":/backup debian:bookworm-slim \
-  tar -czf /backup/sync-data.tar.gz -C /data .
+docker compose run --rm --no-deps -T --entrypoint tar sync -czf - -C /data . > sync-data.tar.gz
 docker compose start sync
 ```
 
-The volume name starts with the Compose project name, which is the folder
-name (`sync-server`) unless you set `-p`. Restoring an older backup is safe:
-each device notices that the server lost changes it had seen, sends them
-back, and keeps any diverged edits as conflict copies (see `docs/sync.md`,
-"Server restored from a backup").
+Copy `sync-data.tar.gz` somewhere safe, such as another disk.
 
-Your devices also hold the whole vault, so a lost server loses only the
-change history, not your notes.
+## 5. Restore
 
-## 5. Updates
+To restore a backup, stop the server, replace the volume's contents with the
+archive, and start it again:
+
+```sh
+docker compose stop sync
+docker compose run --rm --no-deps -T --entrypoint sh sync \
+  -c 'find /data -mindepth 1 -delete && tar -xzf - -C /data' < sync-data.tar.gz
+docker compose start sync
+```
+
+Restoring an older backup is safe. Each device notices that the server lost
+changes it had seen, sends them back, and keeps any diverged edits as
+conflict copies (see `docs/sync.md`, "Server restored from a backup"). Your
+devices also hold the whole vault, so even a lost server and backup lose
+only the change history, not your notes: set up a new server and connect the
+devices again.
+
+## 6. Updates
+
+Stay on the `main` branch of the clone:
 
 ```sh
 git pull
@@ -139,3 +177,11 @@ user 10001 with mode 700.
   public certificate.
 - **`must not be accessible to other users`.** The data folder has group or
   other permissions; with a bind mount, `chmod 700` it.
+- **`mkdir /home/NAME: operation not permitted` from `docker compose`.** The
+  account has no home folder, common for NAS service accounts; run the
+  commands with `HOME` set to a writable folder, such as
+  `HOME=/volume1/docker/pkm-sync docker compose ...`.
+- **`the input device is not a TTY`.** Add `-T` after `exec` or `run`, as
+  in the commands above.
+- **Port already in use.** Set `SYNC_HTTPS_PORT` and `SYNC_HTTP_PORT` in
+  `.env` (step 1).
