@@ -410,7 +410,12 @@ fn a_wrong_code_or_a_refusal_leaves_the_new_device_outside() {
             .is_err_and(|error| error.contains("WrongCode")),
         "{member:?}"
     );
-    assert!(joiner.is_err());
+    assert!(
+        joiner
+            .as_ref()
+            .is_err_and(|error| error.contains("WrongCode")),
+        "{joiner:?}"
+    );
     assert!(!state_b.path().join("device.key").exists());
     assert_eq!(read(vault_b.path(), "Plan.md"), None);
     // The right code, refused on the member's terminal.
@@ -466,10 +471,15 @@ fn running_devices_find_each_other_on_the_local_network() {
     ];
     let (mut a, _, _a_lines) = start(path(&state_a), path(&vault_a), &discover);
     let (mut b, _, b_lines) = start(path(&state_b), path(&vault_b), &discover);
+    // Both connect to each other every round, often at the same moment:
+    // that must not stall them (it once did, until a 60-second timeout).
+    let started = std::time::Instant::now();
     let mut seen = Vec::new();
     for line in b_lines {
         seen.push(line);
-        if read(vault_b.path(), "Plan.md").as_deref() == Some(b"from a\n") || seen.len() > 60 {
+        if read(vault_b.path(), "Plan.md").as_deref() == Some(b"from a\n")
+            || started.elapsed().as_secs() > 15
+        {
             break;
         }
     }

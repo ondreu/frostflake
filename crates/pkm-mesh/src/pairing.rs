@@ -37,6 +37,10 @@ pub const MAX_NAME: usize = 64;
 
 const JOINER: &[u8] = b"pkm-mesh pairing v1: new device";
 const MEMBER: &[u8] = b"pkm-mesh pairing v1: member device";
+/// What the member device sends, untagged, when the new device's tag is
+/// wrong (it cannot tag it: the two keys differ). Anyone on the path could
+/// send it too, but it can only end a pairing, which they can anyway.
+const WRONG_CODE: &[u8] = b"pkm-mesh pairing v1: wrong code";
 
 #[derive(Debug)]
 pub enum PairError {
@@ -179,6 +183,9 @@ pub fn join(
     put_bytes(&mut body, name.as_bytes());
     conn.send(&tagged(&shared, JOINER, &binding, body))?;
     let answer = conn.recv()?;
+    if answer == WRONG_CODE {
+        return Err(PairError::WrongCode);
+    }
     let body = untag(&shared, MEMBER, &binding, &answer)?;
     let mut reader = Reader(body);
     match reader.u8() {
@@ -209,7 +216,14 @@ pub fn host(
     let shared = exchange(conn, code, false)?;
     let binding = conn.binding();
     let message = conn.recv()?;
-    let body = untag(&shared, JOINER, &binding, &message)?;
+    let body = match untag(&shared, JOINER, &binding, &message) {
+        Err(PairError::WrongCode) => {
+            // Tell the new device, so its user sees why; ignore a failure.
+            let _ = conn.send(WRONG_CODE);
+            return Err(PairError::WrongCode);
+        }
+        other => other?,
+    };
     let mut reader = Reader(body);
     let (Some(joining), Some(name)) = (reader.key(), reader.text()) else {
         return Err(PairError::Protocol);

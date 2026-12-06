@@ -304,7 +304,11 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   every `--interval` seconds, reconciles the vault and syncs with each
   `--peers` address; each session reconciles before and after, so a local
   edit leaves in the next session. One session runs at a time; a failed or
-  unreachable peer is printed and skipped. Test: an edit made while two
+  unreachable peer is printed and skipped. An incoming session waits at
+  most a second for the device's state and is then refused, and rounds get
+  up to half a second of random jitter: two devices connecting to each
+  other at the same moment otherwise each held their state while waiting
+  on the other until the read timeout. Test: an edit made while two
   `run` processes are going reaches the other vault.
 - Pairing (`pkm_mesh::pairing`, December 6) replaces the pasted invite. A
   member device shows a six-digit code; the new device's user types it.

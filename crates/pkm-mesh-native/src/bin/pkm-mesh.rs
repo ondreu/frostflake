@@ -102,13 +102,34 @@ fn report(state: &mut MeshState, vault: &Vault, when: &str) -> Result<(), String
 
 /// One session over a fresh connection, then a reconcile; failures are
 /// printed and the device carries on (peers come and go).
+/// The state, if it becomes free within a second.
+fn wait_briefly(state: &Mutex<MeshState>) -> Option<std::sync::MutexGuard<'_, MeshState>> {
+    for _ in 0..50 {
+        match state.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+        }
+    }
+    None
+}
+
 fn session(state: &Mutex<MeshState>, vault: &Vault, stream: TcpStream, initiator: bool) {
     let result = NoiseConn::handshake(stream, initiator)
         .map_err(|error| error.to_string())
         .and_then(|mut conn| {
-            let mut state = state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = if initiator {
+                state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+            } else {
+                // This device may itself be in a session with the peer that
+                // is connecting, each waiting on the other: an incoming
+                // session waits a moment and then gives way.
+                wait_briefly(state).ok_or("busy with another session; try again")?
+            };
             // Edits made since the last reconcile go out in this session.
             report(&mut state, vault, "before a session")?;
             let outcome = state
@@ -211,7 +232,12 @@ fn keep_running(
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 std::process::exit(0);
             }
-            std::thread::sleep(std::time::Duration::from_secs(interval));
+            // Up to half a second of jitter, so two devices that connect
+            // to each other at the same moment drift apart.
+            let mut jitter = [0u8; 2];
+            getrandom::fill(&mut jitter).ok();
+            let jitter = u64::from(u16::from_be_bytes(jitter)) % 500;
+            std::thread::sleep(std::time::Duration::from_millis(interval * 1000 + jitter));
         }
     })
 }

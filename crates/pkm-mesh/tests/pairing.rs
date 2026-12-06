@@ -144,7 +144,13 @@ fn a_wrong_code_is_refused_before_anyone_is_asked() {
         "{:?}",
         run.hosted
     );
-    assert!(run.joined.is_err());
+    // The new device's user is told why (Iris saw only a closed
+    // connection on the LAN).
+    assert!(
+        matches!(run.joined, Err(PairError::WrongCode)),
+        "{:?}",
+        run.joined.err()
+    );
     assert!(run.asked.is_empty());
     assert_eq!(desktop.roster.members(), before);
 }
