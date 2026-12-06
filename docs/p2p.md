@@ -185,6 +185,29 @@ Decisions taken in the first model (`crates/pkm-mesh`, December 6):
   synced with a stolen device before hearing of its removal agree with the
   others once they meet, and edits built on hidden entries still sync.
 
+### Case and Unicode spellings (December 6)
+
+Windows and Android shared storage hold one file for `Plan.md` and
+`plan.md`, and for a composed and a decomposed accent. The mesh groups
+versions by `pkm_core::paths::path_key` (NFC, case folded; the same key the
+server path uses), so on every platform those spellings are one file:
+
+- Two devices creating `Plan.md` and `plan.md` concurrently conflict like
+  any two creations: the lowest version ID keeps the path in its own
+  spelling, and the other is a conflict copy named after that spelling.
+- Writing another spelling of an existing note renames it (a rename by case
+  in Explorer), and deleting any spelling deletes it.
+- Known limits: when a rename by case is concurrent with an edit, the
+  merged note shows the spelling of the lowest-ID head, so the rename may
+  not survive; and folders that differ only in spelling (`Notes/` and
+  `notes/`) hold distinct files, so writing them to disk must use one
+  folder spelling. Both belong to the step that writes views to disk.
+- Tests: `names_differing_only_in_case_or_unicode_form_are_one_file`,
+  `a_rename_by_case_only_is_one_file_with_the_new_spelling`,
+  `a_case_rename_concurrent_with_an_edit_merges`, and the random schedules,
+  which now mix spellings and check that no view shows two files with one
+  identity. Without folding, all four fail.
+
 ### Removal without key rotation (December 6)
 
 The plan called for rotating the vault key after a removal so new data

@@ -1,4 +1,5 @@
 pub mod merge;
+pub mod paths;
 
 use std::{fmt, ops::Range, str::FromStr};
 

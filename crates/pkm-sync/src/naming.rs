@@ -3,16 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use unicode_normalization::UnicodeNormalization;
-
 use crate::ids::FileId;
 
-/// The identity of a path on every platform: Unicode NFC and case folded,
-/// so `Note.md` and `note.md`, or a precomposed and a decomposed accent,
-/// are one file, as Windows and macOS treat them.
-pub fn path_key(path: &str) -> String {
-    path.nfc().flat_map(char::to_lowercase).nfc().collect()
-}
+pub use pkm_core::paths::path_key;
 
 /// `Folder/Name (n).ext` for `Folder/Name.ext`.
 fn numbered(path: &str, suffix: &str) -> String {

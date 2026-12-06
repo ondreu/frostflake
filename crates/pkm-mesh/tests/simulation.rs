@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use pkm_core::paths::path_key;
 use pkm_mesh::{Replica, SyncError, copy_name, meet};
 
 /// A small deterministic generator, so a failing seed can be replayed.
@@ -44,12 +45,33 @@ fn settle(devices: &mut [Replica]) {
 
 fn assert_converged(devices: &[Replica]) {
     let first = devices[0].view();
+    assert_one_file_per_identity(&first);
     for device in &devices[1..] {
         assert_eq!(device.view(), first, "{:?} differs", device.author());
     }
 }
 
-const PATHS: [&str; 4] = ["Daily.md", "Plan.md", "Ideas/Seed.md", "photo.png"];
+/// Windows and Android cannot hold two files whose names differ only in
+/// case or Unicode form, so no view may show two.
+fn assert_one_file_per_identity(view: &BTreeMap<String, Vec<u8>>) {
+    let mut keys = BTreeMap::new();
+    for path in view.keys() {
+        if let Some(other) = keys.insert(path_key(path), path) {
+            panic!("{other:?} and {path:?} are one file on Windows");
+        }
+    }
+}
+
+// Spellings of one file: case, and composed versus decomposed accents.
+const PATHS: [&str; 7] = [
+    "Daily.md",
+    "Plan.md",
+    "plan.md",
+    "Ideas/Seed.md",
+    "photo.png",
+    "Caf\u{e9}.md",
+    "Cafe\u{301}.md",
+];
 
 fn random_edit(rng: &mut Rng, device: &mut Replica, step: usize) {
     let path = PATHS[rng.below(PATHS.len())];
@@ -495,4 +517,72 @@ fn a_copy_name_taken_by_a_real_note_is_lengthened_the_same_way_everywhere() {
         assert_eq!(view.len(), 3, "{:?}", view.keys());
         assert_eq!(text(&view, &long).as_deref(), Some("kept\n"));
     }
+}
+
+#[test]
+fn names_differing_only_in_case_or_unicode_form_are_one_file() {
+    let mut devices = vec![Replica::new("a"), Replica::new("b"), Replica::new("c")];
+    write(&mut devices[0], "Plan.md", "from a\n");
+    write(&mut devices[1], "plan.md", "from b\n");
+    write(&mut devices[2], "Cafe\u{301}.md", "decomposed\n");
+    settle(&mut devices);
+    assert_converged(&devices);
+    let view = devices[0].view();
+    // The two creations conflict as one file: one keeps the path (in its
+    // own spelling), the other becomes a copy named after that spelling.
+    let plans: Vec<&String> = view
+        .keys()
+        .filter(|path| path_key(path).starts_with("plan"))
+        .collect();
+    assert_eq!(plans.len(), 2, "{plans:?}");
+    let owner = plans
+        .iter()
+        .find(|path| !path.contains("conflict"))
+        .unwrap();
+    let copy = plans.iter().find(|path| path.contains("conflict")).unwrap();
+    assert!(
+        copy.starts_with(&owner[..owner.len() - 3]),
+        "{owner} {copy}"
+    );
+    // Writing the composed spelling edits the decomposed note.
+    write(&mut devices[1], "Caf\u{e9}.md", "composed now\n");
+    settle(&mut devices);
+    assert_converged(&devices);
+    let view = devices[0].view();
+    assert_eq!(
+        text(&view, "Caf\u{e9}.md").as_deref(),
+        Some("composed now\n")
+    );
+    assert!(!view.contains_key("Cafe\u{301}.md"));
+}
+
+#[test]
+fn a_rename_by_case_only_is_one_file_with_the_new_spelling() {
+    let mut devices = vec![Replica::new("a"), Replica::new("b")];
+    write(&mut devices[0], "Plan.md", "text\n");
+    settle(&mut devices);
+    // Renaming in Explorer changes only the spelling.
+    write(&mut devices[1], "PLAN.md", "text\n");
+    settle(&mut devices);
+    assert_converged(&devices);
+    let view = devices[0].view();
+    assert_eq!(view.keys().collect::<Vec<_>>(), vec!["PLAN.md"]);
+    // Deleting it under any spelling deletes it.
+    devices[0].write("plan.md", None);
+    settle(&mut devices);
+    assert!(devices[1].view().is_empty());
+}
+
+#[test]
+fn a_case_rename_concurrent_with_an_edit_merges() {
+    let mut devices = vec![Replica::new("a"), Replica::new("b")];
+    write(&mut devices[0], "Plan.md", "one\ntwo\nthree\n");
+    settle(&mut devices);
+    write(&mut devices[0], "plan.md", "one\ntwo\nthree\n");
+    write(&mut devices[1], "Plan.md", "one\ntwo\nthree\nfour\n");
+    settle(&mut devices);
+    assert_converged(&devices);
+    let view = devices[0].view();
+    assert_eq!(view.len(), 1, "{:?}", view.keys().collect::<Vec<_>>());
+    assert_eq!(view.values().next().unwrap(), b"one\ntwo\nthree\nfour\n");
 }

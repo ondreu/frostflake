@@ -37,6 +37,7 @@ pub use membership::{
     RosterError, Signer,
 };
 
+use pkm_core::paths::path_key;
 use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
@@ -168,6 +169,9 @@ pub enum SyncError {
 /// Conflict copy paths, each with the version it shows and its note's path.
 type Copies = BTreeMap<String, (VersionId, String)>;
 
+/// A path's shown spelling, its bytes, and the heads shown as copies.
+type Resolved = (String, Vec<u8>, Vec<VersionId>);
+
 /// One device's copy of the vault history and the files it shows.
 #[derive(Clone, Debug)]
 pub struct Replica {
@@ -175,7 +179,7 @@ pub struct Replica {
     key: std::sync::Arc<DeviceKey>,
     logs: BTreeMap<Author, Vec<(Entry, Hash)>>,
     versions: HashMap<VersionId, Version>,
-    /// Version IDs per path, in arrival order.
+    /// Version IDs per path identity ([`path_key`]), in arrival order.
     by_path: BTreeMap<String, Vec<VersionId>>,
     /// The log entries that carry each version.
     carriers: HashMap<VersionId, Vec<(Author, u64)>>,
@@ -388,7 +392,7 @@ impl Replica {
         let id = entry.version.id();
         if !self.versions.contains_key(&id) {
             self.by_path
-                .entry(entry.version.path.clone())
+                .entry(path_key(&entry.version.path))
                 .or_default()
                 .push(id);
             self.versions.insert(id, entry.version.clone());
@@ -427,9 +431,10 @@ impl Replica {
             .collect()
     }
 
-    /// The versions at `path` that no other version there replaces.
+    /// The versions at `path` (in any spelling of it) that no other
+    /// version there replaces.
     pub fn heads(&self, path: &str) -> Vec<VersionId> {
-        let Some(ids) = self.by_path.get(path) else {
+        let Some(ids) = self.by_path.get(&path_key(path)) else {
             return Vec::new();
         };
         let replaced: BTreeSet<VersionId> = ids
@@ -535,30 +540,30 @@ impl Replica {
         }
     }
 
-    /// What `path` shows on its own: merged content, or the winning head
-    /// and the losing heads for conflict copies. `None` when deleted.
-    fn resolve(&self, path: &str) -> Option<(Vec<u8>, Vec<VersionId>)> {
+    /// What `path` shows on its own: the spelling it is shown under (the
+    /// winning head's), merged content or the winning head's, and the
+    /// losing heads for conflict copies. `None` when deleted.
+    fn resolve(&self, path: &str) -> Option<Resolved> {
         let heads = self.heads(path);
         // An edit concurrent with a deletion wins.
         let live: Vec<VersionId> = heads
             .into_iter()
             .filter(|id| self.versions[id].content.is_some())
             .collect();
+        let first = *live.first()?;
+        let shown = self.versions[&first].path.clone();
         let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
-        match live.as_slice() {
-            [] => None,
-            [one] => Some((content(one).to_vec(), Vec::new())),
-            [first, rest @ ..] => {
-                if let Some(merged) = self.merge(path, &live) {
-                    return Some((merged, Vec::new()));
-                }
-                Some((content(first).to_vec(), rest.to_vec()))
-            }
+        if live.len() == 1 {
+            return Some((shown, content(&first).to_vec(), Vec::new()));
         }
+        if let Some(merged) = self.merge(&shown, &live) {
+            return Some((shown, merged, Vec::new()));
+        }
+        Some((shown, content(&first).to_vec(), live[1..].to_vec()))
     }
 
     fn merge(&self, path: &str, live: &[VersionId]) -> Option<Vec<u8>> {
-        if !path.ends_with(".md") {
+        if !path_key(path).ends_with(".md") {
             return None;
         }
         let base = self.merge_base(live)?;
@@ -587,10 +592,10 @@ impl Replica {
     fn view_with_copies(&self) -> (BTreeMap<String, Vec<u8>>, Copies) {
         let mut files = BTreeMap::new();
         let mut all_copies = Copies::new();
-        for path in self.by_path.keys() {
-            let (content, copies) = self.view_of_owner(path);
-            if let Some(content) = content {
-                files.insert(path.clone(), content);
+        for key in self.by_path.keys() {
+            let (shown, copies) = self.view_of_owner(key);
+            if let Some((path, content)) = shown {
+                files.insert(path, content);
             }
             for (name, (id, owner)) in copies {
                 files.insert(
@@ -612,8 +617,10 @@ impl Replica {
     pub fn write(&mut self, path: &str, content: Option<Vec<u8>>) {
         // Only this path is looked at, so a write costs the same in a vault
         // of ten notes or ten thousand.
-        if let Some((current, _)) = self.resolve(path) {
-            if content.as_ref() != Some(&current) {
+        if let Some((shown, current, _)) = self.resolve(path) {
+            // Writing another spelling of the path (`plan.md` for `Plan.md`)
+            // renames it: on Windows and Android they are one file.
+            if content.as_ref() != Some(&current) || (content.is_some() && shown != path) {
                 self.settle(path, content);
             }
             return;
@@ -622,8 +629,11 @@ impl Replica {
             if content.as_ref() == Some(&copy) {
                 return;
             }
-            let winner = self.resolve(&owner).map(|(bytes, _)| bytes);
-            self.settle(&owner, winner);
+            let winner = self.resolve(&owner).map(|(shown, bytes, _)| (shown, bytes));
+            match winner {
+                Some((shown, bytes)) => self.settle(&shown, Some(bytes)),
+                None => self.settle(&owner, None),
+            }
             if let Some(content) = content {
                 self.settle(path, Some(content));
             }
@@ -646,36 +656,41 @@ impl Replica {
         let end = rest.find(')')?;
         let tag = &rest[..end];
         let owner = format!("{folder}{}{}", &name[..start], &rest[end + 1..]);
-        let (_, losers) = self.resolve(&owner)?;
+        let (_, _, losers) = self.resolve(&owner)?;
         let id = losers.into_iter().find(|id| id.hex().starts_with(tag))?;
-        // The name must be the one the view gives this copy; any other
-        // spelling is an ordinary new note.
+        // The name must be the one the view gives this copy (in any case or
+        // Unicode form); any other name is an ordinary new note.
         let (_, copies) = self.view_of_owner(&owner);
         let shown = copies.into_iter().find(|(_, (copy, _))| *copy == id)?;
-        (shown.0 == path).then(|| (owner, self.versions[&id].content.clone().expect("live")))
+        (path_key(&shown.0) == path_key(path))
+            .then(|| (owner, self.versions[&id].content.clone().expect("live")))
     }
 
-    /// Conflict copies of one note, named as in [`Replica::view`].
-    fn view_of_owner(&self, owner: &str) -> (Option<Vec<u8>>, Copies) {
-        let Some((content, mut losers)) = self.resolve(owner) else {
+    /// One note as shown (its spelling and bytes) and its conflict copies,
+    /// named as in [`Replica::view`].
+    fn view_of_owner(&self, owner: &str) -> (Option<(String, Vec<u8>)>, Copies) {
+        let Some((shown, content, mut losers)) = self.resolve(owner) else {
             return (None, Copies::new());
         };
         losers.sort();
         let mut copies = Copies::new();
+        let mut taken = BTreeSet::new();
         for id in losers {
             let hex = id.hex();
             let mut length = 8;
             let name = loop {
-                let candidate = copy_name(owner, &hex[..length]);
-                let taken = self.resolve(&candidate).is_some() || copies.contains_key(&candidate);
-                if !taken || length == hex.len() {
+                let candidate = copy_name(&shown, &hex[..length]);
+                let used =
+                    self.resolve(&candidate).is_some() || taken.contains(&path_key(&candidate));
+                if !used || length == hex.len() {
                     break candidate;
                 }
                 length += 4;
             };
-            copies.insert(name, (id, owner.to_owned()));
+            taken.insert(path_key(&name));
+            copies.insert(name, (id, shown.clone()));
         }
-        (Some(content), copies)
+        (Some((shown, content)), copies)
     }
 
     fn settle(&mut self, path: &str, content: Option<Vec<u8>>) {
