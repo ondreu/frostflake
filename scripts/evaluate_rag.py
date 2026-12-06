@@ -160,9 +160,11 @@ async def call(client, name, arguments):
     return result["structuredContent"]
 
 
-async def lexical_search(client, query, passages):
+async def lexical_search(client, query, passages, folder=None):
     hits = []
     arguments = {"query": query, "limit": 5}
+    if folder:
+        arguments["folder"] = folder
     while True:
         page = await call(client, "search", arguments)
         for hit in page["hits"]:
@@ -558,12 +560,12 @@ async def evaluate(binary, fixture_path, settings, key):
                         logit[(index, chunk, head[0].id)] if head else -100.0)
 
         rows = []
-        async with connect([binary, "{vault}"], root) as client:
+        async with connect([binary, "{vault}"], root, search=settings.get("mcp_search")) as client:
             for query, ranked in zip(queries, rankings):
                 folder = query.get("folder")
                 relevant, distractors = labels[query["id"]]
                 row = {"id": query["id"], "kind": query["kind"]}
-                lexical = scoped_unique(await lexical_search(client, query["text"], locations), folder)
+                lexical = scoped_unique(await lexical_search(client, query["text"], locations, folder), folder)
                 row["lexical"] = await assess(client, lexical, relevant, folder, distractors)
                 for method in methods[1:]:
                     row[method] = await assess(client, ranked[method], relevant, folder, distractors)
@@ -609,6 +611,9 @@ def main():
                         help="Hybrid fusion: rrf, rrf:W, minmax:W, or zscore:W with dense weight W; repeat (default rrf)")
     parser.add_argument("--reranker", help="Rerank the top 20 of every hybrid with this local cross-encoder")
     parser.add_argument("--threads", type=int, default=1, help="ONNX Runtime threads for local models")
+    parser.add_argument("--mcp-search", choices=("bm25", "hybrid"), default="bm25",
+                        help="Ranking of the MCP search column: Rust BM25, or the Rust hybrid "
+                             "(needs the model from fetch_model.sh)")
     args = parser.parse_args()
     if args.config:
         if args.embedding_model or args.local_model or args.chunk or args.fusion or args.reranker:
@@ -624,13 +629,13 @@ def main():
             "config": Path(args.config).name, "config_sha256": hashlib.sha256(config_bytes).hexdigest(),
             "embedding_model": None, "local_models": config["local_models"], "chunks": config["chunks"],
             "fusions": config["fusions"], "reranker": config.get("reranker"),
-            "threads": config.get("threads", args.threads),
+            "threads": config.get("threads", args.threads), "mcp_search": args.mcp_search,
         }
     else:
         settings = {
             "embedding_model": args.embedding_model, "local_models": args.local_model,
             "chunks": args.chunk or ["line"], "fusions": args.fusion or ["rrf"], "reranker": args.reranker,
-            "threads": args.threads,
+            "threads": args.threads, "mcp_search": args.mcp_search,
         }
     try:
         for chunk in settings["chunks"]:

@@ -1,3 +1,18 @@
 [workspace]
 members = ["crates/pkm-core", "crates/pkm-vault-fs", "crates/pkm-mcp", "crates/pkm-web", "crates/pkm-embed", "crates/pkm-retrieval"]
 resolver = "3"
+
+# Inference is unusably slow without optimization; keep debug builds of the
+# MCP server and tests responsive.
+[profile.dev.package.tract-core]
+opt-level = 3
+[profile.dev.package.tract-linalg]
+opt-level = 3
+[profile.dev.package.tract-onnx]
+opt-level = 3
+[profile.dev.package.tract-hir]
+opt-level = 3
+[profile.dev.package.tract-data]
+opt-level = 3
+[profile.dev.package.tokenizers]
+opt-level = 3

@@ -134,6 +134,7 @@ pub struct EditReceipt {
 pub struct Vault {
     root: Dir,
     batch_store: Option<batch::BatchStore>,
+    dense: Option<search::DenseIndex>,
     #[cfg(target_os = "linux")]
     recovery: Option<recovery::RecoveryStore>,
 }
@@ -144,6 +145,7 @@ impl Vault {
         Ok(Self {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
             batch_store: None,
+            dense: None,
             #[cfg(target_os = "linux")]
             recovery: None,
         })

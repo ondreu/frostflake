@@ -305,3 +305,19 @@ impl Embedder {
 pub fn cosine(left: &[f32], right: &[f32]) -> f32 {
     left.iter().zip(right).map(|(a, b)| a * b).sum()
 }
+
+impl pkm_retrieval::PassageEmbedder for Embedder {
+    fn version(&self) -> String {
+        self.spec.version()
+    }
+
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
+        self.embed(text, Role::Query)
+            .map_err(|error| error.to_string())
+    }
+
+    fn embed_document(&self, text: &str) -> Result<Vec<f32>, String> {
+        self.embed(text, Role::Document)
+            .map_err(|error| error.to_string())
+    }
+}

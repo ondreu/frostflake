@@ -1192,6 +1192,7 @@ dependencies = [
 name = "pkm-embed"
 version = "0.1.0"
 dependencies = [
+ "pkm-retrieval",
  "serde_json",
  "sha2 0.10.9",
  "tokenizers",
@@ -1203,6 +1204,8 @@ name = "pkm-mcp"
 version = "0.1.0"
 dependencies = [
  "pkm-core",
+ "pkm-embed",
+ "pkm-retrieval",
  "pkm-vault-fs",
  "rmcp",
  "schemars",
@@ -1227,6 +1230,7 @@ dependencies = [
  "cap-std",
  "cap-tempfile",
  "pkm-core",
+ "pkm-retrieval",
  "rustix",
  "schemars",
  "serde",

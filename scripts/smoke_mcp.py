@@ -3,10 +3,14 @@
 
 Example: python3 scripts/smoke_mcp.py target/debug/pkm-mcp '{vault}'
 For Docker, pass docker run with a bind mount using {vault} as its source.
+The contract checks run with lexical search (PKM_SEARCH=bm25 unless set).
+With --hybrid first, only the hybrid search check runs; it needs the model
+from scripts/fetch_model.sh in PKM_MODEL_CACHE or ~/.cache/rust-pkm-models.
 """
 
 import asyncio
 import json
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -44,12 +48,17 @@ class Client:
 
 
 @asynccontextmanager
-async def connect(command, root, *, writable=False):
+async def connect(command, root, *, writable=False, search=None):
     args = [argument.replace("{vault}", str(root)) for argument in command]
     if writable:
         args.append("--allow-write")
+    env = dict(os.environ)
+    if search == "hybrid":
+        env.pop("PKM_SEARCH", None)
+    else:
+        env.setdefault("PKM_SEARCH", search or "bm25")
     process = await asyncio.create_subprocess_exec(
-        *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
+        *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, env=env
     )
     try:
         client = Client(process)
@@ -201,18 +210,18 @@ async def batch_smoke(command, root):
         changed = {**batch, "items": batch["items"][:1]}
         reused = await client.tool("apply_batch", changed)
         assert reused["structuredContent"] == {"error": "idempotency_key_reuse"}, reused
-        page = (await client.tool("search", {"query": "RESUME review", "limit": 1}))["structuredContent"]
+        page = (await client.tool("search", {"query": "UPDATED résumé review", "limit": 1}))["structuredContent"]
         hit = page["hits"][0]
         assert "Updated" in hit["excerpt"], page
         assert (await client.tool("resolve_citation", hit["citation"]))["structuredContent"] == {
             "status": "current", "excerpt": hit["excerpt"]
         }
         cursor = page["next_cursor"]
-        second = (await client.tool("search", {"query": "RESUME review", "limit": 1, "cursor": cursor}))["structuredContent"]
+        second = (await client.tool("search", {"query": "UPDATED résumé review", "limit": 1, "cursor": cursor}))["structuredContent"]
         assert second["hits"][0]["citation"] != hit["citation"], second
         assert daily.read_bytes() == edited.encode()
         daily.write_bytes(edited.replace("Updated", "Another").encode())
-        expired = await client.tool("search", {"query": "RESUME review", "limit": 1, "cursor": cursor})
+        expired = await client.tool("search", {"query": "UPDATED résumé review", "limit": 1, "cursor": cursor})
         assert expired["structuredContent"] == {"error": "cursor_expired"}, expired
         assert sorted(path.name for path in root.iterdir()) == ["Résumé Review.md", "Today.md"]
 
@@ -269,8 +278,59 @@ async def recovery_smoke(command, root):
         assert retained["displaced"] == detail["displaced"], retained
 
 
+async def hybrid_smoke(command, root):
+    notes = {
+        "Field/Pump.md": "---\nupdated: 2026-11-20\n---\n# Basement pump\n\n## Maintenance\n"
+                         "Ticket OPS-41 covers the rattling noise.\n",
+        "Archive/Pump 2025.md": "---\nupdated: 2025-03-02\nstatus: archived\n---\n# Basement pump 2025\n\n"
+                                "Ticket OPS-12 covered the rattling noise.\n",
+        "Kitchen/Bread.md": "# Bread\n\nBake the loaf at 220 degrees for forty minutes.\n",
+    }
+    for path, text in notes.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(text.encode())
+    before = {path: (root / path).read_bytes() for path in notes}
+    query = "which work order is about the loud machine downstairs"
+    async with connect(command, root, search="bm25") as client:
+        lexical = (await client.tool("search", {"query": query}))["structuredContent"]
+        assert lexical["ranking"].startswith("bm25-") and lexical["hits"] == [], lexical
+    async with connect(command, root, search="hybrid") as client:
+        page = (await client.tool("search", {"query": query, "limit": 3}))["structuredContent"]
+        assert page["ranking"].startswith("hybrid-snowflake-arctic-embed-xs@d8c86521100d-z0.7-"), page
+        top = {hit["citation"]["path"] for hit in page["hits"][:2]}
+        assert top == {"Field/Pump.md", "Archive/Pump 2025.md"}, page
+        current = next(hit for hit in page["hits"] if hit["citation"]["path"] == "Field/Pump.md")
+        assert current["title"] == "Basement pump" and current["heading_path"] == ["Maintenance"], current
+        assert current["note_updated"] == "2026-11-20" and current["note_archived"] is False, current
+        archived = next(hit for hit in page["hits"] if hit["citation"]["path"] == "Archive/Pump 2025.md")
+        assert archived["note_archived"] is True and archived["note_updated"] == "2025-03-02", archived
+        for hit in page["hits"]:
+            resolved = (await client.tool("resolve_citation", hit["citation"]))["structuredContent"]
+            assert resolved == {"status": "current", "excerpt": hit["excerpt"]}, resolved
+        scoped = (await client.tool("search", {"query": query, "folder": "Field"}))["structuredContent"]
+        assert [hit["citation"]["path"] for hit in scoped["hits"]] == ["Field/Pump.md"], scoped
+        (root / "Field/Pump.md").write_bytes(notes["Field/Pump.md"].replace("OPS-41", "OPS-77").encode())
+        before["Field/Pump.md"] = (root / "Field/Pump.md").read_bytes()
+        fresh = (await client.tool("search", {"query": query, "folder": "Field"}))["structuredContent"]
+        assert "OPS-77" in fresh["hits"][0]["excerpt"], fresh
+        stale = (await client.tool("resolve_citation", current["citation"]))["structuredContent"]
+        assert stale["status"] == "stale", stale
+        info = await client.result("tools/list", {})
+        description = next(tool for tool in info["tools"] if tool["name"] == "search")["description"]
+        assert "conflict" in description and "note_updated" in description, description
+    assert {path: (root / path).read_bytes() for path in notes} == before
+    assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == sorted(
+        ["Archive", "Field", "Kitchen", *notes]), list(root.rglob("*"))
+
+
 if __name__ == "__main__":
     command = sys.argv[1:]
+    if command[:1] == ["--hybrid"]:
+        command = command[1:]
+        with TemporaryDirectory(prefix="pkm-mcp-hybrid-") as directory:
+            asyncio.run(hybrid_smoke(command, Path(directory)))
+        print("MCP hybrid smoke passed: paraphrase beyond BM25, metadata, folder scope, re-index after edit, citations")
+        raise SystemExit(0)
     if not any("{vault}" in argument for argument in command):
         raise SystemExit(__doc__)
     batches = any("{state}" in argument for argument in command)

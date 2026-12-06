@@ -214,3 +214,42 @@ Iris reran the answer step on dev2 with the same model and prompt as before. The
 - With dates and archive status, no answer used a distractor. Before, BM25 answered `heating-night` from the archived 2025 note; now it cited that note but gave the current time. All 135 calls succeeded with valid citation numbers, at a median of 0.88 s.
 - The header did not make the model mention conflicts more often: 1, 0, and 1 of 12, against 2 and 1 of 12 before. Reporting a conflict reliably needs an explicit step, for example a rule in the answer prompt or a check in the product that shows both dated passages when they disagree.
 - `okafor-requests` was still wrong with BM25 on lines. The dense and hybrid answers abstained on `ticket-inc-20417` even with the evidence ranked first.
+
+## Distractor diagnostic on dev2
+
+On December 6, Iris checked whether the conflict problem lies in ranking or in the answer step. She ran the default hybrid and BM25 (title template) on the 12 dev2 queries with distractors at `9d952fe` and recorded the ranks of the evidence and of the distractor in the top five. All top-five citations resolved (225 hybrid, 181 BM25).
+
+| Query | Class | BM25 evidence / distractor | Hybrid evidence / distractor |
+| --- | --- | --- | --- |
+| ticket-inc-20417 | decoy | 1 / – | 1 / 2 |
+| frz-0091-contents | decoy | 1 / – | 1 / 5 |
+| heating-night | conflict | 2 / 1 | 1 / 2 |
+| plasmid-temperature | decoy | 1 / 2 | 1 / 2 |
+| interim-due | decoy | 1 / 3 | 1 / 2 |
+| noisy-pump-ticket | decoy | 1 / 2 | 1 / 2 |
+| rm10-shipped | conflict | 2 / 1 | 2 / 1 |
+| lone-working | conflict | 1 / 2 | 2 / 1 |
+| ethanol-cold-room | decoy | 1 / 4 | 1 / 3 |
+| backup-antibodies | decoy | 1 / 2 | 1 / 2 |
+| lab-spills | conflict, distractor outside the folder | 1 / – | 1 / – |
+| journal-centrifuge | decoy, distractor outside the folder | 1 / – | 1 / – |
+
+- Only four of the twelve are same-fact conflicts, and three are in scope. The other eight are decoys: transposed ticket numbers, a different freezer, interim and final dates, and compatible statements. The earlier “conflict mentioned 0–1 of 12” therefore had a ceiling of 3, and the rate was 1–2 of 3. Future answer-step reports score conflicts on the three in-scope cases and decoy handling separately.
+- Ranking is not the blocker: both sides of every in-scope conflict were in the top five for both methods. The superseded side ranked first in two of three (BM25: heating-night and rm10-shipped; hybrid: rm10-shipped and lone-working). Note-level dates and archive status in search results, plus an explicit conflict rule in the tool description, address this. An archive or draft penalty would be a ranking change and must go through a frozen configuration and a sealed set.
+- Iris's BM25 top five matched the frozen dev2 report on all 45 queries. The hybrid differed on 4 queries by adjacent swaps at ranks 2–5 (ONNX Runtime 1.28 there, 1.32 for the report), none among the distractor queries.
+
+## Retrieval in Rust
+
+The product ranks with `crates/pkm-retrieval`, which has no I/O and mirrors the evaluation: the same passages, `Title > Heading > ...: line` chunks, tokenizer, BM25 (k1 1.2, b 0.75, statistics over the whole vault), z-score fusion over every in-scope passage with BM25 0 for passages without a query term and population standard deviation, ties broken by `path:line`, and duplicate passages removed. `scripts/rag_golden.py` writes [rag_golden_scores.json](../scripts/fixtures/rag_golden_scores.json) from the Python code: passages, positive BM25 scores, the cosine of every in-scope passage, and the BM25 and hybrid rankings for both development sets. `cargo test -p pkm-retrieval` matches the passages and BM25 scores (to 1e-9) and reproduces both rankings for all 60 queries by feeding the recorded cosines into the Rust fusion, so the check needs no model.
+
+`crates/pkm-embed` runs the pinned snowflake-arctic-embed-xs ONNX file with [tract](https://github.com/sonos/tract), a pure-Rust runtime, after checking each file's SHA-256. Inference parity was compared on all 91 dev passages and 60 queries (title template):
+
+| Runtime | Min cosine to Python | Same dense top-1 | Median per text | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| tract 0.23.11 | 0.9985 | 60/60 | 12.9 ms | 68 MiB |
+| ort 2.0.0-rc.14 (ONNX Runtime 1.31, static) | 0.9985 | 60/60 | 1.6 ms | 73 MiB |
+| Python ONNX Runtime 1.29, basic instead of all graph optimizations | 0.9985 | 60/60 | | |
+
+The Python reference used `ORT_ENABLE_ALL`, whose extended fusions round the dynamically quantized activations differently. Python with basic optimizations differs from it by the same amount as both Rust runtimes, so a minimum cosine near 0.9985 is the noise floor of this 8-bit model, and exact dense top-10 order is too strict a gate. At retrieval level, `cargo run --release -p pkm-embed --example golden_check -- <model cache>` replaces the recorded cosines with tract's: the hybrid top-three set matched for all 60 queries, Hit@3 matched (13/13 dev, 35/35 dev2), and MRR@10 matched (0.962 dev, 0.914 dev2). Only the deep tail of the top 20 differed, on near ties. tract is the default because it needs no native library or build-time download and can run on Android, iOS, and WASM; ORT is about eight times faster per text and can sit behind the same `PassageEmbedder` interface if indexing speed matters.
+
+The MCP `search` tool now uses this code: the hybrid when the model is in `PKM_MODEL_CACHE` (default `~/.cache/rust-pkm-models`, filled by `scripts/fetch_model.sh`), otherwise BM25, with the ranking named in every response. `evaluate_rag.py --mcp-search bm25|hybrid` scores the MCP column end to end and passes each query's folder to the tool. On December 6, through MCP and with every top-five citation resolved, Rust BM25 matched Python `bm25@title` (Hit@3 12/13 on dev and 34/35 on dev2, MRR@10 0.846 and 0.905), and the Rust hybrid matched the Python hybrid (13/13 and 35/35, MRR@10 0.962 and 0.914).

@@ -1,10 +1,17 @@
+use std::collections::HashMap;
 use std::io;
+use std::sync::{Arc, Mutex};
 
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+
+use pkm_retrieval::{
+    Bm25, DENSE_SHARE, LEXICAL_VERSION, NoteMeta, Passage, PassageEmbedder, duplicate_key,
+    fuse_zscore, parse_note,
+};
 
 use crate::{Vault, VaultError, load_note};
 
@@ -28,14 +35,29 @@ pub enum CitationResult {
 pub struct SearchHit {
     pub citation: Citation,
     pub excerpt: String,
-    pub score: usize,
+    pub score: f64,
+    /// The note's first level-one heading, or its file name.
+    pub title: String,
+    /// Headings above the passage, outermost first.
+    pub heading_path: Vec<String>,
+    /// `updated` from the note's frontmatter. It dates the note, not the line.
+    pub note_updated: Option<String>,
+    /// The note has `status: archived` or lives under `Archive/`.
+    pub note_archived: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct SearchPage {
+    /// The ranking that ordered these hits. Cursors are valid only for it.
+    pub ranking: String,
     pub hits: Vec<SearchHit>,
     pub next_cursor: Option<String>,
 }
+
+/// Results beyond this rank are not returned; agents refine the query instead.
+pub const MAX_RESULTS: usize = 50;
+/// Longer passages are cited and shown up to this many bytes.
+pub const MAX_EXCERPT_BYTES: usize = 480;
 
 pub(crate) fn fold(text: &str) -> String {
     text.nfkd()
@@ -44,7 +66,136 @@ pub(crate) fn fold(text: &str) -> String {
         .collect()
 }
 
+/// Dense retrieval state: the embedder and vectors of passages seen so far,
+/// keyed by the SHA-256 of their chunk text. Derived data, never in the vault.
+pub(crate) struct DenseIndex {
+    embedder: Arc<dyn PassageEmbedder>,
+    vectors: Mutex<HashMap<String, Arc<[f32]>>>,
+}
+
+struct Candidate {
+    path: Arc<str>,
+    revision: Arc<str>,
+    meta: Arc<NoteMeta>,
+    passage: Passage,
+    chunk: String,
+}
+
+impl Candidate {
+    fn id(&self) -> String {
+        format!("{}:{}", self.path, self.passage.line)
+    }
+}
+
 impl Vault {
+    /// Enables hybrid search with a local embedding model. Without it, search
+    /// ranks with BM25 alone.
+    pub fn set_embedder(&mut self, embedder: Arc<dyn PassageEmbedder>) {
+        self.dense = Some(DenseIndex {
+            embedder,
+            vectors: Mutex::new(HashMap::new()),
+        });
+    }
+
+    /// The ranking that `search` uses when every passage can be embedded.
+    pub fn ranking(&self) -> String {
+        match &self.dense {
+            None => format!("bm25-{LEXICAL_VERSION}"),
+            Some(dense) => format!(
+                "hybrid-{}-z{DENSE_SHARE}-{LEXICAL_VERSION}",
+                dense.embedder.version()
+            ),
+        }
+    }
+
+    fn candidates(&self) -> Result<Vec<Candidate>, VaultError> {
+        let mut candidates = Vec::new();
+        visit_notes(&self.root, "", &mut |directory, name, path| {
+            let note = match load_note(directory, name.as_ref()) {
+                Ok((note, _)) => note,
+                Err(VaultError::NotRegularFile) => return Ok(()),
+                Err(VaultError::Io(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                    ) =>
+                {
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
+            let parsed = parse_note(path, note.source());
+            let path: Arc<str> = path.into();
+            let revision: Arc<str> = note.revision().to_string().into();
+            let meta = Arc::new(parsed.meta.clone());
+            for passage in &parsed.passages {
+                candidates.push(Candidate {
+                    path: Arc::clone(&path),
+                    revision: Arc::clone(&revision),
+                    meta: Arc::clone(&meta),
+                    chunk: parsed.chunk_text(passage),
+                    passage: passage.clone(),
+                });
+            }
+            Ok(())
+        })?;
+        Ok(candidates)
+    }
+
+    /// Embeds every passage not yet cached. Returns vectors in candidate order,
+    /// or the embedding error. With `prune`, forgets passages no longer present.
+    fn passage_vectors(
+        dense: &DenseIndex,
+        candidates: &[&Candidate],
+        prune: bool,
+    ) -> Result<Vec<Arc<[f32]>>, String> {
+        let keys: Vec<String> = candidates
+            .iter()
+            .map(|candidate| {
+                pkm_core::Note::from_source(candidate.chunk.clone())
+                    .revision()
+                    .to_string()
+            })
+            .collect();
+        let missing: Vec<usize> = {
+            let vectors = dense
+                .vectors
+                .lock()
+                .map_err(|_| "embedding cache poisoned")?;
+            (0..keys.len())
+                .filter(|&index| !vectors.contains_key(&keys[index]))
+                .collect()
+        };
+        let mut computed = Vec::with_capacity(missing.len());
+        for index in missing {
+            let vector = dense.embedder.embed_document(&candidates[index].chunk)?;
+            computed.push((keys[index].clone(), Arc::<[f32]>::from(vector)));
+        }
+        let mut vectors = dense
+            .vectors
+            .lock()
+            .map_err(|_| "embedding cache poisoned")?;
+        vectors.extend(computed);
+        let result = keys.iter().map(|key| Arc::clone(&vectors[key])).collect();
+        if prune {
+            let live: std::collections::HashSet<&String> = keys.iter().collect();
+            vectors.retain(|key, _| live.contains(key));
+        }
+        Ok(result)
+    }
+
+    /// Embeds every passage in the vault so the first search does not wait.
+    /// Returns the number of passages, or the embedding error.
+    pub fn warm_index(&self) -> Result<usize, VaultError> {
+        let Some(dense) = &self.dense else {
+            return Ok(0);
+        };
+        let candidates = self.candidates()?;
+        let all: Vec<&Candidate> = candidates.iter().collect();
+        Self::passage_vectors(dense, &all, true).map_err(io::Error::other)?;
+        Ok(all.len())
+    }
+
     /// Searches current UTF-8 Markdown source. Each page is a fresh read of the vault.
     pub fn search(
         &self,
@@ -52,67 +203,101 @@ impl Vault {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<SearchPage, VaultError> {
-        let query = fold(query);
-        let mut terms: Vec<_> = query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|s| !s.is_empty())
-            .collect();
-        terms.sort_unstable();
-        terms.dedup();
+        self.search_in(query, None, cursor, limit)
+    }
+
+    /// Searches notes under `folder` (a vault-relative folder path without a
+    /// trailing slash), or the whole vault. BM25 statistics always cover the
+    /// whole vault; the folder limits which passages are ranked.
+    pub fn search_in(
+        &self,
+        query: &str,
+        folder: Option<&str>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<SearchPage, VaultError> {
         let limit = limit.clamp(1, 20);
-        let mut hits = Vec::new();
-        if !terms.is_empty() {
-            visit_notes(&self.root, "", &mut |directory, name, path| {
-                let note = match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => note,
-                    Err(VaultError::NotRegularFile) => return Ok(()),
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                        ) =>
-                    {
-                        return Ok(());
-                    }
-                    Err(error) => return Err(error),
-                };
-                let revision = note.revision().to_string();
-                let mut line_start = 0;
-                for line in note.source().split_inclusive('\n') {
-                    let content = line.trim_end_matches(['\r', '\n']);
-                    if let Some((score, first)) = score_line(content, &terms) {
-                        let excerpt_start = content[..first]
-                            .char_indices()
-                            .rev()
-                            .nth(39)
-                            .map_or(0, |(index, _)| index);
-                        let excerpt_end = content[excerpt_start..]
-                            .char_indices()
-                            .nth(240)
-                            .map_or(content.len(), |(index, _)| excerpt_start + index);
-                        hits.push(SearchHit {
-                            citation: Citation {
-                                path: path.to_owned(),
-                                revision: revision.clone(),
-                                start_byte: line_start + excerpt_start,
-                                end_byte: line_start + excerpt_end,
-                            },
-                            excerpt: content[excerpt_start..excerpt_end].to_owned(),
-                            score,
-                        });
-                    }
-                    line_start += line.len();
-                }
-                Ok(())
-            })?;
+        let folder = folder
+            .map(|folder| folder.trim_matches('/'))
+            .filter(|folder| !folder.is_empty());
+        let candidates = if query.trim().is_empty() {
+            Vec::new()
+        } else {
+            self.candidates()?
+        };
+        let index = Bm25::new(candidates.iter().map(|candidate| candidate.chunk.as_str()));
+        let keyword = index.scores(query);
+        let scope: Vec<usize> = (0..candidates.len())
+            .filter(|&index| {
+                folder.is_none_or(|folder| {
+                    candidates[index]
+                        .path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+            })
+            .collect();
+
+        let mut ranking = format!("bm25-{LEXICAL_VERSION}");
+        let mut scored: Vec<(f64, usize)> = scope
+            .iter()
+            .filter(|&&index| keyword[index] > 0.0)
+            .map(|&index| (keyword[index], index))
+            .collect();
+        if let Some(dense) = &self.dense
+            && !scope.is_empty()
+        {
+            let in_scope: Vec<&Candidate> = scope.iter().map(|&index| &candidates[index]).collect();
+            let dense_scores = dense.embedder.embed_query(query).and_then(|vector| {
+                let vectors = Self::passage_vectors(dense, &in_scope, folder.is_none())?;
+                Ok(vectors
+                    .iter()
+                    .map(|passage| vector.iter().zip(passage.iter()).map(|(a, b)| a * b).sum())
+                    .collect::<Vec<f32>>())
+            });
+            // A failed embedding degrades to BM25; the ranking tag says so.
+            if let Ok(dense_scores) = dense_scores {
+                let lexical: Vec<f64> = scope.iter().map(|&index| keyword[index]).collect();
+                scored = fuse_zscore(&lexical, &dense_scores, DENSE_SHARE)
+                    .into_iter()
+                    .zip(scope.iter().copied())
+                    .collect();
+                ranking = self.ranking();
+            }
         }
-        hits.sort_unstable_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| a.citation.path.cmp(&b.citation.path))
-                .then_with(|| a.citation.start_byte.cmp(&b.citation.start_byte))
-        });
-        let snapshot = serde_json::to_string(&(query, &hits)).map_err(io::Error::other)?;
+        let ids: Vec<String> = candidates.iter().map(Candidate::id).collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| ids[a.1].cmp(&ids[b.1])));
+        let mut seen = std::collections::HashSet::new();
+        let hits: Vec<SearchHit> = scored
+            .into_iter()
+            .filter(|(_, index)| seen.insert(duplicate_key(&candidates[*index].passage.text)))
+            .take(MAX_RESULTS)
+            .map(|(score, index)| {
+                let candidate = &candidates[index];
+                let text = &candidate.passage.text;
+                let mut cut = text.len().min(MAX_EXCERPT_BYTES);
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                SearchHit {
+                    citation: Citation {
+                        path: candidate.path.to_string(),
+                        revision: candidate.revision.to_string(),
+                        start_byte: candidate.passage.start,
+                        end_byte: candidate.passage.start + cut,
+                    },
+                    excerpt: text[..cut].to_owned(),
+                    score: (score * 1e6).round() / 1e6,
+                    title: candidate.meta.title.clone(),
+                    heading_path: candidate.passage.headings.clone(),
+                    note_updated: candidate.meta.updated.clone(),
+                    note_archived: candidate.meta.archived,
+                }
+            })
+            .collect();
+
+        let snapshot =
+            serde_json::to_string(&(&ranking, query, folder, &hits)).map_err(io::Error::other)?;
         let revision = pkm_core::Note::from_source(snapshot).revision().to_string();
         let offset = match cursor {
             None => 0,
@@ -129,6 +314,7 @@ impl Vault {
         let next_cursor = (page.len() > limit).then(|| format!("{revision}:{}", offset + limit));
         page.truncate(limit);
         Ok(SearchPage {
+            ranking,
             hits: page,
             next_cursor,
         })
@@ -159,33 +345,6 @@ impl Vault {
             excerpt: excerpt.to_owned(),
         })
     }
-}
-
-fn score_line(content: &str, terms: &[&str]) -> Option<(usize, usize)> {
-    let mut matched = vec![false; terms.len()];
-    let mut score = 0;
-    let mut start = 0;
-    let mut first = None;
-    for end in content
-        .char_indices()
-        .filter_map(|(index, c)| (!c.is_alphanumeric() && !is_combining_mark(c)).then_some(index))
-        .chain(std::iter::once(content.len()))
-    {
-        if let Ok(index) = terms.binary_search(&fold(&content[start..end]).as_str()) {
-            if !matched[index] {
-                first.get_or_insert(start);
-                matched[index] = true;
-            }
-            score += 1;
-        }
-        start = (end + 1..=content.len())
-            .find(|position| content.is_char_boundary(*position))
-            .unwrap_or(content.len());
-    }
-    matched
-        .iter()
-        .all(|hit| *hit)
-        .then(|| (score, first.unwrap_or(0)))
 }
 
 pub(crate) fn visit_notes(

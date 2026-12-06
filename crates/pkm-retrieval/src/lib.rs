@@ -397,6 +397,14 @@ pub fn duplicate_key(text: &str) -> String {
         .join(" ")
 }
 
+/// Embeds queries and passages for dense retrieval. Implementations hold a
+/// pinned model; `version` names it so vectors from different models never mix.
+pub trait PassageEmbedder: Send + Sync {
+    fn version(&self) -> String;
+    fn embed_query(&self, text: &str) -> Result<Vec<f32>, String>;
+    fn embed_document(&self, text: &str) -> Result<Vec<f32>, String>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
