@@ -1,13 +1,13 @@
 # UI first draft
 
-Three static, clickable pages for the Rust PKM shell: a desktop shell, an
-Android layout, and a component sheet. They are design artifacts only — no
-application code, no backend, and synthetic notes.
+Four static, clickable pages for the Rust PKM shell: a desktop shell, an
+Android layout, a component sheet, and the planned views. They are design
+artifacts only — no application code, no backend, and synthetic notes.
 
 The shared language comes from `../ui-brief.md`: grey canvas, dirty-white
 panels, one teal accent, rounded separate panels with gaps instead of border
-lines, light and dark themes. Both prototypes and the sheet use the same tokens;
-the mobile theme toggle sits in the home header.
+lines, light and dark themes. All four pages use the same tokens; the mobile
+theme toggle sits in the home header.
 
 ## Desktop — `desktop.html`
 
@@ -62,6 +62,19 @@ toggle in the top right flips the whole sheet.
 
 ![Component sheet](shots/components.png)
 
+## Planned views — `views.html`
+
+Graph, Tasks, Projects (Bases), and JSON Canvas in one shell. The graph is a
+dot map: hover reveals the note and its edges; click opens the note in the
+full editor in the right column. The side editor takes roughly a third of the
+width and uses the same header, WYSIWYG toolbar, typography, tags, and tasks as
+the full note view; there is no raw Markdown editor.
+
+Tasks are aggregated from checkboxes in notes; Projects is a Bases table and
+board; Canvas is a JSON Canvas mock with text, file, link, and group cards.
+
+![Graph with the side editor](shots/views-graph.png)
+
 ## Run
 
 Fonts are local (Inter and JetBrains Mono, SIL OFL; see `fonts/`), so the
@@ -72,9 +85,11 @@ python3 -m http.server 8000 --directory docs/ui-first-draft
 ```
 
 Open `http://localhost:8000/desktop.html`,
-`http://localhost:8000/mobile.html`, and
-`http://localhost:8000/components.html`. Add `?theme=dark` to the mobile or
-component URL to start in dark.
+`http://localhost:8000/mobile.html`,
+`http://localhost:8000/components.html`, and
+`http://localhost:8000/views.html`. Add `?theme=dark` to the mobile or
+component URL to start in dark; the views page has its own Light/Dark switch in
+the sidebar.
 
 ## Shared tokens
 
@@ -93,10 +108,11 @@ component URL to start in dark.
 
 ## Scope
 
-This is a first draft. The desktop shell and the component sheet have light and
-dark themes; the mobile app switches between them from the home header. The
-sheet covers buttons, inputs, lists/tree, tabs, dialogs/toasts, sync status,
-diff, and empty states.
+This is a first draft. The desktop shell, component sheet, and views page have
+light and dark themes; the mobile app switches between them from the home
+header. The sheet covers buttons, inputs, lists/tree, tabs, dialogs/toasts, sync
+status, diff, and empty states. The views page covers the planned graph, tasks,
+Bases, and JSON Canvas surfaces; its interactions are visual only.
 
 Still missing against the UI brief: first-run and vault setup, the full
 sync/conflict flow, MCP activity screens, and loading/error states in context.
