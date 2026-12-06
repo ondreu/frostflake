@@ -338,7 +338,10 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   and could notice the vault's devices on a network it is on; it still
   cannot sync. Hearing a tag only adds an address: the session checks keys
   and membership. On Android this becomes NSD or a multicast lock; the
-  browser cannot listen and will use the internet path.
+  browser cannot listen and will use the internet path. On the X13 and the
+  NAS (Iris, December 6) broadcast arrived in one direction only, likely a
+  host firewall; one direction is enough, because the side that hears
+  dials. `--announce HOST:PORT` sends to a known host instead.
 - The internet path (`crates/pkm-mesh-iroh`, December 6): iroh 1.6 with
   ring, without its default metrics and port mapping. A device's iroh key
   is its device key, so the membership list doubles as the address book.
