@@ -1,177 +1,326 @@
-# Sync design (draft for review)
+# Sync design
 
-Status: proposal, December 6, 2026. It refines section 14 of the
-[design draft](design-draft.md) into something we can build and test step by
-step. Nothing here is implemented yet. Open questions are marked **Q**.
+Status: revised December 6, 2026, after Iris's review of the first draft.
+It refines section 14 of the [design draft](design-draft.md) into something
+we can build and test step by step. Nothing here is implemented except the
+three-way merge (`pkm_core::merge`). Changes from the first draft are listed
+at the end.
 
 ## Goals and limits
 
 - One vault on several devices: Linux and Windows desktop, Android, web, and
   the NAS endpoint that Hermes uses through MCP. A small saved edit shows up
   on a second active client within two seconds on a stable connection.
-- The server stores encrypted revisions and never sees note text, file names,
+- The server stores encrypted versions and never sees note text, file names,
   or paths (E2EE is the default for new vaults). It cannot merge; endpoints
   merge.
 - Offline first: every client keeps a full local replica and an outgoing
   queue that survives restarts. Sync never blocks an edit.
 - No silent loss: a write is accepted only against the head it was based on;
   otherwise the client merges or keeps both versions and shows a conflict.
+  An unsaved editor draft is never overwritten.
 - Same revision model as today: a note revision is the SHA-256 of its bytes,
   and every write through the core is revision-checked.
-- Out of scope for the first version: P2P (same model later), attachments
-  larger than a configurable limit (default 50 MiB), share links, history
-  browsing in the UI (the server keeps the history, so it can come later).
+- Ordering never uses device clocks. The vault sequence orders everything;
+  timestamps appear only in display names and the UI.
+- Out of scope for the first version: P2P (same model later), deduplication,
+  share links, history browsing in the UI (the server keeps all versions, so
+  it can come later), background sync on Android and in the browser.
 
 ## Model
 
-### Files and versions
+### Files, versions, and content
 
 - Every synced file has a random 128-bit `file_id`, chosen by the client that
   creates it. A rename keeps the `file_id`, so history and open drafts follow
-  the note. The path is an encrypted attribute of a version.
+  the note.
 - A **version** is immutable: `version_id` (random 128-bit), `file_id`,
-  `parent` (the version it replaces, or none for a creation), `blob` (the
-  encrypted content, or none for a tombstone), and an encrypted metadata
-  record: path, plaintext revision (SHA-256 of the bytes), size, device, time.
+  `parent` (the version it replaces, or none for a creation), an encrypted
+  metadata record (path, plaintext revision, plaintext size, device, display
+  time), and a content mode:
+  - `chunks`: a list of blob ids, each the encryption of up to 4 MiB of the
+    file, in order;
+  - `inherit`: the same content as `parent` (a rename or move with
+    unchanged bytes);
+  - `tombstone`: the file was deleted.
+- A **blob id** is the SHA-256 of the blob's ciphertext, so the server can
+  verify every upload without the key. Every blob is encrypted with a fresh
+  random nonce and bound to its file and version (below), so identical
+  plaintexts produce different blobs: no deduplication in the first version,
+  and no equality leak.
 - The server keeps, per file, the **head**: the version that won the last
   compare-and-swap. Every accepted version gets the next vault **sequence
-  number**, which orders the change feed.
+  number**, which orders the change feed. A file's **creation sequence** is
+  the sequence of its first version.
 
 ### Writes: compare-and-swap, as in the core
 
-A client pushes a version with `parent = the head it last saw`. The server
-accepts it only if `parent` is still the head, in one transaction, and
-returns the new sequence number. Otherwise it returns `conflict` with the
-current head, and the client:
+A client pushes a version with `parent` set to the head it last saw. The
+server accepts it only if `parent` is still the head and every blob it names
+is already stored, in one SQLite transaction, and returns the new sequence.
+A version is never visible before all of its blobs are complete. Otherwise it
+returns `conflict` with the current head (or `missing_blob`), and the client:
 
 1. downloads the head,
-2. three-way merges its change against the common parent (it keeps the
-   parent's plaintext in its local sync state; see below),
-3. pushes the merge result with `parent = head`.
+2. three-way merges its change against the common parent with
+   `pkm_core::merge::merge3` (the parent's plaintext is in its local sync
+   state; see below),
+3. pushes the merge result with `parent` set to the head.
 
-If the text merge has overlapping changes, the client keeps its own bytes as
-a new file next to the note (`Note (conflict, Device, 2026-12-06 14.03).md`),
-pushes the server's version as the note, and reports the conflict in the UI
-and in MCP. The same rule applies to a delete that races an edit: the edit
-wins and the delete is reported.
+Retries are bounded (three rounds); a merge that does not converge, or one
+that overlaps (`Merge::Conflict`), becomes a **conflict copy**: the client
+keeps its queued bytes as a new file next to the note,
+`Note (conflict, Device, 2026-12-06 14.03).md` (a free name, found with the
+core's equivalent-path check), takes the server's version for the note, and
+reports the conflict in the UI and through MCP. Conflict copies are made only
+from queued, saved bytes, never from an editor buffer.
 
-This is the same contract as `edit_note` with `expected_revision`, one level
-up, so the core's existing write path, recovery records, and audit stay as
-they are: a pulled version is written into the local replica through the
-normal revision-checked write, with the local revision as the expected one.
+Pushing the same `version_id` again returns the earlier result, so a retry
+after a lost reply is safe, and the outgoing queue can replay without
+duplicates after a crash, sleep, or network change.
+
+### Operation groups
+
+A move rewrites the moved note and every note that links to it; a batch can
+create a note and edit another. These are pushed as one **group**: up to 64
+versions with a shared `group_id`. The server accepts or rejects a group as a
+whole in one transaction; if any member conflicts, nothing is applied and the
+client re-plans the whole operation against the new heads (for a move, the
+same check as `links_changed` in `apply_batch`). The change feed never ends a
+page inside a group, and clients apply a group to the replica only when they
+have all of it, so no device ever shows half a move.
+
+### Deletes and late edits
+
+- A delete is a `tombstone` version, pushed with compare-and-swap like any
+  other. Tombstones are never pruned in the first version, so an offline
+  client cannot resurrect a deleted note.
+- A delete that races an edit: the edit wins if it was accepted first; a
+  delete pushed against an older parent gets `conflict`, and the client
+  shows that the note changed instead of deleting it.
+- An edit that arrives for a file whose head is a tombstone becomes a
+  conflict copy with the edited bytes, never a silent resurrection.
+- A tombstone does not reserve its path. A new file at the same path is a new
+  `file_id`.
 
 ### Path collisions
 
-Two devices can create `Daily/2026-12-06.md` independently: two `file_id`s
-claim one path. The server cannot see paths, so clients resolve it: the
-version with the lower sequence number keeps the path, the other is renamed
-`Daily/2026-12-06 (2).md` by the first client that notices, through a normal
-versioned rename. Daily notes created by templates are the common case, so
-the client merges the two when one of them is still identical to the
-template (**Q1**: is that worth it in the first version?).
+Two devices can create `Daily/2026-12-06.md` independently: two live
+`file_id`s claim one path. The server cannot see paths, so clients resolve
+it deterministically: the file with the lower creation sequence keeps the
+path, the other gets the first free name `Daily/2026-12-06 (2).md`. A client
+applies the rename immediately when it applies the colliding version, so it
+never writes one file over another; the device that created the losing file
+pushes the rename as an `inherit` version (every device computes the same
+name, so a duplicate push merely conflicts and is dropped). Collisions are
+detected with the core's path identity, which folds case and Unicode
+normalization (NFC), so `Note.md` and `note.md` collide on every platform,
+as they must on Windows and macOS. Templates get no special case in the
+first version: two near-identical daily notes are visible and recoverable.
 
 ### Local sync state
 
 Kept outside the vault, next to the batch and recovery state, per device:
 
-- the device id and token, the server URL, the vault key (or a reference to
-  the OS keystore),
-- the last applied sequence number,
-- per `file_id`: path, last synced `version_id`, and the plaintext of that
-  version (the merge base). Bases are stored content-addressed by revision,
-  so unchanged notes cost nothing extra,
+- the device id and token, the server URL, and the vault key (or a
+  reference to the OS keystore),
+- the applied vault sequence,
+- per `file_id`: path, creation sequence, the last synced `version_id`, and
+  the plaintext revision of that version; the plaintexts themselves (merge
+  bases) are stored once per revision,
 - the outgoing queue: local changes not yet accepted, each with its parent
-  version. Entries are written and fsynced before a push, sealed like batch
-  journals (`format`, `sha256`).
+  version and group. Entries are sealed like batch journals (`format`,
+  `sha256`) and written with the same durable-write rules, including
+  `sync_failed`.
 
-### Detecting local changes
+### One owner per replica
 
-- Writes through the core (desktop, web, Android, MCP) notify the sync
-  client directly with the new revision.
-- External edits (Obsidian, a text editor, another sync tool on an external
-  vault) are found by a file watcher and a scan on start and on resume:
-  compare size and mtime, then the revision. A changed file becomes an
-  outgoing version based on its last synced version.
-- A managed vault (default for new vaults) only changes through the core, so
-  the scan is a safety net there.
+Exactly one process owns a replica's sync state, enforced with a lock file in
+the state directory. Every other writer goes through that owner:
+
+- **Desktop, Android, web.** The app process owns the replica; its core
+  writes notify the sync client with the new revision.
+- **NAS endpoint for Hermes.** `pkm-mcp --http` embeds the sync client: one
+  process runs the sync loop and serves MCP, so tool calls always see the
+  current replica and MCP writes enter the outgoing queue at once. `pkm-mcp`
+  over stdio catches up at start and before read tools (bounded), and pushes
+  after each write; an explicit `sync_now` tool covers idle sessions. The NAS
+  endpoint holds the vault key, so it is a trusted endpoint that the user
+  authorizes explicitly: a compromised NAS exposes plaintext, while the sync
+  server still sees only ciphertext, and MCP's folder scopes and audit remain
+  the access boundary for agents.
+
+### Pulled versions and open editors
+
+A pulled version is written into the replica through the core's normal
+revision-checked write, with the replica's current revision as the expected
+one, exactly like an external edit. An open draft in an editor is never
+touched: its save is rejected with the current revision, as today, and the
+editor offers to merge the draft with `merge3` (base: the revision the draft
+started from) or to keep it as a conflict copy.
+
+### Detecting changes made outside the core
+
+External vaults can change through Obsidian, another editor, or another sync
+tool. A file watcher and a scan on start and on resume compare size and
+mtime, then the revision; a changed file becomes an outgoing version based
+on its last synced version. The scan must handle editors that write a
+temporary file and rename it, the watcher missing events across sleep, and
+the sync client's own writes (recognized by revision, not by timing). A
+managed vault (the default for new vaults) changes only through the core, so
+the scan is a safety net there.
 
 ## Server
 
-- A new crate, `pkm-sync-server` (axum, like `pkm-mcp` HTTP), and a client
-  library, `pkm-sync`, used by desktop, Android, web (through WASM), and the
-  NAS endpoint.
-- Storage: SQLite for vaults, devices, heads, versions, and the sequence;
-  blobs as files named by their hash under a per-vault directory, written
-  with the same staged, fsynced, renamed, directory-synced pattern as notes.
-  The server keeps every version until a retention policy says otherwise
-  (default: keep all; pruning is a later admin command).
+- A new crate, `pkm-sync-server` (axum, like `pkm-mcp --http`), and a client
+  library, `pkm-sync`, used by desktop, Android, web (through WASM), and
+  `pkm-mcp`.
+- Storage: SQLite in WAL mode with `synchronous=FULL` for vaults, devices,
+  heads, versions, and the sequence; blobs as files named by their id under a
+  per-vault directory, written with the staged, fsynced, renamed,
+  directory-synced pattern. Orphan blobs (uploaded, never referenced) are
+  collected after a grace period. A backup command takes one consistent
+  snapshot of the database and the blobs it references; a restore that pairs
+  a database with a missing blob fails cleanly.
 - HTTP API, all under `/v1/vaults/{vault_id}`, authenticated with a device
-  bearer token (stored as a SHA-256 digest, as in `PKM_MCP_CLIENTS`):
+  bearer token (stored as a SHA-256 digest, as in `PKM_MCP_CLIENTS`). An
+  unknown vault and a forbidden vault return the same error, so vault ids
+  cannot be enumerated.
+  - `GET  /heads` returns the head of every file and the vault sequence from
+    one transaction: the starting point for a new device.
   - `GET  /changes?after=SEQ&limit=N` returns versions in sequence order and
-    the current sequence; the client pages until it is current.
-  - `GET  /blobs/{hash}` and `PUT /blobs/{hash}` (idempotent, the server
-    checks the hash of what it receives, resumable with `Content-Range`).
-  - `POST /versions` pushes one to 50 versions; each is accepted or
-    rejected independently (`conflict` with the head, `missing_blob`,
-    `too_large`), like batch items. Pushing the same `version_id` again
-    returns the earlier result, so a retry after a lost reply is safe.
-  - `GET  /events` is an SSE stream of `{"seq": N}` when the head sequence
-    advances; long polling (`GET /changes?after=SEQ&wait=25`) is the
-    fallback. Clients that miss events lose nothing: they read `/changes`.
+    the current sequence, never ending a page inside a group;
+    `wait=25` turns it into a long poll.
+  - `PUT  /blobs/{id}` stores one blob of at most 4 MiB plus overhead; the
+    server checks the SHA-256 of the body and is idempotent. Large files are
+    resumable because each chunk is a separate blob: the client re-sends only
+    the chunks the server lacks (`POST /blobs/missing` with a list of ids).
+    `GET /blobs/{id}` downloads one.
+  - `POST /versions` pushes one group (or single versions); each push is
+    accepted or rejected as a whole, with `conflict` and the current heads,
+    `missing_blob`, or `too_large`. Pushing a known `version_id` returns the
+    earlier result.
+  - `GET  /events` is an SSE stream: an event `seq` with `id` equal to the
+    sequence when the head advances, and a heartbeat comment every 15
+    seconds. Clients do not rely on `Last-Event-ID`: every connect and
+    reconnect first reads `/changes`. Long polling is the fallback.
 - The same Host and Origin checks, body limit, and `X-Accel-Buffering: no`
-  as `pkm-mcp --http`, behind Caddy on the NAS.
+  as `pkm-mcp --http`. Behind Caddy, SSE needs `flush_interval -1`, no
+  compression for `text/event-stream`, and timeouts longer than the long
+  poll; `docs/mcp-http.md` will gain the sync server block, tested with a
+  proxy restart, 502 and 504 responses, reconnect storms, and a slow client
+  that never reads.
 
 ## Encryption
 
-- A random 256-bit vault key per vault. Blob and metadata encryption:
-  XChaCha20-Poly1305 with a random nonce per object; the associated data
-  binds `vault_id`, `file_id`, and `version_id`, so the server cannot move a
-  blob or metadata record to another file or version unnoticed.
-- Blob names: `HMAC-SHA-256(vault_key, plaintext)` so identical content is
-  stored once without revealing it. **Q2**: the HMAC leaks equality of
-  content across files (for example, two empty notes). Acceptable?
-- What the server still learns: the number of files and versions, sizes
-  (padded to 4 KiB buckets **Q3**), timing, and which device wrote what.
+- A random 256-bit vault key per vault, and XChaCha20-Poly1305 in Rust on
+  every platform (one implementation, tested once; RustCrypto, which builds
+  for WASM). Every blob and metadata record gets a random 192-bit nonce. The
+  associated data binds the vault id, `file_id`, `version_id`, the content
+  mode, and the chunk index, so the server cannot move a blob or metadata
+  record to another file, version, or position unnoticed.
+- Padding: plaintext is padded before encryption (a length prefix and
+  zeros, checked to be canonical on decrypt) so the ciphertext length falls
+  in a bucket: multiples of 4 KiB for notes and metadata records, and powers
+  of two above 64 KiB for attachments. Tests cover 0, 1, 4095, 4096, and 4097
+  bytes and confirm that metadata sizes are bucketed too.
+- After decrypting, a client checks the plaintext revision against the
+  metadata record before writing anything.
+- What the server still learns: the number of files and versions, bucketed
+  sizes, timing, groups, and which device wrote what.
 - Devices and keys (OPEN-4), first version: the first device creates the
-  vault and shows a recovery key (a 24-word code). Adding a device needs a
-  pairing code from an existing device or the recovery key; the server only
-  ever sees the device token, never the vault key. Revoking a device revokes
-  its token; rotating the vault key re-encrypts the head versions and is a
-  later step. Losing all devices and the recovery key loses the vault, by
-  design; the UI says so when the key is shown.
+  vault and shows a recovery key (24 words). Adding a device needs a pairing
+  code from an existing device or the recovery key; the server only sees
+  device tokens. Revoking a device revokes its token; rotating the vault key
+  re-encrypts the head versions and is a later step. Losing all devices and
+  the recovery key loses the vault, by design, and the UI says so when it
+  shows the key.
+- On the web, the vault key is stored in IndexedDB wrapped by a
+  non-extractable WebCrypto key and unwrapped into WASM memory for the
+  session. This protects against reading the stored bytes alone, not against
+  code running in the page or a copied browser profile; an optional
+  passphrase lock (key wrapped with Argon2id) is for shared computers.
 - Unencrypted vaults (explicit opt-out) use the same protocol with a null
   cipher, so the server can later offer web access without a key.
 
 ## Clients by platform
 
-- **Linux and Windows desktop.** The sync client runs in the Tauri process
-  next to the vault, with state in the app data directory. Windows needs its
-  own durable write (no `renameat2`; `ReplaceFileW` or `MoveFileExW` with
-  write-through) and the same tests as Linux.
-- **Android.** Tauri mobile, same Rust client; a managed vault in app
-  storage. Sync runs while the app is in the foreground, plus a WorkManager
-  job for periodic catch-up (**Q4**: worth it in the prototype?).
-- **Web.** The core and `pkm-sync` compiled to WASM; the local replica in
-  OPFS (Chromium, Firefox, WebKit), keys in IndexedDB as non-extractable
-  WebCrypto keys where possible. SSE works in all browsers. The service
-  worker does not sync in the background in the first version.
-- **NAS endpoint for Hermes.** A headless `pkm-sync` client keeps a replica
-  on the NAS, and `pkm-mcp` serves that replica as it does today. It holds
-  the vault key, so it is a trusted endpoint (the user authorizes it
-  explicitly, scoped by the existing per-client folder scopes and audit).
-  MCP writes become outgoing versions like desktop writes.
+- **Linux and Windows desktop.** The sync client runs in the Tauri process.
+  Windows has no directory fsync and different rename semantics
+  (`ReplaceFileW`, `MoveFileExW` with write-through), and paths are limited
+  (case-insensitive names, reserved names, 260 characters without the long
+  path prefix). Windows gets its own durable-write tests, and its power-loss
+  guarantees are not claimed to equal Linux's until they are tested.
+- **Android.** Tauri mobile, same Rust client, a managed vault in app
+  storage. Sync runs in the foreground and catches up at start and resume;
+  no WorkManager job or foreground service in the prototype.
+- **Web.** The core and `pkm-sync` compiled to WASM; the replica in OPFS;
+  keys as above. Sync runs while a tab is open; quota and eviction errors
+  reuse the `storage_full` handling.
 
-## Order of work and verification
+## Order of work
 
-1. Protocol types and the encryption envelope in a new `pkm-sync` crate,
-   with property tests (round trip, tampered ciphertext refused, AD binding).
+1. `pkm-sync`: protocol types, the encryption envelope with padding, and the
+   client-side merge rules, with property tests (round trip, tampered
+   ciphertext and swapped associated data refused, padding buckets, merge
+   of the cases below).
 2. `pkm-sync-server` with SQLite and blobs; integration tests for
-   compare-and-swap, idempotent pushes, paging, SSE, and restart.
-3. The client: scan, outgoing queue, push and pull, three-way merge, conflict
-   copies; two clients and one server in one test process, then as separate
-   processes on synthetic vaults (byte preservation outside merged ranges,
-   external edits, crashes at named points as in `crash_mcp.py`).
-4. Desktop integration (status in the top bar, conflict list), then the NAS
-   endpoint with Hermes, then web and Android.
+   compare-and-swap, groups, idempotent pushes, `/heads`, paging that never
+   splits a group, SSE, and restart.
+3. The client: outgoing queue, push and pull, merge, conflict copies, path
+   collisions; two clients and one server in one test process, then as
+   separate processes on synthetic vaults, with named crash points as in
+   `crash_mcp.py`.
+4. `pkm-mcp` embedding the client, desktop integration (status and conflict
+   list), then web and Android.
 5. Latency check: a small edit visible on the second client within two
    seconds, locally and between the X13 and the NAS.
+
+## Failure modes to test, in order
+
+From Iris's review; each becomes a test or a harness scenario.
+
+1. Server process kill and power loss between blob write, version insert,
+   and response: SQLite WAL and fsync, orphan blob collection, idempotent
+   replay, no version visible before its blobs.
+2. Partial and resumed uploads, a wrong hash, disk full, concurrent uploads
+   of one blob, a client that dies mid-upload.
+3. Compare-and-swap under real concurrency: two clients editing one note, a
+   lost response then a replay, a merge retry that never converges (bounded,
+   then a conflict copy).
+4. Sleep and resume and network changes during push and pull; the queue
+   replays without duplicates; half-open connections are not trusted.
+5. Clock skew of days in both directions changes nothing.
+6. Caddy and SSE: buffering, compression, idle timeouts, HTTP/2, proxy
+   restart, reconnect storms, long-poll fallback, a slow client.
+7. Path collisions and platform path rules: daily notes, case-only and
+   NFC/NFD differences, long Windows paths, a rename while a note is open.
+8. External edits: watcher misses across sleep, temporary-file-and-rename
+   editors, Obsidian workspace files, the client's own writes, mtime then
+   revision.
+9. Merge correctness: BOM, CRLF, no final newline, frontmatter edited on both
+   sides, binary attachments (never merged: conflict copy), large notes, a
+   conflict copy name that is already taken.
+10. Browser and Android lifecycle: OPFS quota, IndexedDB eviction, a tab
+    closed during upload, Android process kill, doze, storage full.
+11. Authentication and recovery: a token revoked during sync, pairing with
+    the wrong key, recovery from the 24 words, no tokens in logs, Host and
+    Origin checks behind Caddy, vault id enumeration.
+12. Backup and restore of the database and blobs as one consistent snapshot.
+
+## Changes after review
+
+Iris reviewed the first draft on December 6 and these changes follow her
+review: blob ids are ciphertext hashes the server can verify (the HMAC names
+could not be checked, leaked content equality, and contradicted the
+per-version binding), with no deduplication; `GET /heads` bootstraps new
+devices; tombstones are kept, and late edits to deleted files become conflict
+copies; operation groups make moves and batches atomic; versions have an
+explicit content mode; collisions are ordered by creation sequence and
+renamed on apply, with case and NFC folding, and tombstones do not reserve
+paths; open drafts are never overwritten; one process owns a replica, and
+`pkm-mcp` embeds the sync client instead of sharing the replica with a
+separate daemon; SSE behind Caddy has explicit settings and reconnects
+always read `/changes`; web keys are wrapped, not non-extractable; padding
+covers metadata and uses larger buckets for attachments; no template special
+case and no Android background job in the prototype.
