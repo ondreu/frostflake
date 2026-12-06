@@ -85,67 +85,72 @@ impl Vault {
             .filter(|tag| !tag.is_empty())
             .collect();
         let mut found: Vec<(String, TaskHit)> = Vec::new();
-        visit_notes(&self.root, "", &mut |directory, name, path| {
-            if folder.is_some_and(|folder| {
-                !path
-                    .strip_prefix(folder)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            }) {
-                return Ok(());
-            }
-            let note = match load_note(directory, name.as_ref()) {
-                Ok((note, _)) => note,
-                Err(VaultError::NotRegularFile) => return Ok(()),
-                Err(VaultError::Io(error))
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                    ) =>
-                {
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                if folder.is_some_and(|folder| {
+                    !path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                }) {
                     return Ok(());
                 }
-                Err(error) => return Err(error),
-            };
-            let note_tags = if required.is_empty() {
-                Vec::new()
-            } else {
-                metadata::tags(note.source())
-            };
-            let revision = note.revision().to_string();
-            for task in metadata::tasks(note.source()) {
-                let state_ok = match query.state {
-                    TaskStateFilter::Open => task.state == "open",
-                    TaskStateFilter::Done => task.state == "done",
-                    TaskStateFilter::Any => true,
+                let note = match load_note(directory, name.as_ref()) {
+                    Ok((note, _)) => note,
+                    Err(VaultError::NotRegularFile) => return Ok(()),
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
                 };
-                let due = task.due.as_deref();
-                let due_ok = query
-                    .due_from
-                    .is_none_or(|from| due.is_some_and(|due| due >= from))
-                    && query
-                        .due_to
-                        .is_none_or(|to| due.is_some_and(|due| due <= to));
-                let tags_ok = required
-                    .iter()
-                    .all(|tag| task.tags.contains(tag) || note_tags.contains(tag));
-                if !(state_ok && due_ok && tags_ok) {
-                    continue;
+                let note_tags = if required.is_empty() {
+                    Vec::new()
+                } else {
+                    metadata::tags(note.source())
+                };
+                let revision = note.revision().to_string();
+                for task in metadata::tasks(note.source()) {
+                    let state_ok = match query.state {
+                        TaskStateFilter::Open => task.state == "open",
+                        TaskStateFilter::Done => task.state == "done",
+                        TaskStateFilter::Any => true,
+                    };
+                    let due = task.due.as_deref();
+                    let due_ok = query
+                        .due_from
+                        .is_none_or(|from| due.is_some_and(|due| due >= from))
+                        && query
+                            .due_to
+                            .is_none_or(|to| due.is_some_and(|due| due <= to));
+                    let tags_ok = required
+                        .iter()
+                        .all(|tag| task.tags.contains(tag) || note_tags.contains(tag));
+                    if !(state_ok && due_ok && tags_ok) {
+                        continue;
+                    }
+                    let key = sort_key(path, &task);
+                    if cursor.is_some_and(|cursor| key.as_str() <= cursor) {
+                        continue;
+                    }
+                    found.push((
+                        key,
+                        TaskHit {
+                            path: path.to_owned(),
+                            revision: revision.clone(),
+                            task,
+                        },
+                    ));
                 }
-                let key = sort_key(path, &task);
-                if cursor.is_some_and(|cursor| key.as_str() <= cursor) {
-                    continue;
-                }
-                found.push((
-                    key,
-                    TaskHit {
-                        path: path.to_owned(),
-                        revision: revision.clone(),
-                        task,
-                    },
-                ));
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
         found.sort_by(|a, b| a.0.cmp(&b.0));
         let more = found.len() > limit;
         found.truncate(limit);

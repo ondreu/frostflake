@@ -27,6 +27,10 @@ use crate::{
 pub struct BatchRequest {
     pub batch_id: String,
     pub items: Vec<BatchItem>,
+    /// Why the client makes these changes, for the audit log: one line of at
+    /// most 200 characters, without note text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Serialize)]
@@ -236,6 +240,47 @@ impl Prepared {
             Self::Create(note) | Self::Edit { note, .. } => note.revision().to_string(),
         }
     }
+
+    fn planned_write<'a>(
+        &self,
+        item: &'a BatchItem,
+        batch_id: &'a str,
+        reason: Option<&'a str>,
+    ) -> crate::audit::PlannedWrite<'a> {
+        let kind = match item.operation {
+            BatchOperation::Create { .. } => "create",
+            BatchOperation::Edit { .. } => "edit",
+            BatchOperation::AppendTask { .. } => "append_task",
+            BatchOperation::SetFrontmatter { .. } => "set_frontmatter",
+        };
+        let (base, planned, start, end, inserted) = match self {
+            Self::Create(note) => (None, note.revision(), 0, 0, note.source().len()),
+            Self::Edit {
+                note,
+                base,
+                start,
+                end,
+                replacement,
+            } => (
+                Some(*base),
+                note.revision(),
+                *start,
+                *end,
+                replacement.len(),
+            ),
+        };
+        crate::audit::PlannedWrite {
+            kind,
+            batch: Some((batch_id, &item.item_id)),
+            path: &item.path,
+            base,
+            planned,
+            start,
+            end,
+            inserted,
+            reason,
+        }
+    }
 }
 
 impl Vault {
@@ -294,6 +339,7 @@ impl Vault {
         {
             return Err(VaultError::InvalidBatch);
         }
+        crate::audit::valid_reason(request.reason.as_deref())?;
         let planned: std::cell::RefCell<std::collections::HashMap<String, Note>> =
             Default::default();
         let mut items = Vec::with_capacity(request.items.len());
@@ -386,6 +432,7 @@ impl Vault {
         {
             return Err(VaultError::InvalidBatch);
         }
+        crate::audit::valid_reason(request.reason.as_deref())?;
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
@@ -406,6 +453,7 @@ impl Vault {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid batch journal").into());
         }
         let mut items = Vec::with_capacity(request.items.len());
+        let reason = request.reason.as_deref();
         for (index, item) in request.items.into_iter().enumerate() {
             let prior = &journal.entries[index];
             let recovered = match prior {
@@ -441,7 +489,13 @@ impl Vault {
                             recovery_id: recovery_id.clone(),
                         });
                         store.save(&name, &journal)?;
-                        match self.apply_prepared(&item.path, prepared, recovery_id) {
+                        let planned = prepared.planned_write(&item, &request.batch_id, reason);
+                        let applied = self.audited(
+                            planned,
+                            || self.apply_prepared(&item.path, prepared, recovery_id),
+                            Option::clone,
+                        );
+                        match applied {
                             Ok(recovery_id) => BatchOutcome::Applied {
                                 revision: after_revision,
                                 recovery_id,
@@ -520,6 +574,8 @@ impl Vault {
         planned_exists: &dyn Fn(&str) -> bool,
     ) -> Result<Prepared, BatchOutcome> {
         let path = Path::new(&item.path);
+        self.check_write(path)
+            .map_err(|error| item.failure(error))?;
         let (_, name) = self
             .note_location(path)
             .map_err(|error| item.failure(error))?;
@@ -529,7 +585,9 @@ impl Vault {
                     .equivalent_path(name)
                     .map_err(|error| item.failure(error))?
                 {
-                    return Err(item.rejected(related.reason, None, Some(related.path)));
+                    // Name a related note only when this client may read it.
+                    let visible = self.access.can_read(&related.path).then_some(related.path);
+                    return Err(item.rejected(related.reason, None, visible));
                 }
                 if planned_exists(&item.path) {
                     return Err(item.rejected("exists", None, Some(item.path.clone())));
@@ -700,20 +758,25 @@ impl Vault {
         let loose_key = fold(&key);
         let mut exact: Option<String> = None;
         let mut candidate: Option<String> = None;
-        visit_notes(&self.root, "", &mut |_, name, path| {
-            let other = name_key(OsStr::new(name));
-            let slot = if key == other {
-                &mut exact
-            } else if loose_key == fold(&other) {
-                &mut candidate
-            } else {
-                return Ok(());
-            };
-            if slot.as_ref().is_none_or(|current| path < current.as_str()) {
-                *slot = Some(path.to_owned());
-            }
-            Ok(())
-        })?;
+        visit_notes(
+            &self.root,
+            "",
+            &crate::access::Access::default(),
+            &mut |_, name, path| {
+                let other = name_key(OsStr::new(name));
+                let slot = if key == other {
+                    &mut exact
+                } else if loose_key == fold(&other) {
+                    &mut candidate
+                } else {
+                    return Ok(());
+                };
+                if slot.as_ref().is_none_or(|current| path < current.as_str()) {
+                    *slot = Some(path.to_owned());
+                }
+                Ok(())
+            },
+        )?;
         Ok(exact
             .map(|path| Related {
                 path,
@@ -810,6 +873,7 @@ mod tests {
         let after_task = Note::from_source(format!("{text}- [ ] Review [[Research]]\r\n"));
         let request = BatchRequest {
             batch_id: "preview".into(),
+            reason: None,
             items: vec![
                 BatchItem {
                     item_id: "task".into(),
@@ -891,6 +955,7 @@ mod tests {
         let set = |value: serde_json::Value| value.as_object().cloned().unwrap();
         let request = BatchRequest {
             batch_id: "frontmatter".into(),
+            reason: None,
             items: vec![
                 BatchItem {
                     item_id: "pump".into(),
@@ -930,6 +995,7 @@ mod tests {
         // A stale revision is a conflict and leaves the note unchanged.
         let stale = serde_json::to_value(vault.apply_batch(BatchRequest {
             batch_id: "frontmatter-stale".into(),
+            reason: None,
             items: vec![BatchItem {
                 item_id: "pump".into(),
                 path: "Pump.md".into(),
@@ -956,6 +1022,7 @@ mod tests {
         let base = Note::from_source(text.into()).revision().to_string();
         let request = BatchRequest {
             batch_id: "resume-after-write".into(),
+            reason: None,
             items: vec![
                 BatchItem {
                     item_id: "daily".into(),
@@ -1037,6 +1104,7 @@ mod tests {
         let base = vault.read_note("Today.md")?.revision().to_string();
         let request = BatchRequest {
             batch_id: "interrupted-recovery".into(),
+            reason: None,
             items: vec![BatchItem {
                 item_id: "edit".into(),
                 path: "Today.md".into(),

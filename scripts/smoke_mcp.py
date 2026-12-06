@@ -48,11 +48,13 @@ class Client:
 
 
 @asynccontextmanager
-async def connect(command, root, *, writable=False, search=None):
+async def connect(command, root, *, writable=False, search=None, extra=(), extra_env=None):
     args = [argument.replace("{vault}", str(root)) for argument in command]
     if writable:
         args.append("--allow-write")
+    args.extend(extra)
     env = dict(os.environ)
+    env.update(extra_env or {})
     # Temporary vaults would leave vector caches behind; keep them in memory.
     env.setdefault("PKM_INDEX_CACHE", "off")
     if search == "hybrid":
@@ -90,7 +92,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
-            "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch"}, tools
+            "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
+            "vault_access"}, tools
         assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
@@ -135,7 +138,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
-                    "preview_batch"}
+                    "preview_batch", "vault_access"}
         if batches:
             expected.add("apply_batch")
         if recovery:
@@ -396,6 +399,78 @@ async def hybrid_smoke(command, root):
         ["Archive", "Field", "Kitchen", *notes]), list(root.rglob("*"))
 
 
+async def scope_smoke(command, root, state):
+    """Folder scopes and the audit log, with byte checks on every file."""
+    files = {
+        "Projects/Alpha/Plan.md": "\ufeff# Plan\r\n\r\nShip the valve review.\r\n",
+        "Projects/Beta/Beta.md": "# Beta\n\nBeta valve notes.\n",
+        "Private/Salary.md": "# Salary\n\nConfidential valve budget [[Plan]].\n- [ ] Private task\n",
+    }
+    for path, text in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(text.encode())
+    audit = Path(state) / "audit.jsonl"
+    scoped = {"extra": ["--read-scope", "Projects", "--write-scope", "Projects/Alpha"],
+              "extra_env": {"PKM_AUDIT_LOG": str(audit), "PKM_CLIENT_ID": "smoke-agent"}}
+    async with connect(command, root, writable=True, **scoped) as client:
+        access = (await client.tool("vault_access", {}))["structuredContent"]
+        assert access == {"read_scope": ["Projects"], "write_scope": ["Projects/Alpha"],
+                          "can_write": True, "can_batch": True, "audited": True}, access
+        for path in ["Private/Salary.md", "Private/Missing.md"]:
+            denied = await client.tool("read_note", {"path": path})
+            assert denied["isError"] and denied["structuredContent"]["error"] == "out_of_scope", denied
+        listing = (await client.tool("list_notes", {}))["structuredContent"]
+        assert [entry["path"] for entry in listing["entries"]] == ["Projects"], listing
+        found = (await client.tool("search", {"query": "valve budget"}))["structuredContent"]
+        assert found["hits"] and all(hit["citation"]["path"].startswith("Projects/") for hit in found["hits"]), found
+        tasks = (await client.tool("list_tasks", {}))["structuredContent"]
+        assert tasks["tasks"] == [], tasks
+        beta = (await client.tool("read_note", {"path": "Projects/Beta/Beta.md"}))["structuredContent"]
+        refused = await client.tool("edit_note", {
+            "path": "Projects/Beta/Beta.md", "expected_revision": beta["revision"],
+            "start_byte": 0, "end_byte": 0, "replacement": "x"})
+        assert refused["structuredContent"]["error"] == "out_of_scope", refused
+        assert not audit.exists() or audit.read_bytes() == b""
+        plan = (await client.tool("read_note", {"path": "Projects/Alpha/Plan.md"}))["structuredContent"]
+        start = files["Projects/Alpha/Plan.md"].encode().index(b"Ship")
+        edited = (await client.tool("edit_note", {
+            "path": "Projects/Alpha/Plan.md", "expected_revision": plan["revision"],
+            "start_byte": start, "end_byte": start + 4, "replacement": "Finish",
+            "reason": "weekly review"}))["structuredContent"]
+        files["Projects/Alpha/Plan.md"] = files["Projects/Alpha/Plan.md"].replace("Ship", "Finish")
+        result = (await client.tool("apply_batch", {
+            "batch_id": "scoped", "reason": "follow-up",
+            "items": [
+                {"item_id": "beta", "path": "Projects/Beta/Beta.md", "operation": {
+                    "kind": "append_task", "expected_revision": beta["revision"], "line": "- [ ] Nope"}},
+                {"item_id": "task", "path": "Projects/Alpha/Plan.md", "operation": {
+                    "kind": "append_task", "expected_revision": edited["revision"],
+                    "line": "- [ ] Book the test"}},
+            ]}))["structuredContent"]
+        assert [item.get("reason", item["status"]) for item in result["items"]] == [
+            "out_of_scope", "applied"], result
+        files["Projects/Alpha/Plan.md"] += "- [ ] Book the test\r\n"
+        # An external save makes the next edit stale; nothing is recorded for it.
+        files["Projects/Alpha/Plan.md"] += "Edited outside.\r\n"
+        (root / "Projects/Alpha/Plan.md").write_bytes(files["Projects/Alpha/Plan.md"].encode())
+        stale = await client.tool("edit_note", {
+            "path": "Projects/Alpha/Plan.md", "expected_revision": edited["revision"],
+            "start_byte": 0, "end_byte": 0, "replacement": "x"})
+        assert stale["structuredContent"]["error"] == "conflict", stale
+    assert {path: (root / path).read_bytes() for path in files} == {
+        path: text.encode() for path, text in files.items()}
+    records = [json.loads(line) for line in audit.read_text().splitlines()]
+    assert [(r["phase"], r["kind"], r.get("outcome")) for r in records] == [
+        ("intent", "edit", None), ("result", "edit", "applied"),
+        ("intent", "append_task", None), ("result", "append_task", "applied")], records
+    assert {r["client"] for r in records} == {"smoke-agent"}, records
+    assert records[1]["reason"] == "weekly review" and records[3]["reason"] == "follow-up", records
+    assert records[3]["batch_id"] == "scoped" and records[3]["item_id"] == "task", records
+    for text in ["Finish", "Book the test", "valve"]:
+        assert text not in audit.read_text(), text
+    assert audit.stat().st_mode & 0o777 == 0o600, oct(audit.stat().st_mode)
+
+
 if __name__ == "__main__":
     command = sys.argv[1:]
     if command[:1] == ["--hybrid"]:
@@ -416,6 +491,10 @@ if __name__ == "__main__":
             with TemporaryDirectory(prefix="pkm-mcp-batch-") as directory:
                 asyncio.run(batch_smoke(command, Path(directory)))
             print("MCP batch smoke passed: partial outcomes, restart and replay, deduplication, cursor and citations")
+            if not recovery:
+                with TemporaryDirectory(prefix="pkm-mcp-scope-") as directory:
+                    asyncio.run(scope_smoke(command, Path(directory), state))
+                print("MCP scope smoke passed: read and write scopes, hidden notes, audit records, external edit")
         if recovery:
             with TemporaryDirectory(prefix="pkm-mcp-recovery-") as directory:
                 asyncio.run(recovery_smoke(command, Path(directory)))

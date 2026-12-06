@@ -149,7 +149,7 @@ impl LinkResolver {
 impl Vault {
     fn note_paths(&self) -> Result<Vec<String>, VaultError> {
         let mut paths = Vec::new();
-        visit_notes(&self.root, "", &mut |_, _, path| {
+        visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
             paths.push(path.to_owned());
             Ok(())
         })?;
@@ -181,19 +181,24 @@ impl Vault {
         // Fail like read_note for a missing or invalid target.
         self.read_note(path)?;
         let mut sources = Vec::new();
-        visit_notes(&self.root, "", &mut |directory, name, source_path| {
-            match load_note(directory, name.as_ref()) {
-                Ok((note, _)) => sources.push((source_path.to_owned(), note)),
-                Err(VaultError::NotRegularFile) => {}
-                Err(VaultError::Io(error))
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                    ) => {}
-                Err(error) => return Err(error),
-            }
-            Ok(())
-        })?;
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, source_path| {
+                match load_note(directory, name.as_ref()) {
+                    Ok((note, _)) => sources.push((source_path.to_owned(), note)),
+                    Err(VaultError::NotRegularFile) => {}
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) => {}
+                    Err(error) => return Err(error),
+                }
+                Ok(())
+            },
+        )?;
         let resolver = LinkResolver::new(sources.iter().map(|(path, _)| path.clone()));
         let mut found = Vec::new();
         for (source_path, note) in &sources {

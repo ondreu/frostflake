@@ -100,6 +100,9 @@ impl Vault {
         {
             return Err(VaultError::InvalidCursor);
         }
+        if !self.access.may_enter(folder) {
+            return Err(VaultError::OutOfScope);
+        }
         let mut directory: Dir = self.root.try_clone()?;
         if !folder.is_empty() {
             for part in folder.split('/') {
@@ -123,8 +126,19 @@ impl Vault {
                 ListKind::Folders => is_folder,
                 ListKind::Notes => file_type.is_file() && is_markdown(name),
             };
+            let child = if folder.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{folder}/{name}")
+            };
+            // Show only folders that lead into the scope and notes inside it.
+            let visible = if is_folder {
+                self.access.may_enter(&child)
+            } else {
+                self.access.can_read(&child)
+            };
             let sort = key(is_folder, name);
-            if wanted && cursor.is_none_or(|cursor| sort.as_str() > cursor) {
+            if wanted && visible && cursor.is_none_or(|cursor| sort.as_str() > cursor) {
                 children.push((sort, is_folder, name.to_owned()));
             }
         }

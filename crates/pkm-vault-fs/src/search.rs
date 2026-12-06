@@ -199,44 +199,49 @@ impl Vault {
     /// passages of notes that carry every one of them.
     fn tagged_candidates(&self, required: &[String]) -> Result<Vec<Candidate>, VaultError> {
         let mut candidates = Vec::new();
-        visit_notes(&self.root, "", &mut |directory, name, path| {
-            let note = match load_note(directory, name.as_ref()) {
-                Ok((note, _)) => note,
-                Err(VaultError::NotRegularFile) => return Ok(()),
-                Err(VaultError::Io(error))
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                    ) =>
-                {
-                    return Ok(());
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                let note = match load_note(directory, name.as_ref()) {
+                    Ok((note, _)) => note,
+                    Err(VaultError::NotRegularFile) => return Ok(()),
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                let parsed = parse_note(path, note.source());
+                let tagged = required.is_empty() || {
+                    let tags = pkm_retrieval::metadata::tags(note.source());
+                    required.iter().all(|tag| tags.contains(tag))
+                };
+                let path: Arc<str> = path.into();
+                let revision: Arc<str> = note.revision().to_string().into();
+                let meta = Arc::new(parsed.meta.clone());
+                for passage in &parsed.passages {
+                    let chunk = parsed.chunk_text(passage);
+                    candidates.push(Candidate {
+                        key: pkm_core::Note::from_source(chunk.clone())
+                            .revision()
+                            .to_string(),
+                        tagged,
+                        path: Arc::clone(&path),
+                        revision: Arc::clone(&revision),
+                        meta: Arc::clone(&meta),
+                        chunk,
+                        passage: passage.clone(),
+                    });
                 }
-                Err(error) => return Err(error),
-            };
-            let parsed = parse_note(path, note.source());
-            let tagged = required.is_empty() || {
-                let tags = pkm_retrieval::metadata::tags(note.source());
-                required.iter().all(|tag| tags.contains(tag))
-            };
-            let path: Arc<str> = path.into();
-            let revision: Arc<str> = note.revision().to_string().into();
-            let meta = Arc::new(parsed.meta.clone());
-            for passage in &parsed.passages {
-                let chunk = parsed.chunk_text(passage);
-                candidates.push(Candidate {
-                    key: pkm_core::Note::from_source(chunk.clone())
-                        .revision()
-                        .to_string(),
-                    tagged,
-                    path: Arc::clone(&path),
-                    revision: Arc::clone(&revision),
-                    meta: Arc::clone(&meta),
-                    chunk,
-                    passage: passage.clone(),
-                });
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
         Ok(candidates)
     }
 
@@ -442,7 +447,9 @@ impl Vault {
         };
         let candidates = self.candidates()?;
         let all: Vec<&Candidate> = candidates.iter().collect();
-        Self::passage_vectors(dense, &all, true).map_err(io::Error::other)?;
+        // A scoped client sees part of the vault and must not prune the
+        // vectors other clients share.
+        Self::passage_vectors(dense, &all, self.access.read.is_none()).map_err(io::Error::other)?;
         Ok(all.len())
     }
 
@@ -521,7 +528,7 @@ impl Vault {
         {
             let in_scope: Vec<&Candidate> = scope.iter().map(|&index| &candidates[index]).collect();
             let dense_scores = dense.embedder.embed_query(query).and_then(|vector| {
-                let whole_vault = folder.is_none() && tags.is_empty();
+                let whole_vault = folder.is_none() && tags.is_empty() && self.access.read.is_none();
                 let vectors = Self::passage_vectors(dense, &in_scope, whole_vault)?;
                 Ok(vectors
                     .iter()
@@ -620,9 +627,12 @@ impl Vault {
     }
 }
 
+/// Visits the Markdown notes under `directory` that `access` may read,
+/// skipping hidden entries, symbolic links, and folders outside the scope.
 pub(crate) fn visit_notes(
     directory: &Dir,
     prefix: &str,
+    access: &crate::access::Access,
     visit: &mut impl FnMut(&Dir, &str, &str) -> Result<(), VaultError>,
 ) -> Result<(), VaultError> {
     for entry in directory.entries()? {
@@ -634,12 +644,16 @@ pub(crate) fn visit_notes(
         let kind = entry.file_type()?;
         let path = format!("{prefix}{name}");
         if kind.is_dir() {
+            if !access.may_enter(&path) {
+                continue;
+            }
             let child = directory.open_dir_nofollow(name)?;
-            visit_notes(&child, &format!("{path}/"), visit)?;
+            visit_notes(&child, &format!("{path}/"), access, visit)?;
         } else if kind.is_file()
             && std::path::Path::new(name)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && access.can_read(&path)
         {
             visit(directory, name, &path)?;
         }

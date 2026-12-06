@@ -15,6 +15,8 @@ use cap_std::{
 use pkm_core::{EditError, Note, Revision};
 use staging::StagedFile;
 
+mod access;
+mod audit;
 mod batch;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
@@ -27,6 +29,10 @@ mod search;
 mod staging;
 mod tasks;
 mod vector_store;
+pub use access::FolderScope;
+pub use audit::{
+    AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
+};
 pub use batch::{
     BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
     PreviewOutcome,
@@ -54,7 +60,15 @@ pub enum VaultError {
     RecoveryUnavailable,
     RecoveryNotFound,
     RecoveryChanged,
-    RecoveryRequired { id: String },
+    RecoveryRequired {
+        id: String,
+    },
+    /// The path is outside the client's folder scope.
+    OutOfScope,
+    InvalidScope,
+    /// A write could not be recorded in the audit log, so it was not made.
+    AuditUnavailable,
+    InvalidReason,
     Io(io::Error),
     Edit(EditError),
 }
@@ -83,6 +97,19 @@ impl fmt::Display for VaultError {
                 formatter.write_str("recovery versions changed; review them again")
             }
             Self::RecoveryRequired { id } => write!(formatter, "review recovery record {id}"),
+            Self::OutOfScope => {
+                formatter.write_str("the path is outside this client's folder scope")
+            }
+            Self::InvalidScope => formatter.write_str(
+                "expected vault-relative folders, with the write scope inside the read scope",
+            ),
+            Self::AuditUnavailable => {
+                formatter.write_str("the write could not be recorded in the audit log")
+            }
+            Self::InvalidReason => write!(
+                formatter,
+                "expected a single-line reason of at most {MAX_REASON_CHARS} characters"
+            ),
             Self::Io(error) => fmt::Display::fmt(error, formatter),
             Self::Edit(error) => fmt::Display::fmt(error, formatter),
         }
@@ -113,6 +140,10 @@ impl VaultError {
             Self::RecoveryNotFound => "recovery_not_found",
             Self::RecoveryChanged => "recovery_changed",
             Self::RecoveryRequired { .. } => "recovery_required",
+            Self::OutOfScope => "out_of_scope",
+            Self::InvalidScope => "invalid_scope",
+            Self::AuditUnavailable => "audit_unavailable",
+            Self::InvalidReason => "invalid_reason",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Io(error) => match error.kind() {
@@ -149,6 +180,8 @@ pub struct Vault {
     batch_store: Option<batch::BatchStore>,
     dense: Option<search::DenseIndex>,
     terms: search::TermCache,
+    access: access::Access,
+    audit: Option<audit::Audit>,
     #[cfg(target_os = "linux")]
     recovery: Option<recovery::RecoveryStore>,
 }
@@ -161,12 +194,15 @@ impl Vault {
             batch_store: None,
             dense: None,
             terms: search::TermCache::default(),
+            access: access::Access::default(),
+            audit: None,
             #[cfg(target_os = "linux")]
             recovery: None,
         })
     }
 
     pub fn read_note(&self, path: impl AsRef<Path>) -> Result<Note, VaultError> {
+        self.check_read(path.as_ref())?;
         let (directory, name) = self.note_location(path.as_ref())?;
         let (note, _) = load_note(&directory, name)?;
         Ok(note)
@@ -193,6 +229,22 @@ impl Vault {
         range: Range<usize>,
         replacement: &str,
     ) -> Result<EditReceipt, VaultError> {
+        self.edit_note_with_reason(path, expected_revision, range, replacement, None)
+    }
+
+    /// Like [`Vault::edit_note_with_receipt`], recording `reason` in the
+    /// audit log when one is configured.
+    pub fn edit_note_with_reason(
+        &self,
+        path: impl AsRef<Path>,
+        expected_revision: Revision,
+        range: Range<usize>,
+        replacement: &str,
+        reason: Option<&str>,
+    ) -> Result<EditReceipt, VaultError> {
+        let path = path.as_ref();
+        self.check_write(path)?;
+        audit::valid_reason(reason)?;
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
@@ -201,7 +253,34 @@ impl Vault {
             .as_ref()
             .map(batch::BatchStore::lock)
             .transpose()?;
-        self.edit_locked(path.as_ref(), expected_revision, range, replacement, None)
+        if !self.is_audited() {
+            return self.edit_locked(path, expected_revision, range, replacement, None);
+        }
+        // Plan first, so a stale or invalid edit writes no audit records.
+        let current = self.read_note(path)?;
+        let planned = current.apply_edit(expected_revision, range.clone(), replacement)?;
+        if planned == current {
+            return Ok(EditReceipt {
+                note: planned,
+                recovery_id: None,
+            });
+        }
+        let display = path.to_str().ok_or(VaultError::InvalidNotePath)?;
+        self.audited(
+            audit::PlannedWrite {
+                kind: "edit",
+                batch: None,
+                path: display,
+                base: Some(expected_revision),
+                planned: planned.revision(),
+                start: range.start,
+                end: range.end,
+                inserted: replacement.len(),
+                reason,
+            },
+            || self.edit_locked(path, expected_revision, range.clone(), replacement, None),
+            |receipt| receipt.recovery_id.clone(),
+        )
     }
 
     fn edit_locked(

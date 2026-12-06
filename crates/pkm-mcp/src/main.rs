@@ -3,8 +3,8 @@ use std::{env, io, path::PathBuf, sync::Arc};
 use pkm_core::{EditError, Note, Revision};
 use pkm_retrieval::PassageEmbedder;
 use pkm_vault_fs::{
-    Backlink, BatchRequest, Citation, DenseState, IndexStatus, ListKind, NoteMetadata, NoteRange,
-    TaskQuery, TaskStateFilter, Vault, VaultError,
+    Backlink, BatchRequest, Citation, DenseState, FileAuditLog, FolderScope, IndexStatus, ListKind,
+    NoteMetadata, NoteRange, TaskQuery, TaskStateFilter, Vault, VaultError,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -45,6 +45,9 @@ struct EditNote {
     /// Exclusive UTF-8 byte offset in the returned source.
     end_byte: usize,
     replacement: String,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -174,6 +177,7 @@ fn index_after_write(vault: &Arc<Vault>, paths: Vec<String>) -> Option<IndexStat
 #[derive(Clone)]
 struct Server {
     vault: Arc<Vault>,
+    allow_write: bool,
     tool_router: ToolRouter<Self>,
 }
 
@@ -194,8 +198,28 @@ impl Server {
         }
         Self {
             vault: Arc::new(vault),
+            allow_write,
             tool_router,
         }
+    }
+
+    #[tool(
+        description = "Describe what this client may do: the folders it may read and write (null means the whole vault), whether edits are enabled, whether batches are available, and whether writes are recorded in an audit log. Paths outside the scopes return out_of_scope; search, lists, tasks, and backlinks never show them.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn vault_access(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = &self.vault;
+        let write_scope = vault
+            .write_scope()
+            .or(vault.read_scope())
+            .map(FolderScope::folders);
+        Ok(CallToolResult::structured(json!({
+            "read_scope": vault.read_scope().map(FolderScope::folders),
+            "write_scope": if self.allow_write { json!(write_scope) } else { json!([]) },
+            "can_write": self.allow_write,
+            "can_batch": self.allow_write && vault.can_batch(),
+            "audited": vault.is_audited(),
+        })))
     }
 
     #[tool(
@@ -458,11 +482,12 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
-                .edit_note_with_receipt(
+                .edit_note_with_reason(
                     &edit.path,
                     revision,
                     edit.start_byte..edit.end_byte,
                     &edit.replacement,
+                    edit.reason.as_deref(),
                 )
                 .map(|receipt| {
                     let status = index_after_write(&vault, vec![edit.path.clone()]);
@@ -504,24 +529,57 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
     Ok(CallToolResult::structured_error(error))
 }
 
-fn arguments() -> io::Result<(PathBuf, bool)> {
-    let invalid = || {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "usage: pkm-mcp VAULT [--allow-write]",
-        )
-    };
+struct Arguments {
+    vault: PathBuf,
+    allow_write: bool,
+    read_scope: Vec<String>,
+    write_scope: Vec<String>,
+}
+
+const USAGE: &str =
+    "usage: pkm-mcp VAULT [--allow-write] [--read-scope FOLDER]... [--write-scope FOLDER]...";
+
+fn arguments() -> io::Result<Arguments> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
     let mut args = env::args_os().skip(1);
     let vault = args
         .next()
-        .filter(|value| !value.is_empty() && value != "--allow-write")
+        .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
         .ok_or_else(invalid)?;
-    let allow_write = match args.next() {
-        None => false,
-        Some(flag) if flag == "--allow-write" && args.next().is_none() => true,
-        _ => return Err(invalid()),
+    let mut parsed = Arguments {
+        vault: vault.into(),
+        allow_write: false,
+        read_scope: Vec::new(),
+        write_scope: Vec::new(),
     };
-    Ok((vault.into(), allow_write))
+    while let Some(flag) = args.next() {
+        let mut folder = || {
+            args.next()
+                .and_then(|value| value.into_string().ok())
+                .ok_or_else(invalid)
+        };
+        match flag.to_str() {
+            Some("--allow-write") if !parsed.allow_write => parsed.allow_write = true,
+            Some("--read-scope") => parsed.read_scope.push(folder()?),
+            Some("--write-scope") => parsed.write_scope.push(folder()?),
+            _ => return Err(invalid()),
+        }
+    }
+    if !parsed.write_scope.is_empty() && !parsed.allow_write {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--write-scope needs --allow-write",
+        ));
+    }
+    Ok(parsed)
+}
+
+fn scope(folders: &[String]) -> Result<Option<FolderScope>, VaultError> {
+    if folders.is_empty() {
+        Ok(None)
+    } else {
+        FolderScope::new(folders).map(Some)
+    }
 }
 
 /// Loads the default embedding model; see [`pkm_embed::open_default`].
@@ -537,15 +595,27 @@ fn load_embedder() -> Option<Arc<dyn PassageEmbedder>> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (path, allow_write) = arguments()?;
+    let Arguments {
+        vault: path,
+        allow_write,
+        read_scope,
+        write_scope,
+    } = arguments()?;
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
     let index_dir = pkm_vault_fs::default_index_dir(&path);
     let vault = Vault::open_session(
-        path,
+        path.clone(),
         session_state("PKM_BATCH_STATE"),
         session_state("PKM_TEST_RECOVERY_STATE"),
     )?;
     let mut vault = vault;
+    vault.set_scopes(scope(&read_scope)?, scope(&write_scope)?)?;
+    if let Some(log) = env::var_os("PKM_AUDIT_LOG").filter(|_| allow_write) {
+        let log = FileAuditLog::open(PathBuf::from(log), &path)?;
+        let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "mcp".into());
+        eprintln!("pkm-mcp: recording writes in {}", log.path().display());
+        vault.set_audit(Arc::new(log), &client, &pkm_vault_fs::vault_id(&path));
+    }
     if let Some(embedder) = load_embedder() {
         vault.set_embedder(embedder);
         if let Some(dir) = index_dir {

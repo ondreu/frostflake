@@ -252,11 +252,17 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     let (path, allow_write) = arguments()?;
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
     let index_dir = pkm_vault_fs::default_index_dir(&path);
-    let vault = Vault::open_session(
-        path,
+    let mut vault = Vault::open_session(
+        path.clone(),
         session_state("PKM_BATCH_STATE"),
         session_state("PKM_TEST_RECOVERY_STATE"),
     )?;
+    if let Some(log) = session_state("PKM_AUDIT_LOG") {
+        let log = pkm_vault_fs::FileAuditLog::open(log, &path)?;
+        let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "desktop".into());
+        eprintln!("pkm-desktop: recording writes in {}", log.path().display());
+        vault.set_audit(Arc::new(log), &client, &pkm_vault_fs::vault_id(&path));
+    }
     let vault = Arc::new(with_search_model(vault, index_dir));
     warm_search_index(&vault);
     with_commands(tauri::Builder::default())
