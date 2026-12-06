@@ -19,3 +19,5 @@ The design draft provides a starting point. See `plan.md` for current decisions 
 Desktop and MCP both write through the shared core. Open and index external vaults read-only. Verify edits on a synthetic vault, including byte preservation outside the edited range and changes made externally. State which verification scenarios ran before marking a change complete.
 
 For Linux recovery verification, launch both clients with `--allow-write` against the same synthetic vault and point `PKM_TEST_RECOVERY_STATE` to the same private directory on the vault's filesystem. This variable enables batching and recovery together. Use the recovery ID to review the saved versions. Acknowledge only the versions that were inspected and retain the recovery files.
+
+Delegate native desktop builds and window tests to Iris when the session container lacks WebKitGTK, and record which runs she performed. Iris runs tasks with her own tools only. Do not ask her to make paid model calls (for example through OpenRouter) unless the user approves them.

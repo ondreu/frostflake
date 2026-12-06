@@ -1,7 +1,6 @@
 use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
-use pkm_embed::{Embedder, SNOWFLAKE_ARCTIC_EMBED_XS};
 use pkm_retrieval::PassageEmbedder;
 use pkm_vault_fs::{BatchRequest, Citation, Vault, VaultError};
 use rmcp::{
@@ -315,20 +314,10 @@ fn arguments() -> io::Result<(PathBuf, bool)> {
     Ok((vault.into(), allow_write))
 }
 
-/// Loads the default embedding model from `PKM_MODEL_CACHE` (default
-/// `~/.cache/rust-pkm-models`). Never downloads: fetch it first with
-/// `scripts/fetch_model.sh`. `PKM_SEARCH=bm25` keeps search lexical.
+/// Loads the default embedding model; see [`pkm_embed::open_default`].
 fn load_embedder() -> Option<Arc<dyn PassageEmbedder>> {
-    if env::var_os("PKM_SEARCH").is_some_and(|value| value == "bm25") {
-        return None;
-    }
-    let cache = env::var_os("PKM_MODEL_CACHE")
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache/rust-pkm-models"))
-        })?;
-    match Embedder::open(&SNOWFLAKE_ARCTIC_EMBED_XS, &cache) {
-        Ok(embedder) => Some(Arc::new(embedder)),
+    match pkm_embed::open_default() {
+        Ok(embedder) => embedder.map(|embedder| Arc::new(embedder) as Arc<dyn PassageEmbedder>),
         Err(error) => {
             eprintln!("pkm-mcp: no embedding model, search uses BM25: {error}");
             None

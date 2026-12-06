@@ -217,6 +217,28 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     ])
 }
 
+/// Enables hybrid search when the default model is cached (shared with MCP
+/// through `pkm_embed::open_default`); otherwise search stays BM25.
+fn with_search_model(mut vault: Vault) -> Vault {
+    match pkm_embed::open_default() {
+        Ok(Some(embedder)) => vault.set_embedder(Arc::new(embedder)),
+        Ok(None) => {}
+        Err(error) => eprintln!("pkm-desktop: no embedding model, search uses BM25: {error}"),
+    }
+    eprintln!("pkm-desktop: search ranking {}", vault.ranking());
+    vault
+}
+
+/// Embeds the vault in the background so the first search does not wait.
+fn warm_search_index(vault: &Arc<Vault>) {
+    let vault = Arc::clone(vault);
+    std::thread::spawn(move || match vault.warm_index() {
+        Ok(count) if count > 0 => eprintln!("pkm-desktop: embedded {count} passages"),
+        Ok(_) => {}
+        Err(error) => eprintln!("pkm-desktop: embedding failed, search uses BM25: {error}"),
+    });
+}
+
 /// Desktop entry point: `pkm-desktop VAULT [--allow-write]`.
 pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     let (path, allow_write) = arguments()?;
@@ -226,9 +248,11 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         session_state("PKM_BATCH_STATE"),
         session_state("PKM_TEST_RECOVERY_STATE"),
     )?;
+    let vault = Arc::new(with_search_model(vault));
+    warm_search_index(&vault);
     with_commands(tauri::Builder::default())
         .manage(Session {
-            vault: Arc::new(vault),
+            vault,
             allow_write,
         })
         .run(tauri::generate_context!())?;

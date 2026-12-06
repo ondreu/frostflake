@@ -321,3 +321,26 @@ impl pkm_retrieval::PassageEmbedder for Embedder {
             .map_err(|error| error.to_string())
     }
 }
+
+/// The model cache for clients: `PKM_MODEL_CACHE`, else `~/.cache/rust-pkm-models`.
+pub fn default_cache() -> Option<PathBuf> {
+    std::env::var_os("PKM_MODEL_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache/rust-pkm-models"))
+        })
+}
+
+/// Opens the default search model for desktop and MCP from [`default_cache`].
+/// Returns `Ok(None)` when `PKM_SEARCH=bm25` keeps search lexical or no cache
+/// directory is known. Never downloads: fetch the model with
+/// `scripts/fetch_model.sh` first.
+pub fn open_default() -> Result<Option<Embedder>, EmbedError> {
+    if std::env::var_os("PKM_SEARCH").is_some_and(|value| value == "bm25") {
+        return Ok(None);
+    }
+    match default_cache() {
+        Some(cache) => Embedder::open(&SNOWFLAKE_ARCTIC_EMBED_XS, &cache).map(Some),
+        None => Ok(None),
+    }
+}
