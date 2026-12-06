@@ -213,7 +213,11 @@ fn start(
     state: &str,
     vault: &str,
     extra: &[&str],
-) -> (std::process::Child, String, impl Iterator<Item = String> + use<>) {
+) -> (
+    std::process::Child,
+    String,
+    impl Iterator<Item = String> + use<>,
+) {
     let mut child = Command::new(BIN)
         .args([
             "run",
