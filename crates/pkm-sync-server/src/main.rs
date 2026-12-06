@@ -8,6 +8,7 @@
 //!                                   private file (mode 0600) instead
 //!   revoke-device DEVICE
 //!   serve ADDRESS [--allowed-host HOST]...
+//!                                   (also PKM_SYNC_ALLOWED_HOSTS, comma-separated)
 //!
 //! STATE is a private directory (mode 0700 on Unix) on the server's disk.
 
@@ -117,7 +118,14 @@ async fn main() -> ExitCode {
             let Ok(address) = address.parse::<SocketAddr>() else {
                 return usage();
             };
-            let mut hosts = Vec::new();
+            // PKM_SYNC_ALLOWED_HOSTS (comma-separated) suits containers.
+            let mut hosts: Vec<String> = std::env::var("PKM_SYNC_ALLOWED_HOSTS")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(String::from)
+                .collect();
             let mut options = options.iter();
             while let Some(option) = options.next() {
                 match (option.as_str(), options.next()) {
@@ -151,7 +159,8 @@ async fn serve(server: std::sync::Arc<Server>, address: SocketAddr) -> ExitCode 
         listener.local_addr().unwrap_or(address)
     );
     // Ctrl-C, or SIGTERM from systemd or a container runtime.
-    let shutdown = async {
+    let stopping = server.clone();
+    let shutdown = async move {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{SignalKind, signal};
@@ -169,6 +178,7 @@ async fn serve(server: std::sync::Arc<Server>, address: SocketAddr) -> ExitCode 
         }
         #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
+        stopping.stop_waiting();
     };
     match axum::serve(listener, router(server))
         .with_graceful_shutdown(shutdown)

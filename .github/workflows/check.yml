@@ -29,3 +29,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run every rootless check
         run: scripts/check.sh
+
+  docker:
+    # The self-hosting image and Compose file (scripts/docker_sync_server.py).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the client and the image
+        run: |
+          cargo build --locked -p pkm-sync-native
+          docker build -f Dockerfile.sync-server -t rust-pkm-sync-server .
+          docker pull -q caddy:2
+          docker pull -q debian:bookworm-slim
+      - name: Check the image and the Compose file with Caddy
+        run: python3 scripts/docker_sync_server.py target/debug

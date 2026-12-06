@@ -49,8 +49,9 @@ class Server:
         self.port = int(re.search(r":(\d+)$", line.strip()).group(1))
 
     def stop(self):
-        self.process.terminate()
-        self.process.wait(timeout=30)
+        if self.process.poll() is None:
+            self.process.terminate()
+            self.process.wait(timeout=30)
 
 
 class Client:
@@ -227,6 +228,24 @@ def main(binary):
             peer.push(version(hex_id(), None, [blob]))
             assert event() == {"event": "seq", "id": "7", "data": "7"}
             assert time.monotonic() - started < 2
+
+            # SIGTERM (docker stop) ends open long polls and SSE streams at
+            # once instead of waiting for them.
+            polled = {}
+            def poll():
+                try:
+                    polled["status"] = client.request("GET", "/changes?after=7&wait=25")[0]
+                except Exception as error:  # a closed connection is fine too
+                    polled["status"] = repr(error)
+            poller = threading.Thread(target=poll)
+            poller.start()
+            time.sleep(0.5)
+            started = time.monotonic()
+            server.process.terminate()
+            server.process.wait(timeout=10)
+            stopped = time.monotonic() - started
+            poller.join(timeout=10)
+            assert stopped < 3 and "status" in polled, (stopped, polled)
             connection.close()
         finally:
             server.stop()
@@ -242,7 +261,7 @@ def main(binary):
         finally:
             server.stop()
     print("Sync server smoke passed: auth, Host, blobs, push, replay, conflict, groups, "
-          "paging, rewound history, long poll, SSE, restart")
+          "paging, rewound history, long poll, SSE, prompt shutdown, restart")
 
 
 if __name__ == "__main__":

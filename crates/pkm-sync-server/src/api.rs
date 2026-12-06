@@ -38,6 +38,9 @@ pub struct Server {
     store: Store,
     events: Mutex<HashMap<VaultId, broadcast::Sender<u64>>>,
     allowed_hosts: Vec<String>,
+    /// Set once the process is stopping: open long polls and event streams
+    /// end at once, so a graceful shutdown does not wait for them.
+    stopping: tokio::sync::watch::Sender<bool>,
 }
 
 impl Server {
@@ -57,7 +60,21 @@ impl Server {
             store,
             events: Mutex::new(HashMap::new()),
             allowed_hosts: hosts,
+            stopping: tokio::sync::watch::Sender::new(false),
         })
+    }
+
+    /// Ends open long polls and event streams; call it when shutdown starts.
+    pub fn stop_waiting(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    /// Resolves once [`Server::stop_waiting`] was called.
+    fn stopped(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut receiver = self.stopping.subscribe();
+        async move {
+            let _ = receiver.wait_for(|stopping| *stopping).await;
+        }
     }
 
     pub fn store(&self) -> &Store {
@@ -255,7 +272,10 @@ async fn changes(
         if !page.versions.is_empty() || page.rewound || wait.is_zero() {
             return Ok(page);
         }
-        let _ = tokio::time::timeout(wait, receiver.recv()).await;
+        tokio::select! {
+            _ = tokio::time::timeout(wait, receiver.recv()) => {}
+            () = server.stopped() => {}
+        }
         read(&server).await
     };
     match result.await {
@@ -278,7 +298,12 @@ async fn events(
         Ok(sequence) => sequence,
         Err(response) => return response,
     };
-    Sse::new(sequence_events(server, vault, current, receiver))
+    let stopped = server.stopped();
+    let events = futures_util::StreamExt::take_until(
+        sequence_events(server, vault, current, receiver),
+        stopped,
+    );
+    Sse::new(events)
         .keep_alive(KeepAlive::new().interval(HEARTBEAT).text("heartbeat"))
         .into_response()
 }

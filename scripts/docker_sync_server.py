@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""The self-hosting setup: the sync server image and the Compose file with
+Caddy, on synthetic vaults.
+
+Example: python3 scripts/docker_sync_server.py target/debug
+
+Needs a running Docker daemon with Compose, the image built as
+`rust-pkm-sync-server` (docker build -f Dockerfile.sync-server -t
+rust-pkm-sync-server .), and `pkm-sync-client` in the given directory.
+
+It checks the image alone: it runs as a non-root user with a private /data,
+admin commands run through `docker exec`, tokens printed there do not reach
+`docker logs`, PKM_SYNC_ALLOWED_HOSTS admits its host and refuses others, two
+clients sync through it byte for byte, `docker stop` with an open long poll
+is prompt, and the data survives a restart. Then the Compose file: with
+SYNC_HOST=localhost and SYNC_TLS=internal, Caddy serves HTTPS with its own
+CA, a client with that CA as --ca-file syncs and a client without it is
+refused, an edit arrives through Caddy's long poll, and the backup commands
+from docs/self-hosting.md produce an archive with the database and blobs.
+"""
+
+import http.client
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+IMAGE = "rust-pkm-sync-server"
+COMPOSE = Path(__file__).resolve().parent.parent / "deploy/sync-server/compose.yaml"
+NOTE = "Daily/2026-12-06.md"
+TEXT = "﻿# Daily\r\n\r\nCheck the pump.\r\n".encode()
+
+
+def docker(*args, check=True, env=None):
+    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=300,
+                            env=env)
+    if check and result.returncode != 0:
+        raise AssertionError(f"docker {' '.join(args)}: {result.stderr}")
+    return result
+
+
+def request(port, path, host):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=40)
+    connection.request("GET", path, headers={"Host": host})
+    response = connection.getresponse()
+    response.read()
+    return response.status
+
+
+class Devices:
+    """Two client devices of one vault, syncing on the host."""
+
+    def __init__(self, client, root, url, vault_id, tokens, key, ca=None):
+        self.commands = {}
+        for name, token in tokens.items():
+            token_file = root / f"{name}.token"
+            token_file.write_text(token)
+            token_file.chmod(0o600)
+            vault = root / name
+            vault.mkdir(exist_ok=True)
+            command = [client, str(vault), "--state", str(root / f"{name}.sync"),
+                       "--server", url, "--vault-id", vault_id, "--token-file",
+                       str(token_file), "--key-file", str(key), "--device", name]
+            if ca:
+                command += ["--ca-file", str(ca)]
+            self.commands[name] = (vault, command)
+
+    def vault(self, name):
+        return self.commands[name][0]
+
+    def sync(self, name, expect_ok=True, extra=()):
+        result = subprocess.run([*self.commands[name][1], *extra], capture_output=True,
+                                text=True, timeout=120, env=no_proxy())
+        if expect_ok:
+            assert result.returncode == 0, (name, result.stdout, result.stderr)
+            return json.loads(result.stdout.strip().splitlines()[-1])
+        return result
+
+
+def no_proxy():
+    env = dict(os.environ)
+    env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
+    return env
+
+
+def admin(container, *args):
+    return docker("exec", container, "pkm-sync-server", "/data", *args).stdout
+
+
+def setup_vault(container, root, client):
+    vault_id = admin(container, "create-vault").strip()
+    tokens = {}
+    for name in ("Laptop", "Phone"):
+        out = admin(container, "add-device", vault_id, name)
+        tokens[name] = re.search(r"^token (\w+)$", out, re.M).group(1)
+    key = root / "vault.key"
+    if not key.exists():
+        subprocess.run([client, "new-key", str(key)], check=True)
+    return vault_id, tokens, key
+
+
+def image_checks(client, root):
+    container = "pkm-sync-check"
+    volume = "pkm-sync-check-data"
+    docker("rm", "-f", container, check=False)
+    docker("volume", "rm", "-f", volume, check=False)
+    try:
+        docker("run", "-d", "--name", container, "-p", "127.0.0.1::8080",
+               "-e", "PKM_SYNC_ALLOWED_HOSTS=sync.example.internal",
+               "-v", f"{volume}:/data", IMAGE)
+        port = int(docker("port", container, "8080").stdout.strip().rsplit(":", 1)[1])
+        time.sleep(0.5)
+        user, mode = docker("exec", container, "sh", "-c",
+                            "id -u; stat -c %a /data").stdout.split()
+        assert user == "10001" and mode == "700", (user, mode)
+
+        vault_id, tokens, key = setup_vault(container, root, client)
+        assert request(port, f"/v1/vaults/{vault_id}/heads", "sync.example.internal") == 404  # no token: as if absent
+        assert request(port, f"/v1/vaults/{vault_id}/heads", "evil.example") == 421
+
+        devices = Devices(client, root, f"http://127.0.0.1:{port}", vault_id, tokens, key)
+        laptop, phone = devices.vault("Laptop"), devices.vault("Phone")
+        (laptop / "Daily").mkdir()
+        (laptop / NOTE).write_bytes(TEXT)
+        assert devices.sync("Laptop")["pushed"] == 1
+        assert devices.sync("Phone")["pulled"] == 1
+        assert (phone / NOTE).read_bytes() == TEXT
+
+        # docker stop is prompt even with a long poll open.
+        token = tokens["Phone"]
+        def poll():
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=40)
+            try:
+                connection.request("GET", f"/v1/vaults/{vault_id}/changes?after=1&wait=25",
+                                   headers={"Authorization": f"Bearer {token}"})
+                connection.getresponse().read()
+            except OSError:
+                pass
+        poller = threading.Thread(target=poll)
+        poller.start()
+        time.sleep(0.5)
+        started = time.monotonic()
+        docker("stop", container)
+        stopped = time.monotonic() - started
+        poller.join(timeout=30)
+        assert stopped < 5, stopped
+        logs = docker("logs", container).stdout + docker("logs", container).stderr
+        assert all(token not in logs for token in tokens.values())
+
+        # The data survives a restart.
+        docker("start", container)
+        port = int(docker("port", container, "8080").stdout.strip().rsplit(":", 1)[1])
+        time.sleep(0.5)
+        devices = Devices(client, root, f"http://127.0.0.1:{port}", vault_id, tokens, key)
+        (phone / NOTE).write_bytes(TEXT.replace(b"pump", b"valve"))
+        assert devices.sync("Phone")["pushed"] == 1
+        assert devices.sync("Laptop")["pulled"] == 1
+        assert (laptop / NOTE).read_bytes() == TEXT.replace(b"pump", b"valve")
+        return stopped
+    finally:
+        docker("rm", "-f", container, check=False)
+        docker("volume", "rm", "-f", volume, check=False)
+
+
+def compose_checks(client, root):
+    project = "pkm-sync-compose-check"
+    env = dict(os.environ, SYNC_HOST="localhost", SYNC_TLS="internal")
+    compose = ["compose", "-f", str(COMPOSE), "-p", project]
+    # Publish Caddy on free local ports instead of 80 and 443.
+    override = root / "override.yaml"
+    override.write_text("services:\n  caddy:\n    ports: !override\n"
+                        "      - \"127.0.0.1::443\"\n")
+    compose += ["-f", str(override)]
+    try:
+        docker(*compose, "up", "-d", "--no-build", env=env)
+        port = int(docker(*compose, "port", "caddy", "443", env=env)
+                   .stdout.strip().rsplit(":", 1)[1])
+        container = docker(*compose, "ps", "-q", "sync", env=env).stdout.strip()
+        caddy = docker(*compose, "ps", "-q", "caddy", env=env).stdout.strip()
+        vault_id, tokens, key = setup_vault(container, root, client)
+        ca = root / "caddy-root.pem"
+        # Caddy creates its CA on the first TLS handshake or at start.
+        deadline = time.monotonic() + 30
+        while True:
+            copied = docker("cp", f"{caddy}:/data/caddy/pki/authorities/local/root.crt",
+                            str(ca), check=False)
+            if copied.returncode == 0:
+                break
+            assert time.monotonic() < deadline, copied.stderr
+            time.sleep(0.5)
+        url = f"https://localhost:{port}"
+        devices = Devices(client, root, url, vault_id, tokens, key, ca=ca)
+        laptop, phone = devices.vault("Laptop"), devices.vault("Phone")
+        (laptop / "Daily").mkdir(exist_ok=True)
+        (laptop / NOTE).write_bytes(TEXT)
+        assert devices.sync("Laptop")["pushed"] == 1
+        assert devices.sync("Phone")["pulled"] == 1
+        assert (phone / NOTE).read_bytes() == TEXT
+
+        untrusting = Devices(client, root / "untrusting", url, vault_id, tokens, key)
+        refused = untrusting.sync("Phone", expect_ok=False)
+        assert refused.returncode != 0 and "certificate" in refused.stdout.lower(), refused
+
+        # An edit arrives through Caddy's long poll.
+        watcher = subprocess.Popen([*devices.commands["Phone"][1], "--watch", "0.2"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   env=no_proxy())
+        try:
+            time.sleep(1)
+            (laptop / NOTE).write_bytes(TEXT.replace(b"pump", b"seal"))
+            started = time.monotonic()
+            devices.sync("Laptop")
+            deadline = started + 10
+            while (phone / NOTE).read_bytes() != TEXT.replace(b"pump", b"seal"):
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            latency = time.monotonic() - started
+        finally:
+            watcher.terminate()
+            watcher.wait(timeout=10)
+
+        # The backup commands from docs/self-hosting.md.
+        docker(*compose, "stop", "sync", env=env)
+        docker("run", "--rm", "-v", f"{project}_sync-data:/data", "-v", f"{root}:/backup",
+               "debian:bookworm-slim", "tar", "-czf", "/backup/sync-data.tar.gz", "-C", "/data",
+               ".")
+        listing = subprocess.run(["tar", "-tzf", str(root / "sync-data.tar.gz")],
+                                 capture_output=True, text=True, check=True).stdout.split()
+        assert "./sync.sqlite3" in listing and "./blobs/" in listing, listing
+        docker(*compose, "start", "sync", env=env)
+        time.sleep(1)
+        devices.sync("Phone")
+        return latency
+    finally:
+        docker(*compose, "down", "-v", env=env, check=False)
+
+
+def main(directory):
+    client = str(Path(directory) / "pkm-sync-client")
+    with tempfile.TemporaryDirectory(prefix="pkm-docker-sync-") as root:
+        root = Path(root)
+        (root / "image").mkdir()
+        (root / "compose").mkdir()
+        (root / "compose/untrusting").mkdir()
+        stopped = image_checks(client, root / "image")
+        latency = compose_checks(client, root / "compose")
+    print(f"Docker sync server passed: non-root private /data, admin via exec, no tokens in "
+          f"logs, allowed hosts, sync, stop in {stopped:.2f} s, restart; Compose with Caddy "
+          f"internal TLS, CA trusted and required, edit through Caddy in {latency:.2f} s, backup")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    main(sys.argv[1])

@@ -1,0 +1,12 @@
+# TLS in front of the sync server. SYNC_TLS is either "internal" (Caddy
+# issues the certificate from its own CA; give clients that CA's root as
+# ca_file, see docs/self-hosting.md) or an email address for a public
+# certificate from Let's Encrypt, which needs SYNC_HOST to be a public DNS
+# name pointing here with ports 80 and 443 open.
+{$SYNC_HOST} {
+	tls {$SYNC_TLS}
+	reverse_proxy sync:8080 {
+		# Pass events and long polls through at once.
+		flush_interval -1
+	}
+}

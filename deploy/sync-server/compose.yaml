@@ -1,0 +1,46 @@
+# Rust PKM sync server behind Caddy. See docs/self-hosting.md.
+#
+#   1. Set SYNC_HOST in .env (next to this file) to the name clients use,
+#      such as sync.example.com (public, with a DNS record pointing here) or
+#      a LAN name or IP address.
+#   2. Set SYNC_TLS in .env: "internal", or an email address for Let's
+#      Encrypt.
+#   3. docker compose up -d
+services:
+  sync:
+    image: rust-pkm-sync-server
+    build:
+      context: ../..
+      dockerfile: Dockerfile.sync-server
+    restart: unless-stopped
+    environment:
+      # Host names the server answers to, besides localhost.
+      PKM_SYNC_ALLOWED_HOSTS: ${SYNC_HOST:?set SYNC_HOST in .env}
+    volumes:
+      - sync-data:/data
+    # Not published: only Caddy reaches it.
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - sync
+    environment:
+      SYNC_HOST: ${SYNC_HOST}
+      # "internal" for a private CA (LAN), or your email address for a
+      # public certificate from Let's Encrypt.
+      SYNC_TLS: ${SYNC_TLS:?set SYNC_TLS in .env}
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  sync-data:
+  caddy-data:
+  caddy-config:

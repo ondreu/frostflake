@@ -1,0 +1,25 @@
+# The sync server for self-hosting. Build from the repository root:
+#
+#   docker build -f Dockerfile.sync-server -t rust-pkm-sync-server .
+#
+# See docs/self-hosting.md. The server speaks plain HTTP on port 8080; put a
+# reverse proxy with TLS (such as Caddy, deploy/sync-server/) in front of it.
+FROM rust:1.100.1-slim-bookworm AS build
+RUN --mount=type=bind,target=/src --mount=type=secret,id=cargo_ca \
+    if [ -f /run/secrets/cargo_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/cargo_ca; fi \
+    && cargo build --manifest-path /src/Cargo.toml --target-dir /tmp/pkm-target --locked --release -p pkm-sync-server \
+    && install /tmp/pkm-target/release/pkm-sync-server /usr/local/bin/pkm-sync-server \
+    && rm -rf /tmp/pkm-target
+
+FROM debian:bookworm-slim
+COPY --from=build /usr/local/bin/pkm-sync-server /usr/local/bin/pkm-sync-server
+# The state directory must be private to the server's user. A named volume
+# copies this owner and mode; a bind mount needs `chown 10001:10001` and
+# `chmod 700` on the host folder.
+RUN mkdir -m 700 /data && chown 10001:10001 /data
+USER 10001:10001
+VOLUME /data
+EXPOSE 8080
+# Admin commands: docker exec CONTAINER pkm-sync-server /data create-vault
+ENTRYPOINT ["/usr/local/bin/pkm-sync-server", "/data"]
+CMD ["serve", "0.0.0.0:8080"]
