@@ -18,6 +18,7 @@ use staging::StagedFile;
 mod access;
 mod audit;
 mod batch;
+mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
 mod listing;
@@ -37,6 +38,7 @@ pub use batch::{
     BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
     PreviewOutcome,
 };
+pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use pkm_retrieval::metadata::Task;
