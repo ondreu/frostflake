@@ -227,6 +227,14 @@ already does this, and there is no shared vault key to rotate:
   part way, including between membership and notes). It fails when the
   membership check is skipped, and when notes travel before membership and
   a connection drops between the two.
+- Iris's review found a hole the test above did not reach: the stolen
+  device re-adds itself before it hears of its removal. The removal had not
+  seen that addition, so the observed-remove set kept the device. Now an
+  addition signed by a device that is being removed concurrently never
+  counts, also when it would keep its signer a member (test
+  `a_stolen_device_cannot_keep_itself_by_re_adding_itself`, which fails
+  without the fix). The cost: an approval a device made while someone was
+  removing it must be repeated after the recovery kit restores it.
 - So the transport must keep that order: membership operations complete,
   then the membership check, then notes, all on the same authenticated
   connection. A connection that drops during membership sends no notes.
