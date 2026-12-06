@@ -140,8 +140,10 @@ try {
   laptopSync();
 
   // The browser joins the vault through the provisional sync panel.
-  page.browser = await playwright[options.browser].launch();
-  const context = await page.browser.newContext();
+  // A persistent profile, as a real browser has: some engines (WebKit)
+  // offer OPFS only to persistent storage.
+  const context = await playwright[options.browser].launchPersistentContext(join(work, "profile"));
+  page.browser = context;
   // Every Content Security Policy violation, in every page.
   await context.addInitScript(() => {
     window.cspViolations = [];
@@ -152,6 +154,10 @@ try {
   const consoleErrors = [];
   tab.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
   await tab.goto(`${origin}/`);
+  // Sync needs OPFS; say why instead of timing out when the browser fell back.
+  const storage = await until("the app", () => tab.evaluate(() => window.pkmSpike &&
+    { kind: window.pkmSpike.store.kind, reason: window.pkmSpike.fallbackReason }));
+  assert.equal(storage.kind, "opfs", `sync needs OPFS; this browser fell back: ${storage.reason}`);
   await tab.locator(".sync-settings").fill(JSON.stringify({
     server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key,
   }));
