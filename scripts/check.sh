@@ -9,8 +9,9 @@
 #
 # Each harness prints its own "passed" line; the script stops at the first
 # failure. Checks that need root, a display, or other machines (power-cut
-# runs with dm-flakey, the full-disk harness, desktop window tests, NAS
-# runs) are listed in docs/verification.md.
+# runs with dm-flakey, the full-disk harness, desktop window tests, browser
+# tests, NAS runs) are listed in docs/verification.md. The frontend step
+# needs wasm-bindgen, the version in Cargo.lock.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,8 +23,8 @@ step "clippy"
 cargo clippy --locked --workspace --all-targets -- -D warnings
 step "tests"
 cargo test --locked --workspace
-step "wasm (pkm-sync, pkm-web)"
-cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web
+step "wasm (pkm-sync, pkm-web, pkm-sync-web)"
+cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web -p pkm-sync-web
 if rustup target list --installed 2>/dev/null | grep -q x86_64-pc-windows-gnu \
     && command -v x86_64-w64-mingw32-gcc >/dev/null; then
   step "windows"
@@ -60,6 +61,8 @@ python3 scripts/power_cut.py "$bin" --cut kill --rounds 2
 
 if command -v npm >/dev/null; then
   step "frontend type checks"
+  # The web app imports the sync module's generated bindings.
+  npm --prefix apps/web run sync-wasm
   for app in apps/desktop apps/web; do
     [[ -d "$app/node_modules" ]] || npm --prefix "$app" ci --no-audit --no-fund
     (cd "$app" && npx tsc --noEmit)

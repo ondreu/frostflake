@@ -22,7 +22,7 @@ function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
 }
 
 /** A note host backed by browser storage and the shared core compiled to WebAssembly. */
-export function browserHost(store: NoteStore): NoteHost {
+export function browserHost(store: NoteStore, onWrite: () => void = () => {}): NoteHost {
   return {
     async capabilities() {
       return { write: true, batch: false, recover: false, search: false };
@@ -42,7 +42,10 @@ export function browserHost(store: NoteStore): NoteHost {
       } catch (error) {
         throw failed("storage_failed", `The browser could not save the note. The draft is kept. ${describe(error)}`);
       }
-      if (result.ok) return snapshot(path, result.bytes, result.revision);
+      if (result.ok) {
+        onWrite();
+        return snapshot(path, result.bytes, result.revision);
+      }
       if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
       throw failed(result.error, messages[result.error]);
     },

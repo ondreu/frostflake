@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# The web app in a real browser (CI job `web`): the storage spike against
+# native pkm-mcp, and sync through a local sync server with a native client.
+# Needs wasm-bindgen (the version in Cargo.lock) and Playwright with Chromium.
+#
+#   scripts/web_checks.sh [--browser chromium|firefox|webkit]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
+[[ -d apps/web/node_modules ]] || npm --prefix apps/web ci --no-audit --no-fund
+npm --prefix apps/web run build
+node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
+node scripts/web_sync.mjs target/debug "$@"

@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+// Syncs the web app (OPFS, the sync engine in WebAssembly) with a native
+// client through a local pkm-sync-server, on a synthetic vault.
+//
+// Example, from the repository root:
+//   cargo build --locked -p pkm-sync-server -p pkm-sync-native
+//   npm --prefix apps/web ci && npm --prefix apps/web run build
+//   node scripts/web_sync.mjs target/debug [--browser chromium|firefox]
+//
+// Checks: the first pull into the browser (exact bytes, including a BOM
+// note and a binary attachment), a browser edit reaching the native vault,
+// a native edit reaching the browser through the long poll, an offline
+// browser that keeps its edit and retries, a conflict kept as a copy on
+// both sides, and that tokens and keys never appear in the page's status.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values: options, positionals } = parseArgs({
+  allowPositionals: true,
+  options: { browser: { type: "string", default: "chromium" } },
+});
+const playwright = createRequire(import.meta.url)("playwright");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const bin = resolve(positionals[0] ?? "target/debug");
+const dist = join(root, "apps/web/dist");
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function until(what, check, timeoutMs = 20_000) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+function serveDist() {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+  const server = createServer(async (request, response) => {
+    const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
+    if (!path.startsWith(dist) || !(await stat(path).catch(() => null))?.isFile()) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+    createReadStream(path).pipe(response);
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+class SyncServer {
+  constructor(state, origin, port = 0) {
+    this.process = spawn(join(bin, "pkm-sync-server"),
+      [state, "serve", `127.0.0.1:${port}`, "--allowed-origin", origin], { stdio: ["ignore", "ignore", "pipe"] });
+    this.lines = createInterface({ input: this.process.stderr });
+  }
+  async port() {
+    for await (const line of this.lines) {
+      const match = line.match(/:(\d+)$/);
+      if (match) return Number(match[1]);
+    }
+    throw new Error("the sync server did not start");
+  }
+  async stop() {
+    if (this.process.exitCode !== null) return;
+    this.process.kill("SIGTERM");
+    await new Promise((done) => this.process.once("exit", done));
+  }
+}
+
+async function files(folder) {
+  const result = {};
+  async function walk(directory) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else result[relative(folder, path).split("\\").join("/")] = await readFile(path);
+    }
+  }
+  await walk(folder);
+  return result;
+}
+
+const work = await mkdtemp(join(tmpdir(), "pkm-web-sync-"));
+const page = { browser: null };
+let syncServer;
+let web;
+try {
+  // Synthetic vault on the native device.
+  const laptop = join(work, "laptop");
+  await mkdir(join(laptop, "Projects"), { recursive: true });
+  await mkdir(join(laptop, "Attachments"), { recursive: true });
+  const notes = {
+    "Projects/Atlas.md": "# Atlas\n\nStatus: drafting the river survey.\n",
+    "Inbox/BOM note.md": "\uFEFF# BOM note\n\nKeeps its byte order mark.\n",
+    "Daily/2026-12-06.md": "# 2026-12-06\n\n- [ ] Call Mira about the survey\n",
+  };
+  for (const [path, text] of Object.entries(notes)) {
+    await mkdir(dirname(join(laptop, path)), { recursive: true });
+    await writeFile(join(laptop, path), text);
+  }
+  const picture = Buffer.from(Array.from({ length: 70_000 }, (_, index) => (index * 31) % 256));
+  await writeFile(join(laptop, "Attachments/map.png"), picture);
+
+  web = await serveDist();
+  const origin = `http://localhost:${web.address().port}`;
+  const state = join(work, "server");
+  await mkdir(state, { mode: 0o700 });
+  const admin = (...args) => execFileSync(join(bin, "pkm-sync-server"), [state, ...args], { encoding: "utf8" });
+  const vault = admin("create-vault").trim().split(/\s+/).pop();
+  const device = (name) => admin("add-device", vault, name).match(/^token (\w+)$/m)[1];
+  const laptopToken = device("laptop");
+  const browserToken = device("browser");
+  syncServer = new SyncServer(state, origin);
+  const port = await syncServer.port();
+  const serverUrl = `http://127.0.0.1:${port}`;
+
+  const secrets = join(work, "secrets");
+  await mkdir(secrets, { mode: 0o700 });
+  execFileSync(join(bin, "pkm-sync-client"), ["new-key", join(secrets, "vault.key")]);
+  const key = (await readFile(join(secrets, "vault.key"), "utf8")).trim();
+  await writeFile(join(secrets, "laptop.token"), laptopToken, { mode: 0o600 });
+  await chmod(join(secrets, "laptop.token"), 0o600);
+  const laptopSync = () => JSON.parse(execFileSync(join(bin, "pkm-sync-client"), [laptop,
+    "--state", join(work, "laptop.sync"), "--server", serverUrl, "--vault-id", vault,
+    "--token-file", join(secrets, "laptop.token"), "--key-file", join(secrets, "vault.key"),
+    "--device", "laptop"], { encoding: "utf8" }).trim().split("\n").pop());
+  laptopSync();
+
+  // The browser joins the vault through the provisional sync panel.
+  page.browser = await playwright[options.browser].launch();
+  const tab = await page.browser.newPage();
+  const consoleErrors = [];
+  tab.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
+  await tab.goto(`${origin}/`);
+  await tab.locator(".sync-settings").fill(JSON.stringify({
+    server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key,
+  }));
+  await tab.getByRole("button", { name: "Start sync" }).click();
+  const status = () => tab.evaluate(() => window.pkmSpike.sync?.current() ?? null);
+  const browserFiles = () => tab.evaluate(async () => {
+    const { store } = window.pkmSpike;
+    const result = {};
+    for (const { path } of await store.files()) result[path] = Array.from(await store.readBytes(path));
+    return result;
+  }).then((entries) => Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)])));
+  const sameFiles = async () => {
+    const [ours, theirs] = await Promise.all([browserFiles(), files(laptop)]);
+    const digest = (all) => JSON.stringify(Object.entries(all).map(([path, bytes]) => [path, sha256(bytes)]).sort());
+    return digest(ours) === digest(theirs);
+  };
+
+  // 1. First pull: the browser holds the laptop's exact bytes.
+  await until("the first pull", async () => (await status())?.state === "idle" && sameFiles()).catch(async (error) => {
+    console.error(JSON.stringify(await status()), consoleErrors, Object.keys(await browserFiles()), Object.keys(await files(laptop)));
+    throw error;
+  });
+  const first = await browserFiles();
+  assert.deepEqual(first["Inbox/BOM note.md"], Buffer.from(notes["Inbox/BOM note.md"]));
+  assert.deepEqual(first["Attachments/map.png"], picture);
+
+  // 2. A browser edit, through the same revision-checked write path as the
+  // editor, reaches the laptop.
+  const editInBrowser = (path, find, replacement) => tab.evaluate(async ({ path, find, replacement }) => {
+    const { store, sync } = window.pkmSpike;
+    const note = await store.read(path);
+    const source = new TextDecoder("utf-8", { ignoreBOM: true }).decode(note.bytes);
+    const startByte = new TextEncoder().encode(source.slice(0, source.indexOf(find))).length;
+    const result = await store.edit({ path, expectedRevision: note.revision, startByte,
+      endByte: startByte + new TextEncoder().encode(find).length, replacement });
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    sync.notifyWrite();
+  }, { path, find, replacement });
+  await editInBrowser("Projects/Atlas.md", "drafting", "reviewing");
+  await until("the browser push", async () => {
+    const current = await status();
+    return current.state === "idle" && !current.pending && current.pushed >= 1;
+  });
+  laptopSync();
+  assert.equal(await readFile(join(laptop, "Projects/Atlas.md"), "utf8"),
+    "# Atlas\n\nStatus: reviewing the river survey.\n");
+  // The BOM note's bytes outside any edit stay as they were.
+  assert.deepEqual(await readFile(join(laptop, "Inbox/BOM note.md")), Buffer.from(notes["Inbox/BOM note.md"]));
+
+  // 3. A laptop edit reaches the browser through the long poll, promptly.
+  await writeFile(join(laptop, "Daily/2026-12-06.md"), "# 2026-12-06\n\n- [x] Call Mira about the survey\n");
+  const pushedAt = Date.now();
+  laptopSync();
+  await until("the long poll pull", async () => {
+    const daily = (await browserFiles())["Daily/2026-12-06.md"];
+    return daily?.toString().includes("[x]");
+  }, 10_000);
+  const pullMs = Date.now() - pushedAt;
+  assert.ok(pullMs < 5000, `the browser took ${pullMs} ms to pull a change`);
+
+  // 3b. A write the browser cannot make (a folder holds the note's path)
+  // retries with backoff, even though the long poll keeps reporting the
+  // change, and the note arrives once the path is free.
+  await tab.evaluate(async () => {
+    const origin = await navigator.storage.getDirectory();
+    const vault = await origin.getDirectoryHandle("rust-pkm-spike");
+    await (await vault.getDirectoryHandle("Inbox")).getDirectoryHandle("Blocked.md", { create: true });
+  });
+  await writeFile(join(laptop, "Inbox/Blocked.md"), "# Blocked\n");
+  laptopSync();
+  await until("the failing write", async () => (await status()).state === "retrying");
+  const failingFrom = (await status()).rounds;
+  await sleep(4000);
+  const failedRounds = (await status()).rounds - failingFrom;
+  assert.ok(failedRounds <= 4, `${failedRounds} rounds in 4 s while a write fails`);
+  assert.match((await status()).last_error, /^vault: /);
+  await tab.evaluate(async () => {
+    const origin = await navigator.storage.getDirectory();
+    const vault = await origin.getDirectoryHandle("rust-pkm-spike");
+    await (await vault.getDirectoryHandle("Inbox")).removeEntry("Blocked.md", { recursive: true });
+  });
+  await until("the unblocked note", async () => (await status()).state === "idle" &&
+    (await browserFiles())["Inbox/Blocked.md"]?.toString() === "# Blocked\n", 30_000);
+
+  // 4. Offline: the browser keeps its edit, says so, and retries; the laptop
+  // edits the same line meanwhile and pushes first, so the browser's
+  // version becomes a conflict copy on both devices.
+  await syncServer.stop();
+  await editInBrowser("Projects/Atlas.md", "reviewing", "archiving");
+  await writeFile(join(laptop, "Projects/Atlas.md"), "# Atlas\n\nStatus: publishing the river survey.\n");
+  await until("the browser backing off", async () => {
+    const current = await status();
+    return current.state === "retrying" && current.pending && current.retry_in_seconds >= 2;
+  });
+  const offline = await status();
+  assert.match(offline.last_error, /sync server/);
+  syncServer = new SyncServer(state, origin, port);
+  await syncServer.port();
+  laptopSync();
+  await until("the conflict copy in the browser", async () => {
+    const current = await status();
+    return current.state === "idle" && !current.pending && current.recent_conflicts.length === 1;
+  }, 90_000);
+  const [conflict] = (await status()).recent_conflicts;
+  assert.equal(conflict.note, "Projects/Atlas.md");
+  assert.match(conflict.copy, /^Projects\/Atlas \(conflict, browser, \d{4}-\d\d-\d\d \d\d\.\d\d\)\.md$/);
+  laptopSync();
+  assert.ok(await sameFiles(), "both devices hold the same files after the conflict");
+  const after = await files(laptop);
+  assert.equal(after["Projects/Atlas.md"].toString(), "# Atlas\n\nStatus: publishing the river survey.\n");
+  assert.equal(after[conflict.copy].toString(), "# Atlas\n\nStatus: archiving the river survey.\n");
+
+  // 5. Secrets stay out of everything the page shows.
+  const shown = JSON.stringify(await status()) + (await tab.locator("body").innerText());
+  for (const secret of [browserToken, laptopToken, key]) assert.ok(!shown.includes(secret));
+  assert.deepEqual(consoleErrors.filter((text) => !/Failed to load resource|ERR_CONNECTION_REFUSED/.test(text)), []);
+
+  console.log(`Web sync passed (${options.browser}): first pull with exact bytes (BOM note, ` +
+    `70 KB attachment), browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
+    "backoff while a write fails, offline retry keeping the edit, conflict copy on both devices, no secrets in status or page");
+} finally {
+  await page.browser?.close();
+  await syncServer?.stop();
+  web?.close();
+  await rm(work, { recursive: true, force: true });
+}

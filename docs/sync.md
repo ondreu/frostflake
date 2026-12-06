@@ -270,7 +270,19 @@ the scan is a safety net there.
   no WorkManager job or foreground service in the prototype.
 - **Web.** The core and `pkm-sync` compiled to WASM; the replica in OPFS;
   keys as above. Sync runs while a tab is open; quota and eviction errors
-  reuse the `storage_full` handling.
+  reuse the `storage_full` handling. Built (December 6): `crates/pkm-sync-web`
+  (wasm-bindgen) runs the same engine and API code as native clients; the
+  page supplies a host object (`apps/web/src/sync.ts`) with the OPFS
+  replica, a state folder in OPFS outside the vault (`rust-pkm-sync/`), and
+  `fetch`, and schedules rounds like the native `SyncService` (debounce,
+  long poll, interval, backoff). Writes are revision-checked under the same
+  Web Locks as editor saves. A rename writes the new path before removing
+  the old one, so an interrupted rename can leave both, never neither.
+  Limits for now: OPFS only (the IndexedDB fallback cannot sync), every
+  round hashes every file (no size and time cache yet), the settings are
+  typed into a provisional panel, the server needs a certificate the
+  browser trusts and the app's origin in `PKM_SYNC_ALLOWED_ORIGINS`, and
+  the token and key live in the browser's storage for the origin.
 
 ## Order of work
 

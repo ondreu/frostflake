@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pkm-core", "crates/pkm-vault-fs", "crates/pkm-mcp", "crates/pkm-web", "crates/pkm-embed", "crates/pkm-retrieval", "crates/pkm-sync", "crates/pkm-sync-server", "crates/pkm-sync-native"]
+members = ["crates/pkm-core", "crates/pkm-vault-fs", "crates/pkm-mcp", "crates/pkm-web", "crates/pkm-embed", "crates/pkm-retrieval", "crates/pkm-sync", "crates/pkm-sync-server", "crates/pkm-sync-native", "crates/pkm-sync-web"]
 resolver = "3"
 
 # Inference is unusably slow without optimization; keep debug builds of the

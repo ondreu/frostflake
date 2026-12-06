@@ -1,0 +1,17 @@
+[package]
+name = "pkm-sync-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+getrandom = "0.3"
+js-sys = "0.3"
+pkm-sync = { path = "../pkm-sync" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"

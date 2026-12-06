@@ -24,6 +24,12 @@ export interface NoteStore {
   edit(request: EditRequest): Promise<EditResult>;
 }
 
+/** SHA-256 in hex, the revision of exact bytes. */
+export async function sha256(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function segments(path: string): string[] {
   const parts = path.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) {
@@ -92,6 +98,76 @@ export class OpfsStore implements NoteStore {
 
   put(path: string, bytes: Uint8Array) {
     return this.lock(path, () => this.writeUnlocked(path, bytes));
+  }
+
+  /** Every file with its size, without reading it. */
+  async files(): Promise<{ path: string; size: number }[]> {
+    const files: { path: string; size: number }[] = [];
+    const walk = async (directory: FileSystemDirectoryHandle, prefix: string) => {
+      for await (const [name, handle] of directory.entries()) {
+        if (handle.kind === "directory") await walk(handle as FileSystemDirectoryHandle, `${prefix}${name}/`);
+        else files.push({ path: `${prefix}${name}`, size: (await (handle as FileSystemFileHandle).getFile()).size });
+      }
+    };
+    await walk(this.root, "");
+    return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /** The exact bytes, also of files that are not UTF-8 (attachments). */
+  readBytes(path: string) {
+    return this.lock(path, () => this.bytesUnlocked(path));
+  }
+
+  private async bytesUnlocked(path: string): Promise<Uint8Array | null> {
+    try {
+      const { directory, name } = await this.parent(path, false);
+      return new Uint8Array(await (await (await directory.getFileHandle(name)).getFile()).arrayBuffer());
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "NotFoundError") return null;
+      throw error;
+    }
+  }
+
+  /** Throws unless `path` holds `expected` (a SHA-256), or is absent when `expected` is null. */
+  private async check(path: string, expected: string | null | undefined) {
+    expected ??= null;
+    const current = await this.bytesUnlocked(path);
+    const revision = current === null ? null : await sha256(current);
+    if (revision !== expected) {
+      throw new Error(`${path} changed since sync read it (expected ${expected ?? "no file"})`);
+    }
+  }
+
+  /** Writes `bytes` if the file still has the `expected` revision (null: must not exist). */
+  writeIf(path: string, bytes: Uint8Array, expected: string | null | undefined) {
+    return this.lock(path, async () => {
+      await this.check(path, expected);
+      await this.writeUnlocked(path, bytes);
+    });
+  }
+
+  removeIf(path: string, expected: string) {
+    return this.lock(path, async () => {
+      await this.check(path, expected);
+      const { directory, name } = await this.parent(path, false);
+      await directory.removeEntry(name);
+    });
+  }
+
+  /**
+   * Moves `from` (at revision `expected`) to `to`, which must not exist, by
+   * writing the copy first: an interruption can leave both, never neither.
+   */
+  renameIf(from: string, to: string, expected: string) {
+    const [first, second] = [from, to].sort();
+    return this.lock(first, () => this.lock(second, async () => {
+      await this.check(from, expected);
+      await this.check(to, null);
+      const bytes = (await this.bytesUnlocked(from))!;
+      await this.writeUnlocked(to, bytes);
+      const { directory, name } = await this.parent(from, false);
+      await directory.removeEntry(name);
+    }));
   }
 
   async remove(path: string) {

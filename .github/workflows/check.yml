@@ -27,6 +27,9 @@ jobs:
         with:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
       - name: Run every rootless check
         run: scripts/check.sh
 
@@ -69,3 +72,26 @@ jobs:
           cargo install tauri-driver --locked
       - name: Run the desktop window checks
         run: scripts/desktop_checks.sh
+
+  web:
+    # The web app in Chromium: storage and sync (scripts/web_checks.sh).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+      - name: Install Playwright with Chromium
+        run: |
+          npm install --global playwright@1
+          playwright install --with-deps chromium
+      - name: Run the browser checks
+        run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh

@@ -5,7 +5,49 @@ import { Editor } from "../../desktop/src/editor.tsx";
 import "../../desktop/src/style.css";
 import { browserHost } from "./browser-host.ts";
 import { loadCore } from "./core.ts";
-import { openStore, type NoteStore } from "./storage.ts";
+import { OpfsStore, openStore, type NoteStore } from "./storage.ts";
+import { OpfsSyncState, WebSync, syncHost, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
+
+/** Provisional sync settings and status until the designed UI replaces it. */
+function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSync) => void }) {
+  const [settings, setSettings] = useState("");
+  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [message, setMessage] = useState("");
+  if (!(store instanceof OpfsStore)) {
+    return <section className="vault-panel"><h2>Sync</h2><p>Sync needs OPFS in this browser.</p></section>;
+  }
+  async function start() {
+    try {
+      const parsed = JSON.parse(settings) as SyncSettings;
+      const state = await OpfsSyncState.open(`vault-${parsed.vault_id}`);
+      const sync = new WebSync(parsed, syncHost(store as OpfsStore, state, DEFAULT_MAX_FILE_BYTES));
+      sync.subscribe(() => setStatus(sync.current()));
+      sync.start();
+      onStart(sync);
+      setMessage("");
+    } catch (error) {
+      setMessage(`Sync could not start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return (
+    <section className="vault-panel sync-panel" aria-labelledby="sync-heading">
+      <h2 id="sync-heading">Sync</h2>
+      {status ? (
+        <p className="sync-state" role="status" data-state={status.state} data-pending={status.pending}>
+          {status.state}{status.last_error ? `: ${status.last_error}` : ""}
+        </p>
+      ) : (
+        <>
+          <label>Settings (JSON: server, vault_id, device, token, key)
+            <textarea className="sync-settings" value={settings} onChange={(event) => setSettings(event.target.value)} />
+          </label>
+          <button type="button" onClick={() => void start()}>Start sync</button>
+        </>
+      )}
+      {message && <p role="alert">{message}</p>}
+    </section>
+  );
+}
 
 function NotesPanel({ store, open, busy }: { store: NoteStore; open: (path: string) => Promise<void>; busy: boolean }) {
   const [paths, setPaths] = useState<string[]>([]);
@@ -49,14 +91,19 @@ try {
   const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
   const subtitle = `Storage: ${name}${fallbackReason ? ` (fallback: ${fallbackReason})` : ""}. ` +
     (persisted ? "The browser keeps this storage persistently." : "The browser may clear this storage under pressure.");
-  const host = browserHost(store);
+  const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
+    { core, store, fallbackReason, persisted };
+  const host = browserHost(store, () => spike.sync?.notifyWrite());
   root.render(
     <Editor host={host} subtitle={subtitle} panels={(context) => (
-      <NotesPanel store={store} open={context.openPath} busy={context.busy} />
+      <>
+        <NotesPanel store={store} open={context.openPath} busy={context.busy} />
+        <SyncPanel store={store} onStart={(sync) => (spike.sync = sync)} />
+      </>
     )} />,
   );
-  // Test hooks for the automated spike check; the UI above is the primary path.
-  Object.assign(window, { pkmSpike: { core, store, fallbackReason, persisted } });
+  // Test hooks for the automated checks; the UI above is the primary path.
+  Object.assign(window, { pkmSpike: spike });
 } catch (error) {
   root.render(
     <main>

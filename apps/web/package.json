@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "wasm": "cargo build --locked --release --target wasm32-unknown-unknown -p pkm-web && mkdir -p public && cp ../../target/wasm32-unknown-unknown/release/pkm_web.wasm public/",
+    "wasm": "cargo build --locked --release --target wasm32-unknown-unknown -p pkm-web && mkdir -p public && cp ../../target/wasm32-unknown-unknown/release/pkm_web.wasm public/ && npm run sync-wasm",
+    "sync-wasm": "cargo build --locked --release --target wasm32-unknown-unknown -p pkm-sync-web && wasm-bindgen --target web --out-dir src/generated ../../target/wasm32-unknown-unknown/release/pkm_sync_web.wasm",
     "build": "npm run wasm && tsc && vite build"
   },
   "devDependencies": {
