@@ -463,12 +463,19 @@ fn a_copy_name_taken_by_a_real_note_is_lengthened_the_same_way_everywhere() {
     let mut probe_a = a.clone();
     let mut probe_b = b.clone();
     meet(&mut probe_a, &mut probe_b, None).unwrap();
-    let short = probe_a.view().into_keys().find(|path| path.contains("(conflict ")).unwrap();
+    let short = probe_a
+        .view()
+        .into_keys()
+        .find(|path| path.contains("(conflict "))
+        .unwrap();
     write(&mut a, &short, "a real note with that name\n");
     meet(&mut a, &mut b, None).unwrap();
     let view = a.view();
     assert_eq!(view, b.view());
-    assert_eq!(text(&view, &short).as_deref(), Some("a real note with that name\n"));
+    assert_eq!(
+        text(&view, &short).as_deref(),
+        Some("a real note with that name\n")
+    );
     let long = view
         .keys()
         .find(|path| path.contains("(conflict ") && **path != short)
