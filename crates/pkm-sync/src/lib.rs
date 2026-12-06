@@ -6,6 +6,7 @@
 
 pub mod envelope;
 pub mod ids;
+pub mod naming;
 pub mod protocol;
 
 pub use envelope::{EnvelopeError, VaultKey};
