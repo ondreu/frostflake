@@ -160,8 +160,10 @@ pub fn decode_records(bytes: &[u8], header: &Header) -> Records {
         }
         let key = String::from_utf8(data[..KEY_BYTES].to_vec()).expect("hex is UTF-8");
         let vector = data[KEY_BYTES..]
-            .chunks_exact(4)
-            .map(|value| f32::from_le_bytes(value.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|value| f32::from_le_bytes(*value))
             .collect();
         records.entries.push((key, vector));
     }
