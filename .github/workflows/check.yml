@@ -32,6 +32,19 @@ jobs:
           tool: wasm-bindgen@0.2.130
       - name: Run every rootless check
         run: scripts/check.sh
+      - name: Check the parser-independent syntax harness
+        env:
+          CARGO_INCREMENTAL: "0"
+        working-directory: crates/pkm-syntax/harness
+        run: |
+          bash fetch-specs.sh
+          PKM_SPEC_DIR="$PWD/specs" cargo test --locked
+      - name: Record release WASM size
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: |
+          cargo build --locked --release --target wasm32-unknown-unknown -p pkm-web
+          node crates/pkm-syntax/harness/wasm-size.mjs
 
   docker:
     # The self-hosting image and Compose file (scripts/docker_sync_server.py).
