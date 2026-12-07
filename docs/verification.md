@@ -267,3 +267,4 @@ The release ABI and native parity probes cover the new integration.
 The desktop window check requires WebKitGTK, WebKitWebDriver, and Xvfb,
 which were unavailable on the session container. Final publication
 requires the full `scripts/check.sh` gate on the published revision.
+| Server sync setup, Push A | 2026-12-07, Bazzite desktop (Ryzen 5 5500, 31 GiB): `scripts/check.sh` passed; 5 native setup tests, 20 server pairing tests, and 7 mesh pairing tests passed. The desktop Cargo.lock includes the new `pkm-sync` dependency. |
