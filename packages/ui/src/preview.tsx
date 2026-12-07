@@ -82,6 +82,13 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
   const [props, setProps] = useState<Properties | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [lost, setLost] = useState<string | null>(null);
+  /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
+  const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
+  const cellOpen = useRef(false);
+  const setCell = (next: typeof cell) => {
+    cellOpen.current = next !== null;
+    setCellState(next);
+  };
   const sessionRef = useRef<Session | null>(null);
   const noteRef = useRef(note);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -335,6 +342,99 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
     return run;
   }
 
+  /**
+   * A table cell edit: the core plans one byte patch inside the table (pipes
+   * escaped, padding kept), written after any open text edit. A note changed
+   * elsewhere is shown again instead, since the table may have moved.
+   */
+  async function editTableCell(unit: Unit, row: number, column: number, value: string): Promise<void> {
+    if (!canWrite) return;
+    if (sessionRef.current) await finish();
+    const run = queue.current.then(async () => {
+      const current = noteRef.current;
+      if (current.revision !== known.current) return;
+      let patch: Patch | null;
+      try {
+        patch = await host.planTableCellEdit(current.source, unit, row, column, value);
+      } catch (error) {
+        onStatus(errorMessage(error));
+        return;
+      }
+      if (!patch) return;
+      try {
+        const saved = await host.editNote({ path: current.path, revision: current.revision, ...patch });
+        noteRef.current = saved;
+        known.current = saved.revision;
+        onNote(saved);
+        if (saved.recovery_id) onRecovery(saved.recovery_id);
+        onStatus("Saved.");
+      } catch (error) {
+        const result = error as { kind?: string; recovery_id?: string } | null;
+        if (result?.kind === "conflict") {
+          const latest = await host.readNote(current.path);
+          noteRef.current = latest;
+          known.current = latest.revision;
+          onNote(latest);
+          onStatus("The note changed elsewhere. The latest version is shown; change the cell again if it still applies.");
+        } else if (result?.kind === "recovery_required" && result.recovery_id) {
+          onRecovery(result.recovery_id);
+          onStatus("Review the saved recovery versions before editing again.");
+        } else {
+          onStatus(errorMessage(error));
+        }
+      }
+    });
+    queue.current = run.catch(() => undefined);
+    await run;
+  }
+
+  /** A table cell: shown formatted, edited in place on click, Enter, or F2. */
+  function tableCell(unit: Unit, row: number, column: number, raw: string, width: number, align?: "center" | "right") {
+    const Tag = row === 0 ? "th" : "td";
+    const editing = cell?.start === unit.start && cell.row === row && cell.column === column;
+    const editableCell = canWrite && column < width;
+    const name = `Row ${row === 0 ? "header" : row}, column ${column + 1}`;
+    if (editing) {
+      const next = (draft: string, step: number) => {
+        setCell(null);
+        void editTableCell(unit, row, column, draft);
+        if (step) {
+          const index = row * width + column + step;
+          if (index >= 0) setCell({ start: unit.start, row: Math.floor(index / width), column: index % width, draft: "" });
+        }
+      };
+      return (
+        <Tag key={column} style={{ textAlign: align }}>
+          <input className="cell-input" aria-label={name} autoFocus defaultValue={raw}
+            onBlur={(event) => { if (cellOpen.current) next(event.currentTarget.value, 0); }}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Escape") { event.preventDefault(); setCell(null); }
+              if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.value, 0); }
+              if (event.key === "Tab") { event.preventDefault(); next(event.currentTarget.value, event.shiftKey ? -1 : 1); }
+            }} />
+        </Tag>
+      );
+    }
+    return (
+      <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`}
+        tabIndex={editableCell ? 0 : undefined} aria-label={editableCell ? `Edit ${name}` : undefined}
+        onClick={editableCell ? (event) => {
+          if ((event.target as HTMLElement).closest("a, button")) return;
+          event.stopPropagation();
+          setCell({ start: unit.start, row, column, draft: raw });
+        } : undefined}
+        onKeyDown={editableCell ? (event) => {
+          if (event.key !== "Enter" && event.key !== "F2") return;
+          event.preventDefault();
+          event.stopPropagation();
+          setCell({ start: unit.start, row, column, draft: raw });
+        } : undefined}>
+        {renderInline(inline(raw))}
+      </Tag>
+    );
+  }
+
   function clickUnit(unit: Unit, event: MouseEvent) {
     const target = event.target as HTMLElement;
     if (target.closest("a, button, input")) return;
@@ -425,12 +525,10 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         return (
           <div className="u-table">
             <table>
-              <thead><tr>{head.map((cell, i) => <th key={i} style={{ textAlign: align[i] }}>{renderInline(inline(cell))}</th>)}</tr></thead>
+              <thead><tr>{head.map((raw, i) => tableCell(unit, 0, i, raw, head.length, align[i]))}</tr></thead>
               <tbody>
                 {rows.slice(2).map((row, r) => (
-                  <tr key={r}>{tableCells(row).map((cell, i) => (
-                    <td key={i} style={{ textAlign: align[i] }}>{renderInline(inline(cell))}</td>
-                  ))}</tr>
+                  <tr key={r}>{tableCells(row).map((raw, i) => tableCell(unit, r + 1, i, raw, head.length, align[i]))}</tr>
                 ))}
               </tbody>
             </table>

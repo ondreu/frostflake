@@ -21,6 +21,7 @@ type Exports = {
   pkm_query_base(ptr: number, len: number): number;
   pkm_sheet(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
 };
 
 export type EditResult =
@@ -80,6 +81,8 @@ export type Core = {
   sheet(source: string): SheetGrid;
   /** One byte patch for a cell edit, or null when nothing changes; throws `{message}`. */
   planCellEdit(source: string, row: number, column: number, value: string): Patch | null;
+  /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
+  planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -173,6 +176,14 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     planCellEdit(source, row, column, value) {
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ row, column, value }))];
       const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_cell_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    planTableCellEdit(source, start, end, row, column, value) {
+      const request = JSON.stringify({ start, end, row, column, value });
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_table_cell_edit(sp, sl, rp, rl));
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;

@@ -85,6 +85,13 @@ assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(csvBytes.subar
   + new TextDecoder().decode(csvBytes.subarray(cell.end_byte)), csv.replace("Pump;", "Pump;\"a; b\""));
 assert.deepEqual(callRaw("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 0, value: "Pump" })), [0, null]);
 assert.equal(callRaw("pkm_cell_edit", csv, "{}")[0], 5);
+// Markdown tables: a cell edit inside the table unit, pipes escaped.
+const md = "| a | b |\n|---|---|\n| x |  |\n";
+const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,
+  JSON.stringify({ start: 0, end: md.length, row: 1, column: 1, value: "c|d" }));
+assert.deepEqual([tableCode, tablePlan], [0, { start_byte: 25, end_byte: 27, replacement: " c\\|d " }]);
+assert.deepEqual(callRaw("pkm_table_cell_edit", md, JSON.stringify({ start: 0, end: md.length, row: 5, column: 0, value: "x" })),
+  [0, { error: "That cell is outside the table." }]);
 // Bases: the golden requests give the same JSON as the native build.
 const baseRequests = JSON.parse(readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases_requests.json", import.meta.url), "utf8"));
 const baseResults = baseRequests.map((request) => {
@@ -96,4 +103,4 @@ assert.equal(`${baseResults.join("\n")}\n`,
   readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases.json", import.meta.url), "utf8"),
   "WASM base results differ from the native golden JSON");
 assert.deepEqual(callRaw("pkm_query_base", JSON.stringify({ base: "filters: [\n", now_ms: 0, notes: [] }))[0], 5);
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits; no imports");

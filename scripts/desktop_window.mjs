@@ -229,6 +229,10 @@ try {
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
   const { ok: plan } = await window.invoke("plan_cell_edit", { source: "a,b\n", row: 0, column: 1, value: "x,y" });
   assert.deepEqual(JSON.parse(plan), { start_byte: 2, end_byte: 3, replacement: '"x,y"' });
+  const tableNote = "| a | b |\n|---|---|\n| x |  |\n";
+  const { ok: tablePlan } = await window.invoke("plan_table_cell_edit",
+    { source: tableNote, start: 0, end: tableNote.length, row: 1, column: 1, value: "c|d" });
+  assert.deepEqual(JSON.parse(tablePlan), { start_byte: 25, end_byte: 27, replacement: " c\\|d " });
   await rm(join(vault, "Data"), { recursive: true });
   assert.deepEqual(await files(vault), original);
 

@@ -36,6 +36,9 @@ const noCore: Core = {
   planCellEdit() {
     throw new Error("the sync worker does not edit sheets");
   },
+  planTableCellEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
 };
 
 let runner: Promise<SyncRunner> | null = null;

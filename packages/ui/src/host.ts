@@ -78,6 +78,14 @@ export interface NoteHost {
    * kept), or null when nothing changes. Throws `{message}`.
    */
   planCellEdit(source: string, row: number, column: number, value: string): Promise<Patch | null>;
+  /**
+   * The byte patch that sets one cell of the Markdown table unit at
+   * `unit.start..unit.end` (row 0 is the header; pipes escaped, padding
+   * kept), or null when nothing changes. Throws `{message}`.
+   */
+  planTableCellEdit(
+    source: string, unit: { start: number; end: number }, row: number, column: number, value: string,
+  ): Promise<Patch | null>;
 }
 
 export function errorMessage(error: unknown): string {

@@ -493,6 +493,35 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), SHEET);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // A Markdown table in the preview: cells edit in place, one patch each.
+  const TABLE = "Data/Table.md";
+  const tableText = "\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n| Valve | 2 |\r\n| Pump |  |\r\n\r\nAfter.\r\n";
+  await putExternal(page, TABLE, encode(tableText));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, TABLE, "preview");
+  await page.locator('.preview [data-cell="2:1"]').click();
+  await page.getByLabel("Row 2, column 2").fill("1");
+  await page.getByLabel("Row 2, column 2").press("Enter");
+  const oneCell = tableText.replace("| Pump |  |", "| Pump | 1 |");
+  await waitForBytes(page, TABLE, encode(oneCell));
+  // Tab saves and moves to the next cell; a pipe is escaped.
+  await page.locator('.preview [data-cell="1:0"]').click();
+  await page.getByLabel("Row 1, column 1").fill("Valve | big");
+  await page.getByLabel("Row 1, column 1").press("Tab");
+  await page.getByLabel("Row 1, column 2").fill("3");
+  await page.getByLabel("Row 1, column 2").press("Enter");
+  await waitForBytes(page, TABLE, encode(oneCell.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
+  assert.equal(await page.locator('.preview [data-cell="1:0"]').textContent(), "Valve | big");
+  // Escape leaves a cell as it was.
+  await page.locator('.preview [data-cell="0:0"]').click();
+  await page.getByLabel("Row header, column 1").fill("Item");
+  await page.getByLabel("Row header, column 1").press("Escape");
+  await page.locator('.preview [data-cell="0:0"]').waitFor();
+  await waitForBytes(page, TABLE, encode(oneCell.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   const beforeRace = encode(current);
   await openNote(page, DAILY);
 

@@ -17,6 +17,13 @@ export const tauriHost: NoteHost = {
   }),
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
   sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
+  async planTableCellEdit(source, unit, row, column, value) {
+    const plan = JSON.parse(await invoke<string>("plan_table_cell_edit", {
+      source, start: unit.start, end: unit.end, row, column, value,
+    }));
+    if (plan?.error) throw { message: plan.error };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
   async planCellEdit(source, row, column, value) {
     const plan = JSON.parse(await invoke<string>("plan_cell_edit", { source, row, column, value }));
     if (plan?.error) throw { message: plan.error };

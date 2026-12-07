@@ -224,6 +224,21 @@ fn plan_cell_edit(source: String, row: usize, column: usize, value: String) -> S
     pkm_core::sheet::cell_edit_json(&source, row, column, &value)
 }
 
+/// Plans one Markdown table cell edit in the table unit at `start..end`
+/// (JSON patch, `null`, or `{"error"}`); the preview writes it with
+/// `edit_note`.
+#[tauri::command]
+fn plan_table_cell_edit(
+    source: String,
+    start: usize,
+    end: usize,
+    row: usize,
+    column: usize,
+    value: String,
+) -> String {
+    pkm_core::table::table_cell_edit_json(&source, start, end, row, column, &value)
+}
+
 /// Evaluates a base over the notes this session may read: the `.base` file
 /// at `base`, or the automatic base. `now_ms` and `utc_offset_minutes` come
 /// from the window, so dates follow the user's clock.
@@ -378,6 +393,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_property_edit,
         sheet_grid,
         plan_cell_edit,
+        plan_table_cell_edit,
         query_base,
         sync_status,
         sync_conflicts
