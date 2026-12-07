@@ -98,7 +98,9 @@ pub struct MeshService {
     snapshot: Mutex<MeshStatus>,
     /// Set by [`MeshService::stop`]; every thread of the service ends.
     stopping: AtomicBool,
-    /// Wakes the pause between rounds when stopping.
+    /// Set by [`MeshService::round_soon`]: the pause between rounds ends.
+    soon: AtomicBool,
+    /// Wakes the pause between rounds when stopping or asked for a round.
     wake: (Mutex<()>, Condvar),
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -155,6 +157,7 @@ impl MeshService {
             heard: Mutex::new(BTreeSet::new()),
             snapshot: Mutex::new(snapshot),
             stopping: AtomicBool::new(false),
+            soon: AtomicBool::new(false),
             wake: (Mutex::new(()), Condvar::new()),
             threads: Mutex::new(Vec::new()),
         });
@@ -325,10 +328,13 @@ impl MeshService {
             let pause = running::pause_length(self.settings.interval);
             let (gate, wake) = &self.wake;
             let guard = lock(gate);
-            // Woken early only by a stop.
+            // Woken early by a stop or a request for a round.
             let _ = wake
-                .wait_timeout_while(guard, pause, |_| !self.stopped())
+                .wait_timeout_while(guard, pause, |_| {
+                    !self.stopped() && !self.soon.load(Ordering::SeqCst)
+                })
                 .map_err(|_| ());
+            self.soon.store(false, Ordering::SeqCst);
         }
         lock(&self.snapshot).next_round_at = None;
     }
@@ -367,6 +373,61 @@ impl MeshService {
             }
         }
         drop(lock(&self.state));
+    }
+
+    /// Ends the pause between rounds, so the next round (reconcile, then
+    /// every known peer) starts now; for example after a device was added.
+    pub fn round_soon(&self) {
+        let (gate, wake) = &self.wake;
+        let _guard = lock(gate);
+        self.soon.store(true, Ordering::SeqCst);
+        wake.notify_all();
+    }
+
+    /// Brings a new device in over `conn` as the member side of pairing
+    /// ([`pkm_mesh::pairing::host`]), holding the device for the whole
+    /// exchange: the vault is reconciled first (so the new device receives
+    /// the current notes), the user approves through `approve`, the
+    /// approval is saved, and a sync session runs over the same
+    /// connection, followed by a reconcile. Returns the new device's key.
+    pub fn host_pairing(
+        &self,
+        conn: &mut dyn pkm_mesh::session::Conn,
+        code: &str,
+        approve: &mut dyn FnMut(&str, &MemberKey) -> Option<String>,
+    ) -> Result<MemberKey, pkm_mesh::pairing::PairError> {
+        use pkm_mesh::pairing::{self, PairError};
+        let log = |message: &str| self.log(message);
+        let mut state = lock(&self.state);
+        let before = running::report(&mut state, &self.vault, "before pairing", &log)
+            .map_err(|message| PairError::Io(std::io::Error::other(message)))?;
+        self.wrote(std::slice::from_ref(&before));
+        let approved = pairing::host(&mut state.device, conn, code, approve)?;
+        state.flush()?;
+        self.log(&format!("approved {}", approved.hex()));
+        self.refresh(&state);
+        // The new device is a member now: a failed first session only
+        // delays its copy of the vault until the next round.
+        match state.sync_over(conn, false) {
+            Ok(outcome) => {
+                if let Err(error) = state.record_contact(outcome.peer, Via::Lan, &outcome) {
+                    self.log(&format!("contacts not saved: {error}"));
+                }
+                self.log(&format!(
+                    "synced with {}: {} received, {} sent",
+                    outcome.peer.hex(),
+                    outcome.received,
+                    outcome.sent
+                ));
+                match running::report(&mut state, &self.vault, "after pairing", &log) {
+                    Ok(after) => self.wrote(std::slice::from_ref(&after)),
+                    Err(message) => self.log(&message),
+                }
+            }
+            Err(error) => self.log(&format!("first session after pairing failed: {error:?}")),
+        }
+        self.refresh(&state);
+        Ok(approved)
     }
 
     /// Waits for a session in progress and holds the state, so the process

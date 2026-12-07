@@ -154,3 +154,42 @@ fn a_stopped_service_closes_its_port_and_releases_the_device() {
     drop(service);
     MeshState::open(state.path()).unwrap();
 }
+
+#[test]
+fn round_soon_ends_the_pause_between_rounds() {
+    let (state, vault) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = RecoveryKit::generate().root_key("pass");
+    let first = MeshState::create_first(state.path(), &root, "Desktop").unwrap();
+    let mut lan = settings(Vec::new());
+    lan.interval = 3600;
+    let service = MeshService::start(
+        first,
+        Vault::open(vault.path()).unwrap(),
+        lan,
+        Box::new(|_| {}),
+    )
+    .unwrap();
+    service.spawn();
+    // The first round runs at once and takes in nothing.
+    let started = std::time::Instant::now();
+    while service.status().next_round_at.is_none() && started.elapsed().as_secs() < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let first_round = service.status().last_round.unwrap().at;
+    fs::write(vault.path().join("New.md"), "written between rounds\n").unwrap();
+    // Without the request the next round is an hour away.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    service.round_soon();
+    let started = std::time::Instant::now();
+    let taken = || {
+        service
+            .status()
+            .last_round
+            .is_some_and(|round| round.at > first_round && round.result == Ok((1, 0, 0)))
+    };
+    while !taken() && started.elapsed().as_secs() < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(taken(), "{:?}", service.status().last_round);
+    service.stop();
+}
