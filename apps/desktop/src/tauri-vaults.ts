@@ -4,7 +4,12 @@ import type { KnownVault, PresetChoice, VaultHost } from "../../../packages/ui/s
 /** The open vault, as the desktop reports it; null on the welcome screen. */
 export type VaultInfo = { id: string | null; name: string; path: string; kind: "app" | "external"; writable: boolean };
 
+/** What the running build can do; mobile hides the folder picker. */
+export type PlatformInfo = { mobile: boolean; folder_picker: boolean };
+
 export const currentVault = () => invoke<VaultInfo | null>("current_vault");
+
+export const appPlatform = () => invoke<PlatformInfo>("platform_info");
 
 /** Closes the open vault (stopping its sync) for the welcome screen. */
 export const closeVault = () => invoke<void>("close_vault");
@@ -28,4 +33,20 @@ export const tauriVaults: VaultHost = {
     const separator = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
     return parent.endsWith(separator) ? `${parent}${name}` : `${parent}${separator}${name}`;
   },
+};
+
+/**
+ * Mobile vaults live in the app's own storage; there is no folder picker
+ * (Android's storage access framework is a separate task), so the shared
+ * welcome screen hides "Open a folder". Removing a vault deletes its folder,
+ * because the user cannot reach it any other way.
+ */
+export const mobileVaults: VaultHost = {
+  listVaults: tauriVaults.listVaults,
+  presets: tauriVaults.presets,
+  createVault: tauriVaults.createVault,
+  openFolder: tauriVaults.openFolder,
+  forgetVault: tauriVaults.forgetVault,
+  forgetDeletes: true,
+  join: tauriVaults.join,
 };

@@ -501,7 +501,7 @@ pub async fn server_join(
         files
             .save_server(&meta)
             .map_err(|error| failed("config_failed", format!("The server settings could not be saved: {error}")))?;
-        start_server(&open, &files, &meta)
+        start_server(&open, files, &meta)
     })
     .await
     .map_err(|error| failed("worker_failed", error.to_string()))?
@@ -613,10 +613,11 @@ pub fn server_remove_device(
     let (_, token) = credentials_from_keyring(&meta.vault_id)?;
     server_setup::revoke(&meta.server, vault, &token, device)
         .map_err(|error| failed("remove_failed", error.to_string()))?;
-    if meta.device_id.as_deref() == Some(&device.to_string()) {
-        if let Some(sync) = open.sync() {
-            sync.stop();
-        }
+    let current = device.to_string();
+    if meta.device_id.as_deref() == Some(current.as_str())
+        && let Some(sync) = open.sync()
+    {
+        sync.stop();
     }
     Ok(())
 }

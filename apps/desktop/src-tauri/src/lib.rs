@@ -51,12 +51,21 @@ struct VaultInfo {
     writable: bool,
 }
 
+/// What the UI can do on the platform it runs on.
+#[derive(Clone, Serialize)]
+struct PlatformInfo {
+    mobile: bool,
+    folder_picker: bool,
+}
+
 type AnyError = Box<dyn std::error::Error + Send + Sync>;
 
 /// App configuration outside every vault.
 struct AppConfig {
     /// The app's configuration folder (`pkm_vault_fs::app_config_dir`).
     dir: PathBuf,
+    /// The app's private data folder; mobile vaults live under it.
+    data: PathBuf,
     registry: Registry,
 }
 
@@ -344,6 +353,16 @@ fn current_vault(session: tauri::State<'_, Session>) -> Option<VaultInfo> {
     session.get().map(|open| open.info.clone())
 }
 
+/// What this build can do: mobile hides the folder picker until Android's
+/// storage access framework is wired up.
+#[tauri::command]
+fn platform_info() -> PlatformInfo {
+    PlatformInfo {
+        mobile: cfg!(mobile),
+        folder_picker: cfg!(not(mobile)),
+    }
+}
+
 /// The vaults this app knows, the most recently opened first.
 #[tauri::command]
 fn known_vaults(config: tauri::State<'_, AppConfig>) -> Vec<KnownVault> {
@@ -352,31 +371,82 @@ fn known_vaults(config: tauri::State<'_, AppConfig>) -> Vec<KnownVault> {
 
 /// Asks for a folder with the system's picker; `None` when cancelled.
 /// Tests answer through `PKM_TEST_PICK_FOLDER`, since WebDriver cannot
-/// reach a native dialog.
+/// reach a native dialog. Android has no picker here yet (the storage
+/// access framework is a separate task), so it always answers `None` and
+/// the welcome screen hides the button.
 #[tauri::command]
 async fn pick_folder(app: tauri::AppHandle, title: String) -> Option<String> {
-    if let Some(folder) = env::var_os("PKM_TEST_PICK_FOLDER") {
-        return Some(PathBuf::from(folder).display().to_string());
+    #[cfg(mobile)]
+    {
+        let _ = (app, title);
+        None
     }
-    use tauri_plugin_dialog::DialogExt;
-    let (sender, receiver) = std::sync::mpsc::channel();
-    app.dialog()
-        .file()
-        .set_title(title)
-        .pick_folder(move |folder| {
-            let _ = sender.send(folder.and_then(|folder| folder.into_path().ok()));
-        });
-    tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
-        .await
-        .ok()
-        .flatten()
-        .map(|path| path.display().to_string())
+    #[cfg(not(mobile))]
+    {
+        if let Some(folder) = env::var_os("PKM_TEST_PICK_FOLDER") {
+            return Some(PathBuf::from(folder).display().to_string());
+        }
+        use tauri_plugin_dialog::DialogExt;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.dialog()
+            .file()
+            .set_title(title)
+            .pick_folder(move |folder| {
+                let _ = sender.send(folder.and_then(|folder| folder.into_path().ok()));
+            });
+        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
+            .await
+            .ok()
+            .flatten()
+            .map(|path| path.display().to_string())
+    }
 }
 
 fn failed(code: &'static str, message: impl Into<String>) -> CommandError {
     CommandError::Failed {
         code,
         message: message.into(),
+    }
+}
+
+/// Where a new vault goes: the picked absolute folder on desktop, or a bare
+/// name under the app's own storage on mobile.
+fn new_vault_path(config: &AppConfig, folder: &str) -> Result<PathBuf, CommandError> {
+    #[cfg(mobile)]
+    {
+        pkm_vault_fs::vault_path(&config.data, folder)
+            .map_err(|error| failed("invalid_name", error.to_string()))
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = config;
+        let path = PathBuf::from(folder);
+        if !path.is_absolute() {
+            return Err(failed(
+                "invalid_folder",
+                "Choose a folder for the new vault.",
+            ));
+        }
+        Ok(path)
+    }
+}
+
+/// The folder an open request names: absolute on desktop, under the app's
+/// own storage on mobile.
+fn opened_vault_path(config: &AppConfig, folder: &str) -> Result<PathBuf, CommandError> {
+    #[cfg(mobile)]
+    {
+        pkm_vault_fs::vault_location(&config.data, folder)
+            .map_err(|error| failed("invalid_folder", error.to_string()))
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = config;
+        let path = PathBuf::from(folder);
+        if !path.is_absolute() {
+            return Err(failed("invalid_folder", "That folder does not exist."));
+        }
+        Ok(path)
     }
 }
 
@@ -492,13 +562,7 @@ async fn create_vault(
     profile
         .check()
         .map_err(|error| failed("invalid_profile", error.to_string()))?;
-    let path = PathBuf::from(&folder);
-    if !path.is_absolute() {
-        return Err(failed(
-            "invalid_folder",
-            "Choose a folder for the new vault.",
-        ));
-    }
+    let path = new_vault_path(&config, &folder)?;
     let name = name.trim();
     if name.is_empty() {
         return Err(failed("invalid_name", "Give the vault a name."));
@@ -529,12 +593,18 @@ async fn open_vault(
     config: tauri::State<'_, AppConfig>,
     folder: String,
 ) -> Result<VaultInfo, CommandError> {
-    let path = PathBuf::from(&folder);
-    if !path.is_absolute() || !path.is_dir() {
+    let path = opened_vault_path(&config, &folder)?;
+    if !path.is_dir() {
         return Err(failed("invalid_folder", "That folder does not exist."));
     }
     let name = vaults::folder_name(&path);
-    switch_to(&session, &config, path, &name, VaultKind::External).await
+    // On mobile every vault lives in the app's own storage, so it is the
+    // app's to write; the desktop opens an arbitrary folder read-only.
+    #[cfg(mobile)]
+    let kind = VaultKind::App;
+    #[cfg(not(mobile))]
+    let kind = VaultKind::External;
+    switch_to(&session, &config, path, &name, kind).await
 }
 
 /// Closes the open vault for the welcome screen: sync for it stops first
@@ -554,13 +624,34 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
     Ok(())
 }
 
-/// Forgets a vault in the list; the folder is not touched.
+/// Forgets a vault in the list. On desktop the folder is not touched; on
+/// mobile the vault lives in the app's private storage, so deleting it from
+/// the list also deletes its folder (the welcome screen asks first).
 #[tauri::command]
-fn forget_vault(config: tauri::State<'_, AppConfig>, folder: String) -> Result<(), CommandError> {
-    config
-        .registry
-        .forget(std::path::Path::new(&folder))
-        .map_err(|error| failed("config_failed", error.to_string()))
+fn forget_vault(
+    config: tauri::State<'_, AppConfig>,
+    folder: String,
+) -> Result<(), CommandError> {
+    #[cfg(mobile)]
+    {
+        let path = pkm_vault_fs::vault_location(&config.data, &folder)
+            .map_err(|error| failed("invalid_folder", error.to_string()))?;
+        if path.exists() {
+            pkm_vault_fs::remove_vault(&config.data, &path)
+                .map_err(|error| failed("delete_failed", error.to_string()))?;
+        }
+        config
+            .registry
+            .forget(&path)
+            .map_err(|error| failed("config_failed", error.to_string()))
+    }
+    #[cfg(not(mobile))]
+    {
+        config
+            .registry
+            .forget(std::path::Path::new(&folder))
+            .map_err(|error| failed("config_failed", error.to_string()))
+    }
 }
 
 /// The device map (Settings → Sync), or `None` without `--mesh`.
@@ -1049,6 +1140,7 @@ fn arguments() -> io::Result<Arguments> {
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
         current_vault,
+        platform_info,
         known_vaults,
         pick_folder,
         profile_presets,
@@ -1242,9 +1334,11 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
                 Some(dir) => dir,
                 None => app.path().app_config_dir()?,
             };
+            let data = app.path().app_data_dir()?;
             app.manage(AppConfig {
                 registry: Registry::new(dir.clone()),
                 dir,
+                data,
             });
             Ok(())
         })
@@ -1292,60 +1386,32 @@ fn finish_vault(vault: Vault, path: &std::path::Path) -> Arc<Vault> {
     vault
 }
 
-/// Mobile spike entry point. Mobile apps receive no command-line vault, so the
-/// spike seeds the synthetic English fixture into an app-private directory on
-/// first launch and opens it with test writes enabled. It never touches other
-/// storage on the device.
+/// Mobile entry point: like the desktop without a vault named on the command
+/// line, it starts on the welcome screen. Vaults live in the app's private
+/// storage (`<app data>/vaults/<name>`) because Android folder picking is not
+/// wired up yet; the app still writes them (test-write mode).
 #[cfg(mobile)]
 #[tauri::mobile_entry_point]
 pub fn run_mobile() {
-    use tauri::Manager;
-
     with_commands(tauri::Builder::default())
         .setup(|app| {
-            let path = app.path().app_data_dir()?.join("spike-vault");
-            seed_fixture(&path)?;
-            let vault = Vault::open_session(path.clone(), None, None)?;
-            app.manage(Session::with(Open::new(
-                VaultInfo {
-                    id: None,
-                    name: "Sample vault".into(),
-                    path: path.display().to_string(),
-                    kind: VaultKind::App,
-                    writable: true,
-                },
-                Arc::new(vault),
-                path.clone(),
-                true,
-            )));
+            use tauri::Manager;
+            // Android has no HOME/XDG, so point the shared profile and
+            // configuration lookup at the app's private folder before any
+            // command or vault opens.
+            let dir = app.path().app_config_dir()?;
+            let data = app.path().app_data_dir()?;
+            // SAFETY: this runs in setup, before any command or vault opens;
+            // the value is process-wide and only read by this app.
+            unsafe { std::env::set_var("PKM_CONFIG_DIR", &dir) };
+            app.manage(AppConfig {
+                registry: Registry::new(dir.clone()),
+                dir,
+                data,
+            });
+            app.manage(Session::default());
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("the mobile spike failed to start");
-}
-
-#[cfg(mobile)]
-fn seed_fixture(path: &std::path::Path) -> io::Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Fixture {
-        files: std::collections::BTreeMap<String, String>,
-    }
-
-    if path.exists() {
-        return Ok(());
-    }
-    let fixture: Fixture = serde_json::from_str(include_str!(
-        "../../../../scripts/fixtures/web_fixture.json"
-    ))
-    .map_err(io::Error::other)?;
-    let staging = path.with_extension("seeding");
-    if staging.exists() {
-        std::fs::remove_dir_all(&staging)?;
-    }
-    for (relative, source) in fixture.files {
-        let target = staging.join(relative);
-        std::fs::create_dir_all(target.parent().expect("fixture paths have a parent"))?;
-        std::fs::write(target, source)?;
-    }
-    std::fs::rename(staging, path)
+        .expect("the mobile app failed to start");
 }

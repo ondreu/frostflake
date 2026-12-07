@@ -4,8 +4,9 @@ import { errorMessage } from "./host";
 // The first screen when no vault is open: recent vaults, create a vault
 // (where, its name, and how notes are organized), or open a folder from
 // another app read-only. Every platform implements `VaultHost`: a folder
-// picker and paths on desktop, browser storage on web, the system's
-// document picker on Android. Shared by every app.
+// picker and paths on desktop, browser storage on web, the app's own
+// storage on mobile (Android folder picking is not wired up yet). Shared
+// by every app.
 
 /** A vault the app knows; mirrors the desktop's `vaults.json` entry. */
 export type KnownVault = {
@@ -27,9 +28,9 @@ export interface VaultHost {
   listVaults(): Promise<KnownVault[]>;
   presets(): Promise<{ presets: PresetChoice[]; max: number }>;
   /**
-   * The system's folder picker; null when cancelled. Without one (web),
-   * vaults live in the app's own storage, named by the vault's name, and
-   * folders from other apps cannot be opened.
+   * The system's folder picker; null when cancelled. Without one (web and
+   * mobile), vaults live in the app's own storage, named by the vault's
+   * name, and folders from other apps cannot be opened.
    */
   pickFolder?(title: string): Promise<string | null>;
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
@@ -116,7 +117,7 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
           {folder && <p className="instruction">The vault will be the new folder <code>{folder}</code>.</p>}
         </div>
       ) : (
-        <p className="instruction">The vault is kept in this browser's private storage, on this device only until you set up sync.</p>
+        <p className="instruction">The vault is kept in this app's private storage, on this device only until you set up sync.</p>
       )}
       {choices && profile && (
         <fieldset className="welcome-profile">
@@ -206,7 +207,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
               <ul className="welcome-vaults">
                 {vaults.map((vault) => deleting?.id === vault.id ? (
                   <li key={vault.id} className="welcome-confirm" role="group" aria-label={`Delete ${vault.name}`}>
-                    <span>Delete {vault.name} and all its notes from this browser? This cannot be undone.</span>
+                    <span>Delete {vault.name} and all its notes from this app? This cannot be undone.</span>
                     <button type="button" className="danger" disabled={working} onClick={() => void forget(vault)}>
                       Delete
                     </button>

@@ -16,6 +16,7 @@ use pkm_core::{EditError, Note, Revision};
 use staging::StagedFile;
 
 mod access;
+mod app_vaults;
 mod audit;
 mod bases;
 mod batch;
@@ -43,6 +44,7 @@ pub use sync_replica::SyncListing;
 mod tasks;
 mod vector_store;
 pub use access::FolderScope;
+pub use app_vaults::{remove_vault, vault_location, vault_name, vault_path, vaults_root};
 pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };

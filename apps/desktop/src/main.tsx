@@ -5,7 +5,7 @@ import { Welcome } from "../../../packages/ui/src/welcome";
 import { RecoveryPanel } from "./recovery-panel";
 import { SyncSettings, SyncStatusPill } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
-import { closeVault, currentVault, tauriVaults, type VaultInfo } from "./tauri-vaults";
+import { appPlatform, closeVault, currentVault, mobileVaults, tauriVaults, type VaultInfo } from "./tauri-vaults";
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -61,7 +61,8 @@ function App({ vault }: { vault: VaultInfo }) {
 }
 
 // Without an open vault the welcome screen opens one; the page then starts
-// over with it, so nothing from the screen before lingers.
-void currentVault().then((vault) => root.render(vault
+// over with it, so nothing from the screen before lingers. Mobile uses the
+// app-storage host (no folder picker); desktop keeps the system picker.
+void Promise.all([currentVault(), appPlatform()]).then(([vault, platform]) => root.render(vault
   ? <App vault={vault} />
-  : <SettingsProvider><Welcome host={tauriVaults} onOpened={() => window.location.reload()} /></SettingsProvider>));
+  : <SettingsProvider><Welcome host={platform.mobile ? mobileVaults : tauriVaults} onOpened={() => window.location.reload()} /></SettingsProvider>));
