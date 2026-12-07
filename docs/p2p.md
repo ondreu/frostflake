@@ -687,8 +687,39 @@ part of the design now.
   cannot connect, and revocation removes both.
 - **Phones are not hubs** by default (Android background limits, battery,
   storage); at most a temporary foreground hub with a warning.
-- **The web app** cannot hold a QUIC identity or speak raw QUIC. It reaches
-  a hub or server over HTTPS (so the hub must expose HTTPS for web clients)
+- **The web app** cannot hold a QUIC identity or speak raw QUIC. It reaches a hub or server over HTTPS (so the hub must expose HTTPS for web clients)
   and pairs separately: a QR code scanned by a paired phone, or a URL with
   the one-time secret in the fragment, then approval on the hub, which
   returns a token and the vault key.
+
+## Setting up from an app
+
+The app sets up the same LAN mesh without a terminal. `MeshConfig::for_app`
+writes a private settings file (0600, folder 0700) with `state` as the
+relative path `mesh`, `listen` `0.0.0.0:0`, discovery on UDP port `7421`,
+a 30-second interval, and no peers. A relative state path stays relative on
+every save, so moving the settings file moves the state folder with it.
+
+Creating a group starts with a recovery kit kept in memory. Its primary
+action writes the 24 words to a new file that only the user can read. If the
+user does not save it, they re-type three random positions from the words on
+screen. The words are never logged, put in status, or written to app
+settings.
+
+Adding a device keeps the member-shows-code direction. The member opens a
+pairing window, shows a six-digit code and, when discovery cannot find it,
+its LAN `IP:PORT` addresses. It sends a small unencrypted beacon on the
+chosen UDP port with only a process instance and the listening port; the
+beacon carries no code, name, address, or key. The newcomer types the code
+and sees the member's name and 16-hex fingerprint before the member approves
+or declines. The code is used up by the first connection, whether it was
+right or wrong, and the window closes on approval, refusal, cancellation, or
+its lifetime. A newcomer whose state folder already holds a device is refused
+before it connects.
+
+Pairing status is safe to show and serialize: the code appears only in the
+waiting state, never a key. Errors say whether the code was wrong, the member
+declined, the address could not be reached, or the folder already has a
+device. Full member keys are public identities and may appear in the
+service's session log, but never in pairing status or errors.
+
