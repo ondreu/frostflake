@@ -268,3 +268,138 @@ The desktop window check requires WebKitGTK, WebKitWebDriver, and Xvfb,
 which were unavailable on the session container. Final publication
 requires the full `scripts/check.sh` gate on the published revision.
 | Server sync setup, Push A | 2026-12-07, Bazzite desktop (Ryzen 5 5500, 31 GiB): `scripts/check.sh` passed; 5 native setup tests, 20 server pairing tests, and 7 mesh pairing tests passed. The desktop Cargo.lock includes the new `pkm-sync` dependency. |
+
+## Syntax tree A2 performance checkpoint
+
+December 7, 2026. A1 baseline `33b377b` contains the accepted `9524f00`
+parser. The native and Chromium release probes used an Intel Xeon Platinum
+8573C session with a two-CPU quota, Rust 1.100.1, and Chromium 156.0.8078.79.
+Only synthetic inputs were used. The timers include parse, projection, token
+traversal, and teardown. They exclude JSON.
+
+`perf record -e cpu-clock:u -g` failed with `perf_event_open: EPERM` on this
+container. Gperftools 2.16 sampled the same release binaries at 100 Hz.
+Previously 422 of 598 samples (70.6%) were in projection traversal and its
+callees, including the repeated search for inline-field closers. After the
+fix, projection traversal and its callees accounted for 6 of 154 samples
+(3.9%) and comrak's parse stack accounted for 130 (84.4%). The projection
+now reuses the next closer or line break per delimiter and stops scanning an
+invalid field key early. Entity lookahead is bounded to the accepted entity
+length. The existing comment patch now scans for the first same-line closer
+or line break in one pass, so a comment near the beginning of a long line
+avoids a search over its unconsumed suffix.
+
+Release stage timers in a scratch build isolate the mixed 1 MB note.
+The warm call spent 148.0 ms in comrak, 7.1 ms in projection, and 16.9 ms
+freeing the AST. Suppressing the comment extension for the same input
+gave 149.7 ms in comrak, 7.0 ms in projection, and 15.4 ms freeing the AST.
+The mixed input has no comment delimiters. Comrak alone exceeds the 100 ms
+target in this control. The separate repeated-depth input spent 94.1 ms
+building the AST on its first call, before projection and teardown.
+The reference-collision case still spends about 43–47 ms in projection,
+which includes confirming omitted definitions, and about 60 ms in the
+parser. The pinned upstream parser remains the same version.
+
+### Native cases
+
+The 25 active cases below come from the two input dictionaries in
+[cmark 0.31.2 pathological_tests.py](https://github.com/commonmark/cmark/blob/0.31.2/test/pathological_tests.py).
+The script's commented-out case is excluded. Cases keep cmark's original
+bytes and are separate from the exact 1 MB mixed note used for the gate.
+Cold is the first parse in a fresh process. Warm is the median of the next
+three calls. † The process reached the 40-second cutoff after two warm
+calls, and the median uses those two. Cold times can vary with CPU
+scheduling and memory allocation.
+
+| Input | Bytes | A1 cold / warm (ms) | A2 cold / warm (ms) |
+| --- | ---: | ---: | ---: |
+| nested strong emph | 455,001 | 89.1 / 73.9 | 84.9 / 73.4 |
+| many emph closers with no openers | 97,500 | 21.3 / 13.9 | 22.6 / 12.3 |
+| many emph openers with no closers | 97,500 | 23.9 / 9.2 | 20.8 / 10.1 |
+| many link closers with no openers | 65,000 | 13.7 / 10.9 | 20.2 / 13.8 |
+| many link openers with no closers | 65,000 | 1,273.2 / 1,271.2 | 19.6 / 9.1 |
+| mismatched openers and closers | 100,000 | 29.2 / 25.4 | 31.3 / 22.5 |
+| issue #389 | 160,000 | 38.9 / 20.4 | 35.7 / 17.9 |
+| openers and closers multiple of 3 | 75,004 | 14.4 / 8.7 | 15.3 / 8.8 |
+| link openers and emph closers | 100,000 | 1,545.3 / 1,526.6 | 22.5 / 14.5 |
+| Pattern `[ (](` repeated | 200,000 | 9,785.6 / 10,089.3 † | 43.9 / 23.1 |
+| Pattern `![[]()` repeated | 960,000 | 351.7 / 139.0 | 169.8 / 214.9 |
+| hard link/emph case | 16 | 0.101 / 0.003 | 0.097 / 0.004 |
+| nested brackets | 50,001 | 384.5 / 372.1 | 10.0 / 6.6 |
+| nested block quotes | 50,001 | 3.4 / 3.1 | 3.4 / 3.2 |
+| deeply nested lists | 251,500 | 1.6 / 1.2 | 1.3 / 1.3 |
+| U+0000 in input | 7 | 0.078 / 0.001 | 0.070 / 0.002 |
+| backticks | 3,126,249 | 29.0 / 25.8 | 29.4 / 26.5 |
+| unclosed links A | 180,000 | 3,032.2 / 3,461.7 | 50.9 / 26.0 |
+| unclosed links B | 150,000 | 3,446.0 / 2,612.9 | 40.7 / 25.7 |
+| Unclosed `<!--` | 1,200,002 | 334.5 / 295.1 | 750.3 / 297.5 |
+| empty lines in deeply nested lists | 90,001 | 22.1 / 20.7 | 25.4 / 20.6 |
+| empty lines in deeply nested lists in blockquote | 120,004 | 26.3 / 22.5 | 28.9 / 20.9 |
+| emph in deep blockquote | 300,000 | 81.2 / 57.2 | 82.7 / 54.7 |
+| reference collisions | 568,036 | 114.5 / 105.0 | 116.9 / 109.7 |
+| nested inlines | 40,001 | 1.3 / 0.858 | 1.3 / 0.963 |
+| normal-1mb | 1,000,000 | 68.3 / 60.9 | 75.5 / 67.1 |
+| pathological-1mb | 1,000,000 | 657.7 / 643.5 | 187.8 / 175.0 |
+| depth-256 | 518 | 0.180 / 0.025 | 0.147 / 0.027 |
+| depth-256-1mb | 1,000,000 | 181.4 / 141.2 | 149.9 / 128.3 |
+| same-line comments | 999,999 | 54.6 / 34.2 | 49.6 / 32.3 |
+| nested inline fields | 50,015 | 2,250.8 / 2,230.9 | 12.6 / 7.7 |
+
+### Cold allocation and Chromium
+
+The separate 11-call harness run measures cold and ten warm calls for each
+input. These are separate processes from the native per-case run. Native
+memory is peak RSS. Browser memory is the linear-memory high-water mark.
+Native and Chromium token counts matched for these four inputs and the
+probe had zero WASM imports.
+
+| Input | Native cold / warm before (ms) | Native cold / warm after (ms) | WASM cold / warm before (ms) | WASM cold / warm after (ms) | After native peak RSS (KiB) | After WASM memory (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal-1mb | 68.1 / 63.6 | 94.2 / 65.7 | 400.5 / 51.3 | 324.4 / 59.0 | 55,264 | 60,620,800 |
+| pathological-1mb | 1,105.7 / 733.3 | 416.6 / 179.7 | 940.0 / 1,396.6 | 387.5 / 113.2 | 136,684 | 90,898,432 |
+| depth-256 | 0.552 / 0.036 | 0.180 / 0.024 | 0.300 / 0.100 | 0.400 / 0.000 | 18,704 | 1,310,720 |
+| depth-256-1mb | 215.1 / 148.9 | 149.1 / 122.4 | 288.8 / 182.5 | 362.3 / 89.2 | 128,744 | 144,572,416 |
+
+| First-call stage (ms) | Normal native before → after | Normal WASM before → after | Pathological native before → after | Pathological WASM before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Module compilation | — | 4.6 → 5.2 | — | 1.7 → 1.8 |
+| Instance creation | — | 0.700 → 0.800 | — | 0.900 → 0.700 |
+| Input allocation | 0.003 → 0.004 | 3.4 → 1.0 | 0.005 → 0.004 | 2.3 → 0.000 |
+| Input read or copy | 1.5 → 3.2 | 0.100 → 3.2 | 1.5 → 3.6 | 0.100 → 3.3 |
+| Empty first call | 0.128 → 0.115 | 0.000 → 0.000 | 0.129 → 0.109 | 0.100 → 0.000 |
+| First full parse after empty call | 112.1 → 70.5 | 153.7 → 159.2 | 1,042.9 → 275.0 | 2,113.8 → 162.4 |
+
+A separate native allocator probe timed allocation, reallocation, and
+deallocation during the first parse. The normal note made 204,659
+allocation requests for 94.5 MB cumulatively, including reallocations.
+The instrumented allocator took 23.9 ms to allocate and 10.4 ms to free.
+The mixed note made 615,754 requests for 199.1 MB cumulatively, with
+48.4 ms in allocation and 92.5 ms in deallocation. These are instrumented
+wall times with per-call timer overhead and scheduling variance. Cumulative
+requested bytes are independent of the peak RSS above.
+
+The WASM probe reserves space without zero-filling it, matching the
+production allocator. The host writes the bytes once. Allocation time moved
+into the first write as pages were touched. An empty call is an initialization
+control. Its following parse is also affected by first-use allocations, WASM
+tiering and process-level compilation caches, and the variance between
+processes. The normal note remains above the cold targets, and the mixed
+and repeated-depth inputs remain above the native 100 ms target.
+
+The release unit suite passed six tests, including inline-field precedence
+and exact ranges for repeated comments. The syntax harness passed 15 tests.
+That covers 126 matrix fixtures, 110 agreement cases, 652 CommonMark
+examples, 13 in-scope GFM examples, and the pulldown differential. The
+deterministic fuzz smoke submitted 5,472 inputs across the two catalogs
+and their byte prefixes, the block generator (3,000), and the merge
+generator (2,000).
+The long fuzz run is pending.
+
+A2 is awaiting the latency-gate decision. The worker and native background
+API, interaction measurements, expanded matrix, limit hardening, JSON
+verification, and Brotli cap are pending.
+
+Full `scripts/check.sh` passed on the checkpoint rebased onto `ce9f759`,
+including 450 Rust tests, WASM checks, the rootless integration harnesses,
+frontend type checks, and 40 shared UI tests. The optional Windows and
+Android targets were unavailable on this container.

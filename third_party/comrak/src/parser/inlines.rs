@@ -529,15 +529,19 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
         self.scanner.pos += 1;
         if self.peek_byte() == Some(b'%') {
             let tail = &self.input[start + 2..];
-            let line = if multiline {
-                tail
+            let close = if multiline {
+                tail.find("%%")
             } else {
-                tail.split_once('\n').map_or(tail, |(line, _)| line)
+                // Stop at the first closer or line break. Looking for the
+                // line break first rescans long lines with many comments.
+                tail.as_bytes()
+                    .windows(2)
+                    .position(|pair| pair[0] == b'\n' || pair == b"%%")
+                    .filter(|&offset| tail.as_bytes()[offset] == b'%')
             };
-            let close = line.find("%%");
             self.unmatched_comment = close.is_none().then_some(start);
             if close.is_some() || multiline {
-                let content_end = start + 2 + close.unwrap_or(line.len());
+                let content_end = start + 2 + close.unwrap_or(tail.len());
                 let end = content_end + 2 * usize::from(close.is_some());
                 let literal = self.input[start + 2..content_end].to_owned();
                 self.scanner.pos = end;

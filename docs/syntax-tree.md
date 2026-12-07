@@ -1,6 +1,6 @@
 # Lossless syntax tree for notes (`pkm-syntax`)
 
-Status: **A1 done**
+Status: **A2 in progress**
 
 ## Why
 

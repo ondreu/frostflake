@@ -10,10 +10,14 @@ fn parse_count(source: &str) -> usize {
 mod wasm {
     #[unsafe(no_mangle)]
     pub extern "C" fn probe_alloc(len: usize) -> *mut u8 {
-        Box::into_raw(vec![0u8; len].into_boxed_slice()).cast()
+        // Match pkm_web: the host initializes the buffer before parsing.
+        let mut buffer = Vec::<u8>::with_capacity(len.max(1));
+        let ptr = buffer.as_mut_ptr();
+        std::mem::forget(buffer);
+        ptr
     }
 
-    /// The caller provides valid UTF-8 bytes allocated by probe_alloc.
+    /// The caller has initialized the buffer from probe_alloc with valid UTF-8.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn probe_parse(ptr: *const u8, len: usize) -> usize {
         // SAFETY: the measurement host provides a readable buffer of this length.
@@ -24,7 +28,7 @@ mod wasm {
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn probe_free(ptr: *mut u8, len: usize) {
         // SAFETY: the measurement host passes its original allocation and length.
-        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
+        drop(unsafe { Vec::from_raw_parts(ptr, 0, len.max(1)) });
     }
 }
 

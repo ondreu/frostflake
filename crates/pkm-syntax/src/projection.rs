@@ -362,6 +362,7 @@ impl Projection<'_> {
 
     fn text(&mut self, range: Range<usize>, parent: NodeId) {
         let mut from = range.start;
+        let mut field_ends = [0; 2];
         for (offset, ch) in self.source[range.clone()].char_indices() {
             let start = range.start + offset;
             if start < from {
@@ -374,8 +375,9 @@ impl Projection<'_> {
                     .get(1)
                     .filter(|byte| byte.is_ascii_punctuation())
                     .map(|_| (Kind::Escape, 2)),
-                '&' => rest
-                    .find(';')
+                '&' => rest.as_bytes()[..rest.len().min(33)]
+                    .iter()
+                    .position(|&byte| byte == b';')
                     .filter(|end| {
                         *end <= 32
                             && rest[1..*end]
@@ -385,7 +387,7 @@ impl Projection<'_> {
                     .map(|end| (Kind::Entity, end + 1)),
                 '#' if self.dialect == Dialect::Note => {
                     let previous = self.source[..start].chars().next_back();
-                    let tag = rest[1..].trim_end_matches('/');
+                    let tag = &rest[1..];
                     let width = tag
                         .find(|ch: char| !(ch.is_alphanumeric() || matches!(ch, '/' | '_' | '-')))
                         .unwrap_or(tag.len());
@@ -410,15 +412,20 @@ impl Projection<'_> {
                         .map(|end| (Kind::InlineMath, end + 2))
                 }
                 '[' | '(' if self.dialect == Dialect::Note => {
-                    let close = if ch == '[' { ']' } else { ')' };
-                    rest[1..].find([close, '\n', '\r']).and_then(|end| {
-                        let contents = &rest[1..end + 1];
-                        (rest.as_bytes()[end + 1] == close as u8
-                            && contents.split_once("::").is_some_and(|(key, _)| {
-                                !key.trim().is_empty() && !key.contains(['[', '(', ']'])
-                            }))
-                        .then_some((Kind::InlineField, end + 2))
-                    })
+                    let (close, index) = if ch == '[' { (']', 0) } else { (')', 1) };
+                    let end = &mut field_ends[index];
+                    if *end <= start {
+                        *end = rest[1..]
+                            .find([close, '\n', '\r'])
+                            .map_or(range.end, |offset| start + offset + 1);
+                    }
+                    if self.source.as_bytes().get(*end) == Some(&(close as u8)) && *end < range.end
+                    {
+                        let contents = &self.source[start + 1..*end];
+                        field_key(contents).then_some((Kind::InlineField, *end - start + 1))
+                    } else {
+                        None
+                    }
                 }
                 _ => None,
             };
@@ -430,6 +437,20 @@ impl Projection<'_> {
         }
         self.gap(from..range.end, parent, Kind::Paragraph);
     }
+}
+
+// An embedded opener or bracket before the separator invalidates the key.
+fn field_key(contents: &str) -> bool {
+    for (index, byte) in contents.bytes().enumerate() {
+        match byte {
+            b'[' | b'(' | b']' => return false,
+            b':' if contents.as_bytes().get(index + 1) == Some(&b':') => {
+                return !contents[..index].trim().is_empty();
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn classify(value: &NodeValue, raw: &str) -> (Kind, Option<String>) {
@@ -472,5 +493,34 @@ fn classify(value: &NodeValue, raw: &str) -> (Kind, Option<String>) {
         N::BlockId(block) => (Kind::BlockId, Some(block.name.clone())),
         N::Escaped => (Kind::Escape, None),
         _ => (Kind::Unknown, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_fields_keep_the_first_closer_and_require_a_valid_key() {
+        let source = "[broken [outer:: [value] suffix] (name:: value) (broken]:: value)\n\n[without a closer\nfield:: value]\n";
+        let tree = parse(source);
+        let fields: Vec<_> = tree
+            .tokens()
+            .filter(|&id| tree.kind(id) == Kind::InlineField)
+            .map(|id| &source[tree.range(id)])
+            .collect();
+        assert_eq!(fields, ["[outer:: [value]", "(name:: value)"]);
+    }
+
+    #[test]
+    fn same_line_comments_preserve_every_closer() {
+        let source = "Visible %% hidden %% ".repeat(2048) + "Visible end.\n";
+        let tree = parse(&source);
+        let comments: Vec<_> = tree
+            .nodes()
+            .filter(|&id| tree.kind(id) == Kind::Comment)
+            .map(|id| &source[tree.range(id)])
+            .collect();
+        assert_eq!(comments, vec!["%% hidden %%"; 2048]);
     }
 }
