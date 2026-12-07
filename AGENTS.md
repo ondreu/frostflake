@@ -29,3 +29,5 @@ Run `scripts/check.sh` before pushing; CI runs it on every push to `main`. Add a
 ## Orchestration (user decision, December 7)
 
 The coding session works mainly as orchestrator, architect, and decider, and spends its own tokens sparingly. It scopes work into detailed, self-contained tasks and delegates them: 1–3 Iris tasks and 1–3 Haiku subagents at a time, sized to the task. It keeps the project moving around the clock by reviewing results, deciding, recording, and pushing, and writes code itself only for small fixes or when delegating would cost more than doing. Every delegated task names its files, interfaces, tests, verification commands, and the report expected.
+
+Subagents in their own worktrees build with `CARGO_TARGET_DIR=/home/user/rust-pkm/target-agents`, never the main `target`: Cargo reuses a workspace crate built from another checkout of the same path layout, so a shared directory can check a stale crate. Push only when the `check.sh` log of that exact commit ends with `exit 0`.
