@@ -6,6 +6,7 @@ import { Explorer } from "./explorer";
 import { Icon } from "./icons";
 import { Preview } from "./preview";
 import { Shell } from "./shell";
+import type { SettingsSection } from "./settings";
 
 export type PanelContext = {
   capabilities: Capabilities;
@@ -27,8 +28,12 @@ export type EditorProps = {
   subtitle?: string;
   /** More of the sidebar, under "Open a note" (for example the notes list). */
   sidebar?: (context: PanelContext) => ReactNode;
-  /** The context panel's sections: search, batch, recovery, sync, ... */
+  /** The context panel's sections: search, batch, recovery, ... */
   panels?: (context: PanelContext) => ReactNode;
+  /** In the top bar, at the right: sync at a glance. */
+  status?: (context: PanelContext) => ReactNode;
+  /** Settings sections the app adds, such as Sync. */
+  settings?: (context: PanelContext) => SettingsSection[];
 };
 
 /** How many recently opened notes the sidebar lists. */
@@ -38,7 +43,7 @@ function noteName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
 }
 
-export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
+export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, settings }: EditorProps) {
   const [recent, setRecent] = useState<string[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities>({
     write: false, batch: false, recover: false, search: false,
@@ -209,6 +214,8 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
         </>
       )}
       context={panels?.(context)}
+      topRight={statusSlot?.(context)}
+      settingsSections={settings?.(context)}
     >
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 

@@ -194,7 +194,11 @@ try {
   await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
   assert.deepEqual(await files(desktop), await files(laptop));
   assert.deepEqual(Object.keys(await files(desktop)).sort(), visible.sort());
-  assert.ok(await window.run("return document.body.innerText.includes('desktop')"));
+  // The device name and other details live in Settings → Sync, opened from the pill.
+  await window.click(await window.css(".sync-state"));
+  await window.until("return document.querySelector('dialog.settings[open] .sync-details')?.textContent.includes('desktop')");
+  await window.click(await window.css("dialog.settings[open] button[aria-label='Close settings']"));
+  await window.until("return document.querySelector('dialog.settings[open]') === null");
 
   // 2. A window edit reaches the other device.
   await openNote(window, DAILY);
@@ -202,52 +206,56 @@ try {
   let daily = fixture[DAILY].replace("plan the review", "plan the review with Ana");
   await laptopHas(daily);
 
-  // 3. The other device's edit: the panel notices, the reload shows it.
+  // 3. The other device's edit: the open note reloads on its own.
   daily = daily.replace("Draft the outline", "Draft the outline first");
   await writeFile(join(laptop, DAILY), encode(daily));
   const started = Date.now();
   syncLaptop();
-  await window.until("return document.querySelector('.sync-changed') !== null");
-  const noticed = (Date.now() - started) / 1000;
-  await window.click(await window.button("Reload the note"));
-  await window.until("return document.querySelector('.editor textarea[readonly]').value"
+  await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
     + ".includes('Draft the outline first')");
+  const noticed = (Date.now() - started) / 1000;
 
-  // 4. Server down: the edit is saved and the panel says offline.
+  // 4. Server down: the edit is saved and the top-bar pill says offline.
   server.kill("SIGKILL");
   await replace(window, "Draft the outline first", "Draft the outline today");
   await window.until("return document.querySelector('.sync-state')?.textContent.startsWith('Offline, retrying')");
+  assert.equal(await window.run("return document.querySelector('.sync-state').dataset.tone"), "trouble");
   assert.match(await window.syncState(), /changes are saved on this device/);
   const desktopVersion = await readFile(join(desktop, DAILY));
   // Wait for a long backoff, so the laptop surely pushes first.
   await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').textContent)");
 
   // 5. After the restart the laptop's overlapping edit lands first; the
-  // window's version goes to a conflict copy that the panel lists.
+  // window's version goes to a conflict copy. The pill says there is a
+  // change to review; Settings → Sync lists it.
   daily = daily.replace("Draft the outline first", "Draft the outline tomorrow");
   await writeFile(join(laptop, DAILY), encode(daily));
   ({ server } = await startServer(serverState, port));
   assert.equal(syncLaptop().pushed, 1);
-  await window.until("return document.querySelector('.sync-conflicts li') !== null");
-  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  await window.until("return document.querySelector('.sync-state')?.textContent === '1 change to review'");
+  await window.click(await window.css(".sync-state"));
+  await window.until("return document.querySelector('dialog.settings[open] .sync-conflicts li') !== null");
+  await window.until("return document.querySelector('.sync-summary')?.textContent === 'Synced'");
   const copy = await window.run("return document.querySelector('.sync-conflicts li button').textContent");
   assert.match(copy, /^Daily\/2026-12-05 \(conflict, desktop, .*\)\.md$/);
   assert.deepEqual(await readFile(join(desktop, copy)), desktopVersion);
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
   await window.click(await window.css(".sync-conflicts li button"));
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]", copy);
+  assert.equal(await window.run("return document.querySelector('dialog.settings[open]')"), null);
   syncLaptop();
   assert.deepEqual(await files(desktop), await files(laptop));
 
-  // 6. A file over the 1 MiB limit stays on this device and the panel says so.
+  // 6. A file over the 1 MiB limit stays on this device and Settings → Sync says so.
+  await window.click(await window.css(".sync-state"));
   await writeFile(join(desktop, "Research/recording.wav"), Buffer.alloc(2 << 20, 7));
   await window.until("return document.querySelector('.sync-too-large summary')?.textContent"
     + " === '1 file is too large to sync and stay on this device'");
   syncLaptop();
   assert.equal((await files(laptop))["Research/recording.wav"], undefined);
 
-  console.log(`Desktop sync checks passed: first pull, edits both ways, change notice in ${noticed.toFixed(2)} s, `
-    + "offline state, conflict copy listed and opened, file over the size limit listed.");
+  console.log(`Desktop sync checks passed: first pull, edits both ways, auto-reload in ${noticed.toFixed(2)} s, `
+    + "offline pill, conflict copy listed in Settings and opened, file over the size limit listed.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   server?.kill("SIGKILL");

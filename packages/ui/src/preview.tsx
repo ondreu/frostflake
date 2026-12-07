@@ -87,6 +87,31 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const timer = useRef<number | undefined>(undefined);
   noteRef.current = note;
+  /** The revision this editor last wrote or saw; another one came from elsewhere. */
+  const known = useRef(note.revision);
+
+  // The note changed elsewhere (a reload after sync, an agent): keep an open
+  // edit anchored to its original text, or keep the text aside if that
+  // text changed too.
+  useEffect(() => {
+    if (note.revision === known.current) return;
+    known.current = note.revision;
+    const current = sessionRef.current;
+    if (!current) return;
+    const found = current.appended && current.base === ""
+      ? utf8Length(note.source)
+      : locate(note.source, current.base, current.start);
+    if (found === null) {
+      sessionRef.current = null;
+      setSession(null);
+      setLost(current.draft);
+      onStatus("This part of the note changed elsewhere. The latest version is shown; your text is below.");
+    } else if (found !== current.start) {
+      sessionRef.current = { ...current, start: found,
+        lead: current.appended && current.base === "" ? appendLead(note.source) : current.lead };
+      setSession(sessionRef.current);
+    }
+  }, [note.revision, note.source, onStatus]);
 
   useEffect(() => {
     let live = true;
@@ -117,6 +142,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
           setSession(sessionRef.current);
         }
         noteRef.current = saved;
+        known.current = saved.revision;
         onNote(saved);
         if (saved.recovery_id) onRecovery(saved.recovery_id);
         onStatus("Saved.");
@@ -137,6 +163,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         // Changed elsewhere: rebase when the edited part is unchanged.
         latest = await host.readNote(latest.path);
         noteRef.current = latest;
+        known.current = latest.revision;
         const found = current.appended && current.base === ""
           ? utf8Length(latest.source)
           : locate(latest.source, current.base, current.start);
@@ -235,6 +262,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
     try {
       const saved = await host.editNote({ path: current.path, revision: current.revision, ...patch });
       noteRef.current = saved;
+      known.current = saved.revision;
       onNote(saved);
       if (saved.recovery_id) onRecovery(saved.recovery_id);
       onStatus(unit.task.checked ? "Task reopened." : "Task done.");
@@ -243,6 +271,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
       if (result?.kind === "conflict") {
         const latest = await host.readNote(current.path);
         noteRef.current = latest;
+        known.current = latest.revision;
         onNote(latest);
         onStatus("The note changed elsewhere. The latest version is shown; tick the task again if it still applies.");
       } else if (result?.kind === "recovery_required" && result.recovery_id) {
@@ -276,6 +305,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         try {
           const saved = await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
           noteRef.current = saved;
+          known.current = saved.revision;
           onNote(saved);
           if (saved.recovery_id) onRecovery(saved.recovery_id);
           onStatus("Saved.");
@@ -285,6 +315,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
           if (result?.kind === "conflict") {
             latest = await host.readNote(latest.path);
             noteRef.current = latest;
+            known.current = latest.revision;
             onNote(latest);
             continue;
           }

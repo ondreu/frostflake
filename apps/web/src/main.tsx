@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import fixture from "../../../scripts/fixtures/web_fixture.json";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
-import { Icon } from "../../../packages/ui/src/icons.tsx";
+import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import { browserHost } from "./browser-host.ts";
@@ -31,15 +31,64 @@ const SYNC_STATES: Record<SyncStatus["state"], string> = {
   starting: "Starting…", syncing: "Syncing…", idle: "Up to date", retrying: "Offline, retrying", stopped: "Stopped",
 };
 
-/** Sync with a server: a form, then the state in words. */
-function SyncPanel({ store, onStart, onChange }: {
-  store: NoteStore; onStart: (sync: WebSync) => void; onChange: () => void;
+/** The browser's one sync session, shared by the top-bar pill and Settings → Sync. */
+const syncStore = (() => {
+  let sync: WebSync | null = null;
+  let status: SyncStatus | null = null;
+  const listeners = new Set<() => void>();
+  const emit = () => listeners.forEach((listener) => listener());
+  return {
+    get: () => status,
+    sync: () => sync,
+    set(next: WebSync) {
+      sync = next;
+      next.subscribe(() => { status = next.current(); emit(); });
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+})();
+
+function useWebSync() {
+  return useSyncExternalStore(syncStore.subscribe, syncStore.get);
+}
+
+function syncSummary(status: SyncStatus): string {
+  if (status.other_tab) return "Another tab is syncing this vault";
+  return SYNC_STATES[status.state] ?? status.state;
+}
+
+/** The top-bar pill: synced or not, and the error when there is one. */
+function WebSyncPill({ note, open, refreshFiles }: {
+  note: { path: string } | undefined; open: (path: string) => Promise<void>; refreshFiles: () => void;
 }) {
+  const status = useWebSync();
+  const seen = useRef<{ pulled: number; sequence: number } | null>(null);
+  const noteRef = useRef(note);
+  noteRef.current = note;
+  useEffect(() => {
+    if (!status) return;
+    const before = seen.current;
+    seen.current = { pulled: status.pulled, sequence: status.server_sequence };
+    // Pulled changes may add or remove files, or change the open note.
+    if (!before || before.sequence !== status.server_sequence) refreshFiles();
+    if (before && status.pulled > before.pulled && noteRef.current) void open(noteRef.current.path);
+  }, [status, open, refreshFiles]);
+  if (!status) return null;
+  const trouble = status.state === "retrying" || status.state === "stopped" || Boolean(status.last_error);
+  const tone = trouble ? "trouble" : status.other_tab || (status.state === "idle" && !status.pending) ? "ok" : "busy";
+  return <SyncPill tone={tone} label={syncSummary(status)} detail={status.last_error || undefined} state={status.state} />;
+}
+
+/** Settings → Sync: a form, then the state in words. */
+function SyncSettingsView({ store }: { store: NoteStore }) {
   const [settings, setSettings] = useState<SyncSettings>({ server: "", vault_id: "", device: "Browser", token: "", key: "" });
-  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const status = useWebSync();
   const [message, setMessage] = useState("");
   if (!(store instanceof OpfsStore)) {
-    return <section className="vault-panel"><h2>Sync</h2><p>Sync needs this browser's private file storage (OPFS), which it does not offer here.</p></section>;
+    return <p className="instruction">Sync needs this browser's private file storage (OPFS), which it does not offer here.</p>;
   }
   async function start() {
     const trimmed = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.trim()])) as SyncSettings;
@@ -52,31 +101,30 @@ function SyncPanel({ store, onStart, onChange }: {
       const sync = new WebSync(trimmed, workerRunner({
         vault: (store as OpfsStore).name, state: `vault-${trimmed.vault_id}`, maxFileBytes: DEFAULT_MAX_FILE_BYTES,
       }));
-      let applied = -1;
-      sync.subscribe(() => {
-        const current = sync.current();
-        setStatus(current);
-        // Pulled changes may add or remove files.
-        if (current && current.server_sequence !== applied) {
-          applied = current.server_sequence;
-          onChange();
-        }
-      });
+      syncStore.set(sync);
       sync.start();
-      onStart(sync);
       setMessage("");
     } catch (error) {
       setMessage(`Sync could not start: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return (
-    <section className="vault-panel sync-panel" aria-labelledby="sync-heading">
-      <h2 id="sync-heading">Sync</h2>
-      {status ? (
-        <p className="sync-state" role="status" data-state={status.state} data-pending={status.pending}>
-          {status.other_tab ? "Another tab is syncing this vault" : SYNC_STATES[status.state] ?? status.state}
-          {status.last_error ? `: ${status.last_error}` : ""}
-        </p>
+    <div className="sync-settings-view">
+      {status || syncStore.sync() ? (
+        <>
+          <p className="sync-summary" role="status" data-state={status?.state ?? "starting"} data-pending={status?.pending ?? 0}>
+            {status ? syncSummary(status) : SYNC_STATES.starting}
+            {status?.last_error ? `: ${status.last_error}` : ""}
+          </p>
+          {status && (
+            <dl className="sync-details">
+              <dt>This device</dt><dd>{status.device}</dd>
+              <dt>Waiting to send</dt><dd>{status.pending}</dd>
+              <dt>Received</dt><dd>{status.pulled}</dd>
+              <dt>Sent</dt><dd>{status.pushed}</dd>
+            </dl>
+          )}
+        </>
       ) : (
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
@@ -92,7 +140,7 @@ function SyncPanel({ store, onStart, onChange }: {
         </form>
       )}
       {message && <p role="alert">{message}</p>}
-    </section>
+    </div>
   );
 }
 
@@ -129,13 +177,15 @@ try {
     (persisted ? "The browser keeps this storage persistently." : "The browser may clear this storage under pressure.");
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
     { core, store, fallbackReason, persisted };
-  const host = browserHost(core, store, () => spike.sync?.notifyWrite());
+  const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite());
+  Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });
   root.render(
     <Editor host={host} subtitle={subtitle}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
-      panels={(context) => (
-        <SyncPanel store={store} onStart={(sync) => (spike.sync = sync)} onChange={context.refreshFiles} />
-      )} />,
+      status={(context) => (
+        <WebSyncPill note={context.note} open={context.openPath} refreshFiles={context.refreshFiles} />
+      )}
+      settings={() => [{ id: "sync", name: "Sync", icon: "sync", render: () => <SyncSettingsView store={store} /> }]} />,
   );
   // Test hooks for the automated checks; the UI above is the primary path.
   Object.assign(window, { pkmSpike: spike });

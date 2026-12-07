@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
+import { SyncPill } from "../../../packages/ui/src/shell";
+import { useSettings } from "../../../packages/ui/src/settings";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {
@@ -51,89 +53,105 @@ function ago(seconds: number | null): string {
   return `${Math.floor(seconds / 3600)} h ago`;
 }
 
+type SyncView = { status: SyncStatus | null; conflicts: ConflictCopy[]; error: string };
+
+/** Polls the embedded sync service once for the whole window. */
+const store = (() => {
+  let view: SyncView = { status: null, conflicts: [], error: "" };
+  const listeners = new Set<() => void>();
+  let timer: number | undefined;
+  let rounds: number | null = null;
+  const set = (next: Partial<SyncView>) => {
+    view = { ...view, ...next };
+    for (const listener of listeners) listener();
+  };
+  async function poll() {
+    try {
+      const status = await invoke<SyncStatus | null>("sync_status");
+      if (status && rounds !== status.rounds) {
+        rounds = status.rounds;
+        set({ status, conflicts: await invoke<ConflictCopy[]>("sync_conflicts"), error: "" });
+      } else {
+        set({ status, error: "" });
+      }
+    } catch (error) {
+      set({ error: errorMessage(error) });
+    }
+  }
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      if (listeners.size === 1) {
+        void poll();
+        timer = window.setInterval(() => void poll(), POLL_MS);
+      }
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) window.clearInterval(timer);
+      };
+    },
+    get: () => view,
+  };
+})();
+
+const useSync = () => useSyncExternalStore(store.subscribe, store.get);
+
 /**
- * Sync status, conflict copies, and a notice when sync changed the open
- * note. Renders nothing when the app runs without `--sync`.
+ * Sync at a glance in the top bar. When sync changes the open note, the
+ * note reloads by itself (an open edit stays anchored to its text). Renders
+ * nothing when the app runs without `--sync`.
  */
-export function SyncPanel({ note, open, busy }: {
-  note: Snapshot | undefined;
-  open: (path: string) => Promise<void>;
-  busy: boolean;
-}) {
-  const [status, setStatus] = useState<SyncStatus | null>(null);
-  const [conflicts, setConflicts] = useState<ConflictCopy[]>([]);
-  const [changed, setChanged] = useState(false);
-  const [message, setMessage] = useState("");
+export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; open: (path: string) => Promise<void> }) {
+  const { status, conflicts, error } = useSync();
   const pulled = useRef<number | null>(null);
-  const rounds = useRef<number | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
 
-  useEffect(() => setChanged(false), [note?.path, note?.revision]);
-
   useEffect(() => {
-    let current = true;
-    async function poll() {
-      try {
-        const next = await invoke<SyncStatus | null>("sync_status");
-        if (!current) return;
-        setStatus(next);
-        if (!next) return;
-        if (rounds.current !== next.rounds) {
-          rounds.current = next.rounds;
-          setConflicts(await invoke<ConflictCopy[]>("sync_conflicts"));
-        }
-        // Sync pulled something: did it change the open note?
-        const open = noteRef.current;
-        if (pulled.current !== null && next.pulled > pulled.current && open) {
-          const latest = await invoke<Snapshot>("read_note", { path: open.path });
-          if (current && latest.revision !== noteRef.current?.revision) setChanged(true);
-        }
-        pulled.current = next.pulled;
-        setMessage("");
-      } catch (error) {
-        if (current) setMessage(errorMessage(error));
-      }
-    }
-    void poll();
-    const timer = window.setInterval(() => void poll(), POLL_MS);
-    return () => {
-      current = false;
-      window.clearInterval(timer);
-    };
-  }, []);
+    if (!status) return;
+    const before = pulled.current;
+    pulled.current = status.pulled;
+    const current = noteRef.current;
+    if (before === null || status.pulled <= before || !current) return;
+    void invoke<Snapshot>("read_note", { path: current.path }).then((latest) => {
+      if (latest.revision !== noteRef.current?.revision) void open(current.path);
+    }, () => {});
+  }, [status, open]);
 
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped";
+  const tone = conflicts.length || trouble || error ? "trouble" : status.state === "idle" && !status.pending ? "ok" : "busy";
+  const detail = error || status.last_error || undefined;
+  const label = conflicts.length && !trouble
+    ? `${conflicts.length === 1 ? "1 change" : `${conflicts.length} changes`} to review`
+    : syncSummary(status);
+  return <SyncPill tone={tone} label={label} detail={detail} state={status.state} />;
+}
+
+/** Settings → Sync: the details, files that stay here, and conflict copies. */
+export function SyncSettings({ open: openNote, busy }: { open: (path: string) => Promise<void>; busy: boolean }) {
+  const { status, conflicts, error } = useSync();
+  const { close } = useSettings();
+  const open = (path: string) => { close(); return openNote(path); };
+  if (!status) {
+    return <p className="instruction">Sync is off. Start the app with a sync settings file to turn it on.</p>;
+  }
   return (
-    <section className="vault-panel sync-panel" aria-labelledby="sync-heading">
-      <h2 id="sync-heading">Sync</h2>
-      <p className={trouble ? "sync-state trouble" : "sync-state"} role="status"
-        data-state={status.state} data-pending={status.pending}>
-        {syncSummary(status)}
-      </p>
+    <div className="sync-settings-view">
+      <p className="sync-summary" role="status" data-state={status.state}>{syncSummary(status)}</p>
       <dl className="sync-details">
-        <dt>Device</dt><dd>{status.device}</dd>
+        <dt>This device</dt><dd>{status.device}</dd>
         <dt>Last synced</dt><dd>{ago(status.last_success_seconds_ago)}</dd>
-        {status.last_error && <><dt>Last error</dt><dd>{status.last_error}</dd></>}
+        {(status.last_error || error) && <><dt>Problem</dt><dd>{status.last_error ?? error}</dd></>}
       </dl>
       {status.state === "stopped" && (
         <p className="sync-warning">
-          Changes stay on this device until sync works again. Restart the app after fixing
-          the error above.
+          Changes stay on this device until sync works again. Restart the app after fixing the problem above.
         </p>
       )}
       {status.rewound && (
         <p className="sync-warning">
-          The sync server was restored from an older backup. This device sent back what it had;
-          check the conflict copies below.
-        </p>
-      )}
-      {changed && note && (
-        <p className="sync-warning sync-changed">
-          Sync changed this note.{" "}
-          <button type="button" className="secondary" disabled={busy}
-            onClick={() => void open(note.path)}>Reload the note</button>
+          The sync server was restored from an older backup. This device sent back what it had.
         </p>
       )}
       {status.too_large.length > 0 && (
@@ -145,10 +163,10 @@ export function SyncPanel({ note, open, busy }: {
       )}
       {conflicts.length > 0 && (
         <>
-          <h3>Conflict copies</h3>
+          <h3>Changes to review</h3>
           <p>
-            Two devices changed the same text. The note keeps one version and the copy keeps the
-            other. Compare them and keep what you need; nothing is deleted for you.
+            Two devices changed the same words at the same time. The note keeps one version and a copy
+            keeps the other; nothing is deleted for you.
           </p>
           <ul className="sync-conflicts">
             {conflicts.map((conflict) => (
@@ -165,7 +183,6 @@ export function SyncPanel({ note, open, busy }: {
           </ul>
         </>
       )}
-      {message && <p className="status">{message}</p>}
-    </section>
+    </div>
   );
 }

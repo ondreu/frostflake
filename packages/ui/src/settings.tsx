@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 
 // App settings: kept on this device (app config), never in the vault.
 
@@ -105,9 +105,20 @@ export function themeVariables(settings: Settings, dark: boolean): Record<string
   return vars;
 }
 
-type SettingsContext = { settings: Settings; update: (change: Partial<Settings>) => void; open: () => void };
+/** A settings section an app adds, such as Sync. */
+export type SettingsSection = { id: string; name: string; icon: IconName; render: () => ReactNode };
 
-const Context = createContext<SettingsContext>({ settings: DEFAULT_SETTINGS, update: () => {}, open: () => {} });
+type SettingsContext = {
+  settings: Settings;
+  update: (change: Partial<Settings>) => void;
+  /** Opens settings, at a section when given. */
+  open: (section?: string) => void;
+  close: () => void;
+};
+
+const Context = createContext<SettingsContext>({
+  settings: DEFAULT_SETTINGS, update: () => {}, open: () => {}, close: () => {},
+});
 
 export function useSettings() {
   return useContext(Context);
@@ -126,9 +137,9 @@ function useSystemDark() {
 }
 
 /** Holds the settings, applies the theme, and hosts the settings dialog. */
-export function SettingsProvider({ children }: { children: ReactNode }) {
+export function SettingsProvider({ children, sections = [] }: { children: ReactNode; sections?: SettingsSection[] }) {
   const [settings, setSettings] = useState<Settings>(load);
-  const [shown, setShown] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
   const systemDark = useSystemDark();
   const dark = settings.mode === "dark" || (settings.mode === "system" && systemDark);
   const applied = useRef<string[]>([]);
@@ -149,18 +160,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const value = useMemo<SettingsContext>(() => ({
     settings,
     update: (change) => setSettings((current) => ({ ...current, ...change })),
-    open: () => setShown(true),
+    open: (section) => setShown(section ?? "appearance"),
+    close: () => setShown(null),
   }), [settings]);
 
   return (
     <Context.Provider value={value}>
       {children}
-      {shown && <SettingsDialog onClose={() => setShown(false)} />}
+      {shown && <SettingsDialog initial={shown} extra={sections} onClose={() => setShown(null)} />}
     </Context.Provider>
   );
 }
 
-type Section = "appearance" | "editor";
 
 function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
@@ -214,9 +225,11 @@ function Swatches({ label, value, options, dark, onChange }: {
   );
 }
 
-function SettingsDialog({ onClose }: { onClose: () => void }) {
+function SettingsDialog({ initial, extra, onClose }: {
+  initial: string; extra: SettingsSection[]; onClose: () => void;
+}) {
   const { settings, update } = useSettings();
-  const [section, setSection] = useState<Section>("appearance");
+  const [section, setSection] = useState<string>(initial);
   const dialog = useRef<HTMLDialogElement>(null);
   const dark = document.documentElement.dataset.theme === "dark";
 
@@ -226,11 +239,13 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
     return () => element?.close?.();
   }, []);
 
-  const sections: { id: Section; name: string; icon: "palette" | "type" }[] = [
+  const sections: { id: string; name: string; icon: IconName }[] = [
     { id: "appearance", name: "Appearance", icon: "palette" },
     { id: "editor", name: "Editor", icon: "type" },
+    ...extra,
   ];
-  const title = sections.find((item) => item.id === section)!.name;
+  const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
+  const added = extra.find((item) => item.id === section);
   return (
     <dialog ref={dialog} className="settings" aria-label="Settings" onClose={onClose}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -251,6 +266,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             <button type="button" className="icobtn" aria-label="Close settings" onClick={onClose}><Icon name="x" /></button>
           </div>
           <div className="set-scroll">
+            {added?.render()}
             {section === "appearance" && (
               <>
                 <Row title="Theme" hint="System follows your device's light or dark setting.">

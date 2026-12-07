@@ -36,6 +36,12 @@ const dist = join(root, "apps/web/dist");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/** Opens Settings → Sync, where the sync form and details live. */
+async function openSyncSettings(page) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+}
+
 /** Fills the sync form field by field, as a user would (no JSON). */
 async function fillSync(page, settings) {
   const labels = { server: "Server address", vault_id: "Vault ID", device: "Device name", token: "Device token", key: "Vault key" };
@@ -164,7 +170,8 @@ try {
   const storage = await until("the app", () => tab.evaluate(() => window.pkmSpike &&
     { kind: window.pkmSpike.store.kind, reason: window.pkmSpike.fallbackReason }));
   assert.equal(storage.kind, "opfs", `sync needs OPFS; this browser fell back: ${storage.reason}`);
-  // The form says what is missing or wrong, in words.
+  // The form lives in Settings → Sync and says what is missing or wrong, in words.
+  await openSyncSettings(tab);
   await tab.getByRole("button", { name: "Start sync" }).click();
   assert.equal(await tab.getByRole("alert").textContent(), "Enter the server address, vault id, device token, vault key.");
   await fillSync(tab, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key: "abc" });
@@ -172,6 +179,7 @@ try {
   assert.equal(await tab.getByRole("alert").textContent(), "The vault key is 64 characters, digits and the letters a to f.");
   await fillSync(tab, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key });
   await tab.getByRole("button", { name: "Start sync" }).click();
+  await tab.getByRole("button", { name: "Close settings" }).click();
   const status = () => tab.evaluate(() => window.pkmSpike.sync?.current() ?? null);
   const browserFiles = () => tab.evaluate(async () => {
     const { store } = window.pkmSpike;
@@ -193,6 +201,11 @@ try {
   const first = await browserFiles();
   assert.deepEqual(first["Inbox/BOM note.md"], Buffer.from(notes["Inbox/BOM note.md"]));
   assert.deepEqual(first["Attachments/map.png"], picture);
+
+  // The top bar shows only whether sync is fine, as one pill.
+  await until("the sync pill", () => tab.evaluate(() =>
+    document.querySelector(".sync-state")?.dataset.tone === "ok" &&
+    document.querySelector(".sync-state").textContent.includes("Up to date")));
 
   // 1b. A round with nothing new reads no file: revisions come from a cache
   // keyed by size and modification time. The engine runs in a worker.
@@ -273,6 +286,8 @@ try {
   const second = await context.newPage();
   second.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
   await second.goto(`${origin}/`);
+  await until("the second tab", () => second.evaluate(() => Boolean(window.pkmSpike)));
+  await openSyncSettings(second);
   await fillSync(second, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key });
   await second.getByRole("button", { name: "Start sync" }).click();
   const secondStatus = () => second.evaluate(() => window.pkmSpike.sync?.current() ?? null);

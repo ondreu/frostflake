@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Icon } from "./icons";
-import { SettingsProvider, useSettings } from "./settings";
+import { SettingsProvider, useSettings, type SettingsSection } from "./settings";
 
 const LAYOUT_KEY = "pkm-layout";
 
@@ -30,6 +30,8 @@ export type ShellProps = {
   /** The context panel; none hides it. */
   context?: ReactNode;
   contextTitle?: string;
+  /** Settings sections the app adds (Sync, ...). */
+  settingsSections?: SettingsSection[];
 };
 
 /**
@@ -40,7 +42,7 @@ export type ShellProps = {
  * other settings live in the settings dialog (see settings.tsx).
  */
 export function Shell(props: ShellProps) {
-  return <SettingsProvider><Frame {...props} /></SettingsProvider>;
+  return <SettingsProvider sections={props.settingsSections}><Frame {...props} /></SettingsProvider>;
 }
 
 function Frame({ top, topRight, sidebar, docHead, children, context, contextTitle = "Context" }: ShellProps) {
@@ -104,7 +106,7 @@ function Frame({ top, topRight, sidebar, docHead, children, context, contextTitl
         <nav className={layout.rail ? "side panel rail" : "side panel"} aria-label="Vault">
           <div className="side-scroll">{sidebar}</div>
           <div className="side-foot">
-            <button type="button" className="row" onClick={openSettings}>
+            <button type="button" className="row" onClick={() => openSettings()}>
               <Icon name="gear" /><span>Settings</span>
             </button>
           </div>
@@ -135,6 +137,22 @@ function Frame({ top, topRight, sidebar, docHead, children, context, contextTitl
 }
 
 /** A labelled status pill: ok (synced), busy, trouble, or neutral. */
+/**
+ * Sync at a glance in the top bar: fine, working, or trouble, with the
+ * error in words when there is one. Opens Settings → Sync for the rest.
+ */
+export function SyncPill({ tone, label, detail, state }: {
+  tone: "ok" | "busy" | "trouble"; label: string; detail?: string; state?: string;
+}) {
+  const { open } = useSettings();
+  return (
+    <button type="button" className="pill-status sync-state" data-tone={tone} data-state={state}
+      title={detail ? `${label}. ${detail}` : label} onClick={() => open("sync")}>
+      <i aria-hidden="true" />{label}
+    </button>
+  );
+}
+
 export function StatusPill({ tone, children }: { tone?: "ok" | "busy" | "trouble"; children: ReactNode }) {
   return <span className="pill-status" data-tone={tone}><i aria-hidden="true" />{children}</span>;
 }
