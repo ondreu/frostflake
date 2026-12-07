@@ -536,6 +536,18 @@ async function scenario(kind, url, workspace) {
   await switcher.getByRole("combobox", { name: "File name" }).press("Escape");
   await switcher.waitFor({ state: "detached" });
   await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor();
+  // The graph around the open note: the daily note links here; a node opens its note.
+  await page.getByRole("button", { name: "Graph", exact: true }).click();
+  const graphView = page.getByRole("region", { name: "Graph" });
+  await graphView.locator('svg.graph g[data-id="Research/Café sources.md"].current').waitFor();
+  assert.deepEqual(await graphView.locator("svg.graph g[data-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort()),
+    [DAILY, "Research/Café sources.md"]);
+  assert.equal(await graphView.locator("svg.graph line").count(), 1);
+  await graphView.getByRole("button", { name: "Whole vault" }).click();
+  await graphView.getByText("4 notes").waitFor();
+  await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
+  await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor();
+  assert.equal(await graphView.count(), 0);
   const beforeRace = encode(current);
   await openNote(page, DAILY);
 

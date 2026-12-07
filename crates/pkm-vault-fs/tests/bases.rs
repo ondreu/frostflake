@@ -3,6 +3,7 @@
 
 use std::fs;
 
+use pkm_retrieval::graph::GraphOptions;
 use pkm_vault_fs::{FolderScope, Vault, VaultError};
 
 const NOW: i64 = 20_794 * 86_400_000;
@@ -214,5 +215,54 @@ fn listings_show_saved_bases_only_with_all_kinds() {
             .unwrap()
             .entries
             .is_empty()
+    );
+}
+
+#[test]
+fn the_graph_covers_readable_notes_only() {
+    let root = fixture();
+    fs::write(
+        root.path().join("Projects/Valve.md"),
+        "Links to [[Pump]] and [[Salary]].\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("Projects/bad.md"), b"\xff [[Pump]]").unwrap();
+    let before = snapshot(root.path());
+    let mut vault = Vault::open(root.path()).unwrap();
+    let graph = vault.graph(&GraphOptions::default()).unwrap();
+    let mut ids: Vec<&str> = graph.nodes.iter().map(|node| node.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            "Private/Salary.md",
+            "Projects/Alpha/Pump.md",
+            "Projects/Valve.md"
+        ]
+    );
+    assert_eq!(graph.edges.len(), 2);
+    // Outside the read scope a note is not a node, and a link to it is a ghost.
+    vault
+        .set_scopes(Some(FolderScope::new(&["Projects"]).unwrap()), None)
+        .unwrap();
+    let graph = vault.graph(&GraphOptions::default()).unwrap();
+    let mut ids: Vec<(&str, bool)> = graph
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node.ghost))
+        .collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            ("Projects/Alpha/Pump.md", false),
+            ("Projects/Valve.md", false),
+            ("Salary", true)
+        ]
+    );
+    assert_eq!(
+        snapshot(root.path()),
+        before,
+        "building the graph writes nothing"
     );
 }

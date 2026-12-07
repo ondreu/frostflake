@@ -10,6 +10,8 @@
 //! headings, indexed as `Title > Heading > Subheading: line`.
 
 pub mod bases;
+pub mod graph;
+pub mod links;
 pub mod metadata;
 pub mod vector_codec;
 

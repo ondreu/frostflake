@@ -429,3 +429,20 @@ button.pill-status:hover:not(:disabled) { background: var(--panel-3); filter: no
 .base-open:hover { color: var(--accent-ink); }
 .cell-input { width: 100%; min-height: 0; padding: 2px 6px; font: inherit; }
 .base-unsupported { margin: 0; }
+
+/* The note graph: computed by the core, laid out here. */
+.graph-view { display: flex; flex-direction: column; gap: 10px; height: 100%; }
+svg.graph { width: 100%; flex: 1; min-height: 420px; max-height: 78vh; background: var(--panel-2); border-radius: 16px; }
+.graph-edges line { stroke: var(--line-strong, var(--line)); stroke-width: 1.6; }
+.graph-edges line.lit { stroke: var(--accent); stroke-width: 2.4; }
+.graph-arrow { fill: var(--muted); }
+.graph-node { cursor: pointer; outline: none; }
+.graph-node circle { fill: var(--muted); stroke: var(--panel); stroke-width: 2; transition: fill .12s; }
+.graph-node text { fill: var(--ink-2, var(--ink)); font-size: 20px; pointer-events: none; }
+.graph-node:hover circle, .graph-node:focus-visible circle { fill: var(--accent); }
+.graph-node:focus-visible circle { stroke: var(--accent-ink, var(--accent)); stroke-width: 4; }
+.graph-node.current circle { fill: var(--accent); }
+.graph-node.ghost { cursor: default; }
+.graph-node.ghost circle { fill: var(--panel); stroke: var(--muted); stroke-dasharray: 4 3; }
+.graph-node.ghost text { fill: var(--muted); font-style: italic; }
+.graph-node.dim { opacity: .25; }

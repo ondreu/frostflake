@@ -10,6 +10,7 @@ import { Preview } from "./preview";
 import { Shell } from "./shell";
 import { SheetView } from "./sheet";
 import { QuickSwitcher } from "./switcher";
+import { GraphView } from "./graph";
 import type { SettingsSection } from "./settings";
 
 export type PanelContext = {
@@ -54,6 +55,8 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
   });
   const [recoveryId, setRecoveryId] = useState<string | null>(null);
   const [queue, setQueue] = useState<DraftItem[]>([]);
+  /** Whether the graph is shown instead of the note. */
+  const [graphOn, setGraphOn] = useState(false);
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   const [note, setNote] = useState<Snapshot>();
@@ -102,6 +105,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
   }
 
   async function openPath(nextPath: string) {
+    setGraphOn(false);
     if (/\.base$/i.test(nextPath)) {
       setBase({ base: nextPath, view: 0 });
       return;
@@ -192,7 +196,12 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
             <QuickSwitcher host={host} recent={recent} onClose={() => setSwitching(false)}
               onOpen={(next) => void openPath(next)} />
           )}
-          <BasesNav host={host} current={base} refresh={filesVersion} onTarget={setBase} />
+          <button type="button" className="row graph-open" aria-current={graphOn}
+            onClick={() => { setBase(null); setGraphOn(true); }}>
+            <Icon name="graph" /><span>Graph</span>
+          </button>
+          <BasesNav host={host} current={base} refresh={filesVersion}
+            onTarget={(next) => { setGraphOn(false); setBase(next); }} />
           <Explorer host={host} current={base?.base ?? note?.path} refresh={filesVersion} disabled={busy}
             open={(next) => void openPath(next)} />
           {recent.length > 0 && (
@@ -212,19 +221,22 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
       )}
       docHead={(
         <>
-          {base && (
+          {graphOn && (
+            <span className="row" aria-current="true"><Icon name="graph" /><span>Graph</span></span>
+          )}
+          {base && !graphOn && (
             <span className="row" aria-current="true">
               <Icon name="table" /><span>{base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views"}</span>
             </span>
           )}
-          {note && !base && (
+          {note && !base && !graphOn && (
             <span className="row" aria-current="true" title={note.path}>
               <Icon name="file" /><span>{noteName(note.path)}</span>
             </span>
           )}
           <span className="grow" />
           {!base && <p className="status" role="status">{status}</p>}
-          {note && !base && (
+          {note && !base && !graphOn && (
             <>
               <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
                 onClick={() => void loadNote(note.path)}>
@@ -244,14 +256,18 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
     >
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
-      {base && (
+      {graphOn && (
+        <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
+          onOpen={(next) => void openPath(next)} />
+      )}
+      {base && !graphOn && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase} />
       )}
-      {!note && !base && (
+      {!note && !base && !graphOn && (
         <p className="instruction">Open a note from the sidebar.</p>
       )}
-      {note && !base && (
+      {note && !base && !graphOn && (
         <section>
           <header className="note-header" data-path={note.path}>
             {note.path.includes("/") && (

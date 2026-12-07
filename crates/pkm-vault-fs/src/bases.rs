@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use pkm_retrieval::bases::{Base, NoteInput, QueryResult};
+use pkm_retrieval::graph::{Graph, GraphNote, GraphOptions};
 
 use crate::search::visit_files;
 use crate::{Vault, VaultError, load_note};
@@ -99,6 +100,34 @@ impl Vault {
             None => Base::automatic(&notes),
         };
         Ok(base.query(view, &notes, now_ms + offset_ms))
+    }
+
+    /// The note graph from explicit links over every note this client may
+    /// read (see [`pkm_retrieval::graph`]).
+    pub fn graph(&self, options: &GraphOptions) -> Result<Graph, VaultError> {
+        let mut notes = Vec::new();
+        crate::search::visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                match load_note(directory, OsStr::new(name)) {
+                    Ok((note, _)) => notes.push(GraphNote {
+                        path: path.to_owned(),
+                        text: note.source().to_owned(),
+                    }),
+                    Err(VaultError::NotRegularFile) => {}
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) => {}
+                    Err(error) => return Err(error),
+                }
+                Ok(())
+            },
+        )?;
+        Ok(pkm_retrieval::graph::build(&notes, options))
     }
 
     /// Reads a `.base` file the client may read, without following links.

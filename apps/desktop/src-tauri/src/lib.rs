@@ -262,6 +262,23 @@ async fn query_base(
     vault_task(move || vault.query_base(base.as_deref(), view, now_ms, utc_offset_minutes)).await
 }
 
+/// The note graph from explicit links over the notes this session may
+/// read: the whole vault, or the notes within `depth` links of `center`.
+#[tauri::command]
+async fn note_graph(
+    session: tauri::State<'_, Session>,
+    center: Option<String>,
+    depth: usize,
+) -> Result<pkm_retrieval::graph::Graph, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    let options = pkm_retrieval::graph::GraphOptions {
+        center,
+        depth: depth.clamp(1, 3),
+        ..Default::default()
+    };
+    vault_task(move || vault.graph(&options)).await
+}
+
 /// The vault profile's note types; a batch item of kind `create_note`
 /// creates one. Available in read-only mode, where no type is available.
 #[tauri::command]
@@ -398,6 +415,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_blocks,
         list_folder,
         list_paths,
+        note_graph,
         note_properties,
         plan_property_edit,
         sheet_grid,

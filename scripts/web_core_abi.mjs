@@ -92,6 +92,18 @@ const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,
 assert.deepEqual([tableCode, tablePlan], [0, { start_byte: 25, end_byte: 27, replacement: " c\\|d " }]);
 assert.deepEqual(callRaw("pkm_table_cell_edit", md, JSON.stringify({ start: 0, end: md.length, row: 5, column: 0, value: "x" })),
   [0, { error: "That cell is outside the table." }]);
+// The note graph: a resolved link, a ghost, and the JSON shape native tests check.
+assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", text: "[[B]] [[C]]" }, { path: "C.md", text: "" }] })),
+  [0, {
+    nodes: [
+      { id: "A.md", name: "A", ghost: false, tags: [], degree: 2 },
+      { id: "C.md", name: "C", ghost: false, tags: [], degree: 1 },
+      { id: "B", name: "B", ghost: true, tags: [], degree: 1 },
+    ],
+    edges: [{ source: 0, target: 1 }, { source: 0, target: 2 }],
+    total: 3,
+  }]);
+assert.equal(callRaw("pkm_graph", "{}")[0], 5);
 // Bases: the golden requests give the same JSON as the native build.
 const baseRequests = JSON.parse(readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases_requests.json", import.meta.url), "utf8"));
 const baseResults = baseRequests.map((request) => {
@@ -103,4 +115,4 @@ assert.equal(`${baseResults.join("\n")}\n`,
   readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases.json", import.meta.url), "utf8"),
   "WASM base results differ from the native golden JSON");
 assert.deepEqual(callRaw("pkm_query_base", JSON.stringify({ base: "filters: [\n", now_ms: 0, notes: [] }))[0], 5);
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, the note graph; no imports");

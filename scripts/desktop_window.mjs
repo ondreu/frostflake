@@ -237,6 +237,10 @@ try {
   const { ok: tablePlan } = await window.invoke("plan_table_cell_edit",
     { source: tableNote, start: 0, end: tableNote.length, row: 1, column: 1, value: "c|d" });
   assert.deepEqual(JSON.parse(tablePlan), { start_byte: 25, end_byte: 27, replacement: " c\\|d " });
+  // The note graph from the core over IPC: the daily note links to its sources.
+  const { ok: graph } = await window.invoke("note_graph", { center: DAILY, depth: 1 });
+  assert.deepEqual(graph.nodes.map((node) => node.id).sort(), [DAILY, "Research/Café sources.md"]);
+  assert.equal(graph.edges.length, 1);
   await rm(join(vault, "Data"), { recursive: true });
   assert.deepEqual(await files(vault), original);
 

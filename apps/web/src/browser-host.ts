@@ -76,6 +76,24 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     async planPropertyEdit(source, edit) {
       return core.planPropertyEdit(source, edit);
     },
+    async graph(center, depth) {
+      // Every note the browser stores outside hidden folders, read as text.
+      const notes = [];
+      for (const path of await store.list()) {
+        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
+        try {
+          const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode((await store.read(path)).bytes);
+          notes.push({ path, text });
+        } catch {
+          continue; // Removed meanwhile, or not UTF-8: not a note.
+        }
+      }
+      try {
+        return core.graph(notes, center, Math.min(3, Math.max(1, depth)));
+      } catch (error) {
+        throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
+      }
+    },
     async queryBase(base, view) {
       // Every file the browser stores outside hidden folders: notes read as
       // text, other files with file facts only; local wall-clock time.

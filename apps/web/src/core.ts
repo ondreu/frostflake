@@ -22,6 +22,7 @@ type Exports = {
   pkm_sheet(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_graph(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -54,7 +55,7 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-import type { BaseResult, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
+import type { BaseResult, GraphData, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
@@ -83,6 +84,8 @@ export type Core = {
   planCellEdit(source: string, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
+  /** The note graph over `notes`; throws `{message}`. */
+  graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -179,6 +182,13 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    graph(notes, center, depth) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, center, depth }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_graph(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? "The graph could not be built." };
+      return output as GraphData;
     },
     planTableCellEdit(source, start, end, row, column, value) {
       const request = JSON.stringify({ start, end, row, column, value });

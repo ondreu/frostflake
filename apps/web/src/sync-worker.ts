@@ -36,6 +36,9 @@ const noCore: Core = {
   planCellEdit() {
     throw new Error("the sync worker does not edit sheets");
   },
+  graph() {
+    throw new Error("the sync worker does not build graphs");
+  },
   planTableCellEdit() {
     throw new Error("the sync worker does not edit notes");
   },

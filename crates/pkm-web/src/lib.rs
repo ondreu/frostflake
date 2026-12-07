@@ -286,6 +286,21 @@ pub fn query_base(request: &[u8]) -> (i32, String) {
     }
 }
 
+/// Builds the note graph from a JSON request
+/// (`pkm_retrieval::graph::GraphRequest`); errors are `{"message"}`.
+pub fn graph(request: &[u8]) -> (i32, String) {
+    let Ok(request) = std::str::from_utf8(request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_retrieval::graph::graph_json(request) {
+        Ok(json) => (status::OK, json),
+        Err(message) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "message": message }).to_string(),
+        ),
+    }
+}
+
 thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -532,6 +547,18 @@ pub unsafe extern "C" fn pkm_table_cell_edit(
 pub unsafe extern "C" fn pkm_query_base(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = query_base(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Builds the note graph; the input is the JSON request of [`graph`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_graph(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = graph(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

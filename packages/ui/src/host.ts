@@ -50,6 +50,14 @@ export type BaseResult = {
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
 
+/** The note graph from explicit links, from the shared core. */
+export type GraphData = {
+  nodes: { id: string; name: string; ghost: boolean; tags: string[]; degree: number }[];
+  edges: { source: number; target: number }[];
+  /** Nodes before the limit. */
+  total: number;
+};
+
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
@@ -68,6 +76,8 @@ export interface NoteHost {
   listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
   listPaths(): Promise<string[]>;
+  /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
+  graph(center: string | null, depth: number): Promise<GraphData>;
   /**
    * Evaluates a base over the notes this app may read: the `.base` file at
    * `base`, or the automatic base (all notes, then one view per type) when null.

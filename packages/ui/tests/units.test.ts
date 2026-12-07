@@ -219,3 +219,21 @@ test("the quick switcher ranks names before paths and finds accents", async () =
   assert.deepEqual(rankPaths(paths, "", ["Data/Parts.csv"], 3),
     ["Data/Parts.csv", "Archive/Old survey.md", "Daily/2026-12-05.md"]);
 });
+
+test("the graph layout is deterministic, inside the frame, and keeps links short", async () => {
+  const { layout } = await import("../src/graph-layout.ts");
+  // Two triangles joined by one edge, plus a node on its own.
+  const edges = [[0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 3], [2, 3]].map(([source, target]) => ({ source, target }));
+  const first = layout(7, edges);
+  assert.deepEqual(layout(7, edges), first);
+  for (const point of first) {
+    assert.ok(point.x >= 0.07 && point.x <= 0.93 && point.y >= 0.07 && point.y <= 0.93, JSON.stringify(point));
+  }
+  const distance = (a: number, b: number) => Math.hypot(first[a].x - first[b].x, first[a].y - first[b].y);
+  const linked = edges.reduce((sum, { source, target }) => sum + distance(source, target), 0) / edges.length;
+  assert.ok(linked < distance(0, 5), `linked ${linked} vs apart ${distance(0, 5)}`);
+  // No two nodes on top of each other.
+  for (let a = 0; a < 7; a += 1) for (let b = a + 1; b < 7; b += 1) assert.ok(distance(a, b) > 0.05);
+  assert.deepEqual(layout(0, []), []);
+  assert.deepEqual(layout(1, []), [{ x: 0.5, y: 0.5 }]);
+});
