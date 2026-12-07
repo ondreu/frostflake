@@ -806,6 +806,8 @@ impl Parser {
 struct Scope<'a> {
     row: &'a Row,
     rows: &'a [Row],
+    /// The base file, which `this` refers to; `None` without a base file.
+    this: Option<&'a Row>,
     formulas: &'a BTreeMap<String, String>,
     now_ms: i64,
     depth: usize,
@@ -839,6 +841,8 @@ impl Scope<'_> {
                 ("value", Some(lambda)) => Ok(lambda.value.clone()),
                 ("index", Some(lambda)) => Ok(Value::Number(lambda.index as f64)),
                 ("acc", Some(Lambda { acc: Some(acc), .. })) => Ok(acc.clone()),
+                // Without a base file, `this` is null, as in the automatic view.
+                ("this", None) => Ok(Value::Null),
                 ("file" | "note" | "formula" | "this", _) => {
                     Err(format!("{name} needs a property, as in {name}.name"))
                 }
@@ -968,10 +972,22 @@ impl Scope<'_> {
             match scope.as_str() {
                 "note" => return Ok(self.property(name)),
                 "formula" => return self.formula(name),
-                "this" => return Err("this is not supported yet".into()),
+                "this" => return self.this_property(name),
                 "file" => return self.file_field(name),
                 _ => {}
             }
+        }
+        // this.file.<field> is the base file's file facts.
+        let is_this_file = matches!(
+            target,
+            Expr::Member(inner, field)
+                if field == "file" && matches!(inner.as_ref(), Expr::Name(scope) if scope == "this")
+        );
+        if is_this_file {
+            return match self.this {
+                Some(row) => self.file_field_of(row, name),
+                None => Ok(Value::Null),
+            };
         }
         let value = self.eval(target)?;
         Ok(match (name, &value) {
@@ -993,8 +1009,22 @@ impl Scope<'_> {
         })
     }
 
+    /// `this.<name>` for a name other than `file`: a base has no frontmatter
+    /// properties, so this is null. Bare `this.file` is an error, as bare
+    /// `file` is, unless there is no base file.
+    fn this_property(&self, name: &str) -> Eval {
+        match (name, self.this) {
+            ("file", Some(_)) => Err("this.file needs a property, as in this.file.name".into()),
+            _ => Ok(Value::Null),
+        }
+    }
+
     fn file_field(&self, name: &str) -> Eval {
-        let row = self.row;
+        self.file_field_of(self.row, name)
+    }
+
+    /// A file fact of `row`, with backlinks read from every row.
+    fn file_field_of(&self, row: &Row, name: &str) -> Eval {
         let text = |value: &str| Value::Text(value.to_owned());
         let date = |ms: Option<i64>| ms.map_or(Value::Null, |ms| Value::Date { ms, time: true });
         Ok(match name {
@@ -1322,6 +1352,8 @@ struct View {
 /// A parsed base: the parts this evaluator uses.
 #[derive(Debug, Clone, Default)]
 pub struct Base {
+    /// The vault path of the `.base` file, if known: what `this` refers to.
+    path: Option<String>,
     filters: Option<Filter>,
     formulas: BTreeMap<String, String>,
     display: BTreeMap<String, String>,
@@ -1370,6 +1402,14 @@ fn direction(yaml: &Yaml) -> bool {
 }
 
 impl Base {
+    /// Sets the vault path of this `.base` file, which `this` refers to. A
+    /// base without a path (the automatic view, or a request that gives only
+    /// the text) has no `this`, and `this` is null in it.
+    pub fn with_path(mut self, path: &str) -> Self {
+        self.path = Some(path.to_owned());
+        self
+    }
+
     /// Reads a `.base` file. Errors are in words for the user.
     pub fn parse(source: &str) -> Result<Self, String> {
         let documents = YamlLoader::load_from_str(source.trim_start_matches('\u{feff}'))
@@ -1535,10 +1575,17 @@ impl Base {
 // Queries
 
 impl Base {
-    fn scope<'a>(&'a self, row: &'a Row, rows: &'a [Row], now_ms: i64) -> Scope<'a> {
+    fn scope<'a>(
+        &'a self,
+        row: &'a Row,
+        rows: &'a [Row],
+        this: Option<&'a Row>,
+        now_ms: i64,
+    ) -> Scope<'a> {
         Scope {
             row,
             rows,
+            this,
             formulas: &self.formulas,
             now_ms,
             depth: 0,
@@ -1642,6 +1689,22 @@ impl Base {
                 unsupported.push(message);
             }
         };
+        // The base file's row, for `this`: its facts when it is among the
+        // notes, otherwise its path alone.
+        let this_row: Option<Row> =
+            self.path
+                .as_deref()
+                .map(|path| match notes.iter().find(|note| note.path == path) {
+                    Some(note) => Row::new(note),
+                    None => Row::new(&NoteInput {
+                        path: path.to_owned(),
+                        size: 0,
+                        mtime_ms: None,
+                        ctime_ms: None,
+                        text: String::new(),
+                    }),
+                });
+        let this = this_row.as_ref();
         let rows = &rows;
         let mut parsed: HashMap<String, Result<Expr, String>> = HashMap::new();
         let mut matches = |filter: &Filter, row: &Row, note: &mut dyn FnMut(String)| {
@@ -1675,7 +1738,12 @@ impl Base {
                     }
                 }
             }
-            check(filter, &self.scope(row, rows, now_ms), &mut parsed, note)
+            check(
+                filter,
+                &self.scope(row, rows, this, now_ms),
+                &mut parsed,
+                note,
+            )
         };
         let mut kept: Vec<&Row> = Vec::new();
         for row in rows {
@@ -1698,7 +1766,7 @@ impl Base {
             view.order.clone()
         };
         let mut value_of = |id: &str, row: &Row| -> Value {
-            match self.scope(row, rows, now_ms).eval(&column_expr(id)) {
+            match self.scope(row, rows, this, now_ms).eval(&column_expr(id)) {
                 Ok(value) => value,
                 Err(error) => {
                     note(format!("{id}: {error}"));

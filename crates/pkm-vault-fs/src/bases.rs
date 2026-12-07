@@ -95,9 +95,13 @@ impl Vault {
                 Ok(())
             },
         )?;
-        let base = match source {
-            Some(source) => Base::parse(&source).map_err(VaultError::InvalidBase)?,
-            None => Base::automatic(&notes),
+        // `source` is read only for a path, so both are set together; the
+        // path is what `this` refers to.
+        let base = match (base_path, source) {
+            (Some(path), Some(source)) => Base::parse(&source)
+                .map_err(VaultError::InvalidBase)?
+                .with_path(path),
+            _ => Base::automatic(&notes),
         };
         Ok(base.query(view, &notes, now_ms + offset_ms))
     }

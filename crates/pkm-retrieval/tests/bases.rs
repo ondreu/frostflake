@@ -733,3 +733,77 @@ fn lambda_methods_are_not_unsupported() {
         [json!([2, 3]), json!([2, 4, 6]), json!(6)]
     );
 }
+
+/// The notes of [`vault`] plus a `Views/` folder with the base file in it.
+fn views_vault() -> Vec<NoteInput> {
+    let mut notes = vault();
+    notes.push(note("Views/Kanban.md", 2, "# Kanban\n"));
+    notes.push(note("Views/Table.md", 4, "# Table\n"));
+    notes.push(note("Views/Projects.base", 1, ""));
+    notes
+}
+
+/// Formulas that read `this`, shown as columns.
+const THIS_FORMULAS: &str = r#"
+formulas:
+  here_name: 'this.file.name'
+  here_path: 'this.file.path'
+  here_folder: 'this.file.folder'
+  here_ext: 'this.file.ext'
+  here_status: 'this.status'
+"#;
+
+#[test]
+fn this_is_the_base_file_for_a_saved_base() {
+    let source = format!(
+        "{THIS_FORMULAS}views:\n  - type: table\n    name: Here\n    filters: 'file.inFolder(this.file.folder)'\n    order: [file.name, formula.here_name, formula.here_path, formula.here_folder, formula.here_ext, formula.here_status]\n"
+    );
+    let base = Base::parse(&source)
+        .unwrap()
+        .with_path("Views/Projects.base");
+    let result = base.query(0, &views_vault(), NOW);
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    let rows = &result.groups[0].rows;
+    let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["Views/Kanban.md", "Views/Projects.base", "Views/Table.md"]
+    );
+    // this.file.name, .path, .folder, .ext, and a property on this (null).
+    assert_eq!(
+        rows[1].cells[1..],
+        [
+            json!("Projects.base"),
+            json!("Views/Projects.base"),
+            json!("Views"),
+            json!("base"),
+            Value::Null,
+        ]
+    );
+}
+
+#[test]
+fn this_is_null_without_a_base_file() {
+    let source = format!(
+        "{THIS_FORMULAS}filters: 'this == null'\nviews:\n  - type: table\n    name: Here\n    order: [file.name, formula.here_name, formula.here_folder]\n"
+    );
+    // The automatic view and a base with no path have no base file.
+    let result = Base::parse(&source).unwrap().query(0, &views_vault(), NOW);
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    assert_eq!(result.total, views_vault().len());
+    let first = &result.groups[0].rows[0];
+    assert_eq!(first.cells[1..], [Value::Null, Value::Null]);
+}
+
+#[test]
+fn a_property_on_this_is_null() {
+    let source = format!(
+        "{THIS_FORMULAS}filters: 'this.status == null'\nviews:\n  - type: table\n    name: Here\n    order: [file.name, formula.here_status]\n"
+    );
+    let base = Base::parse(&source)
+        .unwrap()
+        .with_path("Views/Projects.base");
+    let result = base.query(0, &views_vault(), NOW);
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    assert_eq!(result.total, views_vault().len());
+}

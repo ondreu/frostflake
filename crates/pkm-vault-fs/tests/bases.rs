@@ -192,6 +192,32 @@ fn base_files_are_checked() {
 }
 
 #[test]
+fn this_is_the_saved_base_file_through_the_vault() {
+    let root = fixture();
+    fs::write(
+        root.path().join("Bases/Here.base"),
+        "filters: 'file.inFolder(this.file.folder)'\nviews:\n  - type: table\n    name: Here\n    order: [file.name]\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("Bases/Inside.md"), "# Inside\n").unwrap();
+    let vault = Vault::open(root.path()).unwrap();
+    let result = vault
+        .query_base(Some("Bases/Here.base"), 0, NOW, 0)
+        .unwrap();
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    let rows: Vec<&str> = result.groups[0]
+        .rows
+        .iter()
+        .map(|r| r.path.as_str())
+        .collect();
+    // The folder of the base file is Bases: its notes and the base files there.
+    assert_eq!(
+        rows,
+        ["Bases/Here.base", "Bases/Inside.md", "Bases/Projects.base"]
+    );
+}
+
+#[test]
 fn listings_show_saved_bases_only_with_all_kinds() {
     use pkm_vault_fs::{ListEntry, ListKind};
     let root = fixture();
