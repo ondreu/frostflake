@@ -4,13 +4,26 @@
 //! The merge works on lines first. A region that both sides changed
 //! differently is merged again on words (runs of whitespace and of other
 //! characters), so two edits to different sentences of one paragraph still
-//! merge. When both sides only inserted whole lines at the same place (two
-//! devices appending a task to the same daily note), both insertions are
-//! kept, `theirs` first, so every device that merges the same pair gets the
-//! same bytes; when one insertion starts with the whole other one (a device
-//! that saw fewer of the same appended lines, as after a server lost recent
-//! versions), only the longer one is kept. Anything else that overlaps is a
-//! conflict, and nothing is guessed.
+//! merge, but only in prose: never inside code, tables, raw HTML, math,
+//! link reference definitions, or frontmatter, and a word change that touches
+//! Markdown syntax (links, wikilinks, URLs, emphasis, code spans) falls back
+//! to a conflict. A task checkbox toggled on one side merges with a text edit
+//! on the other.
+//!
+//! When both sides only inserted whole lines at the same place (two devices
+//! appending a task to the same daily note), both insertions are kept,
+//! `theirs` first, so every device that merges the same pair gets the same
+//! bytes; when one insertion starts with the whole other one (a device that
+//! saw fewer of the same appended lines, as after a server lost recent
+//! versions), only the longer one is kept.
+//!
+//! Frontmatter merges per top-level key: different keys changed on each side
+//! both apply, a key one side changed and the other removed keeps the change,
+//! and set-valued keys (`tags`, `aliases`, `cssclasses`) changed on both
+//! sides take both sides' additions and removals. The same scalar changed
+//! differently is a conflict. Anything else that overlaps is a conflict, and
+//! nothing is guessed. No rule looks at clocks: the result depends only on
+//! the three texts and which side is `theirs`.
 
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
@@ -31,47 +44,102 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
     if ours == base {
         return Merge::Clean(theirs.to_owned());
     }
+    let result = match (split_front(base), split_front(ours), split_front(theirs)) {
+        (Some(b), Some(o), Some(t)) => merge_frontmatter(b.0, o.0, t.0)
+            .and_then(|front| Some(front + &merge_lines(b.1, o.1, t.1, true)?)),
+        _ => merge_lines(base, ours, theirs, true),
+    };
+    result.map_or(Merge::Conflict, Merge::Clean)
+}
+
+/// The line merge, with word merges in prose regions when `words` is set.
+fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<String> {
+    if ours == theirs || theirs == base {
+        return Some(ours.to_owned());
+    }
+    if ours == base {
+        return Some(theirs.to_owned());
+    }
     let (base_lines, our_lines, their_lines) = (lines(base), lines(ours), lines(theirs));
+    let masks = (
+        prose_mask(&base_lines),
+        prose_mask(&our_lines),
+        prose_mask(&their_lines),
+    );
     let mut merged = String::with_capacity(ours.len().max(theirs.len()));
     for chunk in chunks(&base_lines, &our_lines, &their_lines) {
         match chunk {
-            Chunk::Stable(text) | Chunk::Resolved(text) => merged.push_str(&text),
-            Chunk::Conflict { base, ours, theirs } => {
+            Chunk::Stable(text) | Chunk::Resolved { text, .. } => merged.push_str(&text),
+            Chunk::Conflict {
+                base,
+                ours,
+                theirs,
+                at,
+            } => {
                 if base.is_empty() && ours.ends_with('\n') && theirs.ends_with('\n') {
                     // Both inserted whole lines here. Lines one side already
                     // has are not added twice; otherwise keep both.
                     if ours.starts_with(theirs.as_str()) {
                         merged.push_str(&ours);
-                        continue;
-                    }
-                    if theirs.starts_with(ours.as_str()) {
+                    } else if theirs.starts_with(ours.as_str()) {
                         merged.push_str(&theirs);
-                        continue;
+                    } else {
+                        merged.push_str(&theirs);
+                        merged.push_str(&ours);
                     }
-                    merged.push_str(&theirs);
-                    merged.push_str(&ours);
                     continue;
                 }
-                let words = (split_words(&base), split_words(&ours), split_words(&theirs));
-                for chunk in chunks(&words.0, &words.1, &words.2) {
+                let prose = |mask: &[bool], text: &str, from: usize| {
+                    let count = lines(text).len();
+                    // An empty region still needs prose around it.
+                    let to = (from + count.max(1)).min(mask.len());
+                    mask.get(from..to).is_some_and(|run| run.iter().all(|&p| p))
+                        || (count == 0 && mask.is_empty())
+                };
+                if !words
+                    || !prose(&masks.0, &base, at.0)
+                    || !prose(&masks.1, &ours, at.1)
+                    || !prose(&masks.2, &theirs, at.2)
+                {
+                    return None;
+                }
+                let tokens = (split_words(&base), split_words(&ours), split_words(&theirs));
+                for chunk in chunks(&tokens.0, &tokens.1, &tokens.2) {
                     match chunk {
-                        Chunk::Stable(text) | Chunk::Resolved(text) => merged.push_str(&text),
-                        Chunk::Conflict { .. } => return Merge::Conflict,
+                        Chunk::Stable(text) => merged.push_str(&text),
+                        Chunk::Resolved {
+                            text,
+                            base,
+                            identical,
+                        } => {
+                            if !identical && text != base && touches_syntax(&base, &text) {
+                                return None;
+                            }
+                            merged.push_str(&text);
+                        }
+                        Chunk::Conflict { .. } => return None,
                     }
                 }
             }
         }
     }
-    Merge::Clean(merged)
+    Some(merged)
 }
 
 enum Chunk {
     Stable(String),
-    Resolved(String),
+    /// One side's change, or the same change on both sides (`identical`).
+    Resolved {
+        text: String,
+        base: String,
+        identical: bool,
+    },
     Conflict {
         base: String,
         ours: String,
         theirs: String,
+        /// Where the region starts in base, ours, and theirs (token index).
+        at: (usize, usize, usize),
     },
 }
 
@@ -79,6 +147,83 @@ enum Chunk {
 /// to the exact input (CRLF, a BOM, and a missing final newline included).
 fn lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
+}
+
+/// For each line, whether it is prose that may merge word by word: not in
+/// or around fenced code or a leading frontmatter block, and not a table,
+/// raw HTML, math, a link reference definition, indented code, or a rule.
+fn prose_mask(lines: &[&str]) -> Vec<bool> {
+    let mut mask = Vec::with_capacity(lines.len());
+    let mut fence: Option<(char, usize)> = None;
+    let mut front = lines
+        .first()
+        .is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---");
+    for (index, line) in lines.iter().enumerate() {
+        let text = line
+            .trim_start_matches('\u{feff}')
+            .trim_end_matches(['\r', '\n']);
+        let trimmed = text.trim_start();
+        if front {
+            mask.push(false);
+            if index > 0 && (text == "---" || text == "...") {
+                front = false;
+            }
+            continue;
+        }
+        let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+        let run = marker.map_or(0, |c| trimmed.chars().take_while(|x| *x == c).count());
+        if let Some((c, len)) = fence {
+            mask.push(false);
+            if marker == Some(c) && run >= len && trimmed[run..].trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if run >= 3 {
+            fence = Some((marker.unwrap_or('`'), run));
+            mask.push(false);
+            continue;
+        }
+        let list = trimmed.starts_with("- ")
+            || trimmed.starts_with("* ")
+            || trimmed.starts_with("+ ")
+            || trimmed
+                .split_once(". ")
+                .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        let indented = (text.starts_with("    ") || text.starts_with('\t')) && !list;
+        let rule = trimmed.len() >= 3
+            && ["-", "*", "_"].iter().any(|c| {
+                trimmed
+                    .replace(' ', "")
+                    .chars()
+                    .all(|x| x.to_string() == *c)
+            });
+        let table = trimmed.starts_with('|') || text.contains(" | ");
+        let html = trimmed.starts_with('<');
+        let math = trimmed.starts_with("$$");
+        let reference = trimmed.starts_with('[')
+            && trimmed
+                .find("]:")
+                .is_some_and(|end| !trimmed[1..end].contains(']'));
+        mask.push(!(indented || rule || table || html || math || reference));
+    }
+    mask
+}
+
+/// Whether a word-level change touches Markdown syntax, which only a whole
+/// line change may alter. A task checkbox toggle is the one exception.
+fn touches_syntax(base: &str, changed: &str) -> bool {
+    let checkbox = |text: &str| matches!(text, "[ ]" | "[x]" | "[X]");
+    if checkbox(base) && checkbox(changed) {
+        return false;
+    }
+    [base, changed].iter().any(|text| {
+        text.contains([
+            '[', ']', '(', ')', '`', '*', '_', '<', '>', '$', '|', '\\', '#',
+        ]) || text.contains("~~")
+            || text.contains("==")
+            || text.contains("://")
+    })
 }
 
 /// Splits into alternating runs of whitespace and of other characters.
@@ -148,18 +293,236 @@ fn chunks(base: &[&str], ours: &[&str], theirs: &[&str]) -> Vec<Chunk> {
         let our_text = region(ours, o, next_o);
         let their_text = region(theirs, t, next_t);
         if our_text == base_text || our_text == their_text {
-            result.push(Chunk::Resolved(their_text));
+            let identical = our_text == their_text;
+            result.push(Chunk::Resolved {
+                text: their_text,
+                base: base_text,
+                identical,
+            });
         } else if their_text == base_text {
-            result.push(Chunk::Resolved(our_text));
+            result.push(Chunk::Resolved {
+                text: our_text,
+                base: base_text,
+                identical: false,
+            });
         } else {
             result.push(Chunk::Conflict {
                 base: base_text,
                 ours: our_text,
                 theirs: their_text,
+                at: (b, o, t),
             });
         }
         (b, o, t) = (next_b, next_o, next_t);
     }
+}
+
+/// Splits a leading frontmatter block (with its delimiters and any BOM)
+/// from the body.
+fn split_front(text: &str) -> Option<(&str, &str)> {
+    let mut offset = 0;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let bare = line
+            .trim_start_matches('\u{feff}')
+            .trim_end_matches(['\r', '\n']);
+        offset += line.len();
+        if index == 0 {
+            if bare != "---" || !line.ends_with('\n') {
+                return None;
+            }
+        } else if (bare == "---" || bare == "...") && line.ends_with('\n') {
+            return Some(text.split_at(offset));
+        }
+    }
+    None
+}
+
+/// A frontmatter block as its opening line, its top-level entries (comments
+/// before the first key under the key ""), and its closing line.
+struct Front<'a> {
+    open: &'a str,
+    entries: Vec<(String, String)>,
+    close: &'a str,
+}
+
+fn parse_front(block: &str) -> Option<Front<'_>> {
+    let all = lines(block);
+    let (open, close) = (*all.first()?, *all.last()?);
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for line in &all[1..all.len() - 1] {
+        if line.starts_with('#') {
+            // A top-level comment is its own entry, named by its text.
+            let mut key = line.trim_end().to_owned();
+            while entries.iter().any(|(k, _)| *k == key) {
+                key.push('#');
+            }
+            entries.push((key, (*line).to_owned()));
+            continue;
+        }
+        let starts_key = !line.starts_with([' ', '\t', '-', '\r', '\n']);
+        if starts_key {
+            let (key, _) = line.split_once(':')?;
+            let key = key.trim().trim_matches(['"', '\'']).to_owned();
+            if key.is_empty() || entries.iter().any(|(k, _)| *k == key) {
+                return None;
+            }
+            entries.push((key, (*line).to_owned()));
+        } else if let Some(last) = entries.last_mut() {
+            last.1.push_str(line);
+        } else {
+            entries.push((String::new(), (*line).to_owned()));
+        }
+    }
+    Some(Front {
+        open,
+        entries,
+        close,
+    })
+}
+
+/// Merges two frontmatter edits key by key; falls back to a line merge
+/// (no word merges) when a block is not plain top-level keys.
+fn merge_frontmatter(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let parsed = (parse_front(base), parse_front(ours), parse_front(theirs));
+    let (Some(b), Some(o), Some(t)) = parsed else {
+        return merge_lines(base, ours, theirs, false);
+    };
+    if b.open != o.open || b.open != t.open || b.close != o.close || b.close != t.close {
+        return merge_lines(base, ours, theirs, false);
+    }
+    let get = |front: &Front, key: &str| {
+        front
+            .entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, text)| text.clone())
+    };
+    let resolve = |key: &str| -> Option<Option<String>> {
+        let (bv, ov, tv) = (get(&b, key), get(&o, key), get(&t, key));
+        Some(if ov == tv || tv == bv {
+            ov
+        } else if ov == bv {
+            tv
+        } else {
+            match (&bv, ov, tv) {
+                // An edit beats a removal.
+                (_, Some(edit), None) | (_, None, Some(edit)) => Some(edit),
+                (_, Some(ov), Some(tv)) => Some(merge_entry(key, bv.as_deref(), &ov, &tv)?),
+                (_, None, None) => None,
+            }
+        })
+    };
+    // Theirs' order; a key only ours has goes after the key it follows in
+    // ours (so a kept edit returns to its place), or first; after any keys
+    // theirs added there.
+    let mut order: Vec<&str> = t.entries.iter().map(|(k, _)| k.as_str()).collect();
+    for (index, (key, _)) in o.entries.iter().enumerate() {
+        if order.contains(&key.as_str()) {
+            continue;
+        }
+        let at = o.entries[..index]
+            .iter()
+            .rev()
+            .find_map(|(before, _)| order.iter().position(|k| k == before))
+            .map_or(0, |position| position + 1);
+        let known = |k: &str| b.entries.iter().chain(&o.entries).any(|(x, _)| x == k);
+        let mut at = at;
+        while at < order.len() && !known(order[at]) {
+            at += 1;
+        }
+        order.insert(at, key);
+    }
+    let mut out = String::from(t.open);
+    for key in order {
+        if let Some(text) = resolve(key)? {
+            out.push_str(&text);
+        }
+    }
+    out.push_str(t.close);
+    Some(out)
+}
+
+const SET_KEYS: &[&str] = &["tags", "tag", "aliases", "alias", "cssclasses", "cssclass"];
+
+/// One key both sides changed: a set-valued list takes both sides' changes;
+/// anything else must merge on lines alone.
+fn merge_entry(key: &str, base: Option<&str>, ours: &str, theirs: &str) -> Option<String> {
+    if SET_KEYS.contains(&key.to_ascii_lowercase().as_str()) {
+        let items = |text: &str| list_items(text);
+        if let (Some(o), Some(t)) = (items(ours), items(theirs)) {
+            let b = base.map_or(Some(Vec::new()), items)?;
+            let removed =
+                |item: &String| b.contains(item) && (!o.contains(item) || !t.contains(item));
+            let mut merged: Vec<String> = t.iter().filter(|item| !removed(item)).cloned().collect();
+            for item in &o {
+                if !b.contains(item) && !merged.contains(item) {
+                    merged.push(item.clone());
+                }
+            }
+            return render_list(theirs, &merged);
+        }
+    }
+    merge_lines(base.unwrap_or(""), ours, theirs, false)
+}
+
+/// The items of `key: [a, b]` or a block list, as written (quotes kept).
+fn list_items(entry: &str) -> Option<Vec<String>> {
+    let entry_lines = lines(entry);
+    let (_, value) = entry_lines.first()?.split_once(':')?;
+    let value = value.trim();
+    if entry_lines.len() == 1 {
+        let inner = value.strip_prefix('[')?.strip_suffix(']')?;
+        if inner.contains(['[', '{', '"', '\'']) {
+            return None;
+        }
+        return Some(
+            inner
+                .split(',')
+                .map(|item| item.trim().to_owned())
+                .filter(|item| !item.is_empty())
+                .collect(),
+        );
+    }
+    if !value.is_empty() {
+        return None;
+    }
+    entry_lines[1..]
+        .iter()
+        .map(|line| {
+            let item = line.trim().strip_prefix("- ")?.trim();
+            (!item.is_empty() && !item.starts_with(['[', '{', '#'])).then(|| item.to_owned())
+        })
+        .collect()
+}
+
+/// Writes `items` in the shape of `template` (flow or block list).
+fn render_list(template: &str, items: &[String]) -> Option<String> {
+    let template_lines = lines(template);
+    let first = template_lines.first()?;
+    let eol = if first.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    if template_lines.len() == 1 {
+        let open = first.find('[')?;
+        let close = first.rfind(']')?;
+        return Some(format!(
+            "{}{}{}",
+            &first[..=open],
+            items.join(", "),
+            &first[close..]
+        ));
+    }
+    let sample = template_lines.get(1)?;
+    let prefix = &sample[..sample.find("- ")? + 2];
+    let mut out = (*first).to_owned();
+    for item in items {
+        out.push_str(prefix);
+        out.push_str(item);
+        out.push_str(eol);
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -298,5 +661,164 @@ mod tests {
             assert_eq!(clean(&base, &ours, &theirs), both, "{base:?}");
             assert_eq!(clean(&base, &theirs, &ours), both, "{base:?}");
         }
+    }
+
+    #[test]
+    fn a_checkbox_toggle_merges_with_a_text_edit_on_the_same_line() {
+        let ours = BASE.replace("- [ ] Order", "- [x] Order");
+        let theirs = BASE.replace("Order filters", "Order filters and seals");
+        let both = BASE.replace("- [ ] Order filters", "- [x] Order filters and seals");
+        assert_eq!(clean(BASE, &ours, &theirs), both);
+        assert_eq!(clean(BASE, &theirs, &ours), both);
+        // Both toggling differently, or both changing the text, is a conflict.
+        let other = BASE.replace("Order filters", "Order seals");
+        assert_eq!(merge3(BASE, &theirs, &other), Merge::Conflict);
+    }
+
+    #[test]
+    fn no_word_merges_outside_prose() {
+        let cases = [
+            // Fenced code: two edits on one line.
+            (
+                "```\nlet x = 1; let y = 2;\n```\n",
+                "x = 1",
+                "x = 3",
+                "y = 2",
+                "y = 4",
+            ),
+            // Indented code.
+            (
+                "Text\n\n    let x = 1; let y = 2;\n",
+                "x = 1",
+                "x = 3",
+                "y = 2",
+                "y = 4",
+            ),
+            // A table row.
+            (
+                "| a | b |\n| - | - |\n| one | two |\n",
+                "one",
+                "uno",
+                "two",
+                "dos",
+            ),
+            // Raw HTML.
+            (
+                "<div class=\"note\">one two</div>\n",
+                "one",
+                "uno",
+                "two",
+                "dos",
+            ),
+            // Math.
+            ("$$ a + b $$\n", "a +", "c +", "+ b", "+ d"),
+            // A link reference definition.
+            (
+                "[ref]: https://example.com/a title\n",
+                "/a",
+                "/b",
+                "title",
+                "name",
+            ),
+        ];
+        for (base, find_a, with_a, find_b, with_b) in cases {
+            let ours = base.replace(find_a, with_a);
+            let theirs = base.replace(find_b, with_b);
+            assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict, "{base:?}");
+        }
+        // Frontmatter values never merge by words.
+        let base = "---\ntitle: Pump check plan\n---\nBody\n";
+        let ours = base.replace("Pump", "Valve");
+        let theirs = base.replace("plan", "notes");
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+    }
+
+    #[test]
+    fn a_word_change_touching_markdown_syntax_is_a_conflict() {
+        let base = "See [the docs](https://example.com/a) and [[Ana]] today.\n";
+        // A link target against a nearby word.
+        let ours = base.replace("example.com/a", "example.com/b");
+        let theirs = base.replace("today", "tomorrow");
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        // A wikilink target.
+        let ours = base.replace("[[Ana]]", "[[Bea]]");
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        // Emphasis added around a word.
+        let ours = base.replace("See", "*See*");
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        // Plain words elsewhere on the line still merge.
+        let ours = base.replace("See", "Read");
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            "Read [the docs](https://example.com/a) and [[Ana]] today."
+                .replace("today", "tomorrow")
+                + "\n"
+        );
+    }
+
+    const FRONT: &str = "\u{feff}---\r\ntitle: Pump check\r\nstatus: draft\r\n# a comment\r\ntags: [work, pump]\r\naliases:\r\n  - Pump\r\n---\r\nBody\r\n";
+
+    #[test]
+    fn frontmatter_merges_by_key() {
+        // Adjacent keys changed on each side.
+        let ours = FRONT.replace("Pump check", "Pump check plan");
+        let theirs = FRONT.replace("draft", "done");
+        assert_eq!(
+            clean(FRONT, &ours, &theirs),
+            FRONT
+                .replace("Pump check", "Pump check plan")
+                .replace("draft", "done")
+        );
+        // A change beats a removal, either way round.
+        let removed = FRONT.replace("status: draft\r\n", "");
+        assert_eq!(clean(FRONT, &theirs, &removed), theirs);
+        assert_eq!(clean(FRONT, &removed, &theirs), theirs);
+        // New keys on both sides are both kept, theirs first.
+        let ours = FRONT.replace("---\r\nBody", "owner: Ana\r\n---\r\nBody");
+        let theirs = FRONT.replace("---\r\nBody", "due: 2026-12-09\r\n---\r\nBody");
+        assert_eq!(
+            clean(FRONT, &ours, &theirs),
+            FRONT.replace(
+                "---\r\nBody",
+                "due: 2026-12-09\r\nowner: Ana\r\n---\r\nBody"
+            )
+        );
+        // The same scalar changed differently is a conflict.
+        let ours = FRONT.replace("draft", "done");
+        let theirs = FRONT.replace("draft", "dropped");
+        assert_eq!(merge3(FRONT, &ours, &theirs), Merge::Conflict);
+        // Frontmatter and body edits merge together.
+        let theirs = FRONT.replace("Body", "Body text");
+        assert_eq!(
+            clean(FRONT, &ours, &theirs),
+            FRONT.replace("draft", "done").replace("Body", "Body text")
+        );
+    }
+
+    #[test]
+    fn set_valued_keys_take_both_sides_changes() {
+        // Flow lists: one side adds, the other adds and removes.
+        let ours = FRONT.replace("[work, pump]", "[work, pump, valve]");
+        let theirs = FRONT.replace("[work, pump]", "[pump, review]");
+        assert_eq!(
+            clean(FRONT, &ours, &theirs),
+            FRONT.replace("[work, pump]", "[pump, review, valve]")
+        );
+        assert_eq!(
+            clean(FRONT, &theirs, &ours),
+            FRONT.replace("[work, pump]", "[pump, valve, review]")
+        );
+        // Block lists keep their indent and line endings.
+        let ours = FRONT.replace("  - Pump\r\n", "  - Pump\r\n  - Pumps\r\n");
+        let theirs = FRONT.replace("  - Pump\r\n", "  - Pump check\r\n");
+        assert_eq!(
+            clean(FRONT, &ours, &theirs),
+            FRONT.replace("  - Pump\r\n", "  - Pump check\r\n  - Pumps\r\n")
+        );
+        // Other lists are not sets.
+        let base = "---\nsteps: [a, b]\n---\n";
+        let ours = base.replace("[a, b]", "[a, b, c]");
+        let theirs = base.replace("[a, b]", "[a, b, d]");
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
     }
 }
