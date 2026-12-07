@@ -15,6 +15,7 @@ type Exports = {
   ): number;
   pkm_new_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
+  pkm_profile_presets(): number;
   pkm_blocks(ptr: number, len: number): number;
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -61,6 +62,7 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
+import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
 import type { BaseResult, CanvasCardEdit, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
@@ -73,6 +75,8 @@ export type Core = {
   ): EditResult;
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
+  /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
+  presets(): { presets: PresetChoice[]; max: number };
   /** The note's edit units, with UTF-8 byte offsets. */
   blocks(source: string): Unit[];
   /** The note's properties, typed and in source order. */
@@ -165,6 +169,10 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs([input], ([ptr, len]) => wasm.pkm_note_types(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result()));
       return status === 0 ? { ok: true, types: output } : { ok: false, error: output as NoteTypeError };
+    },
+    presets() {
+      wasm.pkm_profile_presets();
+      return JSON.parse(new TextDecoder().decode(result())) as { presets: PresetChoice[]; max: number };
     },
     blocks(source) {
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_blocks(ptr, len));

@@ -4,13 +4,16 @@ import fixture from "../../../scripts/fixtures/web_fixture.json";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
-import { useSettings } from "../../../packages/ui/src/settings.tsx";
+import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
+import { Welcome } from "../../../packages/ui/src/welcome.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import { browserHost } from "./browser-host.ts";
 import { loadCore } from "./core.ts";
 import { OpfsStore, openStore, type NoteStore } from "./storage.ts";
+import { webVaultHost } from "./vault-host.ts";
+import { VaultList, type BrowserVault } from "./vaults.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
 
 const SYNC_FIELDS: { name: keyof SyncSettings; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
@@ -93,9 +96,26 @@ function WebSyncPill({ note, open, refreshFiles, conflicts }: {
 }
 
 /** Settings → Sync: a form, then the state in words. */
-function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles }: {
+/** Settings → Vault: which vault is open, and the way back to the list. */
+function VaultSettings({ vault }: { vault: BrowserVault }) {
+  return (
+    <section className="vault-settings-view" aria-label="Vault">
+      <h3>{vault.name}</h3>
+      <p className="instruction">
+        Kept in this browser's private storage ({vault.store === "opfs" ? "OPFS" : "IndexedDB"}).
+      </p>
+      <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
+        Switch vault…
+      </button>
+    </section>
+  );
+}
+
+function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, statePrefix }: {
   store: NoteStore; host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean;
   refreshFiles: () => void;
+  /** The sync state's name, before the server's vault ID. */
+  statePrefix: string;
 }) {
   const { close } = useSettings();
   const [settings, setSettings] = useState<SyncSettings>({ server: "", vault_id: "", device: "Browser", token: "", key: "" });
@@ -110,7 +130,7 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles }: 
     }
     try {
       const sync = new WebSync(trimmed, workerRunner({
-        vault: (store as OpfsStore).name, state: `vault-${trimmed.vault_id}`, maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+        vault: (store as OpfsStore).name, state: `${statePrefix}${trimmed.vault_id}`, maxFileBytes: DEFAULT_MAX_FILE_BYTES,
       }));
       syncStore.set(sync);
       sync.start();
@@ -183,9 +203,27 @@ function SampleData({ store, refresh, busy }: { store: NoteStore; refresh: () =>
 }
 
 const root = createRoot(document.getElementById("root")!);
-try {
+
+/** Shows the welcome screen, or the vault the address names. */
+async function start() {
   const core = await loadCore();
-  const { store, fallbackReason } = await openStore(core, new URLSearchParams(location.search).get("store"));
+  const params = new URLSearchParams(location.search);
+  const vaults = new VaultList(localStorage);
+  // `?store=` opens the spike's store, for the automated checks.
+  const legacy = params.get("store");
+  const vault = legacy === null ? vaults.touch(params.get("vault") ?? "") : null;
+  if (legacy === null && !vault) {
+    root.render(
+      <SettingsProvider>
+        <Welcome host={webVaultHost(vaults, () => core.presets())} onOpened={() => {}} />
+      </SettingsProvider>,
+    );
+    return;
+  }
+  const { store, fallbackReason } = vault
+    ? await openStore(core, vault.store, vault.location)
+    : await openStore(core, legacy);
+  if (vault) document.title = `${vault.name} – Rust PKM`;
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
   const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
   const subtitle = `Storage: ${name}${fallbackReason ? ` (fallback: ${fallbackReason})` : ""}. ` +
@@ -204,14 +242,22 @@ try {
         <WebSyncPill note={context.note} open={context.openPath} refreshFiles={context.refreshFiles}
           conflicts={conflicts} />
       )}
-      settings={(context) => [{
-        id: "sync", name: "Sync", icon: "sync",
-        render: () => <SyncSettingsView store={store} host={host} conflicts={conflicts}
-          open={(path) => void context.openPath(path)} busy={context.busy} refreshFiles={context.refreshFiles} />,
-      }]} />,
+      settings={(context) => [
+        ...(vault ? [{ id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} /> }] : []),
+        {
+          id: "sync", name: "Sync", icon: "sync",
+          render: () => <SyncSettingsView store={store} host={host} conflicts={conflicts}
+            open={(path) => void context.openPath(path)} busy={context.busy} refreshFiles={context.refreshFiles}
+            statePrefix={vault ? `${vault.id}-` : "vault-"} />,
+        },
+      ]} />,
   );
   // Test hooks for the automated checks; the UI above is the primary path.
   Object.assign(window, { pkmSpike: spike });
+}
+
+try {
+  await start();
 } catch (error) {
   root.render(
     <main>

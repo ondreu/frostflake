@@ -331,16 +331,38 @@ export function opfsUnavailableReason(): string | null {
 
 export type OpenedStore = { store: NoteStore; fallbackReason: string | null };
 
-/** Opens OPFS unless IndexedDB is requested; falls back to IndexedDB when OPFS fails. */
-export async function openStore(core: Core, requested: string | null): Promise<OpenedStore> {
-  if (requested === "indexeddb") return { store: await IndexedDbStore.open(core), fallbackReason: null };
+/**
+ * Opens OPFS unless IndexedDB is requested; falls back to IndexedDB when OPFS
+ * fails. `name` is the store's own name: the vault's, or the spike's.
+ */
+export async function openStore(core: Core, requested: string | null, name?: string): Promise<OpenedStore> {
+  if (requested === "indexeddb") return { store: await IndexedDbStore.open(core, name), fallbackReason: null };
   let reason = opfsUnavailableReason();
   if (!reason) {
     try {
-      return { store: await OpfsStore.open(core), fallbackReason: null };
+      return { store: await OpfsStore.open(core, name), fallbackReason: null };
     } catch (error) {
       reason = `OPFS failed to open: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
-  return { store: await IndexedDbStore.open(core), fallbackReason: reason };
+  return { store: await IndexedDbStore.open(core, name), fallbackReason: reason };
+}
+
+/** Deletes a store's notes: the OPFS folder, or the IndexedDB database. */
+export async function deleteStore(kind: "opfs" | "indexeddb", name: string): Promise<void> {
+  if (kind === "opfs") {
+    const origin = await navigator.storage.getDirectory();
+    try {
+      await origin.removeEntry(name, { recursive: true });
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+    }
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("The vault is open in another tab. Close it there first."));
+  });
 }

@@ -157,4 +157,13 @@ assert.equal(`${baseResults.join("\n")}\n`,
   readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases.json", import.meta.url), "utf8"),
   "WASM base results differ from the native golden JSON");
 assert.deepEqual(callRaw("pkm_query_base", JSON.stringify({ base: "filters: [\n", now_ms: 0, notes: [] }))[0], 5);
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, the note graph; no imports");
+// The presets a new vault starts from, as the desktop offers them.
+wasm.pkm_profile_presets();
+const presets = JSON.parse(new TextDecoder().decode(
+  new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice()));
+assert.deepEqual(presets.presets.map((choice) => choice.preset), ["kepano", "folders", "para", "johnny_decimal"]);
+assert.equal(presets.max, 3);
+assert.ok(presets.presets.every((choice) => choice.label && choice.nesting <= 3 && choice.structure <= 3));
+
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, the note graph, the vault presets; no imports");
+

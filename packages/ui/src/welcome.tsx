@@ -26,13 +26,23 @@ export type ProfileChoice = { preset: Preset; nesting: number; structure: number
 export interface VaultHost {
   listVaults(): Promise<KnownVault[]>;
   presets(): Promise<{ presets: PresetChoice[]; max: number }>;
-  /** The system's folder picker; null when cancelled. */
-  pickFolder(title: string): Promise<string | null>;
-  /** Creates a vault in `folder` (missing or empty) and opens it. */
+  /**
+   * The system's folder picker; null when cancelled. Without one (web),
+   * vaults live in the app's own storage, named by the vault's name, and
+   * folders from other apps cannot be opened.
+   */
+  pickFolder?(title: string): Promise<string | null>;
+  /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
   createVault(folder: string, name: string, profile: ProfileChoice): Promise<void>;
   /** Opens a known vault, or any other folder read-only. */
   openFolder(location: string): Promise<void>;
+  /** Removes a vault from the list; see `forgetDeletes`. */
   forgetVault(location: string): Promise<void>;
+  /**
+   * Whether removing a vault deletes its notes (web: they live only in the
+   * app's storage), so the screen asks first; otherwise the folder stays.
+   */
+  forgetDeletes?: boolean;
   /** Joins a parent folder and a name the way the platform does. */
   join(parent: string, name: string): string;
 }
@@ -68,10 +78,11 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
     }, (error) => setMessage(errorMessage(error)));
   }, [host]);
 
-  const folder = parent && name.trim() ? host.join(parent, name.trim()) : null;
+  const picker = host.pickFolder?.bind(host);
+  const folder = !picker ? (name.trim() || null) : parent && name.trim() ? host.join(parent, name.trim()) : null;
 
   async function choose() {
-    const picked = await host.pickFolder("Where should the new vault go?");
+    const picked = await picker?.("Where should the new vault go?");
     if (picked) setParent(picked);
   }
 
@@ -96,13 +107,17 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
         Name
         <input value={name} onChange={(event) => setName(event.target.value)} required />
       </label>
-      <div className="welcome-where">
-        <span className="welcome-label">Where</span>
-        <button type="button" className="secondary" onClick={() => void choose()}>
-          {parent ? "Choose another folder…" : "Choose a folder…"}
-        </button>
-        {folder && <p className="instruction">The vault will be the new folder <code>{folder}</code>.</p>}
-      </div>
+      {picker ? (
+        <div className="welcome-where">
+          <span className="welcome-label">Where</span>
+          <button type="button" className="secondary" onClick={() => void choose()}>
+            {parent ? "Choose another folder…" : "Choose a folder…"}
+          </button>
+          {folder && <p className="instruction">The vault will be the new folder <code>{folder}</code>.</p>}
+        </div>
+      ) : (
+        <p className="instruction">The vault is kept in this browser's private storage, on this device only until you set up sync.</p>
+      )}
       {choices && profile && (
         <fieldset className="welcome-profile">
           <legend>How do you organize notes?</legend>
@@ -153,9 +168,26 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
     }
   }
 
+  const picker = host.pickFolder?.bind(host);
+  const [deleting, setDeleting] = useState<KnownVault | null>(null);
+
   async function openOther() {
-    const picked = await host.pickFolder("Open a folder of notes");
+    const picked = await picker?.("Open a folder of notes");
     if (picked) await open(picked);
+  }
+
+  async function forget(vault: KnownVault) {
+    setWorking(true);
+    setMessage("");
+    try {
+      await host.forgetVault(vault.location);
+      setDeleting(null);
+      await refresh();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setWorking(false);
+    }
   }
 
   return (
@@ -172,7 +204,17 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
             <>
               <h2>Recent vaults</h2>
               <ul className="welcome-vaults">
-                {vaults.map((vault) => (
+                {vaults.map((vault) => deleting?.id === vault.id ? (
+                  <li key={vault.id} className="welcome-confirm" role="group" aria-label={`Delete ${vault.name}`}>
+                    <span>Delete {vault.name} and all its notes from this browser? This cannot be undone.</span>
+                    <button type="button" className="danger" disabled={working} onClick={() => void forget(vault)}>
+                      Delete
+                    </button>
+                    <button type="button" className="ghost" disabled={working} onClick={() => setDeleting(null)}>
+                      Keep
+                    </button>
+                  </li>
+                ) : (
                   <li key={vault.id}>
                     <button type="button" className="welcome-vault" disabled={working}
                       onClick={() => void open(vault.location)}>
@@ -180,13 +222,21 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
                         {vault.name}
                         {!vault.writable && <span className="welcome-badge">Read-only</span>}
                       </span>
-                      <small>{vault.location}</small>
+                      {picker && <small>{vault.location}</small>}
                     </button>
-                    <button type="button" className="ghost" aria-label={`Remove ${vault.name} from this list`}
-                      title="Remove from this list (the folder stays)" disabled={working}
-                      onClick={() => void host.forgetVault(vault.location).then(refresh)}>
-                      Remove
-                    </button>
+                    {host.forgetDeletes ? (
+                      <button type="button" className="ghost" aria-label={`Delete ${vault.name}`}
+                        title="Delete this vault and its notes from this browser" disabled={working}
+                        onClick={() => setDeleting(vault)}>
+                        Delete
+                      </button>
+                    ) : (
+                      <button type="button" className="ghost" aria-label={`Remove ${vault.name} from this list`}
+                        title="Remove from this list (the folder stays)" disabled={working}
+                        onClick={() => void forget(vault)}>
+                        Remove
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -194,13 +244,17 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
           )}
           <div className="welcome-actions">
             <button type="button" onClick={() => setCreating(true)} disabled={working}>Create a vault</button>
-            <button type="button" className="secondary" onClick={() => void openOther()} disabled={working}>
-              Open a folder…
-            </button>
+            {picker && (
+              <button type="button" className="secondary" onClick={() => void openOther()} disabled={working}>
+                Open a folder…
+              </button>
+            )}
           </div>
-          <p className="instruction">
-            A folder from another app, such as Obsidian, opens read-only, so the two apps never write the same notes.
-          </p>
+          {picker && (
+            <p className="instruction">
+              A folder from another app, such as Obsidian, opens read-only, so the two apps never write the same notes.
+            </p>
+          )}
           {message && <p role="alert">{message}</p>}
         </section>
       )}

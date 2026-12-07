@@ -77,7 +77,7 @@ if command -v npm >/dev/null; then
     (cd "$app" && npx tsc --noEmit)
   done
   step "shared UI tests"
-  node --experimental-strip-types --test packages/ui/tests/*.test.ts
+  node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts
 fi
 
 printf '\nAll checks passed.\n'

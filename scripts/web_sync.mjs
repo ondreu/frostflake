@@ -165,7 +165,7 @@ try {
   let tab = await context.newPage();
   const consoleErrors = [];
   tab.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
-  await tab.goto(`${origin}/`);
+  await tab.goto(`${origin}/?store=opfs`);
   // Sync needs OPFS; say why instead of timing out when the browser fell back.
   const storage = await until("the app", () => tab.evaluate(() => window.pkmSpike &&
     { kind: window.pkmSpike.store.kind, reason: window.pkmSpike.fallbackReason }));
@@ -285,7 +285,7 @@ try {
   // that syncs, and takes over when that tab closes.
   const second = await context.newPage();
   second.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
-  await second.goto(`${origin}/`);
+  await second.goto(`${origin}/?store=opfs`);
   await until("the second tab", () => second.evaluate(() => Boolean(window.pkmSpike)));
   await openSyncSettings(second);
   await fillSync(second, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key });

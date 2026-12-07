@@ -18,6 +18,9 @@ const noCore: Core = {
   noteTypes() {
     throw new Error("the sync worker does not create notes");
   },
+  presets() {
+    throw new Error("the sync worker does not create vaults");
+  },
   blocks() {
     throw new Error("the sync worker does not edit notes");
   },
