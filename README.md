@@ -1,0 +1,64 @@
+# Rust PKM
+
+A local-first notes app for Markdown vaults (Obsidian-compatible), with a Rust
+core shared by desktop (Linux, Windows), web, Android, and an MCP server for
+agents. Notes stay plain files; every edit is a byte patch that leaves the
+rest of the file untouched. Sync works device to device or through a
+self-hosted server that only ever sees encrypted data.
+
+The plan, decisions, and dated history are in [plan.md](plan.md); the latest
+result of every check is in [docs/verification.md](docs/verification.md);
+working rules are in [AGENTS.md](AGENTS.md).
+
+## Status
+
+Legend: **Operational** (built, checked, usable on synthetic vaults),
+**Testing** (built, in verification or polish), **In progress (n%)**
+(being built), **Designed** (decided, not built), **Not started**.
+Nothing is used on a real vault yet; everything runs on synthetic vaults
+until the prototype is complete.
+
+Last updated: December 7, 2026.
+
+### Core
+
+| Part | Where | Status | Notes |
+| --- | --- | --- | --- |
+| Editing core (units, revisions, byte patches) | `crates/pkm-core` | Operational | Shared by every client, also as WASM |
+| Vault files (durable writes, batches, recovery, moves) | `crates/pkm-vault-fs` | Operational | Moves update links; Linux recovery verified |
+| Syntax tree, phase A (lossless parser) | `crates/pkm-syntax`, `third_party/comrak` | In progress (90%) | Comrak 1.3.0 with a narrow patch; background parsing done; A2 closing |
+| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | Designed | 9–15 builder days after A2 |
+| Search and retrieval (BM25 + dense hybrid) | `crates/pkm-retrieval` | Operational | Desktop and MCP; RAG evaluation set kept separate |
+| Bases (views over note properties) | `crates/pkm-retrieval/src/bases.rs` | Testing | Table, list, cards; formulas and functions |
+| Canvas | `crates/pkm-core/src/canvas.rs` | Testing | View and edit: cards, groups, connections, colors |
+| Sheets (CSV grid) | `crates/pkm-core` | Testing | Cell edits as byte patches |
+| HTML embeds (```` ```artefact ````) and full-screen views | `packages/ui` | Testing | Sandboxed frame, inline styles allowed, scripts blocked |
+| Markdown table grid editing, table formulas | | Designed | Waits for syntax tree phase B |
+| Visual Mermaid editor | | Not started | Mermaid renders today |
+
+### Apps
+
+| Part | Where | Status | Notes |
+| --- | --- | --- | --- |
+| Shared UI and design system | `packages/ui` | In progress (65%) | Welcome, editor, preview, settings, explorer, graph |
+| Desktop, Linux | `apps/desktop` (Tauri) | Testing | Window tests in `scripts/desktop_checks.sh` |
+| Desktop, Windows | `apps/desktop` | In progress (20%) | Cross-builds; not yet run on Windows |
+| Web | `apps/web` | Testing | OPFS and IndexedDB stores; Chromium, Firefox, WebKit runs |
+| Android | `apps/desktop` (Tauri mobile) | In progress (30%) | Spike edits on an emulator; welcome and sync not yet |
+| MCP server for agents | `crates/pkm-mcp` | Operational | Read, search, batch writes with preview, audit |
+
+### Sync
+
+| Part | Where | Status | Notes |
+| --- | --- | --- | --- |
+| Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs |
+| Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, desktop | In progress (55%) | Server and desktop done or landing; web, Android, bridge next |
+| Device-to-device sync (mesh) | `crates/pkm-mesh*` | Testing | Signed membership, recovery kit, desktop setup |
+| Self-hosting guide | `docs/self-hosting.md` | Testing | Commands verified; Docker and Caddy run pending |
+
+## Checks
+
+`scripts/check.sh` runs formatting, Clippy, all tests, WASM and lock-file
+checks, and the integration harnesses; CI runs it on every push to `main`.
+Desktop window tests: `scripts/desktop_checks.sh`. Web browser tests:
+`scripts/web_checks.sh`.

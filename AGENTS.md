@@ -6,7 +6,7 @@ Use English for the default RAG evaluation corpus and queries. Keep language-spe
 
 Keep `main` as the sole branch on the remote. Commit all project work and push the session's commits to `origin/main` before ending the session. Verify that the remote branch points to the pushed commit and report any push failure.
 
-Track `plan.md` and `AGENTS.md` on `main`. Before closing a session, commit plan updates and workflow decisions with the project work. Resume from the verified remote revision and the next actionable step in the plan.
+Track `plan.md` and `AGENTS.md` on `main`. Keep the status table in `README.md` (each part of the app and its progress) current whenever a part changes state. Before closing a session, commit plan updates and workflow decisions with the project work. Resume from the verified remote revision and the next actionable step in the plan.
 
 When asked to continue, open `plan.md`, check the working tree, and take the first actionable item in **Next work**. Keep `plan.md` current in every work session as milestones are reached. Before ending the session, record what was completed and verified, any blockers, and the next actionable step.
 
@@ -22,12 +22,12 @@ For Linux recovery verification, launch both clients with `--allow-write` agains
 
 Run native desktop builds and window tests with `scripts/desktop_checks.sh` (CI job `desktop`). A session container without WebKitGTK can usually install it with `apt-get install libwebkit2gtk-4.1-dev webkit2gtk-driver xvfb` and `cargo install tauri-driver --locked`; delegate the run to Iris only when that fails, and record which runs she performed. Iris runs builds and checks on the Bazzite desktop (user decision, December 7: the X13 is too weak and dropped off the network under a full check plus a desktop build), (Ryzen 5, Radeon RX 6800), which can run several heavy jobs at once; watch its load. Iris runs tasks with her own tools only. Do not ask her to make paid model calls (for example through OpenRouter) unless the user approves them.
 
-After starting an Iris task, schedule a check on it (for example with a delayed reminder) instead of waiting for the user to report that she is done. Check in at most every 20–30 minutes (user decision, December 7); while an Iris task runs long, keep the one Haiku slot busy with scoped work if there is any.
+After starting an Iris task, schedule a check on it (for example with a delayed reminder) instead of waiting for the user to report that she is done. Check in at most every 20–30 minutes (user decision, December 7); while an Iris task runs long, keep 2–3 Iris tasks running. Work continues around the clock while the user is away; questions for the user wait for the daily 5:00 CET check-in.
 
 Run `scripts/check.sh` before pushing; CI runs it on every push to `main`. Add a test that fails without the fix for every bug fixed. Record each verification run's result in `docs/verification.md` (latest result per check) and in `plan.md` (dated history).
 
 ## Orchestration (user decision, December 7)
 
-The coding session works mainly as orchestrator, architect, and decider, and spends its own tokens sparingly. It scopes work into detailed, self-contained tasks and delegates them: 1–3 Iris tasks and at most one Haiku subagent at a time, sized to the task (user decision, December 7, to save tokens: prefer Iris for delegated work). It keeps the project moving around the clock by reviewing results, deciding, recording, and pushing, and writes code itself only for small fixes or when delegating would cost more than doing. Every delegated task names its files, interfaces, tests, verification commands, and the report expected.
+The coding session works mainly as orchestrator, architect, and decider, and spends its own tokens sparingly. It scopes work into detailed, self-contained tasks and delegates them: 2–3 Iris tasks at a time, with an occasional single Haiku subagent or the session itself for small work (user decisions, December 7, to save tokens: prefer Iris for delegated work). It keeps the project moving around the clock by reviewing results, deciding, recording, and pushing, and writes code itself only for small fixes or when delegating would cost more than doing. Every delegated task names its files, interfaces, tests, verification commands, and the report expected.
 
 Subagents in their own worktrees build with `CARGO_TARGET_DIR=/home/user/rust-pkm/target-agents`, never the main `target`: Cargo reuses a workspace crate built from another checkout of the same path layout, so a shared directory can check a stale crate. Push only when the `check.sh` log of that exact commit ends with `exit 0`.
