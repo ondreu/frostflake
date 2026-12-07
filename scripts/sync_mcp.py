@@ -282,8 +282,10 @@ async def main(directory):
                 conflict = status["recent_conflicts"][0]
                 assert conflict["note"] == PLAN, conflict
                 listed = (await tool("list_sync_conflicts"))["structuredContent"]["conflicts"]
-                assert listed == [{"copy": conflict["copy"], "note": PLAN,
-                                   "note_exists": True}], listed
+                assert [(entry["copy"], entry["note"], entry["note_exists"])
+                        for entry in listed] == [(conflict["copy"], PLAN, True)], listed
+                assert all(len(entry["copy_revision"]) == 64
+                           and len(entry["note_revision"]) == 64 for entry in listed), listed
                 await await_until(idle, seconds=10)
                 await await_until(pushed, seconds=10)
                 sync_laptop()
