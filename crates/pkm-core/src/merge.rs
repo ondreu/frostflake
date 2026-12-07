@@ -96,6 +96,28 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                     mask.get(from..to).is_some_and(|run| run.iter().all(|&p| p))
                         || (count == 0 && mask.is_empty())
                 };
+                let (bl, ol, tl) = (lines(&base), lines(&ours), lines(&theirs));
+                if bl.len() == ol.len() && bl.len() == tl.len() && !bl.is_empty() {
+                    // The same lines changed on each side, adjacent: merge
+                    // line by line, and by words only within a prose line
+                    // both sides changed.
+                    for (index, ((b, o), t)) in bl.iter().zip(&ol).zip(&tl).enumerate() {
+                        if o == b || o == t {
+                            merged.push_str(t);
+                        } else if t == b {
+                            merged.push_str(o);
+                        } else if words
+                            && prose(&masks.0, b, at.0 + index)
+                            && prose(&masks.1, o, at.1 + index)
+                            && prose(&masks.2, t, at.2 + index)
+                        {
+                            merged.push_str(&merge_words(b, o, t)?);
+                        } else {
+                            return None;
+                        }
+                    }
+                    continue;
+                }
                 if !words
                     || !prose(&masks.0, &base, at.0)
                     || !prose(&masks.1, &ours, at.1)
@@ -103,24 +125,32 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                 {
                     return None;
                 }
-                let tokens = (split_words(&base), split_words(&ours), split_words(&theirs));
-                for chunk in chunks(&tokens.0, &tokens.1, &tokens.2) {
-                    match chunk {
-                        Chunk::Stable(text) => merged.push_str(&text),
-                        Chunk::Resolved {
-                            text,
-                            base,
-                            identical,
-                        } => {
-                            if !identical && text != base && touches_syntax(&base, &text) {
-                                return None;
-                            }
-                            merged.push_str(&text);
-                        }
-                        Chunk::Conflict { .. } => return None,
-                    }
-                }
+                merged.push_str(&merge_words(&base, &ours, &theirs)?);
             }
+        }
+    }
+    Some(merged)
+}
+
+/// Merges a prose region word by word; None when the changes overlap or a
+/// change touches Markdown syntax.
+fn merge_words(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let mut merged = String::new();
+    let tokens = (split_words(base), split_words(ours), split_words(theirs));
+    for chunk in chunks(&tokens.0, &tokens.1, &tokens.2) {
+        match chunk {
+            Chunk::Stable(text) => merged.push_str(&text),
+            Chunk::Resolved {
+                text,
+                base,
+                identical,
+            } => {
+                if !identical && text != base && touches_syntax(&base, &text) {
+                    return None;
+                }
+                merged.push_str(&text);
+            }
+            Chunk::Conflict { .. } => return None,
         }
     }
     Some(merged)
@@ -155,6 +185,7 @@ fn lines(text: &str) -> Vec<&str> {
 fn prose_mask(lines: &[&str]) -> Vec<bool> {
     let mut mask = Vec::with_capacity(lines.len());
     let mut fence: Option<(char, usize)> = None;
+    let mut math = false;
     let mut front = lines
         .first()
         .is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---");
@@ -162,7 +193,6 @@ fn prose_mask(lines: &[&str]) -> Vec<bool> {
         let text = line
             .trim_start_matches('\u{feff}')
             .trim_end_matches(['\r', '\n']);
-        let trimmed = text.trim_start();
         if front {
             mask.push(false);
             if index > 0 && (text == "---" || text == "...") {
@@ -170,6 +200,12 @@ fn prose_mask(lines: &[&str]) -> Vec<bool> {
             }
             continue;
         }
+        // Blocks inside quotes and lists count too: look past the markers.
+        let mut inner = text.trim_start();
+        while let Some(rest) = inner.strip_prefix('>') {
+            inner = rest.trim_start();
+        }
+        let trimmed = inner;
         let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
         let run = marker.map_or(0, |c| trimmed.chars().take_while(|x| *x == c).count());
         if let Some((c, len)) = fence {
@@ -184,6 +220,14 @@ fn prose_mask(lines: &[&str]) -> Vec<bool> {
             mask.push(false);
             continue;
         }
+        if math || trimmed.starts_with("$$") {
+            mask.push(false);
+            let delimiters = trimmed.matches("$$").count();
+            if delimiters % 2 == 1 {
+                math = !math;
+            }
+            continue;
+        }
         let list = trimmed.starts_with("- ")
             || trimmed.starts_with("* ")
             || trimmed.starts_with("+ ")
@@ -192,7 +236,7 @@ fn prose_mask(lines: &[&str]) -> Vec<bool> {
                 .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
         let indented = (text.starts_with("    ") || text.starts_with('\t')) && !list;
         let rule = trimmed.len() >= 3
-            && ["-", "*", "_"].iter().any(|c| {
+            && ["-", "*", "_", "="].iter().any(|c| {
                 trimmed
                     .replace(' ', "")
                     .chars()
@@ -200,12 +244,13 @@ fn prose_mask(lines: &[&str]) -> Vec<bool> {
             });
         let table = trimmed.starts_with('|') || text.contains(" | ");
         let html = trimmed.starts_with('<');
-        let math = trimmed.starts_with("$$");
+        // Code spans and inline math hide their words from the syntax check.
+        let inline = trimmed.contains('`') || trimmed.matches('$').count() >= 2;
         let reference = trimmed.starts_with('[')
             && trimmed
                 .find("]:")
                 .is_some_and(|end| !trimmed[1..end].contains(']'));
-        mask.push(!(indented || rule || table || html || math || reference));
+        mask.push(!(indented || rule || table || html || inline || reference));
     }
     mask
 }
@@ -472,12 +517,32 @@ fn list_items(entry: &str) -> Option<Vec<String>> {
     let value = value.trim();
     if entry_lines.len() == 1 {
         let inner = value.strip_prefix('[')?.strip_suffix(']')?;
-        if inner.contains(['[', '{', '"', '\'']) {
+        // Items as written, quotes kept; commas inside quotes do not split.
+        let mut items = Vec::new();
+        let mut current = String::new();
+        let mut quote: Option<char> = None;
+        for c in inner.chars() {
+            match (quote, c) {
+                (None, '[' | ']' | '{' | '}') => return None,
+                (None, '"' | '\'') => {
+                    quote = Some(c);
+                    current.push(c);
+                }
+                (Some(open), _) if c == open => {
+                    quote = None;
+                    current.push(c);
+                }
+                (None, ',') => items.push(std::mem::take(&mut current)),
+                _ => current.push(c),
+            }
+        }
+        if quote.is_some() {
             return None;
         }
+        items.push(current);
         return Some(
-            inner
-                .split(',')
+            items
+                .into_iter()
                 .map(|item| item.trim().to_owned())
                 .filter(|item| !item.is_empty())
                 .collect(),
@@ -820,5 +885,92 @@ mod tests {
         let ours = base.replace("[a, b]", "[a, b, c]");
         let theirs = base.replace("[a, b]", "[a, b, d]");
         assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+    }
+
+    /// Iris's adversarial cases (December 7): silent merges inside math and
+    /// quoted code, and needless conflicts on separate lines.
+    #[test]
+    fn math_quoted_fences_and_inline_code_never_merge_by_words() {
+        let cases = [
+            ("$$\na + b\n$$\n", "a +", "c +", "+ b", "+ d"),
+            (
+                "> ```\n> let x = 1; let y = 2;\n> ```\n",
+                "x = 1",
+                "x = 3",
+                "y = 2",
+                "y = 4",
+            ),
+            ("Use $ x + y $ and baz.\n", "x +", "z +", "+ y", "+ w"),
+            (
+                "Run `cargo test one two` now.\n",
+                "one",
+                "uno",
+                "two",
+                "dos",
+            ),
+        ];
+        for (base, find_a, with_a, find_b, with_b) in cases {
+            let ours = base.replace(find_a, with_a);
+            let theirs = base.replace(find_b, with_b);
+            assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict, "{base:?}");
+        }
+    }
+
+    #[test]
+    fn separate_adjacent_lines_merge_in_any_block() {
+        let cases = [
+            // Block scalar lines in frontmatter.
+            (
+                "---\ndescription: |\n  alpha\n  beta\n---\n",
+                "  alpha\n",
+                "  alpha ours\n",
+                "  beta\n",
+                "  beta theirs\n",
+            ),
+            // A setext heading's text and underline.
+            ("Title\n=====\nBody\n", "Title", "Heading", "=====", "-----"),
+            // A list item and its four-space continuation.
+            (
+                "- item\n    continuation\n- next\n",
+                "- item\n",
+                "- item ours\n",
+                "continuation",
+                "continuation theirs",
+            ),
+            // Two table rows.
+            (
+                "| a | b |\n| - | - |\n| one | two |\n| three | four |\n",
+                "one",
+                "uno",
+                "four",
+                "cuatro",
+            ),
+            // Two lines of fenced code.
+            (
+                "```\ncode one\ncode two\n```\n",
+                "code one",
+                "code one ours",
+                "code two",
+                "code two theirs",
+            ),
+        ];
+        for (base, find_a, with_a, find_b, with_b) in cases {
+            let ours = base.replacen(find_a, with_a, 1);
+            let theirs = base.replacen(find_b, with_b, 1);
+            let both = ours.replacen(find_b, with_b, 1);
+            assert_eq!(clean(base, &ours, &theirs), both, "{base:?}");
+            assert_eq!(clean(base, &theirs, &ours), both, "{base:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_tags_take_both_sides_additions() {
+        let base = "---\ntags: [\"a\", \"b, c\"]\n---\nBody\n";
+        let ours = base.replace("\"b, c\"]", "\"b, c\", \"d\"]");
+        let theirs = base.replace("\"b, c\"]", "\"b, c\", 'e']");
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            base.replace("\"b, c\"]", "\"b, c\", 'e', \"d\"]")
+        );
     }
 }
