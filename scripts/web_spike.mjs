@@ -1132,6 +1132,28 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Property value").fill("blue");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await waitForBytes(page, HELD_BARE, encode("---\nstatus: open\ncolor: blue\n---\n" + heldBare));
+  // The add form keeps what was typed when frontmatter appears in the file
+  // from outside (another app, a sync): the form is not remounted, so the typed
+  // name and value survive, and submitting writes into the new frontmatter.
+  const TYPED_BARE = "Data/Typed bare.md";
+  const typedBare = "# Typed bare\n\nBody.\n";
+  await putExternal(page, TYPED_BARE, encode(typedBare));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, TYPED_BARE, "preview");
+  await page.getByRole("button", { name: "Add property" }).click();
+  await page.getByLabel("Property name").fill("status");
+  await page.getByLabel("Property value").fill("open");
+  await putExternal(page, TYPED_BARE, encode("---\ntags: [x]\n---\n" + typedBare));
+  // The open note shows an outside write when it is reloaded, not on its own.
+  await page.getByRole("button", { name: "Reload latest version" }).click();
+  await page.getByRole("group", { name: "tags" }).waitFor();
+  assert.equal(await page.getByLabel("Property name").count(), 1, "the add form is still open after the frontmatter appears");
+  assert.equal(await page.getByLabel("Property name").inputValue(), "status", "the typed name survives the frontmatter's first appearance");
+  assert.equal(await page.getByLabel("Property value").inputValue(), "open", "the typed value survives the frontmatter's first appearance");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await waitForBytes(page, TYPED_BARE, encode("---\ntags: [x]\nstatus: open\n---\n" + typedBare));
+  await page.evaluate((file) => window.pkmSpike.store.remove(file), TYPED_BARE);
   for (const path of HELD_FILES) await page.evaluate((file) => window.pkmSpike.store.remove(file), path);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);

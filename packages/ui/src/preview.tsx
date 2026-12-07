@@ -671,6 +671,12 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
   // An empty unit list after the session (appending at the end) is fine.
   // Properties are never edited as YAML; their editor comes with typed fields.
   const editable = (unit: Unit) => canWrite && unit.kind !== "frontmatter";
+  // A note without frontmatter shows the add form at the top, keyed like the card.
+  const bareCard = props && !props.present && canWrite && !session ? [(
+    <div key="frontmatter" className="unit k-frontmatter">
+      <PropertiesCard properties={props} canWrite relativeDates={settings.relativeDates} onEdit={editProperties} />
+    </div>
+  )] : [];
   const shown = (list: Unit[]) => list
     .filter((unit) => unit.kind !== "bom" && unit.kind !== "blank")
     .map((unit) => (
@@ -706,12 +712,8 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
           </div>
         </div>
       )}
-      {props && !props.present && canWrite && !session && (
-        <div className="unit k-frontmatter">
-          <PropertiesCard properties={props} canWrite relativeDates={settings.relativeDates} onEdit={editProperties} />
-        </div>
-      )}
-      {shown(before)}
+      {/* Same list and key as the frontmatter unit: when the file gains frontmatter, the card keeps its open add form. */}
+      {[...bareCard, ...shown(before)]}
       {session && (
         <div className={session.raw ? "unit editing raw" : "unit editing"}>
           <textarea aria-label="Edit Markdown" autoFocus spellCheck value={session.draft}
