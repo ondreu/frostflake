@@ -4,25 +4,27 @@
 use std::{
     collections::HashMap,
     convert::Infallible,
+    net::SocketAddr,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{Stream, stream};
 use pkm_sync::{BlobId, DeviceId, Push, PushResult, VaultId, VersionId, envelope::MAX_BLOB};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::broadcast;
 
@@ -34,13 +36,68 @@ pub const MAX_WAIT_SECONDS: u64 = 25;
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 const JSON_LIMIT: usize = 1 << 20;
 
+/// Limits for the pairing and setup endpoints. The defaults are the
+/// production values; tests can lower the TTL and limits.
+#[derive(Clone, Debug)]
+pub struct PairingConfig {
+    pub ttl: Duration,
+    pub max_body: usize,
+    pub max_messages: usize,
+    pub slots_per_minute: usize,
+    pub setup_per_minute: usize,
+}
+
+impl Default for PairingConfig {
+    fn default() -> Self {
+        Self {
+            ttl: Duration::from_secs(300),
+            max_body: 8 << 10,
+            max_messages: 16,
+            slots_per_minute: 10,
+            setup_per_minute: 10,
+        }
+    }
+}
+
+struct RateLimits {
+    entries: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+impl RateLimits {
+    fn new() -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// A small fixed-window limiter. It is intentionally in memory: a
+    /// restart only relaxes a limit; it never weakens a key or token.
+    fn allow(&self, key: &str, limit: usize, window: Duration) -> bool {
+        let now = Instant::now();
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let list = entries.entry(key.to_owned()).or_default();
+        list.retain(|at| now.duration_since(*at) < window);
+        if list.len() >= limit {
+            return false;
+        }
+        list.push(now);
+        true
+    }
+}
+
 pub struct Server {
     store: Store,
     events: Mutex<HashMap<VaultId, broadcast::Sender<u64>>>,
+    revoked: broadcast::Sender<DeviceId>,
     allowed_hosts: Vec<String>,
     /// Web app origins (`https://app.example.com`) that may call the API
     /// from a browser. Requests carrying any other `Origin` are refused.
     allowed_origins: Vec<String>,
+    pairing: PairingConfig,
+    rate: RateLimits,
     /// Set once the process is stopping: open long polls and event streams
     /// end at once, so a graceful shutdown does not wait for them.
     stopping: tokio::sync::watch::Sender<bool>,
@@ -50,6 +107,17 @@ impl Server {
     /// `allowed_hosts` are host names (without ports) accepted in the Host
     /// header besides the loopback names.
     pub fn new(store: Store, allowed_hosts: Vec<String>) -> Arc<Self> {
+        Self::with_pairing_config(store, allowed_hosts, Vec::new(), PairingConfig::default())
+    }
+
+    /// Like [`Server::new`], with the pairing limits used by tests and by
+    /// deployments that want a shorter window.
+    pub fn with_pairing_config(
+        store: Store,
+        allowed_hosts: Vec<String>,
+        origins: Vec<String>,
+        pairing: PairingConfig,
+    ) -> Arc<Self> {
         let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "[::1]", "::1"]
             .into_iter()
             .map(String::from)
@@ -62,8 +130,14 @@ impl Server {
         Arc::new(Self {
             store,
             events: Mutex::new(HashMap::new()),
+            revoked: broadcast::channel(64).0,
             allowed_hosts: hosts,
-            allowed_origins: Vec::new(),
+            allowed_origins: origins
+                .into_iter()
+                .map(|origin| origin.trim_end_matches('/').to_ascii_lowercase())
+                .collect(),
+            pairing,
+            rate: RateLimits::new(),
             stopping: tokio::sync::watch::Sender::new(false),
         })
     }
@@ -77,12 +151,7 @@ impl Server {
         allowed_hosts: Vec<String>,
         origins: Vec<String>,
     ) -> Arc<Self> {
-        let mut server = Arc::into_inner(Self::new(store, allowed_hosts)).expect("a new server");
-        server.allowed_origins = origins
-            .into_iter()
-            .map(|origin| origin.trim_end_matches('/').to_ascii_lowercase())
-            .collect();
-        Arc::new(server)
+        Self::with_pairing_config(store, allowed_hosts, origins, PairingConfig::default())
     }
 
     /// Ends open long polls and event streams; call it when shutdown starts.
@@ -102,6 +171,11 @@ impl Server {
         &self.store
     }
 
+    /// Wakes every long poll or event stream for a revoked device.
+    pub fn revoke(&self, device: DeviceId) {
+        let _ = self.revoked.send(device);
+    }
+
     fn sender(&self, vault: VaultId) -> broadcast::Sender<u64> {
         self.events
             .lock()
@@ -117,6 +191,9 @@ pub fn router(server: Arc<Server>) -> Router {
         .route("/heads", get(heads))
         .route("/changes", get(changes))
         .route("/events", get(events))
+        .route("/pairing", post(create_pairing))
+        .route("/devices", get(devices))
+        .route("/devices/{device}", delete(revoke_device))
         .route(
             "/versions",
             post(push).layer(DefaultBodyLimit::max(JSON_LIMIT)),
@@ -132,9 +209,384 @@ pub fn router(server: Arc<Server>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_BLOB)),
         );
     Router::new()
+        .route("/v1/setup", post(setup))
+        .route(
+            "/v1/pairing/{slot}/messages",
+            get(pairing_messages).post(pairing_message),
+        )
+        .route("/v1/pairing/{slot}/approve", post(approve_pairing))
+        .route("/v1/pairing/{slot}", delete(cancel_pairing))
         .nest("/v1/vaults/{vault}", vault)
         .layer(middleware::from_fn_with_state(server.clone(), check_host))
         .with_state(server)
+}
+
+#[derive(Deserialize)]
+struct SetupRequest {
+    setup_code: String,
+    device_name: String,
+}
+
+#[derive(Serialize)]
+struct SetupResponse {
+    vault_id: VaultId,
+    device_id: DeviceId,
+    token: String,
+}
+
+#[derive(Serialize)]
+struct PairingResponse {
+    slot: String,
+    join_url: String,
+    expires_at: u64,
+}
+
+#[derive(Deserialize)]
+struct MessageBody {
+    /// Base64 of one opaque PAKE frame.
+    data: String,
+}
+
+#[derive(Serialize)]
+struct MessageResponse {
+    seq: u64,
+    /// Returned once, when this frame binds the joiner side of the slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    joiner_secret: Option<String>,
+}
+
+#[derive(Serialize)]
+struct FramesResponse {
+    messages: Vec<FrameResponse>,
+}
+
+#[derive(Serialize)]
+struct FrameResponse {
+    seq: u64,
+    from: String,
+    data: String,
+}
+
+#[derive(Deserialize)]
+struct ApproveRequest {
+    device_name: String,
+    device_public: String,
+}
+
+#[derive(Serialize)]
+struct ApproveResponse {
+    device_id: DeviceId,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct FramesQuery {
+    #[serde(default)]
+    after: u64,
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 64 && !name.chars().any(char::is_control)
+}
+
+fn client_ip(ConnectInfo(addr): ConnectInfo<SocketAddr>) -> String {
+    addr.ip().to_string()
+}
+
+fn join_url(headers: &HeaderMap, slot: &str) -> String {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("localhost");
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| *value == "https" || *value == "http")
+        .unwrap_or("http");
+    format!("{scheme}://{host}/v1/pairing/{slot}")
+}
+
+async fn setup(
+    State(server): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(request): Json<SetupRequest>,
+) -> Response {
+    if !server.rate.allow(
+        &format!("setup:{}", client_ip(ConnectInfo(addr))),
+        server.pairing.setup_per_minute,
+        Duration::from_secs(60),
+    ) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "too_many");
+    }
+    if !valid_name(&request.device_name) {
+        return error(StatusCode::BAD_REQUEST, "invalid_device_name");
+    }
+    let code = request.setup_code;
+    let name = request.device_name;
+    let result = blocking(&server, move |store| store.setup_vault(&code, &name)).await;
+    match result {
+        Ok((vault_id, device_id, token)) => Json(SetupResponse {
+            vault_id,
+            device_id,
+            token,
+        })
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn create_pairing(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+) -> Response {
+    let result = async {
+        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let ip = client_ip(ConnectInfo(addr));
+        if !server.rate.allow(
+            &format!("slot-device:{device}"),
+            server.pairing.slots_per_minute,
+            Duration::from_secs(60),
+        ) || !server.rate.allow(
+            &format!("slot-ip:{ip}"),
+            server.pairing.slots_per_minute,
+            Duration::from_secs(60),
+        ) {
+            return Err(error(StatusCode::TOO_MANY_REQUESTS, "too_many"));
+        }
+        let ttl = server.pairing.ttl.as_secs();
+        let slot = blocking(&server, move |store| {
+            store.create_pairing(vault, device, ttl)
+        })
+        .await?;
+        Ok::<_, Response>(
+            Json(PairingResponse {
+                join_url: join_url(&headers, &slot.slot),
+                slot: slot.slot,
+                expires_at: slot.expires_at,
+            })
+            .into_response(),
+        )
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+struct Viewer {
+    sender: &'static str,
+    joiner_secret: Option<String>,
+}
+
+async fn pairing_viewer(
+    server: &Arc<Server>,
+    vault: VaultId,
+    headers: &HeaderMap,
+) -> Result<Viewer, Response> {
+    if headers.contains_key(header::AUTHORIZATION) {
+        authorize(server, &vault.to_string(), headers).await?;
+        Ok(Viewer {
+            sender: "member",
+            joiner_secret: None,
+        })
+    } else {
+        Ok(Viewer {
+            sender: "new",
+            joiner_secret: headers
+                .get("x-pairing-secret")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned),
+        })
+    }
+}
+
+async fn pairing_message(
+    State(server): State<Arc<Server>>,
+    Path(slot): Path<String>,
+    headers: HeaderMap,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(request): Json<MessageBody>,
+) -> Response {
+    let result = async {
+        let slot_info = blocking(&server, {
+            let slot = slot.clone();
+            move |store| store.pairing_slot(&slot)
+        })
+        .await?;
+        if !server.rate.allow(
+            &format!("pairing-message:{}", client_ip(ConnectInfo(addr))),
+            60,
+            Duration::from_secs(60),
+        ) {
+            return Err(error(StatusCode::TOO_MANY_REQUESTS, "too_many"));
+        }
+        let viewer = pairing_viewer(&server, slot_info.vault, &headers).await?;
+        let data = STANDARD
+            .decode(request.data)
+            .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_message"))?;
+        let max_body = server.pairing.max_body;
+        let max_messages = server.pairing.max_messages;
+        let (seq, joiner_secret) = blocking(&server, move |store| {
+            store.append_pairing_message(
+                &slot,
+                viewer.sender,
+                &data,
+                max_body,
+                max_messages,
+                viewer.joiner_secret.as_deref(),
+            )
+        })
+        .await?;
+        Ok::<_, Response>(Json(MessageResponse { seq, joiner_secret }).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn pairing_messages(
+    State(server): State<Arc<Server>>,
+    Path(slot): Path<String>,
+    Query(query): Query<FramesQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let slot_info = blocking(&server, {
+            let slot = slot.clone();
+            move |store| store.pairing_slot(&slot)
+        })
+        .await?;
+        let viewer = pairing_viewer(&server, slot_info.vault, &headers).await?;
+        let frames = blocking(&server, {
+            let slot = slot.clone();
+            move |store| {
+                store.pairing_messages(
+                    &slot,
+                    viewer.sender,
+                    query.after,
+                    viewer.joiner_secret.as_deref(),
+                )
+            }
+        })
+        .await?;
+        let messages = frames
+            .into_iter()
+            .map(|frame| FrameResponse {
+                seq: frame.seq,
+                from: frame.sender,
+                data: STANDARD.encode(frame.body),
+            })
+            .collect();
+        Ok::<_, Response>(Json(FramesResponse { messages }).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn approve_pairing(
+    State(server): State<Arc<Server>>,
+    Path(slot): Path<String>,
+    headers: HeaderMap,
+    Json(request): Json<ApproveRequest>,
+) -> Response {
+    let result = async {
+        let slot_info = blocking(&server, {
+            let slot = slot.clone();
+            move |store| store.pairing_slot(&slot)
+        })
+        .await?;
+        let (_, _) = authorize(&server, &slot_info.vault.to_string(), &headers).await?;
+        if !valid_name(&request.device_name) {
+            return Err(error(StatusCode::BAD_REQUEST, "invalid_device_name"));
+        }
+        if request.device_public.len() != 64
+            || !request
+                .device_public
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(error(StatusCode::BAD_REQUEST, "invalid_device_public"));
+        }
+        let name = request.device_name;
+        let public = request.device_public;
+        let (device_id, token) = blocking(&server, move |store| {
+            store.approve_pairing(&slot, slot_info.vault, &name, &public)
+        })
+        .await?;
+        Ok::<_, Response>(Json(ApproveResponse { device_id, token }).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn cancel_pairing(
+    State(server): State<Arc<Server>>,
+    Path(slot): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let slot_info = blocking(&server, {
+            let slot = slot.clone();
+            move |store| store.pairing_slot(&slot)
+        })
+        .await?;
+        if headers.contains_key(header::AUTHORIZATION) {
+            authorize(&server, &slot_info.vault.to_string(), &headers).await?;
+        }
+        blocking(&server, move |store| {
+            store.cancel_pairing(&slot, slot_info.vault)
+        })
+        .await?;
+        Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn devices(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let devices = blocking(&server, move |store| store.devices(vault)).await?;
+        Ok::<_, Response>(Json(json!({ "devices": devices })).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn revoke_device(
+    State(server): State<Arc<Server>>,
+    Path((vault, device)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let device: DeviceId = device.parse().map_err(|_| error_not_found())?;
+        blocking(&server, move |store| {
+            store.revoke_device_in_vault(vault, device)
+        })
+        .await?;
+        server.revoke(device);
+        Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
 }
 
 /// Refuses requests for other host names (DNS rebinding) and from web
@@ -163,11 +615,11 @@ async fn check_host(State(server): State<Arc<Server>>, request: Request, next: N
         let headers = preflight.headers_mut();
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
-            HeaderValue::from_static("GET, POST, PUT"),
+            HeaderValue::from_static("GET, POST, PUT, DELETE"),
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
-            HeaderValue::from_static("authorization, content-type"),
+            HeaderValue::from_static("authorization, content-type, x-pairing-secret"),
         );
         headers.insert(
             header::ACCESS_CONTROL_MAX_AGE,
@@ -214,6 +666,9 @@ fn error(status: StatusCode, code: &str) -> Response {
 fn failure(failed: StoreError) -> Response {
     match failed {
         StoreError::NotFound => error_not_found(),
+        StoreError::Conflict => error(StatusCode::CONFLICT, "pairing_active"),
+        StoreError::Gone => error_not_found(),
+        StoreError::TooMany => error(StatusCode::TOO_MANY_REQUESTS, "too_many"),
         StoreError::BadBlob => error(StatusCode::BAD_REQUEST, "bad_blob"),
         StoreError::Io(io)
             if matches!(
@@ -309,7 +764,7 @@ async fn changes(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let (vault, device) = authorize(&server, &vault, &headers).await?;
         let at = match &query.at {
             Some(text) => Some((
                 query.at_seq.unwrap_or(query.after),
@@ -320,6 +775,7 @@ async fn changes(
         };
         // Subscribe before reading, so a push in between is not missed.
         let mut receiver = server.sender(vault).subscribe();
+        let mut revoked = server.revoked.subscribe();
         let read = |server: &Arc<Server>| {
             let (after, limit) = (query.after, query.limit);
             blocking(server, move |store| store.changes(vault, after, at, limit))
@@ -329,9 +785,18 @@ async fn changes(
         if !page.versions.is_empty() || page.rewound || wait.is_zero() {
             return Ok(page);
         }
-        tokio::select! {
-            _ = tokio::time::timeout(wait, receiver.recv()) => {}
-            () = server.stopped() => {}
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => break,
+                () = server.stopped() => break,
+                result = revoked.recv() => {
+                    if matches!(result, Ok(revoked) if revoked == device) {
+                        return Err(error_not_found());
+                    }
+                }
+                _ = receiver.recv() => break,
+            }
         }
         read(&server).await
     };
@@ -346,20 +811,34 @@ async fn events(
     Path(vault): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let (vault, _) = match authorize(&server, &vault, &headers).await {
+    let (vault, device) = match authorize(&server, &vault, &headers).await {
         Ok(found) => found,
         Err(response) => return response,
     };
     let receiver = server.sender(vault).subscribe();
+    let mut revoked = server.revoked.subscribe();
     let current = match blocking(&server, move |store| store.sequence(vault)).await {
         Ok(sequence) => sequence,
         Err(response) => return response,
     };
     let stopped = server.stopped();
-    let events = futures_util::StreamExt::take_until(
-        sequence_events(server, vault, current, receiver),
-        stopped,
-    );
+    let revoked = async move {
+        loop {
+            match revoked.recv().await {
+                Ok(revoked) if revoked == device => return,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    };
+    let end = async move {
+        tokio::select! {
+            () = stopped => {}
+            () = revoked => {}
+        }
+    };
+    let events =
+        futures_util::StreamExt::take_until(sequence_events(server, vault, current, receiver), end);
     Sse::new(events)
         .keep_alive(KeepAlive::new().interval(HEARTBEAT).text("heartbeat"))
         .into_response()

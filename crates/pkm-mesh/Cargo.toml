@@ -8,8 +8,6 @@ description = "Serverless sync model: per-device logs, deterministic file views,
 bip39 = "2"
 ed25519-dalek = "2"
 getrandom = "0.3"
-hmac = "0.12"
 pkm-core = { path = "../pkm-core" }
-rand_core = { version = "0.6", default-features = false }
+pkm-pairing = { path = "../pkm-pairing" }
 sha2 = "0.10"
-spake2 = { version = "0.4", default-features = false }

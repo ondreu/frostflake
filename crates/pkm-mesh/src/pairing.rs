@@ -21,9 +21,9 @@
 //! the new device receives the membership (and its approval) and the vault
 //! straight away.
 
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
-use spake2::{Ed25519Group, Identity, Password, Spake2};
+use pkm_pairing::{JOINER, MEMBER, PakeError, WRONG_CODE, acceptable, establish};
+
+pub use pkm_pairing::{MAX_NAME, new_code};
 
 use crate::{
     Device, NotAMember,
@@ -31,16 +31,6 @@ use crate::{
     session::Conn,
     store::{Reader, put_bytes, put_op},
 };
-
-/// The longest device name a new device may propose, in bytes.
-pub const MAX_NAME: usize = 64;
-
-const JOINER: &[u8] = b"pkm-mesh pairing v1: new device";
-const MEMBER: &[u8] = b"pkm-mesh pairing v1: member device";
-/// What the member device sends, untagged, when the new device's tag is
-/// wrong (it cannot tag it: the two keys differ). Anyone on the path could
-/// send it too, but it can only end a pairing, which they can anyway.
-const WRONG_CODE: &[u8] = b"pkm-mesh pairing v1: wrong code";
 
 #[derive(Debug)]
 pub enum PairError {
@@ -63,105 +53,13 @@ impl From<std::io::Error> for PairError {
     }
 }
 
-/// A name the member device's user can be shown safely: not empty, not
-/// too long, and without control characters (which could rewrite a
-/// terminal or a dialog).
-fn acceptable(name: &str) -> bool {
-    !name.trim().is_empty() && name.len() <= MAX_NAME && !name.chars().any(char::is_control)
-}
-
-/// A fresh six-digit code, as text (`"042917"`).
-pub fn new_code() -> String {
-    loop {
-        let mut bytes = [0u8; 4];
-        getrandom::fill(&mut bytes).expect("the system random generator works");
-        let value = u32::from_be_bytes(bytes);
-        // Reject the top sliver so every code is equally likely.
-        if value < u32::MAX - u32::MAX % 1_000_000 {
-            return format!("{:06}", value % 1_000_000);
+impl From<PakeError> for PairError {
+    fn from(error: PakeError) -> Self {
+        match error {
+            PakeError::Io(error) => Self::Io(error),
+            PakeError::Protocol => Self::Protocol,
+            PakeError::WrongCode => Self::WrongCode,
         }
-    }
-}
-
-/// The system random generator for SPAKE2.
-struct SystemRng;
-
-impl rand_core::RngCore for SystemRng {
-    fn next_u32(&mut self) -> u32 {
-        rand_core::impls::next_u32_via_fill(self)
-    }
-    fn next_u64(&mut self) -> u64 {
-        rand_core::impls::next_u64_via_fill(self)
-    }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        getrandom::fill(dest).expect("the system random generator works");
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
-}
-
-impl rand_core::CryptoRng for SystemRng {}
-
-/// Runs SPAKE2 and returns the shared key; the new device starts.
-fn exchange(conn: &mut dyn Conn, code: &str, joiner: bool) -> Result<Vec<u8>, PairError> {
-    let password = Password::new(code.trim().as_bytes());
-    let (ids_a, ids_b) = (Identity::new(JOINER), Identity::new(MEMBER));
-    let (state, message) = if joiner {
-        Spake2::<Ed25519Group>::start_a_with_rng(&password, &ids_a, &ids_b, SystemRng)
-    } else {
-        Spake2::<Ed25519Group>::start_b_with_rng(&password, &ids_a, &ids_b, SystemRng)
-    };
-    let theirs = if joiner {
-        conn.send(&message)?;
-        conn.recv()?
-    } else {
-        let theirs = conn.recv()?;
-        conn.send(&message)?;
-        theirs
-    };
-    // A malformed point is as good as a wrong code: nothing is learned.
-    state.finish(&theirs).map_err(|_| PairError::WrongCode)
-}
-
-fn tag(key: &[u8], role: &[u8], binding: &[u8; 32], body: &[u8]) -> [u8; 32] {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes any key length");
-    mac.update(role);
-    mac.update(binding);
-    mac.update(body);
-    mac.finalize().into_bytes().into()
-}
-
-fn check(key: &[u8], role: &[u8], binding: &[u8; 32], body: &[u8], got: &[u8]) -> bool {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes any key length");
-    mac.update(role);
-    mac.update(binding);
-    mac.update(body);
-    mac.verify_slice(got).is_ok()
-}
-
-/// A tagged message: the tag, then the body.
-fn tagged(key: &[u8], role: &[u8], binding: &[u8; 32], body: Vec<u8>) -> Vec<u8> {
-    let mut out = tag(key, role, binding, &body).to_vec();
-    out.extend(body);
-    out
-}
-
-fn untag<'a>(
-    key: &[u8],
-    role: &[u8],
-    binding: &[u8; 32],
-    message: &'a [u8],
-) -> Result<&'a [u8], PairError> {
-    if message.len() < 32 {
-        return Err(PairError::Protocol);
-    }
-    let (got, body) = message.split_at(32);
-    if check(key, role, binding, body, got) {
-        Ok(body)
-    } else {
-        Err(PairError::WrongCode)
     }
 }
 
@@ -177,16 +75,15 @@ pub fn join(
     if !acceptable(name) {
         return Err(PairError::Protocol);
     }
-    let shared = exchange(conn, code, true)?;
-    let binding = conn.binding();
+    let pake = establish(conn, code, true)?;
     let mut body = key.member_key().0.to_vec();
     put_bytes(&mut body, name.as_bytes());
-    conn.send(&tagged(&shared, JOINER, &binding, body))?;
+    conn.send(&pake.seal(JOINER, &body))?;
     let answer = conn.recv()?;
     if answer == WRONG_CODE {
         return Err(PairError::WrongCode);
     }
-    let body = untag(&shared, MEMBER, &binding, &answer)?;
+    let body = pake.open(MEMBER, &answer)?;
     let mut reader = Reader(body);
     match reader.u8() {
         Some(0) if reader.0.is_empty() => Err(PairError::Declined),
@@ -213,11 +110,10 @@ pub fn host(
     approve: &mut dyn FnMut(&str, &MemberKey) -> Option<String>,
 ) -> Result<MemberKey, PairError> {
     device.check_member().map_err(|_| PairError::NotAMember)?;
-    let shared = exchange(conn, code, false)?;
-    let binding = conn.binding();
+    let pake = establish(conn, code, false)?;
     let message = conn.recv()?;
-    let body = match untag(&shared, JOINER, &binding, &message) {
-        Err(PairError::WrongCode) => {
+    let body = match pake.open(JOINER, &message) {
+        Err(PakeError::WrongCode) => {
             // Tell the new device, so its user sees why; ignore a failure.
             let _ = conn.send(WRONG_CODE);
             return Err(PairError::WrongCode);
@@ -232,7 +128,7 @@ pub fn host(
         return Err(PairError::Protocol);
     }
     let Some(name) = approve(&name, &joining) else {
-        conn.send(&tagged(&shared, MEMBER, &binding, vec![0]))?;
+        conn.send(&pake.seal(MEMBER, &[0]))?;
         return Err(PairError::Declined);
     };
     device
@@ -241,6 +137,6 @@ pub fn host(
     let create: &Op = device.roster.create_op();
     let mut body = vec![1];
     put_op(&mut body, create);
-    conn.send(&tagged(&shared, MEMBER, &binding, body))?;
+    conn.send(&pake.seal(MEMBER, &body))?;
     Ok(joining)
 }

@@ -1,0 +1,16 @@
+[package]
+name = "pkm-pairing"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Short-code pairing: SPAKE2, a transport-neutral channel, and the sealed setup envelope"
+
+[dependencies]
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+getrandom = "0.3"
+hmac = "0.12"
+rand_core = { version = "0.6", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+spake2 = { version = "0.4", default-features = false }

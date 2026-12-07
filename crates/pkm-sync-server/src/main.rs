@@ -2,6 +2,7 @@
 //!
 //! Commands:
 //!   create-vault                    prints a new vault id
+//!   setup-code                      prints the one-time first-device code
 //!   add-device VAULT NAME [--token-file FILE]
 //!                                   prints a device id and its token, once;
 //!                                   with --token-file the token goes to a new
@@ -20,12 +21,13 @@ use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
 use pkm_sync::{DeviceId, VaultId};
 use pkm_sync_server::{
     api::{Server, router},
-    store::Store,
+    store::{Store, StoreError},
 };
 
 fn usage() -> ExitCode {
     eprintln!(
         "usage: pkm-sync-server STATE create-vault\n       \
+         pkm-sync-server STATE setup-code\n       \
          pkm-sync-server STATE add-device VAULT NAME [--token-file FILE]\n       \
          pkm-sync-server STATE revoke-device DEVICE\n       \
          pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]..."
@@ -83,6 +85,21 @@ async fn main() -> ExitCode {
     };
     let result = match (command.as_str(), rest) {
         ("create-vault", []) => store.create_vault().map(|vault| println!("{vault}")),
+        ("setup-code", []) => match store.setup_code() {
+            Ok(Some(code)) => {
+                println!("{code}");
+                Ok(())
+            }
+            Ok(None) => match store.ensure_setup_code() {
+                Ok(Some(code)) => {
+                    println!("{code}");
+                    Ok(())
+                }
+                Ok(None) => Err(StoreError::NotFound),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        },
         ("add-device", [vault, name, options @ ..]) => {
             let token_file = match options {
                 [] => None,
@@ -141,6 +158,10 @@ async fn main() -> ExitCode {
                     _ => return usage(),
                 }
             }
+            if let Err(error) = store.ensure_setup_code() {
+                eprintln!("pkm-sync-server: setup code: {error}");
+                return ExitCode::FAILURE;
+            }
             return serve(Server::with_origins(store, hosts, origins), address).await;
         }
         _ => return usage(),
@@ -188,9 +209,12 @@ async fn serve(server: std::sync::Arc<Server>, address: SocketAddr) -> ExitCode 
         let _ = tokio::signal::ctrl_c().await;
         stopping.stop_waiting();
     };
-    match axum::serve(listener, router(server))
-        .with_graceful_shutdown(shutdown)
-        .await
+    match axum::serve(
+        listener,
+        router(server).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

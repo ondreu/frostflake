@@ -3603,11 +3603,9 @@ dependencies = [
  "bip39",
  "ed25519-dalek 2.2.0",
  "getrandom 0.3.4",
- "hmac 0.12.1",
  "pkm-core",
- "rand_core 0.6.4",
+ "pkm-pairing",
  "sha2 0.10.9",
- "spake2",
 ]
 
 [[package]]
@@ -3638,6 +3636,20 @@ dependencies = [
  "snow",
  "socket2",
  "tempfile",
+]
+
+[[package]]
+name = "pkm-pairing"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305 0.10.1",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "spake2",
 ]
 
 [[package]]
@@ -3691,9 +3703,11 @@ name = "pkm-sync-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "futures-executor",
  "futures-util",
  "getrandom 0.3.4",
+ "pkm-pairing",
  "pkm-sync",
  "rusqlite",
  "serde",
@@ -3701,6 +3715,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "ureq",
 ]
 
 [[package]]

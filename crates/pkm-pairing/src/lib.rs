@@ -1,0 +1,22 @@
+//! Pairing a new device with a short code and approval on screen.
+//!
+//! The transport supplies [`Conn`]: whole messages in order and a binding
+//! that both ends share. The PAKE itself is SPAKE2 with the code as the
+//! password; the code never crosses the connection. The mesh and the sync
+//! server use the same primitives, with the mesh keeping its wire format.
+//!
+//! The channel seals messages with HMAC tags. [`PairingSecrets`] adds an
+//! encrypted envelope for the data a new server device needs after approval.
+
+pub mod conn;
+pub mod envelope;
+pub mod keys;
+pub mod pake;
+
+pub use conn::Conn;
+pub use envelope::{EnvelopeError, PairingSecrets};
+pub use keys::derive_server_content_key;
+pub use pake::{
+    AcceptedJoiner, JOINER, MAX_NAME, MEMBER, Pake, PakeError, WRONG_CODE, accept_joiner,
+    acceptable, establish, new_code,
+};

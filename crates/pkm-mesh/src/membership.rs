@@ -151,6 +151,14 @@ impl RecoveryKit {
         hasher.update(seed);
         RootKey(SigningKey::from_bytes(&hasher.finalize().into()))
     }
+
+    /// The server content key derived from the same kit and passphrase,
+    /// with a different domain label from the mesh root key. It is not the
+    /// mesh signing key and can be rotated independently later.
+    pub fn server_content_key(&self, passphrase: &str) -> [u8; 32] {
+        let seed = self.0.to_seed(passphrase);
+        pkm_pairing::derive_server_content_key(&seed)
+    }
 }
 
 /// A membership change.

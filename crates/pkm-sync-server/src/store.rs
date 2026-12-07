@@ -8,6 +8,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use pkm_sync::{
@@ -15,6 +16,7 @@ use pkm_sync::{
     VaultId, Version, VersionId, envelope::MAX_BLOB,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug)]
@@ -22,6 +24,13 @@ pub enum StoreError {
     /// The vault does not exist or the token does not grant it; the two are
     /// indistinguishable on purpose.
     NotFound,
+    /// A pairing slot already exists for this vault, or a setup code was
+    /// already used.
+    Conflict,
+    /// The pairing slot expired or was consumed.
+    Gone,
+    /// A message or a setup attempt exceeded its cap.
+    TooMany,
     /// A blob's bytes do not hash to its id, or it is too large.
     BadBlob,
     Database(rusqlite::Error),
@@ -32,6 +41,9 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound => formatter.write_str("not found"),
+            Self::Conflict => formatter.write_str("conflict"),
+            Self::Gone => formatter.write_str("gone"),
+            Self::TooMany => formatter.write_str("too many"),
             Self::BadBlob => formatter.write_str("blob does not match its id"),
             Self::Database(error) => write!(formatter, "database: {error}"),
             Self::Io(error) => write!(formatter, "storage: {error}"),
@@ -57,6 +69,36 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// The most versions one `changes` page holds, groups aside.
 pub const MAX_PAGE: usize = 500;
+
+/// The private bootstrap file the setup-code command reads. It is removed
+/// after the first setup, so the code does not remain in the state folder.
+pub const SETUP_FILE: &str = "setup-code";
+/// One SPAKE2 frame plus one key-confirmation frame from the joiner.
+const MAX_NEW_FRAMES: i64 = 2;
+
+/// A device shown in Settings → Sync. It never contains a token or key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DeviceInfo {
+    pub device: DeviceId,
+    pub name: String,
+    pub revoked: bool,
+}
+
+/// A short-lived pairing slot. Its id is a capability for the new device.
+#[derive(Clone, Debug)]
+pub struct PairingSlot {
+    pub slot: String,
+    pub vault: VaultId,
+    pub expires_at: u64,
+}
+
+/// One opaque PAKE frame, with its sender for the two clients.
+#[derive(Clone, Debug)]
+pub struct PairingFrame {
+    pub seq: u64,
+    pub sender: String,
+    pub body: Vec<u8>,
+}
 
 pub struct Store {
     database: Mutex<Connection>,
@@ -99,6 +141,32 @@ CREATE TABLE IF NOT EXISTS blobs (
     size INTEGER NOT NULL,
     PRIMARY KEY (vault_id, blob_id)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS setup_codes (
+    code_sha256 TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS pairings (
+    slot TEXT PRIMARY KEY,
+    vault_id TEXT NOT NULL REFERENCES vaults,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    new_started INTEGER NOT NULL DEFAULT 0,
+    new_messages INTEGER NOT NULL DEFAULT 0,
+    joiner_secret_sha256 TEXT,
+    approved_device TEXT,
+    device_public TEXT,
+    device_name TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS pairing_messages (
+    slot TEXT NOT NULL REFERENCES pairings,
+    seq INTEGER NOT NULL,
+    sender TEXT NOT NULL,
+    body BLOB NOT NULL,
+    PRIMARY KEY (slot, seq)
+) STRICT;
+CREATE INDEX IF NOT EXISTS pairings_by_vault ON pairings (vault_id, state);
 ";
 
 impl Store {
@@ -134,20 +202,83 @@ impl Store {
     /// Adds a device and returns its new token, shown once; only its digest
     /// is stored.
     pub fn add_device(&self, vault: VaultId, name: &str) -> Result<(DeviceId, String)> {
-        let random = |error: getrandom::Error| io::Error::other(error.to_string());
-        let device = DeviceId::random().map_err(random)?;
-        let mut secret = [0u8; 32];
-        getrandom::fill(&mut secret).map_err(random)?;
-        let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
-        let changed = self.database().execute(
-            "INSERT INTO devices (token_sha256, device_id, vault_id, name)
-             SELECT ?1, ?2, vault_id, ?3 FROM vaults WHERE vault_id = ?4",
-            params![digest(&token), device.to_string(), name, vault.to_string()],
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let device = insert_device(&transaction, vault, name)?;
+        transaction.commit()?;
+        Ok(device)
+    }
+
+    /// The setup code is made once, when the store has no vaults. Only its
+    /// digest goes into SQLite; the private bootstrap file exists until the
+    /// first `/v1/setup` and is then deleted.
+    pub fn ensure_setup_code(&self) -> Result<Option<String>> {
+        let database = self.database();
+        let vaults: i64 =
+            database.query_row("SELECT COUNT(*) FROM vaults", [], |row| row.get(0))?;
+        if vaults > 0 {
+            return Ok(None);
+        }
+        let path = self.root.join(SETUP_FILE);
+        if path.exists() {
+            return Ok(None);
+        }
+        // A stale digest without its file cannot be printed; replace it.
+        database.execute("DELETE FROM setup_codes", [])?;
+        let code = random_hex(32)?;
+        database.execute(
+            "INSERT INTO setup_codes (code_sha256, created_at) VALUES (?1, ?2)",
+            params![digest(&code), now() as i64],
         )?;
-        if changed == 0 {
+        if let Err(error) = write_private(&path, &code) {
+            let _ = database.execute(
+                "DELETE FROM setup_codes WHERE code_sha256 = ?1",
+                [digest(&code)],
+            );
+            return Err(error.into());
+        }
+        Ok(Some(code))
+    }
+
+    /// The setup code currently in the private bootstrap file, if any.
+    pub fn setup_code(&self) -> Result<Option<String>> {
+        match fs::read_to_string(self.root.join(SETUP_FILE)) {
+            Ok(text) => Ok(Some(text.trim().to_owned())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Uses a setup code once: creates a vault and its first device. The
+    /// caller keeps the key locally; the server never receives it.
+    pub fn setup_vault(&self, code: &str, name: &str) -> Result<(VaultId, DeviceId, String)> {
+        let hash = digest(code);
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let known: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM setup_codes WHERE code_sha256 = ?1",
+                [&hash],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if known.is_none() {
             return Err(StoreError::NotFound);
         }
-        Ok((device, token))
+        let vault = VaultId::random().map_err(random_error)?;
+        transaction.execute(
+            "INSERT INTO vaults (vault_id, sequence) VALUES (?1, 0)",
+            [vault.to_string()],
+        )?;
+        let (device, token) = insert_device(&transaction, vault, name)?;
+        transaction.execute("DELETE FROM setup_codes WHERE code_sha256 = ?1", [&hash])?;
+        transaction.commit()?;
+        let _ = fs::remove_file(self.root.join(SETUP_FILE));
+        Ok((vault, device, token))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn revoke_device(&self, device: DeviceId) -> Result<()> {
@@ -155,6 +286,333 @@ impl Store {
             "UPDATE devices SET revoked = 1 WHERE device_id = ?1",
             [device.to_string()],
         )?;
+        Ok(())
+    }
+
+    /// Revokes a device only if it belongs to `vault`.
+    pub fn revoke_device_in_vault(&self, vault: VaultId, device: DeviceId) -> Result<()> {
+        let changed = self.database().execute(
+            "UPDATE devices SET revoked = 1 WHERE device_id = ?1 AND vault_id = ?2",
+            params![device.to_string(), vault.to_string()],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// The device list for Settings → Sync, without tokens.
+    pub fn devices(&self, vault: VaultId) -> Result<Vec<DeviceInfo>> {
+        let database = self.database();
+        let mut statement = database.prepare(
+            "SELECT device_id, name, revoked FROM devices
+             WHERE vault_id = ?1 AND revoked = 0 ORDER BY name, device_id",
+        )?;
+        let rows = statement.query_map([vault.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut devices = Vec::new();
+        for row in rows {
+            let (device, name, revoked) = row?;
+            let Ok(device) = device.parse() else {
+                continue;
+            };
+            devices.push(DeviceInfo {
+                device,
+                name,
+                revoked: revoked != 0,
+            });
+        }
+        Ok(devices)
+    }
+
+    /// Creates the one active pairing slot for a vault.
+    pub fn create_pairing(
+        &self,
+        vault: VaultId,
+        device: DeviceId,
+        ttl_seconds: u64,
+    ) -> Result<PairingSlot> {
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let at = now() as i64;
+        transaction.execute(
+            "UPDATE pairings SET state = 'expired'
+             WHERE state IN ('open', 'approved') AND expires_at <= ?1",
+            [at],
+        )?;
+        let active: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM pairings
+                 WHERE vault_id = ?1 AND state IN ('open', 'approved')",
+                [vault.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if active.is_some() {
+            return Err(StoreError::Conflict);
+        }
+        let slot = random_hex(16)?;
+        let expires_at = at.saturating_add(ttl_seconds as i64);
+        transaction.execute(
+            "INSERT INTO pairings (slot, vault_id, created_by, created_at, expires_at, state)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'open')",
+            params![slot, vault.to_string(), device.to_string(), at, expires_at],
+        )?;
+        transaction.commit()?;
+        Ok(PairingSlot {
+            slot,
+            vault,
+            expires_at: expires_at as u64,
+        })
+    }
+
+    fn pairing(&self, slot: &str) -> Result<PairingSlot> {
+        self.pairing_slot(slot)
+    }
+
+    /// The public slot lookup used by the HTTP handlers. It checks the TTL.
+    pub fn pairing_slot(&self, slot: &str) -> Result<PairingSlot> {
+        let database = self.database();
+        let row: Option<(String, i64, String)> = database
+            .query_row(
+                "SELECT vault_id, expires_at, state FROM pairings WHERE slot = ?1",
+                [slot],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((vault, expires_at, state)) = row else {
+            return Err(StoreError::NotFound);
+        };
+        if state != "open" && state != "approved" {
+            return Err(StoreError::Gone);
+        }
+        if expires_at <= now() as i64 {
+            database.execute(
+                "UPDATE pairings SET state = 'expired' WHERE slot = ?1",
+                [slot],
+            )?;
+            return Err(StoreError::Gone);
+        }
+        Ok(PairingSlot {
+            slot: slot.to_owned(),
+            vault: vault.parse().map_err(|_| StoreError::NotFound)?,
+            expires_at: expires_at as u64,
+        })
+    }
+
+    /// Appends one opaque PAKE frame. `sender` is `"new"` or `"member"`;
+    /// the server never parses `body`.
+    ///
+    /// The first unauthenticated frame binds the joiner side to a secret;
+    /// the caller must return that secret to the joiner and require it on
+    /// every later joiner request. Later joiner frames without it get the
+    /// same `NotFound` as an unknown slot and change nothing.
+    pub fn append_pairing_message(
+        &self,
+        slot: &str,
+        sender: &str,
+        body: &[u8],
+        max_body: usize,
+        max_messages: usize,
+        joiner_secret: Option<&str>,
+    ) -> Result<(u64, Option<String>)> {
+        if sender != "new" && sender != "member" {
+            return Err(StoreError::NotFound);
+        }
+        if body.len() > max_body {
+            return Err(StoreError::TooMany);
+        }
+        self.pairing(slot)?;
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let row: Option<(Option<String>, i64)> = transaction
+            .query_row(
+                "SELECT joiner_secret_sha256, new_messages FROM pairings WHERE slot = ?1",
+                [slot],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((stored_secret, new_messages)) = row else {
+            return Err(StoreError::NotFound);
+        };
+        let returned = if sender == "new" {
+            match stored_secret {
+                Some(hash) => {
+                    if joiner_secret.map(digest).as_deref() != Some(hash.as_str()) {
+                        return Err(StoreError::NotFound);
+                    }
+                    None
+                }
+                None => {
+                    // Bind atomically: two first posters race on this update.
+                    let secret = random_hex(32)?;
+                    let changed = transaction.execute(
+                        "UPDATE pairings SET joiner_secret_sha256 = ?1
+                         WHERE slot = ?2 AND joiner_secret_sha256 IS NULL",
+                        params![digest(&secret), slot],
+                    )?;
+                    if changed == 0 {
+                        return Err(StoreError::NotFound);
+                    }
+                    Some(secret)
+                }
+            }
+        } else {
+            None
+        };
+        if sender == "new" && new_messages >= MAX_NEW_FRAMES {
+            // A replayed or second PAKE frame ends the slot. A different
+            // unauthenticated poster never reaches this point: it fails the
+            // secret check above and consumes nothing.
+            transaction.execute(
+                "UPDATE pairings SET state = 'cancelled' WHERE slot = ?1",
+                [slot],
+            )?;
+            transaction.execute("DELETE FROM pairing_messages WHERE slot = ?1", [slot])?;
+            transaction.commit()?;
+            return Err(StoreError::Gone);
+        }
+        let count: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM pairing_messages WHERE slot = ?1",
+            [slot],
+            |row| row.get(0),
+        )?;
+        if count as usize >= max_messages {
+            return Err(StoreError::TooMany);
+        }
+        let seq: i64 = transaction.query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM pairing_messages WHERE slot = ?1",
+            [slot],
+            |row| row.get(0),
+        )?;
+        transaction.execute(
+            "INSERT INTO pairing_messages (slot, seq, sender, body) VALUES (?1, ?2, ?3, ?4)",
+            params![slot, seq, sender, body],
+        )?;
+        if sender == "new" {
+            transaction.execute(
+                "UPDATE pairings
+                 SET new_started = 1, new_messages = new_messages + 1
+                 WHERE slot = ?1",
+                [slot],
+            )?;
+        }
+        transaction.commit()?;
+        Ok((seq as u64, returned))
+    }
+
+    /// Frames from the other side after `after`. A member sees new-device
+    /// frames; the new device sees member frames. The new device must
+    /// present the secret bound by its first frame.
+    pub fn pairing_messages(
+        &self,
+        slot: &str,
+        viewer: &str,
+        after: u64,
+        joiner_secret: Option<&str>,
+    ) -> Result<Vec<PairingFrame>> {
+        self.pairing(slot)?;
+        if viewer == "new" {
+            self.verify_joiner(slot, joiner_secret)?;
+        }
+        let other = if viewer == "member" { "new" } else { "member" };
+        let database = self.database();
+        let mut statement = database.prepare(
+            "SELECT seq, sender, body FROM pairing_messages
+             WHERE slot = ?1 AND sender = ?2 AND seq > ?3 ORDER BY seq",
+        )?;
+        let rows = statement.query_map(params![slot, other, after as i64], |row| {
+            Ok(PairingFrame {
+                seq: row.get::<_, i64>(0)? as u64,
+                sender: row.get(1)?,
+                body: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    fn verify_joiner(&self, slot: &str, joiner_secret: Option<&str>) -> Result<()> {
+        let stored: Option<Option<String>> = self
+            .database()
+            .query_row(
+                "SELECT joiner_secret_sha256 FROM pairings WHERE slot = ?1",
+                [slot],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(Some(hash)) = stored else {
+            return Err(StoreError::NotFound);
+        };
+        let Some(secret) = joiner_secret else {
+            return Err(StoreError::NotFound);
+        };
+        if digest(secret) != hash {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Creates the device and token only after the member approved, bound
+    /// to the slot and the new device's public key.
+    pub fn approve_pairing(
+        &self,
+        slot: &str,
+        vault: VaultId,
+        name: &str,
+        device_public: &str,
+    ) -> Result<(DeviceId, String)> {
+        self.pairing(slot)?;
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let row: Option<(String, String, i64)> = transaction
+            .query_row(
+                "SELECT vault_id, state, new_started FROM pairings WHERE slot = ?1",
+                [slot],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((stored_vault, state, new_started)) = row else {
+            return Err(StoreError::NotFound);
+        };
+        if stored_vault != vault.to_string() || state != "open" || new_started == 0 {
+            return Err(StoreError::Gone);
+        }
+        let new_messages: i64 = transaction.query_row(
+            "SELECT new_messages FROM pairings WHERE slot = ?1",
+            [slot],
+            |row| row.get(0),
+        )?;
+        if new_messages < 2 {
+            return Err(StoreError::Gone);
+        }
+        let (device, token) = insert_device(&transaction, vault, name)?;
+        transaction.execute(
+            "UPDATE pairings
+             SET state = 'approved', approved_device = ?1, device_public = ?2, device_name = ?3
+             WHERE slot = ?4",
+            params![device.to_string(), device_public, name, slot],
+        )?;
+        transaction.commit()?;
+        Ok((device, token))
+    }
+
+    /// Cancels a slot from either side. The messages are removed.
+    pub fn cancel_pairing(&self, slot: &str, vault: VaultId) -> Result<()> {
+        let database = self.database();
+        let changed = database.execute(
+            "UPDATE pairings SET state = 'cancelled'
+             WHERE slot = ?1 AND vault_id = ?2 AND state IN ('open', 'approved')",
+            params![slot, vault.to_string()],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::Gone);
+        }
+        database.execute("DELETE FROM pairing_messages WHERE slot = ?1", [slot])?;
         Ok(())
     }
 
@@ -457,6 +915,53 @@ fn invalid(reason: &str) -> PushResult {
     PushResult::Invalid {
         reason: reason.into(),
     }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+fn random_error(error: getrandom::Error) -> StoreError {
+    StoreError::Io(io::Error::other(error.to_string()))
+}
+
+fn random_hex(bytes: usize) -> Result<String> {
+    let mut data = vec![0u8; bytes];
+    getrandom::fill(&mut data).map_err(random_error)?;
+    Ok(data.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    file.write_all(text.as_bytes())?;
+    file.write_all(b"\n")?;
+    file.sync_all()
+}
+
+fn insert_device(
+    transaction: &Transaction<'_>,
+    vault: VaultId,
+    name: &str,
+) -> Result<(DeviceId, String)> {
+    let device = DeviceId::random().map_err(random_error)?;
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).map_err(random_error)?;
+    let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+    let changed = transaction.execute(
+        "INSERT INTO devices (token_sha256, device_id, vault_id, name)
+         SELECT ?1, ?2, vault_id, ?3 FROM vaults WHERE vault_id = ?4",
+        params![digest(&token), device.to_string(), name, vault.to_string()],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok((device, token))
 }
 
 fn digest(token: &str) -> String {
