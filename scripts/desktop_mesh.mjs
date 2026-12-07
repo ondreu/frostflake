@@ -143,7 +143,8 @@ try {
   }));
   await chmod(settings, 0o600);
   const wrapper = join(workspace, "pkm-desktop-test");
-  await writeFile(wrapper, `#!/bin/sh\nexec '${desktopBinary}' '${desktop.vault}' --allow-write --mesh '${settings}'\n`);
+  await writeFile(wrapper, `#!/bin/sh\nexport PKM_CONFIG_DIR='${join(workspace, "config")}'\n`
+    + `exec '${desktopBinary}' '${desktop.vault}' --allow-write --mesh '${settings}'\n`);
   await chmod(wrapper, 0o755);
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
@@ -201,10 +202,21 @@ try {
   assert.notEqual(second.status, 0, "a second owner of the mesh device must not start");
   assert.match(second.stderr, /another process has this device open \(stop it first, or use that one\)/);
 
+  // 5. Settings → Vault → Switch vault: the mesh stops and releases the
+  // device before the welcome screen shows, so another process can use it.
+  await window.run(`[...document.querySelectorAll('dialog.settings .set-nav button')]
+    .find((button) => button.textContent === 'Vault').click()`);
+  await window.until("return document.querySelector('.vault-settings-view h3')?.textContent === 'desktop'");
+  await window.run(`[...document.querySelectorAll('.vault-settings-view button')]
+    .find((button) => button.textContent === 'Switch vault…').click()`);
+  await window.until("return document.querySelector('.welcome-head h1')?.textContent === 'Rust PKM'");
+  const devices = run("devices", "--state", desktop.state);
+  assert.match(devices, /Laptop/);
+
   console.log("Desktop mesh checks passed: the laptop's vault synced byte for byte and a later edit arrived, "
     + "the pill said Synced, and the device map showed the laptop seen recently over the local network with its "
     + "fingerprint, the phone added by the laptop and never seen from here, with no full key or address on the page; "
-    + "a second app on the same mesh device stopped with the owner-lock message.");
+    + "a second app on the same mesh device stopped with the owner-lock message; Switch vault stopped the mesh and released the device.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   for (const child of children) child.kill("SIGKILL");

@@ -171,3 +171,26 @@ fn the_size_limit_is_in_mebibytes_and_zero_turns_it_off() {
     assert_eq!(with_limit("0").unwrap().max_file_bytes, None);
     assert!(with_limit("18446744073709551615").is_err());
 }
+
+#[test]
+fn a_stopped_service_releases_the_replica() {
+    use pkm_sync_native::service::SyncService;
+    let folder = folder_with_secrets();
+    let vault = tempfile::tempdir().unwrap();
+    let config = SyncConfig::load(&settings(folder.path(), VAULT)).unwrap();
+    let store = FileStateStore::open_owned(&config.state).unwrap();
+    // The server is unreachable: the service retries with back-off.
+    let service = SyncService::start(
+        pkm_vault_fs::Vault::open(vault.path()).unwrap(),
+        config,
+        store,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(FileStateStore::open_owned(folder.path().join("state")).is_err());
+    let started = std::time::Instant::now();
+    service.stop();
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    // Released while the service value is still alive.
+    FileStateStore::open_owned(folder.path().join("state")).unwrap();
+    drop(service);
+}

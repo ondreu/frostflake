@@ -87,6 +87,17 @@ impl Open {
             sync.notify_write();
         }
     }
+
+    /// Stops server sync and the device group, if running, and waits until
+    /// both have released their state.
+    fn stop_sync(&self) {
+        if let Some(sync) = &self.sync {
+            sync.stop();
+        }
+        if let Some((mesh, _)) = &self.mesh {
+            mesh.stop();
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -318,14 +329,12 @@ async fn switch_to(
     name: &str,
     kind: VaultKind,
 ) -> Result<VaultInfo, CommandError> {
-    if session
-        .get()
-        .is_some_and(|open| open.sync.is_some() || open.mesh.is_some())
-    {
-        return Err(failed(
-            "sync_running",
-            "Sync is running for the open vault. Restart the app to open another vault.",
-        ));
+    // Sync belongs to the open vault: it stops (after a round in progress)
+    // and releases that vault's sync state before another vault opens.
+    if let Some(previous) = session.get() {
+        tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
+            .await
+            .map_err(|error| failed("worker_failed", error.to_string()))?;
     }
     let known = config
         .registry
@@ -462,6 +471,23 @@ async fn open_vault(
     }
     let name = vaults::folder_name(&path);
     switch_to(&session, &config, path, &name, VaultKind::External).await
+}
+
+/// Closes the open vault for the welcome screen: sync for it stops first
+/// and releases its state, so another vault (or another process) can sync.
+#[tauri::command]
+async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
+    let previous = session
+        .open
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(previous) = previous {
+        tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
+            .await
+            .map_err(|error| failed("worker_failed", error.to_string()))?;
+    }
+    Ok(())
 }
 
 /// Forgets a vault in the list; the folder is not touched.
@@ -868,6 +894,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         create_vault,
         open_vault,
         forget_vault,
+        close_vault,
         can_write,
         can_batch,
         can_recover,

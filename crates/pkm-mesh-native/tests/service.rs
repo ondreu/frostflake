@@ -119,3 +119,38 @@ fn a_service_syncs_logs_through_its_callback_and_reports_status() {
             .any(|(_, path)| path == "Ideas.md")
     );
 }
+
+#[test]
+fn a_stopped_service_closes_its_port_and_releases_the_device() {
+    let (state, vault) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = RecoveryKit::generate().root_key("pass");
+    let first = MeshState::create_first(state.path(), &root, "Desktop").unwrap();
+    let mut lan = settings(Vec::new());
+    // A long pause: stop must not wait for it.
+    lan.interval = 3600;
+    let service = Arc::new(
+        MeshService::start(
+            first,
+            Vault::open(vault.path()).unwrap(),
+            lan,
+            Box::new(|_| {}),
+        )
+        .unwrap(),
+    );
+    service.spawn();
+    let address = service.listening();
+    // Another opener is refused while the service owns the device.
+    assert!(MeshState::open(state.path()).is_err());
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let started = std::time::Instant::now();
+    service.stop();
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    assert!(service.status().next_round_at.is_none());
+    assert!(
+        std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_millis(500))
+            .is_err()
+    );
+    assert_eq!(Arc::strong_count(&service), 1);
+    drop(service);
+    MeshState::open(state.path()).unwrap();
+}

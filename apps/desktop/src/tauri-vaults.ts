@@ -6,6 +6,9 @@ export type VaultInfo = { id: string | null; name: string; path: string; kind: "
 
 export const currentVault = () => invoke<VaultInfo | null>("current_vault");
 
+/** Closes the open vault (stopping its sync) for the welcome screen. */
+export const closeVault = () => invoke<void>("close_vault");
+
 /** Vaults on the desktop: folders, the system's picker, `vaults.json` in app config. */
 export const tauriVaults: VaultHost = {
   listVaults: () => invoke<KnownVault[]>("known_vaults"),

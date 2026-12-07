@@ -58,7 +58,10 @@ class Window {
   click(element) { return this.call("POST", `/element/${element}/click`, {}); }
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   async until(script, ...args) {
-    for (let attempt = 0; attempt < 300; attempt++) {
+    return this.untilWithin(30_000, script, ...args);
+  }
+  async untilWithin(milliseconds, script, ...args) {
+    for (let attempt = 0; attempt < milliseconds / 100; attempt++) {
       const value = await this.run(script, ...args);
       if (value) return value;
       await new Promise((done) => setTimeout(done, 100));
@@ -279,7 +282,9 @@ try {
   // 6. A file over the 1 MiB limit stays on this device and Settings → Sync says so.
   await window.click(await window.css(".sync-state"));
   await writeFile(join(desktop, "Research/recording.wav"), Buffer.alloc(2 << 20, 7));
-  await window.until("return document.querySelector('.sync-too-large summary')?.textContent"
+  // A file written outside the app is noticed by the periodic round (every
+  // 30 s), so this waits longer than one period.
+  await window.untilWithin(45_000, "return document.querySelector('.sync-too-large summary')?.textContent"
     + " === '1 file is too large to sync and stay on this device'");
   syncLaptop();
   assert.equal((await files(laptop))["Research/recording.wav"], undefined);

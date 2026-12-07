@@ -7,7 +7,12 @@
 use std::{
     collections::BTreeSet,
     net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle,
+    time::Duration,
 };
 
 use pkm_mesh::{MemberKey, disk::Report};
@@ -91,6 +96,11 @@ pub struct MeshService {
     announce: Option<(UdpSocket, SocketAddr)>,
     heard: Mutex<BTreeSet<String>>,
     snapshot: Mutex<MeshStatus>,
+    /// Set by [`MeshService::stop`]; every thread of the service ends.
+    stopping: AtomicBool,
+    /// Wakes the pause between rounds when stopping.
+    wake: (Mutex<()>, Condvar),
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -144,17 +154,29 @@ impl MeshService {
             announce,
             heard: Mutex::new(BTreeSet::new()),
             snapshot: Mutex::new(snapshot),
+            stopping: AtomicBool::new(false),
+            wake: (Mutex::new(()), Condvar::new()),
+            threads: Mutex::new(Vec::new()),
         });
         let accepting = Arc::clone(&service);
-        std::thread::spawn(move || {
+        let accept = std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                if accepting.stopped() {
+                    break;
+                }
                 accepting.session(stream, false);
             }
         });
+        lock(&service.threads).push(accept);
         if let Some((socket, _)) = &service.announce {
             let socket = socket.try_clone().map_err(|error| error.to_string())?;
+            // Reads time out, so the thread sees a stop within a second.
+            socket
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .map_err(|error| error.to_string())?;
             let hearing = Arc::clone(&service);
-            std::thread::spawn(move || hearing.hear(socket));
+            let hear = std::thread::spawn(move || hearing.hear(socket));
+            lock(&service.threads).push(hear);
         }
         Ok(service)
     }
@@ -211,9 +233,25 @@ impl MeshService {
         snapshot.discovered = discovered;
     }
 
+    fn stopped(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
     fn hear(&self, socket: UdpSocket) {
         let mut buffer = [0u8; 64];
-        while let Ok((length, from)) = socket.recv_from(&mut buffer) {
+        while !self.stopped() {
+            let (length, from) = match socket.recv_from(&mut buffer) {
+                Ok(received) => received,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => break,
+            };
             let hour = discovery::hour_now();
             if let Some(port) =
                 discovery::decode(&buffer[..length], self.instance, &self.vault_id, hour)
@@ -263,6 +301,9 @@ impl MeshService {
             self.refresh(&state);
         }
         for peer in &peers {
+            if self.stopped() {
+                break;
+            }
             match TcpStream::connect(peer.as_str()) {
                 Ok(stream) => self.session(stream, true),
                 Err(error) => self.log(&format!("{peer} unreachable: {error}")),
@@ -270,25 +311,62 @@ impl MeshService {
         }
     }
 
-    /// Runs rounds on this thread, `rounds` of them or forever.
+    /// Runs rounds on this thread, `rounds` of them or forever, until
+    /// [`MeshService::stop`].
     pub fn run(&self, rounds: Option<u64>) {
         let mut round = 0;
-        loop {
+        while !self.stopped() {
             self.round();
             round += 1;
-            if rounds.is_some_and(|rounds| round >= rounds) {
-                lock(&self.snapshot).next_round_at = None;
-                return;
+            if rounds.is_some_and(|rounds| round >= rounds) || self.stopped() {
+                break;
             }
             lock(&self.snapshot).next_round_at = Some(contacts::now() + self.settings.interval);
-            running::pause(self.settings.interval);
+            let pause = running::pause_length(self.settings.interval);
+            let (gate, wake) = &self.wake;
+            let guard = lock(gate);
+            // Woken early only by a stop.
+            let _ = wake
+                .wait_timeout_while(guard, pause, |_| !self.stopped())
+                .map_err(|_| ());
         }
+        lock(&self.snapshot).next_round_at = None;
     }
 
     /// Runs rounds forever on a thread of its own.
     pub fn spawn(self: &Arc<Self>) {
         let service = Arc::clone(self);
-        std::thread::spawn(move || service.run(None));
+        let rounds = std::thread::spawn(move || service.run(None));
+        lock(&self.threads).push(rounds);
+    }
+
+    /// Stops the service: no new round or session starts, a session in
+    /// progress finishes, the listener closes, and every thread ends. Once
+    /// the last handle to the service is dropped, its device (and owner
+    /// lock) is free for another process or a new service.
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        self.wake.1.notify_all();
+        // Unblocks the listener; it sees the stop and closes.
+        let _ = TcpStream::connect_timeout(
+            &SocketAddr::new(
+                if self.listening.ip().is_unspecified() {
+                    std::net::Ipv4Addr::LOCALHOST.into()
+                } else {
+                    self.listening.ip()
+                },
+                self.listening.port(),
+            ),
+            Duration::from_secs(1),
+        );
+        let threads: Vec<JoinHandle<()>> = lock(&self.threads).drain(..).collect();
+        let current = std::thread::current().id();
+        for thread in threads {
+            if thread.thread().id() != current {
+                let _ = thread.join();
+            }
+        }
+        drop(lock(&self.state));
     }
 
     /// Waits for a session in progress and holds the state, so the process

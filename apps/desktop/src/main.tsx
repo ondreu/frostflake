@@ -5,12 +5,32 @@ import { Welcome } from "../../../packages/ui/src/welcome";
 import { RecoveryPanel } from "./recovery-panel";
 import { SyncSettings, SyncStatusPill } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
-import { currentVault, tauriVaults, type VaultInfo } from "./tauri-vaults";
+import { closeVault, currentVault, tauriVaults, type VaultInfo } from "./tauri-vaults";
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 
 const root = createRoot(document.getElementById("root")!);
+
+/** Settings → Vault: where the open vault is, and a way to another one. */
+function VaultSettings({ vault }: { vault: VaultInfo }) {
+  return (
+    <section className="vault-settings-view" aria-label="Vault">
+      <h3>{vault.name}</h3>
+      <p className="instruction"><code>{vault.path}</code></p>
+      <p className="instruction">
+        {vault.writable
+          ? "Notes in this vault can be edited here."
+          : "This folder comes from another app, so it opens read-only."}
+      </p>
+      <button type="button" className="secondary"
+        onClick={() => void closeVault().then(() => window.location.reload())}>
+        Switch vault…
+      </button>
+      <p className="instruction">Sync for this vault stops until you open it again.</p>
+    </section>
+  );
+}
 
 /** The editor for the open vault. */
 function App({ vault }: { vault: VaultInfo }) {
@@ -18,6 +38,9 @@ function App({ vault }: { vault: VaultInfo }) {
   <Editor host={tauriHost} subtitle={vault.writable ? vault.name : `${vault.name} · read-only`}
     status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
     settings={(context) => [{
+      id: "vault", name: "Vault", icon: "folder",
+      render: () => <VaultSettings vault={vault} />,
+    }, {
       id: "sync", name: "Sync", icon: "sync",
       render: () => <SyncSettings open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
         refreshFiles={context.refreshFiles} />,

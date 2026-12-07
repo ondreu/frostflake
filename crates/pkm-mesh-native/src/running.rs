@@ -105,8 +105,14 @@ pub fn session(
 /// at random, so two devices that dial each other at the same moment
 /// drift apart.
 pub fn pause(interval: u64) {
+    std::thread::sleep(pause_length(interval));
+}
+
+/// The interval with up to half a second of jitter, so devices that start
+/// together do not dial each other at the same moment forever.
+pub fn pause_length(interval: u64) -> std::time::Duration {
     let mut jitter = [0u8; 2];
     getrandom::fill(&mut jitter).ok();
     let jitter = u64::from(u16::from_be_bytes(jitter)) % 500;
-    std::thread::sleep(std::time::Duration::from_millis(interval * 1000 + jitter));
+    std::time::Duration::from_millis(interval * 1000 + jitter)
 }

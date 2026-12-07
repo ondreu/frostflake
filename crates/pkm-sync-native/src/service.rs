@@ -155,8 +155,11 @@ impl Shared {
 
 /// The running service. Dropping it stops the round thread after its
 /// current round; the poll thread ends after its current long poll.
+/// [`SyncService::stop`] also waits for the round thread, which owns the
+/// replica's state.
 pub struct SyncService {
     shared: Arc<Shared>,
+    rounds: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 impl SyncService {
@@ -202,7 +205,7 @@ impl SyncService {
         });
         let poller = config.transport();
         let rounds = Arc::clone(&shared);
-        thread::Builder::new()
+        let rounds = thread::Builder::new()
             .name("pkm-sync".into())
             .spawn(move || run_rounds(&rounds, &vault, &config, &store))
             .expect("the sync thread starts");
@@ -211,7 +214,26 @@ impl SyncService {
             .name("pkm-sync-poll".into())
             .spawn(move || run_polls(&polls, &poller))
             .expect("the sync poll thread starts");
-        Self { shared }
+        Self {
+            shared,
+            rounds: Mutex::new(Some(rounds)),
+        }
+    }
+
+    /// Stops the service and waits for a round in progress to end, so the
+    /// replica's state (and its owner lock) is released on return. A long
+    /// poll in progress ends on its own; it holds no state.
+    pub fn stop(&self) {
+        self.shared.lock().stop = true;
+        self.shared.changed.notify_all();
+        let rounds = self
+            .rounds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(rounds) = rounds {
+            let _ = rounds.join();
+        }
     }
 
     /// Reports a local write: a round starts once writes pause for the
