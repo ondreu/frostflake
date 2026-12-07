@@ -25,3 +25,7 @@ Run native desktop builds and window tests with `scripts/desktop_checks.sh` (CI 
 After starting an Iris task, schedule a check on it (for example with a delayed reminder) instead of waiting for the user to report that she is done.
 
 Run `scripts/check.sh` before pushing; CI runs it on every push to `main`. Add a test that fails without the fix for every bug fixed. Record each verification run's result in `docs/verification.md` (latest result per check) and in `plan.md` (dated history).
+
+## Orchestration (user decision, December 7)
+
+The coding session works mainly as orchestrator, architect, and decider, and spends its own tokens sparingly. It scopes work into detailed, self-contained tasks and delegates them: 1–3 Iris tasks and 1–3 Haiku subagents at a time, sized to the task. It keeps the project moving around the clock by reviewing results, deciding, recording, and pushing, and writes code itself only for small fixes or when delegating would cost more than doing. Every delegated task names its files, interfaces, tests, verification commands, and the report expected.
