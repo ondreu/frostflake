@@ -537,6 +537,22 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), CANVAS);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // A Mermaid flowchart is drawn as SVG (no inline styles, so no CSP
+  // violation); another diagram kind shows its code with a note.
+  const DIAGRAM = "Data/Flow.md";
+  const diagramText = "# Flow\n\n```mermaid\nflowchart LR\n  A[Order] -->|ok| B{Stock?}\n  B --> C([Ship])\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n";
+  await putExternal(page, DIAGRAM, encode(diagramText));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, DIAGRAM, "preview");
+  const flow = page.getByRole("img", { name: "Flowchart of 3 steps: Order, Stock?, Ship" });
+  await flow.waitFor();
+  assert.equal(await flow.locator(".mermaid-node").count(), 3);
+  assert.equal(await flow.locator(".mermaid-edge text").textContent(), "ok");
+  assert.match(await page.locator(".preview .diagram-note").textContent(), /sequenceDiagram.*shown as text/);
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), DIAGRAM);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   // A Markdown table in the preview: cells edit in place, one patch each.
   const TABLE = "Data/Table.md";
   const tableText = "\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n| Valve | 2 |\r\n| Pump |  |\r\n\r\nAfter.\r\n";

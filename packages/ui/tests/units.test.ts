@@ -311,3 +311,58 @@ test("a canvas file is read into nodes and edges, skipping what cannot be drawn"
   assert.throws(() => parseCanvas("{nodes:"), /not valid JSON/);
   assert.throws(() => parseCanvas("[1]"), /not a canvas/);
 });
+
+test("a Mermaid flowchart is parsed and laid out in layers without overlaps", async () => {
+  const { parseFlowchart, layoutFlowchart, diagramKind } = await import("../src/mermaid.ts");
+  const chart = parseFlowchart([
+    "%% a comment",
+    "flowchart LR",
+    "  A[Start] --> B{Is it ok?}",
+    "  B -->|Yes| C([Done]); B -- No --> D[(Store)] -.-> A",
+    "  E & F ==> C",
+    '  my-node["Say ""hi""<br>twice"] --- A',
+    "  subgraph S [Group one]",
+    "    E",
+    "  end",
+    "  classDef x fill:#f00",
+    "  A -->",
+  ].join("\n"));
+  assert.ok(chart);
+  assert.equal(chart.direction, "LR");
+  assert.deepEqual(chart.nodes.map((node) => [node.id, node.shape]), [
+    ["A", "rect"], ["B", "diamond"], ["C", "stadium"], ["D", "cylinder"], ["E", "rect"], ["F", "rect"], ["my-node", "rect"]]);
+  assert.equal(chart.nodes[6].label, 'Say ""hi""\ntwice');
+  assert.deepEqual(chart.edges.map((edge) => `${edge.from}${edge.line[0]}${edge.end ? ">" : "-"}${edge.to}:${edge.label ?? ""}`),
+    ["As>B:", "Bs>C:Yes", "Bs>D:No", "Dd>A:", "Et>C:", "Ft>C:", "my-nodes-A:"]);
+  assert.deepEqual(chart.groups, [{ id: "S", label: "Group one", nodes: ["E"] }]);
+  assert.equal(chart.skipped.length, 2);
+  assert.match(chart.skipped.join(" "), /does not read: A -->/);
+  assert.match(chart.skipped.join(" "), /Styles are not applied/);
+
+  const layout = layoutFlowchart(chart);
+  const at = (id: string) => layout.nodes.find((node) => node.id === id)!;
+  // Left to right: every forward edge goes right; the cycle back to A is kept.
+  assert.ok(at("A").x < at("B").x && at("B").x < at("C").x && at("B").x < at("D").x);
+  for (const a of layout.nodes) for (const b of layout.nodes) {
+    if (a === b) continue;
+    const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+    assert.ok(apart, `${a.id} overlaps ${b.id}`);
+  }
+  for (const node of layout.nodes) {
+    assert.ok(node.x >= 0 && node.y >= 0 && node.x + node.width <= layout.width && node.y + node.height <= layout.height);
+  }
+  // An edge starts on its node's border.
+  const edge = layout.edges[0];
+  assert.ok(Math.abs(edge.points[0].x - (at("A").x + at("A").width)) < 0.01);
+  // An edge out of a diamond starts on the diamond, not its bounding box.
+  const diamond = at("B");
+  const out = layout.edges[1].points[0];
+  const reach = Math.abs(out.x - (diamond.x + diamond.width / 2)) / (diamond.width / 2)
+    + Math.abs(out.y - (diamond.y + diamond.height / 2)) / (diamond.height / 2);
+  assert.ok(Math.abs(reach - 1) < 1e-6, String(reach));
+  // Top to bottom by default; another diagram kind is not a flowchart.
+  const down = layoutFlowchart(parseFlowchart("graph\nX-->Y")!);
+  assert.ok(down.nodes[0].y < down.nodes[1].y);
+  assert.equal(parseFlowchart("sequenceDiagram\nA->>B: hi"), null);
+  assert.equal(diagramKind("%% x\nsequenceDiagram\nA->>B: hi"), "sequenceDiagram");
+});

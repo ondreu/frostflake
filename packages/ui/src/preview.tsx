@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { MermaidDiagram } from "./mermaid-view";
 import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
 import { PropertiesCard } from "./properties";
 import {
@@ -540,6 +541,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         const info = lines[0].replace(/^\s*(`{3,}|~{3,})/, "").trim();
         const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
         const code = lines.slice(1, closed ? -1 : undefined).join("\n");
+        if (/^mermaid\b/i.test(info)) return <MermaidDiagram code={code} id={String(unit.start)} />;
         return (
           <figure className="u-code">
             {info && <figcaption>{info}</figcaption>}
