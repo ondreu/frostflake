@@ -69,7 +69,7 @@ pub(crate) fn project<'a>(
         lines: Lines::new(source, input_start),
         tree: Tree { nodes: Vec::new() },
         dialect,
-        max_depth: max_depth.min(MAX_DEPTH),
+        max_depth: max_depth.clamp(1, MAX_DEPTH),
         max_nodes: max_nodes.clamp(1, MAX_NODES),
     };
     if source.len() > u32::MAX as usize {
@@ -85,7 +85,7 @@ pub(crate) fn project<'a>(
     }
     if let Some(range) = frontmatter {
         cursor = range.end;
-        p.frontmatter(range, id);
+        p.frontmatter(range, id, 2);
     }
     p.children(root, cursor..full.end, id, Kind::Document, 1, None);
     p.finish(id);
@@ -131,8 +131,15 @@ impl Projection<'_> {
         self.tree.nodes[id.0 as usize].subtree_end = self.tree.nodes.len() as u32;
     }
 
-    fn frontmatter(&mut self, range: Range<usize>, parent: NodeId) {
+    fn frontmatter(&mut self, range: Range<usize>, parent: NodeId, depth: usize) {
         let id = self.push(Kind::Frontmatter, range.clone(), Some(parent), None);
+        if depth >= self.max_depth {
+            // Past the depth cap the whole body is one opaque child: no key,
+            // value, or comment tokens may appear below the boundary.
+            self.emit(Kind::Unknown, range, id);
+            self.finish(id);
+            return;
+        }
         if let Some(body) = frontmatter::malformed_body(self.source, range.clone()) {
             self.gap(range.start..body.start, id, Kind::Frontmatter);
             self.emit(Kind::Unknown, body.clone(), id);
@@ -145,6 +152,11 @@ impl Projection<'_> {
             self.gap(cursor..entry.range.start, id, Kind::Frontmatter);
             cursor = entry.range.end;
             let child = self.push(Kind::FrontmatterEntry, entry.range.clone(), Some(id), None);
+            if depth + 1 >= self.max_depth {
+                self.emit(Kind::Unknown, entry.range.clone(), child);
+                self.finish(child);
+                continue;
+            }
             let mut pieces = vec![(entry.key, Kind::FrontmatterKey)];
             pieces.extend(
                 entry
@@ -184,6 +196,13 @@ impl Projection<'_> {
         depth: usize,
         task: Option<(Range<usize>, String)>,
     ) {
+        if depth >= self.max_depth {
+            // At the depth boundary the entire remaining range is one opaque
+            // child of the enclosing node; no markers or text may be pushed
+            // below it.
+            self.emit(Kind::Unknown, range, parent);
+            return;
+        }
         let mut cursor = range.start;
         if let Some((task_range, state)) = task {
             self.gap(cursor..task_range.start, parent, kind);
@@ -223,10 +242,6 @@ impl Projection<'_> {
                 continue;
             }
             if self.overflow {
-                return;
-            }
-            if depth >= self.max_depth {
-                self.emit(Kind::Unknown, cursor..range.end, parent);
                 return;
             }
             self.gap(cursor..span.start, parent, kind);

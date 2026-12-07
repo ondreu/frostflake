@@ -59,6 +59,33 @@ fn the_size_cap_refuses_instead_of_truncating() {
 }
 
 #[test]
+fn the_export_is_deterministic_and_ranges_are_consistent() {
+    let source = "---\ntitle: Plan\n---\n# Heading\n\nA [link](/target), [[Note|alias]], #tag.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    let (code, first) = export(source, "{}");
+    assert_eq!(code, status::OK);
+    let (_, second) = export(source, "{}");
+    assert_eq!(first, second, "the export must be deterministic");
+    let value: serde_json::Value = serde_json::from_str(&first).unwrap();
+    let nodes = value["nodes"].as_array().unwrap();
+    let mut previous_start = 0;
+    for (index, entry) in nodes.iter().enumerate() {
+        assert_eq!(entry["id"], index, "a full export numbers nodes in order");
+        let node = &entry["node"];
+        let start = node["start"].as_u64().unwrap() as usize;
+        let end = node["end"].as_u64().unwrap() as usize;
+        assert!(start <= end && end <= source.len());
+        assert!(start >= previous_start, "nodes are in source order");
+        previous_start = start;
+        if let Some(parent) = node["parent"].as_u64() {
+            assert!((parent as usize) < index, "a parent precedes its child");
+            let parent = &nodes[parent as usize]["node"];
+            assert!(parent["start"].as_u64().unwrap() as usize <= start);
+            assert!(end <= parent["end"].as_u64().unwrap() as usize);
+        }
+    }
+}
+
+#[test]
 fn invalid_ranges_and_requests_are_reported() {
     let source = "Café\n";
     assert_eq!(

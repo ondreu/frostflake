@@ -178,6 +178,19 @@ pub fn fuzz_projection(bytes: &[u8]) {
     let max_nodes = usize::from(rest.last().copied().unwrap_or(first) % 32) + 2;
     let tree = parse_with_limits(source, pkm_syntax::Dialect::Note, max_depth, max_nodes);
     assert_limits(source, &tree, max_depth, max_nodes);
+    // The range export must either fit its budget or refuse; a truncated
+    // JSON document is never a result.
+    match tree.to_json(0..source.len(), 4096) {
+        Ok(json) => {
+            assert!(json.len() <= 4096, "JSON export exceeded its byte budget");
+            assert!(
+                json.starts_with(r#"{"version":1,"nodes":["#),
+                "unexpected JSON prefix"
+            );
+            assert!(json.ends_with("]}"), "truncated JSON export");
+        }
+        Err(_) => {}
+    }
 }
 
 pub fn assert_limits(source: &str, tree: &Tree, max_depth: usize, max_nodes: usize) {
@@ -193,7 +206,11 @@ pub fn assert_limits(source: &str, tree: &Tree, max_depth: usize, max_nodes: usi
                 children.is_empty(),
                 "depth fallback at {range:?} has children"
             );
-            assert!(matches!(tree.kind(id), Kind::Unknown | Kind::Text));
+            assert!(
+                matches!(tree.kind(id), Kind::Unknown | Kind::Text),
+                "depth {depth} (cap {max_depth}) has {:?} at {range:?}",
+                tree.kind(id)
+            );
         }
         let mut cursor = range.start;
         for &child in &children {

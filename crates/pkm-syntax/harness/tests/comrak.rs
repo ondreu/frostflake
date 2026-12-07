@@ -147,3 +147,25 @@ fn gap_tokens_cover_sourcepos_omissions() {
     assert_eq!(tree.kind(final_token), Kind::LineEnding);
     assert_eq!(tree.range(final_token), source.len() - 1..source.len());
 }
+
+#[test]
+fn node_cap_refuses_the_whole_tree_instead_of_truncating_it() {
+    let source = "# One\n\nTwo.\n\n# Three\n\nFour.\n";
+    let tree = parse_with_limits(&source, Dialect::Note, MAX_DEPTH, 3);
+    assert_eq!(tree.nodes().count(), 1, "an overflow must return one opaque node");
+    assert_eq!(tree.kind(tree.root()), Kind::Unknown);
+    assert_eq!(tree.range(tree.root()), 0..source.len());
+    let json = tree.to_json(0..source.len(), 1_000_000).unwrap();
+    assert_eq!(json.matches("\"kind\":\"Unknown\"").count(), 1, "{json}");
+    assert!(!json.contains("\"kind\":\"Heading\""), "{json}");
+}
+
+#[test]
+fn the_depth_cap_keeps_the_fuzz_regression_input_opaque() {
+    // Found by the long fuzz run: with a depth cap of 2, a block-quote line
+    // pushed marker tokens one level below the boundary.
+    let bytes: &[u8] = &[
+        49, 10, 49, 10, 62, 91, 5, 30, 37, 37, 49, 61, 38, 93, 58, 35, 48, 62, 35, 103, 35, 49,
+    ];
+    fuzz_projection(bytes);
+}
