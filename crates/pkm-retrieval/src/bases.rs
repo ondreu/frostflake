@@ -809,6 +809,18 @@ struct Scope<'a> {
     formulas: &'a BTreeMap<String, String>,
     now_ms: i64,
     depth: usize,
+    /// The implicit `value`, `index`, and `acc` inside a list method's
+    /// argument; `None` outside those arguments.
+    lambda: Option<Lambda<'a>>,
+}
+
+/// The implicit variables of one evaluation of a list method's argument.
+#[derive(Clone, Copy)]
+struct Lambda<'a> {
+    value: &'a Value,
+    index: usize,
+    /// Only `reduce` binds `acc`; elsewhere `acc` stays a property.
+    acc: Option<&'a Value>,
 }
 
 type Eval = Result<Value, String>;
@@ -823,8 +835,11 @@ impl Scope<'_> {
                     .map(|item| self.eval(item))
                     .collect::<Result<_, _>>()?,
             )),
-            Expr::Name(name) => match name.as_str() {
-                "file" | "note" | "formula" | "this" => {
+            Expr::Name(name) => match (name.as_str(), self.lambda) {
+                ("value", Some(lambda)) => Ok(lambda.value.clone()),
+                ("index", Some(lambda)) => Ok(Value::Number(lambda.index as f64)),
+                ("acc", Some(Lambda { acc: Some(acc), .. })) => Ok(acc.clone()),
+                ("file" | "note" | "formula" | "this", _) => {
                     Err(format!("{name} needs a property, as in {name}.name"))
                 }
                 _ => Ok(self.property(name)),
@@ -881,11 +896,71 @@ impl Scope<'_> {
             return Err(format!("formula {name} refers to itself"));
         }
         let expr = Parser::parse(source)?;
+        // A formula is its own expression: it does not see a list method's
+        // implicit variables, even when it is named inside one.
         Scope {
             depth: self.depth + 1,
+            lambda: None,
             ..*self
         }
         .eval(&expr)
+    }
+
+    /// Evaluates a list method's argument for one element, with `value` and
+    /// `index` (and `acc` for reduce) bound. A missing argument is null.
+    fn element(
+        &self,
+        expr: Option<&Expr>,
+        value: &Value,
+        index: usize,
+        acc: Option<&Value>,
+    ) -> Eval {
+        let Some(expr) = expr else {
+            return Ok(Value::Null);
+        };
+        Scope {
+            lambda: Some(Lambda { value, index, acc }),
+            ..*self
+        }
+        .eval(expr)
+    }
+
+    /// `filter`, `map`, and `reduce`. The argument is not evaluated until a
+    /// list receiver asks for it, once per element.
+    fn list_method(&self, method: &str, receiver: &Value, args: &[Expr]) -> Eval {
+        let expr = args.first();
+        match receiver {
+            Value::List(items) => match method {
+                "filter" => {
+                    let mut kept = Vec::new();
+                    for (index, item) in items.iter().enumerate() {
+                        if self.element(expr, item, index, None)?.truthy() {
+                            kept.push(item.clone());
+                        }
+                    }
+                    Ok(Value::List(kept))
+                }
+                "map" => items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| self.element(expr, item, index, None))
+                    .collect::<Result<_, _>>()
+                    .map(Value::List),
+                _ => {
+                    let mut acc = match args.get(1) {
+                        Some(initial) => self.eval(initial)?,
+                        None => Value::Null,
+                    };
+                    for (index, item) in items.iter().enumerate() {
+                        acc = self.element(expr, item, index, Some(&acc))?;
+                    }
+                    Ok(acc)
+                }
+            },
+            // Like the other list methods: a missing value gives null.
+            Value::Null => Ok(Value::Null),
+            _ => Err(format!("{method}() is not supported on this value")),
+        }
     }
 
     fn member(&self, target: &Expr, name: &str) -> Eval {
@@ -1056,6 +1131,9 @@ impl Scope<'_> {
                     }));
                 }
                 let value = self.eval(target)?;
+                if matches!(method.as_str(), "filter" | "map" | "reduce") {
+                    return self.list_method(method, &value, args);
+                }
                 let args = values()?;
                 let arg = |index: usize| args.get(index).cloned().unwrap_or(Value::Null);
                 Ok(match (method.as_str(), &value) {
@@ -1464,6 +1542,7 @@ impl Base {
             formulas: &self.formulas,
             now_ms,
             depth: 0,
+            lambda: None,
         }
     }
 }

@@ -603,3 +603,133 @@ fn date_format_and_to_fixed_are_not_unsupported() {
         [json!("2026-12-07 09:30"), json!("-3")]
     );
 }
+
+#[test]
+fn list_filter_keeps_truthy_elements() {
+    assert_eq!(formula("[1, 2, 3].filter(value > 1)"), json!([2, 3]));
+    // Truthiness is the one `if()` uses: 0, empty text, null, false, and an
+    // empty list are dropped; any other text and any non-empty list are kept.
+    assert_eq!(
+        formula(r#"[0, "", "a", null, false, [], [0]].filter(value)"#),
+        json!(["a", [0]])
+    );
+}
+
+#[test]
+fn list_map_returns_each_result() {
+    assert_eq!(formula("[1, 2, 3].map(value * 2)"), json!([2, 4, 6]));
+    assert_eq!(
+        formula(r#"["a", "b"].map(value + "!")"#),
+        json!(["a!", "b!"])
+    );
+}
+
+#[test]
+fn list_filter_and_map_have_the_index() {
+    assert_eq!(formula(r#"["a", "b", "c"].map(index)"#), json!([0, 1, 2]));
+    assert_eq!(
+        formula(r#"["a", "b", "c"].filter(index > 0)"#),
+        json!(["b", "c"])
+    );
+}
+
+#[test]
+fn list_reduce_sums_and_joins_text() {
+    assert_eq!(formula("[1, 2, 3].reduce(acc + value, 0)"), json!(6));
+    assert_eq!(
+        formula(r#"["a", "b", "c"].reduce(acc + value, "")"#),
+        json!("abc")
+    );
+    // The index is 0-based and the accumulator starts at the initial value.
+    assert_eq!(
+        formula(r#"["a", "b", "c"].reduce(acc + index, 10)"#),
+        json!(13)
+    );
+}
+
+#[test]
+fn list_lambdas_nest_and_the_inner_value_shadows_the_outer() {
+    assert_eq!(
+        formula("[[1, 2], [3]].map(value.filter(value > 1))"),
+        json!([[2], [3]])
+    );
+    assert_eq!(
+        formula("[[1, 2], [3]].map(value.reduce(acc + value, 0))"),
+        json!([3, 3])
+    );
+    assert_eq!(
+        formula(r#"[["a"], ["b", "c"]].map(value.map(index))"#),
+        json!([[0], [0, 1]])
+    );
+}
+
+#[test]
+fn lambda_value_shadows_a_property_only_inside_the_lambda() {
+    let notes = vec![note("Lab/Gauge.md", 0, "---\nvalue: 7\n---\n# Gauge\n")];
+    let base = "formulas:\n  outside: 'value'\n  inside: '[1, 2].map(value * 10)'\n  property: '[1].map(note.value)'\nviews:\n  - type: table\n    name: T\n    order: [formula.outside, formula.inside, formula.property]\n";
+    let result = Base::parse(base).unwrap().query(0, &notes, NOW);
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    assert_eq!(
+        result.groups[0].rows[0].cells,
+        [json!(7), json!([10, 20]), json!([7])]
+    );
+}
+
+#[test]
+fn lambda_methods_on_an_empty_list() {
+    assert_eq!(formula("[].filter(value)"), json!([]));
+    assert_eq!(formula("[].map(value)"), json!([]));
+    // Reduce over nothing returns the initial value.
+    assert_eq!(
+        formula(r#"[].reduce(acc + value, "start")"#),
+        json!("start")
+    );
+}
+
+#[test]
+fn lambda_methods_on_a_non_list_are_unsupported() {
+    let base = "formulas:\n  f: '\"abc\".filter(value)'\n  m: '\"abc\".map(value)'\n  r: '\"abc\".reduce(acc, 0)'\nviews:\n  - type: table\n    name: T\n    filters: 'file.name == \"Ana.md\"'\n    order: [formula.f, formula.m, formula.r]\n";
+    let result = query(base, 0);
+    assert_eq!(
+        result.groups[0].rows[0].cells,
+        [json!(null), json!(null), json!(null)]
+    );
+    for method in ["filter", "map", "reduce"] {
+        let wanted = format!("{method}() is not supported on this value");
+        assert!(
+            result
+                .unsupported
+                .iter()
+                .any(|message| message.contains(&wanted)),
+            "{:?}",
+            result.unsupported
+        );
+    }
+}
+
+#[test]
+fn lambda_methods_on_a_missing_value_are_null() {
+    // As with other methods, a missing (null) receiver gives null.
+    assert_eq!(formula("missing.map(value)"), json!(null));
+    assert_eq!(formula("missing.reduce(acc + value, 3)"), json!(null));
+}
+
+#[test]
+fn lambda_methods_with_a_missing_argument() {
+    // A missing argument reads as null, as it does for other methods: the
+    // expression is null for every element, and a missing initial is null.
+    assert_eq!(formula("[1, 2].filter()"), json!([]));
+    assert_eq!(formula("[1, 2].map()"), json!([null, null]));
+    assert_eq!(formula("[1, 2].reduce(acc + value)"), json!(null));
+}
+
+#[test]
+fn lambda_methods_are_not_unsupported() {
+    let base = "formulas:\n  a: '[1, 2, 3].filter(value > 1)'\n  b: '[1, 2, 3].map(value * 2)'\n  c: '[1, 2, 3].reduce(acc + value, 0)'\nviews:\n  - type: table\n    name: T\n    filters: 'file.name == \"Ana.md\"'\n    order: [formula.a, formula.b, formula.c]\n";
+    let result = query(base, 0);
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    assert_eq!(
+        result.groups[0].rows[0].cells,
+        [json!([2, 3]), json!([2, 4, 6]), json!(6)]
+    );
+}
