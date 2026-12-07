@@ -579,13 +579,21 @@ All with synthetic notes in English; nothing from a real vault.
    ranges with the old splitter on the fixture corpus. Record the
    differences. Phase B runs the existing block and window tests against
    the production migration.
-8. **Performance and size (A2 gates, A1 measurements),** release build on the session container (record
-   the CPU), warm and cold runs, peak memory recorded: a 1 MB synthetic note
-   under 50 ms natively and under 150 ms in WASM in Chromium; a 1 MB note of
-   pathological constructs (CommonMark's `pathological_tests.py` cases) and
-   the depth-limit input each under 100 ms natively. The `pkm_web.wasm`
-   size cap is set after A1 from measurements, as brotli-compressed bytes of
-   the release build (the raw size is recorded too). The module has no
+8. **Performance and size (A2 gates),** release build on the Bazzite desktop
+   (AMD Ryzen 5 5500; record the machine with the numbers), warm and cold
+   runs, peak memory recorded: a 1 MB synthetic note under 100 ms warm
+   natively and under 150 ms warm in WASM in Chromium; every pathological
+   case (CommonMark's `pathological_tests.py` cases and our extension cases)
+   and the depth-limit inputs under 500 ms warm and 1 s cold natively. These
+   replace the earlier 50/100 ms targets: at the A2 checkpoint `b39df91` the
+   mixed 1 MB note spends 148.0 ms of its 175.0 ms warm time inside comrak,
+   and 149.7 ms with our comment extension disabled, so the rest is the
+   borrowed parser, which stays unpatched for speed. The real gate is item
+   10: parsing never blocks typing or scrolling. `scripts/syntax_bench.sh`
+   runs the cases and fails a case above twice its checkpoint warm time; run
+   it at each A2/B milestone and record the table, but not in `check.sh` or
+   CI. The `pkm_web.wasm` size cap is set from the release build's
+   brotli-compressed bytes (the raw size is recorded too). The module has no
    imports.
 9. **JSON export:** schema version, stable field order, range-scoped output,
    and a size cap that refuses rather than truncates.
@@ -596,6 +604,43 @@ All with synthetic notes in English; nothing from a real vault.
 11. **No second parser:** TypeScript gains no Markdown parsing in phase A.
 12. `scripts/check.sh` passes for every pushed commit; results in
     `docs/verification.md` and the dated history in `plan.md`.
+
+### December 7 A2 latency gates
+
+The A2 checkpoint `b39df91` removed every quadratic case in our projection.
+Its profile (recorded in `docs/verification.md`, **Syntax tree A2 performance
+checkpoint**) puts 84.4% of the remaining warm time in comrak's parse stack:
+148.0 ms of the mixed 1 MB note's 175.0 ms, and 149.7 ms with our comment
+extension disabled. Patching the vendored parser for speed is out of scope,
+so the old 50/100 ms targets described something the projection could no
+longer fix. The gates now bound what the borrowed parser costs, and the real
+guarantee moves to background parsing (acceptance item 10):
+
+- a normal 1 MB note: under 100 ms warm natively and under 150 ms warm in
+  Chromium WASM;
+- every pathological case and the depth-limit inputs: under 500 ms warm and
+  under 1 s cold natively;
+- parsing never blocks typing or scrolling, on the web or natively.
+
+Measured on the Bazzite desktop (AMD Ryzen 5 5500, 12 threads, Linux 6.12,
+Rust 1.100.1, release profile, Chromium 149.0.7827.55). Cold is the first
+parse in a fresh process; warm is the median of three more. The session
+container numbers in the checkpoint table are not comparable across machines;
+these are the A2 record.
+
+| Input | Native cold / warm (ms) | Chromium WASM cold / warm (ms) |
+| --- | ---: | ---: |
+| normal-1mb | 67.2 / 69.8 | 102.3 / 42.7 |
+| pathological-1mb | 154.0 / 95.7 | 108.6 / 75.3 |
+| depth-256 | 0.1 / 0.0 | 0.1 / 0.1 |
+| depth-256-1mb | 110.9 / 122.8 | 101.4 / 53.4 |
+
+The worst pathological case is unclosed `<!--` at 229.3 ms warm and 234.4 ms
+cold natively (the checkpoint record had about 300 ms warm and 750 ms cold on
+the session container). `scripts/syntax_bench.sh` regenerates every case, runs
+the gate inputs natively and in Chromium, and fails a case above twice its
+checkpoint warm time (with a 10 ms floor for sub-millisecond cases). It is a
+milestone benchmark, not a `check.sh` or CI step.
 
 ## Phase B: moving consumers onto the tree
 

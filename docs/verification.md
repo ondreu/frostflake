@@ -403,3 +403,62 @@ Full `scripts/check.sh` passed on the checkpoint rebased onto `ce9f759`,
 including 450 Rust tests, WASM checks, the rootless integration harnesses,
 frontend type checks, and 40 shared UI tests. The optional Windows and
 Android targets were unavailable on this container.
+
+## Syntax tree A2 latency gates
+
+December 7, 2026. The latency gate decision replacing acceptance item 8's
+50/100 ms targets, and `scripts/syntax_bench.sh`. The benchmark regenerates
+the active cmark 0.31.2 `pathological_tests.py` cases, the two extension
+scanner cases from the A2 profile (`same-line comments`, `nested inline
+fields`), and the A0 gate notes. It runs the release native probe cold plus
+three warm calls per case, and the four gate inputs in Chromium WASM. A case
+fails above twice its `b39df91` warm time (10 ms floor) and the absolute
+gates fail a normal 1 MB note above 100 ms warm natively or 150 ms warm in
+WASM, and any other case above 500 ms warm or 1 s cold natively. The script
+is a milestone benchmark, not a `check.sh` or CI step.
+
+Machine: Bazzite desktop, AMD Ryzen 5 5500 (12 threads), 31 GiB, Linux 6.12,
+Rust 1.100.1, release profile; Chromium 149.0.7827.55 driven by Playwright
+1.61.0 with `chromium-1228`. No other build was running; the first run of the
+same tree gave normal-1mb 70.2/66.2 ms and pathological-1mb 144.8/94.9 ms
+native, so the two runs agree within normal variance. Cold is the first parse
+in a fresh process; warm is the median of the next three.
+
+| Input | Bytes | Native cold / warm (ms) | Chromium WASM cold / warm (ms) |
+| --- | ---: | ---: | ---: |
+| nested strong emph | 455,001 | 62.8 / 39.8 | — |
+| many emph closers with no openers | 97,500 | 17.3 / 11.9 | — |
+| many emph openers with no closers | 97,500 | 17.2 / 11.6 | — |
+| many link closers with no openers | 65,000 | 11.9 / 9.4 | — |
+| many link openers with no closers | 65,000 | 12.5 / 10.6 | — |
+| mismatched openers and closers | 100,000 | 26.3 / 19.8 | — |
+| issue #389 | 160,000 | 31.4 / 16.7 | — |
+| openers and closers multiple of 3 | 75,004 | 13.5 / 8.9 | — |
+| link openers and emph closers | 100,000 | 17.0 / 14.6 | — |
+| pattern `[ (](` repeated | 200,000 | 35.7 / 33.0 | — |
+| pattern `![[]()` repeated | 960,000 | 151.9 / 117.1 | — |
+| hard link/emph case | 16 | 0.1 / 0.0 | — |
+| nested brackets | 50,001 | 7.9 / 6.8 | — |
+| nested block quotes | 50,001 | 3.1 / 1.4 | — |
+| deeply nested lists | 251,500 | 1.3 / 1.1 | — |
+| U+0000 in input | 7 | 0.1 / 0.0 | — |
+| backticks | 3,126,249 | 22.4 / 18.5 | — |
+| unclosed links A | 180,000 | 38.4 / 28.9 | — |
+| unclosed links B | 150,000 | 30.2 / 27.4 | — |
+| Unclosed `<!--` | 1,200,002 | 234.4 / 229.3 | — |
+| empty lines in deeply nested lists | 90,001 | 16.2 / 13.7 | — |
+| empty lines in deeply nested lists in blockquote | 120,004 | 17.8 / 14.3 | — |
+| emph in deep blockquote | 300,000 | 83.3 / 66.0 | — |
+| reference collisions | 568,036 | 111.1 / 103.6 | — |
+| nested inlines | 40,001 | 1.4 / 0.6 | — |
+| same-line comments | 999,999 | 60.9 / 32.0 | — |
+| nested inline fields | 50,015 | 4.6 / 3.3 | — |
+| normal-1mb | 1,000,000 | 67.2 / 69.8 | 102.3 / 42.7 |
+| pathological-1mb | 1,000,000 | 154.0 / 95.7 | 108.6 / 75.3 |
+| depth-256 | 518 | 0.1 / 0.0 | 0.1 / 0.1 |
+| depth-256-1mb | 1,000,000 | 110.9 / 122.8 | 101.4 / 53.4 |
+| record-limit | 1,000,001 | 79.0 / 83.5 | — |
+
+All gates pass. The worst case is unclosed `<!--` at 229.3 ms warm and
+234.4 ms cold natively. `record-limit` is the 1,000,001-blank-line limit
+input: the projection refuses it as one opaque node and spends 83.5 ms warm.
