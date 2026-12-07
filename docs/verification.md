@@ -126,7 +126,7 @@ Commands and the candidate interface are in the [harness README](../crates/pkm-s
 
 December 7, 2026, session container from `origin/main` at `9f86c23`.
 The prototype pins comrak 1.3.0 with Cargo default features disabled.
-The parser and its regressions are a local checkpoint. A1 is in progress.
+These results describe the original unforked checkpoint. It was later rebased and published at `92cb9f8` and `1fc3e83`.
 
 | Check | Result |
 | --- | --- |
@@ -169,8 +169,7 @@ in kind, unit range, and content range. Overlapping differences include
   comment regression exposes a prototype bug in the visible heading.
 
 The comparison uses a test-only projection. The production editor still
-calls the existing splitter. The full `scripts/check.sh` push gate and
-desktop and web consumer checks were not run for this local checkpoint.
+calls the existing splitter. The initial local checkpoint predated the full push gate. Before publication, `scripts/check.sh` passed twice after rebasing, most recently at `1fc3e83` with 40 UI tests. `git ls-remote origin main` confirmed `1fc3e83` after the push.
 
 Release `pkm_web.wasm` on this container, Rust 1.100.1, Brotli quality 11
 
@@ -207,3 +206,64 @@ native pathological and repeated-depth targets. The first run also
 exceeded these targets. Profiling should separate upstream parse cost
 from the projection's field scan, which currently searches the remaining
 text for each unmatched opener.
+
+## Syntax tree A1 fork
+
+December 7, 2026. The vendored comrak 1.3.0 source patch changes 291
+lines in four files (237 added, 54 removed), excluding the archive
+import and patch log.
+
+| Check | Result |
+| --- | --- |
+| Obsidian matrix | 126/126, including all 116 checkpoint cases. Exact source ranges passed for chained comments, a blank line and setext heading, hidden fences/headings/reference definitions, multiline inline comments, invalid multiline angle destinations, and unclosed EOF comments. Additional coverage includes CRLF and quote prefixes, code and escape precedence, a chained opener on a closing line, math in both orders, and table header opacity. |
+| CommonMark and GFM | CommonMark 652/652. GFM 13/13 in scope, with 11 literal-autolink exclusions. The renderer uses the comrak AST that feeds the projection and the runner checks projected byte tiling separately. |
+| Legacy agreement and differential | 110/110 fixed cases and 200/200 dev-only pulldown block-and-link comparisons. An unquoted optional reference title remains ordinary prose under CommonMark. The diagnostic editor projection compared 247 notes, with 205 exact matches, 20 unit-range differences, 28 content-range differences, and 35 kind differences. Counts overlap. |
+| Fuzz and limits | Both caps, gap tiling, 5,000 generated inputs, and a 10,000-call stable libFuzzer smoke passed (seed 73, 245 nonempty seeds, without coverage instrumentation). |
+| Native/WASM | Exact versioned tree hashes matched across 923 inputs (247 notes, 652 CommonMark and 24 GFM inputs parsed in Note mode). The release ABI smoke passed. |
+| Release WASM | 2,079,591 raw bytes and 472,433 Brotli quality-11 bytes, with zero imports. The unforked checkpoint measured 1,959,248 raw and 459,357 Brotli bytes. |
+| Harness lint | Clippy passed with warnings denied. |
+
+The fork opens multiline comments during block collection and preserves
+the source through inline parsing. The math block fixtures passed with
+the upstream math implementation. The formatter-based spec checks and
+the independent block-and-link comparisons complement the range fixtures.
+A test HTML renderer driven solely by the projected tree, longer
+instrumented fuzzing, and production consumer migration remain future work.
+
+### Cold-time breakdown
+
+Intel Xeon Platinum 8573C, two-CPU quota, Rust 1.100.1, Chromium
+156.0.8078.79. The benchmark times parse, projection, and token traversal.
+Warm is the median of ten calls after the first. Measurements exclude
+JSON export.
+
+| Input | Native cold / warm (ms) | WASM cold / warm (ms) | Peak RSS (KiB) | WASM memory (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MB note | 113.582 / 69.158 | 379.9 / 62.65 | 55,212 | 60,620,800 |
+| 1 MB pathological note | 1,008.690 / 767.845 | 1,026.2 / 802.05 | 136,664 | 90,898,432 |
+| 256 nested quotes, 518 bytes | 0.200 / 0.025 | 0.3 / <0.1 | 18,704 | 1,310,720 |
+| 1 MB repeated 256-deep quotes | 253.921 / 151.530 | 403.3 / 82.6 | 128,756 | 144,572,416 |
+
+| First-call stage (ms) | Native 1 MB | WASM 1 MB | Native pathological | WASM pathological |
+| --- | ---: | ---: | ---: | ---: |
+| Module compilation | — | 5.9 | — | 1.7 |
+| Instance creation | — | 1.2 | — | 0.7 |
+| Input buffer allocation | 0.005 | 4.2 | 0.013 | 3.4 |
+| Input read or copy | 3.460 | 0.1 | 5.405 | 0.1 |
+| First full parse | 113.582 | 379.9 | 1,008.690 | 1,026.2 |
+| Empty first parse, separate process or instance | 0.135 | <0.1 | 0.300 | <0.1 |
+| First full parse after the empty call | 81.045 | 204.4 | 1,326.581 | 1,028.9 |
+
+The empty call measures one initialization control. Its difference from
+the first full parse also reflects run-to-run variance and, in Chromium,
+tiering and process-level compilation caches. Parser-internal allocation
+and lazy compilation remain part of the full-parse time. The cold and
+pathological times miss the A2 targets. Profiling needs to distinguish
+comrak, projection allocation, field scanning, and comment discovery.
+The last of these can reparse earlier inline input for repeated
+same-line comments in one long paragraph.
+
+The release ABI and native parity probes cover the new integration.
+The desktop window check requires WebKitGTK, WebKitWebDriver, and Xvfb,
+which were unavailable on the session container. Final publication
+requires the full `scripts/check.sh` gate on the published revision.

@@ -1,6 +1,6 @@
 # Lossless syntax tree for notes (`pkm-syntax`)
 
-Status: **A1 in progress**
+Status: **A1 done**
 
 ## Why
 
@@ -69,7 +69,7 @@ syntax and behavior are not copied.
 | Phase | What | Who |
 | --- | --- | --- |
 | A0 | Build-or-wrap spike, decision record, no production changes | Builder |
-| A1 | Tree core, CommonMark and GFM, `blocks()` as a projection, minimal WASM export | Builder |
+| A1 | Tree core, CommonMark and GFM, diagnostic editor-unit projection, minimal WASM export | Builder |
 | A2 | Obsidian extensions, fixture matrix, hardening, fuzzing, performance | Builder |
 | B | Consumer queries and moving consumers onto the tree; old parsers removed | Main session (or the builder, if the user decides) |
 
@@ -270,19 +270,22 @@ block and inline context changes unresolved. The public parser API
 provides no callback to mark opaque source before it opens blocks and
 collects definitions.
 
-Resume with the narrow comrak fork described above. Keep the patch focused
-on sharing the multiline inline comment boundary between block collection
-and inline parsing while retaining original source positions. Both
-regressions are retained in the harness, and the checkpoint stays local.
-The editor, merge, metadata, and preview consumers stay on their existing
-parsers until phase B. Pulldown is useful as an independent dev-only
-reference for plain CommonMark block structure and link destinations.
+The unforked checkpoint was published after its rebased pre-push check
+passed. The December 7 follow-up approved vendoring comrak 1.3.0 and
+fixing the comment boundary inside the parser. The block pass keeps an
+open comment opaque before parsing the next line, and the inline pass
+emits the original comment range. Existing standalone `$$` math already
+has the required opaque block behavior, checked in both orders against
+comments. See [the vendor patch log](../third_party/comrak/PATCHES.md)
+and [the upstream draft](comrak-upstream.md).
 
-After A1 clears the blocker, allow **6–9 builder days for A2**. Allow 2–3
-days for extension and legacy agreement cases, 2–3 for property testing,
-the full fuzz run and performance fixes, and 2–3 for cross-target parity,
-release size, and acceptance reruns. This estimate excludes the fork
-and A1 re-verification.
+Performance thresholds are A2 gates. Allow **8–12 builder days for A2**:
+2–3 for extension and projected-tree conformance, 2–3 for property and
+long-fuzz coverage, 2–3 for profiling, optimization, and size and parity
+rechecks, and 2–3 for proving off-UI-thread parsing and interaction
+responsiveness on web and native. The editor, merge, metadata, and
+preview migration belongs to Phase B. Pulldown remains the dev-only
+reference for plain CommonMark block structure and link destinations.
 
 #### Review of the A0 decision
 
@@ -350,8 +353,8 @@ adapter is available.
      and the UI later.
    - Builds for `wasm32-unknown-unknown` with no imports: no I/O, threads,
      time, randomness, or environment.
-2. `pkm-core::blocks::blocks` reimplemented as a projection of the tree (A1),
-   with `crates/pkm-core/tests/blocks.rs` passing.
+2. A diagnostic editor-unit projection compared with the existing
+   `pkm_blocks` splitter. Phase B switches the production entry point.
 3. A minimal export in `pkm-web` (`pkm_syntax`, the same C ABI and status
    convention as `pkm_blocks`) with a WASM smoke test (size, no imports,
    native and WASM trees equal). The TypeScript wrapper in
@@ -362,7 +365,7 @@ adapter is available.
 ### Out of scope for phase A
 
 Consumer queries (`links`, `tags`, `tasks`, `headings`, `prose_ranges`,
-frontmatter editing helpers), moving any consumer except `blocks()`, the UI
+frontmatter editing helpers), moving consumers, the UI
 JSON schema beyond a versioned range export, the TypeScript wrapper, nested
 YAML keys, HTML rendering, incremental reparsing, the Tiptap editor, the
 formula engine, the Markdown-table grid, `artefact` rendering, and the visual
@@ -390,16 +393,28 @@ Limits, each with a test of what happens past it:
 - source size: at most `u32::MAX` bytes (larger input is one `Unknown`
   node);
 - nesting depth: 128 (deeper content is text in its enclosing node);
-- node count: a documented cap with the same text fallback.
+- node count: at most 1,000,000 projected records. Overflow returns an
+  opaque tree containing the original byte range.
 
-Kinds: the builder writes the full, stable `Kind` list in this file before
-A1 ends, split into node kinds (Document, Frontmatter, FrontmatterEntry,
-Heading, Paragraph, List, ListItem, TaskMarker, Quote, Callout, Table,
-TableRow, TableCell, Fence, FenceInfo, IndentedCode, HtmlBlock, MathBlock,
-Comment, FootnoteDefinition, and inline kinds) and token kinds (Text, Marker,
-Whitespace, LineEnding, Escape, Entity, and others). Names do not change
-after A1 without a schema version bump. The JSON export carries
-`SYNTAX_TREE_VERSION`.
+Version 1 kinds:
+
+- Block and structural nodes: `Document`, `Unknown`, `Frontmatter`,
+  `FrontmatterEntry`, `Heading`, `Paragraph`, `List`, `ListItem`,
+  `Quote`, `Callout`, `CalloutTitle`, `Table`, `TableRow`, `TableCell`,
+  `Fence`, `IndentedCode`, `HtmlBlock`, `MathBlock`,
+  `FootnoteDefinition`, `ReferenceDefinition`, and `ThematicBreak`.
+- Inline and semantic ranges: `TaskMarker`, `HtmlInline`, `InlineMath`,
+  `Comment`, `FootnoteReference`, `CodeSpan`, `Emphasis`, `Strong`,
+  `Strikethrough`, `Highlight`, `Link`, `Image`, `Wikilink`, `Embed`,
+  `BlockId`, `InlineField`, `Tag`, `SoftBreak`, and `HardBreak`.
+- Tokens: `Bom`, `FrontmatterKey`, `FrontmatterValue`,
+  `FrontmatterComment`, `TableDelimiter`, `FenceInfo`, `LinkTail`,
+  `Text`, `Marker`, `Whitespace`, `LineEnding`, `Escape`, `Entity`,
+  and `Content`.
+
+An inline or semantic range can itself be a leaf token. `SoftBreak`
+is reserved in version 1 and ordinary line endings emit `LineEnding`.
+Kind names change only with a `SYNTAX_TREE_VERSION` bump.
 
 API sketch (the builder may change names, not capabilities):
 
@@ -523,7 +538,7 @@ The merge needs every device to see the same tree:
   platform paths, or locale-sensitive case mapping in tree construction;
 - traversal and output ordered by byte offset;
 - the same limits, fallbacks, and precedence on every target;
-- pulldown's version and features pinned, the same on every target;
+- comrak's vendored revision and features pinned, the same on every target;
 - a canonical tree hash, equal natively and in WASM over the whole corpus;
 - incremental reparsing (later) must keep these rules.
 
@@ -560,12 +575,11 @@ All with synthetic notes in English; nothing from a real vault.
 6. **Determinism:** the canonical tree hash is identical natively and in
    WASM for the whole corpus (fixtures, spec examples, BOM, LF, CRLF, lone
    CR, tabs, Unicode, entities).
-7. **Editor parity:** `blocks()` on the tree passes the existing tests, and
-   new tests compare both unit ranges and content ranges with the old
-   splitter on the fixture corpus; every difference is listed with the old
-   splitter's bug. `scripts/web_checks.sh` and `scripts/desktop_checks.sh`
-   pass unchanged.
-8. **Performance and size,** release build on the session container (record
+7. **Editor parity:** compare the diagnostic projection's unit and content
+   ranges with the old splitter on the fixture corpus. Record the
+   differences. Phase B runs the existing block and window tests against
+   the production migration.
+8. **Performance and size (A2 gates, A1 measurements),** release build on the session container (record
    the CPU), warm and cold runs, peak memory recorded: a 1 MB synthetic note
    under 50 ms natively and under 150 ms in WASM in Chromium; a 1 MB note of
    pathological constructs (CommonMark's `pathological_tests.py` cases) and
@@ -575,8 +589,12 @@ All with synthetic notes in English; nothing from a real vault.
    imports.
 9. **JSON export:** schema version, stable field order, range-scoped output,
    and a size cap that refuses rather than truncates.
-10. **No second parser:** TypeScript gains no Markdown parsing in phase A.
-11. `scripts/check.sh` passes for every pushed commit; results in
+10. **Responsive parsing (A2):** parse in a worker on web and off the UI
+    thread natively. Verify that typing and scrolling remain responsive
+    while the 1 MB pathological note parses. Record worker or background
+    thread timing and the foreground interaction measurements.
+11. **No second parser:** TypeScript gains no Markdown parsing in phase A.
+12. `scripts/check.sh` passes for every pushed commit; results in
     `docs/verification.md` and the dated history in `plan.md`.
 
 ## Phase B: moving consumers onto the tree
