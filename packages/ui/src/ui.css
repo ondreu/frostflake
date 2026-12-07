@@ -447,6 +447,37 @@ svg.graph { width: 100%; flex: 1; min-height: 420px; max-height: 78vh; backgroun
 .graph-node.ghost text { fill: var(--muted); font-style: italic; }
 .graph-node.dim { opacity: .25; }
 .graph-view .seg button { white-space: nowrap; }
+
+/* JSON Canvas, read-only: cards placed by the file, panned and zoomed. */
+.canvas-view { display: flex; flex-direction: column; gap: 10px; height: 100%; }
+.canvas-frame { position: relative; overflow: hidden; flex: 1; min-height: max(420px, 62vh); max-height: 78vh;
+  background: var(--panel-2); border-radius: 16px; cursor: grab; touch-action: none; outline: none;
+  background-image: radial-gradient(var(--line-2, var(--line)) 1px, transparent 1px); background-size: 22px 22px; }
+.canvas-frame:active { cursor: grabbing; }
+.canvas-frame:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.canvas-plane { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.canvas-node { position: absolute; box-sizing: border-box; overflow: hidden; padding: 12px 14px;
+  background: var(--panel); border: 1.5px solid var(--line-2, var(--line)); border-radius: 10px;
+  color: var(--ink); font-size: 15px; line-height: 1.45; box-shadow: var(--shadow); }
+.canvas-node.colored { border-color: var(--card); background: color-mix(in oklab, var(--card) 10%, var(--panel)); }
+.canvas-node p { margin: 0 0 .5em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.canvas-node .canvas-h1 { font-size: 1.5em; font-weight: 650; }
+.canvas-node .canvas-h2 { font-size: 1.25em; font-weight: 650; }
+.canvas-node .canvas-h3 { font-weight: 650; }
+.canvas-node.group { background: color-mix(in oklab, var(--ink) 3%, transparent); box-shadow: none; overflow: visible; }
+.canvas-node.group.colored { background: color-mix(in oklab, var(--card) 7%, transparent); }
+.canvas-group-label { position: absolute; bottom: 100%; left: 0; margin-bottom: 6px; padding: 2px 10px;
+  border-radius: 8px; background: var(--panel-3); color: var(--ink-2, var(--ink)); font-size: 14px; white-space: nowrap; }
+.canvas-node.file, .canvas-node.link { display: flex; align-items: center; justify-content: center; text-align: center; }
+.canvas-file { font: inherit; font-weight: 600; color: var(--accent-ink, var(--accent)); background: none; border: 0;
+  padding: 0; cursor: pointer; overflow-wrap: anywhere; }
+span.canvas-file { color: var(--muted); cursor: default; }
+.canvas-file:hover { text-decoration: underline; }
+.canvas-node.link a { color: var(--accent-ink, var(--accent)); overflow-wrap: anywhere; }
+.canvas-edges { position: absolute; overflow: visible; pointer-events: none; }
+.canvas-edge { color: var(--muted); }
+.canvas-edge path { fill: none; stroke: currentColor; stroke-width: 2.5; }
+.canvas-edge text { fill: var(--ink-2, var(--ink)); font-size: 14px; paint-order: stroke; stroke: var(--panel-2); stroke-width: 5px; }
 .scheme-dots { display: inline-flex; margin-right: 6px; }
 .scheme-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line-2); }
 .scheme-dots i + i { margin-left: -4px; }

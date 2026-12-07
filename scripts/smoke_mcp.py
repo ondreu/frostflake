@@ -236,6 +236,17 @@ async def smoke(command, root, *, batches=False, recovery=False):
         broken = await client.tool("read_sheet", {"path": sheet.name})
         assert broken["structuredContent"]["error"] == "invalid_sheet", broken
         sheet.unlink()
+        canvas = root / "Plant.canvas"
+        canvas.write_bytes(b'{"nodes":[],"edges":[]}')
+        listed = (await client.tool("list_notes", {"folder": ""}))["structuredContent"]
+        assert {"kind": "canvas", "path": "Plant.canvas", "name": "Plant.canvas"} in listed["entries"], listed
+        canvas_note = (await client.tool("read_note", {"path": canvas.name}))["structuredContent"]
+        refused = await client.tool("edit_note", {
+            "path": canvas.name, "expected_revision": canvas_note["revision"],
+            "start_byte": 0, "end_byte": 0, "replacement": "x"})
+        assert refused["structuredContent"]["error"] == "not_a_note", refused
+        assert canvas.read_bytes() == b'{"nodes":[],"edges":[]}'
+        canvas.unlink()
 
 
 async def batch_smoke(command, root):

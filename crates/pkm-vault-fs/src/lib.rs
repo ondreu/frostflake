@@ -63,7 +63,7 @@ pub use recovery_report::{
 pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
 };
-pub use sheets::{CellReceipt, SheetPage, is_sheet_path};
+pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
 pub use typed::{
     NoteTypeInfo, NoteTypes, PropertyDefault, default_profile_path, find_profile, profile_hash,
@@ -465,9 +465,12 @@ impl Vault {
         let Some(Component::Normal(name)) = components.next_back() else {
             return Err(VaultError::InvalidNotePath);
         };
-        // Notes, and sheets (CSV), which are edited as text the same way.
+        // Notes, sheets (CSV), and canvases (JSON Canvas): text files read
+        // and written with the same rules.
         if !Path::new(name).extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("csv")
+            ["md", "csv", "canvas"]
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
         }) {
             return Err(VaultError::InvalidNotePath);
         }

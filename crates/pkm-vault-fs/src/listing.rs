@@ -41,6 +41,11 @@ pub enum ListEntry {
         path: String,
         name: String,
     },
+    /// A JSON Canvas (`.canvas` file), read as text.
+    Canvas {
+        path: String,
+        name: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -74,6 +79,12 @@ fn is_base(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("base"))
 }
 
+pub(crate) fn is_canvas(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("canvas"))
+}
+
 pub(crate) fn is_sheet(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
@@ -86,13 +97,13 @@ fn key(is_folder: bool, name: &str) -> String {
 }
 
 impl Vault {
-    /// Every note, base, and sheet this client may read, outside hidden
+    /// Every note, base, sheet, and canvas this client may read, outside hidden
     /// folders, as vault-relative paths sorted by path: what a quick
     /// switcher offers.
     pub fn list_paths(&self) -> Result<Vec<String>, VaultError> {
         let mut paths = Vec::new();
         crate::search::visit_files(&self.root, "", &self.access, false, &mut |_, name, path| {
-            if is_markdown(name) || is_base(name) || is_sheet(name) {
+            if is_markdown(name) || is_base(name) || is_sheet(name) || is_canvas(name) {
                 paths.push(path.to_owned());
             }
             Ok(())
@@ -163,7 +174,10 @@ impl Vault {
                 ListKind::All => {
                     is_folder
                         || (file_type.is_file()
-                            && (is_markdown(name) || is_base(name) || is_sheet(name)))
+                            && (is_markdown(name)
+                                || is_base(name)
+                                || is_sheet(name)
+                                || is_canvas(name)))
                 }
                 ListKind::Folders => is_folder,
                 ListKind::Notes => file_type.is_file() && is_markdown(name),
@@ -223,6 +237,13 @@ impl Vault {
             }
             if is_sheet(name) {
                 entries.push(ListEntry::Sheet {
+                    path,
+                    name: name.clone(),
+                });
+                continue;
+            }
+            if is_canvas(name) {
+                entries.push(ListEntry::Canvas {
                     path,
                     name: name.clone(),
                 });
@@ -296,7 +317,8 @@ mod tests {
                 ListEntry::Folder { path, .. }
                 | ListEntry::Note { path, .. }
                 | ListEntry::Base { path, .. }
-                | ListEntry::Sheet { path, .. } => path.as_str(),
+                | ListEntry::Sheet { path, .. }
+                | ListEntry::Canvas { path, .. } => path.as_str(),
             })
             .collect();
         assert_eq!(paths, ["Archive", "Research", "top.md"]);
@@ -357,7 +379,8 @@ mod tests {
                 ListEntry::Folder { name, .. }
                 | ListEntry::Note { name, .. }
                 | ListEntry::Base { name, .. }
-                | ListEntry::Sheet { name, .. } => name.as_str(),
+                | ListEntry::Sheet { name, .. }
+                | ListEntry::Canvas { name, .. } => name.as_str(),
             })
             .collect();
         assert_eq!(names, ["Deep", "tagged.md"]);

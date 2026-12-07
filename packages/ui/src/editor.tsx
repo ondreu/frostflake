@@ -5,6 +5,8 @@ import { item, type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
 import { Explorer } from "./explorer";
 import { isSheet } from "./grid";
+import { isCanvas } from "./canvas";
+import { CanvasView } from "./canvas-view";
 import { Icon } from "./icons";
 import { Preview } from "./preview";
 import { Shell } from "./shell";
@@ -45,7 +47,7 @@ export type EditorProps = {
 const RECENT = 8;
 
 function noteName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.(md|csv)$/i, "");
+  return (path.split("/").pop() ?? path).replace(/\.(md|csv|canvas)$/i, "");
 }
 
 export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, settings }: EditorProps) {
@@ -166,7 +168,9 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
 
   const source = note ? visibleSource(note.source) : "";
   const selectedText = selection ? source.slice(selection.start, selection.end) : "";
-  const canSave = canWrite && selection && !busy && !conflict &&
+  // A canvas is read-only for now; its JSON is never edited by hand here.
+  const canWriteSource = canWrite && !!note && !isCanvas(note.path);
+  const canSave = canWriteSource && selection && !busy && !conflict &&
     (selection.start !== selection.end || replacement.length > 0);
 
   const context: PanelContext = {
@@ -243,7 +247,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
                 <Icon name="refresh" /><span className="visually-hidden">Reload latest version</span>
               </button>
               <div className="seg" role="group" aria-label="View">
-                <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>{isSheet(note.path) ? "Grid" : "Preview"}</button>
+                <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>{isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : "Preview"}</button>
                 <button type="button" aria-pressed={view === "source"} onClick={() => setView("source")}>Source</button>
               </div>
             </>
@@ -283,17 +287,20 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
             <SheetView key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} />
           )}
-          {view === "preview" && !isSheet(note.path) && (
+          {view === "preview" && isCanvas(note.path) && (
+            <CanvasView key={note.path} source={note.source} onOpen={(next) => void openPath(next)} />
+          )}
+          {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} openPath={(next) => void openPath(next)} />
           )}
-          {view === "source" && <div className={canWrite ? "editor with-replacement" : "editor"}>
+          {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>
             <label>
               Markdown
               <textarea key={note.path + ":" + note.revision} value={source}
                 readOnly spellCheck={false} onSelect={select} onClick={select} onKeyUp={select} />
             </label>
-            {canWrite && (
+            {canWriteSource && (
               <form className="replacement" onSubmit={save}>
                 <p className="instruction">
                   {selection

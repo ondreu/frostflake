@@ -501,6 +501,42 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), SHEET);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // A JSON Canvas opens read-only: cards, groups, and edges where the file
+  // puts them; a file card opens its note; nothing is written.
+  const CANVAS = "Data/Plant.canvas";
+  const canvasText = JSON.stringify({
+    nodes: [
+      { id: "g", type: "group", label: "Plant", x: -40, y: -60, width: 620, height: 260, color: "5" },
+      { id: "t", type: "text", text: "# Pump\n\nCheck the seals", x: 0, y: 0, width: 220, height: 120, color: "4" },
+      { id: "f", type: "file", file: OLD, x: 320, y: 0, width: 220, height: 80 },
+      { id: "x", type: "sticker", x: 0, y: 0, width: 10, height: 10 },
+    ],
+    edges: [{ id: "e", fromNode: "t", toNode: "f", label: "see" }],
+  }, null, "\t");
+  await putExternal(page, CANVAS, encode(canvasText));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, CANVAS, "source");
+  assert.equal(await page.locator("form.replacement").count(), 0, "a canvas has no text editor");
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Canvas" }).click();
+  const board = page.getByRole("region", { name: "Canvas" });
+  await board.locator('.canvas-node[data-id="t"]').waitFor();
+  assert.equal(await board.locator(".canvas-h1").textContent(), "Pump");
+  assert.equal(await board.locator(".canvas-group-label").textContent(), "Plant");
+  assert.equal(await board.locator('.canvas-edge[data-id="e"] text').textContent(), "see");
+  assert.match(await board.locator(".notice").textContent(), /does not draw/);
+  assert.match(await board.locator(".base-count").textContent(), /^3 cards, 1 connection$/);
+  // The fitted canvas is inside the frame.
+  const [frameBox, cardBox] = [await board.locator(".canvas-frame").boundingBox(), await board.locator('.canvas-node[data-id="f"]').boundingBox()];
+  assert.ok(cardBox.x >= frameBox.x && cardBox.x + cardBox.width <= frameBox.x + frameBox.width + 1, "fitted");
+  await board.getByRole("button", { name: "Zoom in" }).click();
+  await board.getByRole("button", { name: "Fit" }).click();
+  await board.locator(".canvas-file").click();
+  await page.locator(`.note-header[data-path="${OLD}"]`).waitFor();
+  await waitForBytes(page, CANVAS, encode(canvasText));
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), CANVAS);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   // A Markdown table in the preview: cells edit in place, one patch each.
   const TABLE = "Data/Table.md";
   const tableText = "\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n| Valve | 2 |\r\n| Pump |  |\r\n\r\nAfter.\r\n";

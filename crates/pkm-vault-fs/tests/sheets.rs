@@ -222,3 +222,44 @@ fn a_sheet_reads_in_pages_and_sets_one_cell() {
         b"a,\"open\n"
     );
 }
+
+#[test]
+fn a_canvas_is_listed_and_read_but_not_changed_by_note_operations() {
+    let (root, _state, vault) = sheet_vault();
+    let canvas = "{\"nodes\":[{\"id\":\"a\",\"type\":\"file\",\"file\":\"Data/Notes.md\",\"x\":0,\"y\":0,\"width\":200,\"height\":80}],\"edges\":[]}\n";
+    fs::write(root.path().join("Data/Plant.canvas"), canvas).unwrap();
+    let page = vault.list_notes("Data", ListKind::All, None, 50).unwrap();
+    assert!(page.entries.iter().any(
+        |entry| matches!(entry, ListEntry::Canvas { path, .. } if path == "Data/Plant.canvas")
+    ));
+    assert_eq!(
+        serde_json::to_value(&page.entries[0]).unwrap()["kind"],
+        "note"
+    );
+    let notes = vault.list_notes("Data", ListKind::Notes, None, 50).unwrap();
+    assert_eq!(notes.entries.len(), 1);
+    assert!(
+        vault
+            .list_paths()
+            .unwrap()
+            .contains(&"Data/Plant.canvas".to_owned())
+    );
+    let read = vault.read_note("Data/Plant.canvas").unwrap();
+    assert_eq!(read.source(), canvas);
+    // Not searched as a note.
+    let hits = vault.search("Plant", None, 10).unwrap();
+    assert!(!format!("{hits:?}").contains("Plant.canvas"));
+
+    let request: pkm_vault_fs::BatchRequest = serde_json::from_value(serde_json::json!({
+        "batch_id": "canvas-task",
+        "items": [{"item_id": "a", "path": "Data/Plant.canvas", "operation": {
+            "kind": "append_task", "expected_revision": read.revision().to_string(), "line": "- [ ] x"}}],
+    }))
+    .unwrap();
+    let result = serde_json::to_value(vault.apply_batch(request).unwrap()).unwrap();
+    assert_eq!(result["items"][0]["reason"], "not_a_note", "{result}");
+    assert_eq!(
+        fs::read_to_string(root.path().join("Data/Plant.canvas")).unwrap(),
+        canvas
+    );
+}

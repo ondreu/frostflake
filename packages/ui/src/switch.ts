@@ -41,9 +41,9 @@ export function rankPaths(paths: string[], query: string, recent: string[] = [],
   const scored: { path: string; score: number }[] = [];
   for (const path of paths) {
     const full = fold(path);
-    const name = fold(fileName(path)).replace(/\.(md|base|csv)$/, "");
+    const name = fold(fileName(path)).replace(/\.(md|base|csv|canvas)$/, "");
     let score: number;
-    if (full === wanted || full.replace(/\.(md|base|csv)$/, "") === wanted) score = 0;
+    if (full === wanted || full.replace(/\.(md|base|csv|canvas)$/, "") === wanted) score = 0;
     else if (name.startsWith(words[0]) && words.every((word) => name.includes(word))) score = 1;
     else if (words.every((word) => name.includes(word))) score = 2;
     else if (words.every((word) => full.includes(word))) score = 3;

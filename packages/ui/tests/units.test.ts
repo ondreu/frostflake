@@ -174,7 +174,7 @@ test("date links read as relative dates", () => {
 
 test("folder pages from flat paths: folders first, hidden skipped, only notes and bases", async () => {
   const { folderPage } = await import("../src/tree.ts");
-  const paths = ["b.md", "A.md", "Daily/2026-12-05.md", "Daily/Old/x.md", ".obsidian/app.json", "pic.png", "Zeta/y.md", "Tasks.base", "Parts.csv"];
+  const paths = ["b.md", "A.md", "Daily/2026-12-05.md", "Daily/Old/x.md", ".obsidian/app.json", "pic.png", "Zeta/y.md", "Tasks.base", "Parts.csv", "Map.canvas"];
   assert.deepEqual(folderPage(paths, ""), {
     folder: "",
     entries: [
@@ -182,6 +182,7 @@ test("folder pages from flat paths: folders first, hidden skipped, only notes an
       { kind: "folder", path: "Zeta", name: "Zeta" },
       { kind: "note", path: "A.md", name: "A.md" },
       { kind: "note", path: "b.md", name: "b.md" },
+      { kind: "canvas", path: "Map.canvas", name: "Map.canvas" },
       { kind: "sheet", path: "Parts.csv", name: "Parts.csv" },
       { kind: "base", path: "Tasks.base", name: "Tasks.base" },
     ],
@@ -264,4 +265,49 @@ test("color schemes set the base colors and derive the rest", async () => {
   assert.equal(custom["--accent"], "color-mix(in oklab, #123456 70%, white)");
   assert.equal(custom["--shadow"], "none");
   assert.equal(custom["--ink"], undefined);
+});
+
+test("a canvas file is read into nodes and edges, skipping what cannot be drawn", async () => {
+  const { parseCanvas, canvasColor, bounds, fit, edgeGeometry, facing, isCanvas } = await import("../src/canvas.ts");
+  const source = "\uFEFF" + JSON.stringify({
+    nodes: [
+      { id: "t", type: "text", text: "# Pump\n\nCheck seals", x: 0, y: 0, width: 200, height: 100, color: "4" },
+      { id: "g", type: "group", label: "Plant", x: -40, y: -40, width: 600, height: 300 },
+      { id: "f", type: "file", file: "Research/Spills.md", subpath: "#Steps", x: 300, y: 0, width: 200, height: 100 },
+      { id: "l", type: "link", url: "https://example.org", x: 0, y: 400, width: 200, height: 60, color: "#ABC" },
+      { id: "t", type: "text", text: "duplicate", x: 0, y: 0, width: 10, height: 10 },
+      { id: "s", type: "sticker", x: 0, y: 0, width: 10, height: 10 },
+      { id: "n", type: "text", text: "no size", x: 0, y: 0 },
+    ],
+    edges: [
+      { id: "e1", fromNode: "t", toNode: "f", label: "see" },
+      { id: "e2", fromNode: "f", fromSide: "bottom", toNode: "l", toSide: "top", fromEnd: "arrow", toEnd: "none", color: "1" },
+      { id: "e3", fromNode: "t", toNode: "missing" },
+    ],
+  });
+  const canvas = parseCanvas(source);
+  // Groups first (drawn underneath), then the file's order.
+  assert.deepEqual(canvas.nodes.map((node) => node.id), ["g", "t", "f", "l"]);
+  assert.deepEqual(canvas.edges.map((edge) => [edge.id, edge.fromArrow, edge.toArrow]), [["e1", false, true], ["e2", true, false]]);
+  assert.equal(canvas.problems.length, 4);
+  assert.match(canvas.problems.join(" "), /share the id t/);
+  assert.match(canvas.problems.join(" "), /does not join/);
+  assert.equal(canvasColor("4"), "#3E9B4F");
+  assert.equal(canvasColor("#ABC"), "#ABC");
+  assert.equal(canvasColor("red"), undefined);
+  assert.equal(canvasColor("7"), undefined);
+  assert.deepEqual(bounds(canvas.nodes), { x: -40, y: -40, width: 600, height: 500 });
+  const view = fit(bounds(canvas.nodes), 1000, 600);
+  assert.ok(view.scale > 0 && view.scale <= 1);
+  // The box lands inside the view.
+  assert.ok(view.x + -40 * view.scale >= 0 && view.y + -40 * view.scale >= 0);
+  const [t, f] = [canvas.nodes[1], canvas.nodes[2]];
+  assert.equal(facing(t, f), "right");
+  assert.equal(facing(f, t), "left");
+  assert.match(edgeGeometry(t, f).path, /^M 200 50 C /);
+  assert.ok(edgeGeometry(t, f).path.endsWith("300 50"));
+  assert.equal(isCanvas("Maps/Plant.Canvas"), true);
+  assert.deepEqual(parseCanvas(""), { nodes: [], edges: [], problems: [] });
+  assert.throws(() => parseCanvas("{nodes:"), /not valid JSON/);
+  assert.throws(() => parseCanvas("[1]"), /not a canvas/);
 });

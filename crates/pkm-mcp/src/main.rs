@@ -473,7 +473,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet; read_sheet reads it as rows and cells). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
+        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, or of a .canvas file, JSON Canvas 1.0). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_note(
@@ -538,7 +538,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, saved bases (kind base, .base files; evaluate them with query_base), and sheets (kind sheet, .csv files; read_note and edit_note work on them as text). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
+        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, saved bases (kind base, .base files; evaluate them with query_base), sheets (kind sheet, .csv files; read them with read_sheet and change them with set_cell), and canvases (kind canvas, .canvas files in JSON Canvas 1.0; read_note returns their text). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_notes(
@@ -854,6 +854,12 @@ impl Server {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "not_a_note",
                 "message": "This is a sheet: change its cells with set_cell.",
+            })));
+        }
+        if pkm_vault_fs::is_not_markdown_path(&edit.path) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "Canvases are read-only for now.",
             })));
         }
         let Ok(revision) = edit.expected_revision.parse::<Revision>() else {

@@ -55,7 +55,7 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     },
     async listPaths() {
       return (await store.list())
-        .filter((path) => /\.(md|base|csv)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
+        .filter((path) => /\.(md|base|csv|canvas)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
         .sort();
     },
     async listFolder(folder) {

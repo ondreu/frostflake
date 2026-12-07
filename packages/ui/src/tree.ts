@@ -5,7 +5,8 @@ export type FolderEntry =
   | { kind: "folder"; path: string; name: string }
   | { kind: "note"; path: string; name: string; title?: string }
   | { kind: "base"; path: string; name: string }
-  | { kind: "sheet"; path: string; name: string };
+  | { kind: "sheet"; path: string; name: string }
+  | { kind: "canvas"; path: string; name: string };
 
 export type FolderPage = { folder: string; entries: FolderEntry[]; next_cursor: string | null };
 
@@ -23,6 +24,7 @@ export function folderPage(paths: string[], folder: string): FolderPage {
     else if (/\.md$/i.test(first)) notes.push({ kind: "note", path, name: first });
     else if (/\.base$/i.test(first)) notes.push({ kind: "base", path, name: first });
     else if (/\.csv$/i.test(first)) notes.push({ kind: "sheet", path, name: first });
+    else if (/\.canvas$/i.test(first)) notes.push({ kind: "canvas", path, name: first });
   }
   const byName = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base" });
   return {
