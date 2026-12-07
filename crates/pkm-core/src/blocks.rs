@@ -148,7 +148,7 @@ fn fence(text: &str) -> Option<(u8, usize)> {
     if columns > 3 {
         return None;
     }
-    let rest = text[at..].as_bytes();
+    let rest = &text.as_bytes()[at..];
     let mark = *rest.first()?;
     if mark != b'`' && mark != b'~' {
         return None;
@@ -204,7 +204,7 @@ fn is_quote(text: &str) -> bool {
 
 fn is_html(text: &str) -> bool {
     let (columns, at) = indent(text);
-    let rest = text[at..].as_bytes();
+    let rest = &text.as_bytes()[at..];
     columns <= 3
         && rest.first() == Some(&b'<')
         && rest
@@ -239,7 +239,7 @@ struct Marker {
 
 fn list_marker(text: &str) -> Option<Marker> {
     let (columns, at) = indent(text);
-    let rest = text[at..].as_bytes();
+    let rest = &text.as_bytes()[at..];
     let (ordered, width, number_one) = match rest.first()? {
         b'-' | b'*' | b'+' => (false, 1, false),
         b'0'..=b'9' => {
@@ -389,34 +389,33 @@ pub fn blocks(source: &str) -> Vec<Block> {
         if columns >= 4
             && list_marker(line_text)
                 .is_none_or(|marker| marker.columns >= 4 && list_content.is_none())
+            && (list_content.is_none() || after_blank)
         {
-            if list_content.is_none() || after_blank {
-                // Indented code, to the next line indented less (blank
-                // lines inside it stay with it when more code follows).
-                let mut j = i + 1;
-                let mut last = i;
-                while j < all.len() {
-                    let next = text(&all[j]);
-                    if is_blank(next) {
-                        j += 1;
-                    } else if indent(next).0 >= 4 {
-                        last = j;
-                        j += 1;
-                    } else {
-                        break;
-                    }
+            // Indented code, to the next line indented less (blank
+            // lines inside it stay with it when more code follows).
+            let mut j = i + 1;
+            let mut last = i;
+            while j < all.len() {
+                let next = text(&all[j]);
+                if is_blank(next) {
+                    j += 1;
+                } else if indent(next).0 >= 4 {
+                    last = j;
+                    j += 1;
+                } else {
+                    break;
                 }
-                out.push(Block::raw(
-                    BlockKind::IndentedCode,
-                    line.start,
-                    all[last].end,
-                    line.start,
-                    all[last].text_end,
-                ));
-                list_content = None;
-                i = last + 1;
-                continue;
             }
+            out.push(Block::raw(
+                BlockKind::IndentedCode,
+                line.start,
+                all[last].end,
+                line.start,
+                all[last].text_end,
+            ));
+            list_content = None;
+            i = last + 1;
+            continue;
         }
 
         if let Some((mark, count)) = fence(line_text) {
