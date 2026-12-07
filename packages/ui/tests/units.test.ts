@@ -197,3 +197,25 @@ test("sheet columns are named like a spreadsheet's", async () => {
   assert.equal(isSheet("Data/Parts.CSV"), true);
   assert.equal(isSheet("Data/Parts.md"), false);
 });
+
+test("the quick switcher ranks names before paths and finds accents", async () => {
+  const { rankPaths } = await import("../src/switch.ts");
+  const paths = [
+    "Daily/2026-12-05.md", "Research/Café sources.md", "Archive/Old survey.md",
+    "Research/Survey plan.md", "Data/Parts.csv", "Views/Surveys.base", "Inbox/Cáfé ideas.md",
+  ];
+  assert.deepEqual(rankPaths(paths, "survey"),
+    ["Views/Surveys.base", "Research/Survey plan.md", "Archive/Old survey.md"]);
+  // Accents and either Unicode form are ignored.
+  assert.deepEqual(rankPaths(paths, "cafe"), ["Inbox/Cáfé ideas.md", "Research/Café sources.md"]);
+  // An exact path comes first; letters in order match as a last resort.
+  assert.equal(rankPaths(paths, "daily/2026-12-05.md")[0], "Daily/2026-12-05.md");
+  assert.equal(rankPaths(paths, "Daily/2026-12-05")[0], "Daily/2026-12-05.md");
+  assert.deepEqual(rankPaths(paths, "dprts"), ["Data/Parts.csv"]);
+  // Several words must all match.
+  assert.deepEqual(rankPaths(paths, "survey plan"), ["Research/Survey plan.md"]);
+  assert.deepEqual(rankPaths(paths, "nothing here"), []);
+  // Nothing typed: recent files first, then by path.
+  assert.deepEqual(rankPaths(paths, "", ["Data/Parts.csv"], 3),
+    ["Data/Parts.csv", "Archive/Old survey.md", "Daily/2026-12-05.md"]);
+});

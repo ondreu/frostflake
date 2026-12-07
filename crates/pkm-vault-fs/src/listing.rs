@@ -86,6 +86,21 @@ fn key(is_folder: bool, name: &str) -> String {
 }
 
 impl Vault {
+    /// Every note, base, and sheet this client may read, outside hidden
+    /// folders, as vault-relative paths sorted by path: what a quick
+    /// switcher offers.
+    pub fn list_paths(&self) -> Result<Vec<String>, VaultError> {
+        let mut paths = Vec::new();
+        crate::search::visit_files(&self.root, "", &self.access, false, &mut |_, name, path| {
+            if is_markdown(name) || is_base(name) || is_sheet(name) {
+                paths.push(path.to_owned());
+            }
+            Ok(())
+        })?;
+        paths.sort();
+        Ok(paths)
+    }
+
     /// Lists the visible direct children of `folder` (vault-relative, `""` for
     /// the root): folders first, then Markdown notes and saved bases (`.base`
     /// files, only with [`ListKind::All`]), each sorted by name.

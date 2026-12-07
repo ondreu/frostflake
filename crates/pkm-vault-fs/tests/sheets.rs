@@ -30,6 +30,15 @@ fn a_sheet_is_listed_read_and_edited_cell_by_cell() {
         .collect();
     assert_eq!(kinds, ["note", "sheet"]);
     assert!(matches!(&page.entries[1], ListEntry::Sheet { path, .. } if path == "Data/Parts.csv"));
+    // The quick switcher's list: notes, sheets, and bases, never hidden files.
+    fs::create_dir(root.path().join(".obsidian")).unwrap();
+    fs::write(root.path().join(".obsidian/hidden.md"), "x").unwrap();
+    fs::write(root.path().join("Data/scan.png"), "x").unwrap();
+    fs::write(root.path().join("Tasks.base"), "views: []\n").unwrap();
+    assert_eq!(
+        vault.list_paths().unwrap(),
+        ["Data/Notes.md", "Data/Parts.csv", "Tasks.base"]
+    );
     // Not a note: absent from note listings and tag filters.
     let notes = vault.list_notes("Data", ListKind::Notes, None, 50).unwrap();
     assert_eq!(notes.entries.len(), 1);

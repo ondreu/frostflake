@@ -9,6 +9,7 @@ import { Icon } from "./icons";
 import { Preview } from "./preview";
 import { Shell } from "./shell";
 import { SheetView } from "./sheet";
+import { QuickSwitcher } from "./switcher";
 import type { SettingsSection } from "./settings";
 
 export type PanelContext = {
@@ -53,7 +54,8 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
   });
   const [recoveryId, setRecoveryId] = useState<string | null>(null);
   const [queue, setQueue] = useState<DraftItem[]>([]);
-  const [path, setPath] = useState("");
+  /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
+  const [switching, setSwitching] = useState(false);
   const [note, setNote] = useState<Snapshot>();
   const [selection, setSelection] = useState<Selection>();
   const [replacement, setReplacement] = useState("");
@@ -64,6 +66,17 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
   const [filesVersion, setFilesVersion] = useState(0);
   /** A base shown instead of the note, or null. */
   const [base, setBase] = useState<BaseTarget | null>(null);
+
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSwitching(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     void host.capabilities().then(setCapabilities, (error) => setStatus(errorMessage(error)));
@@ -95,7 +108,6 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
     }
     if (nextPath !== note?.path && replacement &&
       !window.confirm("Discard the draft replacement and open another note?")) return;
-    setPath(nextPath);
     setBase(null);
     await loadNote(nextPath);
   }
@@ -172,17 +184,14 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
       )}
       sidebar={(
         <>
-          <form className="open-note" onSubmit={(event) => {
-            event.preventDefault();
-            void openPath(path);
-          }}>
-            <label>
-              Note path in the vault
-              <input required value={path} onChange={(event) => setPath(event.currentTarget.value)}
-                placeholder="Daily/Today.md" disabled={busy} />
-            </label>
-            <div className="actions"><button disabled={busy}>Open</button></div>
-          </form>
+          <button type="button" className="switch-open" disabled={busy} aria-keyshortcuts="Control+K"
+            onClick={() => setSwitching(true)}>
+            <Icon name="search" /><span>Go to file</span><kbd>Ctrl K</kbd>
+          </button>
+          {switching && (
+            <QuickSwitcher host={host} recent={recent} onClose={() => setSwitching(false)}
+              onOpen={(next) => void openPath(next)} />
+          )}
           <BasesNav host={host} current={base} refresh={filesVersion} onTarget={setBase} />
           <Explorer host={host} current={base?.base ?? note?.path} refresh={filesVersion} disabled={busy}
             open={(next) => void openPath(next)} />

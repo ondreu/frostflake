@@ -11,6 +11,7 @@ export const tauriHost: NoteHost = {
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
   editNote: (request) => invoke<Snapshot>("edit_note", request),
   blocks: async (source) => JSON.parse(await invoke<string>("note_blocks", { source })) as Unit[],
+  listPaths: () => invoke<string[]>("list_paths"),
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   queryBase: (base, view) => invoke<BaseResult>("query_base", {
     base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),

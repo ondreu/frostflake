@@ -522,6 +522,20 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // The quick switcher (Ctrl+K): accents are ignored, Enter opens the match.
+  await page.keyboard.press("Control+K");
+  const switcher = page.getByRole("dialog", { name: "Go to file" });
+  await switcher.getByRole("combobox", { name: "File name" }).fill("cafe sou");
+  assert.equal(await switcher.getByRole("option").first().getAttribute("title"), "Research/Café sources.md");
+  await switcher.getByRole("combobox", { name: "File name" }).press("Enter");
+  await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor();
+  assert.equal(await switcher.count(), 0);
+  // The button opens it too; arrows pick, Escape closes without opening.
+  await page.getByRole("button", { name: /Go to file/ }).click();
+  await switcher.getByRole("combobox", { name: "File name" }).fill("2026");
+  await switcher.getByRole("combobox", { name: "File name" }).press("Escape");
+  await switcher.waitFor({ state: "detached" });
+  await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor();
   const beforeRace = encode(current);
   await openNote(page, DAILY);
 

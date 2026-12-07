@@ -108,10 +108,9 @@ function startServer(state, port = 0) {
 }
 
 async function openNote(window, path) {
-  const input = await window.css("form.open-note input");
-  await window.call("POST", `/element/${input}/clear`, {});
-  await window.type(input, path);
-  await window.click(await window.button("Open"));
+  // Through the quick switcher: the exact path ranks first.
+  await window.click(await window.css("button.switch-open"));
+  await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]"
     + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
   // The byte-range tools live in the source view.

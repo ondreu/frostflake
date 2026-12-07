@@ -139,6 +139,14 @@ async fn list_folder(
     vault_task(move || vault.list_notes(&folder, ListKind::All, cursor.as_deref(), 100)).await
 }
 
+/// Every note, base, and sheet this session may read, for the quick
+/// switcher.
+#[tauri::command]
+async fn list_paths(session: tauri::State<'_, Session>) -> Result<Vec<String>, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.list_paths()).await
+}
+
 #[tauri::command]
 async fn search(
     session: tauri::State<'_, Session>,
@@ -389,6 +397,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_types,
         note_blocks,
         list_folder,
+        list_paths,
         note_properties,
         plan_property_edit,
         sheet_grid,

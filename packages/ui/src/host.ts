@@ -66,6 +66,8 @@ export interface NoteHost {
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
   /** A folder's direct children (`""` is the vault root): folders first, then notes, by name. */
   listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
+  /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
+  listPaths(): Promise<string[]>;
   /**
    * Evaluates a base over the notes this app may read: the `.base` file at
    * `base`, or the automatic base (all notes, then one view per type) when null.

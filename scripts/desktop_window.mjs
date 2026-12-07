@@ -79,6 +79,11 @@ class Window {
   async clear(element) {
     await this.call("POST", `/element/${element}/clear`, {});
   }
+  /** Opens a file through the quick switcher (the exact path ranks first). */
+  async goTo(path) {
+    await this.click(await this.css("button.switch-open"));
+    await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
+  }
   async until(script, ...args) {
     for (let attempt = 0; attempt < 100; attempt++) {
       const value = await this.run(script, ...args);
@@ -216,8 +221,7 @@ try {
   const sheetText = "\ufeffItem;Qty;Note\r\nValve;2;\"Use \"\"new\"\" seals\"\r\nPump;1;\r\n";
   await mkdir(join(vault, "Data"));
   await writeFile(join(vault, sheetPath), encode(sheetText));
-  await window.type(await window.css("form.open-note input"), sheetPath);
-  await window.click(await window.button("Open"));
+  await window.goTo(sheetPath);
   await window.until("return document.querySelector('[role=grid][aria-label=Sheet]') !== null");
   assert.equal(await window.run("return document.querySelector('[data-row=\"1\"][data-column=\"2\"]').textContent"), 'Use "new" seals');
   const target = await window.css('[data-row="2"][data-column="2"]');
@@ -237,9 +241,7 @@ try {
   assert.deepEqual(await files(vault), original);
 
   // Open the BOM and CRLF note and replace a selected range with typed English text.
-  await window.clear(await window.css("form.open-note input"));
-  await window.type(await window.css("form.open-note input"), DAILY);
-  await window.click(await window.button("Open"));
+  await window.goTo(DAILY);
   await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   // The live preview opens first; rendering it writes nothing.
   await window.until("return document.querySelectorAll('.preview [data-unit]').length === 5");
@@ -368,8 +370,7 @@ try {
   })).sessionId;
   const mover = new Window(session);
   await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
-  await mover.type(await mover.css("form.open-note input"), SOURCES);
-  await mover.click(await mover.button("Open"));
+  await mover.goTo(SOURCES);
   await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   await sourceView(mover);
   await mover.type(await mover.find("xpath", "//form[contains(@class, 'move-note')]//input"), RENAMED);

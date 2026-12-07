@@ -53,6 +53,11 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     async blocks(source) {
       return core.blocks(source);
     },
+    async listPaths() {
+      return (await store.list())
+        .filter((path) => /\.(md|base|csv)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
+        .sort();
+    },
     async listFolder(folder) {
       return folderPage(await store.list(), folder);
     },
