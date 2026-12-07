@@ -87,6 +87,10 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
   }
 
   async function openPath(nextPath: string) {
+    if (/\.base$/i.test(nextPath)) {
+      setBase({ base: nextPath, view: 0 });
+      return;
+    }
     if (nextPath !== note?.path && replacement &&
       !window.confirm("Discard the draft replacement and open another note?")) return;
     setPath(nextPath);
@@ -178,7 +182,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
             <div className="actions"><button disabled={busy}>Open</button></div>
           </form>
           <BasesNav host={host} current={base} refresh={filesVersion} onTarget={setBase} />
-          <Explorer host={host} current={note?.path} refresh={filesVersion} disabled={busy}
+          <Explorer host={host} current={base?.base ?? note?.path} refresh={filesVersion} disabled={busy}
             open={(next) => void openPath(next)} />
           {recent.length > 0 && (
             <section aria-labelledby="recent-heading">
@@ -199,7 +203,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
         <>
           {base && (
             <span className="row" aria-current="true">
-              <Icon name="table" /><span>{base.base ?? "Views"}</span>
+              <Icon name="table" /><span>{base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views"}</span>
             </span>
           )}
           {note && !base && (

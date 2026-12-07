@@ -503,7 +503,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag. Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
+        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, and saved bases (kind base, .base files; evaluate them with query_base). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_notes(

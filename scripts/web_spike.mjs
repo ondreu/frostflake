@@ -438,6 +438,20 @@ async function scenario(kind, url, workspace) {
   await grid.locator(`tr[data-path="${OLD}"] td`, { hasText: "done" }).waitFor();
   await grid.getByRole("button", { name: "2026-12-05.md" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor();
+  // A saved base file opens from the explorer with its own views.
+  await page.evaluate(() => window.pkmSpike.store.put("Views/Surveys.base", new TextEncoder().encode(
+    "filters: 'status == \"done\"'\nviews:\n  - type: table\n    name: Done\n    order: [file.name, status]\n")));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  const files = page.locator('nav[aria-label="Files"]');
+  await files.locator('button[title="Views"]').click();
+  await files.locator('button[title="Views/Surveys.base"]').click();
+  await page.locator(`table.base-grid tr[data-path="${OLD}"]`).waitFor();
+  assert.equal(await page.locator("table.base-grid tbody tr[data-path]").count(), 1);
+  assert.equal(await page.getByRole("tab", { name: "Done" }).getAttribute("aria-selected"), "true");
+  await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   const beforeRace = encode(current);
   await openNote(page, DAILY);
 

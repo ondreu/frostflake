@@ -140,3 +140,30 @@ fn base_files_are_checked() {
         assert_eq!(error.code(), "not_regular_file");
     }
 }
+
+#[test]
+fn listings_show_saved_bases_only_with_all_kinds() {
+    use pkm_vault_fs::{ListEntry, ListKind};
+    let root = fixture();
+    let vault = Vault::open(root.path()).unwrap();
+    let page = vault.list_notes("Bases", ListKind::All, None, 10).unwrap();
+    assert!(
+        matches!(&page.entries[..], [ListEntry::Base { path, name }] if path == "Bases/Projects.base" && name == "Projects.base"),
+        "{:?}",
+        page.entries
+    );
+    assert!(
+        vault
+            .list_notes("Bases", ListKind::Notes, None, 10)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert!(
+        vault
+            .list_notes_tagged("Bases", ListKind::All, &["work"], None, 10)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+}

@@ -31,6 +31,11 @@ pub enum ListEntry {
         updated: Option<String>,
         archived: bool,
     },
+    /// A saved base (`.base` file); evaluate it with `query_base`.
+    Base {
+        path: String,
+        name: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -58,6 +63,12 @@ fn is_markdown(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
+fn is_base(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("base"))
+}
+
 /// Sort key: folders before notes, then by name.
 fn key(is_folder: bool, name: &str) -> String {
     format!("{}/{name}", if is_folder { "folder" } else { "note" })
@@ -65,7 +76,8 @@ fn key(is_folder: bool, name: &str) -> String {
 
 impl Vault {
     /// Lists the visible direct children of `folder` (vault-relative, `""` for
-    /// the root): folders first, then Markdown notes, each sorted by name.
+    /// the root): folders first, then Markdown notes and saved bases (`.base`
+    /// files, only with [`ListKind::All`]), each sorted by name.
     /// Hidden entries and symbolic links are skipped. Opening never writes.
     pub fn list_notes(
         &self,
@@ -122,7 +134,9 @@ impl Vault {
             let file_type = entry.file_type()?;
             let is_folder = file_type.is_dir();
             let wanted = match kind {
-                ListKind::All => is_folder || (file_type.is_file() && is_markdown(name)),
+                ListKind::All => {
+                    is_folder || (file_type.is_file() && (is_markdown(name) || is_base(name)))
+                }
                 ListKind::Folders => is_folder,
                 ListKind::Notes => file_type.is_file() && is_markdown(name),
             };
@@ -146,10 +160,11 @@ impl Vault {
         if !required.is_empty() {
             children.retain(|(_, is_folder, name)| {
                 *is_folder
-                    || load_note(&directory, name.as_ref()).is_ok_and(|(note, _)| {
-                        let tags = pkm_retrieval::metadata::tags(note.source());
-                        required.iter().all(|tag| tags.contains(tag))
-                    })
+                    || !is_base(name)
+                        && load_note(&directory, name.as_ref()).is_ok_and(|(note, _)| {
+                            let tags = pkm_retrieval::metadata::tags(note.source());
+                            required.iter().all(|tag| tags.contains(tag))
+                        })
             });
         }
         let more = children.len() > limit;
@@ -166,6 +181,13 @@ impl Vault {
             let path = path_of(name);
             if *is_folder {
                 entries.push(ListEntry::Folder {
+                    path,
+                    name: name.clone(),
+                });
+                continue;
+            }
+            if is_base(name) {
+                entries.push(ListEntry::Base {
                     path,
                     name: name.clone(),
                 });

@@ -172,9 +172,9 @@ test("date links read as relative dates", () => {
   assert.equal(relativeDate("2025-12-05", today), "Dec 5, 2025");
 });
 
-test("folder pages from flat paths: folders first, hidden skipped, only notes", async () => {
+test("folder pages from flat paths: folders first, hidden skipped, only notes and bases", async () => {
   const { folderPage } = await import("../src/tree.ts");
-  const paths = ["b.md", "A.md", "Daily/2026-12-05.md", "Daily/Old/x.md", ".obsidian/app.json", "pic.png", "Zeta/y.md"];
+  const paths = ["b.md", "A.md", "Daily/2026-12-05.md", "Daily/Old/x.md", ".obsidian/app.json", "pic.png", "Zeta/y.md", "Tasks.base"];
   assert.deepEqual(folderPage(paths, ""), {
     folder: "",
     entries: [
@@ -182,6 +182,7 @@ test("folder pages from flat paths: folders first, hidden skipped, only notes", 
       { kind: "folder", path: "Zeta", name: "Zeta" },
       { kind: "note", path: "A.md", name: "A.md" },
       { kind: "note", path: "b.md", name: "b.md" },
+      { kind: "base", path: "Tasks.base", name: "Tasks.base" },
     ],
     next_cursor: null,
   });

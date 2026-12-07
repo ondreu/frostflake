@@ -3,7 +3,8 @@
 /** One entry of a folder listing, for the file explorer. */
 export type FolderEntry =
   | { kind: "folder"; path: string; name: string }
-  | { kind: "note"; path: string; name: string; title?: string };
+  | { kind: "note"; path: string; name: string; title?: string }
+  | { kind: "base"; path: string; name: string };
 
 export type FolderPage = { folder: string; entries: FolderEntry[]; next_cursor: string | null };
 
@@ -19,6 +20,7 @@ export function folderPage(paths: string[], folder: string): FolderPage {
     if (!first || first.startsWith(".")) continue;
     if (more.length) folders.add(first);
     else if (/\.md$/i.test(first)) notes.push({ kind: "note", path, name: first });
+    else if (/\.base$/i.test(first)) notes.push({ kind: "base", path, name: first });
   }
   const byName = (a: string, b: string) => a.localeCompare(b, "en", { sensitivity: "base" });
   return {
