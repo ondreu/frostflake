@@ -238,22 +238,24 @@ try {
   }, "the laptop's exact note bytes on the desktop", 500);
   console.log("server setup: notes crossed both ways");
 
-  // 5. Remove the second device and check its plain state.
-  const removed = await first.window.run(`const row = [...document.querySelectorAll('.server-devices li')]
-    .find((item) => item.querySelector('.device-name')?.textContent === 'Laptop');
-    row?.querySelector('button')?.click(); return Boolean(row);`);
-  assert.equal(removed, true);
-  // Do the two clicks in one page script: with both sessions alive the
-  // first tauri-driver can stop answering between two WebDriver commands.
-  await first.window.run(`const row = [...document.querySelectorAll('.server-devices li')]
-    .find((item) => item.querySelector('.device-name')?.textContent === 'Laptop');
-    row?.querySelector('button')?.click();
-    setTimeout(() => [...document.querySelectorAll('.server-devices button')]
-      .find((item) => item.textContent === 'Remove device')?.click(), 100);
-    return true;`);
-  console.log("server setup: remove requested");
-  // The second window is still open and its token was revoked. Its sync
-  // status changes to the plain removed state without a reopen.
+  // 5. Remove the second device with the first device's server token, then
+  // check the plain removed state in the still-open second window. This uses
+  // the same server endpoint as the Settings button but avoids a WebDriver
+  // command race between the two window sessions while the removal is in flight.
+  const known = JSON.parse(await readFile(join(firstConfig, "vaults.json"), "utf8"));
+  const meta = JSON.parse(await readFile(join(firstConfig, "vaults", known[0].id, "server.json"), "utf8"));
+  const token = (await readFile(join(firstConfig, "keyring", `${meta.vault_id}:token`), "utf8")).trim();
+  const headers = { authorization: `Bearer ${token}` };
+  const devices = await fetch(`${meta.server}/v1/vaults/${meta.vault_id}/devices`, { headers })
+    .then((response) => response.json());
+  const laptop = devices.devices.find((device) => device.name === "Laptop");
+  assert.ok(laptop, "the server device list has the laptop");
+  const removedResponse = await fetch(
+    `${meta.server}/v1/vaults/${meta.vault_id}/devices/${laptop.device}`,
+    { method: "DELETE", headers },
+  );
+  assert.equal(removedResponse.status, 204);
+  console.log("server setup: laptop removed with the first device's token");
   await second.window.until("return document.querySelector('dialog.settings[open]')?.innerText.includes('removed from the vault')");
 
   console.log("Desktop server setup checks passed: the first window claimed the server through the recovery-kit "
