@@ -6,11 +6,11 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
-    pub(crate) fn new(source: &str) -> Self {
-        let mut starts = vec![0];
+    fn new(source: &str, input_start: usize) -> Self {
+        let mut starts = vec![input_start];
         let mut ends = Vec::new();
         let bytes = source.as_bytes();
-        let mut index = 0;
+        let mut index = input_start;
         while index < bytes.len() {
             if matches!(bytes[index], b'\r' | b'\n') {
                 ends.push(index);
@@ -55,7 +55,7 @@ struct Projection<'s> {
 
 pub(crate) fn project<'a>(
     source: &str,
-    input: &str,
+    input_start: usize,
     root: &'a AstNode<'a>,
     frontmatter: Option<Range<usize>>,
     dialect: Dialect,
@@ -66,7 +66,7 @@ pub(crate) fn project<'a>(
         source,
         options: options(dialect),
         overflow: false,
-        lines: Lines::new(input),
+        lines: Lines::new(source, input_start),
         tree: Tree { nodes: Vec::new() },
         dialect,
         max_depth: max_depth.min(MAX_DEPTH),
@@ -133,6 +133,13 @@ impl Projection<'_> {
 
     fn frontmatter(&mut self, range: Range<usize>, parent: NodeId) {
         let id = self.push(Kind::Frontmatter, range.clone(), Some(parent), None);
+        if let Some(body) = frontmatter::malformed_body(self.source, range.clone()) {
+            self.gap(range.start..body.start, id, Kind::Frontmatter);
+            self.emit(Kind::Unknown, body.clone(), id);
+            self.gap(body.end..range.end, id, Kind::Frontmatter);
+            self.finish(id);
+            return;
+        }
         let mut cursor = range.start;
         for entry in frontmatter::entries(self.source, range.clone()) {
             self.gap(cursor..entry.range.start, id, Kind::Frontmatter);
@@ -189,8 +196,16 @@ impl Projection<'_> {
                 continue;
             };
             let value = &data.value;
-            if matches!(value, NodeValue::SoftBreak | NodeValue::LineBreak) {
+            if matches!(value, NodeValue::SoftBreak) {
                 continue;
+            }
+            if matches!(value, NodeValue::LineBreak) {
+                let remainder = &self.source[span.end..];
+                if remainder.starts_with("\r\n") {
+                    span.end += 2;
+                } else if remainder.starts_with(['\r', '\n']) {
+                    span.end += 1;
+                }
             }
             if matches!(value, NodeValue::WikiLink(_))
                 && self.source.as_bytes().get(span.start.wrapping_sub(1)) == Some(&b'!')
@@ -220,7 +235,14 @@ impl Projection<'_> {
                 self.text(span, parent);
                 continue;
             }
-            let (child_kind, detail) = classify(value, &self.source[span.clone()]);
+            let (child_kind, detail) = match value {
+                NodeValue::Math(math)
+                    if math.display_math && kind == Kind::Paragraph && span == range =>
+                {
+                    (Kind::MathBlock, None)
+                }
+                _ => classify(value, &self.source[span.clone()]),
+            };
             let id = self.push(child_kind, span.clone(), Some(parent), detail);
             match value {
                 NodeValue::TaskItem(task) => {
@@ -373,6 +395,20 @@ impl Projection<'_> {
                     }) && tag.chars().any(|ch| ch.is_alphabetic() || ch == '_'))
                     .then_some((Kind::Tag, tag.len() + 1))
                 }
+                '$' if self.dialect == Dialect::Note => {
+                    // Preserve the whitespace-padded form protected by the
+                    // legacy merge, within one exact, unescaped Text range.
+                    let body = &rest[1..];
+                    body.starts_with([' ', '\t'])
+                        .then(|| body.find(['$', '\r', '\n']))
+                        .flatten()
+                        .filter(|&end| {
+                            body.as_bytes()[end] == b'$'
+                                && body[..end].ends_with([' ', '\t'])
+                                && !body[..end].trim().is_empty()
+                        })
+                        .map(|end| (Kind::InlineMath, end + 2))
+                }
                 '[' | '(' if self.dialect == Dialect::Note => {
                     let close = if ch == '[' { ']' } else { ')' };
                     rest[1..].find([close, '\n', '\r']).and_then(|end| {
@@ -417,7 +453,9 @@ fn classify(value: &NodeValue, raw: &str) -> (Kind, Option<String>) {
         N::MathBlock(math) if math.closed => (Kind::MathBlock, None),
         N::MathBlock(_) => (Kind::Unknown, None),
         N::Math(_) => (Kind::InlineMath, None),
+        N::LineBreak => (Kind::HardBreak, None),
         N::MultilineComment(comment) if !comment.closed => (Kind::Unknown, None),
+        N::CommentInline(comment) if !comment.closed => (Kind::Unknown, None),
         N::MultilineComment(_) | N::CommentInline(_) => (Kind::Comment, None),
         N::FootnoteDefinition(note) => (Kind::FootnoteDefinition, Some(note.name.clone())),
         N::FootnoteReference(note) => (Kind::FootnoteReference, Some(note.name.clone())),

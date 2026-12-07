@@ -32,19 +32,22 @@ jobs:
           tool: wasm-bindgen@0.2.130
       - name: Run every rootless check
         run: scripts/check.sh
-      - name: Check the parser-independent syntax harness
+      - name: Check the syntax harness
         env:
           CARGO_INCREMENTAL: "0"
         working-directory: crates/pkm-syntax/harness
         run: |
           bash fetch-specs.sh
           PKM_SPEC_DIR="$PWD/specs" cargo test --locked
-      - name: Record release WASM size
+      - name: Verify the syntax ABI and record release WASM size
         env:
           CARGO_INCREMENTAL: "0"
         run: |
           cargo build --locked --release --target wasm32-unknown-unknown -p pkm-web
           node crates/pkm-syntax/harness/wasm-size.mjs
+          node scripts/web_core_abi.mjs target/wasm32-unknown-unknown/release/pkm_web.wasm
+          cargo build --locked --release -p pkm-web --example syntax_probe
+          node crates/pkm-syntax/harness/wasm-parity.mjs target/release/examples/syntax_probe target/wasm32-unknown-unknown/release/pkm_web.wasm
 
   docker:
     # The self-hosting image and Compose file (scripts/docker_sync_server.py).

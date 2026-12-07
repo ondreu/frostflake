@@ -1015,6 +1015,8 @@ pub struct NodeComment {
     /// rather than inserted into a child inline of any kind.
     /// The %% markers are not included in the literal.
     pub literal: String,
+    /// Whether a closing percent delimiter was found.
+    pub closed: bool,
 }
 
 impl NodeComment {
@@ -1022,6 +1024,7 @@ impl NodeComment {
     pub fn new(literal: impl Into<String>) -> Self {
         NodeComment {
             literal: literal.into(),
+            closed: true,
         }
     }
 }
@@ -1469,6 +1472,9 @@ pub(crate) struct BlockLines {
     pub(crate) content: String,
     pub(crate) offsets: smallvec::SmallVec<[usize; 4]>,
     pub(crate) escaped_pipes: Vec<LineColumn>,
+    pub(crate) comment_starts: smallvec::SmallVec<[usize; 2]>,
+    pub(crate) comment_preview_from: usize,
+    pub(crate) comment_preview_has_context: bool,
 }
 
 impl Ast {

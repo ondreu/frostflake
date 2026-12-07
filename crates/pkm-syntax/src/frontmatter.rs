@@ -23,6 +23,40 @@ pub(super) fn range(source: &str) -> Option<Range<usize>> {
     Some(start..closer.end)
 }
 
+/// Validate the YAML stream without constructing values or deduplicating keys.
+pub(super) fn malformed_body(source: &str, range: Range<usize>) -> Option<Range<usize>> {
+    use yaml_rust2::parser::{Event, Parser};
+
+    let mut body_lines = lines(source, range);
+    body_lines.next()?;
+    let first = body_lines.next()?;
+    let last = body_lines.last()?;
+    let body = first.start..last.start;
+    if source[body.clone()].lines().all(|line| {
+        let line = line.trim();
+        line.is_empty() || line.starts_with('#')
+    }) {
+        return None;
+    }
+
+    let mut parser = Parser::new_from_str(&source[body.clone()]);
+    if !matches!(parser.next_token(), Ok((Event::StreamStart, _)))
+        || !matches!(parser.next_token(), Ok((Event::DocumentStart, _)))
+        || !matches!(parser.next_token(), Ok((Event::MappingStart(..), _)))
+    {
+        return Some(body);
+    }
+    loop {
+        match parser.next_token() {
+            Ok((Event::DocumentEnd, _)) => {
+                return (!matches!(parser.next_token(), Ok((Event::StreamEnd, _)))).then_some(body);
+            }
+            Err(_) | Ok((Event::StreamEnd, _)) => return Some(body),
+            Ok(_) => {}
+        }
+    }
+}
+
 pub(super) fn entries(source: &str, range: Range<usize>) -> Vec<Entry> {
     let mut lines = lines(source, range).peekable();
     lines.next();

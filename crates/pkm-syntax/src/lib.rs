@@ -5,7 +5,6 @@ use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 use comrak::{Arena, Options, parse_document};
 use serde::Serialize;
 
-mod comments;
 mod frontmatter;
 mod projection;
 mod references;
@@ -276,30 +275,12 @@ fn build<T>(
     let frontmatter = (dialect == Dialect::Note)
         .then(|| frontmatter::range(source))
         .flatten();
-    let mut input = std::borrow::Cow::Borrowed(source);
-    if let Some(range) = &frontmatter {
-        let mut masked = source.as_bytes().to_vec();
-        for byte in &mut masked[range.clone()] {
-            if !matches!(*byte, b'\r' | b'\n') {
-                *byte = b' ';
-            }
-        }
-        input = String::from_utf8(masked)
-            .expect("mask replaces complete characters")
-            .into();
-    }
-
-    let repaired = if dialect == Dialect::Note && input.contains("%%") {
-        comments::repair(&input, &options)
-    } else {
-        None
-    };
-    let input = repaired.as_deref().unwrap_or(&input);
+    let input_start = frontmatter.as_ref().map_or(0, |range| range.end);
     let arena = Arena::new();
-    let root = parse_document(&arena, input, &options);
+    let root = parse_document(&arena, &source[input_start..], &options);
     let tree = projection::project(
         source,
-        input,
+        input_start,
         root,
         frontmatter,
         dialect,

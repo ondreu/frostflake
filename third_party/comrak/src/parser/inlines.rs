@@ -38,6 +38,53 @@ const MAX_LINK_LABEL_LENGTH: usize = 1000;
 const MAX_MATH_DOLLARS: usize = 2;
 const MAX_INLINE_FOOTNOTE_DEPTH: usize = 5;
 
+pub(super) fn comment_probe_needs_prefix(line: &str) -> bool {
+    line.contains(['`', '<', '[', '$'])
+}
+
+pub(super) fn paragraph_opens_comment(
+    earlier: &str,
+    line: &str,
+    options: &Options<'_>,
+    tables: &ByteTables,
+) -> Option<usize> {
+    if !line.contains("%%") {
+        return None;
+    }
+
+    let arena = Arena::new();
+    let node = arena.alloc(NodeValue::Paragraph.into());
+    let mut refmap = RefMap::new();
+    let mut footnote_defs = FootnoteDefs::new();
+    let delimiters = typed_arena::Arena::new();
+    let cancellation = Cancellation::new(None);
+    let mut options = options.clone();
+    options.parse.broken_link_callback = None;
+    let input = [earlier, line].concat();
+    let line_offsets = vec![0; input.bytes().filter(|&b| b == b'\n').count() + 1];
+    let mut subject = Subject::new(
+        &arena,
+        &options,
+        input,
+        1,
+        &mut refmap,
+        tables,
+        &[],
+        &mut footnote_defs,
+        &delimiters,
+        &cancellation,
+        0,
+    );
+    while subject.parse_inline(node, 1, &line_offsets) {
+        if let Some(offset) = subject.unmatched_comment
+            && offset >= earlier.len()
+        {
+            return Some(offset - earlier.len());
+        }
+    }
+    None
+}
+
 pub(crate) struct ByteTables {
     pub(crate) special: MemchrN,
     pub(crate) skip: [bool; 256],
@@ -128,6 +175,9 @@ pub struct Subject<'a: 'd, 'r, 'o, 'd, 'c, 'p> {
     pub(crate) autolink_extent: Range<usize>,
     bracket_closers: Option<FxHashMap<usize, usize>>,
     latex_math_no_closer_from: [usize; 2],
+    unmatched_comment: Option<usize>,
+    pub(super) comment_starts: SmallVec<[usize; 2]>,
+    comment_index: usize,
     #[cfg(feature = "attributes")]
     rejected_attribute_openers: attributes::RejectedOpeners,
     #[cfg(feature = "phoenix_heex")]
@@ -185,6 +235,9 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
             autolink_extent: 0..0,
             bracket_closers: None,
             latex_math_no_closer_from: [usize::MAX; 2],
+            unmatched_comment: None,
+            comment_starts: SmallVec::new(),
+            comment_index: 0,
             #[cfg(feature = "attributes")]
             rejected_attribute_openers: attributes::RejectedOpeners::default(),
             #[cfg(feature = "phoenix_heex")]
@@ -259,6 +312,14 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
         let Some(b) = self.peek_byte() else {
             return false;
         };
+
+        while self
+            .comment_starts
+            .get(self.comment_index)
+            .is_some_and(|&offset| offset < self.scanner.pos)
+        {
+            self.comment_index += 1;
+        }
 
         let adjusted_line = self.line - start_line;
         self.line_offset = line_offsets[adjusted_line];
@@ -409,7 +470,14 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
             b'$' => Some(self.handle_dollars(line_offsets)),
             b'>' if self.options.parse.smart => Some(self.handle_guillemet_close()),
             b'|' if self.options.extension.spoiler => Some(self.handle_delim(b'|')),
-            b'%' if self.options.extension.ofm_comments => Some(self.handle_ofm_comment()),
+            b'%' if self.options.extension.ofm_comments => {
+                let multiline = matches!(
+                    node.data().value,
+                    NodeValue::Paragraph
+                        | NodeValue::Heading(crate::nodes::NodeHeading { setext: true, .. })
+                );
+                Some(self.handle_ofm_comment(line_offsets, multiline))
+            }
             _ => {
                 let mut endpos = self.find_special_char();
                 let startpos = self.scanner.pos;
@@ -450,41 +518,43 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
         true
     }
 
-    fn handle_ofm_comment(&mut self) -> Node<'a> {
-        let range_start = self.scanner.pos;
+    fn reaches_comment(&self, exclusive_end: usize) -> bool {
+        self.comment_starts
+            .get(self.comment_index)
+            .is_some_and(|&start| exclusive_end > start)
+    }
+
+    fn handle_ofm_comment(&mut self, line_offsets: &[usize], multiline: bool) -> Node<'a> {
+        let start = self.scanner.pos;
         self.scanner.pos += 1;
         if self.peek_byte() == Some(b'%') {
-            let mut end_pos_opt = None;
-            for i in range_start + 2..self.input.len() - 1 {
-                if self.input.as_bytes()[i] == b'\n' {
-                    // Mismatched comment, treat as text
-                    break;
-                }
-
-                if self.input.as_bytes()[i] == b'%' && self.input.as_bytes()[i + 1] == b'%' {
-                    end_pos_opt = Some(i + 1);
-                    break;
-                }
-            }
-
-            if let Some(end_pos) = end_pos_opt {
-                let comment_content = &self.input[range_start + 2..end_pos - 1];
-                self.scanner.pos = end_pos + 1;
-                return self.make_inline(
+            let tail = &self.input[start + 2..];
+            let line = if multiline {
+                tail
+            } else {
+                tail.split_once('\n').map_or(tail, |(line, _)| line)
+            };
+            let close = line.find("%%");
+            self.unmatched_comment = close.is_none().then_some(start);
+            if close.is_some() || multiline {
+                let content_end = start + 2 + close.unwrap_or(line.len());
+                let end = content_end + 2 * usize::from(close.is_some());
+                let literal = self.input[start + 2..content_end].to_owned();
+                self.scanner.pos = end;
+                let node = self.make_inline(
                     NodeValue::CommentInline(NodeComment {
-                        literal: comment_content.into(),
+                        literal,
+                        closed: close.is_some(),
                     }),
-                    range_start,
-                    end_pos,
+                    start,
+                    end - 1,
                 );
+                self.adjust_node_newlines(node, end - start, 0, line_offsets);
+                return node;
             }
         }
 
-        self.make_inline(
-            NodeValue::Text("%".into()),
-            self.scanner.pos - 1,
-            self.scanner.pos - 1,
-        )
+        self.make_inline(NodeValue::Text("%".into()), start, start)
     }
 
     fn handle_newline(&mut self) -> Node<'a> {
@@ -511,7 +581,7 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
         let openticks = self.take_while(b'`');
         let endpos = self.scan_to_closing_backtick(openticks);
 
-        let Some(endpos) = endpos else {
+        let Some(endpos) = endpos.filter(|&end| !self.reaches_comment(end)) else {
             self.scanner.pos = startpos + openticks;
             return self.make_inline(
                 NodeValue::Text("`".repeat(openticks).into()),
@@ -749,7 +819,9 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
             }
         }
 
-        if let Some(matchlen) = matchlen {
+        if let Some(matchlen) = matchlen
+            && !self.reaches_comment(self.scanner.pos + matchlen)
+        {
             let contents = &self.input[self.scanner.pos - 1..self.scanner.pos + matchlen];
             self.scanner.pos += matchlen;
             let inl = self.make_inline(
@@ -1002,7 +1074,9 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
 
         self.scanner.pos += if embed { 1 } else { 0 };
 
-        if let Some(component) = self.wikilink_url_link_label() {
+        if let Some(component) = self.wikilink_url_link_label()
+            && !self.reaches_comment(self.scanner.pos)
+        {
             let nl = NodeWikiLink {
                 url: strings::clean_url(&component.url).into(),
                 embed,
@@ -1343,9 +1417,9 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
             return self.make_inline(NodeValue::Text("$".into()), startpos, startpos);
         }
 
-        let endpos: Option<usize> = self
-            .scan_to_closing_dollar(opendollars)
-            .filter(|endpos| endpos - startpos >= opendollars * 2 + 1);
+        let endpos: Option<usize> = self.scan_to_closing_dollar(opendollars).filter(|&endpos| {
+            endpos - startpos >= opendollars * 2 + 1 && !self.reaches_comment(endpos)
+        });
 
         if let Some(endpos) = endpos {
             let math = NodeMath {
@@ -1379,7 +1453,7 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
         let openticks = self.take_while(b'`');
         let content_start = self.scanner.pos;
         let endpos = self.scan_to_closing_backtick(openticks)?;
-        if self.peek_byte() != Some(b'$') {
+        if self.peek_byte() != Some(b'$') || self.reaches_comment(endpos + 1) {
             return None;
         }
         self.scanner.pos += 1;
@@ -1895,7 +1969,10 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
                 };
                 let endall = endtitle + scanners::spacechars(&self.input[endtitle..]).unwrap_or(0);
 
-                if endall < self.input.len() && self.input.as_bytes()[endall] == b')' {
+                if endall < self.input.len()
+                    && self.input.as_bytes()[endall] == b')'
+                    && !self.reaches_comment(endall + 1)
+                {
                     self.scanner.pos = endall + 1;
                     let url = strings::clean_url(url);
                     let title = strings::clean_title(&self.input[starttitle..endtitle]);
@@ -1915,11 +1992,13 @@ impl<'a, 'r, 'o, 'd, 'c, 'p> Subject<'a, 'r, 'o, 'd, 'c, 'p> {
 
         // Try to see if this is a reference link
 
-        let (mut lab, mut found_label): (Cow<str>, bool) =
-            match self.scanner.link_label(&self.input) {
-                Some(lab) => (lab.to_string().into(), true),
-                None => ("".into(), false),
-            };
+        let (mut lab, mut found_label): (Cow<str>, bool) = match self
+            .scanner
+            .link_label(&self.input)
+        {
+            Some(lab) if !self.reaches_comment(self.scanner.pos) => (lab.to_string().into(), true),
+            _ => ("".into(), false),
+        };
 
         if !found_label {
             self.scanner.pos = initial_pos;

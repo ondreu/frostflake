@@ -67,6 +67,16 @@ fn try_opening_header<'a>(
         return Some((container, false, true));
     }
 
+    let header_overlaps_comment = {
+        let data = container.data();
+        let lines = data.lines.as_ref().unwrap();
+        !lines.comment_starts.is_empty() && lines.comment_preview_from > header_row.paragraph_offset
+    };
+    if header_overlaps_comment {
+        container.data_mut().lines_mut().content = container_content;
+        return Some((container, false, false));
+    }
+
     if header_row.paragraph_offset > 0 {
         try_inserting_table_header_paragraph(
             parser,
@@ -352,12 +362,19 @@ fn try_inserting_table_header_paragraph<'a>(
     }
 
     let preface = &container_content[..paragraph_offset];
-    let (mut paragraph_content, escaped_pipes) = unescape_pipes(preface);
-    let (newlines, _since_newline) = count_newlines(&paragraph_content);
-    trim_cow(&mut paragraph_content);
-    let paragraph_content = paragraph_content.to_string();
-
+    let (newlines, _since_newline) = count_newlines(preface);
     let container_ast = &mut *container.data_mut();
+    let comment_starts = mem::take(&mut container_ast.lines_mut().comment_starts);
+    let (paragraph_content, escaped_pipes) = if comment_starts.is_empty() {
+        let (mut content, pipes) = unescape_pipes(preface);
+        trim_cow(&mut content);
+        (content.into_owned(), pipes)
+    } else {
+        // A separate physical header can follow a closed comment. Keep the
+        // ordinary paragraph's bytes so its comment offsets remain valid.
+        (preface.trim_end().to_owned(), Vec::new())
+    };
+
     let start = container_ast.sourcepos.start;
 
     let mut paragraph = Ast::new(NodeValue::Paragraph, start);
@@ -386,6 +403,8 @@ fn try_inserting_table_header_paragraph<'a>(
         content: paragraph_content,
         offsets,
         escaped_pipes,
+        comment_starts,
+        ..BlockLines::default()
     }));
     let node = parser.arena.alloc(paragraph.into());
     container.insert_before(node);

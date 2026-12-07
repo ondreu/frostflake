@@ -59,7 +59,22 @@ python3 seed-corpus.py
 cargo +nightly fuzz run tiling -- -max_total_time=30
 ```
 
-The existing repository CI also builds `pkm-web` in release mode for
-`wasm32-unknown-unknown` and runs `wasm-size.mjs` to report raw bytes,
-Brotli quality-11 bytes, and module imports in the job summary. The
-recording has no size threshold.
+Repository CI builds `pkm-web` in release mode for
+`wasm32-unknown-unknown`, checks that the syntax ABI works without WASM
+imports, compares native and WASM tree hashes, and reports raw and
+Brotli quality-11 sizes. A2 sets the compressed size limit.
+
+To measure parser cold and warm times from the workspace root, install
+the Chromium Playwright driver, then run:
+
+```sh
+cargo build --locked --release -p pkm-syntax --example measure_syntax
+cargo build --locked --release --target wasm32-unknown-unknown \
+  -p pkm-syntax --example measure_syntax
+python3 crates/pkm-syntax/harness/measure.py --chromium "$(command -v chromium)"
+```
+
+The timing probe reports input-buffer allocation and transfer separately
+from parsing. It also reports browser module compilation and instance
+creation, plus an empty parse and first full parse after it in a separate
+process or instance. Empty-parse time is an initialization control.

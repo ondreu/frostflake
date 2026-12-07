@@ -18,9 +18,9 @@ A0 = runpy.run_path(str(HERE.parent / "spike/measure.py"))
 RUNS = 11
 
 
-def native(binary, source, runs):
+def native(binary, source, runs, mode="cold"):
     with tempfile.TemporaryFile() as output:
-        child = subprocess.Popen([binary, str(runs)], stdin=subprocess.PIPE, stdout=output)
+        child = subprocess.Popen([binary, str(runs), str(len(source)), mode], stdin=subprocess.PIPE, stdout=output)
         child.stdin.write(source)
         child.stdin.close()
         _, status, usage = os.wait4(child.pid, 0)
@@ -28,12 +28,16 @@ def native(binary, source, runs):
         if child.returncode != 0:
             raise RuntimeError(f"Native probe exited with {child.returncode}")
         output.seek(0)
-        lines = [line.split() for line in output.read().decode().splitlines()]
+        setup, *lines = [line.split() for line in output.read().decode().splitlines()]
+    allocation, input_read, empty_parse = map(float, setup)
     tokens = int(lines[0][0])
     assert all(int(line[0]) == tokens for line in lines)
     warm = [float(line[1]) for line in lines[1:]]
     return {
         "tokens": tokens,
+        "input_alloc_ms": allocation,
+        "input_read_ms": input_read,
+        "empty_parse_ms": empty_parse if mode == "primed" else None,
         "cold_ms": float(lines[0][1]),
         "warm_median_ms": statistics.median(warm) if warm else None,
         "peak_rss_kib": usage.ru_maxrss,
@@ -59,6 +63,10 @@ def main():
         name: {"bytes": len(source), "native": native(binary, source, RUNS)}
         for name, source in sources.items()
     }
+    for name, source in sources.items():
+        primed = native(binary, source, 1, "primed")
+        results[name]["native"]["empty_parse_ms"] = primed["empty_parse_ms"]
+        results[name]["native"]["first_after_empty_ms"] = primed["cold_ms"]
     request = {
         "wasm": b64(wasm.read_bytes()),
         "sources": {name: b64(data) for name, data in sources.items()},

@@ -348,6 +348,7 @@ pub struct Parser<'a: 'd, 'o, 'c, 'd> {
     last_line_length: usize,
     last_content_line_end: nodes::LineColumn,
     pending_callout_titles: Vec<Node<'a>>,
+    inline_comment: Option<Node<'a>>,
     #[cfg(feature = "phoenix_heex")]
     heex_block_depth: usize,
     #[cfg(feature = "phoenix_heex")]
@@ -433,6 +434,7 @@ where
             last_line_length: 0,
             last_content_line_end: nodes::LineColumn::default(),
             pending_callout_titles: Vec::new(),
+            inline_comment: None,
             #[cfg(feature = "phoenix_heex")]
             heex_block_depth: 0,
             #[cfg(feature = "phoenix_heex")]
@@ -468,7 +470,6 @@ where
         let mut ix = 0;
         let matcher = cr_or_lf_matcher();
         let mut matches = matcher.iter(sb);
-
         while ix < end {
             if self.cancellation.step() {
                 return Err(ParseCancelled);
@@ -555,9 +556,46 @@ where
         {
             self.last_matched_container = last_matched_container;
             let mut container = last_matched_container;
-            let lazy_callout = self.lazy_callout_candidate(all_matched);
-            self.open_new_blocks(&mut container, line, all_matched, lazy_callout.is_some());
-            self.add_text_to_container(container, line, lazy_callout);
+            if self
+                .inline_comment
+                .is_some_and(|node| node.same_node(container))
+            {
+                // A pending inline comment keeps the paragraph open across
+                // otherwise interrupting lines. Container prefixes are still
+                // parsed, and the original physical line breaks reach the
+                // inline scanner unchanged.
+                self.advance_offset(line, self.first_nonspace - self.offset, false);
+                let body = &line[self.offset..];
+                let closing = body.find("%%");
+                let previous_len = container.data().lines.as_ref().unwrap().content.len();
+                self.add_line(container, line);
+                if let Some(close) = closing {
+                    let mut data = container.data_mut();
+                    let lines = data.lines_mut();
+                    let appended = &lines.content[previous_len..];
+                    // Once the comment is closed, probe later openers from
+                    // the visible suffix instead of replaying its body.
+                    let from = previous_len + appended.find("%%").expect("appended closer") + 2;
+                    let after = body[close + 2..].trim_end_matches(['\r', '\n']);
+                    lines.comment_preview_from = from;
+                    lines.comment_preview_has_context = inlines::comment_probe_needs_prefix(after);
+                    if let Some(start) = inlines::paragraph_opens_comment(
+                        "",
+                        after,
+                        self.options,
+                        &self.inline_tables,
+                    ) {
+                        lines.comment_starts.push(from + start);
+                    } else {
+                        self.inline_comment = None;
+                    }
+                }
+            } else {
+                self.inline_comment = None;
+                let lazy_callout = self.lazy_callout_candidate(all_matched);
+                self.open_new_blocks(&mut container, line, all_matched, lazy_callout.is_some());
+                self.add_text_to_container(container, line, lazy_callout);
+            }
 
             self.finish_callout_titles();
         }
@@ -657,7 +695,11 @@ where
                     }
                 }
                 NodeValue::Paragraph => {
-                    if self.blank {
+                    if self.blank
+                        && !self
+                            .inline_comment
+                            .is_some_and(|node| node.same_node(container))
+                    {
                         break;
                     }
                 }
@@ -2485,6 +2527,7 @@ where
         if !self.blank && is_literal_block(&ast.value) {
             ast.sourcepos.end = (self.line_number, self.curline_end_col).into();
         }
+        let paragraph = matches!(ast.value, NodeValue::Paragraph);
         let lines = ast.lines_mut();
         if lines.content.capacity() == 0 {
             mem::swap(&mut lines.content, &mut self.working_content);
@@ -2498,6 +2541,28 @@ where
             }
         }
         if self.offset < line.len() {
+            let content = &line[self.offset..];
+            if self.options.extension.ofm_comments && self.inline_comment.is_none() && paragraph {
+                let earlier = if lines.comment_preview_has_context {
+                    &lines.content[lines.comment_preview_from..]
+                } else {
+                    ""
+                };
+                if (!lines.content.is_empty()
+                    || !content.starts_with('[')
+                    || self.parse_reference_inline(content).is_none())
+                    && let Some(start) = inlines::paragraph_opens_comment(
+                        earlier,
+                        content.trim_end_matches(['\r', '\n']),
+                        self.options,
+                        &self.inline_tables,
+                    )
+                {
+                    lines.comment_starts.push(lines.content.len() + start);
+                    self.inline_comment = Some(node);
+                }
+                lines.comment_preview_has_context |= inlines::comment_probe_needs_prefix(content);
+            }
             // Since whitespace is stripped off the beginning of lines, we need
             // to keep track of how much was stripped off. This allows us to
             // properly calculate inline sourcepos during inline processing.
@@ -2574,7 +2639,12 @@ where
             if self.cancellation.step() {
                 break;
             }
-            if let Some((offset, rr)) = self.parse_reference_inline(&content[pos..]) {
+            if let Some((offset, rr)) = self.parse_reference_inline(&content[pos..])
+                && lines
+                    .comment_starts
+                    .first()
+                    .is_none_or(|&start| start >= pos + offset)
+            {
                 pos += offset;
                 rrs.extend(rr);
                 indent = bytes[pos..]
@@ -2597,6 +2667,9 @@ where
 
         let (consumed_lines, _) = strings::count_newlines(&content[..pos]);
         strings::remove_from_start(content, pos);
+        for start in &mut lines.comment_starts {
+            *start -= pos;
+        }
         let has_content = !strings::is_blank_to_line_end(content);
         lines.offsets.drain(..consumed_lines);
         let column = lines
@@ -2851,9 +2924,14 @@ where
             mut content,
             offsets,
             escaped_pipes,
+            comment_starts,
+            ..
         } = *lines;
-        let may_label =
-            self.options.extension.ofm_block_ids && !block_ids::ends_with_whitespace(&content);
+        let may_label = self.options.extension.ofm_block_ids
+            && !block_ids::ends_with_whitespace(&content)
+            && comment_starts
+                .last()
+                .is_none_or(|&start| content[start + 2..].contains("%%"));
         strings::rtrim(&mut content);
 
         let marker = if may_label {
@@ -2886,6 +2964,7 @@ where
             0,
         );
 
+        subj.comment_starts = comment_starts;
         while subj.parse_inline(node, line, &offsets) && !self.cancellation.step() {}
         subj.process_emphasis(0);
         subj.clear_brackets();
