@@ -302,8 +302,14 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
           <button type="button" onClick={() => zoom(1.25)} aria-label="Zoom in">+</button>
         </div>
       </header>
-      {problems.length > 0 && (
-        <p className="notice">Some parts are not shown: {problems.slice(0, 3).join(" ")}{problems.length > 3 ? ` And ${problems.length - 3} more.` : ""}</p>
+      {problems.length > 0 && problems.length <= 3 && (
+        <p className="notice">Some parts are not shown as in the file: {problems.join(" ")}</p>
+      )}
+      {problems.length > 3 && (
+        <details className="notice">
+          <summary>{problems.length} parts are not shown as in the file.</summary>
+          <ul>{problems.map((problem, index) => <li key={index}>{problem}</li>)}</ul>
+        </details>
       )}
       {nodes.length === 0 && <p className="instruction">This canvas is empty.</p>}
       <div ref={frame} className="canvas-frame" tabIndex={0} role="application"

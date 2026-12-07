@@ -286,8 +286,8 @@ test("a canvas file is read into nodes and edges, skipping what cannot be drawn"
     ],
   });
   const canvas = parseCanvas(source);
-  // Groups first (drawn underneath), then the file's order.
-  assert.deepEqual(canvas.nodes.map((node) => node.id), ["g", "t", "f", "l"]);
+  // The file's order, which is the z-order.
+  assert.deepEqual(canvas.nodes.map((node) => node.id), ["t", "g", "f", "l"]);
   assert.deepEqual(canvas.edges.map((edge) => [edge.id, edge.fromArrow, edge.toArrow]), [["e1", false, true], ["e2", true, false]]);
   assert.equal(canvas.problems.length, 4);
   assert.match(canvas.problems.join(" "), /share the id t/);
@@ -301,7 +301,7 @@ test("a canvas file is read into nodes and edges, skipping what cannot be drawn"
   assert.ok(view.scale > 0 && view.scale <= 1);
   // The box lands inside the view.
   assert.ok(view.x + -40 * view.scale >= 0 && view.y + -40 * view.scale >= 0);
-  const [t, f] = [canvas.nodes[1], canvas.nodes[2]];
+  const [t, f] = [canvas.nodes[0], canvas.nodes[2]];
   assert.equal(facing(t, f), "right");
   assert.equal(facing(f, t), "left");
   assert.match(edgeGeometry(t, f).path, /^M 200 50 C /);
@@ -310,6 +310,22 @@ test("a canvas file is read into nodes and edges, skipping what cannot be drawn"
   assert.deepEqual(parseCanvas(""), { nodes: [], edges: [], problems: [] });
   assert.throws(() => parseCanvas("{nodes:"), /not valid JSON/);
   assert.throws(() => parseCanvas("[1]"), /not a canvas/);
+  // Iris's review: nothing dropped silently.
+  const quiet = parseCanvas(JSON.stringify({
+    nodes: [
+      { id: "a", type: "text", x: 0, y: 0, width: 10, height: 10 },
+      { id: "g", type: "group", label: "G", background: "bg.png", backgroundStyle: "cover", x: 0, y: 0, width: 99, height: 99 },
+    ],
+    edges: [
+      { id: "e", fromNode: "a", toNode: "g", toEnd: "triangle" },
+      { id: "e", fromNode: "g", toNode: "a" },
+    ],
+  }));
+  assert.equal(quiet.nodes[0].type === "text" && quiet.nodes[0].text, "");
+  assert.equal(quiet.edges.length, 1);
+  assert.equal(quiet.edges[0].toArrow, true);
+  assert.equal(quiet.problems.length, 4);
+  assert.match(quiet.problems.join(" "), /no text.*background image of the group G.*“triangle”.*share the id e/s);
 });
 
 test("a Mermaid flowchart is parsed and laid out in layers without overlaps", async () => {
@@ -332,7 +348,7 @@ test("a Mermaid flowchart is parsed and laid out in layers without overlaps", as
   assert.deepEqual(chart.nodes.map((node) => [node.id, node.shape]), [
     ["A", "rect"], ["B", "diamond"], ["C", "stadium"], ["D", "cylinder"], ["E", "rect"], ["F", "rect"], ["my-node", "rect"]]);
   assert.equal(chart.nodes[6].label, 'Say ""hi""\ntwice');
-  assert.deepEqual(chart.edges.map((edge) => `${edge.from}${edge.line[0]}${edge.end ? ">" : "-"}${edge.to}:${edge.label ?? ""}`),
+  assert.deepEqual(chart.edges.map((edge) => `${edge.from}${edge.line[0]}${edge.end === "arrow" ? ">" : "-"}${edge.to}:${edge.label ?? ""}`),
     ["As>B:", "Bs>C:Yes", "Bs>D:No", "Dd>A:", "Et>C:", "Ft>C:", "my-nodes-A:"]);
   assert.deepEqual(chart.groups, [{ id: "S", label: "Group one", nodes: ["E"] }]);
   assert.equal(chart.skipped.length, 2);
@@ -365,4 +381,55 @@ test("a Mermaid flowchart is parsed and laid out in layers without overlaps", as
   assert.ok(down.nodes[0].y < down.nodes[1].y);
   assert.equal(parseFlowchart("sequenceDiagram\nA->>B: hi"), null);
   assert.equal(diagramKind("%% x\nsequenceDiagram\nA->>B: hi"), "sequenceDiagram");
+});
+
+test("Mermaid: semicolons in labels, entities, subgraph links, shapes, ends, and limits (Iris's review)", async () => {
+  const { parseFlowchart, layoutFlowchart, tooLarge } = await import("../src/mermaid.ts");
+  const brief = (code: string) => {
+    const chart = parseFlowchart(code)!;
+    return {
+      nodes: chart.nodes.map((node) => `${node.id}:${node.shape}:${node.label}`),
+      edges: chart.edges.map((edge) => `${edge.from}${edge.fromGroup ? "*" : ""} ${edge.line} ${edge.start}/${edge.end} ${edge.to}${edge.toGroup ? "*" : ""}`),
+      skipped: chart.skipped,
+    };
+  };
+  assert.deepEqual(brief('flowchart LR\nA["A dec char:#9829;"] --> B; B --> C["one; two #quot;q#quot;"]'), {
+    nodes: ["A:rect:A dec char:♥", "B:rect:B", 'C:rect:one; two "q"'],
+    edges: ["A solid none/arrow B", "B solid none/arrow C"], skipped: [],
+  });
+  // Links to a subgraph join its box; no stray nodes named like it.
+  const groups = parseFlowchart("flowchart TB\nsubgraph one\n  A-->B\nend\nsubgraph two\n  C-->D\nend\none-->two\nC-->one")!;
+  assert.deepEqual(groups.nodes.map((node) => node.id), ["A", "B", "C", "D"]);
+  assert.deepEqual(brief("flowchart TB\nsubgraph one\n  A-->B\nend\nsubgraph two\n  C-->D\nend\none-->two").edges.slice(2), ["one* solid none/arrow two*"]);
+  const laid = layoutFlowchart(groups);
+  const box = (id: string) => laid.groups.find((group) => group.id === id)!;
+  const link = laid.edges.find((edge) => edge.fromGroup && edge.toGroup)!;
+  assert.ok(Math.abs(link.points[0].y - (box("one").y + box("one").height)) < 0.01, "leaves the first box");
+  assert.ok(Math.abs(link.points[1].y - box("two").y) < 0.01, "enters the second box");
+  // Shapes, the @{ } form, double circles, and trapezoids.
+  assert.deepEqual(brief('flowchart TD\nA@{ shape: diamond, label: "Decision" }\nZ@{ shape: bolt }\nD(((Stop)))\nE[/Christmas\\]\nF[\\Go shopping/]').nodes,
+    ["A:diamond:Decision", "Z:rect:Z", "D:double-circle:Stop", "E:trapezoid:Christmas", "F:trapezoid-alt:Go shopping"]);
+  // Circle, cross, both-way, and invisible links.
+  assert.deepEqual(brief("flowchart LR\nA --o B\nB --x C\nA~~~D\nA o--o E\nA <--> G").edges, [
+    "A solid none/circle B", "B solid none/cross C", "A invisible none/none D", "A solid circle/circle E", "A solid arrow/arrow G"]);
+  // A line not read leaves nothing behind; accessibility lines are not nodes;
+  // formatting, subgraph directions, front matter, and themes are named.
+  const misc = parseFlowchart('---\ntitle: X\n---\n%%{init: {}}%%\nflowchart LR\naccTitle: Orders\nA["`**bold**`"] --> B["<b>x</b>"]\nQ --> R -->\nsubgraph outer\n subgraph inner\n  direction LR\n  P --> S\n end\nend')!;
+  assert.deepEqual(misc.nodes.map((node) => node.label), ["bold", "x", "P", "S"]);
+  assert.equal(misc.title, "Orders");
+  assert.equal(misc.skipped.length, 6);
+  // A nested subgraph's nodes are inside its parent's box.
+  const nested = layoutFlowchart(misc);
+  const [outer, inner] = [nested.groups.find((g) => g.id === "outer")!, nested.groups.find((g) => g.id === "inner")!];
+  assert.ok(outer.x < inner.x && outer.y < inner.y && outer.x + outer.width > inner.x + inner.width);
+  // A long chain lays out without deep recursion; too large is said in words.
+  const chain = (n: number) => "flowchart LR\n" + Array.from({ length: n }, (_, i) => `N${i}-->N${i + 1}`).join("\n");
+  assert.equal(layoutFlowchart(parseFlowchart(chain(399))!).nodes.length, 400);
+  assert.match(tooLarge(parseFlowchart(chain(6000))!) ?? "", /6001 steps and 6000 links/);
+  assert.throws(() => layoutFlowchart(parseFlowchart(chain(6000))!), /shown as text/);
+  // Long links within the limits stay fast.
+  const wide = chain(399) + "\n" + Array.from({ length: 800 }, (_, i) => `N${i % 5}-->N${399 - (i % 7)}`).join("\n");
+  const started = performance.now();
+  layoutFlowchart(parseFlowchart(wide)!);
+  assert.ok(performance.now() - started < 1500, `${performance.now() - started} ms`);
 });

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { diagramKind, layoutFlowchart, parseFlowchart, type Placed, type Route } from "./mermaid";
+import { diagramKind, layoutFlowchart, parseFlowchart, tooLarge, type End, type Placed, type Route } from "./mermaid";
 
 // A Mermaid flowchart drawn as plain SVG; other diagram kinds show their
 // code with a note in words. Click the figure to edit its text, as any block.
@@ -10,12 +10,20 @@ function shapeOf(node: Placed) {
     case "round": return <rect x={x} y={y} width={w} height={h} rx={10} />;
     case "stadium": return <rect x={x} y={y} width={w} height={h} rx={h / 2} />;
     case "circle": return <circle cx={x + w / 2} cy={y + h / 2} r={w / 2} />;
+    case "double-circle":
+      return <g><circle cx={x + w / 2} cy={y + h / 2} r={w / 2} /><circle cx={x + w / 2} cy={y + h / 2} r={w / 2 - 5} /></g>;
     case "diamond":
       return <polygon points={`${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}`} />;
     case "hexagon":
       return <polygon points={`${x + 12},${y} ${x + w - 12},${y} ${x + w},${y + h / 2} ${x + w - 12},${y + h} ${x + 12},${y + h} ${x},${y + h / 2}`} />;
     case "parallelogram":
       return <polygon points={`${x + 12},${y} ${x + w},${y} ${x + w - 12},${y + h} ${x},${y + h}`} />;
+    case "parallelogram-alt":
+      return <polygon points={`${x},${y} ${x + w - 12},${y} ${x + w},${y + h} ${x + 12},${y + h}`} />;
+    case "trapezoid":
+      return <polygon points={`${x + 12},${y} ${x + w - 12},${y} ${x + w},${y + h} ${x},${y + h}`} />;
+    case "trapezoid-alt":
+      return <polygon points={`${x},${y} ${x + w},${y} ${x + w - 12},${y + h} ${x + 12},${y + h}`} />;
     case "flag":
       return <polygon points={`${x},${y} ${x + w},${y} ${x + w},${y + h} ${x},${y + h} ${x + 12},${y + h / 2}`} />;
     case "cylinder":
@@ -51,7 +59,8 @@ function path(points: Route["points"]) {
 
 export function MermaidDiagram({ code, id }: { code: string; id: string }) {
   const chart = useMemo(() => parseFlowchart(code), [code]);
-  const layout = useMemo(() => (chart && chart.nodes.length ? layoutFlowchart(chart) : null), [chart]);
+  const large = chart ? tooLarge(chart) : null;
+  const layout = useMemo(() => (chart && chart.nodes.length && !large ? layoutFlowchart(chart) : null), [chart, large]);
   if (!chart || !layout) {
     const kind = diagramKind(code);
     return (
@@ -59,23 +68,32 @@ export function MermaidDiagram({ code, id }: { code: string; id: string }) {
         <figcaption>mermaid</figcaption>
         {code.trim() && (
           <p className="diagram-note">
-            {chart ? "This flowchart has no nodes yet."
-              : `${kind ? `“${kind}” diagrams are` : "This diagram is"} shown as text for now; flowcharts are drawn.`}
+            {large ?? (chart ? "This flowchart has no nodes yet."
+              : `${kind ? `“${kind}” diagrams are` : "This diagram is"} shown as text for now; flowcharts are drawn.`)}
           </p>
         )}
         <pre><code>{code}</code></pre>
       </figure>
     );
   }
-  const marker = `mermaid-arrow-${id}`;
+  const marker = (end: End) => end === "none" ? undefined : `url(#mermaid-${end}-${id})`;
+  const steps = layout.nodes.map((node) => node.label.replace(/\n/g, " ")).join(", ");
   const lines = (label: string) => label.split("\n");
   return (
     <figure className="u-diagram">
       <svg className="mermaid" viewBox={`0 0 ${layout.width} ${layout.height}`} width={layout.width}
-        role="img" aria-label={`Flowchart of ${layout.nodes.length} steps: ${layout.nodes.map((node) => node.label.replace(/\n/g, " ")).join(", ")}`}>
+        role="img" aria-label={chart.title ? `${chart.title}: flowchart of ${layout.nodes.length} steps: ${steps}`
+          : `Flowchart of ${layout.nodes.length} steps: ${steps}`}
+        aria-description={chart.description}>
         <defs>
-          <marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+          <marker id={`mermaid-arrow-${id}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
             <path d="M0 0L10 5L0 10z" className="mermaid-head" />
+          </marker>
+          <marker id={`mermaid-circle-${id}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+            <circle cx="5" cy="5" r="4" className="mermaid-end" />
+          </marker>
+          <marker id={`mermaid-cross-${id}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+            <path d="M2 1L8 9M8 1L2 9" className="mermaid-cross" />
           </marker>
         </defs>
         {layout.groups.map((group, index) => (
@@ -84,10 +102,9 @@ export function MermaidDiagram({ code, id }: { code: string; id: string }) {
             {group.label && <text x={group.x + 10} y={group.y + 16}>{group.label}</text>}
           </g>
         ))}
-        {layout.edges.map((edge, index) => (
+        {layout.edges.filter((edge) => edge.line !== "invisible").map((edge, index) => (
           <g key={index} className={`mermaid-edge ${edge.line}`}>
-            <path d={path(edge.points)} markerEnd={edge.end ? `url(#${marker})` : undefined}
-              markerStart={edge.start ? `url(#${marker})` : undefined} />
+            <path d={path(edge.points)} markerEnd={marker(edge.end)} markerStart={marker(edge.start)} />
             {edge.label && (
               <text x={edge.labelAt.x} y={edge.labelAt.y} textAnchor="middle" dominantBaseline="middle">{edge.label}</text>
             )}

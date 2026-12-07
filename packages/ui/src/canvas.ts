@@ -76,7 +76,10 @@ export function parseCanvas(source: string): Canvas {
     if (color) box.color = color;
     let node: CanvasNode | null = null;
     switch (raw.type) {
-      case "text": node = { ...box, type: "text", text: text(raw.text) ?? "" }; break;
+      case "text":
+        if (text(raw.text) === undefined) problems.push(`The text card ${id} has no text; it is shown empty.`);
+        node = { ...box, type: "text", text: text(raw.text) ?? "" };
+        break;
       case "file": {
         const file = text(raw.file);
         if (file) node = { ...box, type: "file", file, ...(text(raw.subpath) ? { subpath: text(raw.subpath) } : {}) };
@@ -87,7 +90,10 @@ export function parseCanvas(source: string): Canvas {
         if (url) node = { ...box, type: "link", url };
         break;
       }
-      case "group": node = { ...box, type: "group", ...(text(raw.label) ? { label: text(raw.label) } : {}) }; break;
+      case "group":
+        if (text(raw.background)) problems.push(`The background image of the group ${text(raw.label) ?? id} is not shown.`);
+        node = { ...box, type: "group", ...(text(raw.label) ? { label: text(raw.label) } : {}) };
+        break;
     }
     if (!node) { problems.push(`The node ${id} is of a kind this view does not draw.`); continue; }
     ids.add(id);
@@ -95,12 +101,20 @@ export function parseCanvas(source: string): Canvas {
   }
 
   const edges: CanvasEdge[] = [];
+  const edgeIds = new Set<string>();
   for (const raw of rawEdges) {
     if (!isObject(raw)) { problems.push("An edge is not an object."); continue; }
     const [id, fromNode, toNode] = [text(raw.id), text(raw.fromNode), text(raw.toNode)];
     if (!id || !fromNode || !toNode || !ids.has(fromNode) || !ids.has(toNode)) {
       problems.push(`An edge${id ? ` (${id})` : ""} does not join two nodes of this canvas.`);
       continue;
+    }
+    if (edgeIds.has(id)) { problems.push(`Two connections share the id ${id}; the second is skipped.`); continue; }
+    edgeIds.add(id);
+    for (const [field, value] of [["fromEnd", raw.fromEnd], ["toEnd", raw.toEnd]] as const) {
+      if (value !== undefined && value !== "none" && value !== "arrow") {
+        problems.push(`The connection ${id} has an end “${String(value)}” this view does not know; it is drawn with the default end.`);
+      }
     }
     const edge: CanvasEdge = {
       id, fromNode, toNode,
@@ -114,9 +128,8 @@ export function parseCanvas(source: string): Canvas {
     if (label) edge.label = label;
     edges.push(edge);
   }
-  // Groups first, so they are drawn under the nodes they hold; otherwise
-  // the file's order, which is its z-order.
-  nodes.sort((a, b) => Number(b.type === "group") - Number(a.type === "group"));
+  // In the file's order, which is its z-order (the last on top). The view
+  // draws groups under cards on purpose, so cards inside a group stay usable.
   return { nodes, edges, problems };
 }
 
