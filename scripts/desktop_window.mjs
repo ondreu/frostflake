@@ -265,7 +265,7 @@ try {
   // HTML embeds and table full screen, under the desktop's own CSP (tauri.conf.json).
   // The synthetic note sits in its own folder, removed again below.
   const FRAMES = "Embeds/Frames.md";
-  const framesText = "# Frames\n\n```artefact\n<p id=\"x\">Hello embed</p><script>document.body.dataset.ran='yes'</script>\n```\n\n"
+  const framesText = "# Frames\n\n```artefact\n<p id=\"x\">Hello embed</p><style>#x{color:rgb(1,2,3)}</style><p id=\"y\" style=\"color:rgb(4,5,6)\">Styled</p><script>document.body.dataset.ran='yes'</script>\n```\n\n"
     + "| Part | Qty |\n|---|---|\n| Valve | 2 |\n| Pump | 1 |\n";
   await mkdir(join(vault, "Embeds"));
   await writeFile(join(vault, FRAMES), encode(framesText));
@@ -277,6 +277,12 @@ try {
   // Inside the frame: the HTML shows, and its script did not run.
   await window.call("POST", "/frame", { id: { [ELEMENT]: frame } });
   await window.until("return document.querySelector('#x')?.textContent === 'Hello embed'");
+  // The embed's own <style> element and style attribute apply inside the frame:
+  // the desktop's policy (tauri.conf.json) must not block them.
+  const styleColor = await window.run("return getComputedStyle(document.querySelector('#x')).color");
+  const attributeColor = await window.run("return getComputedStyle(document.querySelector('#y')).color");
+  assert.equal(styleColor, "rgb(1, 2, 3)", "a <style> element applies in the frame");
+  assert.equal(attributeColor, "rgb(4, 5, 6)", "a style attribute applies in the frame");
   await new Promise((done) => setTimeout(done, 300));
   assert.equal(await window.run("return document.body.hasAttribute('data-ran')"), false, "the frame's script did not run");
   await window.call("POST", "/frame", { id: null });

@@ -836,8 +836,9 @@ async function scenario(kind, url, workspace) {
   assert.equal(await page.locator(".preview .u-code code", { hasText: "nonsense" }).count(), 1);
   assert.equal(await page.locator(".preview svg script, .preview svg foreignObject").count(), 0);
   assert.deepEqual(refused, [], "no content security policy violation while drawing diagrams");
-  // The watcher does see a violation: an inline style set by parsing markup.
-  await page.evaluate(() => { const probe = document.createElement("div"); probe.innerHTML = '<i style="color: red"></i>'; document.body.append(probe); probe.remove(); });
+  // The watcher does see a violation: an image from a host the policy's img-src
+  // refuses. (Inline styles are allowed now: style-src has 'unsafe-inline'.)
+  await page.evaluate(() => { const probe = document.createElement("div"); probe.innerHTML = '<img src="https://example.invalid/probe.png">'; document.body.append(probe); probe.remove(); });
   await page.waitForTimeout(200);
   page.off("console", watchCsp);
   assert.equal(refused.length, 1, `the CSP watcher sees a probe violation: ${refused.join(" | ")}`);
@@ -891,7 +892,8 @@ async function scenario(kind, url, workspace) {
   // run (the app's title is unchanged), its image is never requested, and
   // Full screen opens the same frame. Escape closes it and focus returns.
   const EMBED = "Data/Embed.md";
-  const embedHtml = "<p id=\"x\">Hello embed</p><script>parent.document.title='pwned'</script><img src=\"https://example.invalid/a.png\">";
+  const embedHtml = "<p id=\"x\">Hello embed</p><style>#x{color:rgb(1,2,3)}</style><p id=\"y\" style=\"color:rgb(4,5,6)\">Styled</p>"
+    + "<script>parent.document.title='pwned'</script><img src=\"https://example.invalid/a.png\">";
   // A request that leaves the browser reaches this route; one the frame's
   // policy blocks never does (Playwright's "request" event also reports blocked
   // attempts, so it is not used). The console names the policy that blocked it.
@@ -919,6 +921,13 @@ async function scenario(kind, url, workspace) {
   await embed.waitFor();
   assert.equal(await embed.getAttribute("sandbox"), "", "the frame has the strictest sandbox");
   await page.frameLocator('.preview iframe[title="HTML embed"]').getByText("Hello embed").waitFor();
+  // The embed's own <style> element and style attribute apply inside the frame:
+  // the app's policy must not block them (srcdoc frames inherit it).
+  const previewFrame = page.frameLocator('.preview iframe[title="HTML embed"]');
+  const styleColor = await previewFrame.locator("#x").evaluate((el) => getComputedStyle(el).color);
+  const attributeColor = await previewFrame.locator("#y").evaluate((el) => getComputedStyle(el).color);
+  assert.equal(styleColor, "rgb(1, 2, 3)", "a <style> element applies in the frame");
+  assert.equal(attributeColor, "rgb(4, 5, 6)", "a style attribute applies in the frame");
   await page.waitForTimeout(300);
   assert.equal(await page.title(), appTitle, "the script in the frame did not run");
   const full = page.getByRole("button", { name: "Full screen" });

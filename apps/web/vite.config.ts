@@ -7,11 +7,17 @@ import { defineConfig, type Plugin } from "vite";
  * to loopback, for local tests). The dev server, which injects inline
  * scripts, runs without it. Hosts should also send `frame-ancestors 'none'`
  * as a header, which a meta tag cannot set.
+ *
+ * `style-src` allows inline styles because an HTML embed (an `artefact` fence)
+ * is an `<iframe sandbox="" srcdoc>`, and a srcdoc document inherits this
+ * policy: without it, the embed's own `<style>` and `style=""` are blocked.
+ * React never renders raw HTML into the app DOM, and scripts stay blocked
+ * (`script-src` is unchanged; the embed's sandbox has no scripts).
  */
 export const CSP = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",
-  "style-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
   "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
