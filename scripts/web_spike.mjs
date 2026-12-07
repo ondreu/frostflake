@@ -965,7 +965,16 @@ async function scenario(kind, url, workspace) {
     ],
     edges: [{ id: "e", fromNode: "a", toNode: "b", label: "see" }],
   }, null, 2) + "\n";
-  const HELD_FILES = [HELD_PROPS, HELD_TEXT, HELD_SHEET, HELD_ONE, HELD_TWO, HELD_CANVAS];
+  const HELD_TAGS = "Data/Held tags.md";
+  const heldTags = "---\ntags: [a, b, c]\n---\n\n# Held tags\n\nBody.\n";
+  const HELD_LIST = "Data/Held aliases.md";
+  const heldList = "---\naliases: [one, two, three]\n---\n\n# Held aliases\n\nBody.\n";
+  const HELD_BARE = "Data/Held bare.md";
+  const heldBare = "# Held bare\n\nBody.\n";
+  const HELD_FILES = [HELD_PROPS, HELD_TEXT, HELD_SHEET, HELD_ONE, HELD_TWO, HELD_CANVAS, HELD_TAGS, HELD_LIST, HELD_BARE];
+  await putExternal(page, HELD_TAGS, encode(heldTags));
+  await putExternal(page, HELD_LIST, encode(heldList));
+  await putExternal(page, HELD_BARE, encode(heldBare));
   await putExternal(page, HELD_PROPS, encode(heldProps));
   await putExternal(page, HELD_TEXT, encode(heldTextSource));
   await putExternal(page, HELD_SHEET, encode(heldSheetSource));
@@ -1085,6 +1094,44 @@ async function scenario(kind, url, workspace) {
     .replace('"text": "Alpha"', '"text": "Alpha one"')
     .replace('"text": "Beta"', '"text": "Beta two"')
     .replace('"label": "see"', '"label": "see it soon"')));
+  // Chip removals with a save held: each removal builds on the pending list,
+  // not on the stale props, so the second removal does not bring the first back.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, HELD_TAGS, "preview");
+  await holdWrites(page);
+  await page.getByRole("button", { name: "Remove a from tags" }).click();
+  await page.getByRole("button", { name: "Remove b from tags" }).click();
+  await page.evaluate(() => window.releaseEdit());
+  await waitForBytes(page, HELD_TAGS, encode(heldTags.replace("tags: [a, b, c]", "tags: [c]")));
+  // The same for a list property.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, HELD_LIST, "preview");
+  await holdWrites(page);
+  await page.getByRole("button", { name: "Remove one from aliases" }).click();
+  await page.getByRole("button", { name: "Remove two from aliases" }).click();
+  await page.evaluate(() => window.releaseEdit());
+  await waitForBytes(page, HELD_LIST, encode(heldList.replace("aliases: [one, two, three]", "aliases: [three]")));
+  // A note without frontmatter: the add form is busy while its save is held
+  // (sequential flow), so a second property waits for the first to land.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, HELD_BARE, "preview");
+  await holdWrites(page);
+  await page.getByRole("button", { name: "Add property" }).click();
+  await page.getByLabel("Property name").fill("status");
+  await page.getByLabel("Property value").fill("open");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  assert.equal(await page.getByLabel("Property name").isDisabled(), true, "the add form is busy while the save is held");
+  assert.equal(await page.getByRole("button", { name: "Add", exact: true }).isDisabled(), true, "Add is disabled while the save is held");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForBytes(page, HELD_BARE, encode("---\nstatus: open\n---\n" + heldBare));
+  await page.getByRole("button", { name: "Add property" }).click();
+  await page.getByLabel("Property name").fill("color");
+  await page.getByLabel("Property value").fill("blue");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await waitForBytes(page, HELD_BARE, encode("---\nstatus: open\ncolor: blue\n---\n" + heldBare));
   for (const path of HELD_FILES) await page.evaluate((file) => window.pkmSpike.store.remove(file), path);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);

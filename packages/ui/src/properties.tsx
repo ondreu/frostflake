@@ -71,17 +71,50 @@ function TextField({ label, value, type = "text", onCommit }: {
 }
 
 function ListField({ label, items, tags, canWrite, onCommit }: {
-  label: string; items: string[]; tags: boolean; canWrite: boolean; onCommit: (items: string[]) => void;
+  label: string; items: string[]; tags: boolean; canWrite: boolean; onCommit: (items: string[]) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState("");
+  /**
+   * The list last sent, while its saves are in flight (`saves` of them) and
+   * until the file shows it: an edit builds on this, not on the props, which
+   * are stale during a held save. So quick removals compose.
+   */
+  const pending = useRef<{ items: string[]; saves: number } | null>(null);
+  const shownKey = JSON.stringify(items);
+  useEffect(() => {
+    // The file's value changed and no save is in flight: the props are current.
+    if (pending.current?.saves === 0) pending.current = null;
+  }, [shownKey]);
+  const base = (): string[] => pending.current?.items ?? items;
+  const send = (next: string[]) => {
+    const flight = pending.current ?? { items: next, saves: 0 };
+    flight.items = next;
+    flight.saves += 1;
+    pending.current = flight;
+    const settle = (saved: boolean) => {
+      flight.saves -= 1;
+      // A save that failed leaves the file as it was: the props are right again.
+      if (!saved && flight.saves === 0 && pending.current === flight) pending.current = null;
+    };
+    onCommit(next).then(settle, () => settle(false));
+  };
+  /** Removes the first occurrence of a value, if it is still in the list. */
+  const remove = (item: string) => {
+    const list = base();
+    const at = list.indexOf(item);
+    if (at >= 0) send(list.filter((_, i) => i !== at));
+  };
   const add = () => {
     const values = draft.split(",").map((item) => item.trim().replace(tags ? /^#/ : /^$/, "")).filter(Boolean);
-    if (values.length) onCommit([...items, ...values.filter((value) => !items.includes(value))]);
+    const list = base();
+    const next = [...list, ...values.filter((value) => !list.includes(value))];
+    if (next.length !== list.length) send(next);
     setDraft("");
   };
   const key = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") { event.preventDefault(); add(); }
-    if (event.key === "Backspace" && !draft && items.length) onCommit(items.slice(0, -1));
+    const list = base();
+    if (event.key === "Backspace" && !draft && list.length) send(list.slice(0, -1));
   };
   return (
     <span className="chips" role="group" aria-label={label}>
@@ -90,7 +123,7 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
           {tags ? `#${item}` : item}
           {canWrite && (
             <button type="button" className="chip-x" aria-label={`Remove ${item} from ${label}`}
-              onClick={() => onCommit(items.filter((_, i) => i !== index))}><Icon name="x" /></button>
+              onClick={() => remove(item)}><Icon name="x" /></button>
           )}
         </span>
       ))}
@@ -104,7 +137,7 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
 
 /** How a value shows and edits, by its type. */
 function Value({ name, value, canWrite, relativeDates, set }: {
-  name: string; value: Json; canWrite: boolean; relativeDates: boolean; set: (value: Json) => void;
+  name: string; value: Json; canWrite: boolean; relativeDates: boolean; set: (value: Json) => Promise<boolean>;
 }): ReactNode {
   const tags = /^tags?$/i.test(name);
   if (Array.isArray(value) && value.every(isScalar)) {
@@ -116,7 +149,7 @@ function Value({ name, value, canWrite, relativeDates, set }: {
   }
   if (typeof value === "boolean") {
     return <input type="checkbox" className="prop-check" aria-label={name} checked={value} disabled={!canWrite}
-      onChange={(event) => set(event.currentTarget.checked)} />;
+      onChange={(event) => void set(event.currentTarget.checked)} />;
   }
   if (!isScalar(value)) {
     const count = Array.isArray(value) ? value.length : Object.keys(value).length;
@@ -146,6 +179,8 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: 
   const [adding, setAdding] = useState(false);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
+  /** The add is being saved: the form waits for it, so a second property cannot overtake it. */
+  const [saving, setSaving] = useState(false);
   const list = properties.properties;
 
   if (list === null) {
@@ -159,10 +194,17 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: 
 
   async function add() {
     const name = key.trim();
-    if (!name) return;
+    if (!name || saving) return;
     const typed: Json = value === "true" ? true : value === "false" ? false
       : value.trim() !== "" && !Number.isNaN(Number(value)) && !ISO_DATE.test(value) ? Number(value) : value;
-    if (await onEdit({ set: { [name]: typed } })) {
+    setSaving(true);
+    let saved = false;
+    try {
+      saved = await onEdit({ set: { [name]: typed } });
+    } finally {
+      setSaving(false);
+    }
+    if (saved) {
       setKey("");
       setValue("");
       setAdding(false);
@@ -178,7 +220,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: 
               <dt>{name}</dt>
               <dd>
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
-                  set={(next) => void onEdit({ set: { [name]: next } })} />
+                  set={(next) => onEdit({ set: { [name]: next } })} />
               </dd>
               {canWrite && (
                 <button type="button" className="icobtn prop-remove" aria-label={`Remove property ${name}`}
@@ -195,12 +237,12 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: 
       )}
       {canWrite && adding && (
         <form className="prop-add" onSubmit={(event) => { event.preventDefault(); void add(); }}>
-          <input aria-label="Property name" placeholder="Name" value={key} autoFocus
+          <input aria-label="Property name" placeholder="Name" value={key} autoFocus disabled={saving}
             onChange={(event) => setKey(event.currentTarget.value)} />
-          <input aria-label="Property value" placeholder="Value" value={value}
+          <input aria-label="Property value" placeholder="Value" value={value} disabled={saving}
             onChange={(event) => setValue(event.currentTarget.value)} />
-          <button type="submit" disabled={!key.trim()}>Add</button>
-          <button type="button" className="secondary" onClick={() => setAdding(false)}>Cancel</button>
+          <button type="submit" disabled={saving || !key.trim()}>Add</button>
+          <button type="button" className="secondary" disabled={saving} onClick={() => setAdding(false)}>Cancel</button>
         </form>
       )}
     </div>
