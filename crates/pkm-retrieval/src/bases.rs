@@ -1135,11 +1135,18 @@ impl Scope<'_> {
                                         .is_some_and(|r| r.starts_with('/'))
                             })
                         }),
-                        "inFolder" => texts()?.iter().any(|folder| {
-                            let folder = folder.trim_matches('/');
-                            folder.is_empty()
-                                || row.folder() == folder
-                                || row.folder().starts_with(&format!("{folder}/"))
+                        // Null (for example `this.file.folder` without a base
+                        // file) is no folder, so it matches nothing; only an
+                        // explicit empty string is the vault root.
+                        "inFolder" => values()?.iter().any(|value| match value {
+                            Value::Null => false,
+                            value => {
+                                let text = value.text();
+                                let folder = text.trim_matches('/');
+                                folder.is_empty()
+                                    || row.folder() == folder
+                                    || row.folder().starts_with(&format!("{folder}/"))
+                            }
                         }),
                         "hasLink" => texts()?.iter().any(|target| {
                             let target = target.trim().trim_end_matches(".md");
@@ -1864,6 +1871,10 @@ pub struct QueryRequest {
     /// The `.base` file's text; absent for the automatic base.
     #[serde(default)]
     pub base: Option<String>,
+    /// The `.base` file's vault path, which `this` refers to. Absent when
+    /// the caller does not know it: `this` is then null.
+    #[serde(default)]
+    pub path: Option<String>,
     #[serde(default)]
     pub view: usize,
     pub now_ms: i64,
@@ -1876,7 +1887,13 @@ pub fn query_json(request: &str) -> Result<String, String> {
     let request: QueryRequest =
         serde_json::from_str(request).map_err(|error| format!("invalid request: {error}"))?;
     let base = match &request.base {
-        Some(source) => Base::parse(source)?,
+        Some(source) => {
+            let base = Base::parse(source)?;
+            match &request.path {
+                Some(path) => base.with_path(path),
+                None => base,
+            }
+        }
         None => Base::automatic(&request.notes),
     };
     let result = base.query(request.view, &request.notes, request.now_ms);

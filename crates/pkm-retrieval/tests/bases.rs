@@ -807,3 +807,19 @@ fn a_property_on_this_is_null() {
     assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
     assert_eq!(result.total, views_vault().len());
 }
+
+#[test]
+fn in_folder_of_null_matches_nothing_and_the_empty_string_is_the_root() {
+    let total = |filter: &str| {
+        let source = format!("filters: '{filter}'\nviews:\n  - type: table\n    name: T\n");
+        let result = Base::parse(&source).unwrap().query(0, &views_vault(), NOW);
+        assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+        result.total
+    };
+    // Null is no folder, including this.file.folder without a base file.
+    assert_eq!(total("file.inFolder(null)"), 0);
+    assert_eq!(total("file.inFolder(this.file.folder)"), 0);
+    // Only an explicit empty string is the vault root.
+    assert_eq!(total("file.inFolder(\"\")"), views_vault().len());
+    assert_eq!(total("file.inFolder(\"Views\")"), 3);
+}

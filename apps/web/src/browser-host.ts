@@ -239,7 +239,8 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
         }
       }
       try {
-        return core.queryBase(source, view, Date.now() + offset, notes);
+        // A saved base passes its path so `this` refers to it.
+        return core.queryBase(source, view, Date.now() + offset, notes, base ?? undefined);
       } catch (error) {
         throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
       }

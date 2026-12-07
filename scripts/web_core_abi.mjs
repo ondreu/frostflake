@@ -171,6 +171,15 @@ assert.equal(`${baseResults.join("\n")}\n`,
   readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases.json", import.meta.url), "utf8"),
   "WASM base results differ from the native golden JSON");
 assert.deepEqual(callRaw("pkm_query_base", JSON.stringify({ base: "filters: [\n", now_ms: 0, notes: [] }))[0], 5);
+// A saved base's path gives `this` its file: this.file.folder is "Views".
+const [thisCode, thisResult] = callRaw("pkm_query_base", JSON.stringify({
+  base: "formulas:\n  folder: 'this.file.folder'\nviews:\n  - type: table\n    name: T\n    order: [formula.folder]\n",
+  path: "Views/Projects.base",
+  now_ms: 0,
+  notes: [{ path: "Views/Kanban.md", size: 0, mtime_ms: null, text: "" }],
+}));
+assert.equal(thisCode, 0, JSON.stringify(thisResult));
+assert.equal(thisResult.groups[0].rows[0].cells[0], "Views");
 // The presets a new vault starts from, as the desktop offers them.
 wasm.pkm_profile_presets();
 const presets = JSON.parse(new TextDecoder().decode(

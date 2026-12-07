@@ -88,7 +88,7 @@ export type Core = {
    * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
    * is the local wall-clock time. Throws `{message}` in words.
    */
-  queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[]): BaseResult;
+  queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): BaseResult;
   /** A sheet's grid (CSV text), or `{error}` in words. */
   sheet(source: string): SheetGrid;
   /** One byte patch for a cell edit, or null when nothing changes; throws `{message}`. */
@@ -194,8 +194,11 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw { code: output?.code ?? "invalid_request" };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
-    queryBase(base, view, nowMs, notes) {
-      const request = new TextEncoder().encode(JSON.stringify({ base, view, now_ms: nowMs, notes }));
+    queryBase(base, view, nowMs, notes, path) {
+      // `path` is the saved base's vault path, which `this` refers to; the
+      // automatic view has none and sends none.
+      const body = path === undefined ? { base, view, now_ms: nowMs, notes } : { base, path, view, now_ms: nowMs, notes };
+      const request = new TextEncoder().encode(JSON.stringify(body));
       const status = withInputs([request], ([ptr, len]) => wasm.pkm_query_base(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: output?.message ?? "The base could not be evaluated." };
