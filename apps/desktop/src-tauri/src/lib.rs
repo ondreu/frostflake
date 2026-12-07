@@ -1,10 +1,11 @@
 use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
-use pkm_sync_native::{ConflictCopy, FileStateStore, SyncConfig, SyncService, SyncStatus};
+use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ListKind, ListPage, NoteTypes,
-    RecoveryReport, RecoverySummary, SearchPage, Vault, VaultError,
+    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, ListKind,
+    ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage,
+    Vault, VaultError,
 };
 use serde::Serialize;
 
@@ -195,7 +196,95 @@ async fn sync_conflicts(
     session: tauri::State<'_, Session>,
 ) -> Result<Vec<ConflictCopy>, CommandError> {
     let vault = Arc::clone(&session.vault);
-    vault_task(move || pkm_sync_native::conflict_copies(&vault)).await
+    vault_task(move || vault.conflict_copies()).await
+}
+
+/// A conflict copy beside its note, for review.
+#[derive(Serialize)]
+struct ConflictComparison {
+    copy_revision: String,
+    /// `None` when the note no longer exists.
+    note_revision: Option<String>,
+    /// `compare_json` of the note and the copy, or `None` when either is
+    /// not UTF-8 text (an image, a PDF).
+    comparison: Option<String>,
+}
+
+fn parse_revision(revision: &str) -> Result<Revision, CommandError> {
+    revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })
+}
+
+/// Reads a conflict copy and its note and compares them line by line when
+/// both are text.
+#[tauri::command]
+async fn compare_conflict(
+    session: tauri::State<'_, Session>,
+    copy: String,
+) -> Result<ConflictComparison, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let note_path =
+            pkm_core::paths::conflict_note(&copy).ok_or(VaultError::NotAConflictCopy)?;
+        let copy = vault.sync_read(&copy)?;
+        let note = match vault.sync_read(&note_path) {
+            Ok(note) => Some(note),
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let text = |bytes: &[u8]| std::str::from_utf8(bytes).ok().map(str::to_owned);
+        let comparison = match (note.as_deref().map(text), text(&copy)) {
+            (None, Some(copy)) => Some(pkm_core::compare::compare_json("", &copy)),
+            (Some(Some(note)), Some(copy)) => Some(pkm_core::compare::compare_json(&note, &copy)),
+            _ => None,
+        };
+        Ok(ConflictComparison {
+            copy_revision: Revision::of(&copy).to_string(),
+            note_revision: note.map(|note| Revision::of(&note).to_string()),
+            comparison,
+        })
+    })
+    .await
+}
+
+/// Keeps the note (`keep` = `note`), takes the copy's version into it
+/// (`copy`), or restores an orphan copy as its note (`restore`). The
+/// version not kept goes to `Conflicts/Resolved/`.
+#[tauri::command]
+async fn resolve_conflict(
+    session: tauri::State<'_, Session>,
+    copy: String,
+    copy_revision: String,
+    keep: String,
+    note_revision: Option<String>,
+) -> Result<ResolveReceipt, CommandError> {
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let copy_revision = parse_revision(&copy_revision)?;
+    let note_revision = note_revision.as_deref().map(parse_revision).transpose()?;
+    let resolution = match (keep.as_str(), note_revision) {
+        ("note", note_revision) => Resolution::KeepNote { note_revision },
+        ("copy", Some(note_revision)) => Resolution::UseCopy { note_revision },
+        ("restore", None) => Resolution::RestoreNote,
+        _ => {
+            return Err(CommandError::Failed {
+                code: "invalid_request",
+                message: "Keep the note, use the copy with the note's revision, or restore an orphan copy.".into(),
+            });
+        }
+    };
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.resolve_conflict(&copy, copy_revision, resolution)).await;
+    session.wrote();
+    result
 }
 
 /// The note's edit units as JSON, the same as the web build computes.
@@ -261,7 +350,13 @@ fn plan_canvas_edit(
     height: Option<f64>,
     text: Option<String>,
 ) -> String {
-    let edit = pkm_core::canvas::CardEdit { x, y, width, height, text };
+    let edit = pkm_core::canvas::CardEdit {
+        x,
+        y,
+        width,
+        height,
+        text,
+    };
     pkm_core::canvas::card_edit_json(&source, &id, &edit)
 }
 
@@ -308,7 +403,9 @@ async fn resolve_link(
     let vault = Arc::clone(&session.vault);
     vault_task(move || {
         let paths = vault.list_paths()?;
-        Ok(pkm_retrieval::links::resolve_wikilink(paths, &source, &target))
+        Ok(pkm_retrieval::links::resolve_wikilink(
+            paths, &source, &target,
+        ))
     })
     .await
 }
@@ -459,7 +556,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         resolve_link,
         query_base,
         sync_status,
-        sync_conflicts
+        sync_conflicts,
+        compare_conflict,
+        resolve_conflict
     ])
 }
 

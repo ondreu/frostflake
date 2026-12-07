@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BaseResult, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SheetGrid, Snapshot, Unit } from "../../../packages/ui/src/host";
+import type { BaseResult, ConflictCopy, ConflictComparison, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SheetGrid, Snapshot, Unit } from "../../../packages/ui/src/host";
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -27,6 +27,19 @@ export const tauriHost: NoteHost = {
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
   },
   resolveLink: (source, target) => invoke<LinkTarget | null>("resolve_link", { source, target }),
+  listConflicts: () => invoke<ConflictCopy[]>("sync_conflicts"),
+  async compareConflict(copy) {
+    const result = await invoke<{ copy_revision: string; note_revision: string | null; comparison: string | null }>(
+      "compare_conflict", { copy });
+    const parsed = result.comparison === null ? null : JSON.parse(result.comparison) as { lines?: ConflictComparison["lines"] };
+    return {
+      copy_revision: result.copy_revision, note_revision: result.note_revision,
+      text: parsed !== null, lines: parsed?.lines ?? null,
+    };
+  },
+  resolveConflict: (copy, copyRevision, keep, noteRevision) =>
+    invoke<{ resolved_to?: string; note_revision: string }>("resolve_conflict",
+      { copy, copyRevision, keep, noteRevision: noteRevision ?? null }),
   async planCanvasEdit(source, edit) {
     const plan = JSON.parse(await invoke<string>("plan_canvas_edit", {
       source, id: edit.id, x: edit.x ?? null, y: edit.y ?? null, width: edit.width ?? null,

@@ -646,6 +646,10 @@ fn a_conflict_copy_name_gives_its_note() {
         ("Notes/README", "deadbeef"),
     ] {
         assert_eq!(copy_origin(&copy_name(note, tag)).as_deref(), Some(note));
+        assert_eq!(
+            pkm_core::paths::conflict_note(&copy_name(note, tag)).as_deref(),
+            Some(note)
+        );
     }
     for name in [
         "Plan.md",

@@ -48,6 +48,12 @@ const noCore: Core = {
   planCanvasEdit() {
     throw new Error("the sync worker does not edit notes");
   },
+  conflicts() {
+    throw new Error("the sync worker does not list conflicts");
+  },
+  compare() {
+    throw new Error("the sync worker does not compare notes");
+  },
 };
 
 let runner: Promise<SyncRunner> | null = null;

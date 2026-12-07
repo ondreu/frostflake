@@ -370,6 +370,44 @@ pub fn resolve_link(request: &[u8]) -> (i32, String) {
     }
 }
 
+/// The conflict copies among `paths` (a JSON list), each with its note
+/// and whether that note is among them; the same rule as native devices
+/// ([`pkm_core::paths::conflict_note`]). Hidden paths are skipped.
+pub fn conflicts(request: &[u8]) -> (i32, String) {
+    let Ok(paths) = serde_json::from_slice::<Vec<String>>(request) else {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        );
+    };
+    let visible = |path: &&String| !path.split('/').any(|part| part.starts_with('.'));
+    let known: std::collections::BTreeSet<&str> =
+        paths.iter().filter(visible).map(String::as_str).collect();
+    let mut copies: Vec<serde_json::Value> = paths
+        .iter()
+        .filter(visible)
+        .filter_map(|path| {
+            let note = pkm_core::paths::conflict_note(path)?;
+            Some(serde_json::json!({
+                "copy": path,
+                "note_exists": known.contains(note.as_str()),
+                "note": note,
+            }))
+        })
+        .collect();
+    copies.sort_by(|a, b| a["copy"].as_str().cmp(&b["copy"].as_str()));
+    (status::OK, serde_json::Value::Array(copies).to_string())
+}
+
+/// Compares a note and its conflict copy line by line
+/// ([`pkm_core::compare::compare_json`]).
+pub fn compare(note: &[u8], copy: &[u8]) -> (i32, String) {
+    match (std::str::from_utf8(note), std::str::from_utf8(copy)) {
+        (Ok(note), Ok(copy)) => (status::OK, pkm_core::compare::compare_json(note, copy)),
+        _ => (status::INVALID_UTF8, String::new()),
+    }
+}
+
 thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -662,6 +700,35 @@ pub unsafe extern "C" fn pkm_resolve_link(ptr: *const u8, len: usize) -> i32 {
 pub unsafe extern "C" fn pkm_graph(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = graph(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Lists conflict copies; the input is a JSON list of paths.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_conflicts(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = conflicts(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Compares a note (first input) with its conflict copy (second input).
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_compare(
+    note_ptr: *const u8,
+    note_len: usize,
+    copy_ptr: *const u8,
+    copy_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe { compare(input(note_ptr, note_len), input(copy_ptr, copy_len)) };
     set_result(json.into_bytes());
     code
 }

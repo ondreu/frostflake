@@ -588,6 +588,72 @@ async function scenario(kind, url, workspace) {
   for (const path of [LINKS, TARGET]) await page.evaluate((path) => window.pkmSpike.store.remove(path), path);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // Conflict copies: Settings → Sync compares each with its note; keeping
+  // the note or using the copy puts the version not kept in
+  // Conflicts/Resolved/ (visible, synced), byte for byte; an orphan copy is
+  // restored as its note; a copy changed after comparing is compared again
+  // and nothing is written.
+  const PLAN = "Daily/Plan.md";
+  const planText = encode("﻿# Plan\r\n\r\nCheck the pump.\r\n");
+  const copyA = "Daily/Plan (conflict, X13 2026-12-06 14.03).md";
+  const copyAText = encode("﻿# Plan\r\n\r\nCheck the valve.\r\n");
+  const copyB = "Daily/Plan (conflict 3f9edc47).md";
+  const copyBText = encode("# Plan\n\nOrder filters.\n");
+  const orphan = "Gone (conflict, Phone 2026-12-06 09.00).md";
+  const orphanText = encode("# Gone\n");
+  for (const [path, bytes] of [[PLAN, planText], [copyA, copyAText], [copyB, copyBText], [orphan, orphanText]]) {
+    await putExternal(page, path, bytes);
+  }
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  const openSync = async () => {
+    await page.getByRole("button", { name: "Settings" }).click();
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await dialog.getByRole("button", { name: "Sync" }).click();
+    return dialog;
+  };
+  let dialog = await openSync();
+  await dialog.getByRole("heading", { name: "3 changes to review" }).waitFor();
+  const review = (copy) => dialog.locator(".sync-conflicts li").filter({ hasText: copy });
+  await review(copyA).locator(".conflict-name").click();
+  await dialog.locator(".compare-note", { hasText: "Check the pump." }).waitFor();
+  assert.equal(await dialog.locator(".compare-copy").textContent(), "CopyCheck the valve.");
+  // The copy changes after comparing: nothing is written, the new text is shown.
+  const copyAChanged = encode("﻿# Plan\r\n\r\nCheck the valve twice.\r\n");
+  await putExternal(page, copyA, copyAChanged);
+  await review(copyA).getByRole("button", { name: "Use the copy" }).click();
+  await dialog.getByText("The note or the copy changed since they were compared. Here they are again.").waitFor();
+  await dialog.locator(".compare-copy", { hasText: "Check the valve twice." }).waitFor();
+  await waitForBytes(page, PLAN, planText);
+  await review(copyA).getByRole("button", { name: "Use the copy" }).click();
+  const resolvedA = "Conflicts/Resolved/Plan (conflict, X13 2026-12-06 14.03).md";
+  await dialog.getByText(`${PLAN} now has the copy's version. Its previous version is in ${resolvedA}.`).waitFor();
+  await waitForBytes(page, PLAN, copyAChanged);
+  await waitForBytes(page, resolvedA, planText);
+  // Keeping the note leaves it unchanged; the copy's version is kept too.
+  await dialog.getByRole("heading", { name: "2 changes to review" }).waitFor();
+  await review(copyB).locator(".conflict-name").click();
+  await review(copyB).getByRole("button", { name: "Keep the note" }).click();
+  const resolvedB = "Conflicts/Resolved/Plan (conflict 3f9edc47).md";
+  await dialog.getByText(`Kept ${PLAN}. The copy's version is in ${resolvedB}.`).waitFor();
+  await waitForBytes(page, PLAN, copyAChanged);
+  await waitForBytes(page, resolvedB, copyBText);
+  // A copy whose note is gone is restored as the note; the list empties.
+  await review(orphan).locator(".conflict-name").click();
+  await review(orphan).getByRole("button", { name: "Restore as the note" }).click();
+  await dialog.getByText("Restored Gone.md from the copy.").waitFor();
+  await waitForBytes(page, "Gone.md", orphanText);
+  assert.equal(await dialog.locator(".sync-conflicts").count(), 0);
+  const afterReview = await page.evaluate(() => window.pkmSpike.store.list());
+  for (const path of [copyA, copyB, orphan]) assert.ok(!afterReview.includes(path), afterReview.join(", "));
+  // The explorer no longer lists the copies.
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(`nav[aria-label="Files"] button[title="${copyB}"]`).count(), 0);
+  for (const path of [PLAN, "Gone.md", resolvedA, resolvedB]) {
+    await page.evaluate((path) => window.pkmSpike.store.remove(path), path);
+  }
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   // An Excalidraw note is drawn read-only from its packed data; images are
   // named as not shown; there is no text editor; nothing is written.
   const DRAWING = "Data/Pump.excalidraw.md";

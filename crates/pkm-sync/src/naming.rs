@@ -7,6 +7,16 @@ use crate::ids::FileId;
 
 pub use pkm_core::paths::path_key;
 
+/// Whether sync carries a path: no part of it is hidden (starts with a
+/// dot), so `.obsidian/`, `.trash/`, and `.git/` stay on each device. Every
+/// replica applies the same rule, so a browser and a native device agree.
+pub fn syncable(path: &str) -> bool {
+    !path.is_empty()
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.'))
+}
+
 /// `Folder/Name (n).ext` for `Folder/Name.ext`.
 fn numbered(path: &str, suffix: &str) -> String {
     let (folder, name) = match path.rfind('/') {
@@ -60,7 +70,8 @@ pub fn conflict_origin(path: &str) -> Option<String> {
         None => ("", path),
     };
     let start = name.rfind(" (conflict, ")?;
-    let end = start + name[start..].find(')')?;
+    // The last `)`: a device label may hold one (`X13)`).
+    let end = start + name[start..].rfind(')')?;
     let (stem, rest) = (&name[..start], &name[end + 1..]);
     if stem.is_empty() || !(rest.is_empty() || rest.starts_with('.')) {
         return None;
@@ -111,8 +122,24 @@ mod tests {
         for path in ["Notes/Valves.md", "Plan", "a.b/Photo.tar.gz", ".hidden"] {
             let copy = conflict_copy(path, "X13 2026-12-06 14.03", &taken);
             assert_eq!(conflict_origin(&copy).as_deref(), Some(path), "{copy}");
+            assert_eq!(
+                pkm_core::paths::conflict_note(&copy).as_deref(),
+                Some(path),
+                "{copy}"
+            );
         }
         let mut taken = BTreeSet::new();
+        // A device name with a parenthesis still names its note.
+        let odd = conflict_copy("Daily/Plan.md", "X13) 2026-12-06 14.03", &BTreeSet::new());
+        assert_eq!(
+            conflict_origin(&odd).as_deref(),
+            Some("Daily/Plan.md"),
+            "{odd}"
+        );
+        assert_eq!(
+            pkm_core::paths::conflict_note(&odd).as_deref(),
+            Some("Daily/Plan.md")
+        );
         taken.insert(path_key(&conflict_copy("Note.md", "X13", &taken)));
         let second = conflict_copy("Note.md", "X13", &taken);
         assert_eq!(conflict_origin(&second).as_deref(), Some("Note.md"));

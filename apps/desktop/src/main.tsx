@@ -12,7 +12,8 @@ createRoot(document.getElementById("root")!).render(
     status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
     settings={(context) => [{
       id: "sync", name: "Sync", icon: "sync",
-      render: () => <SyncSettings open={context.openPath} busy={context.busy} />,
+      render: () => <SyncSettings open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
+        refreshFiles={context.refreshFiles} />,
     }]}
     panels={(context) => (
     <>

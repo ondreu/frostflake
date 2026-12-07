@@ -235,15 +235,46 @@ try {
   await window.click(await window.css(".sync-state"));
   await window.until("return document.querySelector('dialog.settings[open] .sync-conflicts li') !== null");
   await window.until("return document.querySelector('.sync-summary')?.textContent === 'Synced'");
-  const copy = await window.run("return document.querySelector('.sync-conflicts li button').textContent");
+  const copy = await window.run("return document.querySelector('.sync-conflicts .conflict-name small').textContent");
   assert.match(copy, /^Daily\/2026-12-05 \(conflict, desktop, .*\)\.md$/);
   assert.deepEqual(await readFile(join(desktop, copy)), desktopVersion);
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
-  await window.click(await window.css(".sync-conflicts li button"));
+  // Comparing shows the differing lines by version; opening the copy closes Settings.
+  await window.click(await window.css(".sync-conflicts .conflict-name"));
+  await window.until("return document.querySelector('.compare-note') !== null");
+  const compared = await window.run("return [...document.querySelectorAll('.compare li')]"
+    + ".filter((li) => li.className !== 'compare-same' && li.className !== 'compare-gap')"
+    + ".map((li) => li.className + ' ' + li.querySelector('.compare-text').textContent)");
+  assert.ok(compared.some((line) => line.startsWith("compare-note ") && line.includes("Draft the outline tomorrow")), compared);
+  assert.ok(compared.some((line) => line.startsWith("compare-copy ") && !line.includes("tomorrow")), compared);
+  await window.click(await window.button("Open the copy"));
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]", copy);
   assert.equal(await window.run("return document.querySelector('dialog.settings[open]')"), null);
-  syncLaptop();
+  // Using the copy: the note takes its exact bytes, the note's previous
+  // version goes to Conflicts/Resolved/ (synced, visible), the pill
+  // clears, and the laptop gets both and loses the copy.
+  await window.click(await window.css(".sync-state"));
+  await window.click(await window.css(".sync-conflicts .conflict-name"));
+  await window.until("return document.querySelector('.compare-note') !== null");
+  await window.click(await window.button("Use the copy"));
+  await window.until("return [...document.querySelectorAll('.sync-settings-view [role=status]')]"
+    + ".some((element) => element.textContent.includes(\"now has the copy's version\"))");
+  assert.deepEqual(await readFile(join(desktop, DAILY)), desktopVersion);
+  const resolved = join("Conflicts/Resolved", copy.split("/").pop());
+  assert.deepEqual(await readFile(join(desktop, resolved)), encode(daily));
+  await assert.rejects(readFile(join(desktop, copy)));
+  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  // The pill can read Synced before the round that sends the review starts.
+  for (let tries = 0; ; tries += 1) {
+    syncLaptop();
+    if ((await readFile(join(laptop, DAILY))).equals(desktopVersion)) break;
+    assert.ok(tries < 40, "the laptop did not receive the reviewed note");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.deepEqual(await readFile(join(laptop, resolved)), encode(daily));
+  await assert.rejects(readFile(join(laptop, copy)));
   assert.deepEqual(await files(desktop), await files(laptop));
+  await window.run("document.querySelector('dialog.settings[open]')?.close()");
 
   // 6. A file over the 1 MiB limit stays on this device and Settings → Sync says so.
   await window.click(await window.css(".sync-state"));
@@ -254,7 +285,7 @@ try {
   assert.equal((await files(laptop))["Research/recording.wav"], undefined);
 
   console.log(`Desktop sync checks passed: first pull, edits both ways, auto-reload in ${noticed.toFixed(2)} s, `
-    + "offline pill, conflict copy listed in Settings and opened, file over the size limit listed.");
+    + "offline pill, conflict copy compared, opened, and resolved with its version (the note's old version in Conflicts/Resolved on both devices, the copy gone), file over the size limit listed.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   server?.kill("SIGKILL");

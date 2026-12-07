@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { ConflictReview, conflictStore, reviewLabel, useConflicts } from "../../../packages/ui/src/conflict-review";
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
 import { useSettings } from "../../../packages/ui/src/settings";
+import { tauriHost } from "./tauri-host";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {
@@ -20,8 +22,6 @@ export type SyncStatus = {
   recent_conflicts: { copy: string; note: string; seconds_ago: number }[];
   too_large: string[];
 };
-
-type ConflictCopy = { copy: string; note: string; note_exists: boolean };
 
 const POLL_MS = 2000;
 
@@ -53,11 +53,14 @@ function ago(seconds: number | null): string {
   return `${Math.floor(seconds / 3600)} h ago`;
 }
 
-type SyncView = { status: SyncStatus | null; conflicts: ConflictCopy[]; error: string };
+type SyncView = { status: SyncStatus | null; error: string };
+
+/** Conflict copies in the vault, read again after each sync round and each review. */
+export const conflicts = conflictStore(() => tauriHost.listConflicts());
 
 /** Polls the embedded sync service once for the whole window. */
 const store = (() => {
-  let view: SyncView = { status: null, conflicts: [], error: "" };
+  let view: SyncView = { status: null, error: "" };
   const listeners = new Set<() => void>();
   let timer: number | undefined;
   let rounds: number | null = null;
@@ -70,7 +73,8 @@ const store = (() => {
       const status = await invoke<SyncStatus | null>("sync_status");
       if (status && rounds !== status.rounds) {
         rounds = status.rounds;
-        set({ status, conflicts: await invoke<ConflictCopy[]>("sync_conflicts"), error: "" });
+        await conflicts.refresh();
+        set({ status, error: "" });
       } else {
         set({ status, error: "" });
       }
@@ -102,7 +106,8 @@ const useSync = () => useSyncExternalStore(store.subscribe, store.get);
  * nothing when the app runs without `--sync`.
  */
 export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; open: (path: string) => Promise<void> }) {
-  const { status, conflicts, error } = useSync();
+  const { status, error } = useSync();
+  const copies = useConflicts(conflicts);
   const pulled = useRef<number | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
@@ -120,17 +125,17 @@ export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; ope
 
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped";
-  const tone = conflicts.length || trouble || error ? "trouble" : status.state === "idle" && !status.pending ? "ok" : "busy";
+  const tone = copies.length || trouble || error ? "trouble" : status.state === "idle" && !status.pending ? "ok" : "busy";
   const detail = error || status.last_error || undefined;
-  const label = conflicts.length && !trouble
-    ? `${conflicts.length === 1 ? "1 change" : `${conflicts.length} changes`} to review`
-    : syncSummary(status);
+  const label = copies.length && !trouble ? reviewLabel(copies.length) : syncSummary(status);
   return <SyncPill tone={tone} label={label} detail={detail} state={status.state} />;
 }
 
 /** Settings → Sync: the details, files that stay here, and conflict copies. */
-export function SyncSettings({ open: openNote, busy }: { open: (path: string) => Promise<void>; busy: boolean }) {
-  const { status, conflicts, error } = useSync();
+export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
+  open: (path: string) => Promise<void>; busy: boolean; canWrite: boolean; refreshFiles: () => void;
+}) {
+  const { status, error } = useSync();
   const { close } = useSettings();
   const open = (path: string) => { close(); return openNote(path); };
   if (!status) {
@@ -161,28 +166,8 @@ export function SyncSettings({ open: openNote, busy }: { open: (path: string) =>
           <ul>{status.too_large.map((path) => <li key={path}>{path}</li>)}</ul>
         </details>
       )}
-      {conflicts.length > 0 && (
-        <>
-          <h3>Changes to review</h3>
-          <p>
-            Two devices changed the same words at the same time. The note keeps one version and a copy
-            keeps the other; nothing is deleted for you.
-          </p>
-          <ul className="sync-conflicts">
-            {conflicts.map((conflict) => (
-              <li key={conflict.copy}>
-                <button type="button" className="secondary" disabled={busy}
-                  onClick={() => void open(conflict.copy)}>{conflict.copy}</button>
-                {" of "}
-                {conflict.note_exists ? (
-                  <button type="button" className="secondary" disabled={busy}
-                    onClick={() => void open(conflict.note)}>{conflict.note}</button>
-                ) : <span>{conflict.note} (no longer exists)</span>}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
+        open={(path) => void open(path)} onChanged={refreshFiles} />
     </div>
   );
 }

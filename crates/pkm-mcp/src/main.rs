@@ -451,23 +451,14 @@ impl Server {
     }
 
     #[tool(
-        description = "List conflict copies in the readable part of the vault. When two devices changed the same note and the changes could not be merged, sync keeps one version in the note and the other in a copy named like `Note (conflict, DEVICE TIME).md` (with serverless sync, `Note (conflict 3f9edc47).md`). Each entry gives the copy, its note, and whether the note still exists. Show the user both versions; do not merge or delete them without the user's decision.",
+        description = "List conflict copies in the readable part of the vault. When two devices changed the same note and the changes could not be merged, sync keeps one version in the note and the other in a copy named like `Note (conflict, DEVICE TIME).md` (with serverless sync, `Note (conflict 3f9edc47).md`). Each entry gives the copy and its revision, its note, whether the note still exists, and the note's revision. Copies already reviewed are in `Conflicts/Resolved/` and are not listed. Show the user both versions; do not merge or delete them without the user's decision. The user resolves a copy in the app (Settings → Sync), which keeps the version not chosen in `Conflicts/Resolved/`; to help, prepare a merged note with edit_note and let the user keep it there.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_sync_conflicts(&self) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
-        let mesh = matches!(self.sync, Some(Replica::Mesh(_)));
         let result = tokio::task::spawn_blocking(move || {
-            if mesh {
-                return pkm_mesh_native::conflict_copies(&vault).map(|conflicts| {
-                    let conflicts: Vec<_> = conflicts
-                        .into_iter()
-                        .map(|c| json!({"copy": c.copy, "note": c.note, "note_exists": c.note_exists}))
-                        .collect();
-                    json!({"conflicts": conflicts})
-                });
-            }
-            pkm_sync_native::conflict_copies(&vault)
+            vault
+                .conflict_copies()
                 .map(|conflicts| json!({"conflicts": conflicts}))
         })
         .await

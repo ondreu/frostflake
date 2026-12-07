@@ -13,34 +13,14 @@ use pkm_core::Revision;
 use pkm_mesh::disk::Disk;
 use pkm_vault_fs::{Vault, VaultError};
 
-/// A conflict copy the mesh made, found by its name.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConflictCopy {
-    /// The copy, which holds the version that lost the race.
-    pub copy: String,
-    /// The note it belongs to.
-    pub note: String,
-    /// Whether the note still exists (it may have been renamed or deleted).
-    pub note_exists: bool,
-}
+/// Conflict copies are found by name in the vault, the same for server
+/// sync and the mesh; see [`Vault::conflict_copies`].
+pub use pkm_vault_fs::ConflictCopy;
 
-/// The mesh's conflict copies among the files `vault` may read, sorted by
-/// path. Reads only the folder, so it never waits for a session.
+/// The conflict copies among the files `vault` may read, sorted by path:
+/// those of server sync and of the mesh alike.
 pub fn conflict_copies(vault: &Vault) -> Result<Vec<ConflictCopy>, VaultError> {
-    let files = vault.sync_list()?;
-    let paths: std::collections::BTreeSet<&str> =
-        files.iter().map(|(path, _)| path.as_str()).collect();
-    Ok(files
-        .iter()
-        .filter_map(|(path, _)| {
-            let note = pkm_mesh::copy_origin(path)?;
-            Some(ConflictCopy {
-                copy: path.clone(),
-                note_exists: paths.contains(note.as_str()),
-                note,
-            })
-        })
-        .collect())
+    vault.conflict_copies()
 }
 
 /// A vault folder as the mesh sees it.

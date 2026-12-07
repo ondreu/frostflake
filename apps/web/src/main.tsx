@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import fixture from "../../../scripts/fixtures/web_fixture.json";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
+import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
+import type { NoteHost } from "../../../packages/ui/src/host.ts";
+import { useSettings } from "../../../packages/ui/src/settings.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -61,10 +64,12 @@ function syncSummary(status: SyncStatus): string {
 }
 
 /** The top-bar pill: synced or not, and the error when there is one. */
-function WebSyncPill({ note, open, refreshFiles }: {
+function WebSyncPill({ note, open, refreshFiles, conflicts }: {
   note: { path: string } | undefined; open: (path: string) => Promise<void>; refreshFiles: () => void;
+  conflicts: ConflictStore;
 }) {
   const status = useWebSync();
+  const copies = useConflicts(conflicts);
   const seen = useRef<{ pulled: number; sequence: number } | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
@@ -73,23 +78,29 @@ function WebSyncPill({ note, open, refreshFiles }: {
     const before = seen.current;
     seen.current = { pulled: status.pulled, sequence: status.server_sequence };
     // Pulled changes may add or remove files, or change the open note.
-    if (!before || before.sequence !== status.server_sequence) refreshFiles();
+    if (!before || before.sequence !== status.server_sequence) {
+      refreshFiles();
+      void conflicts.refresh();
+    }
     if (before && status.pulled > before.pulled && noteRef.current) void open(noteRef.current.path);
-  }, [status, open, refreshFiles]);
+  }, [status, open, refreshFiles, conflicts]);
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped" || Boolean(status.last_error);
-  const tone = trouble ? "trouble" : status.other_tab || (status.state === "idle" && !status.pending) ? "ok" : "busy";
-  return <SyncPill tone={tone} label={syncSummary(status)} detail={status.last_error || undefined} state={status.state} />;
+  const tone = trouble || copies.length ? "trouble"
+    : status.other_tab || (status.state === "idle" && !status.pending) ? "ok" : "busy";
+  const label = copies.length && !trouble ? reviewLabel(copies.length) : syncSummary(status);
+  return <SyncPill tone={tone} label={label} detail={status.last_error || undefined} state={status.state} />;
 }
 
 /** Settings → Sync: a form, then the state in words. */
-function SyncSettingsView({ store }: { store: NoteStore }) {
+function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles }: {
+  store: NoteStore; host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean;
+  refreshFiles: () => void;
+}) {
+  const { close } = useSettings();
   const [settings, setSettings] = useState<SyncSettings>({ server: "", vault_id: "", device: "Browser", token: "", key: "" });
   const status = useWebSync();
   const [message, setMessage] = useState("");
-  if (!(store instanceof OpfsStore)) {
-    return <p className="instruction">Sync needs this browser's private file storage (OPFS), which it does not offer here.</p>;
-  }
   async function start() {
     const trimmed = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.trim()])) as SyncSettings;
     const problem = syncProblem(trimmed);
@@ -125,6 +136,8 @@ function SyncSettingsView({ store }: { store: NoteStore }) {
             </dl>
           )}
         </>
+      ) : !(store instanceof OpfsStore) ? (
+        <p className="instruction">Sync needs this browser's private file storage (OPFS), which it does not offer here.</p>
       ) : (
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
@@ -140,6 +153,8 @@ function SyncSettingsView({ store }: { store: NoteStore }) {
         </form>
       )}
       {message && <p role="alert">{message}</p>}
+      <ConflictReview host={host} store={conflicts} canWrite busy={busy}
+        open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
     </div>
   );
 }
@@ -178,14 +193,21 @@ try {
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
     { core, store, fallbackReason, persisted };
   const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite());
+  const conflicts = conflictStore(() => host.listConflicts());
+  void conflicts.refresh();
   Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });
   root.render(
     <Editor host={host} subtitle={subtitle}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
       status={(context) => (
-        <WebSyncPill note={context.note} open={context.openPath} refreshFiles={context.refreshFiles} />
+        <WebSyncPill note={context.note} open={context.openPath} refreshFiles={context.refreshFiles}
+          conflicts={conflicts} />
       )}
-      settings={() => [{ id: "sync", name: "Sync", icon: "sync", render: () => <SyncSettingsView store={store} /> }]} />,
+      settings={(context) => [{
+        id: "sync", name: "Sync", icon: "sync",
+        render: () => <SyncSettingsView store={store} host={host} conflicts={conflicts}
+          open={(path) => void context.openPath(path)} busy={context.busy} refreshFiles={context.refreshFiles} />,
+      }]} />,
   );
   // Test hooks for the automated checks; the UI above is the primary path.
   Object.assign(window, { pkmSpike: spike });

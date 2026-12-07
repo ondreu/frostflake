@@ -1,5 +1,6 @@
 pub mod blocks;
 pub mod canvas;
+pub mod compare;
 pub mod merge;
 pub mod paths;
 pub mod sheet;

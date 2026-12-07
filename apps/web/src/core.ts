@@ -25,6 +25,8 @@ type Exports = {
   pkm_canvas_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_resolve_link(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
+  pkm_conflicts(ptr: number, len: number): number;
+  pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
 };
 
 export type EditResult =
@@ -57,7 +59,7 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-import type { BaseResult, CanvasCardEdit, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
+import type { BaseResult, CanvasCardEdit, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
@@ -90,6 +92,10 @@ export type Core = {
   resolveLink(paths: string[], source: string, target: string): LinkTarget | null;
   /** The note graph over `notes`; throws `{message}`. */
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
+  /** The conflict copies among `paths`, by the same naming rule as native devices. */
+  conflicts(paths: string[]): ConflictCopy[];
+  /** The lines of a note and its conflict copy, marked by version; null when too long. */
+  compare(note: string, copy: string): ComparedLine[] | null;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -208,6 +214,19 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: "The link could not be followed." };
       return output as LinkTarget | null;
+    },
+    conflicts(paths) {
+      const request = new TextEncoder().encode(JSON.stringify(paths));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_conflicts(ptr, len));
+      if (status !== 0) throw { message: "The conflict copies could not be listed." };
+      return JSON.parse(new TextDecoder().decode(result())) as ConflictCopy[];
+    },
+    compare(note, copy) {
+      const inputs = [new TextEncoder().encode(note), new TextEncoder().encode(copy)];
+      const status = withInputs(inputs, ([np, nl, cp, cl]) => wasm.pkm_compare(np, nl, cp, cl));
+      if (status !== 0) throw { message: "The versions could not be compared." };
+      const output = JSON.parse(new TextDecoder().decode(result())) as { lines?: ComparedLine[] };
+      return output.lines ?? null;
     },
     planCanvasEdit(source, edit) {
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];

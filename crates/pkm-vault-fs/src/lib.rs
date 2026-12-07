@@ -21,6 +21,7 @@ mod bases;
 mod batch;
 mod canvases;
 mod check;
+mod conflicts;
 mod durable;
 mod link_update;
 #[cfg(target_os = "linux")]
@@ -51,6 +52,7 @@ pub use batch::{
 };
 pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
+pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
@@ -88,6 +90,8 @@ pub const CRASH_POINTS: &[&str] = &[
     "recovery_exchanged",
     "move_renamed",
     "move_link_updated",
+    "conflict_resolved_saved",
+    "conflict_note_written",
 ];
 
 #[inline]
@@ -137,6 +141,8 @@ pub enum VaultError {
     InvalidSheet(String),
     /// A canvas card edit that cannot be planned.
     Canvas(pkm_core::canvas::CanvasError),
+    /// The file is not a conflict copy that sync or the mesh made.
+    NotAConflictCopy,
     Io(io::Error),
     Edit(EditError),
 }
@@ -183,6 +189,8 @@ impl fmt::Display for VaultError {
                 item_id, message, ..
             } => write!(formatter, "item {item_id}: {message}; nothing was written"),
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
+            Self::NotAConflictCopy => formatter
+                .write_str("this file is not a conflict copy; its name has no (conflict …) part"),
             Self::InvalidBase(message) | Self::InvalidSheet(message) => {
                 formatter.write_str(message)
             }
@@ -230,6 +238,7 @@ impl VaultError {
             Self::AuditUnavailable => "audit_unavailable",
             Self::InvalidReason => "invalid_reason",
             Self::MoveUnavailable => "move_unavailable",
+            Self::NotAConflictCopy => "not_a_conflict_copy",
             Self::NoteType { code, .. } => code,
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",

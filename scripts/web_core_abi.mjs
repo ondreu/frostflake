@@ -105,6 +105,20 @@ assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["A/Spills.
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["Data/Parts.csv"], source: "x.md", target: "Data/Parts.csv#^b1" })),
   [0, { path: "Data/Parts.csv", block: "b1" }]);
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: [], source: "x.md", target: "Nope" })), [0, null]);
+// Conflict copies by name (server sync and mesh), never in hidden folders.
+assert.deepEqual(callRaw("pkm_conflicts", JSON.stringify([
+  "Daily/Plan.md", "Daily/Plan (conflict, X13 2026-12-06 14.03).md", "Gone (conflict 3f9edc47).md",
+  "Meeting (conflict resolution).md", ".trash/Plan (conflict, X13 2026-12-06 14.03).md",
+  "Conflicts/Resolved/Plan (conflict 3f9edc47).md",
+])), [0, [
+  { copy: "Daily/Plan (conflict, X13 2026-12-06 14.03).md", note: "Daily/Plan.md", note_exists: true },
+  { copy: "Gone (conflict 3f9edc47).md", note: "Gone.md", note_exists: false },
+]]);
+assert.equal(callRaw("pkm_conflicts", "{}")[0], 5);
+// A note and its copy line by line; line endings and the BOM are not differences.
+assert.deepEqual(callRaw("pkm_compare", "﻿# Plan\r\nCheck the pump.\r\n", "# Plan\nCheck the valve.\n"), [0, { lines: [
+  { side: "same", text: "# Plan" }, { side: "note", text: "Check the pump." }, { side: "copy", text: "Check the valve." },
+] }]);
 // The note graph: a resolved link, a ghost, and the JSON shape native tests check.
 assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", text: "[[B]] [[C]]" }, { path: "C.md", text: "" }] })),
   [0, {

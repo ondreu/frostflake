@@ -111,7 +111,34 @@ export interface NoteHost {
    * `Folder/Note`, `Note#Heading`, `Note#^block`, or `#Heading`.
    */
   resolveLink(source: string, target: string): Promise<LinkTarget | null>;
+  /** Conflict copies that sync or the mesh left beside notes, found by name. */
+  listConflicts(): Promise<ConflictCopy[]>;
+  /** A conflict copy and its note, read and, when both are text, compared line by line by the shared core. */
+  compareConflict(copy: string): Promise<ConflictComparison>;
+  /**
+   * Keeps the note (`note`), takes the copy's version into it (`copy`, with
+   * the note's revision), or restores a copy whose note is gone as the note
+   * (`restore`). The version not kept goes to `Conflicts/Resolved/`, a
+   * visible folder that syncs, so nothing is lost. Revision checked: throws
+   * `{kind: "conflict"}` when the note or the copy changed.
+   */
+  resolveConflict(copy: string, copyRevision: string, keep: "note" | "copy" | "restore", noteRevision?: string):
+    Promise<{ resolved_to?: string; note_revision: string }>;
 }
+
+/** A conflict copy and the note it belongs to. */
+export type ConflictCopy = { copy: string; note: string; note_exists: boolean; copy_revision?: string; note_revision?: string };
+
+/** One line of a comparison: in both versions, only in the note, or only in the copy. */
+export type ComparedLine = { side: "same" | "note" | "copy"; text: string };
+
+/**
+ * A copy beside its note. `text` is false when either is not UTF-8 text
+ * (an image, a PDF); `lines` is null then, or when the files are too long.
+ */
+export type ConflictComparison = {
+  copy_revision: string; note_revision: string | null; text: boolean; lines: ComparedLine[] | null;
+};
 
 /** Where a link leads: a vault path and, optionally, a heading or block in it. */
 export type LinkTarget = { path: string; heading?: string; block?: string };

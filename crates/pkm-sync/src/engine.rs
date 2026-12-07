@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     BlobId, Changes, Content, EnvelopeError, FileId, Heads, Metadata, Push, PushResult, Sequenced,
     VaultId, VaultKey, Version, VersionId,
-    naming::{Placed, conflict_copy, free_numbered, path_key, resolve_collisions},
+    naming::{Placed, conflict_copy, free_numbered, path_key, resolve_collisions, syncable},
     protocol::{open_content, open_metadata, seal_content, seal_metadata},
 };
 
@@ -492,6 +492,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             return Ok(()); // Our own push, coming back.
         }
         let metadata = open_metadata(self.key, self.vault, version)?;
+        if !syncable(&metadata.path) {
+            // A hidden path, pushed by an older device that carried them:
+            // this device keeps its own hidden files and ignores it.
+            return Ok(());
+        }
         let theirs = self.content(sequenced, &metadata).await?;
         report.pulled += 1;
         let local = self.local_revisions().await?;
@@ -709,7 +714,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     }
 
     async fn local_revisions(&self) -> Result<BTreeMap<String, String>, SyncError> {
-        Ok(self.replica.list().await?.into_iter().collect())
+        Ok(self
+            .replica
+            .list()
+            .await?
+            .into_iter()
+            .filter(|(path, _)| syncable(path))
+            .collect())
     }
 
     fn taken(&self, local: &BTreeMap<String, String>) -> BTreeSet<String> {

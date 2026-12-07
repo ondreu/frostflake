@@ -73,6 +73,75 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     async resolveLink(source, target) {
       return core.resolveLink(await this.listPaths(), source, target);
     },
+    async listConflicts() {
+      return core.conflicts(await store.list());
+    },
+    async compareConflict(copy) {
+      const path = core.conflicts([copy])[0]?.note;
+      if (!path) throw failed("not_a_conflict_copy", "This file is not a conflict copy.");
+      const copied = await store.read(copy);
+      const note = (await store.list()).includes(path) ? await store.read(path) : null;
+      const text = (bytes: Uint8Array) => {
+        try {
+          return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          return null;
+        }
+      };
+      const [noteText, copyText] = [note ? text(note.bytes) : "", text(copied.bytes)];
+      const comparable = noteText !== null && copyText !== null;
+      return {
+        copy_revision: copied.revision,
+        note_revision: note?.revision ?? null,
+        text: comparable,
+        lines: comparable ? core.compare(noteText, copyText) : null,
+      };
+    },
+    async resolveConflict(copy, copyRevision, keep, noteRevision) {
+      // Each step is revision checked; the version not kept is written to
+      // Conflicts/Resolved/ (visible, synced) before anything is removed.
+      const path = core.conflicts([copy])[0]?.note;
+      if (!path) throw failed("not_a_conflict_copy", "This file is not a conflict copy.");
+      const stale = (current: string) => ({ kind: "conflict", current_revision: current });
+      const copied = await store.read(copy);
+      if (copied.revision !== copyRevision) throw stale(copied.revision);
+      const paths = new Set(await store.list());
+      const note = paths.has(path) ? await store.read(path) : null;
+      const guard = async (step: () => Promise<void>) => {
+        try {
+          await step();
+        } catch (error) {
+          throw failed("storage_failed", `The conflict could not be resolved: ${describe(error)}`);
+        }
+      };
+      if (keep === "restore") {
+        if (note) throw failed("note_exists", "The note exists; keep it or use the copy instead.");
+        await guard(() => store.renameIf(copy, path, copyRevision));
+        onWrite();
+        return { note_revision: copyRevision };
+      }
+      if (keep === "copy" && !note) {
+        throw failed("not_found", "The note no longer exists; restore the copy as the note instead.");
+      }
+      if (note && (keep === "copy" || noteRevision !== undefined) && note.revision !== noteRevision) {
+        throw stale(note.revision);
+      }
+      const name = copy.split("/").pop()!;
+      const dot = name.lastIndexOf(".");
+      const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+      let resolved = `Conflicts/Resolved/${name}`;
+      for (let number = 2; paths.has(resolved); number += 1) resolved = `Conflicts/Resolved/${stem} (${number})${extension}`;
+      if (keep === "note") {
+        await guard(() => store.renameIf(copy, resolved, copyRevision));
+        onWrite();
+        return { resolved_to: resolved, note_revision: note?.revision ?? "" };
+      }
+      await guard(() => store.writeIf(resolved, note!.bytes, null));
+      await guard(() => store.writeIf(path, copied.bytes, note!.revision));
+      await guard(() => store.removeIf(copy, copyRevision));
+      onWrite();
+      return { resolved_to: resolved, note_revision: copyRevision };
+    },
     async planCanvasEdit(source, edit) {
       return core.planCanvasEdit(source, edit);
     },

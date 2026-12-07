@@ -381,7 +381,10 @@ impl Vault {
     }
 
     /// The folder and name of an existing file, without following links.
-    fn file_location<'path>(&self, path: &'path str) -> Result<(Dir, &'path OsStr), VaultError> {
+    pub(crate) fn file_location<'path>(
+        &self,
+        path: &'path str,
+    ) -> Result<(Dir, &'path OsStr), VaultError> {
         let mut components = Path::new(path).components();
         let Some(Component::Normal(name)) = components.next_back() else {
             return Err(VaultError::InvalidNotePath);
@@ -398,7 +401,10 @@ impl Vault {
 
     /// Like `file_location`, creating missing folders durably; the path was
     /// checked with `valid_sync_path`.
-    fn sync_location<'path>(&self, path: &'path str) -> Result<(Dir, &'path OsStr), VaultError> {
+    pub(crate) fn sync_location<'path>(
+        &self,
+        path: &'path str,
+    ) -> Result<(Dir, &'path OsStr), VaultError> {
         let path = Path::new(path);
         let mut components = path.components();
         let Some(Component::Normal(name)) = components.next_back() else {
@@ -421,7 +427,7 @@ impl Vault {
 }
 
 /// A path sync may use: names that are UTF-8 and not hidden, all the way.
-fn valid_sync_path(path: &str) -> Result<(), VaultError> {
+pub(crate) fn valid_sync_path(path: &str) -> Result<(), VaultError> {
     let path = Path::new(path);
     let valid = path.components().next().is_some()
         && path.components().all(|component| {
@@ -436,7 +442,7 @@ fn valid_sync_path(path: &str) -> Result<(), VaultError> {
 }
 
 /// A regular file's bytes, read without following a link.
-fn load_bytes(directory: &Dir, name: &OsStr) -> Result<(Vec<u8>, File), VaultError> {
+pub(crate) fn load_bytes(directory: &Dir, name: &OsStr) -> Result<(Vec<u8>, File), VaultError> {
     if !directory.symlink_metadata(name)?.is_file() {
         return Err(VaultError::NotRegularFile);
     }

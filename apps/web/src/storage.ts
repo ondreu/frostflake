@@ -20,6 +20,15 @@ export interface NoteStore {
   /** Unconditional import of exact bytes, used for fixtures and external changes. */
   put(path: string, bytes: Uint8Array): Promise<void>;
   remove(path: string): Promise<void>;
+  /**
+   * Moves `from`, if it still has the `expected` revision, to `to`, which
+   * must not exist; throws otherwise and changes nothing.
+   */
+  renameIf(from: string, to: string, expected: string): Promise<void>;
+  /** Writes `bytes` if the file still has the `expected` revision (null: must not exist); throws otherwise. */
+  writeIf(path: string, bytes: Uint8Array, expected: string | null): Promise<void>;
+  /** Removes the file if it still has the `expected` revision; throws otherwise. */
+  removeIf(path: string, expected: string): Promise<void>;
   /** Reads, checks the revision, and writes as one critical section. */
   edit(request: EditRequest): Promise<EditResult>;
 }
@@ -246,6 +255,50 @@ export class IndexedDbStore implements NoteStore {
   remove(path: string) {
     return this.transaction<void>("readwrite", (store, done) => {
       store.delete(path).onsuccess = () => done();
+    });
+  }
+
+  writeIf(path: string, bytes: Uint8Array, expected: string | null) {
+    segments(path);
+    return this.transaction<void>("readwrite", (store, done) => {
+      const get = store.get(path);
+      get.onsuccess = () => {
+        const current = get.result instanceof ArrayBuffer ? this.core.revision(new Uint8Array(get.result)) : null;
+        if (current !== expected) throw new Error(`${path} changed`);
+        store.put(bytes.slice().buffer, path).onsuccess = () => done();
+      };
+    });
+  }
+
+  removeIf(path: string, expected: string) {
+    segments(path);
+    return this.transaction<void>("readwrite", (store, done) => {
+      const get = store.get(path);
+      get.onsuccess = () => {
+        if (!(get.result instanceof ArrayBuffer) || this.core.revision(new Uint8Array(get.result)) !== expected) {
+          throw new Error(`${path} changed`);
+        }
+        store.delete(path).onsuccess = () => done();
+      };
+    });
+  }
+
+  renameIf(from: string, to: string, expected: string) {
+    segments(from);
+    segments(to);
+    // The checks and the move share one readwrite transaction.
+    return this.transaction<void>("readwrite", (store, done) => {
+      const get = store.get(from);
+      get.onsuccess = () => {
+        if (!(get.result instanceof ArrayBuffer)) throw new Error(`${from} does not exist`);
+        if (this.core.revision(new Uint8Array(get.result)) !== expected) throw new Error(`${from} changed`);
+        const target = store.getKey(to);
+        target.onsuccess = () => {
+          if (target.result !== undefined) throw new Error(`${to} exists`);
+          store.put(get.result, to);
+          store.delete(from).onsuccess = () => done();
+        };
+      };
     });
   }
 

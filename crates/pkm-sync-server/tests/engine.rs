@@ -775,3 +775,39 @@ fn files_over_the_size_limit_stay_on_their_device() {
         Some("small again\n")
     );
 }
+
+#[test]
+fn hidden_folders_stay_on_each_device() {
+    // A browser lists every stored file; the engine, not each replica,
+    // keeps `.trash/` and `.obsidian/` local, as native devices always did.
+    let world = World::new();
+    let (laptop, phone) = (world.device("Browser"), world.device("Phone"));
+    laptop.replica.put(DAILY, TEXT);
+    laptop
+        .replica
+        .put(".trash/Old (conflict, Phone 2026-12-06 14.03).md", "old\n");
+    laptop.replica.put(".obsidian/app.json", "{}");
+    laptop.replica.put("Notes/.hidden.md", "x\n");
+    let report = laptop.sync();
+    assert_eq!(report.pushed, 1);
+    phone.sync();
+    assert_eq!(phone.replica.snapshot().keys().collect::<Vec<_>>(), [DAILY]);
+    // Moving a synced file into the trash is a deletion elsewhere.
+    phone.replica.put("Spare.md", "spare\n");
+    phone.sync();
+    laptop.sync();
+    let bytes = laptop.replica.snapshot()["Spare.md"].clone();
+    laptop.replica.files.borrow_mut().remove("Spare.md");
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert(".trash/Spare.md".into(), bytes);
+    laptop.sync();
+    phone.sync();
+    assert!(phone.replica.text("Spare.md").is_none());
+    assert_eq!(
+        laptop.replica.text(".trash/Spare.md").as_deref(),
+        Some("spare\n")
+    );
+}
