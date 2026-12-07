@@ -50,6 +50,13 @@ export const tauriHost: NoteHost = {
     if (plan?.error) throw { message: plan.message };
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
   },
+  async planCanvasChanges(source, changes) {
+    const plan = JSON.parse(await invoke<string>("plan_canvas_changes", {
+      source, request: JSON.stringify({ ops: changes }),
+    }));
+    if (plan?.error) throw { message: plan.message };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
   async planCellEdit(source, row, column, value) {
     const plan = JSON.parse(await invoke<string>("plan_cell_edit", { source, row, column, value }));
     if (plan?.error) throw { message: plan.error };

@@ -139,6 +139,21 @@ struct EditCanvasCard {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ChangeCanvas {
+    /// Path to an existing .canvas file relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the canvas being changed.
+    expected_revision: String,
+    /// The changes, applied in order: each sees the ones before it (add a
+    /// node, then connect to it). A new node or edge needs an id that no
+    /// node or edge has.
+    ops: Vec<pkm_core::canvas::Change>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Search {
     query: String,
     /// Optional vault-relative folder; only notes under it are ranked.
@@ -376,6 +391,7 @@ impl Server {
             tool_router.remove_route("edit_note");
             tool_router.remove_route("set_cell");
             tool_router.remove_route("edit_canvas_card");
+            tool_router.remove_route("change_canvas");
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
@@ -551,7 +567,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, saved bases (kind base, .base files; evaluate them with query_base), sheets (kind sheet, .csv files; read them with read_sheet and change them with set_cell), and canvases (kind canvas, .canvas files in JSON Canvas 1.0; read_note returns their text and edit_canvas_card changes a card). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
+        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, saved bases (kind base, .base files; evaluate them with query_base), sheets (kind sheet, .csv files; read them with read_sheet and change them with set_cell), and canvases (kind canvas, .canvas files in JSON Canvas 1.0; read_note returns their text, edit_canvas_card changes a card, and change_canvas applies a list of changes). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_notes(
@@ -872,7 +888,7 @@ impl Server {
         if pkm_vault_fs::is_not_markdown_path(&edit.path) {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "not_a_note",
-                "message": "This is a canvas: change a card with edit_canvas_card.",
+                "message": "This is a canvas: change a card with edit_canvas_card, or several cards and connections with change_canvas.",
             })));
         }
         let Ok(revision) = edit.expected_revision.parse::<Revision>() else {
@@ -945,6 +961,51 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Canvas edit task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Change a .canvas file (JSON Canvas 1.0) in the test vault with a list of operations, applied in order and written as one edit: edit (id; x, y, width, height, or a text card's text), move (ids, dx, dy; a group also moves every node entirely inside it, nested groups included, and each node moves once), add (node: id, type text with text, file with file and an optional subpath starting with #, link with url, or group with an optional label; x, y, width, height; optional color \"1\" to \"6\" or #RRGGBB), remove (id: the node and every edge from or to it), connect (edge: id, fromNode, toNode; optional fromSide and toSide top, right, bottom, or left; fromEnd and toEnd none or arrow; label; color), and disconnect (id of an edge). Later operations see earlier ones, so you can add a node and connect to it. New nodes and edges are written in the file's own layout; key order, spacing, and other fields stay. Read the canvas with read_note first and choose ids that no node or edge has. A stale revision returns a conflict with the current revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, not_a_text_card), nothing is written. Returns the new revision and changed (false when the canvas already looked like this).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn change_canvas(
+        &self,
+        Parameters(input): Parameters<ChangeCanvas>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let ops = match input
+            .ops
+            .into_iter()
+            .map(pkm_core::canvas::Change::into_op)
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(ops) => ops,
+            Err(error) => {
+                return Ok(CallToolResult::structured_error(
+                    json!({"error": error.code(), "message": error.to_string()}),
+                ));
+            }
+        };
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .change_canvas(&input.path, revision, &ops, input.reason.as_deref())
+                .map(|receipt| {
+                    let mut value = serde_json::to_value(&receipt).unwrap_or_default();
+                    value["path"] = json!(input.path);
+                    value
+                })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Canvas change task failed", None))?;
         self.written(vault_result(result))
     }
 
@@ -1547,4 +1608,170 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOARD: &str = "{\n\t\"nodes\":[\n\t\t{\"id\":\"a\",\"type\":\"text\",\"text\":\"Pump\",\"x\":0,\"y\":0,\"width\":200,\"height\":60}\n\t],\n\t\"edges\":[]\n}\n";
+
+    fn server(root: &std::path::Path, allow_write: bool) -> Server {
+        Server::new(Vault::open(root).unwrap(), allow_write, None)
+    }
+
+    fn request(value: serde_json::Value) -> Parameters<ChangeCanvas> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[test]
+    fn change_canvas_is_offered_only_with_writes_and_describes_its_operations() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            !server(root.path(), false)
+                .tool_router
+                .has_route("change_canvas")
+        );
+        let writable = server(root.path(), true);
+        let tool = writable
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "change_canvas")
+            .unwrap();
+        let description = tool.description.unwrap_or_default();
+        for word in [
+            "edit",
+            "move",
+            "add",
+            "remove",
+            "connect",
+            "disconnect",
+            "conflict",
+        ] {
+            assert!(description.contains(word), "{word}");
+        }
+        let annotations = tool.annotations.unwrap();
+        assert_eq!(annotations.read_only_hint, Some(false));
+        assert_eq!(annotations.destructive_hint, Some(true));
+        // The schema names each operation and the JSON Canvas field names.
+        let schema = serde_json::to_string(&tool.input_schema).unwrap();
+        for word in [
+            "\"ops\"",
+            "\"disconnect\"",
+            "\"fromNode\"",
+            "\"subpath\"",
+            "\"dx\"",
+            "\"arrow\"",
+        ] {
+            assert!(schema.contains(word), "{word}: {schema}");
+        }
+    }
+
+    #[tokio::test]
+    async fn change_canvas_writes_one_patch_and_reports_errors_by_code() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Plant.canvas");
+        fs_write(&path, BOARD);
+        let server = server(root.path(), true);
+        let revision = Revision::of(BOARD.as_bytes()).to_string();
+
+        let result = server
+            .change_canvas(request(json!({
+                "path": "Plant.canvas",
+                "expected_revision": revision,
+                "ops": [
+                    {"op": "add", "node": {"id": "b", "type": "file", "file": "Pump.md",
+                        "x": 300, "y": 0, "width": 200, "height": 60}},
+                    {"op": "connect", "edge": {"id": "e", "fromNode": "a", "toNode": "b",
+                        "toEnd": "arrow"}},
+                    {"op": "move", "ids": ["a"], "dx": -20, "dy": 5},
+                ],
+                "reason": "test",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["changed"], true);
+        assert_eq!(value["path"], "Plant.canvas");
+        let changed = "{\n\t\"nodes\":[\n\t\t{\"id\":\"a\",\"type\":\"text\",\"text\":\"Pump\",\"x\":-20,\"y\":5,\"width\":200,\"height\":60},\n\t\t{\"id\":\"b\",\"type\":\"file\",\"file\":\"Pump.md\",\"x\":300,\"y\":0,\"width\":200,\"height\":60}\n\t],\n\t\"edges\":[\n\t\t{\"id\":\"e\",\"fromNode\":\"a\",\"toNode\":\"b\",\"toEnd\":\"arrow\"}\n\t]\n}\n";
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+        let current = Revision::of(changed.as_bytes()).to_string();
+        assert_eq!(value["revision"], current);
+
+        // A stale revision is a conflict; a failing operation writes nothing.
+        let stale = server
+            .change_canvas(request(json!({
+                "path": "Plant.canvas", "expected_revision": revision,
+                "ops": [{"op": "remove", "id": "b"}],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(
+            stale.structured_content.unwrap(),
+            json!({"error": "conflict", "current_revision": current})
+        );
+        for (ops, code) in [
+            (
+                json!([{"op": "remove", "id": "b"}, {"op": "remove", "id": "b"}]),
+                "node_not_found",
+            ),
+            (json!([{"op": "disconnect", "id": "zz"}]), "edge_not_found"),
+            (
+                json!([{"op": "connect", "edge": {"id": "a", "fromNode": "a", "toNode": "b"}}]),
+                "duplicate_id",
+            ),
+            (
+                json!([{"op": "edit", "id": "b", "text": "x"}]),
+                "not_a_text_card",
+            ),
+            (
+                json!([{"op": "add", "node": {"id": "n", "type": "link",
+                "x": 0, "y": 0, "width": 1, "height": 1}}]),
+                "invalid_value",
+            ),
+        ] {
+            let result = server
+                .change_canvas(request(json!({
+                    "path": "Plant.canvas", "expected_revision": current, "ops": ops,
+                })))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(true));
+            let value = result.structured_content.unwrap();
+            assert_eq!(value["error"], code, "{value}");
+            assert!(
+                value["message"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+        let unchanged = server
+            .change_canvas(request(json!({
+                "path": "Plant.canvas", "expected_revision": current,
+                "ops": [{"op": "move", "ids": ["a", "b"], "dx": 0, "dy": 0}],
+            })))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(unchanged["changed"], false);
+        assert_eq!(unchanged["revision"], current);
+        // Unknown fields and operations are not a request of this tool.
+        for ops in [
+            json!([{"op": "rotate", "id": "a"}]),
+            json!([{"op": "edit", "id": "a", "colour": "1"}]),
+        ] {
+            let parsed = serde_json::from_value::<ChangeCanvas>(json!({
+                "path": "Plant.canvas", "expected_revision": current, "ops": ops,
+            }));
+            assert!(parsed.is_err());
+        }
+    }
+
+    fn fs_write(path: &std::path::Path, text: &str) {
+        std::fs::write(path, text).unwrap();
+    }
 }

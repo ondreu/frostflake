@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-pkm-core = { path = "../pkm-core" }
+pkm-core = { path = "../pkm-core", features = ["schemars"] }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
 pkm-embed = { path = "../pkm-embed" }
 pkm-retrieval = { path = "../pkm-retrieval" }

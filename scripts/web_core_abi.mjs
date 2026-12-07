@@ -99,6 +99,20 @@ assert.deepEqual(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", x: 
 assert.deepEqual(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", text: "t" })), [0, null]);
 assert.equal(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", width: 0 }))[1].error, "invalid_value");
 assert.equal(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", colour: "1" }))[0], 5);
+// Canvas change lists: one patch, entries written like the file's, errors by code.
+const [changesCode, changes] = callRaw("pkm_canvas_changes", board, JSON.stringify({ ops: [
+  { op: "add", node: { id: "b", type: "text", text: "u", x: 20, y: 5, width: 9, height: 9 } },
+  { op: "connect", edge: { id: "e", fromNode: "a", toNode: "b" } },
+  { op: "move", ids: ["a"], dx: 1, dy: 0 },
+] }));
+assert.equal(changesCode, 0);
+assert.equal(board.slice(0, changes.start_byte) + changes.replacement + board.slice(changes.end_byte),
+  '{"nodes":[{"id":"a","type":"text","text":"t","x":1,"y":5,"width":9,"height":9},'
+  + '{"id":"b","type":"text","text":"u","x":20,"y":5,"width":9,"height":9}],"edges":[{"id":"e","fromNode":"a","toNode":"b"}]}');
+assert.deepEqual(callRaw("pkm_canvas_changes", board, JSON.stringify({ ops: [] })), [0, null]);
+assert.equal(callRaw("pkm_canvas_changes", board, JSON.stringify({ ops: [{ op: "disconnect", id: "e" }] }))[1].error,
+  "edge_not_found");
+assert.equal(callRaw("pkm_canvas_changes", board, JSON.stringify({ ops: [{ op: "edit", id: "a", colour: "1" }] }))[0], 5);
 // Wikilinks: by name, preferring the shortest path, with heading or block.
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["A/Spills.md", "Spills.md", "Data/Parts.csv"], source: "B/x.md", target: "Spills#Steps|x" })),
   [0, { path: "Spills.md", heading: "Steps" }]);

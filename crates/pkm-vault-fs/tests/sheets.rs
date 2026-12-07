@@ -305,3 +305,105 @@ fn a_canvas_is_listed_and_read_but_not_changed_by_note_operations() {
         moved
     );
 }
+
+#[test]
+fn a_list_of_canvas_changes_is_one_revision_checked_write() {
+    use pkm_core::canvas::{CanvasOp, NewEdge, NewNode, NodeKind};
+
+    let (root, _state, vault) = sheet_vault();
+    let path = root.path().join("Data/Plant.canvas");
+    let canvas = "\u{feff}{\r\n\t\"nodes\":[\r\n\t\t{\"id\":\"g\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":400,\"height\":300,\"x-plugin\":{\"keep\":1}},\r\n\t\t{\"id\":\"a\",\"type\":\"file\",\"file\":\"Data/Notes.md\",\"x\":20,\"y\":20,\"width\":200,\"height\":80}\r\n\t]\r\n}\r\n";
+    fs::write(&path, canvas).unwrap();
+    let read = vault.read_note("Data/Plant.canvas").unwrap();
+    let ops = [
+        CanvasOp::Move {
+            ids: vec!["g".into()],
+            dx: 10.0,
+            dy: -5.0,
+        },
+        CanvasOp::Add {
+            node: NewNode {
+                id: "t".into(),
+                kind: NodeKind::Text {
+                    text: "Check the pump".into(),
+                },
+                x: 500.0,
+                y: 0.0,
+                width: 250.0,
+                height: 60.0,
+                color: Some("3".into()),
+            },
+        },
+        CanvasOp::Connect {
+            edge: NewEdge {
+                id: "e".into(),
+                from_node: "a".into(),
+                to_node: "t".into(),
+                from_side: None,
+                to_side: None,
+                from_end: None,
+                to_end: None,
+                label: None,
+                color: None,
+            },
+        },
+    ];
+    let receipt = vault
+        .change_canvas("Data/Plant.canvas", read.revision(), &ops, Some("test"))
+        .unwrap();
+    assert!(receipt.changed);
+    let changed = "\u{feff}{\r\n\t\"nodes\":[\r\n\t\t{\"id\":\"g\",\"type\":\"group\",\"x\":10,\"y\":-5,\"width\":400,\"height\":300,\"x-plugin\":{\"keep\":1}},\r\n\t\t{\"id\":\"a\",\"type\":\"file\",\"file\":\"Data/Notes.md\",\"x\":30,\"y\":15,\"width\":200,\"height\":80},\r\n\t\t{\"id\":\"t\",\"type\":\"text\",\"text\":\"Check the pump\",\"x\":500,\"y\":0,\"width\":250,\"height\":60,\"color\":\"3\"}\r\n\t],\r\n\t\"edges\":[\r\n\t\t{\"id\":\"e\",\"fromNode\":\"a\",\"toNode\":\"t\"}\r\n\t]\r\n}\r\n";
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    let current = vault.read_note("Data/Plant.canvas").unwrap();
+    assert_eq!(receipt.revision, current.revision().to_string());
+
+    // A stale revision, or a list with a failing operation, writes nothing.
+    let stale = vault.change_canvas("Data/Plant.canvas", read.revision(), &ops, None);
+    assert!(matches!(stale, Err(VaultError::Edit(_))), "{stale:?}");
+    let failing = [
+        CanvasOp::Remove { id: "t".into() },
+        CanvasOp::Disconnect { id: "e".into() },
+    ];
+    let error = vault
+        .change_canvas("Data/Plant.canvas", current.revision(), &failing, None)
+        .unwrap_err();
+    assert_eq!(error.code(), "edge_not_found");
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+
+    // A list that changes nothing writes nothing.
+    let none = vault
+        .change_canvas(
+            "Data/Plant.canvas",
+            current.revision(),
+            &[CanvasOp::Move {
+                ids: vec!["a".into()],
+                dx: 0.0,
+                dy: 0.0,
+            }],
+            None,
+        )
+        .unwrap();
+    assert!(!none.changed);
+    assert_eq!(none.revision, receipt.revision);
+
+    // A change made outside the vault is seen: the old revision conflicts,
+    // and the new one plans on the external bytes.
+    let external = changed.replace("Check the pump", "Checked");
+    fs::write(&path, &external).unwrap();
+    let conflict =
+        vault.change_canvas("Data/Plant.canvas", current.revision(), &failing[..1], None);
+    assert!(matches!(conflict, Err(VaultError::Edit(_))), "{conflict:?}");
+    let outside = vault.read_note("Data/Plant.canvas").unwrap();
+    vault
+        .change_canvas("Data/Plant.canvas", outside.revision(), &failing[..1], None)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "\u{feff}{\r\n\t\"nodes\":[\r\n\t\t{\"id\":\"g\",\"type\":\"group\",\"x\":10,\"y\":-5,\"width\":400,\"height\":300,\"x-plugin\":{\"keep\":1}},\r\n\t\t{\"id\":\"a\",\"type\":\"file\",\"file\":\"Data/Notes.md\",\"x\":30,\"y\":15,\"width\":200,\"height\":80}\r\n\t],\r\n\t\"edges\":[]\r\n}\r\n"
+    );
+
+    // Only canvases take canvas changes.
+    let note = vault.read_note("Data/Notes.md").unwrap().revision();
+    let refused = vault.change_canvas("Data/Notes.md", note, &failing[..1], None);
+    assert_eq!(refused.unwrap_err().code(), "not_a_canvas");
+}

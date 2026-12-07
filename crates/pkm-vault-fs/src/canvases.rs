@@ -1,10 +1,10 @@
-//! Canvas (`.canvas`, JSON Canvas) card edits, planned by
-//! [`pkm_core::canvas`] as one byte patch and written with the note rules
-//! (revision check, staged replace, audit).
+//! Canvas (`.canvas`, JSON Canvas) card edits and lists of changes, each
+//! planned by [`pkm_core::canvas`] as one byte patch and written with the
+//! note rules (revision check, staged replace, audit).
 
 use std::path::Path;
 
-use pkm_core::{EditError, Revision, canvas};
+use pkm_core::{EditError, Revision, canvas, sheet::Patch};
 use serde::Serialize;
 
 use crate::{EditReceipt, Vault, VaultError};
@@ -16,11 +16,11 @@ pub fn is_canvas_path(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("canvas"))
 }
 
-/// The receipt of a card edit.
+/// The receipt of a card edit or a list of canvas changes.
 #[derive(Debug, Serialize)]
 pub struct CardReceipt {
     pub revision: String,
-    /// False when the card already had these values; nothing was written.
+    /// False when the canvas already had these values; nothing was written.
     pub changed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_id: Option<String>,
@@ -37,6 +37,36 @@ impl Vault {
         edit: &canvas::CardEdit,
         reason: Option<&str>,
     ) -> Result<CardReceipt, VaultError> {
+        self.write_canvas_plan(path, expected_revision, reason, |source| {
+            canvas::edit_card(source, id, edit)
+        })
+    }
+
+    /// Applies `ops` in order to the canvas at `path` if it is still at
+    /// `expected_revision`, as one write: edits, moves (a group with what
+    /// lies inside it), nodes and edges added or removed. Bytes no
+    /// operation changed stay; the first failing operation writes nothing.
+    pub fn change_canvas(
+        &self,
+        path: &str,
+        expected_revision: Revision,
+        ops: &[canvas::CanvasOp],
+        reason: Option<&str>,
+    ) -> Result<CardReceipt, VaultError> {
+        self.write_canvas_plan(path, expected_revision, reason, |source| {
+            canvas::plan_changes(source, ops)
+        })
+    }
+
+    /// Plans one patch on the canvas at `path`, at `expected_revision`, and
+    /// writes it with the note rules.
+    fn write_canvas_plan(
+        &self,
+        path: &str,
+        expected_revision: Revision,
+        reason: Option<&str>,
+        plan: impl FnOnce(&str) -> Result<Option<Patch>, canvas::CanvasError>,
+    ) -> Result<CardReceipt, VaultError> {
         if !is_canvas_path(path) {
             return Err(VaultError::Canvas(canvas::CanvasError::NotACanvas));
         }
@@ -47,8 +77,7 @@ impl Vault {
             }
             .into());
         }
-        let patch = canvas::edit_card(current.source(), id, edit).map_err(VaultError::Canvas)?;
-        let Some(patch) = patch else {
+        let Some(patch) = plan(current.source()).map_err(VaultError::Canvas)? else {
             return Ok(CardReceipt {
                 revision: current.revision().to_string(),
                 changed: false,

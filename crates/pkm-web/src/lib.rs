@@ -304,6 +304,23 @@ pub fn canvas_edit(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
+/// Plans a list of canvas changes from JSON `{"ops": [...]}` (see
+/// [`pkm_core::canvas::Change`]) as one byte patch: the patch, `null` for no
+/// change, or `{"error", "message"}` ([`pkm_core::canvas::changes_json`]).
+/// A request that is not of that form is `invalid_request`.
+pub fn canvas_changes(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match serde_json::from_slice::<pkm_core::canvas::ChangeRequest>(request) {
+        Ok(request) => (status::OK, pkm_core::canvas::changes_json(source, request)),
+        Err(_) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
 /// Plans one Markdown table cell edit: the byte patch, `null` for no
 /// change, or `{"error"}` ([`pkm_core::table::table_cell_edit_json`]).
 pub fn table_cell_edit(source: &[u8], request: &[u8]) -> (i32, String) {
@@ -749,6 +766,29 @@ pub unsafe extern "C" fn pkm_canvas_edit(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         canvas_edit(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a list of canvas changes; inputs are the canvas and the JSON
+/// request of [`canvas_changes`].
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_canvas_changes(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        canvas_changes(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )

@@ -166,7 +166,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
-                    "set_cell", "edit_canvas_card"}
+                    "set_cell", "edit_canvas_card", "change_canvas"}
         if batches:
             expected.update({"apply_batch", "create_note"})
         if recovery:
@@ -257,6 +257,26 @@ async def smoke(command, root, *, batches=False, recovery=False):
         gone = await client.tool("edit_canvas_card", {
             "path": canvas.name, "expected_revision": moved["revision"], "id": "zz", "x": 1})
         assert gone["structuredContent"]["error"] == "node_not_found", gone
+        # Several changes as one write, laid out like the file's entries.
+        changes = {"path": canvas.name, "expected_revision": moved["revision"], "ops": [
+            {"op": "add", "node": {"id": "b", "type": "link", "url": "https://example.com/",
+                                   "x": 300, "y": 0, "width": 100, "height": 100}},
+            {"op": "connect", "edge": {"id": "e", "fromNode": "a", "toNode": "b"}},
+            {"op": "move", "ids": ["a"], "dx": -40, "dy": 10},
+        ]}
+        changed = (await client.tool("change_canvas", changes))["structuredContent"]
+        changed.pop("recovery_id", None)
+        assert changed["changed"] is True, changed
+        assert canvas.read_bytes() == (
+            b'{"nodes":[ {"id":"a","type":"text","text":"Pump \\"B\\"","x":0,"y":10,"width":200,"height":60}, '
+            b'{"id":"b","type":"link","url":"https://example.com/","x":300,"y":0,"width":100,"height":100} ],'
+            b'"edges":[ {"id":"e","fromNode":"a","toNode":"b"} ]}'), canvas.read_bytes()
+        stale = await client.tool("change_canvas", changes)
+        assert stale["structuredContent"] == {"error": "conflict", "current_revision": changed["revision"]}, stale
+        changes["expected_revision"] = changed["revision"]
+        changes["ops"] = [{"op": "remove", "id": "b"}, {"op": "connect", "edge": {"id": "e2", "fromNode": "a", "toNode": "b"}}]
+        refused = await client.tool("change_canvas", changes)
+        assert refused["isError"] is True and refused["structuredContent"]["error"] == "node_not_found", refused
         canvas.unlink()
 
 

@@ -680,6 +680,15 @@ fn plan_canvas_edit(
     pkm_core::canvas::card_edit_json(&source, &id, &edit)
 }
 
+/// Plans a list of canvas changes (`{"ops": [...]}`: edit, move, add,
+/// remove, connect, disconnect, applied in order) as one byte patch (JSON,
+/// `null` for no change, or `{"error", "message"}`); the canvas view writes
+/// it with `edit_note`.
+#[tauri::command]
+fn plan_canvas_changes(source: String, request: String) -> String {
+    pkm_core::canvas::canvas_changes_json(&source, &request)
+}
+
 /// Evaluates a base over the notes this session may read: the `.base` file
 /// at `base`, or the automatic base. `now_ms` and `utc_offset_minutes` come
 /// from the window, so dates follow the user's clock.
@@ -919,6 +928,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_cell_edit,
         plan_table_cell_edit,
         plan_canvas_edit,
+        plan_canvas_changes,
         resolve_link,
         query_base,
         sync_status,

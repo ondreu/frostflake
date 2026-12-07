@@ -105,6 +105,14 @@ export interface NoteHost {
    */
   planCanvasEdit(source: string, edit: CanvasCardEdit): Promise<Patch | null>;
   /**
+   * The one patch that applies `changes` in order (each sees the ones
+   * before it): card edits, moves (a group with what lies inside it), and
+   * nodes and edges added or removed in the file's own layout; null when
+   * nothing changes. Throws `{message}`; the first failing change plans
+   * nothing.
+   */
+  planCanvasChanges(source: string, changes: CanvasChange[]): Promise<Patch | null>;
+  /**
    * Where a wikilink in the note at `source` leads, as Obsidian resolves it
    * (by name, preferring the note's folder, then the shortest path), or null
    * when no file matches. `target` is the link as written: `Note`,
@@ -154,6 +162,35 @@ export type LinkTarget = { path: string; heading?: string; block?: string };
 
 /** What to change on one canvas card; leave out what stays. */
 export type CanvasCardEdit = { id: string; x?: number; y?: number; width?: number; height?: number; text?: string };
+
+/** A canvas color: a preset "1" to "6" or a hex color like "#FF0000". */
+export type CanvasColor = string;
+
+/** A node to add to a canvas, in JSON Canvas form; the caller chooses the id. */
+export type CanvasNewNode = {
+  id: string; x: number; y: number; width: number; height: number; color?: CanvasColor;
+} & (
+  | { type: "text"; text: string }
+  | { type: "file"; file: string; subpath?: string }
+  | { type: "link"; url: string }
+  | { type: "group"; label?: string }
+);
+
+/** An edge to add between two nodes, in JSON Canvas form; the caller chooses the id. */
+export type CanvasNewEdge = {
+  id: string; fromNode: string; toNode: string;
+  fromSide?: "top" | "right" | "bottom" | "left"; toSide?: "top" | "right" | "bottom" | "left";
+  fromEnd?: "none" | "arrow"; toEnd?: "none" | "arrow"; label?: string; color?: CanvasColor;
+};
+
+/** One change of a canvas change list, applied in order. */
+export type CanvasChange =
+  | ({ op: "edit" } & CanvasCardEdit)
+  | { op: "move"; ids: string[]; dx: number; dy: number }
+  | { op: "add"; node: CanvasNewNode }
+  | { op: "remove"; id: string }
+  | { op: "connect"; edge: CanvasNewEdge }
+  | { op: "disconnect"; id: string };
 
 export function errorMessage(error: unknown): string {
   const result = error as CommandError | null;

@@ -182,6 +182,9 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     async planCanvasEdit(source, edit) {
       return core.planCanvasEdit(source, edit);
     },
+    async planCanvasChanges(source, changes) {
+      return core.planCanvasChanges(source, changes);
+    },
     async planTableCellEdit(source, unit, row, column, value) {
       return core.planTableCellEdit(source, unit.start, unit.end, row, column, value);
     },

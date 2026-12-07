@@ -243,6 +243,13 @@ try {
   assert.deepEqual(JSON.parse(canvasPlan), { start_byte: 49, end_byte: 56, replacement: '40,"y":-2' });
   const { ok: noCard } = await window.invoke("plan_canvas_edit", { source: canvasSource, id: "zz", x: 1 });
   assert.equal(JSON.parse(noCard).error, "node_not_found");
+  // A list of canvas changes: the same core plan as one patch.
+  const { ok: changesPlan } = await window.invoke("plan_canvas_changes",
+    { source: canvasSource, request: JSON.stringify({ ops: [{ op: "move", ids: ["a"], dx: 40, dy: -7 }] }) });
+  assert.deepEqual(JSON.parse(changesPlan), { start_byte: 49, end_byte: 56, replacement: '40,"y":-2' });
+  const { ok: noEdge } = await window.invoke("plan_canvas_changes",
+    { source: canvasSource, request: JSON.stringify({ ops: [{ op: "disconnect", id: "e" }] }) });
+  assert.equal(JSON.parse(noEdge).error, "edge_not_found");
   // Wikilinks resolve over IPC among the files this window may read.
   const { ok: linked } = await window.invoke("resolve_link", { source: DAILY, target: "Café sources#Notes" });
   assert.deepEqual(linked, { path: "Research/Café sources.md", heading: "Notes" });

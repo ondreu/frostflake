@@ -24,6 +24,7 @@ type Exports = {
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_canvas_changes(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_resolve_link(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_conflicts(ptr: number, len: number): number;
@@ -63,7 +64,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { BaseResult, CanvasCardEdit, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
+import type { BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
@@ -95,6 +96,8 @@ export type Core = {
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
+  /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
+  planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
   resolveLink(paths: string[], source: string, target: string): LinkTarget | null;
   /** The note graph over `notes`; throws `{message}`. */
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
@@ -270,6 +273,14 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_canvas_edit(sp, sl, rp, rl));
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.message ?? "The card could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    planCanvasChanges(source, changes) {
+      const request = JSON.stringify({ ops: changes });
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_canvas_changes(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) throw { message: output?.message ?? "The canvas could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
   };
