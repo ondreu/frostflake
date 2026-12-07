@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import fixture from "../../../scripts/fixtures/web_fixture.json";
-import { Editor } from "../../desktop/src/editor.tsx";
-import "../../desktop/src/style.css";
+import { Editor } from "../../../packages/ui/src/editor.tsx";
+import { Icon } from "../../../packages/ui/src/icons.tsx";
+import "../../../packages/ui/src/tokens.css";
+import "../../../packages/ui/src/ui.css";
 import { browserHost } from "./browser-host.ts";
 import { loadCore } from "./core.ts";
 import { OpfsStore, openStore, type NoteStore } from "./storage.ts";
@@ -69,7 +71,7 @@ function NotesPanel({ store, open, busy }: { store: NoteStore; open: (path: stri
 
   return (
     <section className="notes" aria-labelledby="notes-heading">
-      <h2 id="notes-heading">Notes in this browser</h2>
+      <h2 id="notes-heading" className="cap">Notes in this browser</h2>
       <button type="button" className="secondary" disabled={busy} onClick={() => void importFixture()}>
         Import synthetic fixture
       </button>
@@ -77,7 +79,9 @@ function NotesPanel({ store, open, busy }: { store: NoteStore; open: (path: stri
       <ul>
         {paths.map((path) => (
           <li key={path}>
-            <button type="button" className="secondary" disabled={busy} onClick={() => void open(path)}>{path}</button>
+            <button type="button" className="row" title={path} disabled={busy} onClick={() => void open(path)}>
+              <Icon name="file" /><span>{path}</span>
+            </button>
           </li>
         ))}
       </ul>
@@ -97,12 +101,9 @@ try {
     { core, store, fallbackReason, persisted };
   const host = browserHost(store, () => spike.sync?.notifyWrite());
   root.render(
-    <Editor host={host} subtitle={subtitle} panels={(context) => (
-      <>
-        <NotesPanel store={store} open={context.openPath} busy={context.busy} />
-        <SyncPanel store={store} onStart={(sync) => (spike.sync = sync)} />
-      </>
-    )} />,
+    <Editor host={host} subtitle={subtitle}
+      sidebar={(context) => <NotesPanel store={store} open={context.openPath} busy={context.busy} />}
+      panels={() => <SyncPanel store={store} onStart={(sync) => (spike.sync = sync)} />} />,
   );
   // Test hooks for the automated checks; the UI above is the primary path.
   Object.assign(window, { pkmSpike: spike });

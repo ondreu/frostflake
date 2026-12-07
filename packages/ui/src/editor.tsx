@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent, type ReactNode, type SyntheticEven
 import { errorMessage, type Capabilities, type NoteHost, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
+import { Icon } from "./icons";
+import { Shell } from "./shell";
 
 export type PanelContext = {
   capabilities: Capabilities;
@@ -17,12 +19,23 @@ export type PanelContext = {
 
 export type EditorProps = {
   host: NoteHost;
-  /** Shown under the title, for example the storage in use. */
+  /** Shown in the top bar, for example the storage in use. */
   subtitle?: string;
+  /** More of the sidebar, under "Open a note" (for example the notes list). */
+  sidebar?: (context: PanelContext) => ReactNode;
+  /** The context panel's sections: search, batch, recovery, sync, ... */
   panels?: (context: PanelContext) => ReactNode;
 };
 
-export function Editor({ host, subtitle, panels }: EditorProps) {
+/** How many recently opened notes the sidebar lists. */
+const RECENT = 8;
+
+function noteName(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+}
+
+export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
+  const [recent, setRecent] = useState<string[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities>({
     write: false, batch: false, recover: false, search: false,
   });
@@ -48,6 +61,7 @@ export function Editor({ host, subtitle, panels }: EditorProps) {
       const current = await host.readNote(notePath);
       if (current.path !== note?.path) setReplacement("");
       setNote(current);
+      setRecent((paths) => [current.path, ...paths.filter((path) => path !== current.path)].slice(0, RECENT));
       setSelection(undefined);
       setConflict(false);
       setStatus("Note loaded.");
@@ -118,35 +132,79 @@ export function Editor({ host, subtitle, panels }: EditorProps) {
   const canSave = canWrite && selection && !busy && !conflict &&
     (selection.start !== selection.end || replacement.length > 0);
 
+  const context: PanelContext = {
+    capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
+  };
   return (
-    <main>
-      <header>
-        <h1>Rust PKM</h1>
-        <p>{canWrite ? "Test writes enabled" : "Read-only"}</p>
-        {subtitle && <p className="subtitle">{subtitle}</p>}
-      </header>
-
-      <form className="open-note" onSubmit={(event) => {
-        event.preventDefault();
-        void openPath(path);
-      }}>
-        <label>
-          Note path in the vault
-          <input required value={path} onChange={(event) => setPath(event.currentTarget.value)}
-            placeholder="Daily/Today.md" disabled={busy} />
-        </label>
-        <button disabled={busy}>Open</button>
-      </form>
-
+    <Shell
+      top={(
+        <>
+          <div className="brand">
+            <div className="who">
+              <b>Rust PKM</b>
+              <p>{canWrite ? "Test writes enabled" : "Read-only"}</p>
+            </div>
+          </div>
+          {subtitle && <p className="subtitle" title={subtitle}>{subtitle}</p>}
+        </>
+      )}
+      sidebar={(
+        <>
+          <form className="open-note" onSubmit={(event) => {
+            event.preventDefault();
+            void openPath(path);
+          }}>
+            <label>
+              Note path in the vault
+              <input required value={path} onChange={(event) => setPath(event.currentTarget.value)}
+                placeholder="Daily/Today.md" disabled={busy} />
+            </label>
+            <div className="actions"><button disabled={busy}>Open</button></div>
+          </form>
+          {recent.length > 0 && (
+            <section aria-labelledby="recent-heading">
+              <h2 id="recent-heading" className="cap">Recent</h2>
+              {recent.map((recentPath) => (
+                <button key={recentPath} type="button" className="row" title={recentPath}
+                  aria-current={recentPath === note?.path} disabled={busy}
+                  onClick={() => void openPath(recentPath)}>
+                  <Icon name="file" /><span>{noteName(recentPath)}</span>
+                </button>
+              ))}
+            </section>
+          )}
+          {sidebar?.(context)}
+        </>
+      )}
+      docHead={note && (
+        <>
+          <span className="row" aria-current="true" title={note.path}>
+            <Icon name="file" /><span>{noteName(note.path)}</span>
+          </span>
+          <span className="grow" />
+        </>
+      )}
+      context={panels?.(context)}
+    >
       <p className="status" role="status">{status}</p>
-      {recoveryId && <a href="#recovery">Review recovery record</a>}
+      {recoveryId && <p><a href="#recovery">Review recovery record</a></p>}
 
+      {!note && (
+        <p className="instruction">Open a note by its path in the sidebar.</p>
+      )}
       {note && (
         <section>
+          <div className="meta">
+            <span className="type-badge">Note</span>
+            <span>{note.path}</span>
+            <span className="mono" title="Revision">rev {note.revision.slice(0, 7)}</span>
+          </div>
           <div className="note-header">
             <h2>{note.path}</h2>
             <button type="button" className="secondary" disabled={busy}
-              onClick={() => void loadNote(note.path)}>Reload latest version</button>
+              onClick={() => void loadNote(note.path)}>
+              <span aria-hidden="true"><Icon name="refresh" /></span>Reload latest version
+            </button>
           </div>
           <div className={canWrite ? "editor with-replacement" : "editor"}>
             <label>
@@ -181,10 +239,6 @@ export function Editor({ host, subtitle, panels }: EditorProps) {
           </div>
         </section>
       )}
-      {panels?.({
-        capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
-      })}
-    </main>
+    </Shell>
   );
 }
-

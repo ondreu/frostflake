@@ -1,4 +1,4 @@
-import type { CommandError, NoteHost, Snapshot } from "../../desktop/src/host.ts";
+import type { CommandError, NoteHost, Snapshot } from "../../../packages/ui/src/host.ts";
 import type { NoteStore } from "./storage.ts";
 
 const messages = {

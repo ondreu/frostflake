@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
-import { errorMessage } from "./host";
+import { errorMessage } from "../../../packages/ui/src/host";
 
 type Summary = {
   id: string;

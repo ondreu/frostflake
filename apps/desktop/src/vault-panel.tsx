@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState, type FormEvent } from "react";
-import { item, requestId, type DraftItem, type LinkUpdate } from "./batch-item";
-import { errorMessage, type Snapshot } from "./host";
+import { item, requestId, type DraftItem, type LinkUpdate } from "../../../packages/ui/src/batch-item";
+import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 
 type Citation = { path: string; revision: string; start_byte: number; end_byte: number };
 type Hit = {

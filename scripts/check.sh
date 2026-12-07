@@ -76,6 +76,8 @@ if command -v npm >/dev/null; then
     [[ -d "$app/node_modules" ]] || npm --prefix "$app" ci --no-audit --no-fund
     (cd "$app" && npx tsc --noEmit)
   done
+  step "shared UI tests"
+  node --experimental-strip-types --test packages/ui/tests/*.test.ts
 fi
 
 printf '\nAll checks passed.\n'

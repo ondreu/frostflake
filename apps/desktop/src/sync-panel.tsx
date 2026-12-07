@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, type Snapshot } from "./host";
+import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {

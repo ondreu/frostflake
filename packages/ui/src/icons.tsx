@@ -1,0 +1,25 @@
+// A small stroke icon set in the draft's style (24 px grid, 1.7 px stroke).
+// Decorative by default: give the button around an icon an accessible name.
+
+const paths = {
+  panel: "M4 5h16v14H4z M9 5v14",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4",
+  plus: "M12 5v14 M5 12h14",
+  x: "M6 6l12 12 M18 6L6 18",
+  file: "M7 3h7l5 5v13H7z M14 3v5h5",
+  folder: "M3 6h6l2 2h10v11H3z",
+  sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4",
+  moon: "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z",
+  sidebar: "M4 5h16v14H4z M15 5v14",
+  refresh: "M20 11a8 8 0 0 0-14.3-4.9L4 8 M4 4v4h4 M4 13a8 8 0 0 0 14.3 4.9L20 16 M20 20v-4h-4",
+} as const;
+
+export type IconName = keyof typeof paths;
+
+export function Icon({ name }: { name: IconName }) {
+  return (
+    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d={paths[name]} />
+    </svg>
+  );
+}

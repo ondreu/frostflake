@@ -181,9 +181,10 @@ try {
   })).sessionId;
   const window = new Window(session);
   await window.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
-  // Desktop keeps every panel: search, batch, and recovery.
+  // Desktop keeps every panel: search, batch, and recovery. (Section titles
+  // are styled in capitals, which innerText applies.)
   for (const text of ["Search the vault", "Batch changes", "Recovery records"]) {
-    await window.until("return document.body.innerText.includes(arguments[0])", text);
+    await window.until("return document.body.innerText.toLowerCase().includes(arguments[0].toLowerCase())", text);
   }
 
   // Open the BOM and CRLF note and replace a selected range with typed English text.
@@ -299,7 +300,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: moveWrapper } } },
   })).sessionId;
   const mover = new Window(session);
-  await mover.until("return document.body.innerText.includes('Batch changes')");
+  await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
   await mover.type(await mover.css("form.open-note input"), SOURCES);
   await mover.click(await mover.button("Open"));
   await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");

@@ -33,9 +33,6 @@
   },
   "include": [
     "src",
-    "../desktop/src/editor.tsx",
-    "../desktop/src/host.ts",
-    "../desktop/src/selection.ts",
-    "../desktop/src/batch-item.ts"
+    "../../packages/ui/src"
   ]
 }
