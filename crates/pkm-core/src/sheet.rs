@@ -1,0 +1,406 @@
+//! Sheets: CSV files as a grid whose every cell edit is one byte patch.
+//!
+//! Parsing follows RFC 4180 with the usual relaxations: the delimiter is
+//! detected (comma, semicolon, or tab), lines may end in LF or CRLF, a quote
+//! inside an unquoted field is kept as text, and a missing final newline is
+//! fine. Each cell keeps the byte range of its raw text (quotes included),
+//! so an edit replaces exactly that range and every other byte, the line
+//! endings and the quoting style of untouched cells, stays as it was.
+
+/// One cell: its value and the byte range of its raw text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cell {
+    pub value: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// One record: its cells and the byte offset where its line ends (before
+/// the line ending).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub cells: Vec<Cell>,
+    pub end: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sheet {
+    pub delimiter: char,
+    pub rows: Vec<Row>,
+    /// The line ending new rows use: the file's first one, else LF.
+    pub eol: &'static str,
+}
+
+/// Why a file cannot be shown as a grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SheetError {
+    /// A quoted field is not closed; the row starts on this line (1-based).
+    UnclosedQuote { line: usize },
+}
+
+impl std::fmt::Display for SheetError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnclosedQuote { line } => {
+                write!(
+                    formatter,
+                    "a quoted value that starts on line {line} is not closed"
+                )
+            }
+        }
+    }
+}
+
+/// The delimiter that splits the first line into the most fields, outside
+/// quotes; comma when none appears.
+fn detect(source: &str) -> char {
+    let first = source.lines().next().unwrap_or("");
+    let count = |delimiter: char| {
+        let mut quoted = false;
+        first
+            .chars()
+            .filter(|&c| {
+                if c == '"' {
+                    quoted = !quoted;
+                }
+                !quoted && c == delimiter
+            })
+            .count()
+    };
+    let mut best = (',', count(','));
+    for delimiter in [';', '\t'] {
+        let found = count(delimiter);
+        if found > best.1 {
+            best = (delimiter, found);
+        }
+    }
+    best.0
+}
+
+pub fn parse(source: &str) -> Result<Sheet, SheetError> {
+    let delimiter = detect(source);
+    let bytes = source.as_bytes();
+    let start = if source.starts_with('\u{feff}') { 3 } else { 0 };
+    let eol = match source.find('\n') {
+        Some(at) if at > 0 && bytes[at - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    };
+    let mut rows = Vec::new();
+    let mut cells = Vec::new();
+    let mut at = start;
+    let mut line = 1;
+    let mut row_line = 1;
+    let delimiter_byte = delimiter as u8;
+    if at == bytes.len() {
+        return Ok(Sheet {
+            delimiter,
+            rows,
+            eol,
+        });
+    }
+    loop {
+        // One field from `at`.
+        let field_start = at;
+        let value;
+        if bytes.get(at) == Some(&b'"') {
+            let mut text = String::new();
+            let mut index = at + 1;
+            loop {
+                let Some(offset) = source[index..].find('"') else {
+                    return Err(SheetError::UnclosedQuote { line: row_line });
+                };
+                let part = &source[index..index + offset];
+                line += part.matches('\n').count();
+                text.push_str(part);
+                index += offset + 1;
+                if bytes.get(index) == Some(&b'"') {
+                    text.push('"');
+                    index += 1;
+                } else {
+                    break;
+                }
+            }
+            // Text after the closing quote, up to the delimiter, is kept.
+            let rest_end = source[index..]
+                .find(|c: char| c as u32 == u32::from(delimiter_byte) || c == '\n' || c == '\r')
+                .map_or(source.len(), |offset| index + offset);
+            text.push_str(&source[index..rest_end]);
+            value = text;
+            at = rest_end;
+        } else {
+            let end = source[at..]
+                .find(|c: char| c == delimiter || c == '\n' || c == '\r')
+                .map_or(source.len(), |offset| at + offset);
+            value = source[at..end].to_owned();
+            at = end;
+        }
+        cells.push(Cell {
+            value,
+            start: field_start,
+            end: at,
+        });
+        match bytes.get(at) {
+            Some(&byte) if byte == delimiter_byte => at += 1,
+            Some(b'\r') if bytes.get(at + 1) == Some(&b'\n') => {
+                rows.push(Row {
+                    cells: std::mem::take(&mut cells),
+                    end: at,
+                });
+                at += 2;
+                line += 1;
+                row_line = line;
+            }
+            Some(b'\n' | b'\r') => {
+                rows.push(Row {
+                    cells: std::mem::take(&mut cells),
+                    end: at,
+                });
+                at += 1;
+                line += 1;
+                row_line = line;
+            }
+            _ => {
+                rows.push(Row {
+                    cells: std::mem::take(&mut cells),
+                    end: at,
+                });
+                break;
+            }
+        }
+        if at == bytes.len() {
+            break;
+        }
+    }
+    Ok(Sheet {
+        delimiter,
+        rows,
+        eol,
+    })
+}
+
+/// The raw text for a value: quoted when it holds the delimiter, a quote, a
+/// line break, or space at either end.
+pub fn quote(value: &str, delimiter: char) -> String {
+    let needs = value.contains([delimiter, '"', '\n', '\r'])
+        || value.starts_with(char::is_whitespace)
+        || value.ends_with(char::is_whitespace);
+    if needs {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+/// A byte patch: replace `start..end` with `replacement`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch {
+    pub start: usize,
+    pub end: usize,
+    pub replacement: String,
+}
+
+impl Sheet {
+    /// The patch that sets cell (`row`, `column`) to `value`. A cell past
+    /// the end of its row adds the delimiters before it; a row past the
+    /// end adds rows. None when nothing changes.
+    pub fn set(&self, source: &str, row: usize, column: usize, value: &str) -> Option<Patch> {
+        let raw = quote(value, self.delimiter);
+        let delimiter = self.delimiter.to_string();
+        if let Some(record) = self.rows.get(row) {
+            if let Some(cell) = record.cells.get(column) {
+                if cell.value == value {
+                    return None;
+                }
+                return Some(Patch {
+                    start: cell.start,
+                    end: cell.end,
+                    replacement: raw,
+                });
+            }
+            if value.is_empty() {
+                return None;
+            }
+            let missing = column + 1 - record.cells.len();
+            return Some(Patch {
+                start: record.end,
+                end: record.end,
+                replacement: delimiter.repeat(missing) + &raw,
+            });
+        }
+        if value.is_empty() {
+            return None;
+        }
+        // New rows at the end; the file's last line gets its line ending.
+        let end = source.len();
+        let mut replacement = String::new();
+        if !source.is_empty() && !source.ends_with('\n') {
+            replacement.push_str(self.eol);
+        }
+        for _ in self.rows.len()..row {
+            replacement.push_str(self.eol);
+        }
+        replacement.push_str(&delimiter.repeat(column));
+        replacement.push_str(&raw);
+        replacement.push_str(self.eol);
+        Some(Patch {
+            start: end,
+            end,
+            replacement,
+        })
+    }
+}
+
+fn json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The grid as JSON for the apps: `{"delimiter", "rows": [[value, ...]]}`,
+/// or `{"error"}` in words.
+pub fn sheet_json(source: &str) -> String {
+    match parse(source) {
+        Ok(sheet) => {
+            let rows: Vec<String> = sheet
+                .rows
+                .iter()
+                .map(|row| {
+                    let cells: Vec<String> = row
+                        .cells
+                        .iter()
+                        .map(|cell| json_string(&cell.value))
+                        .collect();
+                    format!("[{}]", cells.join(","))
+                })
+                .collect();
+            format!(
+                "{{\"delimiter\":{},\"rows\":[{}]}}",
+                json_string(&sheet.delimiter.to_string()),
+                rows.join(",")
+            )
+        }
+        Err(error) => format!("{{\"error\":{}}}", json_string(&error.to_string())),
+    }
+}
+
+/// The patch for one cell edit as JSON `{"start_byte", "end_byte",
+/// "replacement"}`, `null` when nothing changes, or `{"error"}`.
+pub fn cell_edit_json(source: &str, row: usize, column: usize, value: &str) -> String {
+    match parse(source) {
+        Ok(sheet) => match sheet.set(source, row, column, value) {
+            Some(patch) => format!(
+                "{{\"start_byte\":{},\"end_byte\":{},\"replacement\":{}}}",
+                patch.start,
+                patch.end,
+                json_string(&patch.replacement)
+            ),
+            None => "null".to_owned(),
+        },
+        Err(error) => format!("{{\"error\":{}}}", json_string(&error.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values(source: &str) -> Vec<Vec<String>> {
+        parse(source)
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|row| row.cells.into_iter().map(|cell| cell.value).collect())
+            .collect()
+    }
+
+    fn apply(source: &str, patch: &Patch) -> String {
+        format!(
+            "{}{}{}",
+            &source[..patch.start],
+            patch.replacement,
+            &source[patch.end..]
+        )
+    }
+
+    #[test]
+    fn parses_quotes_delimiters_and_line_endings() {
+        let source = "\u{feff}name,note,count\r\nPump,\"says \"\"hi\"\", ok\",3\r\nValve,\"two\r\nlines\",\r\n";
+        assert_eq!(
+            values(source),
+            [
+                vec!["name", "note", "count"],
+                vec!["Pump", "says \"hi\", ok", "3"],
+                vec!["Valve", "two\r\nlines", ""],
+            ]
+        );
+        assert_eq!(parse(source).unwrap().eol, "\r\n");
+        assert_eq!(values("a;b\n1;2"), [["a", "b"], ["1", "2"]]);
+        assert_eq!(values("a\tb\tc,d\n"), [vec!["a", "b", "c,d"]]);
+        assert_eq!(values("x\n\ny\n"), [vec!["x"], vec![""], vec!["y"]]);
+        assert_eq!(values(""), Vec::<Vec<String>>::new());
+        assert_eq!(values("say \"hi\",b\n"), [["say \"hi\"", "b"]]);
+        assert_eq!(
+            parse("a,b\n\"open\n").unwrap_err(),
+            SheetError::UnclosedQuote { line: 2 }
+        );
+    }
+
+    #[test]
+    fn a_cell_edit_is_one_patch_that_keeps_every_other_byte() {
+        let source = "\u{feff}name,note,count\r\nPump,\"says \"\"hi\"\"\",3\r\nValve,,7";
+        let sheet = parse(source).unwrap();
+        let edit = |row, column, value: &str| {
+            apply(source, &sheet.set(source, row, column, value).unwrap())
+        };
+        assert_eq!(edit(1, 2, "4"), source.replace(",3\r\n", ",4\r\n"));
+        assert_eq!(
+            edit(2, 1, "a, b"),
+            source.replace("Valve,,7", "Valve,\"a, b\",7")
+        );
+        assert_eq!(
+            edit(1, 1, "plain"),
+            source.replace("\"says \"\"hi\"\"\"", "plain")
+        );
+        assert_eq!(edit(2, 2, " padded"), source.replace(",7", ",\" padded\""));
+        // Past the end of a row, and past the last row.
+        assert_eq!(edit(2, 4, "x"), format!("{source},,x"));
+        assert_eq!(edit(4, 1, "new"), format!("{source}\r\n\r\n,new\r\n"));
+        assert_eq!(sheet.set(source, 1, 2, "3"), None);
+        assert_eq!(sheet.set(source, 9, 9, ""), None);
+        // Every edit reads back as the value it wrote.
+        for value in ["a\"b", "line\nbreak", "", "x;y", "end "] {
+            let edited = edit(1, 1, value);
+            assert_eq!(values(&edited)[1][1], value, "{value:?}");
+            assert_eq!(values(&edited)[2], ["Valve", "", "7"]);
+        }
+    }
+
+    #[test]
+    fn json_for_the_apps() {
+        assert_eq!(
+            sheet_json("a,\"b\"\"\"\n1,2\n"),
+            r#"{"delimiter":",","rows":[["a","b\""],["1","2"]]}"#
+        );
+        assert_eq!(
+            sheet_json("\"x"),
+            r#"{"error":"a quoted value that starts on line 1 is not closed"}"#
+        );
+        assert_eq!(
+            cell_edit_json("a,b\n", 0, 1, "c d"),
+            r#"{"start_byte":2,"end_byte":3,"replacement":"c d"}"#
+        );
+        assert_eq!(cell_edit_json("a,b\n", 0, 1, "b"), "null");
+    }
+}

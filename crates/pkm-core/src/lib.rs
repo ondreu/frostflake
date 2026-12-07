@@ -1,6 +1,7 @@
 pub mod blocks;
 pub mod merge;
 pub mod paths;
+pub mod sheet;
 
 use std::{fmt, ops::Range, str::FromStr};
 
