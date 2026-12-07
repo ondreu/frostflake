@@ -6,6 +6,7 @@ pub mod contacts;
 pub mod discovery;
 pub mod noise;
 pub mod running;
+pub mod service;
 pub mod state;
 
 use pkm_core::Revision;

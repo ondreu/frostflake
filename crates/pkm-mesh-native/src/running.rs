@@ -4,24 +4,34 @@
 
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use pkm_mesh::session::Conn;
+use pkm_mesh::{disk::Report, session::Conn};
 use pkm_vault_fs::Vault;
 
 use crate::{contacts::Via, state::MeshState};
 
-/// Takes the folder's edits in and writes the mesh's view out, printing
+/// Where a running device reports what it does: the terminal for the
+/// tools, standard error inside `pkm-mcp` (whose standard output carries
+/// the MCP protocol).
+pub type Log<'a> = &'a (dyn Fn(&str) + Sync);
+
+/// Takes the folder's edits in and writes the mesh's view out, logging
 /// what happened.
-pub fn report(state: &mut MeshState, vault: &Vault, when: &str) -> Result<(), String> {
+pub fn report(
+    state: &mut MeshState,
+    vault: &Vault,
+    when: &str,
+    log: Log,
+) -> Result<Report, String> {
     let report = state
         .reconcile(vault)
         .map_err(|error| format!("reconcile {when}: {error:?}"))?;
-    println!(
+    log(&format!(
         "reconciled {when}: {} taken, {} written, {} shadowed",
         report.taken.len(),
         report.written.len(),
         report.shadowed.len()
-    );
-    Ok(())
+    ));
+    Ok(report)
 }
 
 /// The state, if it becomes free within a second.
@@ -40,13 +50,16 @@ fn wait_briefly(state: &Mutex<MeshState>) -> Option<MutexGuard<'_, MeshState>> {
 
 /// One session over an open connection, reconciling before and after;
 /// failures are printed and the device carries on (peers come and go).
+/// Returns what the reconciles did, for a running device's status.
 pub fn session(
     state: &Mutex<MeshState>,
     vault: &Vault,
     conn: &mut dyn Conn,
     initiator: bool,
     via: Via,
-) {
+    log: Log,
+) -> Vec<Report> {
+    let mut reports = Vec::new();
     let result = (|| {
         let mut state = if initiator {
             state
@@ -59,11 +72,11 @@ pub fn session(
             wait_briefly(state).ok_or("busy with another session; try again")?
         };
         // Edits made since the last reconcile go out in this session.
-        report(&mut state, vault, "before a session")?;
+        reports.push(report(&mut state, vault, "before a session", log)?);
         let outcome = state
             .sync_over(conn, initiator)
             .map_err(|error| format!("{error:?}"))?;
-        report(&mut state, vault, "after a session")?;
+        reports.push(report(&mut state, vault, "after a session", log)?);
         // Checked at the end: a connection that started on the relay may
         // have moved to a direct path by now.
         let via = if conn.through_relay() {
@@ -72,19 +85,20 @@ pub fn session(
             via
         };
         if let Err(error) = state.record_contact(outcome.peer, via, &outcome) {
-            println!("contacts not saved: {error}");
+            log(&format!("contacts not saved: {error}"));
         }
         Ok::<_, String>(outcome)
     })();
     match result {
-        Ok(outcome) => println!(
+        Ok(outcome) => log(&format!(
             "synced with {}: {} received, {} sent",
             outcome.peer.hex(),
             outcome.received,
             outcome.sent
-        ),
-        Err(message) => println!("session failed: {message}"),
+        )),
+        Err(message) => log(&format!("session failed: {message}")),
     }
+    reports
 }
 
 /// The pause between rounds: `interval` seconds and up to half a second

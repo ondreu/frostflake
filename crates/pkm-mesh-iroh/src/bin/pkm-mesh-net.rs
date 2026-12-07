@@ -93,6 +93,10 @@ fn relay(args: &Args) -> Result<Option<Relay>, String> {
     }))
 }
 
+fn print(message: &str) {
+    println!("{message}");
+}
+
 fn run() -> Result<(), String> {
     let (command, args) = parse()?;
     if command != "run" {
@@ -135,7 +139,7 @@ fn run() -> Result<(), String> {
             loop {
                 match node.accept() {
                     Ok((mut conn, _)) => {
-                        running::session(state, vault, &mut conn, false, Via::Internet);
+                        running::session(state, vault, &mut conn, false, Via::Internet, &print);
                         conn.finish();
                     }
                     Err(pkm_mesh_iroh::IrohError::Closed) => break,
@@ -147,7 +151,7 @@ fn run() -> Result<(), String> {
         loop {
             let members: Vec<MemberKey> = {
                 let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-                if let Err(message) = report(&mut state, vault, "on schedule") {
+                if let Err(message) = report(&mut state, vault, "on schedule", &print) {
                     println!("{message}");
                 }
                 state.device.roster.members().into_keys().collect()
@@ -163,7 +167,7 @@ fn run() -> Result<(), String> {
                 }
                 match node.connect(&to) {
                     Ok(mut conn) => {
-                        running::session(state, vault, &mut conn, true, Via::Internet);
+                        running::session(state, vault, &mut conn, true, Via::Internet, &print);
                         conn.finish();
                     }
                     Err(error) => println!("{} unreachable: {error:?}", &member.hex()[..16]),

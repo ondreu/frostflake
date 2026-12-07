@@ -1,0 +1,304 @@
+//! A device that keeps running on the local network: it accepts sessions
+//! at any time (TCP with Noise), announces itself and listens for the
+//! vault's other devices when discovery is on, and every interval
+//! reconciles the vault folder and syncs with each peer it knows. The
+//! `pkm-mesh run` tool and `pkm-mcp --mesh` both use it.
+
+use std::{
+    collections::BTreeSet,
+    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+use pkm_mesh::{MemberKey, disk::Report};
+use pkm_vault_fs::Vault;
+
+use crate::{
+    contacts::{self, Via},
+    discovery,
+    noise::NoiseConn,
+    running,
+    state::{DeviceView, MeshState},
+};
+
+/// Where to listen and whom to reach.
+#[derive(Clone, Debug)]
+pub struct LanSettings {
+    /// `HOST:PORT` to accept sessions on (port 0 picks one).
+    pub listen: String,
+    /// Peers to dial every interval, as `HOST:PORT`.
+    pub peers: Vec<String>,
+    /// The UDP port for discovery, when on.
+    pub discover: Option<u16>,
+    /// Where announcements go; the local network's broadcast address on
+    /// the discovery port by default.
+    pub announce: Option<SocketAddr>,
+    /// Seconds between rounds.
+    pub interval: u64,
+}
+
+/// The last reconcile on schedule: when, and how many paths it took in,
+/// wrote, and found shadowed (or why it failed).
+#[derive(Clone, Debug)]
+pub struct LastRound {
+    pub at: u64,
+    pub result: Result<(usize, usize, usize), String>,
+}
+
+/// How many recent writes the status keeps.
+const RECENT: usize = 20;
+
+/// What the device saw when it last looked (for `sync_status` and the
+/// device map). It is a snapshot taken after each round and session, so
+/// reading it never waits for a session in progress.
+#[derive(Clone, Debug)]
+pub struct MeshStatus {
+    /// When the snapshot was taken (Unix seconds).
+    pub as_of: u64,
+    pub device: MemberKey,
+    pub listening: SocketAddr,
+    pub devices: Vec<DeviceView>,
+    pub discovered: Vec<String>,
+    pub last_round: Option<LastRound>,
+    /// When the next round starts, while rounds run.
+    pub next_round_at: Option<u64>,
+    /// Paths the mesh wrote to the vault folder, newest last, with when.
+    pub recent_writes: Vec<(u64, String)>,
+}
+
+impl MeshStatus {
+    /// Conflict copies among the recent writes, newest last.
+    pub fn recent_conflict_copies(&self) -> impl Iterator<Item = &(u64, String)> {
+        self.recent_writes
+            .iter()
+            .filter(|(_, path)| path.contains(" (conflict "))
+    }
+
+    /// When the mesh last wrote to the vault folder.
+    pub fn last_write_at(&self) -> Option<u64> {
+        self.recent_writes.last().map(|(at, _)| *at)
+    }
+}
+
+pub struct MeshService {
+    state: Mutex<MeshState>,
+    vault: Vault,
+    settings: LanSettings,
+    log: Box<dyn Fn(&str) + Send + Sync>,
+    listening: SocketAddr,
+    vault_id: String,
+    instance: u64,
+    announce: Option<(UdpSocket, SocketAddr)>,
+    heard: Mutex<BTreeSet<String>>,
+    snapshot: Mutex<MeshStatus>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl MeshService {
+    /// Binds the listener (and the discovery socket) and starts accepting
+    /// sessions and hearing announcements in the background. Rounds run
+    /// with [`MeshService::run`] or [`MeshService::spawn`].
+    pub fn start(
+        state: MeshState,
+        vault: Vault,
+        settings: LanSettings,
+        log: Box<dyn Fn(&str) + Send + Sync>,
+    ) -> Result<Arc<Self>, String> {
+        let listener = TcpListener::bind(&settings.listen)
+            .map_err(|error| format!("listen on {}: {error}", settings.listen))?;
+        let listening = listener.local_addr().map_err(|error| error.to_string())?;
+        let announce = match settings.discover {
+            Some(port) => {
+                let socket = discovery::socket(port)
+                    .map_err(|error| format!("discovery on UDP {port}: {error}"))?;
+                let to = settings
+                    .announce
+                    .unwrap_or_else(|| SocketAddr::from(([255, 255, 255, 255], port)));
+                Some((socket, to))
+            }
+            None => None,
+        };
+        let snapshot = MeshStatus {
+            as_of: contacts::now(),
+            device: state.device.member_key(),
+            listening,
+            devices: state.devices(),
+            discovered: Vec::new(),
+            last_round: None,
+            next_round_at: None,
+            recent_writes: Vec::new(),
+        };
+        let service = Arc::new(Self {
+            vault_id: state.device.roster.create_op().id().hex(),
+            state: Mutex::new(state),
+            vault,
+            settings,
+            log,
+            listening,
+            instance: discovery::instance(),
+            announce,
+            heard: Mutex::new(BTreeSet::new()),
+            snapshot: Mutex::new(snapshot),
+        });
+        let accepting = Arc::clone(&service);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                accepting.session(stream, false);
+            }
+        });
+        if let Some((socket, _)) = &service.announce {
+            let socket = socket.try_clone().map_err(|error| error.to_string())?;
+            let hearing = Arc::clone(&service);
+            std::thread::spawn(move || hearing.hear(socket));
+        }
+        Ok(service)
+    }
+
+    fn log(&self, message: &str) {
+        (self.log)(message);
+    }
+
+    pub fn listening(&self) -> SocketAddr {
+        self.listening
+    }
+
+    fn session(&self, stream: TcpStream, initiator: bool) {
+        match NoiseConn::handshake(stream, initiator) {
+            Ok(mut conn) => {
+                let reports = running::session(
+                    &self.state,
+                    &self.vault,
+                    &mut conn,
+                    initiator,
+                    Via::Lan,
+                    &|message| self.log(message),
+                );
+                self.wrote(&reports);
+                // The device list changes with the session's contact; a
+                // session that has started since is left alone (its own
+                // end refreshes it).
+                if let Ok(state) = self.state.try_lock() {
+                    self.refresh(&state);
+                }
+            }
+            Err(error) => self.log(&format!("session failed: {error}")),
+        }
+    }
+
+    /// Notes the paths the mesh wrote to the folder.
+    fn wrote(&self, reports: &[Report]) {
+        let now = contacts::now();
+        let mut snapshot = lock(&self.snapshot);
+        for path in reports.iter().flat_map(|report| &report.written) {
+            snapshot.recent_writes.push((now, path.clone()));
+        }
+        let excess = snapshot.recent_writes.len().saturating_sub(RECENT);
+        snapshot.recent_writes.drain(..excess);
+    }
+
+    /// Takes a new snapshot of what the state shows (the caller holds it).
+    fn refresh(&self, state: &MeshState) {
+        let devices = state.devices();
+        let discovered = lock(&self.heard).iter().cloned().collect();
+        let mut snapshot = lock(&self.snapshot);
+        snapshot.as_of = contacts::now();
+        snapshot.devices = devices;
+        snapshot.discovered = discovered;
+    }
+
+    fn hear(&self, socket: UdpSocket) {
+        let mut buffer = [0u8; 64];
+        while let Ok((length, from)) = socket.recv_from(&mut buffer) {
+            let hour = discovery::hour_now();
+            if let Some(port) =
+                discovery::decode(&buffer[..length], self.instance, &self.vault_id, hour)
+            {
+                let peer = SocketAddr::new(from.ip(), port).to_string();
+                if lock(&self.heard).insert(peer.clone()) {
+                    self.log(&format!("discovered {peer}"));
+                }
+            }
+        }
+    }
+
+    /// One round: announce, reconcile, and sync with every known peer.
+    pub fn round(&self) {
+        if let Some((socket, to)) = &self.announce {
+            let tag = discovery::tag(&self.vault_id, discovery::hour_now());
+            let datagram = discovery::encode(self.instance, &tag, self.listening.port());
+            if let Err(error) = socket.send_to(&datagram, to) {
+                self.log(&format!("announce failed: {error}"));
+            }
+        }
+        let mut peers = self.settings.peers.clone();
+        peers.extend(lock(&self.heard).iter().cloned());
+        peers.sort();
+        peers.dedup();
+        {
+            let mut state = lock(&self.state);
+            let result = running::report(&mut state, &self.vault, "on schedule", &|m| self.log(m));
+            let last = LastRound {
+                at: contacts::now(),
+                result: match &result {
+                    Ok(report) => Ok((
+                        report.taken.len(),
+                        report.written.len(),
+                        report.shadowed.len(),
+                    )),
+                    Err(message) => {
+                        self.log(message);
+                        Err(message.clone())
+                    }
+                },
+            };
+            if let Ok(report) = &result {
+                self.wrote(std::slice::from_ref(report));
+            }
+            lock(&self.snapshot).last_round = Some(last);
+            self.refresh(&state);
+        }
+        for peer in &peers {
+            match TcpStream::connect(peer.as_str()) {
+                Ok(stream) => self.session(stream, true),
+                Err(error) => self.log(&format!("{peer} unreachable: {error}")),
+            }
+        }
+    }
+
+    /// Runs rounds on this thread, `rounds` of them or forever.
+    pub fn run(&self, rounds: Option<u64>) {
+        let mut round = 0;
+        loop {
+            self.round();
+            round += 1;
+            if rounds.is_some_and(|rounds| round >= rounds) {
+                lock(&self.snapshot).next_round_at = None;
+                return;
+            }
+            lock(&self.snapshot).next_round_at = Some(contacts::now() + self.settings.interval);
+            running::pause(self.settings.interval);
+        }
+    }
+
+    /// Runs rounds forever on a thread of its own.
+    pub fn spawn(self: &Arc<Self>) {
+        let service = Arc::clone(self);
+        std::thread::spawn(move || service.run(None));
+    }
+
+    /// Waits for a session in progress and holds the state, so the process
+    /// can exit without cutting one short.
+    pub fn quiet(&self) -> MutexGuard<'_, MeshState> {
+        lock(&self.state)
+    }
+
+    /// The latest snapshot; never waits for a session.
+    pub fn status(&self) -> MeshStatus {
+        lock(&self.snapshot).clone()
+    }
+}

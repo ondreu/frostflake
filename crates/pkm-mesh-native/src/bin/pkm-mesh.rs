@@ -33,19 +33,18 @@
 //! (0600), never to the terminal or a log.
 
 use std::{
-    collections::{BTreeSet, HashMap},
-    net::{SocketAddr, TcpListener, TcpStream, UdpSocket},
+    collections::HashMap,
+    net::{TcpListener, TcpStream},
     path::PathBuf,
     process::ExitCode,
-    sync::Mutex,
 };
 
 use pkm_mesh::{MemberKey, RecoveryKit, membership::DeviceKey, pairing};
 use pkm_mesh_native::{
     contacts::Via,
-    discovery,
     noise::NoiseConn,
-    running::{self, report},
+    running::report,
+    service::{LanSettings, MeshService},
     state::{DeviceStatus, MeshState},
 };
 use pkm_vault_fs::Vault;
@@ -94,100 +93,8 @@ fn open_vault(args: &Args) -> Result<Vault, String> {
     Vault::open(args.path("--vault")?).map_err(|error| format!("vault: {error}"))
 }
 
-/// One session over a fresh TCP connection with Noise.
-fn session(state: &Mutex<MeshState>, vault: &Vault, stream: TcpStream, initiator: bool) {
-    match NoiseConn::handshake(stream, initiator) {
-        Ok(mut conn) => running::session(state, vault, &mut conn, initiator, Via::Lan),
-        Err(error) => println!("session failed: {error}"),
-    }
-}
-
-fn keep_running(
-    state: MeshState,
-    vault: Vault,
-    listener: TcpListener,
-    peers: Vec<String>,
-    discovery: Option<(UdpSocket, SocketAddr)>,
-    interval: u64,
-    rounds: Option<u64>,
-) -> Result<(), String> {
-    let vault_id = state.device.roster.create_op().id().hex();
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let instance = discovery::instance();
-    let state = Mutex::new(state);
-    let heard: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-    let vault = &vault;
-    std::thread::scope(|scope| {
-        let (state, heard) = (&state, &heard);
-        scope.spawn(move || {
-            for stream in listener.incoming().flatten() {
-                session(state, vault, stream, false);
-            }
-        });
-        let announce = discovery.map(|(socket, to)| {
-            let listening = socket.try_clone().expect("a UDP socket can be cloned");
-            let vault_id = vault_id.clone();
-            scope.spawn(move || {
-                let mut buffer = [0u8; 64];
-                while let Ok((length, from)) = listening.recv_from(&mut buffer) {
-                    let hour = discovery::hour_now();
-                    if let Some(port) =
-                        discovery::decode(&buffer[..length], instance, &vault_id, hour)
-                    {
-                        let peer = SocketAddr::new(from.ip(), port).to_string();
-                        let mut heard = heard.lock().unwrap_or_else(|p| p.into_inner());
-                        if heard.insert(peer.clone()) {
-                            println!("discovered {peer}");
-                        }
-                    }
-                }
-            });
-            (socket, to)
-        });
-        let mut round = 0;
-        loop {
-            if let Some((socket, to)) = &announce {
-                let tag = discovery::tag(&vault_id, discovery::hour_now());
-                if let Err(error) = socket.send_to(&discovery::encode(instance, &tag, port), to) {
-                    println!("announce failed: {error}");
-                }
-            }
-            let mut peers = peers.clone();
-            peers.extend(
-                heard
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .iter()
-                    .cloned(),
-            );
-            peers.sort();
-            peers.dedup();
-            {
-                let mut state = state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Err(message) = report(&mut state, vault, "on schedule") {
-                    println!("{message}");
-                }
-            }
-            for peer in &peers {
-                match TcpStream::connect(peer.as_str()) {
-                    Ok(stream) => session(state, vault, stream, true),
-                    Err(error) => println!("{peer} unreachable: {error}"),
-                }
-            }
-            round += 1;
-            if rounds.is_some_and(|rounds| round >= rounds) {
-                // Wait for a session in progress, then exit, leaving the
-                // listener behind.
-                let _quiet = state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                std::process::exit(0);
-            }
-            running::pause(interval);
-        }
-    })
+fn print(message: &str) {
+    println!("{message}");
 }
 
 fn run() -> Result<(), String> {
@@ -220,7 +127,7 @@ fn run() -> Result<(), String> {
         "pair" => {
             let vault = open_vault(&args)?;
             let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
-            report(&mut state, &vault, "before")?;
+            report(&mut state, &vault, "before", &print)?;
             let listener =
                 TcpListener::bind(args.get("--listen")?).map_err(|error| error.to_string())?;
             let code = pairing::new_code();
@@ -255,7 +162,7 @@ fn run() -> Result<(), String> {
                 "synced: {} received, {} sent",
                 outcome.received, outcome.sent
             );
-            report(&mut state, &vault, "after")?;
+            report(&mut state, &vault, "after", &print)?;
         }
         "join" => {
             let vault = open_vault(&args)?;
@@ -285,7 +192,7 @@ fn run() -> Result<(), String> {
                 "synced: {} received, {} sent",
                 outcome.received, outcome.sent
             );
-            report(&mut state, &vault, "after")?;
+            report(&mut state, &vault, "after", &print)?;
         }
         "approve" => {
             let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
@@ -310,7 +217,7 @@ fn run() -> Result<(), String> {
         "serve" | "sync" => {
             let vault = open_vault(&args)?;
             let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
-            report(&mut state, &vault, "before")?;
+            report(&mut state, &vault, "before", &print)?;
             let initiator = args.command == "sync";
             let stream = if initiator {
                 TcpStream::connect(args.get("--peer")?).map_err(|error| error.to_string())?
@@ -337,44 +244,47 @@ fn run() -> Result<(), String> {
                 outcome.received,
                 outcome.sent
             );
-            report(&mut state, &vault, "after")?;
+            report(&mut state, &vault, "after", &print)?;
         }
         "run" => {
             let vault = open_vault(&args)?;
             let state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
-            let listener =
-                TcpListener::bind(args.get("--listen")?).map_err(|error| error.to_string())?;
-            println!(
-                "listening on {}",
-                listener.local_addr().map_err(|e| e.to_string())?
-            );
-            let peers: Vec<String> = args
-                .get("--peers")
-                .map(|list| list.split(',').map(str::to_owned).collect())
-                .unwrap_or_default();
-            let interval: u64 = args
-                .get("--interval")
-                .unwrap_or("5")
-                .parse()
-                .map_err(|_| "interval is not a number")?;
+            let settings = LanSettings {
+                listen: args.get("--listen")?.to_owned(),
+                peers: args
+                    .get("--peers")
+                    .map(|list| list.split(',').map(str::to_owned).collect())
+                    .unwrap_or_default(),
+                discover: match args.get("--discover") {
+                    Ok(port) => Some(port.parse().map_err(|_| "discover is not a port")?),
+                    Err(_) => None,
+                },
+                announce: match args.get("--announce") {
+                    Ok(to) => Some(to.parse().map_err(|_| "announce is not an address")?),
+                    Err(_) => None,
+                },
+                interval: args
+                    .get("--interval")
+                    .unwrap_or("5")
+                    .parse()
+                    .map_err(|_| "interval is not a number")?,
+            };
             let rounds: Option<u64> = match args.get("--rounds") {
                 Ok(text) => Some(text.parse().map_err(|_| "rounds is not a number")?),
                 Err(_) => None,
             };
-            let discovery = match args.get("--discover") {
-                Ok(port) => {
-                    let port: u16 = port.parse().map_err(|_| "discover is not a port")?;
-                    let socket = discovery::socket(port).map_err(|error| error.to_string())?;
-                    let to: SocketAddr = args
-                        .get("--announce")
-                        .unwrap_or(&format!("255.255.255.255:{port}"))
-                        .parse()
-                        .map_err(|_| "announce is not an address")?;
-                    Some((socket, to))
-                }
-                Err(_) => None,
-            };
-            keep_running(state, vault, listener, peers, discovery, interval, rounds)?;
+            let service = MeshService::start(
+                state,
+                vault,
+                settings,
+                Box::new(|message| println!("{message}")),
+            )?;
+            println!("listening on {}", service.listening());
+            service.run(rounds);
+            // Wait for a session in progress, then exit, leaving the
+            // listener behind.
+            let _quiet = service.quiet();
+            std::process::exit(0);
         }
         "devices" => {
             let state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
