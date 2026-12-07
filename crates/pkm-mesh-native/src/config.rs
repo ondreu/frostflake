@@ -2,13 +2,19 @@
 //! `pkm-mcp` and the desktop app.
 
 use std::{
+    fs::{self, OpenOptions},
+    io::Write,
     net::SocketAddr,
     path::{Path, PathBuf},
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
+
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use crate::service::LanSettings;
+use crate::setup::DISCOVERY_PORT;
 
 /// The settings file `--mesh` names (JSON).
 #[derive(Deserialize)]
@@ -31,18 +37,113 @@ pub struct MeshConfig {
     /// Seconds between rounds.
     #[serde(default = "default_interval")]
     pub interval: u64,
+    /// The path as the file wrote it, so saving keeps a relative path
+    /// relative and an absolute path absolute. Never part of the JSON.
+    #[serde(skip)]
+    state_as_written: Option<PathBuf>,
+}
+
+impl Serialize for MeshConfig {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut map = serializer.serialize_map(None)?;
+        let state = self
+            .state_as_written
+            .as_deref()
+            .unwrap_or(self.state.as_path());
+        map.serialize_entry("state", state)?;
+        map.serialize_entry("listen", &self.listen)?;
+        if !self.peers.is_empty() {
+            map.serialize_entry("peers", &self.peers)?;
+        }
+        if let Some(discover) = self.discover {
+            map.serialize_entry("discover", &discover)?;
+        }
+        if let Some(announce) = self.announce {
+            map.serialize_entry("announce", &announce)?;
+        }
+        map.serialize_entry("interval", &self.interval)?;
+        map.end()
+    }
 }
 
 fn default_interval() -> u64 {
     30
 }
 
+fn parent_of(file: &Path) -> &Path {
+    file.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 impl MeshConfig {
+    /// The settings an app writes for a vault it sets up.
+    pub fn for_app() -> Self {
+        let state = PathBuf::from("mesh");
+        Self {
+            state: state.clone(),
+            state_as_written: Some(state),
+            listen: "0.0.0.0:0".into(),
+            peers: Vec::new(),
+            discover: Some(DISCOVERY_PORT),
+            announce: None,
+            interval: 30,
+        }
+    }
+
+    /// Writes the settings file privately: a temporary file next to it, then
+    /// a rename, so a reader never sees half a file. Unix modes 0600 for the
+    /// file and 0700 for a folder this creates.
+    pub fn save(&self, file: &Path) -> std::io::Result<()> {
+        let parent = parent_of(file);
+        let existed = parent.exists();
+        fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        if !existed {
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+        }
+
+        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("mesh.json");
+        let temp = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut handle = options.open(&temp)?;
+        let result = (|| {
+            handle.write_all(&bytes)?;
+            handle.write_all(b"\n")?;
+            handle.sync_all()?;
+            drop(handle);
+            #[cfg(windows)]
+            if file.exists() {
+                fs::remove_file(file)?;
+            }
+            fs::rename(&temp, file)?;
+            #[cfg(unix)]
+            fs::File::open(parent)?.sync_all()?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result
+    }
+
     pub fn load(file: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(file).map_err(|error| format!("mesh settings: {error}"))?;
         let mut config: Self =
             serde_json::from_slice(&bytes).map_err(|error| format!("mesh settings: {error}"))?;
-        config.state = file.parent().unwrap_or(Path::new(".")).join(&config.state);
+        let written = config.state.clone();
+        config.state = parent_of(file).join(&written);
+        config.state_as_written = Some(written);
         if config.interval == 0 {
             return Err("mesh settings: interval must be at least 1 second".into());
         }

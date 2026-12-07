@@ -1,0 +1,623 @@
+//! Setting up serverless sync from an app: the recovery kit, the member
+//! side of pairing, and the newcomer's join.
+//!
+//! The member shows the code and the newcomer types it; LAN discovery only
+//! finds the member's address. Recovery words stay in memory and in the one
+//! file the user saves; they are never logged, put in status, or written to
+//! app settings.
+
+use std::{
+    collections::BTreeSet,
+    fs::OpenOptions,
+    io::{self, Write},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    path::Path,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use pkm_mesh::{
+    MemberKey, RecoveryKit,
+    pairing::{self, PairError},
+};
+use pkm_vault_fs::Vault;
+use serde::Serialize;
+
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+
+use crate::{
+    contacts::{self, Via},
+    discovery,
+    noise::NoiseConn,
+    service::MeshService,
+    state::{MeshState, StateError},
+};
+
+/// The UDP port docs/p2p.md uses for LAN discovery.
+pub const DISCOVERY_PORT: u16 = 7421;
+
+/// The first header line of a saved recovery kit. It says what the file is,
+/// not what is in it.
+const KIT_HEADER: &str = "Rust PKM device group recovery kit. Keep this file private and safe; it can restore access if devices are lost.";
+
+/// A recovery kit made for a new device group, kept in memory until the
+/// group exists. It deliberately has no Debug, Display, or Serialize.
+pub struct KitDraft {
+    kit: RecoveryKit,
+    challenge: [usize; 3],
+}
+
+impl KitDraft {
+    pub fn new() -> Self {
+        Self {
+            kit: RecoveryKit::generate(),
+            challenge: random_challenge(),
+        }
+    }
+
+    /// The 24 words, for the screen only.
+    pub fn words(&self) -> Vec<&'static str> {
+        self.kit.words()
+    }
+
+    /// Three distinct random positions (0-based, sorted) the user re-types
+    /// when they did not save the file. Fixed for this draft.
+    pub fn challenge(&self) -> [usize; 3] {
+        self.challenge
+    }
+
+    /// Whether `answers` (in challenge order) match, ignoring case and
+    /// surrounding spaces.
+    pub fn confirms(&self, answers: &[String]) -> bool {
+        if answers.len() != self.challenge.len() {
+            return false;
+        }
+        let words = self.kit.words();
+        self.challenge
+            .iter()
+            .zip(answers)
+            .all(|(position, answer)| answer.trim().eq_ignore_ascii_case(words[*position]))
+    }
+
+    /// Saves the words to a new file only the user can read. Refuses an
+    /// existing file.
+    pub fn save(&self, file: &Path) -> io::Result<()> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut handle = options.open(file)?;
+        let words = self.kit.words().join(" ");
+        writeln!(handle, "{KIT_HEADER}")?;
+        writeln!(handle, "{words}")?;
+        handle.sync_all()
+    }
+
+    /// Creates the group's first device in `state_dir` named `name` (root
+    /// key with an empty passphrase, as `pkm-mesh create` does).
+    pub fn create_group(&self, state_dir: &Path, name: &str) -> Result<MeshState, StateError> {
+        MeshState::create_first(state_dir, &self.kit.root_key(""), name)
+    }
+}
+
+impl Default for KitDraft {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn random_challenge() -> [usize; 3] {
+    loop {
+        let mut bytes = [0u8; 8];
+        getrandom::fill(&mut bytes).expect("the system random generator works");
+        let value = u64::from_be_bytes(bytes);
+        let first = (value % 24) as usize;
+        let second = ((value / 24) % 24) as usize;
+        let third = ((value / (24 * 24)) % 24) as usize;
+        if first != second && first != third && second != third {
+            let mut positions = [first, second, third];
+            positions.sort_unstable();
+            return positions;
+        }
+    }
+}
+
+/// What the member device's screen shows while adding a device.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PairingStatus {
+    /// Waiting for the new device; `addresses` are this device's LAN
+    /// `IP:PORT` for typing in when discovery cannot find it.
+    Waiting {
+        code: String,
+        addresses: Vec<String>,
+        expires_at: u64,
+    },
+    /// The new device proved the code: approve it by name and fingerprint
+    /// (first 16 hex digits of its key, as the device map shows).
+    Approve {
+        name: String,
+        fingerprint: String,
+    },
+    Syncing {
+        name: String,
+    },
+    Added {
+        name: String,
+    },
+    /// The pairing window ended without a new device.
+    Ended,
+    /// The pairing ended with a reason that is safe to show.
+    Failed {
+        reason: String,
+    },
+}
+
+/// The member side of one pairing window. Drop or [`PairingHost::cancel`]
+/// closes the listener and joins the worker, so no request outlives it.
+pub struct PairingHost {
+    shared: Arc<HostShared>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct HostShared {
+    service: Arc<MeshService>,
+    status: Mutex<PairingStatus>,
+    answer: Mutex<Option<bool>>,
+    approved_name: Mutex<Option<String>>,
+    cancelled: AtomicBool,
+    changed: Condvar,
+}
+
+impl PairingHost {
+    /// Opens a pairing window on `listen_host:0` for `lifetime`, announcing
+    /// a beacon to `announce` when given.
+    pub fn open(
+        service: Arc<MeshService>,
+        listen_host: &str,
+        announce: Option<SocketAddr>,
+        lifetime: Duration,
+    ) -> io::Result<Arc<Self>> {
+        let listener = TcpListener::bind((listen_host, 0))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let code = pairing::new_code();
+        let expires_at = contacts::now().saturating_add(lifetime.as_secs());
+        let shared = Arc::new(HostShared {
+            service,
+            status: Mutex::new(PairingStatus::Waiting {
+                code: code.clone(),
+                addresses: addresses_for(listen_host, port),
+                expires_at,
+            }),
+            answer: Mutex::new(None),
+            approved_name: Mutex::new(None),
+            cancelled: AtomicBool::new(false),
+            changed: Condvar::new(),
+        });
+        let mut beacon = None;
+        if let Some(target) = announce {
+            let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+            if target.is_ipv4() {
+                socket.set_broadcast(true)?;
+            }
+            beacon = Some((socket, target));
+        }
+        let deadline = Instant::now() + lifetime;
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::spawn(move || {
+            run_host(worker_shared, listener, code, deadline, beacon, port);
+        });
+        Ok(Arc::new(Self {
+            shared,
+            worker: Mutex::new(Some(worker)),
+        }))
+    }
+
+    /// The current status, safe to show or serialize: a code only while
+    /// waiting, a fingerprint after the code proved, and no key material.
+    pub fn status(&self) -> PairingStatus {
+        self.shared
+            .status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Approves (`true`) or declines (`false`) the named device.
+    pub fn answer(&self, approve: bool) {
+        let status = self.shared.status.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*status, PairingStatus::Approve { .. }) {
+            *self.shared.answer.lock().unwrap_or_else(|e| e.into_inner()) = Some(approve);
+            self.shared.changed.notify_all();
+        }
+    }
+
+    /// Ends the window now: closes the listener, stops the beacon, and waits
+    /// for the worker.
+    pub fn cancel(&self) {
+        self.shared.cancelled.store(true, Ordering::SeqCst);
+        self.shared.changed.notify_all();
+        let worker = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(worker) = worker {
+            let _ = worker.join();
+        }
+        *self.shared.status.lock().unwrap_or_else(|e| e.into_inner()) = PairingStatus::Ended;
+    }
+}
+
+impl Drop for PairingHost {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+fn set_status(shared: &HostShared, status: PairingStatus) {
+    *shared.status.lock().unwrap_or_else(|e| e.into_inner()) = status;
+}
+
+fn run_host(
+    shared: Arc<HostShared>,
+    listener: TcpListener,
+    code: String,
+    deadline: Instant,
+    beacon_socket: Option<(UdpSocket, SocketAddr)>,
+    port: u16,
+) {
+    let mut next_beacon = Instant::now();
+    loop {
+        if shared.cancelled.load(Ordering::SeqCst) || Instant::now() >= deadline {
+            set_status(&shared, PairingStatus::Ended);
+            return;
+        }
+        if let Some((socket, target)) = &beacon_socket
+            && Instant::now() >= next_beacon
+        {
+            let packet = beacon(pairing_instance(), port);
+            let _ = socket.send_to(&packet, *target);
+            next_beacon = Instant::now() + Duration::from_secs(1);
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                match serve_member(&shared, stream, &code) {
+                    Ok(name) => {
+                        set_status(&shared, PairingStatus::Added { name });
+                        shared.service.round_soon();
+                    }
+                    Err(reason) => set_status(&shared, PairingStatus::Failed { reason }),
+                }
+                return;
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => {
+                set_status(
+                    &shared,
+                    PairingStatus::Failed {
+                        reason: format!("The pairing listener stopped: {error}"),
+                    },
+                );
+                return;
+            }
+        }
+    }
+}
+
+fn serve_member(shared: &HostShared, stream: TcpStream, code: &str) -> Result<String, String> {
+    stream
+        .set_nonblocking(false)
+        .map_err(|error| error.to_string())?;
+    let control = stream.try_clone().map_err(|error| error.to_string())?;
+    let mut conn = NoiseConn::handshake(stream, false).map_err(|error| {
+        if shared.cancelled.load(Ordering::SeqCst) {
+            "The pairing was cancelled.".to_owned()
+        } else {
+            format!("The new device did not complete a secure connection: {error}")
+        }
+    })?;
+    control
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .map_err(|error| error.to_string())?;
+    control
+        .set_write_timeout(Some(Duration::from_secs(30)))
+        .map_err(|error| error.to_string())?;
+    let mut approve = |name: &str, key: &MemberKey| shared.approve(name, key);
+    match shared.service.host_pairing(&mut conn, code, &mut approve) {
+        Ok(_) => shared
+            .approved_name
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| "The new device was added without a name.".to_owned()),
+        Err(error) => Err(pair_error_text(error, shared)),
+    }
+}
+
+impl HostShared {
+    fn approve(&self, name: &str, key: &MemberKey) -> Option<String> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return None;
+        }
+        let fingerprint = key.hex()[..16].to_owned();
+        *self.status.lock().unwrap_or_else(|e| e.into_inner()) = PairingStatus::Approve {
+            name: name.to_owned(),
+            fingerprint,
+        };
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut answer = self.answer.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if self.cancelled.load(Ordering::SeqCst) {
+                return None;
+            }
+            if let Some(approve) = *answer {
+                if approve {
+                    *self.approved_name.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(name.to_owned());
+                    *self.status.lock().unwrap_or_else(|e| e.into_inner()) =
+                        PairingStatus::Syncing {
+                            name: name.to_owned(),
+                        };
+                    return Some(name.to_owned());
+                }
+                return None;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let wait = (deadline - now).min(Duration::from_millis(250));
+            let (guard, _) = self
+                .changed
+                .wait_timeout(answer, wait)
+                .unwrap_or_else(|e| e.into_inner());
+            answer = guard;
+        }
+    }
+}
+
+fn pair_error_text(error: PairError, shared: &HostShared) -> String {
+    if shared.cancelled.load(Ordering::SeqCst) {
+        return "The pairing was cancelled.".to_owned();
+    }
+    match error {
+        PairError::WrongCode => "The code did not match. Start a new pairing.".to_owned(),
+        PairError::Declined => "The new device was declined.".to_owned(),
+        PairError::NotAMember => "This device is no longer a member of the group.".to_owned(),
+        PairError::Protocol => {
+            "The new device sent something this device did not understand.".to_owned()
+        }
+        PairError::Io(error) => format!("The connection to the new device failed: {error}"),
+        PairError::Roster(_) => "The group did not accept the new device.".to_owned(),
+    }
+}
+
+/// A bad result from [`join_group`], with text safe to show and log.
+#[derive(Debug)]
+pub enum JoinError {
+    /// The member could not be reached at that address.
+    Unreachable(String),
+    WrongCode,
+    Declined,
+    /// This folder already holds a device.
+    Exists,
+    /// The pairing started but did not finish.
+    Failed(String),
+}
+
+impl std::fmt::Display for JoinError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(reason) => {
+                write!(formatter, "Could not reach the other device: {reason}")
+            }
+            Self::WrongCode => write!(
+                formatter,
+                "The code did not match. Ask for a new code and try again."
+            ),
+            Self::Declined => write!(formatter, "The other device declined this device."),
+            Self::Exists => write!(formatter, "This folder already holds a device."),
+            Self::Failed(reason) => write!(formatter, "Pairing failed: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for JoinError {}
+
+/// Joins a group from the newcomer's side: connect to the member, type its
+/// code, and receive the vault over the same connection.
+pub fn join_group(
+    state_dir: &Path,
+    vault: &Vault,
+    address: &str,
+    code: &str,
+    name: &str,
+) -> Result<MeshState, JoinError> {
+    if MeshState::exists(state_dir) {
+        return Err(JoinError::Exists);
+    }
+    let address: SocketAddr = address
+        .parse()
+        .map_err(|_| JoinError::Unreachable("The address is not valid.".to_owned()))?;
+    let stream =
+        TcpStream::connect_timeout(&address, Duration::from_secs(15)).map_err(|error| {
+            JoinError::Unreachable(format!("Could not connect to {address}: {error}"))
+        })?;
+    let control = stream
+        .try_clone()
+        .map_err(|error| JoinError::Unreachable(error.to_string()))?;
+    let mut conn = NoiseConn::handshake(stream, true)
+        .map_err(|error| JoinError::Unreachable(format!("Secure connection failed: {error}")))?;
+    control
+        .set_read_timeout(Some(Duration::from_secs(180)))
+        .map_err(|error| JoinError::Unreachable(error.to_string()))?;
+    control
+        .set_write_timeout(Some(Duration::from_secs(30)))
+        .map_err(|error| JoinError::Unreachable(error.to_string()))?;
+    let device = pairing::join(&mut conn, code, name, pkm_mesh::DeviceKey::generate())
+        .map_err(join_error)?;
+    let mut state = MeshState::create_paired(state_dir, device).map_err(|error| match error {
+        StateError::Exists => JoinError::Exists,
+        other => JoinError::Failed(other.to_string()),
+    })?;
+    let outcome = state
+        .sync_over(&mut conn, true)
+        .map_err(|error| JoinError::Failed(format!("The first sync failed: {error:?}")))?;
+    state
+        .reconcile(vault)
+        .map_err(|error| JoinError::Failed(format!("The first vault sync failed: {error}")))?;
+    state
+        .record_contact(outcome.peer, Via::Lan, &outcome)
+        .map_err(|error| {
+            JoinError::Failed(format!(
+                "The device was added but its contact was not saved: {error}"
+            ))
+        })?;
+    Ok(state)
+}
+
+fn join_error(error: PairError) -> JoinError {
+    match error {
+        PairError::WrongCode => JoinError::WrongCode,
+        PairError::Declined => JoinError::Declined,
+        PairError::NotAMember => {
+            JoinError::Failed("The other device is no longer a member.".into())
+        }
+        PairError::Protocol => {
+            JoinError::Failed("The other device sent something unexpected.".into())
+        }
+        PairError::Io(error) => JoinError::Failed(format!("The connection failed: {error}")),
+        PairError::Roster(_) => JoinError::Failed("The group did not accept this device.".into()),
+    }
+}
+
+/// What this device can suggest as its name, without a dialog: the machine's
+/// own name, shortened and stripped of control characters.
+pub fn suggested_device_name() -> String {
+    let raw = std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .unwrap_or_default();
+    let mut name = String::new();
+    for character in raw.trim().chars() {
+        if character.is_control() || name.len() + character.len_utf8() > pkm_mesh::pairing::MAX_NAME
+        {
+            continue;
+        }
+        name.push(character);
+    }
+    if name.trim().is_empty() {
+        "This device".to_owned()
+    } else {
+        name
+    }
+}
+
+/// The LAN address to show while discovery cannot find the member. A
+/// concrete listen host is used as written; an unspecified one uses the
+/// address a UDP route to TEST-NET-1 would leave from, without sending a
+/// packet. A loopback, unspecified, or failed probe produces no address.
+pub(crate) fn addresses_for(host: &str, port: u16) -> Vec<String> {
+    if let Ok(ip) = host.parse::<IpAddr>()
+        && !ip.is_unspecified()
+    {
+        return vec![SocketAddr::new(ip, port).to_string()];
+    }
+    primary_lan_ip()
+        .map(|ip| vec![SocketAddr::new(ip, port).to_string()])
+        .unwrap_or_default()
+}
+
+pub(crate) fn primary_lan_ip() -> Option<IpAddr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    if ip.is_unspecified() || ip.is_loopback() {
+        return None;
+    }
+    Some(ip)
+}
+
+/// The fixed, unencrypted pairing beacon: a prefix, version, process
+/// instance, and listener port. No code, name, address, or key.
+pub const BEACON: usize = 8 + 1 + 8 + 2;
+const BEACON_PREFIX: &[u8; 8] = b"pkm-pair";
+const BEACON_VERSION: u8 = 1;
+
+/// Pairing beacons use an instance that is deliberately not the service's
+/// discovery instance, so a member and a newcomer in one process (tests)
+/// do not discard each other's datagrams.
+fn pairing_instance() -> u64 {
+    discovery::instance().wrapping_add(1)
+}
+
+pub fn beacon(instance: u64, port: u16) -> [u8; BEACON] {
+    let mut packet = [0u8; BEACON];
+    packet[..8].copy_from_slice(BEACON_PREFIX);
+    packet[8] = BEACON_VERSION;
+    packet[9..17].copy_from_slice(&instance.to_be_bytes());
+    packet[17..].copy_from_slice(&port.to_be_bytes());
+    packet
+}
+
+pub fn decode_beacon(datagram: &[u8], own_instance: u64) -> Option<u16> {
+    if datagram.len() != BEACON || &datagram[..8] != BEACON_PREFIX || datagram[8] != BEACON_VERSION
+    {
+        return None;
+    }
+    let instance = u64::from_be_bytes(datagram[9..17].try_into().ok()?);
+    if instance == own_instance {
+        return None;
+    }
+    let port = u16::from_be_bytes(datagram[17..].try_into().ok()?);
+    (port != 0).then_some(port)
+}
+
+/// Waits for pairing beacons on `port`, returning each sender's address
+/// with the listener port from its packet.
+pub fn find_pairing(port: u16, wait: Duration) -> io::Result<Vec<SocketAddr>> {
+    if wait.is_zero() {
+        return Ok(Vec::new());
+    }
+    let socket = crate::discovery::socket(port)?;
+    let deadline = Instant::now() + wait;
+    let own = crate::discovery::instance();
+    let mut found = BTreeSet::new();
+    let mut buffer = [0u8; 64];
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let timeout = remaining
+            .min(Duration::from_millis(250))
+            .max(Duration::from_millis(1));
+        socket.set_read_timeout(Some(timeout))?;
+        match socket.recv_from(&mut buffer) {
+            Ok((length, from)) => {
+                if let Some(listener_port) = decode_beacon(&buffer[..length], own) {
+                    found.insert(SocketAddr::new(from.ip(), listener_port));
+                }
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::TimedOut => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_concrete_host_is_shown_as_written() {
+        assert_eq!(addresses_for("127.0.0.1", 7421), vec!["127.0.0.1:7421"]);
+        assert_eq!(addresses_for("::1", 7421), vec!["[::1]:7421"]);
+    }
+}

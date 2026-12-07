@@ -9,6 +9,7 @@ pub mod map;
 pub mod noise;
 pub mod running;
 pub mod service;
+pub mod setup;
 pub mod state;
 
 use pkm_core::Revision;
