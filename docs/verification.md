@@ -93,3 +93,15 @@ the [probe commands](../crates/pkm-syntax/spike/README.md).
 | Native and Chromium offset probe | 2026-12-07: 16/16 fingerprints matched, zero imports. On a 1 MB note, native cold/warm 22.072/13.232 ms with 18,628 KiB peak RSS, Chromium 120.8/17.5 ms with 23,789,568 bytes of WASM memory. Pathological 1 MB native 83.284/64.005 ms with 45,028 KiB peak RSS. Repeated depth-limit input native 54.927/44.694 ms with 37,456 KiB peak RSS. |
 | Release WASM size and editor baseline | 2026-12-07, `8b05756`: original `pkm_web.wasm` 1,280,365 bytes, 1,528,003 bytes with the probe linked in a scratch build (+247,638, above the 200 KB cap), zero imports in each. The original `web_core_abi.mjs` smoke passed, and all 11 probe fixtures were run through the original `pkm_blocks` to capture unit and content ranges. Repeated on rebased main `22ec202`: 1,294,601 bytes original, 1,534,747 bytes with the probe (+240,146), zero imports and a passing ABI smoke in each. |
 | Full pre-push suite | 2026-12-07, rebased on `22ec202`: `scripts/check.sh` passed, 339 Rust tests and 36 UI tests. WASM type checks, rootless harnesses, and frontend type checks passed. The earlier run at `8b05756` also passed (337 Rust tests). Windows and Android targets were absent on this container. |
+
+## Parser-independent syntax checks
+
+Commands and the candidate interface are in the [harness README](../crates/pkm-syntax/harness/README.md).
+
+| Check | Latest result |
+| --- | --- |
+| Fixture matrix and agreement catalogs | 2026-12-07: 113 matrix cases and 110 fixed agreement cases loaded. The matrix includes five cases in each direction of comment/fence precedence and covers hidden reference definitions with and without a later visible definition. The deterministic legacy generators produced 3,000 block samples and 2,000 merge inputs. Harness format and Clippy passed. |
+| Spec runner | 2026-12-07: the pinned source hashes matched. Loaded 652 CommonMark 0.31.2 and 24 GFM 0.29-gfm extension examples. The runner explicitly excluded 11 literal-autolink examples, leaving 13 GFM examples. Harness tests checked counts and discrepancy reporting with a mock renderer. |
+| Trait fuzz entry point | 2026-12-07: seven harness tests passed, including rejection of gaps, overlaps, invalid UTF-8 endpoints, unordered node ranges, and invalid parents. The seed exporter wrote 234 files, including two empty fixtures. The stable libFuzzer build ran 10,000 calls using the synthetic partitioner with seed 73, without coverage instrumentation. Full parser fuzzing awaits a candidate. |
+| Release WASM size recording | 2026-12-07: `pkm_web.wasm` on `df88f27` was 1,423,586 raw bytes and 341,079 Brotli bytes (quality 11), with zero imports. The preceding `c042287` measurement was 1,294,601 raw bytes and 320,110 Brotli bytes with zero imports. The CI summary reporter was verified locally with both builds. |
+| Full pre-push suite | 2026-12-07: `scripts/check.sh` passed on the `c042287` baseline (339 Rust tests, 36 UI tests) and after rebasing the harness onto `df88f27` (361 Rust tests, 36 UI tests). Windows and Android targets were absent on this container. |
