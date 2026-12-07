@@ -1,11 +1,6 @@
 # Lossless syntax tree for notes (`pkm-syntax`)
 
-Status: **A0 complete; a parser is needed. The user asked (December 7) to check first whether a solid existing parser can be borrowed: Iris is surveying candidates (comrak, markdown-rs, tree-sitter-markdown, markdown-it, others) against the A0 corpus. Until her verdict, the builder works only on parser-agnostic A1 parts (fixtures, spec runner, fuzz harness).** The two Obsidian interpretations below are confirmed. See **Review of the A0 decision**. The
-design was reviewed by Iris and scoped with the user. The A0 probe found
-that the planned pulldown-cmark wrapper cannot implement the required
-block precedence through its text events. The estimate for a dedicated
-parser is below. Every note write stays a byte patch against the original
-bytes.
+Status: **Decision (December 7, after Iris's parser survey): borrow comrak 1.3.0, pinned, unforked, behind our own lossless projection. A1 restarts on that basis; see **Borrowed parser decision**.**
 
 ## Why
 
@@ -206,6 +201,57 @@ user and Iris to confirm.
 | Fuzzing and limits | 2–4 | Invariants, CI corpus smoke, 30-minute run, and pathological benchmarks |
 | WASM and performance | 3–5 | Versioned range JSON, ABI, canonical hashes, browser timing, and size and memory work |
 | **Total** | **28–46** | Builder days, before any external review wait |
+
+#### Borrowed parser decision
+
+At the user's request, Iris surveyed existing parsers on December 7, at
+`1f3df3f`, using the A0 corpus and the spec suites. She measured on an
+Intel N100, so the numbers only indicate the order of magnitude.
+
+| Candidate | `comment-fence` / `comment-reference` / `math-block` | CommonMark 0.31.2 | WASM raw / brotli | 1 MB native | License, activity | Extension route |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| comrak 1.3.0 | all three correct | 652/652 | 564,217 / 134,429 B, no imports | 5 ms plain, 47 ms light, 86–110 ms rich | BSD-2, very active | Obsidian options built in (comments, callouts, `$$` blocks, block IDs, wikilinks, highlight); no parse hook |
+| markdown-rs 1.0.0 | no comment construct | 652/652 | 379,016 / 100,738 B | 247 ms plain, 6–9 s link-heavy | MIT, last push 2025-04 | a fork for new syntax |
+| tree-sitter-md 0.5.4 | all three wrong | 631/652 block structure | WASM link fails | not measured | MIT | fork of the grammar and scanner; self-described as inaccurate |
+| markdown-it 0.6.1 | correct with a small block plugin | 649/652 | 1,712,010 / 319,398 B | 178–492 ms | MIT, dormant since 2024-07 | real plugin API; no tasks or footnotes |
+| pulldown-cmark 0.13.6 | all three fail (A0) | 652/652 | baseline | 13 ms warm (Xeon) | MIT | no precedence hook |
+
+Comrak checks the comment rule before the fence rule. It resolves reference
+definitions only after the block pass, which is exactly the source-order
+rule we confirmed. On the full GFM 0.29 suite it passes 633/648. All the
+table, task, and strikethrough sections pass. The failures are autolink
+literals (already outside our target), emphasis cases that changed between
+versions 0.29 and 0.31, and one link-definition newline case.
+
+The decision is to borrow comrak 1.3.0 (pinned, no fork) and build our own
+lossless projection over its sourcepos:
+- the tree with every gap byte tokenized: markers, table delimiter rows,
+  link tails, frontmatter, footnotes, and callouts;
+- `#tag` and `[key:: value]` as a lexical post-pass over exact `Text`
+  ranges (comrak already keeps code, HTML, and link destinations out of
+  `Text`);
+- depth and node limits in the projection, which comrak lacks;
+- the test-only HTML renderer, spec and differential fixtures, the WASM
+  export, determinism, fuzzing, and performance.
+
+The estimate is 15–22 builder days, down from 28–46, plus about one day per
+quarter for comrak upgrades. Iris also measured these known quirks:
+- comrak's sourcepos columns are 1-based UTF-8 byte columns;
+- the table delimiter row is a gap;
+- a missing table cell can have a zero-width, inverted position;
+- the document root excludes the final newline.
+
+The caveats:
+- comrak's Obsidian features are only weeks old, so our fixtures are the
+  safety net;
+- a `%%` comment that starts mid-paragraph and spans lines is not handled
+  (the next line-start `%%` opens a block comment). A1 adds a fixture for
+  it, and the projection repairs it (2–3 days). If the repair fails, the
+  fallback is a narrow fork of comrak's parser, never our own parser;
+- the 50 ms gate is re-measured on the session container.
+
+The WASM size gate uses brotli bytes, as already decided: comrak adds
+about 134 KB compressed.
 
 #### Review of the A0 decision
 
