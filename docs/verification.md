@@ -79,3 +79,16 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 Not run yet: power cuts on the NAS's own storage, real power cuts on the
 Bazzite desktop, Caddy with SSE, sleep and resume, network changes, Windows
 and Android on real devices.
+
+## Syntax tree A0
+
+See the [A0 decision record](syntax-tree.md#december-7-a0-decision) and
+the [probe commands](../crates/pkm-syntax/spike/README.md).
+
+| Check | Latest result |
+| --- | --- |
+| Standalone offset probe | 2026-12-07, session container: formatting and Clippy passed. Six tests passed, including byte reconstruction on 11 synthetic fixtures, both fallback paths, the fence swallowed by a comment, and reference definitions in opaque comment and math cases. The permitted wrapper failed the block precedence check. |
+| Upstream parser baseline | 2026-12-07: CommonMark ranges projected on 652/652 examples. The upstream HTML renderer matched 652/652 after normalizing text quote escaping, and 8/24 GFM extension examples. All 11 GFM literal autolink examples failed. |
+| Native and Chromium offset probe | 2026-12-07: 16/16 fingerprints matched, zero imports. On a 1 MB note, native cold/warm 22.072/13.232 ms with 18,628 KiB peak RSS, Chromium 120.8/17.5 ms with 23,789,568 bytes of WASM memory. Pathological 1 MB native 83.284/64.005 ms with 45,028 KiB peak RSS. Repeated depth-limit input native 54.927/44.694 ms with 37,456 KiB peak RSS. |
+| Release WASM size and editor baseline | 2026-12-07, `8b05756`: original `pkm_web.wasm` 1,280,365 bytes, 1,528,003 bytes with the probe linked in a scratch build (+247,638, above the 200 KB cap), zero imports in each. The original `web_core_abi.mjs` smoke passed, and all 11 probe fixtures were run through the original `pkm_blocks` to capture unit and content ranges. Repeated on rebased main `22ec202`: 1,294,601 bytes original, 1,534,747 bytes with the probe (+240,146), zero imports and a passing ABI smoke in each. |
+| Full pre-push suite | 2026-12-07, rebased on `22ec202`: `scripts/check.sh` passed, 339 Rust tests and 36 UI tests. WASM type checks, rootless harnesses, and frontend type checks passed. The earlier run at `8b05756` also passed (337 Rust tests). Windows and Android targets were absent on this container. |

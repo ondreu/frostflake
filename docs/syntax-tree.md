@@ -1,9 +1,11 @@
 # Lossless syntax tree for notes (`pkm-syntax`)
 
-Status: **ready for a builder** (December 7). The design was reviewed by
-Iris (her edits are applied) and scoped with the user. Phases A0 to A2 are
-the builder's work package. Nothing here changes how notes are written:
-every write stays a byte patch against the original bytes.
+Status: **A0 complete, parser plan awaiting review** (December 7). The
+design was reviewed by Iris and scoped with the user. The A0 probe found
+that the planned pulldown-cmark wrapper cannot implement the required
+block precedence through its text events. The estimate for a dedicated
+parser is below. Every note write stays a byte patch against the original
+bytes.
 
 ## Why
 
@@ -109,6 +111,105 @@ spike must show, with a probe corpus checked into `crates/pkm-syntax/spike/`:
 
 Record in this file: the decision and why, the pulldown version, license,
 enabled options, and the CommonMark and GFM versions it implements.
+
+### December 7 A0 decision
+
+Build a dedicated parser, pending review and a revised split for A1 and
+A2. The diagnostic crate and 11 synthetic notes are in
+[`crates/pkm-syntax/spike/`](../crates/pkm-syntax/spike/README.md).
+The spike pins `pulldown-cmark` 0.13.6 (MIT) with Cargo default features
+disabled. It enables `ENABLE_TABLES`, `ENABLE_TASKLISTS`,
+`ENABLE_STRIKETHROUGH`, `ENABLE_GFM`, `ENABLE_FOOTNOTES`, `ENABLE_MATH`,
+and `ENABLE_WIKILINKS` on both targets. The optional native HTML example
+uses the upstream renderer with options off for CommonMark and the GFM
+flags for the GFM suite. [Upstream source and license](https://github.com/pulldown-cmark/pulldown-cmark/tree/v0.13.6)
+
+| A0 check | Result |
+| --- | --- |
+| Source ranges and reconstruction | Six probe tests passed. All 11 note fixtures tiled and recovered their bytes through event ranges and gap records, including BOM, LF, CRLF, lone CR, tabs, and Unicode. The projector accepted ranges in 652/652 CommonMark examples. |
+| Range detail | Quotes, lists, and fences nest with useful offsets. The actual escaped pipe survives in the code span at `45..51` in `table-html.md`. The table delimiter row at `18..36` is a gap and a padded cell at `71..71` is synthetic. The entity at `147..152` in `inline.md` is decoded to `&`, and the escape backslash at byte 161 is omitted from inline events. Whole-link and image ranges, HTML blocks, explicit autolinks, footnotes, and simple math are available. Gap records recover the bytes, but meaningful token roles also need node context and the source. |
+| Extension layer | A probe can find inline comment delimiters and tags in eligible text while excluding code, HTML, and link events. Built-in wikilinks and embeds work in the simple alias, subpath, and reference-collision fixtures with `ENABLE_WIKILINKS`. Literal GFM autolinks arrive as plain text. |
+| Block precedence | **Failed.** In `comment-fence.md` an unterminated fence runs from `3..33`. The closing `%%` and visible heading are within its code text at `11..33`; there is no heading event to recover. In both `comment-reference.md` and `math-block.md`, the parser recognizes the hidden heading and resolves the outside link at `42..58` using a definition inside the opaque block. Enabling math leaves this dollar-fenced case as several Markdown blocks. |
+| Native and Chromium | The offset projection fingerprints matched on the 11 static fixtures and 5 generated inputs, including both fallback paths. The probe checks a depth limit of 128 and a record cap of 1,000,000. It measures the projection only. Its record format has no link destination or full tree schema. |
+| Raw WASM size | **Failed.** Default release `pkm_web.wasm` at `8b05756` was 1,280,365 bytes, or 1,528,003 bytes with the probe linked in a scratch copy. The increase was 247,638 bytes, above 200 KB. Each module had zero imports. This is a measurement of the probe under the current release profile. |
+
+Release timing and memory used an Intel Xeon Platinum 8573C session with
+a two-CPU quota, Rust 1.100.1, and Chromium 156.0.8078.79. Cold time is
+the first parse in a fresh process or WASM instance. Warm time is the
+median of ten more parses, when run. Timing includes offset projection
+and hashing. Native memory is peak RSS. Browser memory is the WASM
+linear-memory high-water size.
+
+| Synthetic input | Native cold / warm (ms) | Chrome WASM cold / warm (ms) | Native peak RSS (KiB) | WASM memory (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MB note | 22.072 / 13.232 | 120.8 / 17.5 | 18,628 | 23,789,568 |
+| 1 MB pathological note | 83.284 / 64.005 | 203.1 / 52.9 | 45,028 | 65,536,000 |
+| 256 nested quotes, 518 bytes | 0.071 / — | 0.1 / — | 18,628 | 1,245,184 |
+| 1 MB repeated 256-deep quotes | 54.927 / 44.694 | 122.5 / 58.75 | 37,456 | 33,488,896 |
+| 1,000,001 blank lines, record limit | 54.517 / 17.802 | 95.2 / 23.3 | 18,628 | 27,131,904 |
+
+The probe met the specified time limits in this run. The same normal and
+pathological inputs exceeded some cold limits with a workspace build
+running in parallel (74.693 ms native and 184.7 ms WASM on the normal
+note, 178.817 ms native on the pathological note). The performance
+numbers cover the offset projection. A full syntax tree still needs its
+own time and memory measurements. [Pathological input families](https://github.com/commonmark/cmark/blob/0.31.2/test/pathological_tests.py)
+
+Pulldown's public API runs its block pass and collects reference
+definitions before the wrapper receives the first event. Its broken-link
+callback only handles missing definitions, and the exposed reference
+table is read-only. Dropping events inside an opaque range leaves the
+outside reference changed. Postprocessing only prose cannot find the
+closing comment delimiter misclassified as code or recover the swallowed
+heading. Masking the source before parsing would need to distinguish code
+and comment delimiters in nested containers before pulldown determines
+their structure. Repairing the event stream after parsing would require
+crossing decided ranges and interpreting Markdown again. Neither route
+satisfies the A0 text-only extension rule. The dedicated block parser needs
+to decide code, opaque comments, and opaque math before collecting
+definitions and resolving inline references. [Parser API](https://docs.rs/pulldown-cmark/0.13.6/pulldown_cmark/struct.Parser.html)
+
+Pulldown's CommonMark 0.31.2 baseline matched 652/652 HTML examples after
+treating literal quotes in text as equivalent to escaped quotes
+(631/652 before this normalization). Its GFM 0.29-gfm support is partial.
+The same HTML comparison matched 8/24 extension examples. Tables matched
+6/8, tasks 0/2, and strikethrough 2/2. Table and task mismatches were
+renderer differences in alignment attributes, an empty table body, or
+checkbox serialization. Autolink literals matched 0/11 and disallowed raw
+HTML matched 0/1. This comparison uses upstream HTML, before the
+test-only syntax-tree renderer required in A1. [CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/spec.json)
+[GFM extension suite](https://raw.githubusercontent.com/github/cmark-gfm/0.29.0.gfm.13/test/spec.txt)
+
+All 11 fixtures were run through the original `pkm_blocks` export. In `containers.md` it emits a list item at `0..21` and a separate
+quote at `21..61`. The quote starts on the marker line of the list item,
+and CommonMark keeps it nested inside that item (quote `2..61`). In
+`bytes.note` the old splitter emits a paragraph at `12..21` because its
+line scanner splits on LF and misses the lone CR at byte 12. The probe
+sees a line ending at `12..13` and a quote at `13..21`. In
+`comment-fence.md`, the old splitter likewise hides the visible heading
+inside its unterminated fence. In the reference and math fixtures it
+exposes the hidden heading and reference definition as editor units. In
+`inline.md` it treats the GFM footnote definition at `235..267` and the
+display math at `268..280` as ordinary paragraphs. The new entries in the differences table are proposed interpretations for the
+user and Iris to confirm.
+
+#### Dedicated parser estimate
+
+| Component | Builder days | Scope |
+| --- | ---: | --- |
+| Block parser and tree core | 4–6 | Containers, tabs, all HTML block types, reference definitions, lossless arena, limits, and editor-unit projection |
+| Inline parser | 6–10 | Delimiter stack, links and images with reference resolution, escapes and entities, code spans, and breaks |
+| GFM | 3–5 | Tables and escaped pipes, tasks, strikethrough, literal autolinks, footnotes, and renderer tag filtering |
+| Extension layer | 5–8 | Opaque blocks before reference collection, frontmatter entries, Obsidian inline precedence, and callouts |
+| Test HTML renderer | 2–3 | CommonMark and GFM suite runner and diagnostics over the tree |
+| Fixtures and parity | 3–5 | Fixture matrix, existing disagreement cases, generated references, and range parity with the editor |
+| Fuzzing and limits | 2–4 | Invariants, CI corpus smoke, 30-minute run, and pathological benchmarks |
+| WASM and performance | 3–5 | Versioned range JSON, ABI, canonical hashes, browser timing, and size and memory work |
+| **Total** | **28–46** | Builder days, before any external review wait |
+
+A1 and A2 are pending approval of the revised implementation plan. The
+production acceptance checks for the tree, fixture matrix, consumer parity,
+fuzzing, versioned export, and full native/WASM determinism remain pending.
 
 ## Phases A1 and A2: the tree
 
@@ -253,6 +354,8 @@ The tree follows Obsidian for these, each with fixtures:
 | `[^1]` | text (GFM: footnote) | footnote |
 | `- [-]`, `- [/]` | text (GFM: only `[ ]` and `[x]`) | task with a custom state |
 | frontmatter | thematic break and text | frontmatter |
+| `%%` comment containing the start of a fence | fence can consume later headings | comment closes before the next heading (`comment-fence.md`, pending confirmation) |
+| Reference definition inside `%%` or `$$` | can resolve a link outside the block | opaque block hides the definition (`comment-reference.md` and `math-block.md`, pending confirmation) |
 
 Any further difference the builder finds is added to this table with a
 fixture and confirmed by the user and Iris.
