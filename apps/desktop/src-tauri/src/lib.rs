@@ -1,3 +1,4 @@
+mod sync_setup;
 mod vaults;
 
 use std::{env, io, path::PathBuf, sync::Arc};
@@ -6,7 +7,6 @@ use pkm_core::{EditError, Note, Revision};
 use pkm_mesh_native::{
     config::MeshConfig,
     map::{DeviceMap, device_map},
-    service::MeshService,
     state::MeshState,
 };
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
@@ -22,12 +22,21 @@ use vaults::{KnownVault, Registry, VaultKind};
 struct Open {
     info: VaultInfo,
     vault: Arc<Vault>,
+    /// The vault's folder.
+    path: PathBuf,
+    /// Where writes are recorded, when they are (`PKM_AUDIT_LOG`).
+    audit: Option<Arc<pkm_vault_fs::FileAuditLog>>,
     allow_write: bool,
     /// Background sync, when the app owns the vault's replica (`--sync`).
     sync: Option<Arc<SyncService>>,
-    /// Serverless sync between the user's devices (`--mesh`), with its
-    /// seconds between rounds.
-    mesh: Option<(Arc<MeshService>, u64)>,
+    /// Serverless sync between the user's devices (`--mesh`, or set up in
+    /// Settings → Sync); it can start while the vault is open.
+    mesh: std::sync::RwLock<Option<Arc<sync_setup::MeshRun>>>,
+    /// The vault's sync files in app configuration; `None` for a vault
+    /// named on the command line, which is not in the app's list.
+    sync_files: Option<sync_setup::SyncFiles>,
+    /// Sync setup in progress.
+    setup: std::sync::Mutex<sync_setup::Setup>,
 }
 
 /// What the app shows about the open vault.
@@ -46,6 +55,8 @@ type AnyError = Box<dyn std::error::Error + Send + Sync>;
 
 /// App configuration outside every vault.
 struct AppConfig {
+    /// The app's configuration folder (`pkm_vault_fs::app_config_dir`).
+    dir: PathBuf,
     registry: Registry,
 }
 
@@ -81,6 +92,35 @@ impl Session {
 }
 
 impl Open {
+    fn new(info: VaultInfo, vault: Arc<Vault>, path: PathBuf, allow_write: bool) -> Self {
+        Self {
+            info,
+            vault,
+            path,
+            audit: None,
+            allow_write,
+            sync: None,
+            mesh: std::sync::RwLock::new(None),
+            sync_files: None,
+            setup: std::sync::Mutex::new(sync_setup::Setup::default()),
+        }
+    }
+
+    /// The running mesh, if any.
+    fn mesh(&self) -> Option<Arc<sync_setup::MeshRun>> {
+        self.mesh
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_mesh(&self, run: Arc<sync_setup::MeshRun>) {
+        *self
+            .mesh
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(run);
+    }
+
     /// Starts a sync round soon after a write.
     fn wrote(&self) {
         if let Some(sync) = &self.sync {
@@ -94,7 +134,12 @@ impl Open {
         if let Some(sync) = &self.sync {
             sync.stop();
         }
-        if let Some((mesh, _)) = &self.mesh {
+        let mesh = self
+            .mesh
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(mesh) = mesh {
             mesh.stop();
         }
     }
@@ -320,8 +365,8 @@ fn failed(code: &'static str, message: impl Into<String>) -> CommandError {
     }
 }
 
-/// Opens `path` as the session's vault, replacing the open one. Refused
-/// while sync runs for the open vault (its service cannot be stopped yet).
+/// Opens `path` as the session's vault, replacing the open one; sync for
+/// the open vault stops first, and the new vault's own sync starts.
 async fn switch_to(
     session: &Session,
     config: &AppConfig,
@@ -347,9 +392,9 @@ async fn switch_to(
         })?;
     let writable = known.writable;
     let opened = path.clone();
-    let vault = tauri::async_runtime::spawn_blocking(move || {
-        let (vault, _audit) = open_vault_at(&opened, writable, None)?;
-        Ok::<_, AnyError>(finish_vault(vault, &opened))
+    let (vault, audit) = tauri::async_runtime::spawn_blocking(move || {
+        let (vault, audit) = open_vault_at(&opened, writable, None)?;
+        Ok::<_, AnyError>((finish_vault(vault, &opened), audit))
     })
     .await
     .map_err(|error| failed("worker_failed", error.to_string()))?
@@ -360,22 +405,26 @@ async fn switch_to(
         )
     })?;
     let info = VaultInfo {
-        id: Some(known.id),
+        id: Some(known.id.clone()),
         name: known.name,
         path: path.display().to_string(),
         kind: known.kind,
         writable,
     };
+    let mut open = Open::new(info.clone(), vault, path, writable);
+    open.audit = audit;
+    open.sync_files = Some(sync_setup::SyncFiles::for_vault(&config.dir, &known.id));
+    // The vault's own sync, when it has one, starts with it.
+    let open = tauri::async_runtime::spawn_blocking(move || {
+        sync_setup::autostart(&open);
+        open
+    })
+    .await
+    .map_err(|error| failed("worker_failed", error.to_string()))?;
     *session
         .open
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(Open {
-        info: info.clone(),
-        vault,
-        allow_write: writable,
-        sync: None,
-        mesh: None,
-    }));
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(open));
     Ok(info)
 }
 
@@ -502,8 +551,12 @@ fn forget_vault(config: tauri::State<'_, AppConfig>, folder: String) -> Result<(
 /// The device map (Settings → Sync), or `None` without `--mesh`.
 #[tauri::command]
 fn mesh_devices(session: tauri::State<'_, Session>) -> Option<DeviceMap> {
-    session.get()?.mesh.as_ref().map(|(mesh, interval)| {
-        device_map(&mesh.status(), pkm_mesh_native::contacts::now(), *interval)
+    session.get()?.mesh().map(|run| {
+        device_map(
+            &run.service.status(),
+            pkm_mesh_native::contacts::now(),
+            run.interval,
+        )
     })
 }
 
@@ -904,6 +957,17 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         open_vault,
         forget_vault,
         close_vault,
+        sync_setup::sync_setup_state,
+        sync_setup::mesh_new_kit,
+        sync_setup::mesh_save_kit,
+        sync_setup::mesh_discard_kit,
+        sync_setup::mesh_create_group,
+        sync_setup::mesh_add_device,
+        sync_setup::mesh_pairing,
+        sync_setup::mesh_pairing_answer,
+        sync_setup::mesh_pairing_cancel,
+        sync_setup::mesh_find_devices,
+        sync_setup::mesh_join,
         can_write,
         can_batch,
         can_recover,
@@ -1018,27 +1082,10 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
         None => None,
     };
     let mesh = match mesh {
-        Some((config, state)) => {
-            // Every file, outside any scope, audited as the mesh's writes.
-            let mut replica = vault.view()?;
-            replica.set_scopes(None, None)?;
-            if let Some(log) = &audit_log {
-                replica.set_audit(log.clone(), "mesh", &pkm_vault_fs::vault_id(&path));
-            }
-            let service = MeshService::start(
-                state,
-                replica,
-                config.settings(),
-                Box::new(|message| eprintln!("pkm-desktop: mesh: {message}")),
-            )
-            .map_err(io::Error::other)?;
-            eprintln!(
-                "pkm-desktop: serverless sync, listening on {}",
-                service.listening()
-            );
-            service.spawn();
-            Some((service, config.interval))
-        }
+        Some((config, state)) => Some(
+            sync_setup::start_mesh(&vault, &path, audit_log.as_ref(), &config, state)
+                .map_err(io::Error::other)?,
+        ),
         None => None,
     };
     let info = VaultInfo {
@@ -1053,13 +1100,13 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
         writable: allow_write,
     };
     let vault = finish_vault(vault, &path);
-    Ok(Session::with(Open {
-        info,
-        vault,
-        allow_write,
-        sync,
-        mesh,
-    }))
+    let mut open = Open::new(info, vault, path, allow_write);
+    open.audit = audit_log;
+    open.sync = sync;
+    if let Some(run) = mesh {
+        open.set_mesh(run);
+    }
+    Ok(Session::with(open))
 }
 
 /// Desktop entry point: `pkm-desktop [VAULT [--allow-write] [--sync FILE |
@@ -1083,7 +1130,8 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
                 None => app.path().app_config_dir()?,
             };
             app.manage(AppConfig {
-                registry: Registry::new(dir),
+                registry: Registry::new(dir.clone()),
+                dir,
             });
             Ok(())
         })
@@ -1145,19 +1193,18 @@ pub fn run_mobile() {
             let path = app.path().app_data_dir()?.join("spike-vault");
             seed_fixture(&path)?;
             let vault = Vault::open_session(path.clone(), None, None)?;
-            app.manage(Session::with(Open {
-                info: VaultInfo {
+            app.manage(Session::with(Open::new(
+                VaultInfo {
                     id: None,
                     name: "Sample vault".into(),
                     path: path.display().to_string(),
                     kind: VaultKind::App,
                     writable: true,
                 },
-                vault: Arc::new(vault),
-                allow_write: true,
-                sync: None,
-                mesh: None,
-            }));
+                Arc::new(vault),
+                path.clone(),
+                true,
+            )));
             Ok(())
         })
         .run(tauri::generate_context!())

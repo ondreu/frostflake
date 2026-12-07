@@ -2,7 +2,7 @@
 # The native desktop window checks: builds the desktop app with its bundled
 # frontend, starts Xvfb (unless DISPLAY is set) and tauri-driver, and runs
 # scripts/desktop_window.mjs, desktop_sync.mjs, desktop_welcome.mjs, and
-# desktop_mesh.mjs on synthetic vaults.
+# desktop_mesh.mjs, and desktop_mesh_setup.mjs on synthetic vaults.
 #
 # Needs WebKitGTK 4.1 (libwebkit2gtk-4.1-dev), WebKitWebDriver
 # (webkit2gtk-driver), Xvfb, Node 22, and tauri-driver (cargo install
@@ -42,5 +42,7 @@ step "desktop welcome"
 node scripts/desktop_welcome.mjs "$desktop"
 step "desktop mesh"
 node scripts/desktop_mesh.mjs "$desktop" target/debug
+step "desktop mesh setup"
+node scripts/desktop_mesh_setup.mjs "$desktop" target/debug
 
 printf '\nDesktop checks passed.\n'

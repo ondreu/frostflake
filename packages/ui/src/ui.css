@@ -565,7 +565,7 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .device-name { font-weight: 600; }
 .device-contact, .device-added { grid-column: 1; color: var(--ink-2); font-size: 13px; }
 .device-list li[data-active] .device-contact { color: var(--accent-ink); }
-.device-fingerprint { grid-column: 2; grid-row: 1; color: var(--muted); font-family: var(--mono, monospace); font-size: 11px; }
+.device-fingerprint { grid-column: 2; grid-row: 1; color: var(--muted); font-family: var(--mono); font-size: 11px; }
 
 /* The welcome screen: open or create a vault. */
 .welcome { min-height: 100vh; display: grid; align-content: start; justify-items: center; gap: 18px; padding: 56px 20px; background: var(--bg); }
@@ -592,3 +592,14 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 
 .welcome-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .welcome-confirm > span { flex: 1 1 16em; }
+/* Sync setup (Settings → Sync): basic layout, to be designed later. */
+.sync-setup { display: grid; gap: 12px; max-width: 520px; }
+.sync-setup h3 { margin: 0; font-size: 15px; }
+.sync-setup label { display: grid; gap: 4px; }
+.sync-setup fieldset { display: grid; gap: 8px; border: 1px solid var(--line-2); border-radius: var(--r-card); padding: 10px 12px; margin: 0; }
+.sync-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sync-setup .sync-setup-choice { display: flex; align-items: center; gap: 8px; }
+.kit-words { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 16px; margin: 0; padding-left: 28px; font-family: var(--mono); }
+.pairing-code { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.pairing-address { font-family: var(--mono); user-select: all; }
+.add-device { margin-top: 16px; }

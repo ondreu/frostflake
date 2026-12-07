@@ -4,8 +4,10 @@ import { ConflictReview, conflictStore, reviewLabel, useConflicts } from "../../
 import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui/src/device-map";
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
+import { AddDevice, SyncSetup } from "../../../packages/ui/src/sync-setup";
 import { useSettings } from "../../../packages/ui/src/settings";
 import { tauriHost } from "./tauri-host";
+import { tauriSyncSetup } from "./tauri-sync-setup";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {
@@ -87,6 +89,8 @@ const store = (() => {
     }
   }
   return {
+    /** Reads the status now (after sync was set up, say). */
+    refresh: () => poll(),
     subscribe(listener: () => void) {
       listeners.add(listener);
       if (listeners.size === 1) {
@@ -163,13 +167,14 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
         )}
         {error && <p className="sync-warning">{error}</p>}
         <DeviceMapView map={mesh} />
+        <AddDevice host={tauriSyncSetup} />
         <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
           open={(path) => void open(path)} onChanged={refreshFiles} />
       </div>
     );
   }
   if (!status) {
-    return <p className="instruction">Sync is off. Start the app with a sync settings file to turn it on.</p>;
+    return <SyncSetup host={tauriSyncSetup} onStarted={() => void store.refresh()} />;
   }
   return (
     <div className="sync-settings-view">
