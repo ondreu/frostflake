@@ -98,7 +98,7 @@ pub fn run<C: Candidate>(candidate: &C, cases: &[Example]) -> Report {
                 .push(format!("{} ({}): {reason}", case.id, case.section));
             continue;
         }
-        let tree = candidate.parse(&case.source, case.dialect);
+        let tree = candidate.parse_for_html(&case.source, case.dialect);
         if let Err(error) = check_ranges(&case.source, &candidate.snapshot(&tree)) {
             report
                 .failed

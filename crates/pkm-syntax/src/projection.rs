@@ -1,0 +1,438 @@
+use super::*;
+
+pub(crate) struct Lines {
+    starts: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+impl Lines {
+    pub(crate) fn new(source: &str) -> Self {
+        let mut starts = vec![0];
+        let mut ends = Vec::new();
+        let bytes = source.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            if matches!(bytes[index], b'\r' | b'\n') {
+                ends.push(index);
+                if bytes[index..].starts_with(b"\r\n") {
+                    index += 1;
+                }
+                starts.push(index + 1);
+            }
+            index += 1;
+        }
+        ends.push(bytes.len());
+        Self { starts, ends }
+    }
+
+    pub(crate) fn range(&self, pos: Sourcepos) -> Option<Range<usize>> {
+        let first = pos.start.line.checked_sub(1)?;
+        let last = pos.end.line.checked_sub(1)?;
+        let start = self
+            .starts
+            .get(first)?
+            .saturating_add(pos.start.column.checked_sub(1)?)
+            .min(*self.ends.get(first)?);
+        let end = self
+            .starts
+            .get(last)?
+            .saturating_add(pos.end.column)
+            .min(*self.ends.get(last)?);
+        Some(start..end.max(start))
+    }
+}
+
+struct Projection<'s> {
+    source: &'s str,
+    options: Options<'static>,
+    overflow: bool,
+    lines: Lines,
+    tree: Tree,
+    dialect: Dialect,
+    max_depth: usize,
+    max_nodes: usize,
+}
+
+pub(crate) fn project<'a>(
+    source: &str,
+    input: &str,
+    root: &'a AstNode<'a>,
+    frontmatter: Option<Range<usize>>,
+    dialect: Dialect,
+    max_depth: usize,
+    max_nodes: usize,
+) -> Tree {
+    let mut p = Projection {
+        source,
+        options: options(dialect),
+        overflow: false,
+        lines: Lines::new(input),
+        tree: Tree { nodes: Vec::new() },
+        dialect,
+        max_depth: max_depth.min(MAX_DEPTH),
+        max_nodes: max_nodes.clamp(1, MAX_NODES),
+    };
+    if source.len() > u32::MAX as usize {
+        p.push(Kind::Unknown, 0..u32::MAX as usize, None, None);
+        return p.tree;
+    }
+    let full = 0..source.len();
+    let id = p.push(Kind::Document, full.clone(), None, None);
+    let mut cursor = 0;
+    if source.starts_with('\u{feff}') {
+        p.emit(Kind::Bom, 0..3, id);
+        cursor = 3;
+    }
+    if let Some(range) = frontmatter {
+        cursor = range.end;
+        p.frontmatter(range, id);
+    }
+    p.children(root, cursor..full.end, id, Kind::Document, 1, None);
+    p.finish(id);
+    if p.overflow {
+        p.tree.nodes.clear();
+        p.push(Kind::Unknown, full, None, None);
+    }
+    p.tree
+}
+
+impl Projection<'_> {
+    fn push(
+        &mut self,
+        kind: Kind,
+        range: Range<usize>,
+        parent: Option<NodeId>,
+        detail: Option<String>,
+    ) -> NodeId {
+        if self.tree.nodes.len() >= self.max_nodes {
+            self.overflow = true;
+            return NodeId(0);
+        }
+        let index = self.tree.nodes.len() as u32;
+        self.tree.nodes.push(Node {
+            kind,
+            start: range.start as u32,
+            end: range.end as u32,
+            parent,
+            subtree_end: index + 1,
+            detail,
+        });
+        NodeId(index)
+    }
+
+    fn emit(&mut self, kind: Kind, range: Range<usize>, parent: NodeId) {
+        if range.is_empty() {
+            return;
+        }
+        self.push(kind, range, Some(parent), None);
+    }
+
+    fn finish(&mut self, id: NodeId) {
+        self.tree.nodes[id.0 as usize].subtree_end = self.tree.nodes.len() as u32;
+    }
+
+    fn frontmatter(&mut self, range: Range<usize>, parent: NodeId) {
+        let id = self.push(Kind::Frontmatter, range.clone(), Some(parent), None);
+        let mut cursor = range.start;
+        for entry in frontmatter::entries(self.source, range.clone()) {
+            self.gap(cursor..entry.range.start, id, Kind::Frontmatter);
+            cursor = entry.range.end;
+            let child = self.push(Kind::FrontmatterEntry, entry.range.clone(), Some(id), None);
+            let mut pieces = vec![(entry.key, Kind::FrontmatterKey)];
+            pieces.extend(
+                entry
+                    .value
+                    .into_iter()
+                    .map(|range| (range, Kind::FrontmatterValue)),
+            );
+            pieces.extend(
+                entry
+                    .comments
+                    .into_iter()
+                    .map(|range| (range, Kind::FrontmatterComment)),
+            );
+            pieces.sort_by_key(|(range, _)| range.start);
+            let mut start = entry.range.start;
+            for (piece, kind) in pieces {
+                if piece.start < start {
+                    continue;
+                }
+                self.gap(start..piece.start, child, Kind::FrontmatterEntry);
+                start = piece.end;
+                self.emit(kind, piece, child);
+            }
+            self.gap(start..cursor, child, Kind::FrontmatterEntry);
+            self.finish(child);
+        }
+        self.gap(cursor..range.end, id, Kind::Frontmatter);
+        self.finish(id);
+    }
+
+    fn children<'a>(
+        &mut self,
+        ast: &'a AstNode<'a>,
+        range: Range<usize>,
+        parent: NodeId,
+        kind: Kind,
+        depth: usize,
+        task: Option<(Range<usize>, String)>,
+    ) {
+        let mut cursor = range.start;
+        if let Some((task_range, state)) = task {
+            self.gap(cursor..task_range.start, parent, kind);
+            cursor = task_range.end;
+            self.push(Kind::TaskMarker, task_range, Some(parent), Some(state));
+        }
+        for child in ast.children() {
+            let data = child.data();
+            let Some(mut span) = self.lines.range(data.sourcepos) else {
+                continue;
+            };
+            let value = &data.value;
+            if matches!(value, NodeValue::SoftBreak | NodeValue::LineBreak) {
+                continue;
+            }
+            if matches!(value, NodeValue::WikiLink(_))
+                && self.source.as_bytes().get(span.start.wrapping_sub(1)) == Some(&b'!')
+                && span.start > cursor
+            {
+                span.start -= 1;
+            }
+            if span.start < cursor
+                || span.end > range.end
+                || self.source.get(span.clone()).is_none()
+            {
+                continue;
+            }
+            if span.is_empty() && !matches!(value, NodeValue::TableCell) {
+                continue;
+            }
+            if self.overflow {
+                return;
+            }
+            if depth >= self.max_depth {
+                self.emit(Kind::Unknown, cursor..range.end, parent);
+                return;
+            }
+            self.gap(cursor..span.start, parent, kind);
+            cursor = span.end;
+            if let NodeValue::Text(_) = value {
+                self.text(span, parent);
+                continue;
+            }
+            let (child_kind, detail) = classify(value, &self.source[span.clone()]);
+            let id = self.push(child_kind, span.clone(), Some(parent), detail);
+            match value {
+                NodeValue::TaskItem(task) => {
+                    let marker = self
+                        .lines
+                        .range(task.symbol_sourcepos)
+                        .map(|symbol| symbol.start.saturating_sub(1)..symbol.end.saturating_add(1))
+                        .filter(|marker| {
+                            span.start <= marker.start
+                                && marker.end <= span.end
+                                && self.source.get(marker.clone()).is_some()
+                        });
+                    let task =
+                        marker.map(|marker| (marker, task.symbol.unwrap_or(' ').to_string()));
+                    self.children(child, span, id, child_kind, depth + 1, task);
+                }
+                NodeValue::CodeBlock(code) if code.fenced && child_kind == Kind::Fence => {
+                    let open = span.start + code.fence_length.min(span.len());
+                    let end = self.source[open..span.end]
+                        .find(['\r', '\n'])
+                        .map_or(span.end, |offset| open + offset);
+                    let info = self.source[open..end].trim();
+                    self.emit(Kind::Marker, span.start..open, id);
+                    if !info.is_empty() {
+                        let start = open + self.source[open..end].len()
+                            - self.source[open..end].trim_start().len();
+                        self.gap(open..start, id, Kind::Fence);
+                        self.emit(Kind::FenceInfo, start..start + info.len(), id);
+                        self.gap(start + info.len()..span.end, id, Kind::Fence);
+                    } else {
+                        self.gap(open..span.end, id, Kind::Fence);
+                    }
+                }
+                _ => self.children(child, span, id, child_kind, depth + 1, None),
+            }
+            self.finish(id);
+        }
+        self.gap(cursor..range.end, parent, kind);
+    }
+
+    fn gap(&mut self, range: Range<usize>, parent: NodeId, context: Kind) {
+        if matches!(
+            context,
+            Kind::Document
+                | Kind::Quote
+                | Kind::ListItem
+                | Kind::Callout
+                | Kind::FootnoteDefinition
+        ) && !self.overflow
+        {
+            let definitions = crate::references::scan(self.source, range.clone(), &self.options);
+            let mut cursor = range.start;
+            for definition in definitions {
+                self.gap_tokens(cursor..definition.start, parent, context);
+                cursor = definition.end;
+                let id = self.push(
+                    Kind::ReferenceDefinition,
+                    definition.clone(),
+                    Some(parent),
+                    None,
+                );
+                self.gap_tokens(definition, id, Kind::ReferenceDefinition);
+                self.finish(id);
+            }
+            self.gap_tokens(cursor..range.end, parent, context);
+        } else {
+            self.gap_tokens(range, parent, context);
+        }
+    }
+
+    fn gap_tokens(&mut self, range: Range<usize>, parent: NodeId, context: Kind) {
+        let mut start = range.start;
+        while start < range.end && !self.overflow {
+            let rest = &self.source[start..range.end];
+            let first = rest.chars().next().expect("nonempty gap");
+            let (kind, width) = if rest.starts_with("\r\n") {
+                (Kind::LineEnding, 2)
+            } else if matches!(first, '\r' | '\n') {
+                (Kind::LineEnding, 1)
+            } else if matches!(first, ' ' | '\t') {
+                (
+                    Kind::Whitespace,
+                    rest.bytes()
+                        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                        .count(),
+                )
+            } else if context == Kind::Frontmatter
+                && let Some(comment) =
+                    frontmatter::comment_range(rest.split(['\r', '\n']).next().unwrap_or_default())
+            {
+                (Kind::FrontmatterComment, comment.end)
+            } else {
+                let kind = match context {
+                    Kind::Table => Kind::TableDelimiter,
+                    Kind::Link | Kind::Image | Kind::Wikilink => Kind::LinkTail,
+                    Kind::Unknown => Kind::Content,
+                    Kind::Fence
+                    | Kind::IndentedCode
+                    | Kind::HtmlBlock
+                    | Kind::HtmlInline
+                    | Kind::Comment
+                    | Kind::InlineMath
+                    | Kind::MathBlock
+                    | Kind::CodeSpan => Kind::Content,
+                    Kind::Document | Kind::Paragraph => Kind::Text,
+                    _ => Kind::Marker,
+                };
+                (
+                    kind,
+                    rest.find(['\r', '\n', ' ', '\t']).unwrap_or(rest.len()),
+                )
+            };
+            self.emit(kind, start..start + width, parent);
+            start += width;
+        }
+    }
+
+    fn text(&mut self, range: Range<usize>, parent: NodeId) {
+        let mut from = range.start;
+        for (offset, ch) in self.source[range.clone()].char_indices() {
+            let start = range.start + offset;
+            if start < from {
+                continue;
+            }
+            let rest = &self.source[start..range.end];
+            let found = match ch {
+                '\\' => rest
+                    .as_bytes()
+                    .get(1)
+                    .filter(|byte| byte.is_ascii_punctuation())
+                    .map(|_| (Kind::Escape, 2)),
+                '&' => rest
+                    .find(';')
+                    .filter(|end| {
+                        *end <= 32
+                            && rest[1..*end]
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'#')
+                    })
+                    .map(|end| (Kind::Entity, end + 1)),
+                '#' if self.dialect == Dialect::Note => {
+                    let previous = self.source[..start].chars().next_back();
+                    let tag = rest[1..].trim_end_matches('/');
+                    let width = tag
+                        .find(|ch: char| !(ch.is_alphanumeric() || matches!(ch, '/' | '_' | '-')))
+                        .unwrap_or(tag.len());
+                    let tag = tag[..width].trim_end_matches('/');
+                    (previous.is_none_or(|ch| {
+                        !ch.is_alphanumeric() && !matches!(ch, '_' | '#' | '\\' | '/')
+                    }) && tag.chars().any(|ch| ch.is_alphabetic() || ch == '_'))
+                    .then_some((Kind::Tag, tag.len() + 1))
+                }
+                '[' | '(' if self.dialect == Dialect::Note => {
+                    let close = if ch == '[' { ']' } else { ')' };
+                    rest[1..].find([close, '\n', '\r']).and_then(|end| {
+                        let contents = &rest[1..end + 1];
+                        (rest.as_bytes()[end + 1] == close as u8
+                            && contents.split_once("::").is_some_and(|(key, _)| {
+                                !key.trim().is_empty() && !key.contains(['[', '(', ']'])
+                            }))
+                        .then_some((Kind::InlineField, end + 2))
+                    })
+                }
+                _ => None,
+            };
+            if let Some((kind, width)) = found {
+                self.gap(from..start, parent, Kind::Paragraph);
+                self.emit(kind, start..start + width, parent);
+                from = start + width;
+            }
+        }
+        self.gap(from..range.end, parent, Kind::Paragraph);
+    }
+}
+
+fn classify(value: &NodeValue, raw: &str) -> (Kind, Option<String>) {
+    use NodeValue as N;
+    match value {
+        N::Heading(heading) => (Kind::Heading, Some(heading.level.to_string())),
+        N::Paragraph => (Kind::Paragraph, None),
+        N::List(_) => (Kind::List, None),
+        N::Item(_) | N::TaskItem(_) => (Kind::ListItem, None),
+        N::BlockQuote => (Kind::Quote, None),
+        N::Callout(callout) => (Kind::Callout, Some(callout.callout_type.clone())),
+        N::CalloutTitle => (Kind::CalloutTitle, None),
+        N::Table(_) => (Kind::Table, None),
+        N::TableRow(_) => (Kind::TableRow, None),
+        N::TableCell => (Kind::TableCell, None),
+        N::CodeBlock(code) if code.fenced && code.closed => (Kind::Fence, Some(code.info.clone())),
+        N::CodeBlock(code) if code.fenced => (Kind::Unknown, None),
+        N::CodeBlock(_) => (Kind::IndentedCode, None),
+        N::HtmlBlock(_) => (Kind::HtmlBlock, None),
+        N::HtmlInline(_) => (Kind::HtmlInline, None),
+        N::MathBlock(math) if math.closed => (Kind::MathBlock, None),
+        N::MathBlock(_) => (Kind::Unknown, None),
+        N::Math(_) => (Kind::InlineMath, None),
+        N::MultilineComment(comment) if !comment.closed => (Kind::Unknown, None),
+        N::MultilineComment(_) | N::CommentInline(_) => (Kind::Comment, None),
+        N::FootnoteDefinition(note) => (Kind::FootnoteDefinition, Some(note.name.clone())),
+        N::FootnoteReference(note) => (Kind::FootnoteReference, Some(note.name.clone())),
+        N::ThematicBreak(_) => (Kind::ThematicBreak, None),
+        N::Code(_) => (Kind::CodeSpan, None),
+        N::Emph(_) => (Kind::Emphasis, None),
+        N::Strong(_) => (Kind::Strong, None),
+        N::Strikethrough(_) => (Kind::Strikethrough, None),
+        N::Highlight => (Kind::Highlight, None),
+        N::Link(link) => (Kind::Link, Some(link.url.clone())),
+        N::Image(link) => (Kind::Image, Some(link.url.clone())),
+        N::WikiLink(link) if raw.starts_with('!') => (Kind::Embed, Some(link.url.clone())),
+        N::WikiLink(link) => (Kind::Wikilink, Some(link.url.clone())),
+        N::BlockId(block) => (Kind::BlockId, Some(block.name.clone())),
+        N::Escaped => (Kind::Escape, None),
+        _ => (Kind::Unknown, None),
+    }
+}

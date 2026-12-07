@@ -21,6 +21,8 @@ pub mod status {
     pub const INVALID_REQUEST: i32 = 5;
     /// The profile refused (result: `{"code", "message"}`).
     pub const PROFILE_ERROR: i32 = 6;
+    /// The result would exceed the operation's byte budget.
+    pub const TOO_LARGE: i32 = 7;
 }
 
 /// Result of an edit, independent of the WebAssembly ABI.
@@ -658,6 +660,32 @@ pub extern "C" fn pkm_profile_presets() -> i32 {
 pub unsafe extern "C" fn pkm_blocks(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = blocks(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Maximum serialized size of the full-document ABI response, in bytes.
+pub const SYNTAX_RESULT_LIMIT: usize = 16 * 1024 * 1024;
+
+/// The note's lossless syntax tree as versioned byte-range JSON.
+pub fn syntax(bytes: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(bytes) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_syntax::parse(source).to_json(0..source.len(), SYNTAX_RESULT_LIMIT) {
+        Ok(json) => (status::OK, json),
+        Err(_) => (status::TOO_LARGE, String::new()),
+    }
+}
+
+/// The note's lossless syntax tree as JSON; the input is the note's UTF-8 source.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_syntax(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = syntax(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

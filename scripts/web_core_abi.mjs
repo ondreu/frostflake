@@ -64,6 +64,18 @@ function callRaw(name, ...inputs) {
   const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
   return [code, JSON.parse(new TextDecoder().decode(out))];
 }
+const syntaxSource = "\ufeff# Café\r\n\r\nOpen [[Plan]] and #review.\r\n";
+const [syntaxStatus, syntax] = callRaw("pkm_syntax", syntaxSource);
+assert.equal(syntaxStatus, 0);
+assert.equal(syntax.version, 1);
+assert.ok(syntax.nodes.some(({ node: { kind, start, end } }) =>
+  kind === "Heading" && start === 3 && end === 10));
+assert.ok(syntax.nodes.some(({ node: { kind } }) => kind === "Tag"));
+const invalidUtf8 = wasm.pkm_alloc(1);
+new Uint8Array(wasm.memory.buffer, invalidUtf8, 1)[0] = 0xff;
+assert.equal(wasm.pkm_syntax(invalidUtf8, 1), 3);
+assert.equal(wasm.pkm_result_len(), 0, "an invalid request clears the previous result");
+wasm.pkm_free(invalidUtf8, 1);
 const propNote = "---\r\ntags: [a, b]\r\ncount: 3\r\n---\r\nBody\r\n";
 const [propsCode, props] = callRaw("pkm_properties", propNote);
 assert.equal(propsCode, 0);

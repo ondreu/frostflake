@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+pub mod comrak;
 pub mod fixtures;
 pub mod generated;
 pub mod spec;
@@ -32,6 +33,9 @@ pub trait Candidate {
     type Tree;
 
     fn parse(&self, source: &str, dialect: Dialect) -> Self::Tree;
+    fn parse_for_html(&self, source: &str, dialect: Dialect) -> Self::Tree {
+        self.parse(source, dialect)
+    }
     fn snapshot(&self, tree: &Self::Tree) -> Snapshot;
     /// Test-only HTML from the returned tree.
     fn render_html(&self, source: &str, tree: &Self::Tree, dialect: Dialect) -> String;

@@ -1,0 +1,51 @@
+//! Release-only measurement entry points for the syntax parser.
+
+fn parse_count(source: &str) -> usize {
+    let tree = pkm_syntax::parse(std::hint::black_box(source));
+    std::hint::black_box(&tree);
+    tree.tokens().count()
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm {
+    #[unsafe(no_mangle)]
+    pub extern "C" fn probe_alloc(len: usize) -> *mut u8 {
+        Box::into_raw(vec![0u8; len].into_boxed_slice()).cast()
+    }
+
+    /// The caller provides valid UTF-8 bytes allocated by probe_alloc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn probe_parse(ptr: *const u8, len: usize) -> usize {
+        // SAFETY: the measurement host provides a readable buffer of this length.
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+        super::parse_count(std::str::from_utf8(bytes).unwrap())
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn probe_free(ptr: *mut u8, len: usize) {
+        // SAFETY: the measurement host passes its original allocation and length.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) });
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> std::io::Result<()> {
+    use std::{io::Read, time::Instant};
+
+    let mut source = String::new();
+    std::io::stdin().read_to_string(&mut source)?;
+    let runs = std::env::args()
+        .nth(1)
+        .expect("run count")
+        .parse()
+        .expect("integer run count");
+    for _ in 0..runs {
+        let start = Instant::now();
+        let count = parse_count(&source);
+        println!("{count} {:.6}", start.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(())
+}

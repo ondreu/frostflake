@@ -1,11 +1,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use pkm_syntax_harness::fuzz_input;
-
-#[path = "../../support/smoke.rs"]
-mod smoke;
+use pkm_syntax_harness::comrak::fuzz_projection;
 
 fuzz_target!(|bytes: &[u8]| {
-    fuzz_input(&smoke::FixtureAdapter, bytes);
+    fuzz_projection(bytes);
 });

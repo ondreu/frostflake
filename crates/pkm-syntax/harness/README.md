@@ -1,8 +1,9 @@
-# Parser-independent syntax checks
+# Syntax checks
 
 The harness is a standalone workspace. It holds synthetic note fixtures,
 expected syntax from the legacy consumers, and the test interface for
 parser candidates. The interface lives in [`src/lib.rs`](src/lib.rs).
+[`src/comrak.rs`](src/comrak.rs) adapts the `pkm-syntax` projection.
 
 Implement `Candidate` by returning your parser's tree, mapping it to a
 `Snapshot`, and rendering that same tree to test HTML. The dialects are
@@ -26,21 +27,26 @@ atomic syntax such as line endings, a BOM, and task markers.
 - Read the pinned spec files and pass the contents to `spec::commonmark`
   and `spec::gfm`. Call `spec::run(&candidate, &examples)` and assert that
   `report.failed` is empty. The runner compares the test renderer's
-  output with the examples' HTML and reports case IDs and diffs. The 11
+  output with the examples' HTML and reports case IDs and diffs. The
+  comrak adapter renders the same upstream AST used to build the lossless
+  tree. The runner checks the projection's ranges independently. The 11
   GFM literal autolink examples are explicit exclusions. HTML tag
   filtering and the other GFM extension examples remain in the suite.
 - Run `fuzz_input(&candidate, bytes)` from the cargo-fuzz target. It
   forwards valid UTF-8 to the candidate in all three dialects, propagates
   parser panics, and checks leaf tiling, UTF-8 endpoints, monotonic node
-  starts, and parent containment. Change the adapter in
-  [`fuzz/fuzz_targets/tiling.rs`](fuzz/fuzz_targets/tiling.rs) before
-  collecting parser fuzz results.
+  starts, and parent containment. The
+  [`fuzz/fuzz_targets/tiling.rs`](fuzz/fuzz_targets/tiling.rs) target also
+  checks the production projection with reduced depth and node limits.
 
-The tests currently use a synthetic character partitioner or a fixed
-mock tree to check the harness and its failure reporting. The catalog
-sources point to Obsidian documentation or the legacy tests at
-`c042287`. Candidate conformance and parser fuzz results require a
-candidate adapter.
+The harness self-tests use a synthetic character partitioner and fixed
+mock trees to exercise failure reporting. The candidate tests run the
+fixture matrix, legacy agreement cases, generated-input smoke, limit
+checks, and pinned spec suites when `PKM_SPEC_DIR` is set. The catalog
+sources point to Obsidian documentation or the legacy tests at `c042287`.
+The generated CommonMark differential uses pulldown-cmark as a dev-only
+oracle for block nesting and link and image destinations, with extensions
+disabled and examples confined to closed fences and loose lists.
 
 From this directory:
 
