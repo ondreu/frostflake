@@ -3526,11 +3526,9 @@ dependencies = [
  "bip39",
  "ed25519-dalek",
  "getrandom 0.3.4",
- "hmac 0.12.1",
  "pkm-core",
- "rand_core 0.6.4",
+ "pkm-pairing",
  "sha2 0.10.9",
- "spake2",
 ]
 
 [[package]]
@@ -3546,6 +3544,20 @@ dependencies = [
  "sha2 0.10.9",
  "snow",
  "socket2",
+]
+
+[[package]]
+name = "pkm-pairing"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305 0.10.1",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "spake2",
 ]
 
 [[package]]

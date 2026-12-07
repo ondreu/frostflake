@@ -17,6 +17,13 @@ cd "$(dirname "$0")/.."
 
 step() { printf '\n== %s\n' "$*"; }
 
+step "lock files"
+# Every tracked Cargo.lock must match its manifests: a crate's new dependency
+# also has to land in the separate desktop and syntax-harness workspaces.
+for manifest in apps/desktop/src-tauri/Cargo.toml crates/pkm-syntax/harness/Cargo.toml \
+  crates/pkm-syntax/harness/fuzz/Cargo.toml crates/pkm-syntax/spike/Cargo.toml; do
+  cargo metadata --locked --format-version 1 --manifest-path "$manifest" >/dev/null
+done
 step "format"
 cargo fmt --all -- --check
 step "clippy"
