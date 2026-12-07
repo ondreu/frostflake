@@ -92,10 +92,18 @@ function startServer(state, port = 0) {
   const server = spawn(serverBinary, [state, "serve", `127.0.0.1:${port}`], {
     stdio: ["ignore", "ignore", "pipe"],
   });
-  return new Promise((done) => {
-    server.stderr.once("data", (chunk) => {
-      done({ server, port: Number(/:(\d+)\s*$/.exec(chunk.toString())[1]) });
-    });
+  // Stderr can arrive in pieces: read until a whole line names the port.
+  return new Promise((done, fail) => {
+    let seen = "";
+    const read = (chunk) => {
+      seen += chunk.toString();
+      const port = /listening on \S*:(\d+)\s*\n/.exec(seen);
+      if (!port) return;
+      server.stderr.off("data", read);
+      done({ server, port: Number(port[1]) });
+    };
+    server.stderr.on("data", read);
+    server.once("exit", (code) => fail(new Error(`the sync server exited (${code}) before listening: ${seen}`)));
   });
 }
 
