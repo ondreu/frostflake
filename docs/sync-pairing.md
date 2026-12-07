@@ -19,9 +19,17 @@ peer, and it never sees the 6-digit code or the vault key.
 2. The new device opens the join link (or types the server address; see
    decision 1) and enters the code. Both devices exchange opaque SPAKE2
    frames through `POST/GET /v1/pairing/{slot}/messages`.
+   The first unauthenticated `POST` binds the joiner side to a secret; its
+   response carries that secret once. Every later joiner `POST` and `GET`
+   must send it in `X-Pairing-Secret`. A different unauthenticated
+   client gets the same 404 as an unknown slot and changes nothing; it
+   cannot read the member's frames.
 3. Inside the PAKE channel, the new device sends its device public key and
    name. The existing device shows the name and a 16-hex fingerprint, as
-   mesh pairing does.
+   mesh pairing does. The member accepts exactly one PAKE frame and then
+   one key-confirmation frame. A second or replayed PAKE frame, or a bad
+   confirmation tag, makes the member cancel the slot; the server also
+   ends the slot on a third joiner frame.
 4. On approval, the existing device calls `POST /v1/pairing/{slot}/approve`
    with its token. In one transaction, the server creates the device and
    its token, bound to the slot and the approved public key, and returns
