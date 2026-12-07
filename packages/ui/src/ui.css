@@ -516,6 +516,10 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-edge { color: var(--muted); }
 .canvas-edge path { fill: none; stroke: currentColor; stroke-width: 2.5; }
 .canvas-edge text { fill: var(--ink-2, var(--ink)); font-size: 14px; paint-order: stroke; stroke: var(--panel-2); stroke-width: 5px; }
+.canvas-edge[tabindex] path { pointer-events: visibleStroke; cursor: pointer; }
+.canvas-edge:focus { outline: none; color: var(--accent); }
+.canvas-edge:focus path { stroke-width: 4; }
+.canvas-node.connecting { outline: 2px dashed var(--accent); outline-offset: 3px; }
 .scheme-dots { display: inline-flex; margin-right: 6px; }
 .scheme-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line-2); }
 .scheme-dots i + i { margin-left: -4px; }

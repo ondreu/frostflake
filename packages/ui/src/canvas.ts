@@ -216,3 +216,39 @@ export function edgeGeometry(from: Box, to: Box, fromSide?: Side, toSide?: Side)
 export function isCanvas(path: string): boolean {
   return /\.canvas$/i.test(path);
 }
+
+/**
+ * The ids a move of `ids` takes along, as the core moves them: each listed
+ * node, and for each group every node entirely inside it (edges included),
+ * through nested groups in turn.
+ */
+export function movedWith(nodes: CanvasNode[], ids: string[]): Set<string> {
+  const moved = new Set<string>();
+  const groups: CanvasNode[] = [];
+  for (const id of ids) {
+    const node = nodes.find((item) => item.id === id);
+    if (node && !moved.has(id)) {
+      moved.add(id);
+      if (node.type === "group") groups.push(node);
+    }
+  }
+  for (let group = groups.pop(); group; group = groups.pop()) {
+    for (const node of nodes) {
+      if (!moved.has(node.id) && node.x >= group.x && node.y >= group.y &&
+        node.x + node.width <= group.x + group.width && node.y + node.height <= group.y + group.height) {
+        moved.add(node.id);
+        if (node.type === "group") groups.push(node);
+      }
+    }
+  }
+  return moved;
+}
+
+/** A new node or edge id: 16 random hex digits, as Obsidian writes them. */
+export function newCanvasId(taken: Set<string>, random: () => number = Math.random): string {
+  for (;;) {
+    let id = "";
+    for (let digit = 0; digit < 16; digit += 1) id += Math.floor(random() * 16).toString(16);
+    if (!taken.has(id)) return id;
+  }
+}

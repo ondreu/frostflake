@@ -574,9 +574,60 @@ async function scenario(kind, url, workspace) {
   await board.locator('.canvas-node[data-id="f"]').focus();
   await page.keyboard.press("ArrowRight");
   await waitForBytes(page, CANVAS, encode(withText.replace('"x": 320', '"x": 330')));
+  // A group moves with every card entirely inside it, as one change.
+  const tabbed = (text) => JSON.stringify(JSON.parse(text), null, "\t");
+  const beforeGroup = JSON.parse(await storedCanvas());
+  const plant = beforeGroup.nodes.find((node) => node.id === "g");
+  const insidePlant = (node) => node.id !== "g" && node.x >= plant.x && node.y >= plant.y &&
+    node.x + node.width <= plant.x + plant.width && node.y + node.height <= plant.y + plant.height;
+  assert.ok(beforeGroup.nodes.some(insidePlant), "a card starts inside the group");
+  await board.getByRole("group", { name: "Edit canvas" }).waitFor();
+  await board.locator('.canvas-node[data-id="g"]').focus();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
+  const afterGroup = JSON.parse(await storedCanvas());
+  for (const node of beforeGroup.nodes) {
+    const now = afterGroup.nodes.find((item) => item.id === node.id);
+    const shift = node.id === "g" || insidePlant(node) ? 10 : 0;
+    assert.deepEqual([now.x, now.y], [node.x, node.y + shift], node.id);
+  }
+  assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
+  // Add a card, give it text, and connect it to the pump; the file keeps
+  // its layout and gains one node and one edge.
+  await board.getByRole("button", { name: "Add card" }).click();
+  await board.getByLabel("Card text").fill("Gasket");
+  await board.getByLabel("Card text").press("Control+Enter");
+  const gasket = board.getByRole("application").getByLabel("Card: Gasket");
+  await gasket.waitFor();
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
+  let onCanvas = JSON.parse(await storedCanvas());
+  const added = onCanvas.nodes.find((node) => node.text === "Gasket");
+  assert.match(added.id, /^[0-9a-f]{16}$/);
+  assert.equal(onCanvas.nodes.length, 5);
+  await gasket.focus();
+  await board.getByRole("button", { name: "Connect" }).click();
+  await board.getByText("Choose the card to connect to").waitFor();
+  await board.locator('.canvas-node[data-id="t"]').click({ position: { x: 20, y: 100 } });
+  await page.waitForFunction(() => document.querySelectorAll(".canvas-edge").length === 2);
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
+  onCanvas = JSON.parse(await storedCanvas());
+  assert.deepEqual(onCanvas.edges.map((edge) => [edge.fromNode, edge.toNode]), [["t", "f"], [added.id, "t"]]);
+  assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
+  // Delete removes a focused connection, then a focused card with its connections.
+  await board.locator('.canvas-edge[data-id="e"]').focus();
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => !document.querySelector('.canvas-edge[data-id="e"]'));
+  await gasket.focus();
+  await page.keyboard.press("Delete");
+  await gasket.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
+  onCanvas = JSON.parse(await storedCanvas());
+  assert.deepEqual([onCanvas.nodes.map((node) => node.id), onCanvas.edges], [["g", "t", "f", "x"], []]);
+  assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
+  const finalCanvas = await storedCanvas();
   await board.locator(".canvas-file").click();
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor();
-  await waitForBytes(page, CANVAS, encode(withText.replace('"x": 320', '"x": 330')));
+  await waitForBytes(page, CANVAS, encode(finalCanvas));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), CANVAS);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
