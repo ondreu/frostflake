@@ -1,4 +1,5 @@
 import type { CommandError, NoteHost, Snapshot } from "../../../packages/ui/src/host.ts";
+import type { Core } from "./core.ts";
 import type { NoteStore } from "./storage.ts";
 
 const messages = {
@@ -22,7 +23,7 @@ function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
 }
 
 /** A note host backed by browser storage and the shared core compiled to WebAssembly. */
-export function browserHost(store: NoteStore, onWrite: () => void = () => {}): NoteHost {
+export function browserHost(core: Core, store: NoteStore, onWrite: () => void = () => {}): NoteHost {
   return {
     async capabilities() {
       return { write: true, batch: false, recover: false, search: false };
@@ -48,6 +49,9 @@ export function browserHost(store: NoteStore, onWrite: () => void = () => {}): N
       }
       if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
       throw failed(result.error, messages[result.error]);
+    },
+    async blocks(source) {
+      return core.blocks(source);
     },
   };
 }

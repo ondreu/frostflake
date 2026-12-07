@@ -8,3 +8,6 @@ publish = false
 sha2 = "0.10"
 similar = { version = "2", default-features = false }
 unicode-normalization = "0.1"
+
+[dev-dependencies]
+sha2 = "0.10"

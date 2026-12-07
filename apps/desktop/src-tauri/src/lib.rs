@@ -178,6 +178,12 @@ async fn sync_conflicts(
     vault_task(move || pkm_sync_native::conflict_copies(&vault)).await
 }
 
+/// The note's edit units as JSON, the same as the web build computes.
+#[tauri::command]
+fn note_blocks(source: String) -> String {
+    pkm_core::blocks::blocks_json(&source)
+}
+
 /// The vault profile's note types; a batch item of kind `create_note`
 /// creates one. Available in read-only mode, where no type is available.
 #[tauri::command]
@@ -311,6 +317,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         preview_batch,
         apply_batch,
         note_types,
+        note_blocks,
         sync_status,
         sync_conflicts
     ])

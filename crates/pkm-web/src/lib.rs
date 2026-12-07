@@ -163,6 +163,14 @@ pub fn note_types(profile: &[u8]) -> (i32, String) {
     )
 }
 
+/// The note's edit units as JSON (see [`pkm_core::blocks::blocks_json`]).
+pub fn blocks(source: &[u8]) -> (i32, String) {
+    match std::str::from_utf8(source) {
+        Ok(source) => (status::OK, pkm_core::blocks::blocks_json(source)),
+        Err(_) => (status::INVALID_UTF8, String::new()),
+    }
+}
+
 thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -294,6 +302,18 @@ pub unsafe extern "C" fn pkm_new_note(ptr: *const u8, len: usize) -> i32 {
 pub unsafe extern "C" fn pkm_note_types(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = note_types(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The note's edit units as JSON; the input is the note's UTF-8 source.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_blocks(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = blocks(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

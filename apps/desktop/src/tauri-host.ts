@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { NoteHost, Snapshot } from "../../../packages/ui/src/host";
+import type { NoteHost, Snapshot, Unit } from "../../../packages/ui/src/host";
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -10,4 +10,5 @@ export const tauriHost: NoteHost = {
   },
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
   editNote: (request) => invoke<Snapshot>("edit_note", request),
+  blocks: async (source) => JSON.parse(await invoke<string>("note_blocks", { source })) as Unit[],
 };

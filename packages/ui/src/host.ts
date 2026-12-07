@@ -19,10 +19,33 @@ export type CommandError =
   | { kind: "recovery_required"; recovery_id: string }
   | { kind: "failed"; code: string; message: string };
 
+export type UnitKind =
+  | "bom" | "frontmatter" | "blank" | "heading" | "paragraph" | "list_item" | "list_paragraph"
+  | "quote" | "table" | "fence" | "indented_code" | "html" | "rule" | "reference";
+
+/**
+ * An edit unit from the Rust core: the units tile the note exactly, offsets
+ * are UTF-8 bytes, and `hash` names the unit's bytes so an edit can find its
+ * unit again after the note changed elsewhere.
+ */
+export type Unit = {
+  kind: UnitKind;
+  start: number;
+  end: number;
+  content_start: number;
+  content_end: number;
+  level: number;
+  ordered: boolean;
+  task: { offset: number; checked: boolean } | null;
+  hash: string;
+};
+
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
   editNote(request: EditRequest): Promise<Snapshot>;
+  /** The note's edit units, computed by the shared core. */
+  blocks(source: string): Promise<Unit[]>;
 }
 
 export function errorMessage(error: unknown): string {

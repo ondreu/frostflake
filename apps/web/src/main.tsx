@@ -99,7 +99,7 @@ try {
     (persisted ? "The browser keeps this storage persistently." : "The browser may clear this storage under pressure.");
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
     { core, store, fallbackReason, persisted };
-  const host = browserHost(store, () => spike.sync?.notifyWrite());
+  const host = browserHost(core, store, () => spike.sync?.notifyWrite());
   root.render(
     <Editor host={host} subtitle={subtitle}
       sidebar={(context) => <NotesPanel store={store} open={context.openPath} busy={context.busy} />}

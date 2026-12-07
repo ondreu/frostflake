@@ -15,6 +15,7 @@ type Exports = {
   ): number;
   pkm_new_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
+  pkm_blocks(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -47,6 +48,8 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
+import type { Unit } from "../../../packages/ui/src/host.ts";
+
 export type Core = {
   revision(bytes: Uint8Array): string;
   applyEdit(
@@ -54,6 +57,8 @@ export type Core = {
   ): EditResult;
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
+  /** The note's edit units, with UTF-8 byte offsets. */
+  blocks(source: string): Unit[];
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -114,6 +119,11 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs([input], ([ptr, len]) => wasm.pkm_note_types(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result()));
       return status === 0 ? { ok: true, types: output } : { ok: false, error: output as NoteTypeError };
+    },
+    blocks(source) {
+      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_blocks(ptr, len));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      return JSON.parse(new TextDecoder().decode(result())) as Unit[];
     },
   };
 }

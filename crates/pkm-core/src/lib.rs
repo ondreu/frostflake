@@ -1,3 +1,4 @@
+pub mod blocks;
 pub mod merge;
 pub mod paths;
 
