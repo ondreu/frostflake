@@ -106,8 +106,8 @@ fn run() -> Result<(), String> {
         return Err("syncing writes to the vault: pass --allow-write".into());
     }
     let vault = Vault::open(args.get("--vault")?).map_err(|error| format!("vault: {error}"))?;
-    let state = MeshState::open(&PathBuf::from(args.get("--state")?))
-        .map_err(|error| format!("{error:?}"))?;
+    let state =
+        MeshState::open(&PathBuf::from(args.get("--state")?)).map_err(|error| error.to_string())?;
     let relay = relay(&args)?;
     let direct = peers(args.get("--peer").unwrap_or(""))?;
     let interval: u64 = args

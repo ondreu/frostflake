@@ -126,7 +126,7 @@ fn run() -> Result<(), String> {
         }
         "pair" => {
             let vault = open_vault(&args)?;
-            let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            let mut state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
             report(&mut state, &vault, "before", &print)?;
             let listener =
                 TcpListener::bind(args.get("--listen")?).map_err(|error| error.to_string())?;
@@ -195,7 +195,7 @@ fn run() -> Result<(), String> {
             report(&mut state, &vault, "after", &print)?;
         }
         "approve" => {
-            let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            let mut state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
             let device = MemberKey::from_hex(args.get("--device")?).ok_or("device is not a key")?;
             state
                 .device
@@ -205,7 +205,7 @@ fn run() -> Result<(), String> {
             println!("approved");
         }
         "remove" => {
-            let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            let mut state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
             let device = MemberKey::from_hex(args.get("--device")?).ok_or("device is not a key")?;
             let removed = state
                 .device
@@ -216,7 +216,7 @@ fn run() -> Result<(), String> {
         }
         "serve" | "sync" => {
             let vault = open_vault(&args)?;
-            let mut state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            let mut state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
             report(&mut state, &vault, "before", &print)?;
             let initiator = args.command == "sync";
             let stream = if initiator {
@@ -248,7 +248,7 @@ fn run() -> Result<(), String> {
         }
         "run" => {
             let vault = open_vault(&args)?;
-            let state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            let state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
             let settings = LanSettings {
                 listen: args.get("--listen")?.to_owned(),
                 peers: args
@@ -287,7 +287,7 @@ fn run() -> Result<(), String> {
             std::process::exit(0);
         }
         "devices" => {
-            let state = MeshState::open(&state_dir).map_err(|error| format!("{error:?}"))?;
+            let state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
             let now = pkm_mesh_native::contacts::now();
             for device in state.devices() {
                 let status = match device.status {

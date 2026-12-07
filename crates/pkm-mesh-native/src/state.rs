@@ -7,6 +7,9 @@
 //! - `mesh.log`: records appended and synced before anything leaves the
 //!   device; a record torn by a crash is cut off when opening.
 //! - `applied`: replaced atomically (written aside, synced, renamed).
+//! - `owner.lock`: held while a process has the device open, so two
+//!   processes (`pkm-mesh run` and `pkm-mcp --mesh`, say) never both
+//!   append to its log.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -30,6 +33,7 @@ use crate::{
 const KEY: &str = "device.key";
 const LOG: &str = "mesh.log";
 const APPLIED: &str = "applied";
+const OWNER: &str = "owner.lock";
 
 #[derive(Debug)]
 pub enum StateError {
@@ -41,6 +45,33 @@ pub enum StateError {
     Open(OpenError),
     Roster(RosterError),
     Vault(VaultError),
+    /// Another process has this device open.
+    Busy,
+}
+
+impl std::fmt::Display for StateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy => {
+                f.write_str("another process has this device open (stop it first, or use that one)")
+            }
+            other => write!(f, "{other:?}"),
+        }
+    }
+}
+
+/// Holds the folder's owner lock for as long as the file stays open.
+fn own(dir: &Path) -> Result<File, StateError> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(OWNER))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(fs::TryLockError::WouldBlock) => Err(StateError::Busy),
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
 }
 
 impl From<io::Error> for StateError {
@@ -51,6 +82,7 @@ impl From<io::Error> for StateError {
 
 pub struct MeshState {
     dir: PathBuf,
+    _owner: File,
     log: Log,
     pub device: Device,
     pub applied: Applied,
@@ -161,6 +193,7 @@ impl MeshState {
         device: impl FnOnce(()) -> Result<Device, StateError>,
     ) -> Result<Self, StateError> {
         private_folder(dir)?;
+        let owner = own(dir)?;
         if dir.join(KEY).exists() || dir.join(LOG).exists() {
             return Err(StateError::Exists);
         }
@@ -171,6 +204,7 @@ impl MeshState {
         let file = OpenOptions::new().append(true).open(dir.join(LOG))?;
         let mut state = Self {
             dir: dir.to_owned(),
+            _owner: owner,
             log: Log { file, persisted: 0 },
             device,
             applied: Applied::default(),
@@ -182,6 +216,7 @@ impl MeshState {
     /// Opens the device saved in `dir`. A record torn by a crash is cut
     /// off the log.
     pub fn open(dir: &Path) -> Result<Self, StateError> {
+        let owner = own(dir)?;
         let mut secret = Vec::new();
         File::open(dir.join(KEY))?.read_to_end(&mut secret)?;
         let secret: [u8; 32] = secret.try_into().map_err(|_| StateError::BadKey)?;
@@ -200,6 +235,7 @@ impl MeshState {
         };
         Ok(Self {
             dir: dir.to_owned(),
+            _owner: owner,
             log: Log {
                 file,
                 persisted: kept,

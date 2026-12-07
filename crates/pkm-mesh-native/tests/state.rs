@@ -33,6 +33,18 @@ fn a_device_restarts_from_its_state_folder() {
         "{report:?}"
     );
     assert_eq!(again.device.replica.frontier(), frontier);
+    // While one process has the device open, no other may open it (two
+    // would append to the same log) or create one in its folder.
+    assert!(matches!(
+        MeshState::open(state.path()),
+        Err(StateError::Busy)
+    ));
+    assert!(matches!(
+        MeshState::create_first(state.path(), &root(), "Again"),
+        Err(StateError::Busy)
+    ));
+    drop(again);
+    MeshState::open(state.path()).unwrap();
     // A second device cannot be created in the same folder.
     assert!(matches!(
         MeshState::create_first(state.path(), &root(), "Again"),

@@ -816,6 +816,30 @@ pub fn copy_name(path: &str, tag: &str) -> String {
     }
 }
 
+/// The note a conflict copy belongs to, read from its name as
+/// [`copy_name`] gives it (`Notes/Plan (conflict 3f9edc47).md` belongs to
+/// `Notes/Plan.md`), or `None` for any other name. Only the name is read:
+/// the note may since have been renamed or deleted.
+pub fn copy_origin(path: &str) -> Option<String> {
+    let (folder, name) = match path.rfind('/') {
+        Some(index) => (&path[..=index], &path[index + 1..]),
+        None => ("", path),
+    };
+    let start = name.rfind(" (conflict ")?;
+    let rest = &name[start + " (conflict ".len()..];
+    let end = rest.find(')')?;
+    let tag = &rest[..end];
+    let after = &rest[end + 1..];
+    let hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+    if start == 0 || tag.len() < 8 || !tag.chars().all(hex) {
+        return None;
+    }
+    if !(after.is_empty() || after.starts_with('.')) {
+        return None;
+    }
+    Some(format!("{folder}{}{after}", &name[..start]))
+}
+
 /// Two replicas exchange what the other lacks, both ways. `limit` caps how
 /// many entries each direction delivers (an interrupted connection).
 pub fn meet(a: &mut Replica, b: &mut Replica, limit: Option<usize>) -> Result<(), SyncError> {

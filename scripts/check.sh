@@ -44,7 +44,7 @@ if [[ "${1:-}" == "--quick" ]]; then
 fi
 
 step "build"
-cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
+cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
 bin=target/debug
 
 step "MCP smoke (plain, batch state, recovery state)"
@@ -63,6 +63,8 @@ step "two vaults"
 python3 scripts/sync_two_vaults.py "$bin"
 step "MCP with sync"
 python3 scripts/sync_mcp.py "$bin"
+step "MCP with serverless sync"
+python3 scripts/mesh_mcp.py "$bin"
 step "power cut (process kills only)"
 python3 scripts/power_cut.py "$bin" --cut kill --rounds 2
 

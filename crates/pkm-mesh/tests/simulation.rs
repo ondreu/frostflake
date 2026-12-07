@@ -220,6 +220,7 @@ fn overlapping_edits_keep_both_with_the_same_copy_name_everywhere() {
         copy.starts_with("Plan (conflict ") && copy.ends_with(").md"),
         "{copy}"
     );
+    assert_eq!(pkm_mesh::copy_origin(&copy).as_deref(), Some("Plan.md"));
     let mut kept: Vec<_> = view
         .values()
         .map(|bytes| String::from_utf8(bytes.clone()).unwrap())
@@ -633,4 +634,28 @@ fn heads_with_the_same_bytes_are_one_file_not_a_conflict() {
     let view = devices[0].view();
     assert_eq!(view.len(), 1, "{:?}", view.keys().collect::<Vec<_>>());
     assert_eq!(view["photo.png"], vec![9, 9]);
+}
+
+#[test]
+fn a_conflict_copy_name_gives_its_note() {
+    use pkm_mesh::{copy_name, copy_origin};
+    for (note, tag) in [
+        ("Plan.md", "3f9edc47"),
+        ("Notes/Plan.md", "3f9edc473f9e"),
+        ("Notes/archive.tar.gz", "0123abcd"),
+        ("Notes/README", "deadbeef"),
+    ] {
+        assert_eq!(copy_origin(&copy_name(note, tag)).as_deref(), Some(note));
+    }
+    for name in [
+        "Plan.md",
+        "Plan (conflict).md",
+        "Plan (conflict 3f9e).md",
+        "Plan (conflict, Laptop 2026-12-06 10.00).md",
+        "Plan (conflict NOTHEXXX).md",
+        " (conflict 3f9edc47).md",
+        "Plan (conflict 3f9edc47) draft.md",
+    ] {
+        assert_eq!(copy_origin(name), None, "{name}");
+    }
 }

@@ -476,6 +476,53 @@ narrowed the first wording, which claimed it unconditionally.
   each remaining device's key, re-encrypt head versions). That design
   belongs with the server path, not the mesh.
 
+### Serverless sync in pkm-mcp (December 7)
+
+`pkm-mcp VAULT --allow-write --mesh SETTINGS_FILE` makes the MCP process one
+of the user's devices. The settings file is JSON, outside the vault:
+
+```json
+{"state": "/private/nas.mesh", "listen": "0.0.0.0:7420",
+ "peers": ["192.168.1.20:7420"], "discover": 7421, "interval": 30}
+```
+
+`state` is the device's private folder (from `pkm-mesh create` or `join`);
+`peers`, `discover`, and `announce` are optional, and `interval` defaults
+to 30 seconds. Decisions from Iris's review (December 6):
+
+- `--mesh` requires `--allow-write`, because it writes what other devices
+  changed into the vault, and `--sync` and `--mesh` are exclusive. (`--sync`
+  still writes pulled changes without `--allow-write`, per the user's
+  decision that a replica always pushes; Iris raised the asymmetry for the
+  user.)
+- The mesh writes through a view of the vault with the agent's scopes off,
+  audited as client `mesh`. Its writes use the same revision-checked path
+  as the agent's, so a stale agent edit after a mesh write is a conflict,
+  and an agent write is taken in before the next session sends anything.
+- Opening a device takes an owner lock in its state folder; a second
+  process fails to start.
+- `sync_status` returns a snapshot taken after each round and session and
+  never waits for a session. It shows the mode, state (starting, running,
+  error), this device's name and a 16-hex fingerprint, the members with last
+  session time, session count, and transport (lan, wan, relay), the last
+  reconcile counts, seconds to the next round, recent conflict copies, and
+  when the mesh last wrote. It never shows full keys, addresses, relay
+  URLs, the state path, removed devices, or membership operations; a
+  failed reconcile shows as `reconcile_failed` only, since its message can
+  name paths outside the agent's scopes.
+- A write result's `sync` field says the write is saved and queued for the
+  mesh, how many devices synced in the last 10 minutes, and when the last
+  session was; it warns when no device was seen recently or the folder
+  could not be reconciled. It does not promise delivery.
+- No "sync now" tool: rounds run on the interval, and every incoming
+  session reconciles first.
+- `list_sync_conflicts` finds the mesh's copies by name
+  (`Note (conflict 3f9edc47).md`).
+
+Checked by `scripts/mesh_mcp.py` and the `agent_races` tests (see
+`docs/verification.md`). Still open: the internet path (iroh) inside
+`pkm-mcp`, and per-device error categories in the status.
+
 ## What the current protocol needs from "a server"
 
 Sync today (`docs/sync.md`) relies on one place that:
