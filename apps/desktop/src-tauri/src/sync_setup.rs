@@ -24,8 +24,16 @@ use pkm_mesh_native::{
     setup::{self, JoinError, KitDraft, PairingHost, PairingStatus},
     state::MeshState,
 };
+use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
+use pkm_sync_native::{
+    FileStateStore, SyncConfig, SyncService,
+    setup::{
+        self as server_setup, DeviceInfo as ServerDeviceInfo, MemberStatus,
+        ServerCredentials,
+    },
+};
 use pkm_vault_fs::{FileAuditLog, Vault};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{CommandError, Open, Session, failed};
 
@@ -74,6 +82,8 @@ pub struct Setup {
     /// A group is being created or joined (joining waits minutes for the
     /// other device's approval, so the lock is not held meanwhile).
     busy: bool,
+    /// A server pairing window, if open.
+    server_pairing: Option<Arc<server_setup::PairingHost>>,
 }
 
 /// Marks setup busy for the open vault until dropped; refuses when it
@@ -106,6 +116,7 @@ impl Drop for Busy<'_> {
 
 /// The vault's sync files in app configuration.
 pub struct SyncFiles {
+    id: String,
     dir: PathBuf,
 }
 
@@ -113,6 +124,7 @@ impl SyncFiles {
     /// `vaults/<id>` in the app's configuration folder.
     pub fn for_vault(config_dir: &Path, id: &str) -> Self {
         Self {
+            id: id.to_owned(),
             dir: config_dir.join("vaults").join(id),
         }
     }
@@ -125,10 +137,488 @@ impl SyncFiles {
         self.dir.join("mesh")
     }
 
+    fn server_settings(&self) -> PathBuf {
+        self.dir.join("server.json")
+    }
+
     /// Whether this vault already has a device of a group.
     fn has_device(&self) -> bool {
         MeshState::exists(&self.state())
     }
+
+    fn has_server(&self) -> bool {
+        self.server_settings().is_file()
+    }
+
+    fn read_server(&self) -> Result<ServerMeta, String> {
+        let text = std::fs::read_to_string(self.server_settings())
+            .map_err(|error| format!("server settings: {error}"))?;
+        serde_json::from_str(&text).map_err(|error| format!("server settings: {error}"))
+    }
+
+    fn save_server(&self, meta: &ServerMeta) -> Result<(), String> {
+        let bytes = serde_json::to_vec(meta).map_err(|error| error.to_string())?;
+        let file = self.server_settings();
+        let parent = file.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        let temporary = file.with_extension("json.tmp");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut handle = options.open(&temporary).map_err(|error| error.to_string())?;
+        use std::io::Write as _;
+        handle.write_all(&bytes).map_err(|error| error.to_string())?;
+        handle.sync_all().map_err(|error| error.to_string())?;
+        drop(handle);
+        std::fs::rename(&temporary, &file).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}
+
+/// The server metadata the app keeps outside the vault. It has no secret:
+/// the device token and content key live in the system keyring.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ServerMeta {
+    server: String,
+    vault_id: String,
+    device: String,
+    /// Relative to this file, like the mesh settings.
+    state: String,
+    #[serde(default)]
+    device_id: Option<String>,
+}
+
+const KEYRING_SERVICE: &str = "rust-pkm";
+
+fn keyring_test_dir() -> Option<PathBuf> {
+    env::var_os("PKM_TEST_KEYRING_DIR").map(PathBuf::from)
+}
+
+fn keyring_account(vault: &str, name: &str) -> String {
+    format!("{vault}:{name}")
+}
+
+fn secret_path(vault: &str, name: &str) -> Option<PathBuf> {
+    let dir = keyring_test_dir()?;
+    let safe: String = keyring_account(vault, name)
+        .chars()
+        .map(|character| if character.is_ascii_alphanumeric() || character == '-' || character == ':' { character } else { '_' })
+        .collect();
+    Some(dir.join(safe))
+}
+
+fn write_private(path: &Path, value: &str) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let temp = parent.join(format!(".{}.{}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("secret"), std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temp)?;
+    use std::io::Write as _;
+    file.write_all(value.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&temp, path)?;
+    Ok(())
+}
+
+fn secret_set(vault: &str, name: &str, value: &str) -> Result<(), String> {
+    if let Some(path) = secret_path(vault, name) {
+        return write_private(&path, value).map_err(|_| "The system keyring could not be written.".into());
+    }
+    let entry = keyring::Entry::new(KEYRING_SERVICE, &keyring_account(vault, name))
+        .map_err(|_| "The system keyring is not available.".to_owned())?;
+    entry
+        .set_password(value)
+        .map_err(|_| "The system keyring could not be written.".to_owned())
+}
+
+fn secret_get(vault: &str, name: &str) -> Result<Option<String>, String> {
+    if let Some(path) = secret_path(vault, name) {
+        return match std::fs::read_to_string(&path) {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("The system keyring could not be read.".into()),
+        };
+    }
+    let entry = keyring::Entry::new(KEYRING_SERVICE, &keyring_account(vault, name))
+        .map_err(|_| "The system keyring is not available.".to_owned())?;
+    match entry.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err("The system keyring could not be read.".into()),
+    }
+}
+
+
+fn credentials_from_keyring(vault: &str) -> Result<(VaultKey, String), CommandError> {
+    let key = secret_get(vault, "key")
+        .map_err(|_| failed("keyring_unavailable", "The system keyring could not be read."))?
+        .ok_or_else(|| failed("not_configured", "This vault has no server setup on this device."))?;
+    let token = secret_get(vault, "token")
+        .map_err(|_| failed("keyring_unavailable", "The system keyring could not be read."))?
+        .ok_or_else(|| failed("not_configured", "This vault has no server setup on this device."))?;
+    if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(failed("keyring_invalid", "The saved sync key is not valid."));
+    }
+    let mut bytes = [0u8; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&key[index * 2..index * 2 + 2], 16)
+            .map_err(|_| failed("keyring_invalid", "The saved sync key is not valid."))?;
+    }
+    Ok((VaultKey::from_bytes(bytes), token))
+}
+
+fn stored_server_key(vault: &str) -> Result<Option<[u8; 32]>, CommandError> {
+    let Some(text) = secret_get(vault, "server_key")
+        .map_err(|_| failed("keyring_unavailable", "The system keyring could not be read."))?
+    else {
+        return Ok(None);
+    };
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(failed("keyring_invalid", "The saved server key is not valid."));
+    }
+    let mut bytes = [0u8; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
+            .map_err(|_| failed("keyring_invalid", "The saved server key is not valid."))?;
+    }
+    Ok(Some(bytes))
+}
+
+fn save_server_key(vault: &str, key: [u8; 32]) -> Result<(), CommandError> {
+    let text: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+    secret_set(vault, "server_key", &text)
+        .map_err(|message| failed("keyring_unavailable", message))
+}
+
+fn command_text(error: CommandError) -> String {
+    match error {
+        CommandError::Failed { message, .. } => message,
+        CommandError::Conflict { .. } => "The file changed while it was saved.".into(),
+        CommandError::RecoveryRequired { .. } => "A recovery review is needed.".into(),
+    }
+}
+
+fn server_config(files: &SyncFiles, meta: &ServerMeta) -> Result<SyncConfig, CommandError> {
+    let (key, token) = credentials_from_keyring(&meta.vault_id)?;
+    let vault_id: VaultId = meta
+        .vault_id
+        .parse()
+        .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
+    let state = files.dir.join(&meta.state);
+    Ok(SyncConfig {
+        server: meta.server.clone(),
+        vault_id,
+        device: meta.device.clone(),
+        token,
+        key,
+        state,
+        ca_pem: None,
+        max_file_bytes: Some(pkm_sync_native::DEFAULT_MAX_FILE_BYTES),
+    })
+}
+
+fn start_server(
+    open: &Open,
+    files: &SyncFiles,
+    meta: &ServerMeta,
+) -> Result<(), CommandError> {
+    let config = server_config(files, meta)?;
+    let store = FileStateStore::open_owned(&config.state)
+        .map_err(|error| failed("sync_state", format!("The sync state could not be opened: {error}")))?;
+    let mut replica = open.vault.view().map_err(CommandError::from)?;
+    replica.set_scopes(None, None).map_err(CommandError::from)?;
+    if let Some(log) = &open.audit {
+        replica.set_audit(log.clone(), "sync", &pkm_vault_fs::vault_id(&open.path));
+    }
+    let service = SyncService::start(replica, config, store);
+    open.set_sync(Arc::new(service));
+    lock(&open.setup).problem = None;
+    Ok(())
+}
+
+fn server_meta(server: String, credentials: &ServerCredentials, name: &str) -> ServerMeta {
+    ServerMeta {
+        server,
+        vault_id: credentials.vault_id.to_string(),
+        device: name.to_owned(),
+        state: "server".into(),
+        device_id: credentials.device_id.map(|device| device.to_string()),
+    }
+}
+
+fn store_server_secrets(credentials: &ServerCredentials) -> Result<(), CommandError> {
+    let vault = credentials.vault_id.to_string();
+    let key: String = credentials
+        .key
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    secret_set(&vault, "key", &key)
+        .map_err(|message| failed("keyring_unavailable", message))?;
+    secret_set(&vault, "token", &credentials.token)
+        .map_err(|message| failed("keyring_unavailable", message))?;
+    Ok(())
+}
+
+/// Claims a server as its first device, derives the server content key from
+/// the recovery kit, and starts syncing.
+#[tauri::command]
+pub async fn server_setup(
+    session: tauri::State<'_, Session>,
+    server: String,
+    setup_code: String,
+    name: String,
+    answers: Option<Vec<String>>,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    let name = checked_name(&name)?;
+    let server = server.trim().to_owned();
+    if server.is_empty() {
+        return Err(failed("no_address", "Type the sync server address."));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _busy = Busy::begin(&open)?;
+        let files = open
+            .sync_files
+            .as_ref()
+            .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+        if open.sync().is_some() || files.has_server() {
+            return Err(failed("sync_exists", "This vault already has a server setup."));
+        }
+        let key = match stored_server_key(&files.id)? {
+            Some(key) => key,
+            None => {
+                let setup = lock(&open.setup);
+                let kit = setup.kit.as_ref().ok_or_else(|| {
+                    failed(
+                        "kit_required",
+                        "Create a recovery kit to use a sync server.",
+                    )
+                })?;
+                let confirmed = setup.saved
+                    || answers.as_ref().is_some_and(|answers| kit.confirms(answers));
+                if !confirmed {
+                    return Err(failed(
+                        "kit_not_confirmed",
+                        "Those words do not match the recovery kit. Check them and try again.",
+                    ));
+                }
+                let key = kit.server_content_key();
+                drop(setup);
+                save_server_key(&files.id, key)?;
+                key
+            }
+        };
+        let credentials = server_setup::first_device_with_key(&server, &setup_code, &name, key)
+            .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+        let meta = server_meta(server, &credentials, &name);
+        store_server_secrets(&credentials)?;
+        files
+            .save_server(&meta)
+            .map_err(|error| failed("config_failed", format!("The server settings could not be saved: {error}")))?;
+        {
+            let mut setup = lock(&open.setup);
+            setup.kit = None;
+            setup.saved = false;
+        }
+        start_server(&open, files, &meta)
+    })
+    .await
+    .map_err(|error| failed("worker_failed", error.to_string()))?
+}
+
+/// Creates the recovery kit for a first server setup, including a legacy
+/// mesh group that has no server key yet. The same screen and confirmation
+/// as mesh setup are used.
+#[tauri::command]
+pub fn server_new_kit(session: tauri::State<'_, Session>) -> Result<KitView, CommandError> {
+    let open = session.current()?;
+    let files = open
+        .sync_files
+        .as_ref()
+        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+    if open.sync().is_some() || files.has_server() {
+        return Err(failed("sync_exists", "This vault already has a server setup."));
+    }
+    if !open.allow_write {
+        return Err(failed("sync_unavailable", "Sync needs a vault this app can edit."));
+    }
+    if stored_server_key(&files.id)?.is_some() {
+        return Err(failed(
+            "kit_not_needed",
+            "This vault already has a server key from its recovery kit.",
+        ));
+    }
+    let kit = KitDraft::new();
+    let view = KitView {
+        words: kit.words(),
+        challenge: kit.challenge().map(|position| position + 1),
+    };
+    let mut setup = lock(&open.setup);
+    setup.kit = Some(kit);
+    setup.saved = false;
+    Ok(view)
+}
+
+/// Whether first server setup still needs the recovery-kit screen.
+#[tauri::command]
+pub fn server_needs_kit(session: tauri::State<'_, Session>) -> Result<bool, CommandError> {
+    let open = session.current()?;
+    let files = open
+        .sync_files
+        .as_ref()
+        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+    Ok(stored_server_key(&files.id)?.is_none())
+}
+
+#[tauri::command]
+pub async fn server_join(
+    session: tauri::State<'_, Session>,
+    address: String,
+    code: String,
+    name: String,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    let name = checked_name(&name)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _busy = Busy::begin(&open)?;
+        let files = refuse_setup(&open)?;
+        let credentials = server_setup::join(&address, &code, &name)
+            .map_err(|error| failed("join_failed", error.to_string()))?;
+        let meta = server_meta(credentials.server.clone(), &credentials, &name);
+        store_server_secrets(&credentials)?;
+        files
+            .save_server(&meta)
+            .map_err(|error| failed("config_failed", format!("The server settings could not be saved: {error}")))?;
+        start_server(&open, &files, &meta)
+    })
+    .await
+    .map_err(|error| failed("worker_failed", error.to_string()))?
+}
+
+fn server_configured(open: &Open) -> bool {
+    open.sync_files.as_ref().is_some_and(SyncFiles::has_server)
+}
+
+/// Whether Settings → Sync should offer the server device list.
+#[tauri::command]
+pub fn server_is_configured(session: tauri::State<'_, Session>) -> bool {
+    session.get().is_some_and(|open| server_configured(&open))
+}
+
+/// Opens a pairing window for a new server device and returns its join
+/// link and code.
+#[tauri::command]
+pub fn server_add_device(session: tauri::State<'_, Session>) -> Result<MemberStatus, CommandError> {
+    let open = session.current()?;
+    let files = open
+        .sync_files
+        .as_ref()
+        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+    if !files.has_server() {
+        return Err(failed("sync_off", "Set up the sync server first."));
+    }
+    let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+    let vault: VaultId = meta
+        .vault_id
+        .parse()
+        .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
+    let (key, token) = credentials_from_keyring(&meta.vault_id)?;
+    if let Some(previous) = lock(&open.setup).server_pairing.take() {
+        previous.cancel();
+    }
+    let (host, _) = server_setup::open_pairing(&meta.server, vault, &token, &key)
+        .map_err(|error| failed("pairing_failed", error.to_string()))?;
+    let status = host.status();
+    lock(&open.setup).server_pairing = Some(host);
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn server_pairing(session: tauri::State<'_, Session>) -> Option<MemberStatus> {
+    let open = session.get()?;
+    lock(&open.setup).server_pairing.as_ref().map(|host| host.status())
+}
+
+#[tauri::command]
+pub fn server_pairing_answer(
+    session: tauri::State<'_, Session>,
+    approve: bool,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    if let Some(host) = lock(&open.setup).server_pairing.as_ref() {
+        host.answer(approve);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
+    let Some(open) = session.get() else { return Ok(()) };
+    let host = lock(&open.setup).server_pairing.take();
+    if let Some(host) = host {
+        tauri::async_runtime::spawn_blocking(move || host.cancel())
+            .await
+            .map_err(|error| failed("worker_failed", error.to_string()))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn server_devices(session: tauri::State<'_, Session>) -> Result<Vec<ServerDeviceInfo>, CommandError> {
+    let open = session.current()?;
+    let files = open
+        .sync_files
+        .as_ref()
+        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+    let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+    let vault: VaultId = meta
+        .vault_id
+        .parse()
+        .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
+    let (_, token) = credentials_from_keyring(&meta.vault_id)?;
+    server_setup::devices(&meta.server, vault, &token)
+        .map_err(|error| failed("devices_failed", error.to_string()))
+}
+
+#[tauri::command]
+pub fn server_remove_device(
+    session: tauri::State<'_, Session>,
+    device: String,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    let files = open
+        .sync_files
+        .as_ref()
+        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+    let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+    let vault: VaultId = meta
+        .vault_id
+        .parse()
+        .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
+    let device: DeviceId = device
+        .parse()
+        .map_err(|_| failed("invalid_device", "That device id is not valid."))?;
+    let (_, token) = credentials_from_keyring(&meta.vault_id)?;
+    server_setup::revoke(&meta.server, vault, &token, device)
+        .map_err(|error| failed("remove_failed", error.to_string()))?;
+    if meta.device_id.as_deref() == Some(&device.to_string()) {
+        if let Some(sync) = open.sync() {
+            sync.stop();
+        }
+    }
+    Ok(())
 }
 
 /// The settings the app writes for a vault. Tests narrow them:
@@ -215,6 +705,20 @@ pub fn autostart(open: &Open) {
     let (Some(files), true) = (&open.sync_files, open.allow_write) else {
         return;
     };
+    if files.has_server() {
+        let started = (|| {
+            let meta = files
+                .read_server()
+                .map_err(|error| failed("config_failed", error))?;
+            start_server(open, files, &meta)
+        })();
+        if let Err(error) = started {
+            let message = format!("Sync could not start: {}", command_text(error));
+            eprintln!("pkm-desktop: server sync did not start: {message}");
+            lock(&open.setup).problem = Some(message);
+        }
+        return;
+    }
     if !files.has_device() {
         return;
     }
@@ -257,8 +761,11 @@ pub struct SetupState {
 
 /// Why setup is not offered for the open vault, if it is not.
 fn not_offered(open: &Open) -> Option<String> {
-    if open.sync.is_some() {
+    if open.sync().is_some() {
         return Some("This vault syncs with a server.".into());
+    }
+    if open.sync_files.as_ref().is_some_and(SyncFiles::has_server) {
+        return Some("This vault already has a server setup on this device.".into());
     }
     if open.mesh().is_some() {
         return Some("This vault already syncs with your devices.".into());
@@ -279,10 +786,10 @@ fn refuse_setup(open: &Open) -> Result<&SyncFiles, CommandError> {
         return Err(failed("sync_unavailable", reason));
     }
     let files = open.sync_files.as_ref().expect("checked by not_offered");
-    if files.has_device() {
+    if files.has_device() || files.has_server() {
         return Err(failed(
             "sync_exists",
-            "This vault already has a device in a group. Reopen the vault to start syncing.",
+            "This vault already has sync set up. Reopen the vault to start syncing.",
         ));
     }
     Ok(files)
@@ -293,7 +800,7 @@ pub fn sync_setup_state(session: tauri::State<'_, Session>) -> Result<SetupState
     let open = session.current()?;
     let reason = not_offered(&open);
     Ok(SetupState {
-        mode: if open.sync.is_some() {
+        mode: if open.sync().is_some() || open.sync_files.as_ref().is_some_and(SyncFiles::has_server) {
             "server"
         } else if open.mesh().is_some() {
             "mesh"
@@ -429,6 +936,9 @@ pub async fn mesh_create_group(
                 format!("The device group could not be created: {error}"),
             )
         })?;
+        if let Some(id) = &open.info.id {
+            save_server_key(id, kit.server_content_key())?;
+        }
         // The words are no longer needed by the app.
         setup.kit = None;
         setup.saved = false;

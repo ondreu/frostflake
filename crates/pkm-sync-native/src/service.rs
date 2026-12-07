@@ -87,6 +87,8 @@ pub struct SyncStatus {
     pub pending: bool,
     pub last_success_seconds_ago: Option<u64>,
     pub last_error: Option<String>,
+    /// The server no longer accepts this device's token.
+    pub removed: bool,
     pub retry_in_seconds: Option<u64>,
     /// The server lost history this device had seen (restored from an older
     /// backup) since this process started; the device sent it back.
@@ -112,6 +114,7 @@ struct Inner {
     unfinished_push: bool,
     last_success: Option<Instant>,
     last_error: Option<String>,
+    removed: bool,
     retry_at: Option<Instant>,
     rewound: bool,
     rounds: u64,
@@ -187,6 +190,7 @@ impl SyncService {
                 unfinished_push: state.is_some_and(|state| state.pending.is_some()),
                 last_success: None,
                 last_error: None,
+                removed: false,
                 retry_at: None,
                 rewound: false,
                 rounds: 0,
@@ -256,6 +260,7 @@ impl SyncService {
             pending: inner.writes > inner.synced_writes || inner.unfinished_push,
             last_success_seconds_ago: inner.last_success.map(|at| (now - at).as_secs()),
             last_error: inner.last_error.clone(),
+            removed: inner.removed,
             retry_in_seconds: inner
                 .retry_at
                 .filter(|_| inner.phase == Phase::Retrying)
@@ -374,20 +379,33 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
                 inner.phase = Phase::Idle;
                 inner.last_success = last_round;
                 inner.last_error = None;
+                inner.removed = false;
                 inner.retry_at = None;
                 inner.again = !report.converged;
             }
             Err(error) => {
-                inner.last_error = Some(shared.message(&error));
-                match error {
-                    SyncError::Transport(_) | SyncError::Replica(_) => {
-                        inner.phase = Phase::Retrying;
-                        inner.retry_at = Some(Instant::now() + backoff);
-                        backoff = (backoff * 2).min(shared.timing.max_backoff);
-                    }
-                    SyncError::State(_) | SyncError::Envelope(_) | SyncError::Invalid(_) => {
-                        inner.phase = Phase::Stopped;
-                        inner.retry_at = None;
+                let message = shared.message(&error);
+                let removed = message.contains("HTTP 404 not_found");
+                inner.last_error = Some(if removed {
+                    "This device was removed from the vault.".to_owned()
+                } else {
+                    message
+                });
+                if removed {
+                    inner.phase = Phase::Stopped;
+                    inner.removed = true;
+                    inner.retry_at = None;
+                } else {
+                    match error {
+                        SyncError::Transport(_) | SyncError::Replica(_) => {
+                            inner.phase = Phase::Retrying;
+                            inner.retry_at = Some(Instant::now() + backoff);
+                            backoff = (backoff * 2).min(shared.timing.max_backoff);
+                        }
+                        SyncError::State(_) | SyncError::Envelope(_) | SyncError::Invalid(_) => {
+                            inner.phase = Phase::Stopped;
+                            inner.retry_at = None;
+                        }
                     }
                 }
             }

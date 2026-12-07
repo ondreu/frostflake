@@ -20,6 +20,7 @@ use pkm_vault_fs::{Vault, VaultError};
 
 pub mod config;
 pub mod service;
+pub mod setup;
 
 pub use config::SyncConfig;
 pub use service::{SyncService, SyncStatus};

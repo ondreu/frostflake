@@ -24,6 +24,7 @@ export type SyncStatus = {
   pending: boolean;
   last_success_seconds_ago: number | null;
   last_error: string | null;
+  removed?: boolean;
   retry_in_seconds: number | null;
   rewound: boolean;
   rounds: number;

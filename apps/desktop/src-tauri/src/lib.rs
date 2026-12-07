@@ -28,7 +28,7 @@ struct Open {
     audit: Option<Arc<pkm_vault_fs::FileAuditLog>>,
     allow_write: bool,
     /// Background sync, when the app owns the vault's replica (`--sync`).
-    sync: Option<Arc<SyncService>>,
+    sync: std::sync::RwLock<Option<Arc<SyncService>>>,
     /// Serverless sync between the user's devices (`--mesh`, or set up in
     /// Settings → Sync); it can start while the vault is open.
     mesh: std::sync::RwLock<Option<Arc<sync_setup::MeshRun>>>,
@@ -99,11 +99,26 @@ impl Open {
             path,
             audit: None,
             allow_write,
-            sync: None,
+            sync: std::sync::RwLock::new(None),
             mesh: std::sync::RwLock::new(None),
             sync_files: None,
             setup: std::sync::Mutex::new(sync_setup::Setup::default()),
         }
+    }
+
+    /// The running server sync, if any.
+    fn sync(&self) -> Option<Arc<SyncService>> {
+        self.sync
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_sync(&self, sync: Arc<SyncService>) {
+        *self
+            .sync
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sync);
     }
 
     /// The running mesh, if any.
@@ -123,7 +138,7 @@ impl Open {
 
     /// Starts a sync round soon after a write.
     fn wrote(&self) {
-        if let Some(sync) = &self.sync {
+        if let Some(sync) = self.sync() {
             sync.notify_write();
         }
     }
@@ -131,7 +146,7 @@ impl Open {
     /// Stops server sync and the device group, if running, and waits until
     /// both have released their state.
     fn stop_sync(&self) {
-        if let Some(sync) = &self.sync {
+        if let Some(sync) = self.sync() {
             sync.stop();
         }
         let mesh = self
@@ -320,7 +335,7 @@ async fn apply_batch(
 /// What sync is doing, or `None` without `--sync`.
 #[tauri::command]
 fn sync_status(session: tauri::State<'_, Session>) -> Option<SyncStatus> {
-    session.get()?.sync.as_ref().map(|sync| sync.status())
+    session.get()?.sync().map(|sync| sync.status())
 }
 
 /// The open vault, or `None` while the welcome screen shows.
@@ -969,6 +984,17 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_setup::mesh_pairing_cancel,
         sync_setup::mesh_find_devices,
         sync_setup::mesh_join,
+        sync_setup::server_setup,
+        sync_setup::server_new_kit,
+        sync_setup::server_needs_kit,
+        sync_setup::server_join,
+        sync_setup::server_is_configured,
+        sync_setup::server_add_device,
+        sync_setup::server_pairing,
+        sync_setup::server_pairing_answer,
+        sync_setup::server_pairing_cancel,
+        sync_setup::server_devices,
+        sync_setup::server_remove_device,
         can_write,
         can_batch,
         can_recover,
@@ -1103,7 +1129,9 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
     let vault = finish_vault(vault, &path);
     let mut open = Open::new(info, vault, path, allow_write);
     open.audit = audit_log;
-    open.sync = sync;
+    if let Some(sync) = sync {
+        open.set_sync(sync);
+    }
     if let Some(run) = mesh {
         open.set_mesh(run);
     }

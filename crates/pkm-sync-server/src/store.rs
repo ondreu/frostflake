@@ -353,7 +353,7 @@ impl Store {
         let active: Option<i64> = transaction
             .query_row(
                 "SELECT 1 FROM pairings
-                 WHERE vault_id = ?1 AND state IN ('open', 'approved')",
+                 WHERE vault_id = ?1 AND state = 'open'",
                 [vault.to_string()],
                 |row| row.get(0),
             )
@@ -378,6 +378,41 @@ impl Store {
 
     fn pairing(&self, slot: &str) -> Result<PairingSlot> {
         self.pairing_slot(slot)
+    }
+
+    /// The one open slot, for a joiner that has only the bare server
+    /// address. No slot, or more than one, is not enough to choose.
+    pub fn single_pairing(&self) -> Result<Option<PairingSlot>> {
+        let database = self.database();
+        let at = now() as i64;
+        database.execute(
+            "UPDATE pairings SET state = 'expired'
+             WHERE state IN ('open', 'approved') AND expires_at <= ?1",
+            [at],
+        )?;
+        let mut statement = database.prepare(
+            "SELECT slot, vault_id, expires_at FROM pairings
+             WHERE state = 'open' ORDER BY created_at, slot",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let found = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        if found.len() > 1 {
+            return Err(StoreError::Conflict);
+        }
+        let Some((slot, vault, expires_at)) = found.into_iter().next() else {
+            return Ok(None);
+        };
+        Ok(Some(PairingSlot {
+            slot,
+            vault: vault.parse().map_err(|_| StoreError::NotFound)?,
+            expires_at: expires_at as u64,
+        }))
     }
 
     /// The public slot lookup used by the HTTP handlers. It checks the TTL.

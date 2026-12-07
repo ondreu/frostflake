@@ -77,9 +77,10 @@ domain-separated:
 - the server content key, shared by every server-synced device.
 
 Mesh-only devices do not need the server key. A mesh group that adds a
-server re-enters its saved kit once on the bridge device to derive the
-server key. If the kit is lost, a new server key is made and backed up
-separately.
+every device gets the server key at kit creation: the device derives both
+keys and stores only the server content key in the OS keyring. Mesh-only
+devices do not need it. If the kit is lost, a new server key is made and
+backed up separately.
 
 ## Mesh and server together
 
@@ -122,6 +123,28 @@ old key.
    A lost kit means a new server key; existing devices keep syncing.
 6. **Removal** in the prototype is token revocation with honest wording.
    The content-key epoch is required before calling removal secure.
+
+## Recovery kit decision (December 7)
+
+One kit per vault, created once, whichever comes first: a mesh group or the
+first server setup.
+
+- At kit creation the device derives both keys: the mesh membership root,
+  unchanged, and the server content key. The existing recovery-kit screen
+  and confirmation are reused. Only the server content key goes into the OS
+  keyring; the kit and passphrase are never stored there.
+- First server setup on a device whose mesh group was created after this
+  change uses the server content key saved at group creation.
+- Legacy mesh groups (created before this change) have no saved server key.
+  They show: “Create a new recovery kit to use a sync server.” The device
+  then makes a new kit through the normal kit screen. No hidden generated
+  key is kept or reused.
+- First server setup with no mesh group creates the kit through the same
+  screen, then continues.
+- Every device that joins receives the server content key in its sealed
+  pairing envelope: server pairing as built, and also mesh pairing. The
+  mesh envelope change is versioned so existing pairing tests keep passing.
+- Recovery on a new device: entering the kit derives both keys.
 
 ## Build order
 

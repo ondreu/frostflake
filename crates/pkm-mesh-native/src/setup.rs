@@ -71,6 +71,12 @@ impl KitDraft {
         self.challenge
     }
 
+    /// The key that server sync derives from this kit. It is never printed;
+    /// the caller stores it in the system keyring.
+    pub fn server_content_key(&self) -> [u8; 32] {
+        self.kit.server_content_key("")
+    }
+
     /// Whether `answers` (in challenge order) match, ignoring case and
     /// surrounding spaces.
     pub fn confirms(&self, answers: &[String]) -> bool {

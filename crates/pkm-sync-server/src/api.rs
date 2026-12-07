@@ -254,6 +254,7 @@ pub fn router(server: Arc<Server>) -> Router {
         );
     Router::new()
         .route("/v1/setup", post(setup))
+        .route("/v1/pairing", get(find_pairing))
         .route(
             "/v1/pairing/{slot}/messages",
             get(pairing_messages).post(pairing_message),
@@ -447,6 +448,28 @@ async fn pairing_viewer(
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned),
         })
+    }
+}
+
+async fn find_pairing(
+    State(server): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let result = blocking(&server, |store| store.single_pairing()).await;
+    match result {
+        Ok(Some(slot)) => Json(PairingResponse {
+            join_url: join_url(
+                &headers,
+                &slot.slot,
+                server.trusted_proxies.contains(&addr.ip()),
+            ),
+            slot: slot.slot,
+            expires_at: slot.expires_at,
+        })
+        .into_response(),
+        Ok(None) => error_not_found(),
+        Err(response) => response,
     }
 }
 

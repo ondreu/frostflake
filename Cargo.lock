@@ -3789,14 +3789,21 @@ dependencies = [
 name = "pkm-sync-native"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
  "futures-executor",
  "getrandom 0.3.4",
  "pkm-core",
+ "pkm-mesh",
+ "pkm-pairing",
  "pkm-sync",
+ "pkm-sync-server",
  "pkm-vault-fs",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
+ "tokio",
  "ureq",
 ]
 
