@@ -317,13 +317,21 @@ impl Client {
 
 fn clean_base(input: &str) -> Result<String, SetupError> {
     let input = input.trim().trim_end_matches('/');
-    if input.is_empty() || !(input.starts_with("http://") || input.starts_with("https://")) {
+    if input.is_empty()
+        || input.contains(' ')
+        || input.contains('\n')
+        || input.contains('\r')
+        || input.contains("://") && !(input.starts_with("http://") || input.starts_with("https://"))
+    {
         return Err(SetupError::InvalidAddress);
     }
-    if input.contains(' ') || input.contains('\n') || input.contains('\r') {
-        return Err(SetupError::InvalidAddress);
-    }
-    Ok(input.to_owned())
+    // A typed bare address, such as `192.168.1.10:8787`, means the same
+    // self-hosted server without TLS that the join link carries explicitly.
+    Ok(if input.starts_with("http://") || input.starts_with("https://") {
+        input.to_owned()
+    } else {
+        format!("http://{input}")
+    })
 }
 
 /// Splits a join link from a member into the server base and its slot.
