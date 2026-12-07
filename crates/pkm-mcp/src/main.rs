@@ -156,10 +156,13 @@ struct QueryBase {
     /// Index of the view to evaluate (default 0); the result lists every view.
     view: Option<usize>,
     /// The user's offset from UTC in minutes, for today(), now(), and file
-    /// times (default 0).
+    /// times (default 0, which is UTC).
     utc_offset_minutes: Option<i32>,
     /// Rows to return, 1-500 (default 100); total counts every match.
     limit: Option<usize>,
+    /// Rows of the view to skip, in order, for the next page (default 0):
+    /// pass the previous result's next_offset.
+    offset: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -563,7 +566,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Evaluate a base: a table of notes by their properties, as the apps show it. Pass base, the path of an Obsidian-compatible .base file, or omit it for the automatic base (all notes, then one view per type property). Returns views (name, type), the evaluated view, columns (id, name), groups of rows (path and one typed cell per column; dates as YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), total matches, truncated, and unsupported: parts of the base this evaluator does not support, in words. Only notes in this client's read scope are rows or counted. Change a cell with set_frontmatter on the row's path.",
+        description = "Evaluate a base: a table of notes by their properties, as the apps show it. Pass base, the path of an Obsidian-compatible .base file, or omit it for the automatic base (all notes, then one view per type property). Rows are files: notes with their properties, and in a .base file other files too, with file facts only. Returns views (name, type), the evaluated view, columns (id, name), groups of rows in view order (one group with key null when the view does not group; each row a path and one typed cell per column; dates as YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), total matches before the view's own limit, returned rows, truncated with next_offset when more rows follow (pass it as offset), view_limited when the view's limit hid matches, and unsupported: every part of the base this evaluator reads but does not apply, in words. today() and now() use utc_offset_minutes, UTC by default. Only files in this client's read scope are rows or counted. Change a cell with set_frontmatter on the row's path.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn query_base(
@@ -586,18 +589,29 @@ impl Server {
                     .unwrap_or(0)
                     .clamp(-14 * 60, 14 * 60),
             )?;
-            let mut room = input.limit.unwrap_or(100).clamp(1, 500);
-            let mut truncated = false;
+            let in_view: usize = result.groups.iter().map(|group| group.rows.len()).sum();
+            let offset = input.offset.unwrap_or(0).min(in_view);
+            let limit = input.limit.unwrap_or(100).clamp(1, 500);
+            let (mut skip, mut room) = (offset, limit);
             for group in &mut result.groups {
-                if group.rows.len() > room {
-                    group.rows.truncate(room);
-                    truncated = true;
-                }
+                let skipped = skip.min(group.rows.len());
+                group.rows.drain(..skipped);
+                skip -= skipped;
+                group.rows.truncate(room);
                 room -= group.rows.len();
             }
             result.groups.retain(|group| !group.rows.is_empty());
+            let returned = limit - room;
+            let truncated = offset + returned < in_view;
             let mut value = serde_json::to_value(&result).map_err(io::Error::other)?;
+            value["returned"] = json!(returned);
             value["truncated"] = json!(truncated);
+            value["next_offset"] = if truncated {
+                json!(offset + returned)
+            } else {
+                serde_json::Value::Null
+            };
+            value["view_limited"] = json!(in_view < result.total);
             Ok::<_, VaultError>(value)
         })
         .await

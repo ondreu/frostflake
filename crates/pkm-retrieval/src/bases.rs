@@ -15,6 +15,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value as Json};
@@ -52,7 +53,11 @@ struct Row {
 
 impl Row {
     fn new(note: &NoteInput) -> Self {
-        let properties = match metadata::frontmatter(&note.text) {
+        let markdown = Path::new(&note.path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        let text = if markdown { note.text.as_str() } else { "" };
+        let properties = match metadata::frontmatter(text) {
             Some(metadata::Frontmatter {
                 value: Some(Json::Object(object)),
                 ..
@@ -65,8 +70,8 @@ impl Row {
             mtime: note.mtime_ms,
             ctime: note.ctime_ms,
             properties,
-            tags: metadata::tags(&note.text),
-            links: metadata::links(&note.text)
+            tags: metadata::tags(text),
+            links: metadata::links(text)
                 .into_iter()
                 .map(|link| link.target)
                 .collect(),
@@ -167,7 +172,7 @@ impl Value {
     fn is_empty(&self) -> bool {
         match self {
             Self::Null => true,
-            Self::Text(text) => text.trim().is_empty(),
+            Self::Text(text) => text.is_empty(),
             Self::List(items) => items.is_empty(),
             Self::Object(object) => object.is_empty(),
             _ => false,
@@ -347,43 +352,96 @@ fn format_date(ms: i64, time: bool) -> String {
     )
 }
 
-/// Adds a duration such as `"1 week"`, `"3d"`, or `"-2M"` to a date.
-fn add_duration(ms: i64, time: bool, duration: &str, sign: i64) -> Option<Value> {
-    let text = duration.trim();
-    let split = text
-        .find(|c: char| !(c.is_ascii_digit() || c == '-' || c == '+'))
-        .unwrap_or(text.len());
-    let amount: i64 = text[..split].trim().parse().ok()?;
-    let amount = amount * sign;
-    let unit = text[split..].trim();
-    let fixed = match unit {
-        "s" | "sec" | "second" | "seconds" => Some(1000),
-        "m" | "min" | "minute" | "minutes" => Some(60_000),
-        "h" | "hour" | "hours" => Some(3_600_000),
-        "d" | "day" | "days" => Some(DAY_MS),
-        "w" | "week" | "weeks" => Some(7 * DAY_MS),
-        "M" | "month" | "months" | "y" | "year" | "years" => None,
-        _ => return None,
-    };
-    if let Some(step) = fixed {
-        return Some(Value::Date {
-            ms: ms + amount * step,
-            time: time || step < DAY_MS,
-        });
+/// The parts of a duration such as `"1 week"`, `"3d"`, `"-2M"`, or
+/// `"1y 2M 3d"`: each an amount and a unit, months for calendar units and
+/// milliseconds for fixed ones.
+fn duration_parts(duration: &str) -> Option<Vec<(i64, Option<i64>)>> {
+    let mut parts = Vec::new();
+    let mut rest = duration.trim();
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '-' || c == '+'))
+            .unwrap_or(rest.len());
+        let amount: i64 = rest[..digits].parse().ok()?;
+        let after = rest[digits..].trim_start();
+        let letters = after
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(after.len());
+        let unit = &after[..letters];
+        let step = match unit {
+            "s" | "sec" | "second" | "seconds" => Some(1000),
+            "m" | "min" | "minute" | "minutes" => Some(60_000),
+            "h" | "hour" | "hours" => Some(3_600_000),
+            "d" | "day" | "days" => Some(DAY_MS),
+            "w" | "week" | "weeks" => Some(7 * DAY_MS),
+            "M" | "month" | "months" => None,
+            "y" | "year" | "years" => {
+                parts.push((amount.checked_mul(12)?, None));
+                rest = after[letters..].trim_start_matches([' ', ',']);
+                continue;
+            }
+            _ => return None,
+        };
+        parts.push((amount, step));
+        rest = after[letters..].trim_start_matches([' ', ',']);
     }
-    let months = if unit.starts_with('y') {
-        amount * 12
-    } else {
-        amount
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// A duration's length in milliseconds, with a month as 30 days.
+fn duration_ms(duration: &str) -> Option<i64> {
+    duration_parts(duration)?
+        .into_iter()
+        .try_fold(0i64, |total, (amount, step)| {
+            total.checked_add(amount.checked_mul(step.unwrap_or(30 * DAY_MS))?)
+        })
+}
+
+/// Adds a duration (see [`duration_parts`]) to a date: calendar units
+/// first, keeping the day within the month, then fixed ones.
+fn add_duration(ms: i64, time: bool, duration: &str, sign: i64) -> Option<Value> {
+    let parts = duration_parts(duration)?;
+    let months: i64 = parts
+        .iter()
+        .filter(|(_, step)| step.is_none())
+        .map(|(amount, _)| amount * sign)
+        .sum();
+    let mut ms = ms;
+    if months != 0 {
+        let (year, month, day) = civil_from_days(ms.div_euclid(DAY_MS));
+        let index = year * 12 + (month - 1) + months;
+        let (year, month) = (index.div_euclid(12), index.rem_euclid(12) + 1);
+        let day = day.min(days_in_month(year, month));
+        ms = days_from_civil(year, month, day) * DAY_MS + ms.rem_euclid(DAY_MS);
+    }
+    let mut time = time;
+    for (amount, step) in parts {
+        if let Some(step) = step {
+            ms = ms.checked_add((amount * sign).checked_mul(step)?)?;
+            time |= step < DAY_MS;
+        }
+    }
+    Some(Value::Date { ms, time })
+}
+
+/// The start and end of `slice(start, end)` over `len` items; negative
+/// positions count from the end.
+fn slice_range(len: usize, start: &Value, end: &Value) -> (usize, usize) {
+    let at = |value: &Value, default: usize| match value {
+        Value::Number(number) if *number < 0.0 => len.saturating_sub((-number) as usize),
+        Value::Number(number) => (*number as usize).min(len),
+        _ => default,
     };
-    let (year, month, day) = civil_from_days(ms.div_euclid(DAY_MS));
-    let index = year * 12 + (month - 1) + months;
-    let (year, month) = (index.div_euclid(12), index.rem_euclid(12) + 1);
-    let day = day.min(days_in_month(year, month));
-    Some(Value::Date {
-        ms: days_from_civil(year, month, day) * DAY_MS + ms.rem_euclid(DAY_MS),
-        time,
-    })
+    let start = at(start, 0);
+    (start, at(end, len).max(start))
+}
+
+/// A digit count argument, such as `round(2)`: 0 to 15.
+fn digits(value: &Value) -> i32 {
+    match value {
+        Value::Number(number) if number.is_finite() => number.clamp(0.0, 15.0) as i32,
+        _ => 0,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -761,6 +819,16 @@ impl Scope<'_> {
         let texts =
             || -> Result<Vec<String>, String> { Ok(values()?.iter().map(Value::text).collect()) };
         match callee {
+            Expr::Name(function) if function == "if" => {
+                // Only the branch taken is evaluated, as in Obsidian.
+                let condition = match args.first() {
+                    Some(arg) => self.eval(arg)?,
+                    None => Value::Null,
+                };
+                let branch = if condition.truthy() { 1 } else { 2 };
+                args.get(branch)
+                    .map_or(Ok(Value::Null), |arg| self.eval(arg))
+            }
             Expr::Name(function) => {
                 let args = values()?;
                 let first = args.first().cloned().unwrap_or(Value::Null);
@@ -778,10 +846,30 @@ impl Scope<'_> {
                         date @ Value::Date { .. } => date,
                         _ => Value::Null,
                     }),
-                    "if" => Ok(if first.truthy() {
-                        args.get(1).cloned().unwrap_or(Value::Null)
-                    } else {
-                        args.get(2).cloned().unwrap_or(Value::Null)
+                    "min" | "max" => {
+                        let numbers: Vec<f64> = args
+                            .iter()
+                            .filter_map(|arg| match arg {
+                                Value::Number(number) => Some(*number),
+                                _ => None,
+                            })
+                            .collect();
+                        Ok(numbers
+                            .into_iter()
+                            .reduce(|a, b| {
+                                if function == "min" {
+                                    a.min(b)
+                                } else {
+                                    a.max(b)
+                                }
+                            })
+                            .map_or(Value::Null, Value::Number))
+                    }
+                    "duration" => Ok(match first {
+                        Value::Text(text) => {
+                            duration_ms(&text).map_or(Value::Null, |ms| Value::Number(ms as f64))
+                        }
+                        _ => Value::Null,
                     }),
                     "list" => Ok(match first {
                         list @ Value::List(_) => list,
@@ -869,6 +957,71 @@ impl Scope<'_> {
                     ("upper", Value::Text(text)) => Value::Text(text.to_uppercase()),
                     ("trim", Value::Text(text)) => Value::Text(text.trim().to_owned()),
                     ("format", Value::Date { ms, time }) => Value::Text(format_date(*ms, *time)),
+                    ("date", Value::Date { ms, .. }) => Value::Date {
+                        ms: ms.div_euclid(DAY_MS) * DAY_MS,
+                        time: false,
+                    },
+                    ("split", Value::Text(text)) => {
+                        let separator = arg(0).text();
+                        Value::List(if separator.is_empty() {
+                            text.chars().map(|c| Value::Text(c.to_string())).collect()
+                        } else {
+                            text.split(separator.as_str())
+                                .map(|part| Value::Text(part.to_owned()))
+                                .collect()
+                        })
+                    }
+                    ("replace", Value::Text(text)) => {
+                        Value::Text(text.replacen(&arg(0).text(), &arg(1).text(), 1))
+                    }
+                    ("replaceAll", Value::Text(text)) => {
+                        Value::Text(text.replace(&arg(0).text(), &arg(1).text()))
+                    }
+                    ("slice", Value::Text(text)) => {
+                        let chars: Vec<char> = text.chars().collect();
+                        let (start, end) = slice_range(chars.len(), &arg(0), &arg(1));
+                        Value::Text(chars[start..end].iter().collect())
+                    }
+                    ("slice", Value::List(items)) => {
+                        let (start, end) = slice_range(items.len(), &arg(0), &arg(1));
+                        Value::List(items[start..end].to_vec())
+                    }
+                    ("reverse", Value::List(items)) => {
+                        Value::List(items.iter().rev().cloned().collect())
+                    }
+                    ("unique", Value::List(items)) => {
+                        let mut unique: Vec<Value> = Vec::new();
+                        for item in items {
+                            if !unique.iter().any(|seen| equal(seen, item)) {
+                                unique.push(item.clone());
+                            }
+                        }
+                        Value::List(unique)
+                    }
+                    ("sort", Value::List(items)) => {
+                        let mut sorted = items.clone();
+                        sorted.sort_by(sort_order);
+                        Value::List(sorted)
+                    }
+                    ("flat", Value::List(items)) => Value::List(
+                        items
+                            .iter()
+                            .flat_map(|item| match item {
+                                Value::List(inner) => inner.clone(),
+                                other => vec![other.clone()],
+                            })
+                            .collect(),
+                    ),
+                    ("round", Value::Number(number)) => {
+                        let scale = 10f64.powi(digits(&arg(0)));
+                        Value::Number((number * scale).round() / scale)
+                    }
+                    ("floor", Value::Number(number)) => Value::Number(number.floor()),
+                    ("ceil", Value::Number(number)) => Value::Number(number.ceil()),
+                    ("abs", Value::Number(number)) => Value::Number(number.abs()),
+                    ("toFixed", Value::Number(number)) => {
+                        Value::Text(format!("{number:.*}", digits(&arg(0)) as usize))
+                    }
                     ("contains" | "startsWith" | "endsWith", Value::Null) => Value::Bool(false),
                     (_, Value::Null) => Value::Null,
                     _ => return Err(format!("{method}() is not supported on this value")),
@@ -1086,6 +1239,14 @@ impl Base {
             view.group_by = Some((property, direction(&yaml["groupBy"])));
         }
         view.limit = yaml["limit"].as_i64().and_then(|n| usize::try_from(n).ok());
+        // Layout settings such as column widths change nothing in the result;
+        // anything else read and not applied is reported.
+        for key in ["groupOrder", "summaries"] {
+            if !yaml[key].is_badvalue() {
+                self.unsupported
+                    .push(format!("{key} in view {}", view.name));
+            }
+        }
         Ok(view)
     }
 
@@ -1113,7 +1274,11 @@ impl Base {
             order
         };
         let all: Vec<&Row> = rows.iter().collect();
-        let mut base = Self::default();
+        // The automatic base is of notes; a `.base` file sees every file.
+        let mut base = Self {
+            filters: Some(Filter::Expr("file.ext.lower() == \"md\"".into())),
+            ..Self::default()
+        };
         let mut all_view = View {
             kind: "table".into(),
             name: "All notes".into(),
@@ -1208,10 +1373,15 @@ pub struct QueryResult {
 }
 
 fn column_name(id: &str, display: &BTreeMap<String, String>) -> String {
-    if let Some(name) = display.get(id) {
+    let bare = id.strip_prefix("note.").unwrap_or(id);
+    // `note.status` and `status` name the same property.
+    let display_name = display
+        .get(id)
+        .or_else(|| display.get(bare))
+        .or_else(|| display.get(&format!("note.{bare}")));
+    if let Some(name) = display_name {
         return name.clone();
     }
-    let bare = id.strip_prefix("note.").unwrap_or(id);
     match bare {
         "file.name" | "file.basename" => "Name".into(),
         "file.path" => "Path".into(),
@@ -1245,11 +1415,7 @@ impl Base {
     /// Evaluates view `view` (clamped to the views there are) over `notes`.
     /// `now_ms` is the local wall-clock time for `now()` and `today()`.
     pub fn query(&self, view: usize, notes: &[NoteInput], now_ms: i64) -> QueryResult {
-        let rows: Vec<Row> = notes
-            .iter()
-            .filter(|note| note.path.ends_with(".md"))
-            .map(Row::new)
-            .collect();
+        let rows: Vec<Row> = notes.iter().map(Row::new).collect();
         let index = view.min(self.views.len().saturating_sub(1));
         let fallback = View::default();
         let view = self.views.get(index).unwrap_or(&fallback);
@@ -1323,7 +1489,8 @@ impl Base {
                 }
             }
         };
-        // Sort by the view's keys, then by path, so ties are stable.
+        // Sort by the view's keys, then by file name and path, so ties are
+        // stable.
         let mut keyed: Vec<(Vec<Value>, Option<Value>, &Row)> = kept
             .into_iter()
             .map(|row| {
@@ -1344,7 +1511,10 @@ impl Base {
                     return order;
                 }
             }
-            a.2.path.cmp(&b.2.path)
+            a.2.name()
+                .to_lowercase()
+                .cmp(&b.2.name().to_lowercase())
+                .then_with(|| a.2.path.cmp(&b.2.path))
         });
         let total = keyed.len();
         keyed.truncate(view.limit.unwrap_or(usize::MAX));

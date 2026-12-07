@@ -67,11 +67,60 @@ fn a_saved_base_and_the_automatic_base_over_the_vault() {
         .iter()
         .map(|r| r.path.as_str())
         .collect();
-    assert_eq!(rows, ["Private/Salary.md", "Projects/Alpha/Pump.md"]);
+    // Ties sort by file name.
+    assert_eq!(rows, ["Projects/Alpha/Pump.md", "Private/Salary.md"]);
     let auto = vault.query_base(None, 1, NOW, 0).unwrap();
     assert_eq!(auto.views[1].name, "project");
     assert_eq!(auto.total, 3);
+    assert_eq!(
+        vault.query_base(None, 0, NOW, 0).unwrap().total,
+        3,
+        "the automatic base lists notes only"
+    );
     assert_eq!(snapshot(root.path()), before, "a query writes nothing");
+}
+
+#[test]
+fn other_files_are_rows_with_file_facts() {
+    let root = fixture();
+    fs::write(
+        root.path().join("Projects/plan.pdf"),
+        b"%PDF-1.7 not text \xff",
+    )
+    .unwrap();
+    fs::write(root.path().join("Private/scan.png"), b"\x89PNG").unwrap();
+    fs::write(
+        root.path().join("Bases/Files.base"),
+        "filters: 'file.ext != \"md\" && file.ext != \"base\"'\nviews:\n  - type: table\n    name: Files\n    order: [file.name, file.size]\n",
+    )
+    .unwrap();
+    let mut vault = Vault::open(root.path()).unwrap();
+    let result = vault
+        .query_base(Some("Bases/Files.base"), 0, NOW, 0)
+        .unwrap();
+    let rows: Vec<(&str, &serde_json::Value)> = result.groups[0]
+        .rows
+        .iter()
+        .map(|r| (r.path.as_str(), &r.cells[1]))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Projects/plan.pdf", &serde_json::json!(19)),
+            ("Private/scan.png", &serde_json::json!(4))
+        ]
+    );
+    // Scopes apply to other files as to notes.
+    vault
+        .set_scopes(
+            Some(FolderScope::new(&["Projects", "Bases"]).unwrap()),
+            None,
+        )
+        .unwrap();
+    let result = vault
+        .query_base(Some("Bases/Files.base"), 0, NOW, 0)
+        .unwrap();
+    assert_eq!(result.total, 1);
 }
 
 #[test]

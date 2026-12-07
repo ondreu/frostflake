@@ -63,13 +63,18 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
       return core.planPropertyEdit(source, edit);
     },
     async queryBase(base, view) {
-      // Every note the browser stores, read as text; local wall-clock time.
+      // Every file the browser stores outside hidden folders: notes read as
+      // text, other files with file facts only; local wall-clock time.
       const offset = -new Date().getTimezoneOffset() * 60_000;
       const paths = (await store.list()).filter((path) =>
-        /\.md$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")));
+        !path.split("/").some((part) => part.startsWith(".")));
       const notes = [];
       for (const path of paths) {
         const { bytes } = await store.read(path);
+        if (!/\.md$/i.test(path)) {
+          notes.push({ path, size: bytes.length, mtime_ms: null, ctime_ms: null, text: "" });
+          continue;
+        }
         let text: string;
         try {
           text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);

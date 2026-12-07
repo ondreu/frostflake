@@ -11,7 +11,7 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use pkm_retrieval::bases::{Base, NoteInput, QueryResult};
 
-use crate::search::visit_notes;
+use crate::search::visit_files;
 use crate::{Vault, VaultError, load_note};
 
 /// Largest `.base` file read, in bytes.
@@ -25,10 +25,16 @@ fn millis(time: io::Result<SystemTime>, offset_ms: i64) -> Option<i64> {
         .map(|ms| ms + offset_ms)
 }
 
+fn is_note(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
 impl Vault {
     /// Evaluates view `view` of the base at `base_path` (a vault-relative
-    /// `.base` file), or of the automatic base when `None`, over every note
-    /// this client may read. `now_ms` is the current time since the epoch
+    /// `.base` file), or of the automatic base when `None`, over every file
+    /// this client may read (other files than notes with file facts only). `now_ms` is the current time since the epoch
     /// and `utc_offset_minutes` the local offset, so `today()` and file
     /// times use the caller's wall clock.
     pub fn query_base(
@@ -41,11 +47,29 @@ impl Vault {
         let offset_ms = i64::from(utc_offset_minutes) * 60_000;
         let source = base_path.map(|path| self.read_base(path)).transpose()?;
         let mut notes = Vec::new();
-        visit_notes(
+        visit_files(
             &self.root,
             "",
             &self.access,
+            false,
             &mut |directory, name, path| {
+                if !is_note(name) {
+                    // Other files are rows too, with file facts only.
+                    let metadata = match directory.symlink_metadata(name) {
+                        Ok(metadata) if metadata.is_file() => metadata,
+                        Ok(_) => return Ok(()),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                        Err(error) => return Err(error.into()),
+                    };
+                    notes.push(NoteInput {
+                        path: path.to_owned(),
+                        size: metadata.len(),
+                        mtime_ms: millis(metadata.modified().map(|t| t.into_std()), offset_ms),
+                        ctime_ms: millis(metadata.created().map(|t| t.into_std()), offset_ms),
+                        text: String::new(),
+                    });
+                    return Ok(());
+                }
                 let (note, file) = match load_note(directory, OsStr::new(name)) {
                     Ok(loaded) => loaded,
                     Err(VaultError::NotRegularFile) => return Ok(()),

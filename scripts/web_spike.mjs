@@ -440,7 +440,8 @@ async function scenario(kind, url, workspace) {
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor();
   // A saved base file opens from the explorer with its own views.
   await page.evaluate(() => window.pkmSpike.store.put("Views/Surveys.base", new TextEncoder().encode(
-    "filters: 'status == \"done\"'\nviews:\n  - type: table\n    name: Done\n    order: [file.name, status]\n")));
+    "views:\n  - type: table\n    name: Done\n    filters: 'status == \"done\"'\n    order: [file.name, status]\n" +
+    "  - type: table\n    name: Base files\n    filters: 'file.ext == \"base\"'\n    order: [file.name, file.size]\n")));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   const files = page.locator('nav[aria-label="Files"]');
@@ -449,6 +450,10 @@ async function scenario(kind, url, workspace) {
   await page.locator(`table.base-grid tr[data-path="${OLD}"]`).waitFor();
   assert.equal(await page.locator("table.base-grid tbody tr[data-path]").count(), 1);
   assert.equal(await page.getByRole("tab", { name: "Done" }).getAttribute("aria-selected"), "true");
+  // Other files than notes are rows too, with file facts only.
+  await page.getByRole("tab", { name: "Base files" }).click();
+  await page.locator('table.base-grid tr[data-path="Views/Surveys.base"]').waitFor();
+  assert.equal(await page.locator("table.base-grid tbody tr[data-path]").count(), 1);
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);

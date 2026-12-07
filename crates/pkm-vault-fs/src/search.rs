@@ -659,6 +659,18 @@ pub(crate) fn visit_notes(
     access: &crate::access::Access,
     visit: &mut impl FnMut(&Dir, &str, &str) -> Result<(), VaultError>,
 ) -> Result<(), VaultError> {
+    visit_files(directory, prefix, access, true, visit)
+}
+
+/// Visits every regular file this client may read, outside hidden folders;
+/// only `.md` files when `notes_only`.
+pub(crate) fn visit_files(
+    directory: &Dir,
+    prefix: &str,
+    access: &crate::access::Access,
+    notes_only: bool,
+    visit: &mut impl FnMut(&Dir, &str, &str) -> Result<(), VaultError>,
+) -> Result<(), VaultError> {
     for entry in directory.entries()? {
         let entry = entry?;
         let name = entry.file_name();
@@ -672,11 +684,12 @@ pub(crate) fn visit_notes(
                 continue;
             }
             let child = directory.open_dir_nofollow(name)?;
-            visit_notes(&child, &format!("{path}/"), access, visit)?;
+            visit_files(&child, &format!("{path}/"), access, notes_only, visit)?;
         } else if kind.is_file()
-            && std::path::Path::new(name)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && (!notes_only
+                || std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md")))
             && access.can_read(&path)
         {
             visit(directory, name, &path)?;

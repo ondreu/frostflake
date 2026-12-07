@@ -142,6 +142,14 @@ async def smoke(command, root, *, batches=False, recovery=False):
         finally:
             base_file.unlink()
         assert saved["total"] == 1 and saved["truncated"] is False, saved
+        assert saved["returned"] == 1 and saved["next_offset"] is None, saved
+        assert saved["view_limited"] is False, saved
+        page = (await client.tool("query_base", {"limit": 1}))["structuredContent"]
+        rows = [row["path"] for group in auto["groups"] for row in group["rows"]]
+        if len(rows) > 1:
+            assert page["truncated"] is True and page["next_offset"] == 1, page
+            rest = (await client.tool("query_base", {"offset": 1, "limit": 500}))["structuredContent"]
+            assert [row["path"] for group in page["groups"] + rest["groups"] for row in group["rows"]] == rows, rest
         assert saved["groups"][0]["rows"][0]["cells"] == ["Today", ["Research"]], saved
         assert saved["unsupported"] == ["the summaries field"], saved
         bad = await client.tool("query_base", {"base": note.name})

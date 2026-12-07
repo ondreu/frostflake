@@ -138,7 +138,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
           ))}
         </div>
         <span className="grow" />
-        <p className="base-count">{result.total === 1 ? "1 note" : `${result.total} notes`}</p>
+        <p className="base-count">{result.total === 1 ? "1 file" : `${result.total} files`}</p>
         <p className="status" role="status">{status}</p>
       </header>
       {result.unsupported.length > 0 && (
@@ -177,6 +177,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
                             onCancel={() => setEditing(null)} />
                         </td>
                       );
+                    }
+                    if (isName && !/\.(md|base)$/i.test(row.path)) {
+                      // Other files have no view here yet: name only.
+                      return <th key={column.id} scope="row" title={row.path}>{String(value ?? row.path)}</th>;
                     }
                     if (isName) {
                       return (

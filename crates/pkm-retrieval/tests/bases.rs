@@ -41,7 +41,11 @@ fn vault() -> Vec<NoteInput> {
             "---\ntype: person\nrole: Engineer\naliases: [Ana N.]\n---\nWorks on [[Pump]].\n",
         ),
         note("Inbox/Idea.md", 0, "Just text, #idea/later.\n"),
-        note("Attachments/map.png", 0, ""),
+        note(
+            "Attachments/map.png",
+            0,
+            "---\nstatus: open\n---\n#idea [[Pump]]\n",
+        ),
     ]
 }
 
@@ -134,11 +138,16 @@ fn file_fields_tags_folders_and_links() {
         one(r#"file.basename.lower().startsWith("va")"#),
         ["Projects/Valve.md"]
     );
-    // Only notes are rows.
-    assert!(!one("true").contains(&"Attachments/map.png".to_owned()));
+    // Every file is a row, as in Obsidian; other files have file facts only.
+    assert!(one("true").contains(&"Attachments/map.png".to_owned()));
+    assert_eq!(one(r#"file.ext == "png""#), ["Attachments/map.png"]);
+    assert_eq!(
+        one(r#"file.ext == "png" && status.isEmpty() && !file.hasTag("idea")"#),
+        ["Attachments/map.png"]
+    );
     // Missing properties are empty, and an empty value is not an error.
     assert_eq!(
-        one("status.isEmpty() && !file.hasTag(\"idea\")"),
+        one("status.isEmpty() && !file.hasTag(\"idea\") && file.ext == \"md\""),
         ["People/Ana.md"]
     );
 }
@@ -164,7 +173,13 @@ fn dates_compare_and_add_durations() {
     assert_eq!(one(r#"due == date("2026-12-01")"#), ["Projects/Pump.md"]);
     assert_eq!(
         one(r#"file.mtime > now() - "1 week""#),
-        ["Inbox/Idea.md", "People/Ana.md", "Projects/Pump.md"]
+        // Ties sort by file name, ignoring case, as in Obsidian.
+        [
+            "People/Ana.md",
+            "Inbox/Idea.md",
+            "Attachments/map.png",
+            "Projects/Pump.md"
+        ]
     );
     assert_eq!(one(r#"due + "1M" == "2027-01-20""#), ["Projects/Valve.md"]);
     assert_eq!(
@@ -366,4 +381,63 @@ fn golden_requests_match_their_json() {
         json,
         std::fs::read_to_string(dir.join("bases.json")).unwrap()
     );
+}
+
+/// One formula's value on Ana's note.
+fn formula(expr: &str) -> Value {
+    let base = format!(
+        "formulas:\n  x: '{}'\nviews:\n  - type: table\n    name: T\n    filters: 'file.name == \"Ana.md\"'\n    order: [formula.x]\n",
+        expr.replace('\'', "''")
+    );
+    let result = query(&base, 0);
+    assert!(
+        result.unsupported.is_empty(),
+        "{expr}: {:?}",
+        result.unsupported
+    );
+    result.groups[0].rows[0].cells[0].clone()
+}
+
+#[test]
+fn review_mismatches_with_obsidian_are_fixed() {
+    // groupOrder and summaries are read but not applied: they are named.
+    let base = "views:\n  - type: table\n    name: G\n    groupBy:\n      property: status\n      direction: ASC\n    groupOrder: [done, active]\n    summaries:\n      priority: Sum\n";
+    let unsupported = query(base, 0).unsupported;
+    assert!(
+        unsupported.contains(&"groupOrder in view G".to_owned()),
+        "{unsupported:?}"
+    );
+    assert!(
+        unsupported.contains(&"summaries in view G".to_owned()),
+        "{unsupported:?}"
+    );
+    // isEmpty does not trim: whitespace is a value.
+    assert_eq!(formula(r#"" ".isEmpty()"#), json!(false));
+    assert_eq!(formula(r#""".isEmpty()"#), json!(true));
+    // if() evaluates only the branch taken.
+    assert_eq!(formula("if(true, 1, nosuchfunction())"), json!(1));
+    assert_eq!(formula("if(false, nosuchfunction(), 2)"), json!(2));
+    // Common functions and methods.
+    assert_eq!(formula("(10 / 3).round(2)"), json!(3.33));
+    assert_eq!(formula("(2.5).toFixed(2)"), json!("2.50"));
+    assert_eq!(formula(r#""a,b,c".split(",")"#), json!(["a", "b", "c"]));
+    assert_eq!(formula(r#""a-b-c".replace("-", "+")"#), json!("a+b-c"));
+    assert_eq!(formula(r#""a-b-c".replaceAll("-", "+")"#), json!("a+b+c"));
+    assert_eq!(formula(r#""abcdef".slice(1, -1)"#), json!("bcde"));
+    assert_eq!(formula("[3, 1, 3, 2].unique().sort()"), json!([1, 2, 3]));
+    assert_eq!(formula("max(1, 5, 3) - min(4, 2)"), json!(3));
+    // Compound durations, and duration() in milliseconds.
+    assert_eq!(
+        formula(r#"date("2026-01-31") + "1y 1M 2d""#),
+        json!("2027-03-02")
+    );
+    assert_eq!(
+        formula(r#"date("2026-01-31") + "1y1M2d""#),
+        json!("2027-03-02")
+    );
+    assert_eq!(formula(r#"duration("1d 2h")"#), json!(DAY + 2 * 3_600_000));
+    // displayName applies to a property however a column names it.
+    let base = "properties:\n  note.role:\n    displayName: Job\n  status:\n    displayName: State\nviews:\n  - type: table\n    name: T\n    order: [role, note.status]\n";
+    let names: Vec<String> = query(base, 0).columns.into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["Job", "State"]);
 }
