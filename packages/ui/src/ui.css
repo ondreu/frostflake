@@ -446,3 +446,4 @@ svg.graph { width: 100%; flex: 1; min-height: 420px; max-height: 78vh; backgroun
 .graph-node.ghost circle { fill: var(--panel); stroke: var(--muted); stroke-dasharray: 4 3; }
 .graph-node.ghost text { fill: var(--muted); font-style: italic; }
 .graph-node.dim { opacity: .25; }
+.graph-view .seg button { white-space: nowrap; }

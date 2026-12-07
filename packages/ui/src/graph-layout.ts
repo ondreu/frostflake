@@ -44,8 +44,8 @@ export function layout(count: number, edges: { source: number; target: number }[
     }
     for (let index = 0; index < count; index += 1) {
       const move = moves[index];
-      move.x -= points[index].x * 0.6;
-      move.y -= points[index].y * 0.6;
+      move.x -= points[index].x * 2.4;
+      move.y -= points[index].y * 2.4;
       const length = Math.hypot(move.x, move.y);
       if (length > 0) {
         const limited = Math.min(length, step);
