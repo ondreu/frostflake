@@ -878,6 +878,11 @@ impl Vault {
         let path = Path::new(&item.path);
         self.check_write(path)
             .map_err(|error| item.failure(error))?;
+        // Batch items are note operations: a sheet changes cell by cell
+        // (`Vault::set_cell`), and a moved sheet's links are not planned yet.
+        if crate::sheets::is_sheet_path(&item.path) {
+            return Err(item.rejected("not_a_note", None, None));
+        }
         let name = match &item.operation {
             BatchOperation::Create {
                 create_folders: true,

@@ -33,6 +33,7 @@ mod recovery_report;
 mod rename;
 mod sealed;
 mod search;
+mod sheets;
 mod staging;
 mod sync_replica;
 mod typed;
@@ -62,6 +63,7 @@ pub use recovery_report::{
 pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
 };
+pub use sheets::{CellReceipt, SheetPage, is_sheet_path};
 pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
 pub use typed::{
     NoteTypeInfo, NoteTypes, PropertyDefault, default_profile_path, find_profile, profile_hash,
@@ -128,6 +130,9 @@ pub enum VaultError {
     },
     /// A `.base` file that cannot be read as a base; the message is in words.
     InvalidBase(String),
+    /// A `.csv` file that cannot be read as a sheet, or a cell outside it;
+    /// the message is in words.
+    InvalidSheet(String),
     Io(io::Error),
     Edit(EditError),
 }
@@ -173,7 +178,9 @@ impl fmt::Display for VaultError {
             Self::NoteType {
                 item_id, message, ..
             } => write!(formatter, "item {item_id}: {message}; nothing was written"),
-            Self::InvalidBase(message) => formatter.write_str(message),
+            Self::InvalidBase(message) | Self::InvalidSheet(message) => {
+                formatter.write_str(message)
+            }
             Self::InvalidReason => write!(
                 formatter,
                 "expected a single-line reason of at most {MAX_REASON_CHARS} characters"
@@ -220,6 +227,7 @@ impl VaultError {
             Self::MoveUnavailable => "move_unavailable",
             Self::NoteType { code, .. } => code,
             Self::InvalidBase(_) => "invalid_base",
+            Self::InvalidSheet(_) => "invalid_sheet",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Io(error) if sealed::is_damaged(error) => "damaged_state",

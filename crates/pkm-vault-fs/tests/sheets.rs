@@ -89,3 +89,136 @@ fn a_sheet_is_listed_read_and_edited_cell_by_cell() {
         Err(VaultError::InvalidNotePath)
     ));
 }
+
+fn sheet_vault() -> (tempfile::TempDir, tempfile::TempDir, Vault) {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("Data")).unwrap();
+    fs::write(root.path().join("Data/Parts.csv"), CSV).unwrap();
+    fs::write(
+        root.path().join("Data/Notes.md"),
+        "See [parts](Parts.csv).\n",
+    )
+    .unwrap();
+    let state = tempfile::tempdir().unwrap();
+    fs::create_dir(state.path().join("batch")).unwrap();
+    let vault = Vault::open_with_batch_state(root.path(), state.path().join("batch")).unwrap();
+    (root, state, vault)
+}
+
+#[test]
+fn note_operations_on_a_sheet_are_rejected_and_change_nothing() {
+    let (root, _state, vault) = sheet_vault();
+    let revision = vault
+        .read_note("Data/Parts.csv")
+        .unwrap()
+        .revision()
+        .to_string();
+    let operations = [
+        serde_json::json!({"kind": "append_task", "expected_revision": revision, "line": "- [ ] x"}),
+        serde_json::json!({"kind": "set_frontmatter", "expected_revision": revision, "set": {"a": 1}}),
+        serde_json::json!({"kind": "edit", "expected_revision": revision,
+            "start_byte": 0, "end_byte": 0, "replacement": "a,b\n"}),
+        serde_json::json!({"kind": "move", "expected_revision": revision, "new_path": "Parts.csv"}),
+    ];
+    for (index, operation) in operations.into_iter().enumerate() {
+        let request: pkm_vault_fs::BatchRequest = serde_json::from_value(serde_json::json!({
+            "batch_id": format!("sheet-{index}"),
+            "items": [{"item_id": "a", "path": "Data/Parts.csv", "operation": operation}],
+        }))
+        .unwrap();
+        let preview = serde_json::to_value(vault.preview_batch(&request).unwrap()).unwrap();
+        assert_eq!(preview["items"][0]["status"], "rejected", "{preview}");
+        assert_eq!(preview["items"][0]["reason"], "not_a_note", "{preview}");
+        let result = serde_json::to_value(vault.apply_batch(request).unwrap()).unwrap();
+        assert_eq!(result["items"][0]["reason"], "not_a_note", "{result}");
+    }
+    let create: pkm_vault_fs::BatchRequest = serde_json::from_value(serde_json::json!({
+        "batch_id": "sheet-create",
+        "items": [{"item_id": "a", "path": "Data/New.csv",
+            "operation": {"kind": "create", "source": "a,b\n"}}],
+    }))
+    .unwrap();
+    let result = serde_json::to_value(vault.apply_batch(create).unwrap()).unwrap();
+    assert_eq!(result["items"][0]["reason"], "not_a_note", "{result}");
+    assert!(!root.path().join("Data/New.csv").exists());
+    assert_eq!(
+        fs::read_to_string(root.path().join("Data/Parts.csv")).unwrap(),
+        CSV
+    );
+    assert!(!root.path().join("Parts.csv").exists());
+}
+
+#[test]
+fn a_sheet_reads_in_pages_and_sets_one_cell() {
+    let (root, _state, vault) = sheet_vault();
+    let page = vault.read_sheet("Data/Parts.csv", 1, 1, 1, 1).unwrap();
+    assert_eq!(page.rows, [["2"]]);
+    assert_eq!((page.total_rows, page.total_columns), (3, 3));
+    assert_eq!((page.next_row, page.more_columns), (Some(2), true));
+    assert_eq!(page.delimiter, ";");
+    let last = vault.read_sheet("Data/Parts.csv", 2, 10, 0, 10).unwrap();
+    assert_eq!((last.next_row, last.more_columns), (None, false));
+    let past = vault.read_sheet("Data/Parts.csv", 9, 10, 0, 10).unwrap();
+    assert!(past.rows.is_empty());
+
+    let revision = vault.read_note("Data/Parts.csv").unwrap().revision();
+    let receipt = vault
+        .set_cell(
+            "Data/Parts.csv",
+            revision,
+            2,
+            2,
+            "Loud; \"old\"",
+            Some("test"),
+        )
+        .unwrap();
+    assert!(receipt.changed);
+    assert_eq!(receipt.old_value, "");
+    let expected = CSV.replace("Pump;1;\r\n", "Pump;1;\"Loud; \"\"old\"\"\"\r\n");
+    assert_eq!(
+        fs::read_to_string(root.path().join("Data/Parts.csv")).unwrap(),
+        expected
+    );
+    assert_eq!(
+        receipt.revision,
+        vault
+            .read_note("Data/Parts.csv")
+            .unwrap()
+            .revision()
+            .to_string()
+    );
+
+    // The old revision is stale now; the same value again writes nothing.
+    let stale = vault.set_cell("Data/Parts.csv", revision, 0, 0, "x", None);
+    assert!(matches!(stale, Err(VaultError::Edit(_))), "{stale:?}");
+    let current = vault.read_note("Data/Parts.csv").unwrap().revision();
+    let same = vault
+        .set_cell("Data/Parts.csv", current, 1, 0, "Valve", None)
+        .unwrap();
+    assert!(!same.changed);
+    assert_eq!(
+        fs::read_to_string(root.path().join("Data/Parts.csv")).unwrap(),
+        expected
+    );
+
+    // Not a sheet, or not CSV: refused with the file unchanged.
+    let note = vault.read_note("Data/Notes.md").unwrap().revision();
+    assert!(matches!(
+        vault.set_cell("Data/Notes.md", note, 0, 0, "x", None),
+        Err(VaultError::InvalidSheet(_))
+    ));
+    fs::write(root.path().join("Data/Bad.csv"), "a,\"open\n").unwrap();
+    let bad = vault.read_note("Data/Bad.csv").unwrap().revision();
+    assert!(matches!(
+        vault.read_sheet("Data/Bad.csv", 0, 10, 0, 10),
+        Err(VaultError::InvalidSheet(_))
+    ));
+    assert!(matches!(
+        vault.set_cell("Data/Bad.csv", bad, 0, 0, "x", None),
+        Err(VaultError::InvalidSheet(_))
+    ));
+    assert_eq!(
+        fs::read(root.path().join("Data/Bad.csv")).unwrap(),
+        b"a,\"open\n"
+    );
+}

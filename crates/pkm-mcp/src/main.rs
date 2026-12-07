@@ -87,6 +87,37 @@ struct EditNote {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ReadSheet {
+    /// Path to a .csv sheet relative to the vault root.
+    path: String,
+    /// The first row to return, counted from 0 (the header row is row 0).
+    start_row: Option<usize>,
+    /// How many rows to return: 100 by default, at most 500.
+    row_limit: Option<usize>,
+    /// The first column to return, counted from 0.
+    start_column: Option<usize>,
+    /// How many cells of each row to return: 50 by default, at most 200.
+    column_limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SetCell {
+    /// Path to an existing .csv sheet relative to the vault root.
+    path: String,
+    /// Revision returned by read_sheet for the sheet being edited.
+    expected_revision: String,
+    /// Row from 0 (the header row); a row past the end adds rows.
+    row: usize,
+    /// Column from 0; a column past the end of a row extends that row.
+    column: usize,
+    /// The new value, as plain text: quoting is added as needed.
+    value: String,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Search {
     query: String,
     /// Optional vault-relative folder; only notes under it are ranked.
@@ -322,6 +353,7 @@ impl Server {
         }
         if !allow_write {
             tool_router.remove_route("edit_note");
+            tool_router.remove_route("set_cell");
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
@@ -441,7 +473,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the exact Markdown source and revision of an existing vault note (or the text of a .csv sheet). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
+        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet; read_sheet reads it as rows and cells). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_note(
@@ -566,7 +598,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Evaluate a base: a table of notes by their properties, as the apps show it. Pass base, the path of an Obsidian-compatible .base file, or omit it for the automatic base (all notes, then one view per type property). Rows are files: notes with their properties, and in a .base file other files too, with file facts only. Returns views (name, type), the evaluated view, columns (id, name), groups of rows in view order (one group with key null when the view does not group; each row a path and one typed cell per column; dates as YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), total matches before the view's own limit, returned rows, truncated with next_offset when more rows follow (pass it as offset), view_limited when the view's limit hid matches, and unsupported: every part of the base this evaluator reads but does not apply, in words. today() and now() use utc_offset_minutes, UTC by default. Only files in this client's read scope are rows or counted. Change a cell with set_frontmatter on the row's path.",
+        description = "Evaluate a base: a table of notes by their properties, as the apps show it. Pass base, the path of an Obsidian-compatible .base file, or omit it for the automatic base (all notes, then one view per type property). Rows are files: notes with their properties, and in a .base file other files too, with file facts only. Returns views (name, type), the evaluated view, columns (id, name), groups of rows in view order (one group with key null when the view does not group; each row a path and one typed cell per column; dates as YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), total matches before the view's own limit, returned rows, truncated with next_offset when more rows follow (pass it as offset), view_limited when the view's limit hid matches, and unsupported: every part of the base this evaluator reads but does not apply, in words. today() and now() use utc_offset_minutes, UTC by default. Only files in this client's read scope are rows or counted. Change a cell with an apply_batch set_frontmatter item on the row's path, or with set_cell for a .csv sheet.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn query_base(
@@ -807,7 +839,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Replace a UTF-8 byte range in an existing test-vault note or .csv sheet. A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit. search_index tells whether hybrid search already has vectors for the note; search always reads the saved text, and pending passages only make the next hybrid search slower.",
+        description = "Replace a UTF-8 byte range in an existing test-vault Markdown note (change a .csv sheet with set_cell). A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit. search_index tells whether hybrid search already has vectors for the note; search always reads the saved text, and pending passages only make the next hybrid search slower.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -818,6 +850,12 @@ impl Server {
         &self,
         Parameters(edit): Parameters<EditNote>,
     ) -> Result<CallToolResult, ErrorData> {
+        if pkm_vault_fs::is_sheet_path(&edit.path) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "This is a sheet: change its cells with set_cell.",
+            })));
+        }
         let Ok(revision) = edit.expected_revision.parse::<Revision>() else {
             return Ok(CallToolResult::structured_error(
                 json!({"error": "invalid_revision"}),
@@ -843,6 +881,73 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault edit task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Read a .csv sheet as rows of cells (text values, unquoted), a page at a time: start_row and row_limit (100 by default, at most 500), start_column and column_limit (50 by default, at most 200). Returns the revision for set_cell, the delimiter, total_rows and total_columns of the whole sheet, rows, next_row when more rows follow, and more_columns when rows have cells past this page. A file that does not parse as CSV returns invalid_sheet.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_sheet(
+        &self,
+        Parameters(input): Parameters<ReadSheet>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.read_sheet(
+                &input.path,
+                input.start_row.unwrap_or(0),
+                input.row_limit.unwrap_or(100).clamp(1, 500),
+                input.start_column.unwrap_or(0),
+                input.column_limit.unwrap_or(50).clamp(1, 200),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Sheet read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Set one cell of a .csv sheet in the test vault: row and column from 0 (row 0 is the header). The value is plain text, quoted as needed; a short row is extended and a row past the end adds rows; every other byte stays. A stale revision returns a conflict with the current revision: read_sheet again. Returns the new revision, old_value, and changed (false when the cell already had the value and nothing was written).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_cell(
+        &self,
+        Parameters(input): Parameters<SetCell>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .set_cell(
+                    &input.path,
+                    revision,
+                    input.row,
+                    input.column,
+                    &input.value,
+                    input.reason.as_deref(),
+                )
+                .map(|receipt| {
+                    let mut value = serde_json::to_value(&receipt).unwrap_or_default();
+                    if receipt.changed
+                        && let Some(status) = index_after_write(&vault, vec![input.path.clone()])
+                    {
+                        value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+                    }
+                    value["path"] = json!(input.path);
+                    value
+                })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Sheet edit task failed", None))?;
         self.written(vault_result(result))
     }
 }

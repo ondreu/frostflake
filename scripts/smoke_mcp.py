@@ -96,7 +96,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
-            "vault_access", "list_note_types", "query_base"}, tools
+            "vault_access", "list_note_types", "query_base", "read_sheet"}, tools
         assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
@@ -165,7 +165,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
-                    "preview_batch", "vault_access", "list_note_types", "query_base"}
+                    "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
+                    "set_cell"}
         if batches:
             expected.update({"apply_batch", "create_note"})
         if recovery:
@@ -209,6 +210,32 @@ async def smoke(command, root, *, batches=False, recovery=False):
         }, conflict
         assert note.read_bytes() == external.encode()
         assert list(root.iterdir()) == [note]
+
+        # Sheets: read as rows, change cell by cell; edit_note refuses them.
+        sheet = root / "Prices.csv"
+        sheet_source = 'item,price\r\npump,"1,200"\r\nvalve,80'
+        sheet.write_bytes(sheet_source.encode())
+        page = (await client.tool("read_sheet", {"path": sheet.name, "row_limit": 2}))["structuredContent"]
+        assert page["rows"] == [["item", "price"], ["pump", "1,200"]], page
+        assert (page["total_rows"], page["total_columns"], page["next_row"]) == (3, 2, 2), page
+        refused = await client.tool("edit_note", {
+            "path": sheet.name, "expected_revision": page["revision"],
+            "start_byte": 0, "end_byte": 0, "replacement": "a,b,c\n"})
+        assert refused["isError"] is True and refused["structuredContent"]["error"] == "not_a_note", refused
+        cell = (await client.tool("set_cell", {
+            "path": sheet.name, "expected_revision": page["revision"],
+            "row": 2, "column": 1, "value": 'say "hi", twice'}))["structuredContent"]
+        cell.pop("recovery_id", None)
+        cell.pop("search_index", None)
+        assert cell["old_value"] == "80" and cell["changed"] is True, cell
+        assert sheet.read_bytes() == b'item,price\r\npump,"1,200"\r\nvalve,"say ""hi"", twice"'
+        stale = await client.tool("set_cell", {
+            "path": sheet.name, "expected_revision": page["revision"], "row": 0, "column": 0, "value": "x"})
+        assert stale["structuredContent"] == {"error": "conflict", "current_revision": cell["revision"]}, stale
+        sheet.write_bytes(b'a,"unclosed\n')
+        broken = await client.tool("read_sheet", {"path": sheet.name})
+        assert broken["structuredContent"]["error"] == "invalid_sheet", broken
+        sheet.unlink()
 
 
 async def batch_smoke(command, root):
