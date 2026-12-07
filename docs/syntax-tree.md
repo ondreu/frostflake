@@ -1,6 +1,6 @@
 # Lossless syntax tree for notes (`pkm-syntax`)
 
-Status: **A0 complete; dedicated parser reviewed by Iris and Claude, awaiting the user's approval to start A1** (December 7; see **Review of the A0 decision**). The
+Status: **A0 complete; a parser is needed. The user asked (December 7) to check first whether a solid existing parser can be borrowed: Iris is surveying candidates (comrak, markdown-rs, tree-sitter-markdown, markdown-it, others) against the A0 corpus. Until her verdict, the builder works only on parser-agnostic A1 parts (fixtures, spec runner, fuzz harness).** The two Obsidian interpretations below are confirmed. See **Review of the A0 decision**. The
 design was reviewed by Iris and scoped with the user. The A0 probe found
 that the planned pulldown-cmark wrapper cannot implement the required
 block precedence through its text events. The estimate for a dedicated
@@ -394,8 +394,8 @@ The tree follows Obsidian for these, each with fixtures:
 | `[^1]` | text (GFM: footnote) | footnote |
 | `- [-]`, `- [/]` | text (GFM: only `[ ]` and `[x]`) | task with a custom state |
 | frontmatter | thematic break and text | frontmatter |
-| `%%` comment containing the start of a fence | fence can consume later headings | opaque regions in source order, first opener wins: the fence inside the comment is inert and the comment closes at its `%%`; a `%%` inside an open fence is code (`comment-fence.md`; reviewed by Iris and Claude, awaiting the user) |
-| Reference definition inside `%%` or `$$` | can resolve a link outside the block | opaque block hides the definition (`comment-reference.md` and `math-block.md`; reviewed by Iris and Claude, awaiting the user) |
+| `%%` comment containing the start of a fence | fence can consume later headings | opaque regions in source order, first opener wins: the fence inside the comment is inert and the comment closes at its `%%`; a `%%` inside an open fence is code (`comment-fence.md`; confirmed by the user, Iris, and Claude, December 7) |
+| Reference definition inside `%%` or `$$` | can resolve a link outside the block | opaque block hides the definition (`comment-reference.md` and `math-block.md`; confirmed by the user, Iris, and Claude, December 7) |
 
 Any further difference the builder finds is added to this table with a
 fixture and confirmed by the user and Iris.
