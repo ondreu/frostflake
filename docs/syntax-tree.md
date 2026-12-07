@@ -251,6 +251,16 @@ The production acceptance checks remain pending: the tree, the fixture
 matrix, consumer parity, fuzzing, the versioned export, and full
 native/WASM determinism.
 
+#### Parser-independent A1 checks
+
+While the parser survey is open, candidate adapters can use the
+[standalone harness](../crates/pkm-syntax/harness/README.md). It holds
+the synthetic fixture matrix, the legacy agreement expectations and
+deterministic generators, the official-spec runner, and the range fuzz
+entry point. The CI job records the release web module's raw and Brotli
+sizes. Candidate-level conformance and parser fuzzing begin when an
+adapter is available.
+
 ## Phases A1 and A2: the tree
 
 ### Deliverables

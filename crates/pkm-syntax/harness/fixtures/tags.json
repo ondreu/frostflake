@@ -1,0 +1,3 @@
+[
+  {"id": "tags-negative", "origin": "https://help.obsidian.md/tags", "source": "# Heading\nissue#5 and #123, `#code`, [link](/a#target)\n", "covers": ["tags"], "expect": [{"kind": "Tag", "text": "# Heading", "mode": "absent"}, {"kind": "Tag", "text": "#5", "mode": "absent"}, {"kind": "Tag", "text": "#123", "mode": "absent"}, {"kind": "Tag", "text": "#code", "mode": "absent"}, {"kind": "Tag", "text": "#target", "mode": "absent"}]}
+]

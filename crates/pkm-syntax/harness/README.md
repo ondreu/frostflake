@@ -1,0 +1,59 @@
+# Parser-independent syntax checks
+
+The harness is a standalone workspace. It holds synthetic note fixtures,
+expected syntax from the legacy consumers, and the test interface for
+parser candidates. The interface lives in [`src/lib.rs`](src/lib.rs).
+
+Implement `Candidate` by returning your parser's tree, mapping it to a
+`Snapshot`, and rendering that same tree to test HTML. The dialects are
+`Note` for the PKM rules, `CommonMark` for the standard examples, and
+`Gfm` for the GFM examples. Use UTF-8 byte offsets from the original
+source. Supply leaves in traversal order and semantic nodes in source
+preorder. The fixture labels describe observations, independent of the
+production enum and JSON schema. The relevant nodes can stand in for
+atomic syntax such as line endings, a BOM, and task markers.
+
+- `fixtures::read_cases` loads a suite from `fixtures/` or `agreement/`.
+  Call `fixtures::check(&candidate, &case)` on each case. An expectation
+  can require an exact range, containment of an anchor, or absence of
+  intersecting syntax. It can constrain the ancestor kind or decoded
+  detail. By default it checks every occurrence of the anchor.
+  Set `occurrence` to a zero-based index to select a single occurrence.
+- `generated::blocks_cases` replays the original 3,000 block samples.
+  `generated::merge_cases` replays 500 rounds with base, both edits, and
+  the combined note, for 2,000 inputs. These test syntax invariants
+  separately from legacy merge ordering and editor patch behavior.
+- Read the pinned spec files and pass the contents to `spec::commonmark`
+  and `spec::gfm`. Call `spec::run(&candidate, &examples)` and assert that
+  `report.failed` is empty. The runner compares the test renderer's
+  output with the examples' HTML and reports case IDs and diffs. The 11
+  GFM literal autolink examples are explicit exclusions. HTML tag
+  filtering and the other GFM extension examples remain in the suite.
+- Run `fuzz_input(&candidate, bytes)` from the cargo-fuzz target. It
+  forwards valid UTF-8 to the candidate in all three dialects, propagates
+  parser panics, and checks leaf tiling, UTF-8 endpoints, monotonic node
+  starts, and parent containment. Change the adapter in
+  [`fuzz/fuzz_targets/tiling.rs`](fuzz/fuzz_targets/tiling.rs) before
+  collecting parser fuzz results.
+
+The tests currently use a synthetic character partitioner or a fixed
+mock tree to check the harness and its failure reporting. The catalog
+sources point to Obsidian documentation or the legacy tests at
+`c042287`. Candidate conformance and parser fuzz results require a
+candidate adapter.
+
+From this directory:
+
+```sh
+export CARGO_INCREMENTAL=0
+bash fetch-specs.sh
+PKM_SPEC_DIR="$PWD/specs" cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+python3 seed-corpus.py
+cargo +nightly fuzz run tiling -- -max_total_time=30
+```
+
+The existing repository CI also builds `pkm-web` in release mode for
+`wasm32-unknown-unknown` and runs `wasm-size.mjs` to report raw bytes,
+Brotli quality-11 bytes, and module imports in the job summary. The
+recording has no size threshold.
