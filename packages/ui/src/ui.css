@@ -538,6 +538,19 @@ figure.mermaid {
 .diagram-note { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .u-code .diagram-note { margin: 0 0 8px; padding: 0 12px; }
 
+/* HTML embeds (```artefact): a sandboxed frame at a fixed height. */
+.artefact-tools, .table-tools { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
+.artefact-frame { display: block; width: 100%; height: 320px; border: 0; background: var(--panel); }
+
+/* Full screen: an overlay for an artefact frame or a Markdown table. */
+.fullscreen { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); }
+.fullscreen-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.fullscreen-bar h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
+.fullscreen-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.artefact-full-frame { display: block; width: 100%; height: 100%; border: 0; border-radius: var(--r-card); background: var(--panel); }
+.fullscreen-table { height: 100%; }
+.fullscreen-table .base-grid th, .fullscreen-table .base-grid td { white-space: normal; max-width: none; }
+
 /* Excalidraw drawings, read-only, drawn with clean lines. */
 .drawing-view { display: flex; flex-direction: column; gap: 10px; }
 .drawing-frame { overflow: auto; max-height: 78vh; padding: 8px; border-radius: 14px; background: var(--panel-2); }

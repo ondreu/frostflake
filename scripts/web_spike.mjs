@@ -870,7 +870,67 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row header, column 1").press("Escape");
   await page.locator('.preview [data-cell="0:0"]').waitFor();
   await waitForBytes(page, TABLE, encode(oneCell.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
+  // Full screen: the table opens as a read-only grid of its cells; Close shuts it.
+  // The preview has drawn the saved table first (the bytes can land before the redraw).
+  await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
+  await page.getByRole("button", { name: "Full screen" }).click();
+  const tableView = page.getByRole("dialog", { name: "Table" });
+  const fullGrid = tableView.getByRole("grid", { name: "Table" });
+  await fullGrid.waitFor();
+  assert.equal(await fullGrid.getAttribute("aria-readonly"), "true");
+  assert.deepEqual(await fullGrid.locator("thead th").allTextContents(), ["Part", "Qty"]);
+  assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Valve | big", "3", "Pump", "1"]);
+  assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
+  assert.equal(await fullGrid.locator("input").count(), 0, "the full-screen grid has no cell editors");
+  await tableView.getByRole("button", { name: "Close" }).click();
+  await tableView.waitFor({ state: "detached" });
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  // HTML embeds: an artefact fence is a sandboxed frame. Its script does not
+  // run (the app's title is unchanged), its image is never requested, and
+  // Full screen opens the same frame. Escape closes it and focus returns.
+  const EMBED = "Data/Embed.md";
+  const embedHtml = "<p id=\"x\">Hello embed</p><script>parent.document.title='pwned'</script><img src=\"https://example.invalid/a.png\">";
+  // A request that leaves the browser reaches this route; one the frame's
+  // policy blocks never does (Playwright's "request" event also reports blocked
+  // attempts, so it is not used). The console names the policy that blocked it.
+  const requested = [];
+  const blocked = [];
+  await page.route("https://example.invalid/**", (route) => {
+    requested.push(route.request().url());
+    return route.abort();
+  });
+  const watchBlocked = (message) => { if (/example\.invalid.*Content Security Policy/.test(message.text())) blocked.push(message.text()); };
+  page.on("console", watchBlocked);
+  await putExternal(page, EMBED, encode(`# Embed\n\n\`\`\`artefact\n${embedHtml}\n\`\`\`\n`));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, EMBED, "preview");
+  const appTitle = await page.title();
+  const embed = page.locator('.preview iframe[title="HTML embed"]');
+  await embed.waitFor();
+  assert.equal(await embed.getAttribute("sandbox"), "", "the frame has the strictest sandbox");
+  await page.frameLocator('.preview iframe[title="HTML embed"]').getByText("Hello embed").waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.title(), appTitle, "the script in the frame did not run");
+  const full = page.getByRole("button", { name: "Full screen" });
+  await full.click();
+  const embedView = page.getByRole("dialog", { name: "HTML embed" });
+  await embedView.waitFor();
+  assert.equal(await embedView.getAttribute("aria-modal"), "true");
+  await embedView.frameLocator("iframe").getByText("Hello embed").waitFor();
+  const close = embedView.getByRole("button", { name: "Close" });
+  assert.equal(await close.evaluate((button) => button === document.activeElement), true, "focus moves into the view");
+  await page.keyboard.press("Escape");
+  await embedView.waitFor({ state: "detached" });
+  assert.equal(await full.evaluate((button) => button === document.activeElement), true, "focus returns to the button");
+  await page.waitForTimeout(300);
+  page.off("console", watchBlocked);
+  await page.unroute("https://example.invalid/**");
+  assert.deepEqual(requested, [], "no request to example.invalid left the browser");
+  assert.ok(blocked.length >= 1, "the frame's policy blocked the image");
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), EMBED);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   // The quick switcher (Ctrl+K): accents are ignored, Enter opens the match.
