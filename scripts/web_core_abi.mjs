@@ -92,6 +92,13 @@ const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,
 assert.deepEqual([tableCode, tablePlan], [0, { start_byte: 25, end_byte: 27, replacement: " c\\|d " }]);
 assert.deepEqual(callRaw("pkm_table_cell_edit", md, JSON.stringify({ start: 0, end: md.length, row: 5, column: 0, value: "x" })),
   [0, { error: "That cell is outside the table." }]);
+// Canvas card edits: only the changed values, errors by code.
+const board = '{"nodes":[{"id":"a","type":"text","text":"t","x":0,"y":5,"width":9,"height":9}]}';
+assert.deepEqual(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", x: 40, y: -2 })),
+  [0, { start_byte: 49, end_byte: 56, replacement: '40,"y":-2' }]);
+assert.deepEqual(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", text: "t" })), [0, null]);
+assert.equal(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", width: 0 }))[1].error, "invalid_value");
+assert.equal(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", colour: "1" }))[0], 5);
 // The note graph: a resolved link, a ghost, and the JSON shape native tests check.
 assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", text: "[[B]] [[C]]" }, { path: "C.md", text: "" }] })),
   [0, {

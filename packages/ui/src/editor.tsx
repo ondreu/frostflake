@@ -288,7 +288,8 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
               onNote={setNote} onStatus={setStatus} />
           )}
           {view === "preview" && isCanvas(note.path) && (
-            <CanvasView key={note.path} source={note.source} onOpen={(next) => void openPath(next)} />
+            <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
+              onNote={setNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
           )}
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}

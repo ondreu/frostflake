@@ -118,6 +118,27 @@ struct SetCell {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct EditCanvasCard {
+    /// Path to an existing .canvas file relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the canvas being edited.
+    expected_revision: String,
+    /// The id of the card (node) to change.
+    id: String,
+    /// New position of the card's top-left corner.
+    x: Option<f64>,
+    y: Option<f64>,
+    /// New size, at least 1.
+    width: Option<f64>,
+    height: Option<f64>,
+    /// New Markdown text of a text card.
+    text: Option<String>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Search {
     query: String,
     /// Optional vault-relative folder; only notes under it are ranked.
@@ -354,6 +375,7 @@ impl Server {
         if !allow_write {
             tool_router.remove_route("edit_note");
             tool_router.remove_route("set_cell");
+            tool_router.remove_route("edit_canvas_card");
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
@@ -538,7 +560,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, saved bases (kind base, .base files; evaluate them with query_base), sheets (kind sheet, .csv files; read them with read_sheet and change them with set_cell), and canvases (kind canvas, .canvas files in JSON Canvas 1.0; read_note returns their text). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
+        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, saved bases (kind base, .base files; evaluate them with query_base), sheets (kind sheet, .csv files; read them with read_sheet and change them with set_cell), and canvases (kind canvas, .canvas files in JSON Canvas 1.0; read_note returns their text and edit_canvas_card changes a card). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_notes(
@@ -859,7 +881,7 @@ impl Server {
         if pkm_vault_fs::is_not_markdown_path(&edit.path) {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "not_a_note",
-                "message": "Canvases are read-only for now.",
+                "message": "This is a canvas: change a card with edit_canvas_card.",
             })));
         }
         let Ok(revision) = edit.expected_revision.parse::<Revision>() else {
@@ -887,6 +909,51 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault edit task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Change one card of a .canvas file (JSON Canvas 1.0) in the test vault: move it (x, y), resize it (width, height), or set a text card's Markdown text. Only those values change in the file; key order, spacing, and other fields stay, and a missing field is added. Read the canvas with read_note first. A stale revision returns a conflict with the current revision; a missing card returns node_not_found. Returns the new revision and changed (false when the card already had these values).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_canvas_card(
+        &self,
+        Parameters(input): Parameters<EditCanvasCard>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let edit = pkm_core::canvas::CardEdit {
+                x: input.x,
+                y: input.y,
+                width: input.width,
+                height: input.height,
+                text: input.text,
+            };
+            vault
+                .edit_canvas_card(
+                    &input.path,
+                    revision,
+                    &input.id,
+                    &edit,
+                    input.reason.as_deref(),
+                )
+                .map(|receipt| {
+                    let mut value = serde_json::to_value(&receipt).unwrap_or_default();
+                    value["path"] = json!(input.path);
+                    value
+                })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Canvas edit task failed", None))?;
         self.written(vault_result(result))
     }
 
@@ -1068,6 +1135,9 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
         }
         Err(VaultError::Edit(EditError::StaleRevision { actual })) => {
             json!({"error": "conflict", "current_revision": actual.to_string()})
+        }
+        Err(VaultError::Canvas(error)) => {
+            json!({"error": error.code(), "message": error.to_string()})
         }
         Err(VaultError::RecoveryRequired { id }) => {
             json!({"error": "recovery_required", "recovery_id": id})

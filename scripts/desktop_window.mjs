@@ -237,6 +237,12 @@ try {
   const { ok: tablePlan } = await window.invoke("plan_table_cell_edit",
     { source: tableNote, start: 0, end: tableNote.length, row: 1, column: 1, value: "c|d" });
   assert.deepEqual(JSON.parse(tablePlan), { start_byte: 25, end_byte: 27, replacement: " c\\|d " });
+  // A canvas card move: only the position values change.
+  const canvasSource = '{"nodes":[{"id":"a","type":"text","text":"t","x":0,"y":5,"width":9,"height":9}]}';
+  const { ok: canvasPlan } = await window.invoke("plan_canvas_edit", { source: canvasSource, id: "a", x: 40, y: -2 });
+  assert.deepEqual(JSON.parse(canvasPlan), { start_byte: 49, end_byte: 56, replacement: '40,"y":-2' });
+  const { ok: noCard } = await window.invoke("plan_canvas_edit", { source: canvasSource, id: "zz", x: 1 });
+  assert.equal(JSON.parse(noCard).error, "node_not_found");
   // The note graph from the core over IPC: the daily note links to its sources.
   const { ok: graph } = await window.invoke("note_graph", { center: DAILY, depth: 1 });
   assert.deepEqual(graph.nodes.map((node) => node.id).sort(), [DAILY, "Research/Café sources.md"]);

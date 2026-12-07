@@ -166,7 +166,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
-                    "set_cell"}
+                    "set_cell", "edit_canvas_card"}
         if batches:
             expected.update({"apply_batch", "create_note"})
         if recovery:
@@ -237,7 +237,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert broken["structuredContent"]["error"] == "invalid_sheet", broken
         sheet.unlink()
         canvas = root / "Plant.canvas"
-        canvas.write_bytes(b'{"nodes":[],"edges":[]}')
+        board = b'{"nodes":[ {"id":"a","type":"text","text":"Pump","x":0,"y":0,"width":200,"height":60} ],"edges":[]}'
+        canvas.write_bytes(board)
         listed = (await client.tool("list_notes", {"folder": ""}))["structuredContent"]
         assert {"kind": "canvas", "path": "Plant.canvas", "name": "Plant.canvas"} in listed["entries"], listed
         canvas_note = (await client.tool("read_note", {"path": canvas.name}))["structuredContent"]
@@ -245,7 +246,17 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "path": canvas.name, "expected_revision": canvas_note["revision"],
             "start_byte": 0, "end_byte": 0, "replacement": "x"})
         assert refused["structuredContent"]["error"] == "not_a_note", refused
-        assert canvas.read_bytes() == b'{"nodes":[],"edges":[]}'
+        assert canvas.read_bytes() == board
+        moved = await client.tool("edit_canvas_card", {
+            "path": canvas.name, "expected_revision": canvas_note["revision"], "id": "a",
+            "x": 40, "text": 'Pump "B"'})
+        moved = moved["structuredContent"]
+        moved.pop("recovery_id", None)
+        assert moved["changed"] is True, moved
+        assert canvas.read_bytes() == board.replace(b'"Pump","x":0', b'"Pump \\"B\\"","x":40'), canvas.read_bytes()
+        gone = await client.tool("edit_canvas_card", {
+            "path": canvas.name, "expected_revision": moved["revision"], "id": "zz", "x": 1})
+        assert gone["structuredContent"]["error"] == "node_not_found", gone
         canvas.unlink()
 
 

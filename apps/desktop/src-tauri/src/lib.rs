@@ -247,6 +247,24 @@ fn plan_table_cell_edit(
     pkm_core::table::table_cell_edit_json(&source, start, end, row, column, &value)
 }
 
+/// Plans one canvas card edit (move, resize, or text) as a byte patch
+/// (JSON, `null` for no change, or `{"error", "message"}`); the canvas view
+/// writes it with `edit_note`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn plan_canvas_edit(
+    source: String,
+    id: String,
+    x: Option<f64>,
+    y: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+    text: Option<String>,
+) -> String {
+    let edit = pkm_core::canvas::CardEdit { x, y, width, height, text };
+    pkm_core::canvas::card_edit_json(&source, &id, &edit)
+}
+
 /// Evaluates a base over the notes this session may read: the `.base` file
 /// at `base`, or the automatic base. `now_ms` and `utc_offset_minutes` come
 /// from the window, so dates follow the user's clock.
@@ -421,6 +439,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sheet_grid,
         plan_cell_edit,
         plan_table_cell_edit,
+        plan_canvas_edit,
         query_base,
         sync_status,
         sync_conflicts

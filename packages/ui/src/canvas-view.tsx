@@ -3,12 +3,17 @@ import {
   type CSSProperties, type KeyboardEvent, type PointerEvent, type WheelEvent,
 } from "react";
 import { bounds, canvasColor, edgeGeometry, fit, parseCanvas, type Canvas, type CanvasNode } from "./canvas";
+import { errorMessage, type CanvasCardEdit, type NoteHost, type Snapshot } from "./host";
 
-// A JSON Canvas, drawn read-only: cards, files, links, and groups where the
-// file places them, joined by its edges. Drag to pan, wheel or buttons to
-// zoom; a file card opens the file.
+// A JSON Canvas: cards, files, links, and groups where the file places
+// them, joined by its edges. Drag the background to pan, wheel or buttons
+// to zoom; a file card opens the file. With writes on, a card moves by
+// dragging (or arrow keys when focused), resizes from its corner, and a
+// text card's text edits on double-click or Enter. The shared core plans
+// each change as one byte patch that touches only those values.
 
 type View = { scale: number; x: number; y: number };
+type Box = { x: number; y: number; width: number; height: number };
 
 /** File types this app opens; other files are shown by name only. */
 const OPENS = /\.(md|csv|base|canvas)$/i;
@@ -33,32 +38,89 @@ function CardText({ text }: { text: string }) {
   );
 }
 
-export function CanvasView({ source, onOpen }: { source: string; onOpen: (path: string) => void }) {
+/** Writes one card edit, planning it again on a newer version of the file. */
+async function writeCard(host: NoteHost, note: Snapshot, edit: CanvasCardEdit): Promise<Snapshot> {
+  let latest = note;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const patch = await host.planCanvasEdit(latest.source, edit);
+    if (!patch) return latest;
+    try {
+      return await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
+    } catch (error) {
+      if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
+      latest = await host.readNote(latest.path);
+    }
+  }
+  throw { kind: "failed", code: "conflict", message: "The canvas keeps changing; try again." };
+}
+
+export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
+  host: NoteHost;
+  note: Snapshot;
+  canWrite: boolean;
+  onNote: (note: Snapshot) => void;
+  onStatus: (status: string) => void;
+  onOpen: (path: string) => void;
+}) {
   const frame = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; view: View } | null>(null);
+  const pan = useRef<{ x: number; y: number; view: View } | null>(null);
+  /** A card being dragged or resized: where the pointer and the card started. */
+  const grab = useRef<{ id: string; resize: boolean; x: number; y: number; box: Box; moved: boolean; last?: Box } | null>(null);
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
+  /** Positions and sizes shown before the file has them. */
+  const [drafts, setDrafts] = useState<Record<string, Box>>({});
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const latest = useRef(note);
+  latest.current = note;
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
   const parsed = useMemo((): { canvas: Canvas } | { error: string } => {
-    try { return { canvas: parseCanvas(source) }; } catch (error) { return { error: (error as Error).message }; }
-  }, [source]);
+    try { return { canvas: parseCanvas(note.source) }; } catch (error) { return { error: (error as Error).message }; }
+  }, [note.source]);
   const canvas = "canvas" in parsed ? parsed.canvas : null;
-  const box = useMemo(() => (canvas ? bounds(canvas.nodes) : null), [canvas]);
-  const byId = useMemo(() => new Map((canvas?.nodes ?? []).map((node) => [node.id, node])), [canvas]);
+  const nodes = useMemo(
+    () => (canvas?.nodes ?? []).map((node) => (drafts[node.id] ? { ...node, ...drafts[node.id] } : node)),
+    [canvas, drafts]);
+  const box = useMemo(() => bounds(nodes), [nodes]);
+  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
 
   const fitView = () => {
     const element = frame.current;
-    if (element) setView(fit(box, element.clientWidth, element.clientHeight));
+    if (element) setView(fit(bounds(nodes), element.clientWidth, element.clientHeight));
   };
-  useLayoutEffect(fitView, [box]);
+  // Fit when the canvas opens and when the frame first gets its size; not
+  // after each edit, so the view stays where the user put it.
+  const fitted = useRef(false);
+  useLayoutEffect(() => {
+    if (!fitted.current && nodes.length) { fitted.current = true; fitView(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nodes.length]);
   useEffect(() => {
     const element = frame.current;
     if (!element || typeof ResizeObserver === "undefined") return;
-    // Fit again when the frame first gets its size.
     let first = true;
     const observer = new ResizeObserver(() => { if (first) { first = false; fitView(); } });
     observer.observe(element);
     return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [box]);
+  }, []);
+
+  /** Saves one card edit after any earlier one; the draft goes once saved. */
+  function save(edit: CanvasCardEdit) {
+    onStatus("Saving…");
+    queue.current = queue.current.then(async () => {
+      try {
+        const saved = await writeCard(host, latest.current, edit);
+        latest.current = saved;
+        onNote(saved);
+        onStatus("Saved.");
+      } catch (error) {
+        onStatus(errorMessage(error));
+      } finally {
+        setDrafts(({ [edit.id]: _, ...rest }) => rest);
+      }
+    });
+  }
 
   const zoom = (factor: number, at?: { x: number; y: number }) => {
     const element = frame.current;
@@ -74,32 +136,95 @@ export function CanvasView({ source, onOpen }: { source: string; onOpen: (path: 
     zoom(Math.exp(-event.deltaY * 0.0015), { x: event.clientX - rect.left, y: event.clientY - rect.top });
   };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest("a, button")) return;
-    drag.current = { x: event.clientX, y: event.clientY, view };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    const target = event.target as HTMLElement;
+    if (target.closest("a, button, textarea")) return;
+    const card = target.closest<HTMLElement>(".canvas-node");
+    const node = card && byId.get(card.dataset.id ?? "");
+    if (canWrite && node && event.button === 0) {
+      grab.current = {
+        id: node.id, resize: !!target.closest(".canvas-resize"),
+        x: event.clientX, y: event.clientY, moved: false,
+        box: { x: node.x, y: node.y, width: node.width, height: node.height },
+      };
+    } else {
+      pan.current = { x: event.clientX, y: event.clientY, view };
+    }
+    // The pointer is captured only once a drag starts, so clicks and
+    // double-clicks still reach the card under it.
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const start = drag.current;
-    if (!start) return;
-    setView({ ...start.view, x: start.view.x + event.clientX - start.x, y: start.view.y + event.clientY - start.y });
+    const held = grab.current;
+    if (held) {
+      const dx = (event.clientX - held.x) / view.scale;
+      const dy = (event.clientY - held.y) / view.scale;
+      if (!held.moved && Math.hypot(event.clientX - held.x, event.clientY - held.y) < 3) return;
+      if (!held.moved) event.currentTarget.setPointerCapture(event.pointerId);
+      held.moved = true;
+      const next: Box = held.resize
+        ? { ...held.box, width: Math.max(40, Math.round(held.box.width + dx)), height: Math.max(30, Math.round(held.box.height + dy)) }
+        : { ...held.box, x: Math.round(held.box.x + dx), y: Math.round(held.box.y + dy) };
+      held.last = next;
+      setDrafts((current) => ({ ...current, [held.id]: next }));
+      return;
+    }
+    const start = pan.current;
+    if (start && !event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
+    if (start) setView({ ...start.view, x: start.view.x + event.clientX - start.x, y: start.view.y + event.clientY - start.y });
+  };
+  const onPointerUp = () => {
+    const held = grab.current;
+    grab.current = null;
+    pan.current = null;
+    const draft = held?.moved ? held.last : undefined;
+    if (!held || !draft) return;
+    save(held.resize
+      ? { id: held.id, width: draft.width, height: draft.height }
+      : { id: held.id, x: draft.x, y: draft.y });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = 60;
-    const moves: Record<string, [number, number]> = {
-      ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step],
+    if ((event.target as HTMLElement).closest("textarea")) return;
+    const card = (event.target as HTMLElement).closest<HTMLElement>(".canvas-node");
+    const node = card && byId.get(card.dataset.id ?? "");
+    const arrows: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
     };
-    if (moves[event.key]) {
-      const [dx, dy] = moves[event.key];
-      setView((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
+    if (canWrite && node && arrows[event.key]) {
+      // A focused card moves; the move is saved when the key is let go.
+      const step = event.shiftKey ? 50 : 10;
+      const [dx, dy] = arrows[event.key];
+      setDrafts((current) => {
+        const from = current[node.id] ?? { x: node.x, y: node.y, width: node.width, height: node.height };
+        return { ...current, [node.id]: { ...from, x: from.x + dx * step, y: from.y + dy * step } };
+      });
+    } else if (canWrite && node?.type === "text" && event.key === "Enter") {
+      setEditing({ id: node.id, text: node.text });
+    } else if (arrows[event.key]) {
+      const [dx, dy] = arrows[event.key];
+      setView((current) => ({ ...current, x: current.x - dx * 60, y: current.y - dy * 60 }));
     } else if (event.key === "+" || event.key === "=") zoom(1.25);
     else if (event.key === "-") zoom(0.8);
     else if (event.key === "0") fitView();
     else return;
     event.preventDefault();
   };
+  const onKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!canWrite || !event.key.startsWith("Arrow")) return;
+    const card = (event.target as HTMLElement).closest<HTMLElement>(".canvas-node");
+    const draft = card?.dataset.id ? drafts[card.dataset.id] : undefined;
+    if (card?.dataset.id && draft) save({ id: card.dataset.id, x: draft.x, y: draft.y });
+  };
 
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
-  const { nodes, edges, problems } = parsed.canvas;
+  const { edges, problems } = parsed.canvas;
+
+  const finishText = (commit: boolean) => {
+    const current = editing;
+    setEditing(null);
+    if (!current || !commit) return;
+    const node = byId.get(current.id);
+    if (node?.type === "text" && node.text !== current.text) save({ id: current.id, text: current.text });
+    frame.current?.querySelector<HTMLElement>(`.canvas-node[data-id="${CSS.escape(current.id)}"]`)?.focus();
+  };
 
   const card = (node: CanvasNode) => {
     const color = canvasColor(node.color);
@@ -107,26 +232,48 @@ export function CanvasView({ source, onOpen }: { source: string; onOpen: (path: 
       left: node.x, top: node.y, width: node.width, height: node.height,
       ...(color ? { "--card": color } : {}),
     } as CSSProperties;
-    const className = `canvas-node ${node.type}${color ? " colored" : ""}`;
+    const className = `canvas-node ${node.type}${color ? " colored" : ""}${drafts[node.id] ? " moving" : ""}`;
+    const label = node.type === "text" ? node.text.split("\n")[0].replace(/^#+\s*/, "") || "Text card"
+      : node.type === "file" ? fileName(node.file) : node.type === "link" ? node.url : node.label ?? "Group";
+    const common = {
+      className, style, "data-id": node.id,
+      ...(canWrite ? { tabIndex: 0, "aria-label": `${node.type === "group" ? "Group" : "Card"}: ${label}` } : {}),
+    };
+    const handle = canWrite && <span className="canvas-resize" aria-hidden="true" />;
     switch (node.type) {
       case "group":
         return (
-          <div key={node.id} className={className} style={style} data-id={node.id}>
+          <div key={node.id} {...common}>
             {node.label && <span className="canvas-group-label">{node.label}</span>}
+            {handle}
           </div>
         );
       case "text":
-        return <div key={node.id} className={className} style={style} data-id={node.id}><CardText text={node.text} /></div>;
+        return (
+          <div key={node.id} {...common} onDoubleClick={canWrite ? () => setEditing({ id: node.id, text: node.text }) : undefined}>
+            {editing?.id === node.id ? (
+              <textarea className="canvas-text-editor" aria-label="Card text" autoFocus value={editing.text}
+                onChange={(event) => setEditing({ id: node.id, text: event.currentTarget.value })}
+                onBlur={() => finishText(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") { event.preventDefault(); finishText(false); }
+                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); finishText(true); }
+                }} />
+            ) : <CardText text={node.text} />}
+            {handle}
+          </div>
+        );
       case "link":
         return (
-          <div key={node.id} className={className} style={style} data-id={node.id}>
+          <div key={node.id} {...common}>
             <a href={node.url} target="_blank" rel="noopener noreferrer">{node.url}</a>
+            {handle}
           </div>
         );
       case "file": {
         const opens = OPENS.test(node.file);
         return (
-          <div key={node.id} className={className} style={style} data-id={node.id}>
+          <div key={node.id} {...common}>
             {opens ? (
               <button type="button" className="canvas-file" onClick={() => onOpen(node.file)} title={node.file}>
                 {fileName(node.file)}{node.subpath ?? ""}
@@ -134,6 +281,7 @@ export function CanvasView({ source, onOpen }: { source: string; onOpen: (path: 
             ) : (
               <span className="canvas-file" title={node.file}>{fileName(node.file)}</span>
             )}
+            {handle}
           </div>
         );
       }
@@ -146,6 +294,7 @@ export function CanvasView({ source, onOpen }: { source: string; onOpen: (path: 
         <p className="base-count">
           {nodes.length === 1 ? "1 card" : `${nodes.length} cards`}, {edges.length === 1 ? "1 connection" : `${edges.length} connections`}
         </p>
+        {canWrite && <p className="canvas-hint">Drag a card to move it, its corner to resize; double-click text to edit.</p>}
         <span className="grow" />
         <div className="seg" role="group" aria-label="Zoom">
           <button type="button" onClick={() => zoom(0.8)} aria-label="Zoom out">−</button>
@@ -160,8 +309,8 @@ export function CanvasView({ source, onOpen }: { source: string; onOpen: (path: 
       <div ref={frame} className="canvas-frame" tabIndex={0} role="application"
         aria-label="Canvas, arrow keys to move, plus and minus to zoom, 0 to fit"
         onWheel={onWheel} onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-        onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
-        onKeyDown={onKeyDown}>
+        onPointerUp={onPointerUp} onPointerCancel={() => { grab.current = null; pan.current = null; }}
+        onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
         <div className="canvas-plane" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
           {nodes.filter((node) => node.type === "group").map(card)}
           {box && (

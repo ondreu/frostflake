@@ -98,7 +98,16 @@ export interface NoteHost {
   planTableCellEdit(
     source: string, unit: { start: number; end: number }, row: number, column: number, value: string,
   ): Promise<Patch | null>;
+  /**
+   * The patch that moves, resizes, or retexts one canvas card, changing
+   * only those values in the file, or null when nothing changes. Throws
+   * `{message}`.
+   */
+  planCanvasEdit(source: string, edit: CanvasCardEdit): Promise<Patch | null>;
 }
+
+/** What to change on one canvas card; leave out what stays. */
+export type CanvasCardEdit = { id: string; x?: number; y?: number; width?: number; height?: number; text?: string };
 
 export function errorMessage(error: unknown): string {
   const result = error as CommandError | null;

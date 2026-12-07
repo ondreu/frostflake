@@ -262,4 +262,46 @@ fn a_canvas_is_listed_and_read_but_not_changed_by_note_operations() {
         fs::read_to_string(root.path().join("Data/Plant.canvas")).unwrap(),
         canvas
     );
+
+    // A card edit changes only its values; a stale revision or a missing
+    // card writes nothing.
+    let edit = pkm_core::canvas::CardEdit {
+        x: Some(-15.0),
+        y: Some(30.0),
+        ..Default::default()
+    };
+    let receipt = vault
+        .edit_canvas_card(
+            "Data/Plant.canvas",
+            read.revision(),
+            "a",
+            &edit,
+            Some("test"),
+        )
+        .unwrap();
+    assert!(receipt.changed);
+    let moved = canvas.replace("\"x\":0,\"y\":0", "\"x\":-15,\"y\":30");
+    assert_ne!(moved, canvas);
+    assert_eq!(
+        fs::read_to_string(root.path().join("Data/Plant.canvas")).unwrap(),
+        moved
+    );
+    assert!(matches!(
+        vault.edit_canvas_card("Data/Plant.canvas", read.revision(), "a", &edit, None),
+        Err(VaultError::Edit(_))
+    ));
+    let current = vault.read_note("Data/Plant.canvas").unwrap().revision();
+    let missing = vault.edit_canvas_card("Data/Plant.canvas", current, "zz", &edit, None);
+    assert!(matches!(missing, Err(VaultError::Canvas(_))), "{missing:?}");
+    assert_eq!(missing.unwrap_err().code(), "node_not_found");
+    let note = vault.read_note("Data/Notes.md").unwrap().revision();
+    assert!(
+        vault
+            .edit_canvas_card("Data/Notes.md", note, "a", &edit, None)
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("Data/Plant.canvas")).unwrap(),
+        moved
+    );
 }

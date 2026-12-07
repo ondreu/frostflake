@@ -70,6 +70,9 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     async planCellEdit(source, row, column, value) {
       return core.planCellEdit(source, row, column, value);
     },
+    async planCanvasEdit(source, edit) {
+      return core.planCanvasEdit(source, edit);
+    },
     async planTableCellEdit(source, unit, row, column, value) {
       return core.planTableCellEdit(source, unit.start, unit.end, row, column, value);
     },

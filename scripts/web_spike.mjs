@@ -501,8 +501,8 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), SHEET);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  // A JSON Canvas opens read-only: cards, groups, and edges where the file
-  // puts them; a file card opens its note; nothing is written.
+  // A JSON Canvas: cards, groups, and edges where the file puts them; a
+  // move, a text edit, and a keyboard move each change only those values.
   const CANVAS = "Data/Plant.canvas";
   const canvasText = JSON.stringify({
     nodes: [
@@ -531,9 +531,36 @@ async function scenario(kind, url, workspace) {
   assert.ok(cardBox.x >= frameBox.x && cardBox.x + cardBox.width <= frameBox.x + frameBox.width + 1, "fitted");
   await board.getByRole("button", { name: "Zoom in" }).click();
   await board.getByRole("button", { name: "Fit" }).click();
+  // Dragging a card changes only its x and y in the file.
+  const card = board.locator('.canvas-node[data-id="t"]');
+  const cardBox0 = await card.boundingBox();
+  await page.mouse.move(cardBox0.x + 30, cardBox0.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(cardBox0.x + 80, cardBox0.y + 90, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
+  const storedCanvas = async () => new TextDecoder().decode(Buffer.from((await exportStore(page))[CANVAS]));
+  const moved = JSON.parse(await storedCanvas()).nodes.find((node) => node.id === "t");
+  assert.ok(moved.x > 0 && moved.y > 0, JSON.stringify(moved));
+  const at = canvasText.indexOf('"id": "t"');
+  const withMove = canvasText.slice(0, at) + canvasText.slice(at)
+    .replace('"x": 0', `"x": ${moved.x}`).replace('"y": 0', `"y": ${moved.y}`);
+  await waitForBytes(page, CANVAS, encode(withMove));
+  // Double-click edits a text card; Ctrl+Enter saves it, escaped as JSON.
+  await card.dblclick();
+  await board.getByLabel("Card text").fill('# Pump\n\nCheck "both" seals');
+  await board.getByLabel("Card text").press("Control+Enter");
+  const withText = withMove.replace('"# Pump\\n\\nCheck the seals"', '"# Pump\\n\\nCheck \\"both\\" seals"');
+  assert.notEqual(withText, withMove);
+  await waitForBytes(page, CANVAS, encode(withText));
+  assert.match(await card.textContent(), /Check "both" seals/);
+  // A focused card moves with the arrow keys, saved when the key is let go.
+  await board.locator('.canvas-node[data-id="f"]').focus();
+  await page.keyboard.press("ArrowRight");
+  await waitForBytes(page, CANVAS, encode(withText.replace('"x": 320', '"x": 330')));
   await board.locator(".canvas-file").click();
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor();
-  await waitForBytes(page, CANVAS, encode(canvasText));
+  await waitForBytes(page, CANVAS, encode(withText.replace('"x": 320', '"x": 330')));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), CANVAS);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);

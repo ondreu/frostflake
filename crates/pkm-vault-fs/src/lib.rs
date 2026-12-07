@@ -19,6 +19,7 @@ mod access;
 mod audit;
 mod bases;
 mod batch;
+mod canvases;
 mod check;
 mod durable;
 mod link_update;
@@ -48,6 +49,7 @@ pub use batch::{
     BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
     PreviewOutcome,
 };
+pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
@@ -133,6 +135,8 @@ pub enum VaultError {
     /// A `.csv` file that cannot be read as a sheet, or a cell outside it;
     /// the message is in words.
     InvalidSheet(String),
+    /// A canvas card edit that cannot be planned.
+    Canvas(pkm_core::canvas::CanvasError),
     Io(io::Error),
     Edit(EditError),
 }
@@ -178,6 +182,7 @@ impl fmt::Display for VaultError {
             Self::NoteType {
                 item_id, message, ..
             } => write!(formatter, "item {item_id}: {message}; nothing was written"),
+            Self::Canvas(error) => fmt::Display::fmt(error, formatter),
             Self::InvalidBase(message) | Self::InvalidSheet(message) => {
                 formatter.write_str(message)
             }
@@ -228,6 +233,7 @@ impl VaultError {
             Self::NoteType { code, .. } => code,
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",
+            Self::Canvas(error) => error.code(),
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Io(error) if sealed::is_damaged(error) => "damaged_state",

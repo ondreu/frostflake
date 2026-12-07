@@ -474,6 +474,14 @@ svg.graph { width: 100%; flex: 1; min-height: 420px; max-height: 78vh; backgroun
 span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-file:hover { text-decoration: underline; }
 .canvas-node.link a { color: var(--accent-ink, var(--accent)); overflow-wrap: anywhere; }
+.canvas-node[tabindex] { cursor: move; }
+.canvas-node[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.canvas-node.moving { opacity: .85; box-shadow: var(--shadow-lg, var(--shadow)); }
+.canvas-resize { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, var(--line-2, var(--line)) 50%); border-bottom-right-radius: 9px; }
+.canvas-text-editor { position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none;
+  padding: 12px 14px; border: 0; border-radius: 9px; font: inherit; background: var(--panel); color: var(--ink); }
+.canvas-hint { margin: 0; color: var(--muted); font-size: 13px; }
 .canvas-edges { position: absolute; overflow: visible; pointer-events: none; }
 .canvas-edge { color: var(--muted); }
 .canvas-edge path { fill: none; stroke: currentColor; stroke-width: 2.5; }
