@@ -57,6 +57,11 @@ docker compose up -d --build
 ```
 
 Run every `docker compose` command in `deploy/sync-server/`, where `.env` is.
+The server and Caddy share a private network (`172.30.80.0/24`), where
+Caddy has the fixed address `172.30.80.2`. The server trusts only that
+address to forward client addresses (`--trusted-proxy`), so rate limits
+apply per device and not to everyone at once. If that subnet is taken on
+your host, change it and Caddy's address together in `compose.yaml`.
 The Compose project is named `pkm-sync`, so its volumes are
 `pkm-sync_sync-data` and so on. The container's entry point is
 `pkm-sync-server /data`, so admin commands below read
