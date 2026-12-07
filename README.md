@@ -44,7 +44,7 @@ Last updated: December 7, 2026.
 | Desktop, Linux | `apps/desktop` (Tauri) | Testing | Window tests in `scripts/desktop_checks.sh` |
 | Desktop, Windows | `apps/desktop` | In progress (20%) | Cross-builds; not yet run on Windows |
 | Web | `apps/web` | Testing | OPFS and IndexedDB stores; Chromium, Firefox, WebKit runs |
-| Android | `apps/desktop` (Tauri mobile) | In progress (30%) | Spike edits on an emulator; welcome and sync not yet |
+| Android | `apps/desktop` (Tauri mobile) | In progress (30%) | Welcome screen and app-storage vaults built into an APK; emulator smoke blocked on KVM/SVM |
 | MCP server for agents | `crates/pkm-mcp` | Operational | Read, search, batch writes with preview, audit |
 
 ### Sync
