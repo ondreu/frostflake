@@ -196,6 +196,7 @@ try {
   const conflicts = conflictStore(() => host.listConflicts());
   void conflicts.refresh();
   Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });
+  Object.defineProperty(spike, "host", { value: host, enumerable: true });
   root.render(
     <Editor host={host} subtitle={subtitle}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}

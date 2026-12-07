@@ -31,10 +31,12 @@ export const tauriHost: NoteHost = {
   async compareConflict(copy) {
     const result = await invoke<{ copy_revision: string; note_revision: string | null; comparison: string | null }>(
       "compare_conflict", { copy });
-    const parsed = result.comparison === null ? null : JSON.parse(result.comparison) as { lines?: ConflictComparison["lines"] };
+    const parsed = result.comparison === null ? null : JSON.parse(result.comparison) as { lines?: ConflictComparison["lines"]; unrelated?: boolean };
     return {
       copy_revision: result.copy_revision, note_revision: result.note_revision,
       text: parsed !== null, lines: parsed?.lines ?? null,
+      // Only a note at the path can be unrelated (an orphan compares with "").
+      unrelated: result.note_revision !== null && parsed?.unrelated === true,
     };
   },
   resolveConflict: (copy, copyRevision, keep, noteRevision) =>

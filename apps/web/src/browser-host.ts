@@ -24,6 +24,28 @@ function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
 
 /** A note host backed by browser storage and the shared core compiled to WebAssembly. */
 export function browserHost(core: Core, store: NoteStore, onWrite: () => void = () => {}): NoteHost {
+  /**
+   * The file an orphan copy's note was probably renamed or moved to. Files
+   * with the copy's extension outside hidden folders are read (at most
+   * 5,000); the shared core applies the rest of the rule.
+   */
+  const movedNote = async (copy: string, bytes: Uint8Array, paths: string[]) => {
+    const extension = (path: string) => /\.[^./]*$/.exec(path.split("/").pop()!)?.[0].toLowerCase() ?? "";
+    const wanted = extension(copy);
+    const conflicted = new Set(core.conflicts(paths).map((item) => item.copy));
+    const candidates: [string, Uint8Array][] = [];
+    for (const path of paths) {
+      if (candidates.length >= 5000) break;
+      if (path === copy || conflicted.has(path) || extension(path) !== wanted
+        || path.split("/").some((part) => part.startsWith(".")) || path.startsWith("Conflicts/Resolved/")) continue;
+      try {
+        candidates.push([path, (await store.read(path)).bytes]);
+      } catch {
+        // Gone since it was listed.
+      }
+    }
+    return candidates.length ? core.movedNote(copy, bytes, candidates) : null;
+  };
   return {
     async capabilities() {
       return { write: true, batch: false, recover: false, search: false };
@@ -74,7 +96,13 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
       return core.resolveLink(await this.listPaths(), source, target);
     },
     async listConflicts() {
-      return core.conflicts(await store.list());
+      const paths = await store.list();
+      const copies = core.conflicts(paths);
+      for (const copy of copies.filter((item) => !item.note_exists)) {
+        const moved = await movedNote(copy.copy, (await store.read(copy.copy)).bytes, paths);
+        if (moved) copy.moved_to = moved;
+      }
+      return copies;
     },
     async compareConflict(copy) {
       const path = core.conflicts([copy])[0]?.note;
@@ -90,11 +118,13 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
       };
       const [noteText, copyText] = [note ? text(note.bytes) : "", text(copied.bytes)];
       const comparable = noteText !== null && copyText !== null;
+      const compared = comparable ? core.compare(noteText, copyText) : null;
       return {
         copy_revision: copied.revision,
         note_revision: note?.revision ?? null,
         text: comparable,
-        lines: comparable ? core.compare(noteText, copyText) : null,
+        lines: compared?.lines ?? null,
+        unrelated: note ? core.kinship(note.bytes, copied.bytes) === "unrelated" : false,
       };
     },
     async resolveConflict(copy, copyRevision, keep, noteRevision) {
@@ -116,6 +146,10 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
       };
       if (keep === "restore") {
         if (note) throw failed("note_exists", "The note exists; keep it or use the copy instead.");
+        const moved = await movedNote(copy, copied.bytes, [...paths]);
+        if (moved) {
+          throw failed("conflict_note_moved", `The note seems to be at ${moved} now, renamed or moved; restoring the copy would duplicate it, so nothing was written.`);
+        }
         await guard(() => store.renameIf(copy, path, copyRevision));
         onWrite();
         return { note_revision: copyRevision };
@@ -125,6 +159,9 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
       }
       if (note && (keep === "copy" || noteRevision !== undefined) && note.revision !== noteRevision) {
         throw stale(note.revision);
+      }
+      if (keep === "copy" && core.kinship(note!.bytes, copied.bytes) === "unrelated") {
+        throw failed("conflict_note_replaced", "The note at this path shares almost no text with the copy, so it may be a different note; nothing was written.");
       }
       const name = copy.split("/").pop()!;
       const dot = name.lastIndexOf(".");

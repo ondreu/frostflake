@@ -74,16 +74,30 @@ function Review({ host, conflict, canWrite, busy, open, onResolved }: {
         : comparison.lines === null
           ? <p className="notice">These files are too long to compare here. Open both to compare them.</p>
           : <Comparison lines={comparison.lines} />)}
+      {comparison?.unrelated && (
+        <p className="notice">
+          The note now at {conflict.note} shares almost no text with the copy, so it may be a different note that
+          took its name. Use the copy is off so that note is not replaced. Open both to check; keeping the note
+          moves the copy to Conflicts/Resolved.
+        </p>
+      )}
+      {conflict.moved_to && comparison?.note_revision == null && (
+        <p className="notice">
+          {conflict.note} seems to be at {conflict.moved_to} now, renamed or moved. Restore is off so the note is
+          not there twice. Open both to bring over what you need, then move the copy to Conflicts/Resolved.
+        </p>
+      )}
       <div className="conflict-actions">
         {comparison?.note_revision != null ? (
           <>
             <button type="button" disabled={disabled} onClick={() => void resolve("note")}>Keep the note</button>
-            <button type="button" className="secondary" disabled={disabled}
-              onClick={() => void resolve("copy")}>Use the copy</button>
+            <button type="button" className="secondary"
+              onClick={() => void resolve("copy")} disabled={disabled || comparison?.unrelated === true}>Use the copy</button>
           </>
         ) : comparison && (
           <>
-            <button type="button" disabled={disabled} onClick={() => void resolve("restore")}>Restore as the note</button>
+            <button type="button" disabled={disabled || Boolean(conflict.moved_to)}
+              onClick={() => void resolve("restore")}>Restore as the note</button>
             <button type="button" className="secondary" disabled={disabled} onClick={() => void resolve("note")}>
               Move to Conflicts/Resolved
             </button>
@@ -92,6 +106,11 @@ function Review({ host, conflict, canWrite, busy, open, onResolved }: {
         <button type="button" className="secondary" disabled={busy} onClick={() => open(conflict.copy)}>Open the copy</button>
         {conflict.note_exists && (
           <button type="button" className="secondary" disabled={busy} onClick={() => open(conflict.note)}>Open the note</button>
+        )}
+        {!conflict.note_exists && conflict.moved_to && (
+          <button type="button" className="secondary" disabled={busy} onClick={() => open(conflict.moved_to!)}>
+            Open {conflict.moved_to}
+          </button>
         )}
       </div>
       {!canWrite && <p className="instruction">This app opened the vault read-only, so nothing can be changed here.</p>}
@@ -128,7 +147,8 @@ export function ConflictReview({ host, store, canWrite, busy, open, onChanged }:
           <li key={conflict.copy}>
             <button type="button" className="conflict-name" aria-expanded={selected === conflict.copy}
               onClick={() => setSelected(selected === conflict.copy ? null : conflict.copy)}>
-              <span>{conflict.note_exists ? conflict.note : `${conflict.note} (no longer exists)`}</span>
+              <span>{conflict.note_exists ? conflict.note
+                : conflict.moved_to ? `${conflict.note} (now ${conflict.moved_to}?)` : `${conflict.note} (no longer exists)`}</span>
               <small>{conflict.copy}</small>
             </button>
             {selected === conflict.copy && (

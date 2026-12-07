@@ -143,6 +143,12 @@ pub enum VaultError {
     Canvas(pkm_core::canvas::CanvasError),
     /// The file is not a conflict copy that sync or the mesh made.
     NotAConflictCopy,
+    /// The note of a conflict copy is gone, and a file that looks like it
+    /// is at this path: restoring the copy would duplicate the note.
+    ConflictNoteMoved(String),
+    /// The note at a conflict copy's path shares almost no text with the
+    /// copy, so it may be a different note: its bytes are not replaced.
+    ConflictNoteReplaced,
     Io(io::Error),
     Edit(EditError),
 }
@@ -191,6 +197,15 @@ impl fmt::Display for VaultError {
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
             Self::NotAConflictCopy => formatter
                 .write_str("this file is not a conflict copy; its name has no (conflict …) part"),
+            Self::ConflictNoteMoved(path) => write!(
+                formatter,
+                "the note seems to be at {path} now, renamed or moved; restoring the copy would \
+                 duplicate it, so nothing was written"
+            ),
+            Self::ConflictNoteReplaced => formatter.write_str(
+                "the note at this path shares almost no text with the copy, so it may be a \
+                 different note; nothing was written",
+            ),
             Self::InvalidBase(message) | Self::InvalidSheet(message) => {
                 formatter.write_str(message)
             }
@@ -239,6 +254,8 @@ impl VaultError {
             Self::InvalidReason => "invalid_reason",
             Self::MoveUnavailable => "move_unavailable",
             Self::NotAConflictCopy => "not_a_conflict_copy",
+            Self::ConflictNoteMoved(_) => "conflict_note_moved",
+            Self::ConflictNoteReplaced => "conflict_note_replaced",
             Self::NoteType { code, .. } => code,
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",

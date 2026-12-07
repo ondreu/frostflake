@@ -654,6 +654,53 @@ async function scenario(kind, url, workspace) {
   }
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // Iris's review: a copy is matched to its note by path. A note renamed
+  // since (Pump.md, now Work/Pump service.md) is not restored a second
+  // time, and a different note that took the path (Ideas.md) is not
+  // replaced by the copy; the host refuses both even when asked directly,
+  // writing nothing. Keeping the note stays possible.
+  const pumpNote = encode("# Pump\n\nCheck the seal.\nOrder filters.\nCall Ana.\n");
+  const pumpCopyText = encode("# Pump\n\nCheck the seal and valve.\nOrder filters.\nCall Ana.\n");
+  const garden = encode("# Garden\n\nWater the beans.\nCut the hedge.\nBuy seeds.\n");
+  const RENAMED = "Work/Pump service.md";
+  const pumpOrphan = "Pump (conflict 3f9edc47).md";
+  const ideasCopy = "Ideas (conflict 3f9edc47).md";
+  const identity = [[RENAMED, pumpNote], [pumpOrphan, pumpCopyText], ["Ideas.md", garden], [ideasCopy, pumpCopyText]];
+  for (const [path, bytes] of identity) await putExternal(page, path, bytes);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  dialog = await openSync();
+  await dialog.getByRole("heading", { name: "2 changes to review" }).waitFor();
+  await review(pumpOrphan).getByText(`Pump.md (now ${RENAMED}?)`).waitFor();
+  await review(pumpOrphan).locator(".conflict-name").click();
+  await review(pumpOrphan).getByText(`Pump.md seems to be at ${RENAMED} now, renamed or moved.`, { exact: false }).waitFor();
+  assert.ok(await review(pumpOrphan).getByRole("button", { name: "Restore as the note" }).isDisabled());
+  assert.ok(await review(pumpOrphan).getByRole("button", { name: `Open ${RENAMED}` }).isEnabled());
+  await review(ideasCopy).locator(".conflict-name").click();
+  await review(ideasCopy).getByText("shares almost no text with the copy", { exact: false }).waitFor();
+  assert.ok(await review(ideasCopy).getByRole("button", { name: "Use the copy" }).isDisabled());
+  const refusals = await page.evaluate(async ([pumpOrphan, ideasCopy]) => {
+    const { host } = window.pkmSpike;
+    const codes = [];
+    for (const [copy, keep] of [[pumpOrphan, "restore"], [ideasCopy, "copy"]]) {
+      const compared = await host.compareConflict(copy);
+      await host.resolveConflict(copy, compared.copy_revision, keep, compared.note_revision ?? undefined)
+        .then(() => codes.push("resolved"), (error) => codes.push(error.code));
+    }
+    return codes;
+  }, [pumpOrphan, ideasCopy]);
+  assert.deepEqual(refusals, ["conflict_note_moved", "conflict_note_replaced"]);
+  for (const [path, bytes] of identity) await waitForBytes(page, path, bytes);
+  assert.ok(!(await page.evaluate(() => window.pkmSpike.store.list())).includes("Pump.md"));
+  await review(ideasCopy).getByRole("button", { name: "Keep the note" }).click();
+  await dialog.getByText(`Kept Ideas.md. The copy's version is in Conflicts/Resolved/${ideasCopy}.`).waitFor();
+  await waitForBytes(page, "Ideas.md", garden);
+  await page.keyboard.press("Escape");
+  for (const path of [RENAMED, pumpOrphan, "Ideas.md", `Conflicts/Resolved/${ideasCopy}`]) {
+    await page.evaluate((path) => window.pkmSpike.store.remove(path), path);
+  }
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   // An Excalidraw note is drawn read-only from its packed data; images are
   // named as not shown; there is no text editor; nothing is written.
   const DRAWING = "Data/Pump.excalidraw.md";

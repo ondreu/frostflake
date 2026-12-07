@@ -54,6 +54,12 @@ const noCore: Core = {
   compare() {
     throw new Error("the sync worker does not compare notes");
   },
+  kinship() {
+    throw new Error("the sync worker does not compare notes");
+  },
+  movedNote() {
+    throw new Error("the sync worker does not list conflicts");
+  },
 };
 
 let runner: Promise<SyncRunner> | null = null;

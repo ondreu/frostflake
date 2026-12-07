@@ -119,6 +119,21 @@ assert.equal(callRaw("pkm_conflicts", "{}")[0], 5);
 assert.deepEqual(callRaw("pkm_compare", "﻿# Plan\r\nCheck the pump.\r\n", "# Plan\nCheck the valve.\n"), [0, { lines: [
   { side: "same", text: "# Plan" }, { side: "note", text: "Check the pump." }, { side: "copy", text: "Check the valve." },
 ] }]);
+const pump = "# Pump\n\nCheck the seal.\nOrder filters.\nCall Ana.\n";
+const pumpCopy = "# Pump\n\nCheck the seal and valve.\nOrder filters.\nCall Ana.\n";
+const garden = "# Garden\n\nWater the beans.\nCut the hedge.\nBuy seeds.\n";
+assert.ok(callRaw("pkm_compare", garden, pumpCopy)[1].unrelated);
+assert.deepEqual(callRaw("pkm_kinship", garden, pumpCopy), [0, { kinship: "unrelated" }]);
+assert.deepEqual(callRaw("pkm_kinship", pump, pumpCopy), [0, { kinship: "related" }]);
+assert.deepEqual(callRaw("pkm_kinship", "a", "b"), [0, { kinship: "unknown" }]);
+// An orphan copy's note found under its new name, by the shared rule.
+const movedHeader = (candidates) => JSON.stringify({ copy: "Pump (conflict 3f9edc47).md", copy_len: new TextEncoder().encode(pumpCopy).length,
+  candidates: candidates.map(([path, text]) => [path, new TextEncoder().encode(text).length]) });
+const movedCase = [["Garden.md", garden], ["Work/Pump service.md", pump], ["Conflicts/Resolved/Pump.md", pump]];
+assert.deepEqual(callRaw("pkm_moved_note", movedHeader(movedCase), pumpCopy + movedCase.map(([, text]) => text).join("")),
+  [0, { moved_to: "Work/Pump service.md" }]);
+assert.deepEqual(callRaw("pkm_moved_note", movedHeader([["Garden.md", garden]]), pumpCopy + garden), [0, { moved_to: null }]);
+assert.equal(callRaw("pkm_moved_note", movedHeader([["Garden.md", garden]]), pumpCopy)[0], 5);
 // The note graph: a resolved link, a ghost, and the JSON shape native tests check.
 assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", text: "[[B]] [[C]]" }, { path: "C.md", text: "" }] })),
   [0, {

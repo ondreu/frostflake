@@ -303,3 +303,92 @@ fn a_client_without_write_scope_there_cannot_resolve() {
     assert_eq!(error.code(), "out_of_scope");
     assert!(root.path().join(SERVER_COPY).exists());
 }
+
+/// Iris's review of the built conflict review: a copy is matched to its
+/// note by path, so a note renamed since must not be restored a second
+/// time, and a different note that took the path must not be replaced.
+#[test]
+fn a_renamed_or_replaced_note_is_not_restored_or_replaced() {
+    const PUMP: &str = "# Pump\n\nCheck the seal.\nOrder filters.\nCall Ana.\n";
+    const PUMP_COPY: &str = "# Pump\n\nCheck the seal and valve.\nOrder filters.\nCall Ana.\n";
+    const PUMP_ORPHAN: &str = "Pump (conflict 3f9edc47).md";
+    const GARDEN: &str = "# Garden\n\nWater the beans.\nCut the hedge.\nBuy seeds.\n";
+    const REUSED_COPY: &str = "Ideas (conflict 3f9edc47).md";
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("Work")).unwrap();
+    // Pump.md was renamed on the other device; its copy names the old path.
+    fs::write(root.path().join("Work/Pump service.md"), PUMP).unwrap();
+    fs::write(root.path().join(PUMP_ORPHAN), PUMP_COPY).unwrap();
+    // Ideas.md was deleted and another note took its name.
+    fs::write(root.path().join("Ideas.md"), GARDEN).unwrap();
+    fs::write(root.path().join(REUSED_COPY), PUMP_COPY).unwrap();
+    // A plain orphan with nothing like it stays restorable.
+    fs::write(
+        root.path().join("Lone (conflict 3f9edc47).md"),
+        "# Lone\n\nA\nB\nC\n",
+    )
+    .unwrap();
+    let vault = Vault::open(root.path()).unwrap();
+
+    let copies = vault.conflict_copies().unwrap();
+    let moved: Vec<(&str, Option<&str>)> = copies
+        .iter()
+        .map(|copy| (copy.copy.as_str(), copy.moved_to.as_deref()))
+        .collect();
+    assert_eq!(
+        moved,
+        [
+            (REUSED_COPY, None),
+            ("Lone (conflict 3f9edc47).md", None),
+            (PUMP_ORPHAN, Some("Work/Pump service.md")),
+        ]
+    );
+    let before = walk(root.path());
+
+    let error = vault
+        .resolve_conflict(PUMP_ORPHAN, revision(PUMP_COPY), Resolution::RestoreNote)
+        .unwrap_err();
+    assert!(
+        matches!(&error, VaultError::ConflictNoteMoved(path) if path == "Work/Pump service.md")
+    );
+    assert_eq!(error.code(), "conflict_note_moved");
+    let error = vault
+        .resolve_conflict(
+            REUSED_COPY,
+            revision(PUMP_COPY),
+            Resolution::UseCopy {
+                note_revision: revision(GARDEN),
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(error, VaultError::ConflictNoteReplaced));
+    assert_eq!(error.code(), "conflict_note_replaced");
+    assert_eq!(walk(root.path()), before, "a refused review writes nothing");
+
+    // Keeping the note (the copy to the resolved folder) stays possible,
+    // and so does restoring an orphan with no likeness elsewhere.
+    vault
+        .resolve_conflict(
+            REUSED_COPY,
+            revision(PUMP_COPY),
+            Resolution::KeepNote {
+                note_revision: Some(revision(GARDEN)),
+            },
+        )
+        .unwrap();
+    vault
+        .resolve_conflict(
+            "Lone (conflict 3f9edc47).md",
+            revision("# Lone\n\nA\nB\nC\n"),
+            Resolution::RestoreNote,
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read(root.path().join("Lone.md")).unwrap(),
+        b"# Lone\n\nA\nB\nC\n"
+    );
+    assert_eq!(
+        fs::read(root.path().join("Ideas.md")).unwrap(),
+        GARDEN.as_bytes()
+    );
+}

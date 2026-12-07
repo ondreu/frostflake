@@ -27,6 +27,8 @@ type Exports = {
   pkm_graph(ptr: number, len: number): number;
   pkm_conflicts(ptr: number, len: number): number;
   pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
+  pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
+  pkm_moved_note(headerPtr: number, headerLen: number, bytesPtr: number, bytesLen: number): number;
 };
 
 export type EditResult =
@@ -94,8 +96,15 @@ export type Core = {
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
   /** The conflict copies among `paths`, by the same naming rule as native devices. */
   conflicts(paths: string[]): ConflictCopy[];
-  /** The lines of a note and its conflict copy, marked by version; null when too long. */
-  compare(note: string, copy: string): ComparedLine[] | null;
+  /**
+   * The lines of a note and its conflict copy, marked by version (null when
+   * too long), and whether they share too little to be one note.
+   */
+  compare(note: string, copy: string): { lines: ComparedLine[] | null; unrelated: boolean };
+  /** Whether a note and its copy look like one note, by the shared rule. */
+  kinship(note: Uint8Array, copy: Uint8Array): "related" | "unrelated" | "unknown";
+  /** Among `candidates`, the note an orphan copy's note was probably renamed to. */
+  movedNote(copy: string, bytes: Uint8Array, candidates: [string, Uint8Array][]): string | null;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -225,8 +234,28 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const inputs = [new TextEncoder().encode(note), new TextEncoder().encode(copy)];
       const status = withInputs(inputs, ([np, nl, cp, cl]) => wasm.pkm_compare(np, nl, cp, cl));
       if (status !== 0) throw { message: "The versions could not be compared." };
-      const output = JSON.parse(new TextDecoder().decode(result())) as { lines?: ComparedLine[] };
-      return output.lines ?? null;
+      const output = JSON.parse(new TextDecoder().decode(result())) as { lines?: ComparedLine[]; unrelated?: boolean };
+      return { lines: output.lines ?? null, unrelated: output.unrelated === true };
+    },
+    kinship(note, copy) {
+      const status = withInputs([note, copy], ([np, nl, cp, cl]) => wasm.pkm_kinship(np, nl, cp, cl));
+      if (status !== 0) throw { message: "The versions could not be compared." };
+      return (JSON.parse(new TextDecoder().decode(result())) as { kinship: "related" | "unrelated" | "unknown" }).kinship;
+    },
+    movedNote(copy, bytes, candidates) {
+      const header = new TextEncoder().encode(JSON.stringify({
+        copy, copy_len: bytes.length, candidates: candidates.map(([path, data]) => [path, data.length]),
+      }));
+      const joined = new Uint8Array(bytes.length + candidates.reduce((sum, [, data]) => sum + data.length, 0));
+      joined.set(bytes);
+      let at = bytes.length;
+      for (const [, data] of candidates) {
+        joined.set(data, at);
+        at += data.length;
+      }
+      const status = withInputs([header, joined], ([hp, hl, bp, bl]) => wasm.pkm_moved_note(hp, hl, bp, bl));
+      if (status !== 0) throw { message: "The conflict copies could not be listed." };
+      return (JSON.parse(new TextDecoder().decode(result())) as { moved_to: string | null }).moved_to;
     },
     planCanvasEdit(source, edit) {
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];

@@ -127,7 +127,14 @@ export interface NoteHost {
 }
 
 /** A conflict copy and the note it belongs to. */
-export type ConflictCopy = { copy: string; note: string; note_exists: boolean; copy_revision?: string; note_revision?: string };
+/**
+ * A conflict copy and its note. `moved_to`, when the note is gone, names the
+ * one file that looks like it now (renamed or moved), so restoring the copy
+ * would duplicate it.
+ */
+export type ConflictCopy = {
+  copy: string; note: string; note_exists: boolean; copy_revision?: string; note_revision?: string; moved_to?: string;
+};
 
 /** One line of a comparison: in both versions, only in the note, or only in the copy. */
 export type ComparedLine = { side: "same" | "note" | "copy"; text: string };
@@ -135,9 +142,11 @@ export type ComparedLine = { side: "same" | "note" | "copy"; text: string };
 /**
  * A copy beside its note. `text` is false when either is not UTF-8 text
  * (an image, a PDF); `lines` is null then, or when the files are too long.
+ * `unrelated` is true when the note now at the path shares almost no text
+ * with the copy, so it may be a different note: the copy is not used then.
  */
 export type ConflictComparison = {
-  copy_revision: string; note_revision: string | null; text: boolean; lines: ComparedLine[] | null;
+  copy_revision: string; note_revision: string | null; text: boolean; lines: ComparedLine[] | null; unrelated?: boolean;
 };
 
 /** Where a link leads: a vault path and, optionally, a heading or block in it. */

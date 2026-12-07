@@ -408,6 +408,68 @@ pub fn compare(note: &[u8], copy: &[u8]) -> (i32, String) {
     }
 }
 
+/// Whether a note and its conflict copy look like one note
+/// ([`pkm_core::compare::kinship`]): `{"kinship": "related" | "unrelated"
+/// | "unknown"}`.
+pub fn kinship(note: &[u8], copy: &[u8]) -> (i32, String) {
+    use pkm_core::compare::Kinship;
+    let kinship = match pkm_core::compare::kinship(note, copy) {
+        Kinship::Related(_) => "related",
+        Kinship::Unrelated(_) => "unrelated",
+        Kinship::Unknown => "unknown",
+    };
+    (
+        status::OK,
+        serde_json::json!({ "kinship": kinship }).to_string(),
+    )
+}
+
+/// Where the note of an orphan conflict copy probably went
+/// ([`pkm_core::compare::moved_note`]). `header` is JSON
+/// `{"copy": path, "candidates": [[path, length], ...]}`; `bytes` holds the
+/// copy's bytes, then each candidate's in order. Candidates that the
+/// shared rule does not allow are skipped. Result: `{"moved_to": path}`
+/// or `{"moved_to": null}`.
+pub fn moved_note(header: &[u8], bytes: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Header {
+        copy: String,
+        copy_len: usize,
+        candidates: Vec<(String, usize)>,
+    }
+    let invalid = || {
+        (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        )
+    };
+    let Ok(header) = serde_json::from_slice::<Header>(header) else {
+        return invalid();
+    };
+    let Some(copy) = bytes.get(..header.copy_len) else {
+        return invalid();
+    };
+    let mut at = header.copy_len;
+    let mut candidates = Vec::with_capacity(header.candidates.len());
+    for (path, len) in &header.candidates {
+        let Some(candidate) = at.checked_add(*len).and_then(|end| bytes.get(at..end)) else {
+            return invalid();
+        };
+        at += len;
+        if pkm_core::compare::moved_candidate(&header.copy, copy.len() as u64, path, *len as u64) {
+            candidates.push((path.as_str(), candidate));
+        }
+    }
+    if at != bytes.len() {
+        return invalid();
+    }
+    let moved = pkm_core::compare::moved_note(copy, candidates);
+    (
+        status::OK,
+        serde_json::json!({ "moved_to": moved }).to_string(),
+    )
+}
+
 thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -712,6 +774,42 @@ pub unsafe extern "C" fn pkm_graph(ptr: *const u8, len: usize) -> i32 {
 pub unsafe extern "C" fn pkm_conflicts(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = conflicts(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Whether a note (first input) and its conflict copy (second input)
+/// look like one note.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_kinship(
+    note_ptr: *const u8,
+    note_len: usize,
+    copy_ptr: *const u8,
+    copy_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe { kinship(input(note_ptr, note_len), input(copy_ptr, copy_len)) };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Where the note of an orphan conflict copy went; see [`moved_note`].
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_moved_note(
+    header_ptr: *const u8,
+    header_len: usize,
+    bytes_ptr: *const u8,
+    bytes_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) =
+        unsafe { moved_note(input(header_ptr, header_len), input(bytes_ptr, bytes_len)) };
     set_result(json.into_bytes());
     code
 }

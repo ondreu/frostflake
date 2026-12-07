@@ -14,6 +14,7 @@ use std::{
 use cap_std::fs::Dir;
 use pkm_core::{
     EditError, Revision,
+    compare::{Kinship, kinship, moved_candidate, moved_candidate_path, moved_note},
     paths::{RESOLVED_FOLDER, conflict_note},
 };
 use serde::Serialize;
@@ -26,6 +27,8 @@ use crate::{
 };
 
 const REASON: Option<&str> = Some("conflict reviewed");
+/// At most this many files are read in that search.
+const MOVED_MAX_CANDIDATES: usize = 5_000;
 
 /// A conflict copy among the files this client may read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -40,6 +43,11 @@ pub struct ConflictCopy {
     /// The note's revision, when it exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_revision: Option<String>,
+    /// When the note is gone: the one file that looks like it now, so it
+    /// was probably renamed or moved ([`pkm_core::compare::moved_note`]).
+    /// Restoring the copy would then duplicate it, so that is refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
 }
 
 /// What to keep when resolving a conflict copy.
@@ -121,11 +129,57 @@ impl Vault {
                     note_exists: note_revision.is_some(),
                     note_revision,
                     note,
+                    moved_to: None,
                 })
             })
             .collect();
         copies.sort_by(|a, b| a.copy.cmp(&b.copy));
+        for copy in copies.iter_mut().filter(|copy| !copy.note_exists) {
+            let (dir, name) = self.file_location(&copy.copy)?;
+            let bytes = load_bytes(&dir, name)?.0;
+            copy.moved_to = self.moved_note(&copy.copy, &bytes, &files)?;
+        }
         Ok(copies)
+    }
+
+    /// The file that the note of conflict copy `copy` (holding `bytes`)
+    /// was probably renamed or moved to: among readable files with the
+    /// same extension that are not conflict copies, the one closest match.
+    fn moved_note(
+        &self,
+        copy: &str,
+        bytes: &[u8],
+        files: &[(String, Revision)],
+    ) -> Result<Option<String>, VaultError> {
+        let size = bytes.len() as u64;
+        let mut candidates: Vec<(&str, Vec<u8>)> = Vec::new();
+        for (path, _) in files {
+            if candidates.len() >= MOVED_MAX_CANDIDATES {
+                break;
+            }
+            if !moved_candidate_path(copy, path) || self.check_read(Path::new(path)).is_err() {
+                continue;
+            }
+            let Ok((dir, name)) = self.file_location(path) else {
+                continue;
+            };
+            let Ok(metadata) = dir.symlink_metadata(name) else {
+                continue;
+            };
+            if !moved_candidate(copy, size, path, metadata.len()) {
+                continue;
+            }
+            if let Ok((candidate, _)) = load_bytes(&dir, name) {
+                candidates.push((path, candidate));
+            }
+        }
+        Ok(moved_note(
+            bytes,
+            candidates
+                .iter()
+                .map(|(path, bytes)| (*path, bytes.as_slice())),
+        )
+        .map(str::to_owned))
     }
 
     /// Resolves the conflict copy `copy`, still at `copy_revision`, in one
@@ -178,6 +232,9 @@ impl Vault {
                         "the note exists; keep it or use the copy instead",
                     )
                     .into());
+                }
+                if let Some(moved_to) = self.moved_note(copy, &copy_bytes, &self.sync_list()?)? {
+                    return Err(VaultError::ConflictNoteMoved(moved_to));
                 }
                 let (note_dir, note_name) = self.sync_location(&note)?;
                 self.audited(
@@ -239,6 +296,9 @@ impl Vault {
                     .into());
                 };
                 check(&old, note_revision)?;
+                if let Kinship::Unrelated(_) = kinship(&old, &copy_bytes) {
+                    return Err(VaultError::ConflictNoteReplaced);
+                }
                 let (note_dir, note_name) = self.file_location(&note)?;
                 // 1. The note's version goes to the resolved folder.
                 let (resolved_dir, resolved) = self.free_resolved(copy)?;
