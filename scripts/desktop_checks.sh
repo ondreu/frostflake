@@ -22,7 +22,8 @@ step "build"
 npm --prefix apps/desktop run build
 cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
 cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
-desktop=apps/desktop/src-tauri/target/debug/pkm-desktop
+# The desktop crate is its own workspace; CARGO_TARGET_DIR moves its output.
+desktop="${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/debug/pkm-desktop"
 
 if [[ -z "${DISPLAY:-}" ]]; then
   Xvfb :97 -screen 0 1280x900x24 >/dev/null 2>&1 &

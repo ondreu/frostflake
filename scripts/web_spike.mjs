@@ -903,6 +903,13 @@ async function scenario(kind, url, workspace) {
   });
   const watchBlocked = (message) => { if (/example\.invalid.*Content Security Policy/.test(message.text())) blocked.push(message.text()); };
   page.on("console", watchBlocked);
+  // Any other policy message is the app's own: the built app's policy must not
+  // refuse anything while the embed renders and goes full screen.
+  const appViolations = [];
+  const watchApp = (message) => {
+    if (/Content Security Policy|Refused to/i.test(message.text()) && !/example\.invalid/.test(message.text())) appViolations.push(message.text());
+  };
+  page.on("console", watchApp);
   await putExternal(page, EMBED, encode(`# Embed\n\n\`\`\`artefact\n${embedHtml}\n\`\`\`\n`));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
@@ -927,6 +934,8 @@ async function scenario(kind, url, workspace) {
   assert.equal(await full.evaluate((button) => button === document.activeElement), true, "focus returns to the button");
   await page.waitForTimeout(300);
   page.off("console", watchBlocked);
+  page.off("console", watchApp);
+  assert.deepEqual(appViolations, [], "no content security policy violation from the app while the embed renders");
   await page.unroute("https://example.invalid/**");
   assert.deepEqual(requested, [], "no request to example.invalid left the browser");
   assert.ok(blocked.length >= 1, "the frame's policy blocked the image");

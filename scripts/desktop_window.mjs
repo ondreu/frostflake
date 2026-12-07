@@ -262,6 +262,39 @@ try {
   await rm(join(vault, "Data"), { recursive: true });
   assert.deepEqual(await files(vault), original);
 
+  // HTML embeds and table full screen, under the desktop's own CSP (tauri.conf.json).
+  // The synthetic note sits in its own folder, removed again below.
+  const FRAMES = "Embeds/Frames.md";
+  const framesText = "# Frames\n\n```artefact\n<p id=\"x\">Hello embed</p><script>document.body.dataset.ran='yes'</script>\n```\n\n"
+    + "| Part | Qty |\n|---|---|\n| Valve | 2 |\n| Pump | 1 |\n";
+  await mkdir(join(vault, "Embeds"));
+  await writeFile(join(vault, FRAMES), encode(framesText));
+  await window.goTo(FRAMES);
+  await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await window.until("return document.querySelector('.preview iframe[title=\"HTML embed\"]') !== null");
+  const frame = await window.css('.preview iframe[title="HTML embed"]');
+  assert.equal(await window.call("GET", `/element/${frame}/attribute/sandbox`), "", "the frame has an empty sandbox");
+  // Inside the frame: the HTML shows, and its script did not run.
+  await window.call("POST", "/frame", { id: { [ELEMENT]: frame } });
+  await window.until("return document.querySelector('#x')?.textContent === 'Hello embed'");
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(await window.run("return document.body.hasAttribute('data-ran')"), false, "the frame's script did not run");
+  await window.call("POST", "/frame", { id: null });
+  // Full screen opens the frame as a dialog; Escape closes it.
+  await window.click(await window.find("xpath", "//figure[contains(@class, 'artefact')]//button[normalize-space()='Full screen']"));
+  await window.until("return document.querySelector('[role=dialog][aria-label=\"HTML embed\"]') !== null");
+  await window.type(await window.find("xpath", "//div[@role='dialog'][@aria-label='HTML embed']//button[normalize-space()='Close']"), ESCAPE);
+  await window.until("return document.querySelector('[role=dialog][aria-label=\"HTML embed\"]') === null");
+  // A Markdown table's full screen: a read-only grid with its cells; Close shuts it.
+  await window.click(await window.find("xpath", "//div[contains(@class, 'table-tools')]/button[normalize-space()='Full screen']"));
+  await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody td')].map((cell) => cell.textContent)"),
+    ["Valve", "2", "Pump", "1"]);
+  await window.click(await window.find("xpath", "//div[@role='dialog'][@aria-label='Table']//button[normalize-space()='Close']"));
+  await window.until("return document.querySelector('[role=dialog][aria-label=Table]') === null");
+  await rm(join(vault, "Embeds"), { recursive: true });
+  assert.deepEqual(await files(vault), original);
+
   // Open the BOM and CRLF note and replace a selected range with typed English text.
   await window.goTo(DAILY);
   await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
