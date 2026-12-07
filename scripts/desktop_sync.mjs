@@ -270,8 +270,10 @@ try {
   // The pill can read Synced before the round that sends the review starts.
   for (let tries = 0; ; tries += 1) {
     syncLaptop();
-    if ((await readFile(join(laptop, DAILY))).equals(desktopVersion)) break;
-    assert.ok(tries < 40, "the laptop did not receive the reviewed note");
+    const note = await readFile(join(laptop, DAILY)).catch(() => null);
+    const review = await readFile(join(laptop, resolved)).catch(() => null);
+    if (note?.equals(desktopVersion) && review?.equals(encode(daily))) break;
+    assert.ok(tries < 40, "the laptop did not receive the reviewed note and its resolved copy");
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   assert.deepEqual(await readFile(join(laptop, resolved)), encode(daily));
