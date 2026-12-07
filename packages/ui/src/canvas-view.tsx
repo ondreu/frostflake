@@ -34,15 +34,32 @@ function ColorField({ color, onChange }: { color: string | undefined; onChange: 
   );
 }
 
-/** A label input that saves on Enter or when it loses focus. */
+/**
+ * A label input that saves on Enter or when it loses focus. While the user
+ * types, the file's label does not replace the text (a save in flight lands
+ * later), and a label is never saved twice.
+ */
 function LabelField({ label, onSave }: { label: string; onSave: (label: string) => void }) {
   const [text, setText] = useState(label);
-  useEffect(() => setText(label), [label]);
+  /** Typed and not saved yet. */
+  const typing = useRef(false);
+  /** The label last saved, or the file's label last shown. */
+  const shown = useRef(label);
+  useEffect(() => {
+    shown.current = label;
+    if (!typing.current) setText(label);
+  }, [label]);
   return (
     <label className="canvas-field">
       Label
-      <input aria-label="Label" value={text} onChange={(event) => setText(event.currentTarget.value)}
-        onBlur={() => { if (text !== label) onSave(text); }}
+      <input aria-label="Label" value={text}
+        onChange={(event) => { typing.current = true; setText(event.currentTarget.value); }}
+        onBlur={() => {
+          typing.current = false;
+          if (text === shown.current) return;
+          shown.current = text;
+          onSave(text);
+        }}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
     </label>
   );

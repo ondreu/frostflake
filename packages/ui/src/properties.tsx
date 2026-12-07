@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Json, Properties, PropertyEdit } from "./host";
 import { Icon } from "./icons";
 import { dateLink, relativeDate } from "./units";
@@ -25,23 +25,47 @@ function text(value: Json): string {
   return value === null ? "" : String(value);
 }
 
-/** A text field that writes on Enter or when it loses focus, and reverts on Escape. */
+/**
+ * A text field that writes on Enter or when it loses focus, and reverts on
+ * Escape. While the user types, the file's value does not replace the draft:
+ * a save still in flight (or any other save of the card) must not drop it.
+ */
 function TextField({ label, value, type = "text", onCommit }: {
   label: string; value: string; type?: "text" | "number" | "date"; onCommit: (value: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  const commit = () => { if (draft !== value) onCommit(draft); };
+  /** Typed and not committed yet. */
+  const typing = useRef(false);
+  /** The value last committed, or the file's value last shown: never sent twice. */
+  const shown = useRef(value);
+  useEffect(() => {
+    shown.current = value;
+    if (!typing.current) setDraft(value);
+  }, [value]);
+  const send = (next: string) => {
+    if (next === shown.current) return;
+    shown.current = next;
+    onCommit(next);
+  };
+  const commit = () => {
+    typing.current = false;
+    send(draft);
+  };
   return (
     <input className="prop-input" aria-label={label} type={type} value={draft}
       onChange={(event) => {
+        typing.current = true;
         setDraft(event.currentTarget.value);
-        if (type === "date" && event.currentTarget.value) onCommit(event.currentTarget.value);
+        if (type === "date" && event.currentTarget.value) send(event.currentTarget.value);
       }}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") { event.preventDefault(); commit(); }
-        if (event.key === "Escape") { event.preventDefault(); setDraft(value); }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          typing.current = false;
+          setDraft(shown.current);
+        }
       }} />
   );
 }

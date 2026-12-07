@@ -161,6 +161,29 @@ async function waitForBytes(page, path, expected) {
   }
 }
 
+// Holds every store write until window.releaseEdit() is called, so a test can
+// type while a save is still in flight.
+async function holdWrites(page) {
+  await page.evaluate(() => {
+    const store = window.pkmSpike.store;
+    const edit = store.edit.bind(store);
+    const held = new Promise((resolve) => { window.releaseEdit = resolve; });
+    store.edit = async (request) => { await held; return edit(request); };
+  });
+}
+
+// Waits until the stored text of a file satisfies `ready`, and returns it.
+async function waitForStored(page, path, ready) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const bytes = await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.read(path)).bytes), path);
+    const text = new TextDecoder().decode(Uint8Array.from(bytes));
+    if (ready(text)) return text;
+    if (Date.now() >= deadline) throw new Error(`${path} never reached the expected text; last: ${JSON.stringify(text)}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 // The live preview: click a unit, type, finish with Escape.
 async function previewEdit(page, unitText, typed) {
   await page.locator(".preview .unit", { hasText: unitText }).first().click();
@@ -922,6 +945,150 @@ async function scenario(kind, url, workspace) {
   }, GATED);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  {
+  // Held writes on every other editable surface: a save still in flight when
+  // the user types on must not drop that text, in the same editor or another.
+  // Each scenario reloads first, so its store wrapper starts clean.
+  const HELD_PROPS = "Data/Held properties.md";
+  const heldProps = "---\ntitle: First\nstatus: open\n---\n\n# Held properties\n\nBody.\n";
+  const HELD_TEXT = "Data/Held text.md";
+  const heldTextSource = "# Plan\n\nFirst paragraph.\n\nSecond paragraph.\n";
+  const HELD_SHEET = "Data/Held parts.csv";
+  const heldSheetSource = "Item;Qty\r\nValve;2\r\nPump;1\r\n";
+  const HELD_ONE = "Data/Held base one.md";
+  const HELD_TWO = "Data/Held base two.md";
+  const HELD_CANVAS = "Data/Held plan.canvas";
+  const heldCanvas = JSON.stringify({
+    nodes: [
+      { id: "a", type: "text", text: "Alpha", x: 0, y: 0, width: 250, height: 60 },
+      { id: "b", type: "text", text: "Beta", x: 320, y: 0, width: 250, height: 60 },
+    ],
+    edges: [{ id: "e", fromNode: "a", toNode: "b", label: "see" }],
+  }, null, 2) + "\n";
+  const HELD_FILES = [HELD_PROPS, HELD_TEXT, HELD_SHEET, HELD_ONE, HELD_TWO, HELD_CANVAS];
+  await putExternal(page, HELD_PROPS, encode(heldProps));
+  await putExternal(page, HELD_TEXT, encode(heldTextSource));
+  await putExternal(page, HELD_SHEET, encode(heldSheetSource));
+  await putExternal(page, HELD_ONE, encode("---\nstatus: open\n---\n\nOne.\n"));
+  await putExternal(page, HELD_TWO, encode("---\nstatus: open\n---\n\nTwo.\n"));
+  await putExternal(page, HELD_CANVAS, encode(heldCanvas));
+  // Properties card: a commit still in flight, then typing on in the same field
+  // and then in another one.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, HELD_PROPS, "preview");
+  await holdWrites(page);
+  const status = page.getByLabel("status", { exact: true });
+  const title = page.getByLabel("title", { exact: true });
+  await status.fill("done");
+  await status.press("Enter");
+  await page.keyboard.type("ly");
+  await title.click();
+  await title.fill("Second");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForStored(page, HELD_PROPS, (text) => text.includes("status: donely"));
+  assert.equal(await title.inputValue(), "Second", "the typed title survives the save");
+  assert.equal(await status.inputValue(), "donely", "the typed status survives the save");
+  await title.press("Enter");
+  await waitForBytes(page, HELD_PROPS, encode(heldProps.replace("status: open", "status: donely").replace("title: First", "title: Second")));
+  // Preview paragraph and heading: typing on while the save is held.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, HELD_TEXT, "preview");
+  await holdWrites(page);
+  const editor = page.getByLabel("Edit Markdown");
+  await page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "First paragraph." }).click();
+  await editor.fill("First paragraph, edited.");
+  await page.waitForTimeout(900);
+  await page.keyboard.type(" And more.");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForStored(page, HELD_TEXT, (text) => text.includes("First paragraph, edited."));
+  assert.equal(await editor.inputValue(), "First paragraph, edited. And more.", "the typed paragraph survives the save");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, HELD_TEXT, encode(heldTextSource.replace("First paragraph.", "First paragraph, edited. And more.")));
+  await holdWrites(page);
+  await page.locator('.preview .unit[data-unit="heading"]').click();
+  await editor.fill("# Plan v2");
+  await page.waitForTimeout(900);
+  await page.keyboard.type(" final");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForStored(page, HELD_TEXT, (text) => text.includes("# Plan v2"));
+  assert.equal(await editor.inputValue(), "# Plan v2 final", "the typed heading survives the save");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, HELD_TEXT, encode(heldTextSource
+    .replace("First paragraph.", "First paragraph, edited. And more.").replace("# Plan", "# Plan v2 final")));
+  // Sheet: a cell's save is in flight while the next cell is typed in.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, HELD_SHEET);
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Grid" }).click();
+  await page.getByRole("grid", { name: "Sheet" }).waitFor();
+  await holdWrites(page);
+  await page.locator('[data-row="1"][data-column="1"]').dblclick();
+  await page.getByLabel("Cell B2").fill("3");
+  await page.getByLabel("Cell B2").press("Enter");
+  await page.keyboard.type("Gasket");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForStored(page, HELD_SHEET, (text) => text.includes("Valve;3"));
+  assert.equal(await page.getByLabel("Cell B3").inputValue(), "Gasket", "the typed cell survives the save");
+  await page.keyboard.press("Enter");
+  await waitForBytes(page, HELD_SHEET, encode("Item;Qty\r\nValve;3\r\nPump;Gasket\r\n"));
+  // Bases: one cell's save is in flight while another cell is typed in.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "All notes" }).click();
+  const baseGrid = page.locator("table.base-grid");
+  await baseGrid.waitFor();
+  await holdWrites(page);
+  await baseGrid.getByLabel(`Edit status of ${HELD_ONE}`).focus();
+  await page.keyboard.press("Enter");
+  await baseGrid.getByLabel(`status of ${HELD_ONE}`, { exact: true }).fill("done");
+  await page.keyboard.press("Enter");
+  await baseGrid.getByLabel(`Edit status of ${HELD_TWO}`).focus();
+  await page.keyboard.press("Enter");
+  const two = baseGrid.getByLabel(`status of ${HELD_TWO}`, { exact: true });
+  await two.fill("later");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForStored(page, HELD_ONE, (text) => text.includes("status: done"));
+  assert.equal(await two.inputValue(), "later", "the typed cell survives the save");
+  await two.press("Enter");
+  await waitForBytes(page, HELD_TWO, encode("---\nstatus: later\n---\n\nTwo.\n"));
+  // Canvas: a card's text saved on blur while the next card is typed in; then
+  // an edge label saved on Enter while more is typed into it.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, HELD_CANVAS);
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Canvas" }).click();
+  const board = page.getByRole("region", { name: "Canvas" });
+  await board.locator('.canvas-node[data-id="b"]').waitFor();
+  await holdWrites(page);
+  await board.locator('.canvas-node[data-id="a"]').dblclick();
+  await board.getByLabel("Card text").fill("Alpha one");
+  await board.locator('.canvas-node[data-id="b"]').dblclick();
+  await board.getByLabel("Card text").fill("Beta two");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForStored(page, HELD_CANVAS, (text) => text.includes("Alpha one"));
+  assert.equal(await board.getByLabel("Card text").inputValue(), "Beta two", "the typed card text survives the save");
+  await board.getByLabel("Card text").press("Control+Enter");
+  await waitForStored(page, HELD_CANVAS, (text) => text.includes('"Beta two"'));
+  await holdWrites(page);
+  await board.locator('.canvas-edge[data-id="e"]').focus();
+  await board.getByLabel("Label", { exact: true }).fill("see it");
+  await board.getByLabel("Label", { exact: true }).press("Enter");
+  await board.getByLabel("Label", { exact: true }).click();
+  await page.keyboard.type(" soon");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForStored(page, HELD_CANVAS, (text) => text.includes('"see it"'));
+  assert.equal(await board.getByLabel("Label", { exact: true }).inputValue(), "see it soon", "the typed label survives the save");
+  await board.getByLabel("Label", { exact: true }).press("Enter");
+  await waitForBytes(page, HELD_CANVAS, encode(heldCanvas
+    .replace('"text": "Alpha"', '"text": "Alpha one"')
+    .replace('"text": "Beta"', '"text": "Beta two"')
+    .replace('"label": "see"', '"label": "see it soon"')));
+  for (const path of HELD_FILES) await page.evaluate((file) => window.pkmSpike.store.remove(file), path);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  }
   // HTML embeds: an artefact fence is a sandboxed frame. Its script does not
   // run (the app's title is unchanged), its image is never requested, and
   // Full screen opens the same frame. Escape closes it and focus returns.

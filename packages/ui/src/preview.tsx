@@ -674,9 +674,11 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
   const shown = (list: Unit[]) => list
     .filter((unit) => unit.kind !== "bom" && unit.kind !== "blank")
     .map((unit) => (
-      // A table keeps its key when its cells change: a save of the table must
-      // not remount the cell editor that is open in it and drop its text.
-      <div key={unit.kind === "table" ? String(unit.start) : `${unit.start}:${unit.hash}`}
+      // A table and the properties card keep their keys when their content
+      // changes: a save must not remount the open editor in them and drop its
+      // text. The card has one frontmatter unit, at the start of the note.
+      <div key={unit.kind === "table" ? String(unit.start)
+        : unit.kind === "frontmatter" ? "frontmatter" : `${unit.start}:${unit.hash}`}
         className={`unit k-${unit.kind}`} data-unit={unit.kind}
         data-start={unit.start} tabIndex={editable(unit) ? 0 : undefined}
         title={editable(unit) ? "Click to edit" : undefined}
