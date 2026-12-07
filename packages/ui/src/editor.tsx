@@ -3,6 +3,7 @@ import { errorMessage, type Capabilities, type NoteHost, type Snapshot } from ".
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
 import { Icon } from "./icons";
+import { Preview } from "./preview";
 import { Shell } from "./shell";
 
 export type PanelContext = {
@@ -48,6 +49,7 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [status, setStatus] = useState("");
+  const [view, setView] = useState<"preview" | "source">("preview");
 
   useEffect(() => {
     void host.capabilities().then(setCapabilities, (error) => setStatus(errorMessage(error)));
@@ -182,6 +184,10 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
             <Icon name="file" /><span>{noteName(note.path)}</span>
           </span>
           <span className="grow" />
+          <div className="seg" role="group" aria-label="View">
+            <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>Preview</button>
+            <button type="button" aria-pressed={view === "source"} onClick={() => setView("source")}>Source</button>
+          </div>
         </>
       )}
       context={panels?.(context)}
@@ -206,7 +212,11 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
               <span aria-hidden="true"><Icon name="refresh" /></span>Reload latest version
             </button>
           </div>
-          <div className={canWrite ? "editor with-replacement" : "editor"}>
+          {view === "preview" && (
+            <Preview key={note.path} host={host} note={note} canWrite={canWrite}
+              onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} openPath={(next) => void openPath(next)} />
+          )}
+          {view === "source" && <div className={canWrite ? "editor with-replacement" : "editor"}>
             <label>
               Markdown
               <textarea key={note.path + ":" + note.revision} value={source}
@@ -236,7 +246,7 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
                 </div>
               </form>
             )}
-          </div>
+          </div>}
         </section>
       )}
     </Shell>

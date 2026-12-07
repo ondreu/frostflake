@@ -106,6 +106,9 @@ async function openNote(window, path) {
   await window.click(await window.button("Open"));
   await window.until("return document.querySelector('.note-header h2')?.textContent === arguments[0]"
     + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
+  // The byte-range tools live in the source view.
+  await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
+  await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
 }
 
 async function replace(window, text, replacement) {

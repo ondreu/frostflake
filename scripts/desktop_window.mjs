@@ -137,6 +137,14 @@ async function files(directory) {
   return result;
 }
 
+const ESCAPE = "\uE00C";
+
+/** Shows the source view with the byte-range tools. */
+async function sourceView(window) {
+  await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
+  await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
+}
+
 async function select(window, text) {
   const field = await window.css(".editor textarea[readonly]");
   await window.run(`
@@ -191,11 +199,28 @@ try {
   await window.type(await window.css("form.open-note input"), DAILY);
   await window.click(await window.button("Open"));
   await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  // The live preview opens first; rendering it writes nothing.
+  await window.until("return document.querySelectorAll('.preview [data-unit]').length === 5");
   assert.deepEqual(await files(vault), original);
+
+  // Typing in the live preview (units from the core's note_blocks command)
+  // writes one byte patch: the BOM, CRLF, and every other byte stay.
+  await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
+  await window.until("return document.querySelector(\"textarea[aria-label='Edit Markdown']\") !== null");
+  const unitField = await window.css("textarea[aria-label='Edit Markdown']");
+  await window.run("arguments[0].setSelectionRange(arguments[0].value.length, arguments[0].value.length)", { [ELEMENT]: unitField });
+  await window.type(unitField, " Then lunch.");
+  await window.type(unitField, ESCAPE);
+  let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
+  await window.until("return document.querySelector('p.status').textContent === 'Saved.'"
+    + " && !document.querySelector(\"textarea[aria-label='Edit Markdown']\")");
+  assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
+
+  await sourceView(window);
   await select(window, "plan the review");
   await window.type(await window.css(".replacement textarea"), "outline the weekly review with Zoë");
   assert.equal(await save(window), "Change saved.");
-  let daily = fixture[DAILY].replace("plan the review", "outline the weekly review with Zoë");
+  daily = daily.replace("plan the review", "outline the weekly review with Zoë");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
   const afterSave = await files(vault);
   for (const path of Object.keys(original).filter((path) => path !== DAILY)) assert.equal(afterSave[path], original[path]);
@@ -304,6 +329,7 @@ try {
   await mover.type(await mover.css("form.open-note input"), SOURCES);
   await mover.click(await mover.button("Open"));
   await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await sourceView(mover);
   await mover.type(await mover.find("xpath", "//form[contains(@class, 'move-note')]//input"), RENAMED);
   await mover.click(await mover.button("Preview move"));
   const planned = await mover.until(`

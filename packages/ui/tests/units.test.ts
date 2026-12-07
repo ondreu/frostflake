@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  applyPatch, diff, findUnit, hunks, inline, lineEnding, properties, sessionPatch, sliceBytes, tableCells, taskToggle,
+  utf8Length, visible, type Unit,
+} from "../src/units.ts";
+
+/** Applies a patch to a whole note (bytes from 0). */
+function apply(source: string, patch: ReturnType<typeof sessionPatch>) {
+  assert.ok(patch);
+  return applyPatch(source, 0, patch);
+}
+
+test("a session patch touches only the changed bytes and keeps other line endings", () => {
+  const note = "# Plan\r\n\r\nFirst line\r\nsecond Zoë line\nthird\r\n";
+  const at = utf8Length("# Plan\r\n\r\n");
+  const base = note.slice("# Plan\r\n\r\n".length);
+  // Typed in the visible text: one word changed, one line added.
+  const edited = visible(base).replace("second Zoë", "second Zoë 👩‍👩‍👧").replace("third", "third\nfourth");
+  const patch = sessionPatch(at, base, edited, lineEnding(base));
+  const after = apply(note, patch);
+  assert.equal(after, "# Plan\r\n\r\nFirst line\r\nsecond Zoë 👩‍👩‍👧 line\nthird\r\nfourth\r\n");
+  // Only the changed span differs; the LF line kept its LF.
+  assert.ok(patch!.startByte > at);
+  assert.equal(sliceBytes(after, 0, patch!.startByte), sliceBytes(note, 0, patch!.startByte));
+});
+
+test("no change, or retyping the same text, sends nothing", () => {
+  assert.equal(sessionPatch(0, "a\r\nb\r\n", "a\nb\n", "\r\n"), null);
+  assert.equal(sessionPatch(5, "", "", "\n"), null);
+});
+
+test("duplicate lines with different endings keep their own endings (Iris's case)", () => {
+  const base = "a\r\nx\r\nx\nc\r\n";
+  const patch = sessionPatch(0, base, "A\nx\nx\nC\n", "\r\n");
+  assert.equal(apply(base, patch), "A\r\nx\r\nx\nC\r\n");
+  // An inserted line between duplicates: only the new line is new.
+  const inserted = sessionPatch(0, base, "a\nx\nnew\nx\nc\n", "\r\n");
+  assert.equal(apply(base, inserted), "a\r\nx\r\nnew\r\nx\nc\r\n");
+  // No final newline stays without one.
+  assert.equal(apply("a\r\nb", sessionPatch(0, "a\r\nb", "A\nb\nD", "\r\n")), "A\r\nb\r\nD");
+});
+
+test("hunks are exact and keep surrogate pairs whole", () => {
+  assert.deepEqual(hunks("abcdef", "aXcdeY"), [{ start: 1, end: 2, text: "X" }, { start: 5, end: 6, text: "Y" }]);
+  assert.deepEqual(hunks("same", "same"), []);
+  for (const [before, after] of [["a😀b", "a😃b"], ["😀😀", "😀😃"], ["x👩‍👩‍👧y", "x👩‍👩‍👦y"]]) {
+    for (const hunk of hunks(before, after)) {
+      assert.ok(!/^[\uDC00-\uDFFF]/.test(before.slice(hunk.start)) || hunk.start === before.length, JSON.stringify(hunk));
+      assert.ok(!/^[\uDC00-\uDFFF]/.test(before.slice(hunk.end)) || hunk.end === before.length, JSON.stringify(hunk));
+    }
+  }
+});
+
+test("deleting across a CRLF removes both bytes", () => {
+  const base = "one\r\ntwo\r\n";
+  const patch = sessionPatch(0, base, "onetwo\n", "\r\n");
+  assert.equal(apply(base, patch), "onetwo\r\n");
+  assert.deepEqual(patch, { startByte: 3, endByte: 5, replacement: "" });
+});
+
+test("the diff never splits a surrogate pair", () => {
+  const change = diff("a👩b", "a👨b");
+  assert.equal(change.text.length, 2);
+  assert.equal(change.end - change.start, 2);
+  const tail = diff("x😀", "x😃");
+  assert.equal(tail.text, "😃");
+});
+
+test("a task toggle is one byte, and a unit is found again by its hash", () => {
+  assert.deepEqual(taskToggle({ offset: 13, checked: true }), { startByte: 13, endByte: 14, replacement: " " });
+  assert.deepEqual(taskToggle({ offset: 3, checked: false }), { startByte: 3, endByte: 4, replacement: "x" });
+  const unit = (start: number, hash: string): Unit => ({
+    kind: "paragraph", start, end: start + 1, content_start: start, content_end: start + 1,
+    level: 0, ordered: false, task: null, hash,
+  });
+  const units = [unit(0, "a"), unit(10, "b"), unit(40, "b")];
+  assert.equal(findUnit(units, "b", 35)?.start, 40);
+  assert.equal(findUnit(units, "c", 0), null);
+});
+
+test("inline Markdown renders for display only", () => {
+  assert.deepEqual(inline("a **b** `c*` [[Note|n]] #tag [l](https://x.y) ==m=="), [
+    { t: "text", text: "a " },
+    { t: "strong", children: [{ t: "text", text: "b" }] },
+    { t: "text", text: " " },
+    { t: "code", text: "c*" },
+    { t: "text", text: " " },
+    { t: "wikilink", target: "Note", label: "n" },
+    { t: "text", text: " " },
+    { t: "tag", tag: "tag" },
+    { t: "text", text: " " },
+    { t: "link", href: "https://x.y", children: [{ t: "text", text: "l" }] },
+    { t: "text", text: " " },
+    { t: "mark", children: [{ t: "text", text: "m" }] },
+  ]);
+  // Not markup: snake_case words, a lone star, a heading-like number.
+  assert.deepEqual(inline("snake_case_word 2 * 3 #1"), [{ t: "text", text: "snake_case_word 2 * 3 #1" }]);
+  assert.deepEqual(inline("a  \nb"), [{ t: "text", text: "a" }, { t: "br" }, { t: "text", text: "b" }]);
+});
+
+test("comments and inline fields", () => {
+  assert.deepEqual(inline("Review [due:: 2026-12-06] %% private %% (prio:: high)"), [
+    { t: "text", text: "Review " },
+    { t: "field", key: "due", value: "2026-12-06" },
+    { t: "text", text: " " },
+    { t: "comment", text: "private" },
+    { t: "text", text: " " },
+    { t: "field", key: "prio", value: "high" },
+  ]);
+});
+
+test("table cells and properties", () => {
+  assert.deepEqual(tableCells("| a | b \\| c |"), ["a", "b | c"]);
+  assert.deepEqual(properties("title: Plan\r\ntags:\r\n  - a\r\n  - b\r\n"), [["title", "Plan"], ["tags", "a, b"]]);
+});
+
+test("random edits: the patched note reads as typed, and kept lines keep their endings", () => {
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31);
+  const pieces = ["a", "Zoë", "👩‍👩‍👧", " ", "\n", "\r\n", "x", "line"];
+  for (let round = 0; round < 3000; round += 1) {
+    let base = "";
+    for (let k = next() % 12; k > 0; k -= 1) base += pieces[next() % pieces.length];
+    let edited = visible(base);
+    for (let k = 1 + (next() % 3); k > 0; k -= 1) {
+      const chars = Array.from(edited);
+      const at = next() % (chars.length + 1);
+      const cut = Math.min(chars.length - at, next() % 3);
+      chars.splice(at, cut, ...(next() % 2 ? [pieces[next() % 5].replace("\r\n", "\n")] : []));
+      edited = chars.join("");
+    }
+    const prefix = "﻿head\r\n";
+    const at = utf8Length(prefix);
+    const patch = sessionPatch(at, base, edited, "\r\n");
+    const result = patch ? applyPatch(prefix + base, 0, patch) : prefix + base;
+    assert.equal(visible(result.slice(prefix.length)), edited, JSON.stringify({ base, edited }));
+    assert.ok(result.startsWith(prefix));
+    // Same bytes as one patch per hunk, applied from the last.
+    let separate = base;
+    for (const hunk of hunks(visible(base), edited).reverse()) {
+      const index = (v: number) => { let s2 = 0, r = 0; while (s2 < v && r < base.length) { r += base.startsWith("\r\n", r) ? 2 : 1; s2 += 1; } return r; };
+      separate = separate.slice(0, index(hunk.start)) + hunk.text.replace(/\n/g, "\r\n") + separate.slice(index(hunk.end));
+    }
+    assert.equal(result.slice(prefix.length), separate, JSON.stringify({ base, edited }));
+    // A line kept whole keeps its own ending when it is the only line of
+    // its content on both sides.
+    for (const line of visible(base).split("\n").slice(0, -1)) {
+      if (!line || visible(base).split("\n").filter((l) => l === line).length !== 1) continue;
+      if (edited.split("\n").filter((l) => l === line).length !== 1) continue;
+      if (!edited.includes(line + "\n")) continue;
+      const own = new RegExp(`(?:^|\\n)${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\r\\n|\\n)`).exec(base)?.[1];
+      const now = new RegExp(`(?:^|\\n)${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\r\\n|\\n)`).exec(result.slice(prefix.length))?.[1];
+      if (own && now) assert.equal(now, own, JSON.stringify({ base, edited, result, line }));
+    }
+  }
+});

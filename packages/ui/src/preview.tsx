@@ -1,0 +1,432 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { errorMessage, type NoteHost, type Snapshot } from "./host";
+import {
+  applyPatch, inline, lineEnding, properties, safeHref, sessionPatch, tableCells, taskToggle, utf8Length, visible,
+  type Inline, type Patch, type Unit,
+} from "./units";
+
+/**
+ * The part of the note being edited: its original bytes (`base`, raw, at
+ * byte `start`) and what the user typed. The textarea shows `draft`;
+ * `lead` and `tail` are line endings around it that are part of the edit
+ * but not shown (the unit's final line ending, or the blank line before an
+ * appended paragraph).
+ */
+type Session = {
+  start: number;
+  base: string;
+  lead: string;
+  draft: string;
+  tail: string;
+  eol: "\n" | "\r\n";
+  appended: boolean;
+  /** Edited in monospace: code, tables, properties, HTML. */
+  raw: boolean;
+};
+
+const RAW_KINDS = new Set(["fence", "indented_code", "table", "frontmatter", "html", "reference"]);
+
+export type PreviewProps = {
+  host: NoteHost;
+  note: Snapshot;
+  canWrite: boolean;
+  /** A write went through, or the latest version was read. */
+  onNote: (note: Snapshot) => void;
+  onStatus: (text: string) => void;
+  onRecovery: (id: string) => void;
+  openPath: (path: string) => void;
+};
+
+/** How long typing pauses before a draft is saved. */
+const SAVE_AFTER_MS = 700;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/** The visible blank line(s) an appended paragraph needs before it. */
+function appendLead(source: string): string {
+  const text = visible(source.replace(/^﻿/, ""));
+  if (!text) return "";
+  if (text.endsWith("\n\n")) return "";
+  return text.endsWith("\n") ? "\n" : "\n\n";
+}
+
+/** The byte offset of the copy of `base` nearest `near`, or null. */
+function locate(source: string, base: string, near: number): number | null {
+  let best: number | null = null;
+  for (let index = source.indexOf(base); index >= 0; index = source.indexOf(base, index + 1)) {
+    const at = utf8Length(source.slice(0, index));
+    if (best === null || Math.abs(at - near) < Math.abs(best - near)) best = at;
+  }
+  return best;
+}
+
+/**
+ * The live-preview editor: the note's units (from the Rust core) render
+ * formatted, and the unit being edited shows its own Markdown. Every save
+ * is one byte patch against the original bytes: bytes outside it, and
+ * line endings of lines the user kept, stay exactly as they were.
+ */
+export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, openPath }: PreviewProps) {
+  const [units, setUnits] = useState<Unit[] | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [lost, setLost] = useState<string | null>(null);
+  const sessionRef = useRef<Session | null>(null);
+  const noteRef = useRef(note);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const timer = useRef<number | undefined>(undefined);
+  noteRef.current = note;
+
+  useEffect(() => {
+    let live = true;
+    host.blocks(note.source).then((next) => live && setUnits(next), (error) => onStatus(errorMessage(error)));
+    return () => { live = false; };
+  }, [host, note.source, onStatus]);
+
+  const bytes = useMemo(() => encoder.encode(note.source), [note.source]);
+  const text = useCallback((start: number, end: number) => decoder.decode(bytes.subarray(start, end)), [bytes]);
+
+  /** One write of the session's draft; returns false when it was not saved. */
+  const write = useCallback(async (current: Session): Promise<boolean> => {
+    if (current.appended && current.draft.trim() === "" && current.base === "") return true;
+    const edited = current.lead + current.draft + current.tail;
+    let start = current.start;
+    let patch = sessionPatch(start, current.base, edited, current.eol);
+    if (!patch) return true;
+    let latest = noteRef.current;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const saved = await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
+        // The session now starts from what was written.
+        const base = applyPatch(current.base, start, patch);
+        const live = sessionRef.current;
+        if (live && live.base === current.base && live.start === start) {
+          sessionRef.current = { ...live, base };
+          setSession(sessionRef.current);
+        }
+        noteRef.current = saved;
+        onNote(saved);
+        if (saved.recovery_id) onRecovery(saved.recovery_id);
+        onStatus("Saved.");
+        return true;
+      } catch (error) {
+        const result = error as { kind?: string; recovery_id?: string } | null;
+        if (result?.kind === "recovery_required" && result.recovery_id) {
+          onRecovery(result.recovery_id);
+          onStatus("Review the saved recovery versions before editing again. Your text is kept below.");
+          setLost(current.draft);
+          return false;
+        }
+        if (result?.kind !== "conflict" || attempt > 0) {
+          onStatus(errorMessage(error));
+          setLost(current.draft);
+          return false;
+        }
+        // Changed elsewhere: rebase when the edited part is unchanged.
+        latest = await host.readNote(latest.path);
+        noteRef.current = latest;
+        const found = current.appended && current.base === ""
+          ? utf8Length(latest.source)
+          : locate(latest.source, current.base, current.start);
+        if (found === null) {
+          onNote(latest);
+          onStatus("This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.");
+          setLost(current.draft);
+          sessionRef.current = null;
+          setSession(null);
+          return false;
+        }
+        start = found;
+        const lead = current.appended && current.base === "" ? appendLead(latest.source) : current.lead;
+        current = { ...current, start, lead };
+        patch = sessionPatch(start, current.base, current.lead + current.draft + current.tail, current.eol);
+        if (!patch) return true;
+        if (sessionRef.current) {
+          sessionRef.current = { ...sessionRef.current, start, lead };
+          setSession(sessionRef.current);
+        }
+      }
+    }
+    return false;
+  }, [host, onNote, onRecovery, onStatus]);
+
+  /** Saves the current draft after earlier saves finished. */
+  const flush = useCallback(() => {
+    window.clearTimeout(timer.current);
+    const run = queue.current.then(() => {
+      const current = sessionRef.current;
+      return current ? write(current) : true;
+    });
+    queue.current = run.catch(() => false);
+    return run;
+  }, [write]);
+
+  // Save on close, reload, or switching away.
+  useEffect(() => {
+    const save = () => { if (sessionRef.current) void flush(); };
+    const hidden = () => { if (document.visibilityState === "hidden") save(); };
+    window.addEventListener("beforeunload", save);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("beforeunload", save);
+      document.removeEventListener("visibilitychange", hidden);
+      save();
+    };
+  }, [flush]);
+
+  function begin(next: Session) {
+    sessionRef.current = next;
+    setSession(next);
+    setLost(null);
+  }
+
+  async function edit(unit: Unit) {
+    if (!canWrite) return;
+    if (sessionRef.current) await finish();
+    const raw = text(unit.start, unit.end);
+    const shown = visible(raw);
+    const tail = shown.endsWith("\n") ? "\n" : "";
+    begin({
+      start: unit.start, base: raw, lead: "", draft: shown.slice(0, shown.length - tail.length), tail,
+      eol: lineEnding(raw, lineEnding(noteRef.current.source)), appended: false, raw: RAW_KINDS.has(unit.kind),
+    });
+  }
+
+  async function append() {
+    if (sessionRef.current) await finish();
+    const source = noteRef.current.source;
+    begin({
+      start: utf8Length(source), base: "", lead: appendLead(source), draft: "", tail: "\n",
+      eol: lineEnding(source), appended: true, raw: false,
+    });
+  }
+
+  async function finish() {
+    await flush();
+    sessionRef.current = null;
+    setSession(null);
+  }
+
+  function change(draft: string) {
+    if (!sessionRef.current) return;
+    sessionRef.current = { ...sessionRef.current, draft };
+    setSession(sessionRef.current);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void flush(), SAVE_AFTER_MS);
+  }
+
+  async function toggle(unit: Unit) {
+    if (!canWrite || !unit.task) return;
+    if (sessionRef.current) await finish();
+    const patch: Patch = taskToggle(unit.task);
+    const current = noteRef.current;
+    try {
+      const saved = await host.editNote({ path: current.path, revision: current.revision, ...patch });
+      noteRef.current = saved;
+      onNote(saved);
+      if (saved.recovery_id) onRecovery(saved.recovery_id);
+      onStatus(unit.task.checked ? "Task reopened." : "Task done.");
+    } catch (error) {
+      const result = error as { kind?: string; recovery_id?: string } | null;
+      if (result?.kind === "conflict") {
+        const latest = await host.readNote(current.path);
+        noteRef.current = latest;
+        onNote(latest);
+        onStatus("The note changed elsewhere. The latest version is shown; tick the task again if it still applies.");
+      } else if (result?.kind === "recovery_required" && result.recovery_id) {
+        onRecovery(result.recovery_id);
+        onStatus("Review the saved recovery versions before editing again.");
+      } else {
+        onStatus(errorMessage(error));
+      }
+    }
+  }
+
+  function clickUnit(unit: Unit, event: MouseEvent) {
+    const target = event.target as HTMLElement;
+    if (target.closest("a, button, input")) return;
+    if (window.getSelection()?.toString()) return; // selecting text to copy
+    void edit(unit);
+  }
+
+  function keyUnit(unit: Unit, event: KeyboardEvent) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void edit(unit);
+    }
+  }
+
+  function renderInline(nodes: Inline[]): ReactNode[] {
+    return nodes.map((node, index) => {
+      switch (node.t) {
+        case "text": return node.text;
+        case "br": return <br key={index} />;
+        case "code": return <code key={index}>{node.text}</code>;
+        case "strong": return <strong key={index}>{renderInline(node.children)}</strong>;
+        case "em": return <em key={index}>{renderInline(node.children)}</em>;
+        case "del": return <del key={index}>{renderInline(node.children)}</del>;
+        case "mark": return <mark key={index}>{renderInline(node.children)}</mark>;
+        case "comment": return <span key={index} className="u-comment" title="Comment">%% {node.text} %%</span>;
+        case "field": return <span key={index} className="u-field"><b>{node.key}</b> {node.value}</span>;
+        case "tag": return <span key={index} className="u-tag">#{node.tag}</span>;
+        case "wikilink": return (
+          <button key={index} type="button" className="wikilink" title={node.target}
+            onClick={() => openPath(/\.md$/i.test(node.target) ? node.target : `${node.target}.md`)}>
+            {node.label}
+          </button>
+        );
+        case "link": {
+          const href = safeHref(node.href);
+          return href
+            ? <a key={index} href={href} target="_blank" rel="noreferrer noopener">{renderInline(node.children)}</a>
+            : <span key={index} className="link-local" title={node.href}>{renderInline(node.children)}</span>;
+        }
+      }
+    });
+  }
+
+  function body(unit: Unit): ReactNode {
+    const content = visible(text(unit.content_start, unit.content_end));
+    switch (unit.kind) {
+      case "heading": {
+        const level = Math.min(6, Math.max(1, unit.level));
+        const Tag = `h${level}` as "h1";
+        return <Tag className="u-heading">{renderInline(inline(content.trim()))}</Tag>;
+      }
+      case "paragraph":
+      case "list_paragraph":
+        return <p>{renderInline(inline(content))}</p>;
+      case "list_item": {
+        const marker = /^\s*(\d+[.)]|[-*+])/.exec(visible(text(unit.start, unit.content_start)))?.[1] ?? "-";
+        return (
+          <div className="u-item">
+            {unit.task
+              ? <input type="checkbox" checked={unit.task.checked} disabled={!canWrite}
+                  aria-label={unit.task.checked ? "Done; reopen the task" : "Mark the task done"}
+                  onChange={() => void toggle(unit)} />
+              : <span className="u-marker" aria-hidden="true">{unit.ordered ? marker : "•"}</span>}
+            <span className={unit.task?.checked ? "u-text done" : "u-text"}>{renderInline(inline(content))}</span>
+          </div>
+        );
+      }
+      case "quote": {
+        const lines = content.split("\n").map((line) => line.replace(/^\s{0,3}> ?/, ""));
+        return <blockquote>{renderInline(inline(lines.join("\n")))}</blockquote>;
+      }
+      case "table": {
+        const rows = content.split("\n");
+        const head = tableCells(rows[0] ?? "");
+        const align = tableCells(rows[1] ?? "").map((cell) =>
+          cell.startsWith(":") && cell.endsWith(":") ? "center" : cell.endsWith(":") ? "right" : undefined);
+        return (
+          <div className="u-table">
+            <table>
+              <thead><tr>{head.map((cell, i) => <th key={i} style={{ textAlign: align[i] }}>{renderInline(inline(cell))}</th>)}</tr></thead>
+              <tbody>
+                {rows.slice(2).map((row, r) => (
+                  <tr key={r}>{tableCells(row).map((cell, i) => (
+                    <td key={i} style={{ textAlign: align[i] }}>{renderInline(inline(cell))}</td>
+                  ))}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      }
+      case "fence": {
+        const lines = content.split("\n");
+        const info = lines[0].replace(/^\s*(`{3,}|~{3,})/, "").trim();
+        const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
+        const code = lines.slice(1, closed ? -1 : undefined).join("\n");
+        return (
+          <figure className="u-code">
+            {info && <figcaption>{info}</figcaption>}
+            <pre><code>{code}</code></pre>
+          </figure>
+        );
+      }
+      case "indented_code":
+        return <figure className="u-code"><pre><code>{content.replace(/^( {4}|\t)/gm, "")}</code></pre></figure>;
+      case "frontmatter": {
+        const props = properties(content);
+        return (
+          <dl className="u-props" aria-label="Properties">
+            {props.length === 0 && <div><dt>Properties</dt><dd className="mono">{content}</dd></div>}
+            {props.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
+          </dl>
+        );
+      }
+      case "rule":
+        return <hr />;
+      case "html":
+      case "reference":
+        return <pre className="u-raw">{content}</pre>;
+      default:
+        return null;
+    }
+  }
+
+  if (!units) return <p className="instruction">Reading the note…</p>;
+  const sessionEnd = session ? session.start + utf8Length(session.base) : 0;
+  const before = session ? units.filter((unit) => unit.end <= session.start) : units;
+  const after = session ? units.filter((unit) => unit.start >= sessionEnd && unit.end > sessionEnd) : [];
+  // An empty unit list after the session (appending at the end) is fine.
+  const shown = (list: Unit[]) => list
+    .filter((unit) => unit.kind !== "bom" && unit.kind !== "blank")
+    .map((unit) => (
+      <div key={`${unit.start}:${unit.hash}`} className={`unit k-${unit.kind}`} data-unit={unit.kind}
+        data-start={unit.start} tabIndex={canWrite ? 0 : undefined}
+        title={canWrite ? "Click to edit" : undefined}
+        onClick={canWrite ? (event) => clickUnit(unit, event) : undefined}
+        onKeyDown={canWrite ? (event) => keyUnit(unit, event) : undefined}
+        style={unit.kind === "list_item" || unit.kind === "list_paragraph"
+          ? { paddingLeft: `calc(10px + ${Math.min(unit.level, 16) * 0.5 + (unit.kind === "list_paragraph" ? 1.6 : 0)}em)` }
+          : undefined}>
+        {body(unit)}
+      </div>
+    ));
+
+  return (
+    <div className="preview">
+      {lost !== null && (
+        <div className="banner" role="alert">
+          <p>Your text was not saved:</p>
+          <pre>{lost}</pre>
+          <div className="actions">
+            <button type="button" className="secondary"
+              onClick={() => void navigator.clipboard?.writeText(lost).then(() => onStatus("Copied."))}>
+              Copy my text
+            </button>
+            <button type="button" className="secondary" onClick={() => setLost(null)}>Dismiss</button>
+          </div>
+        </div>
+      )}
+      {shown(before)}
+      {session && (
+        <div className={session.raw ? "unit editing raw" : "unit editing"}>
+          <textarea aria-label="Edit Markdown" autoFocus spellCheck value={session.draft}
+            rows={Math.max(1, session.draft.split("\n").length)}
+            onChange={(event) => change(event.currentTarget.value)}
+            onBlur={() => void finish()}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }} />
+          <p className="hint">Saved as you type. Esc to finish.</p>
+        </div>
+      )}
+      {shown(after)}
+      {units.every((unit) => unit.kind === "bom" || unit.kind === "blank") && !session && (
+        <p className="instruction">This note is empty.</p>
+      )}
+      {canWrite && !session?.appended && (
+        <button type="button" className="secondary add-text" onClick={() => void append()}>
+          Add text
+        </button>
+      )}
+    </div>
+  );
+}

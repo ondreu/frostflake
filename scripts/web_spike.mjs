@@ -128,10 +128,37 @@ const status = (page) => page.locator("p.status");
 const markdown = (page) => page.getByLabel("Markdown");
 const replacementField = (page) => page.getByLabel("Replacement");
 
-async function openNote(page, path) {
+// Opens a note in the given view: "source" (the byte-range tools) or "preview".
+async function openNote(page, path, view = "source") {
   await page.getByRole("button", { name: path, exact: true }).click();
   await page.getByRole("heading", { name: path, exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
+  const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : "Preview" });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  if (view === "preview") await page.locator(".preview .unit, .preview .instruction").first().waitFor();
+}
+
+// Waits until the stored note has exactly these bytes.
+async function waitForBytes(page, path, expected) {
+  const wanted = Array.from(expected);
+  await page.waitForFunction(async ([path, wanted]) => {
+    const bytes = Array.from((await window.pkmSpike.store.read(path)).bytes);
+    return bytes.length === wanted.length && bytes.every((byte, i) => byte === wanted[i]);
+  }, [path, wanted], { timeout: 10_000 }).catch(async (error) => {
+    const actual = Buffer.from((await exportStore(page))[path]).toString("utf8");
+    throw new Error(`${path} is ${JSON.stringify(actual)}, expected ${JSON.stringify(Buffer.from(expected).toString("utf8"))}: ${error.message}`);
+  });
+}
+
+// The live preview: click a unit, type, finish with Escape.
+async function previewEdit(page, unitText, typed) {
+  await page.locator(".preview .unit", { hasText: unitText }).first().click();
+  const field = page.getByLabel("Edit Markdown");
+  await field.waitFor();
+  await field.press("Control+End");
+  await field.pressSequentially(typed);
+  await field.press("Escape");
+  await field.waitFor({ state: "detached" });
 }
 
 async function importFixture(page) {
@@ -217,7 +244,9 @@ async function scenario(kind, url, workspace) {
 
   // Import, then open and read every note without changing the file set.
   await importFixture(page);
-  for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path);
+  // Every note renders in the live preview without writing anything.
+  for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path, "preview");
+  assert.equal(await page.locator('.preview [data-unit="frontmatter"]').count(), 1, "the survey's properties card");
   const stored = await exportStore(page);
   assert.deepEqual(Object.keys(stored), Object.keys(fixture).sort());
   for (const [path, text] of Object.entries(fixture)) assert.equal(sha256(stored[path]), sha256(encode(text)), path);
@@ -312,16 +341,48 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual((await exportStore(page))[DAILY], agentBytes);
   await mcp.close();
 
+  // The live preview writes byte patches: typing keeps the BOM, CRLF, and
+  // every other byte; a task box is one byte; a stale save rebases when its
+  // unit is unchanged and keeps the text when it is not.
+  let current = agentBytes.toString("utf8");
+  page.once("dialog", (dialog) => dialog.accept()); // discards the source view's stale draft
+  await openNote(page, DAILY, "preview");
+  await previewEdit(page, "Met Zoë", " Then lunch.");
+  current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
+  await waitForBytes(page, DAILY, encode(current));
+  await page.locator('.preview [data-unit="list_item"]', { hasText: "Agent task" }).getByRole("checkbox").click();
+  current = current.replace("- [ ] Agent task", "- [x] Agent task");
+  await waitForBytes(page, DAILY, encode(current));
+  current += "External line.\r\n";
+  await putExternal(otherTab, DAILY, encode(current));
+  await previewEdit(page, "Thursday", " review");
+  current = current.replace("# Thursday\r\n", "# Thursday review\r\n");
+  await waitForBytes(page, DAILY, encode(current));
+  current = current.replace("Then lunch.", "Then dinner.");
+  await putExternal(otherTab, DAILY, encode(current));
+  await previewEdit(page, "Then lunch", " And tea.");
+  await page.getByText("Your text was not saved:").waitFor();
+  assert.deepEqual((await exportStore(page))[DAILY], encode(current));
+  await page.locator(".preview .unit", { hasText: "Then dinner." }).waitFor();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByRole("button", { name: "Add text" }).click();
+  await page.getByLabel("Edit Markdown").pressSequentially("Closing line.");
+  await page.getByLabel("Edit Markdown").press("Escape");
+  current += "\r\nClosing line.\r\n";
+  await waitForBytes(page, DAILY, encode(current));
+  const beforeRace = encode(current);
+  await openNote(page, DAILY);
+
   // Two tabs save against the same revision at once; exactly one wins.
   const racing = await Promise.all([page, otherTab].map((tab, index) => tab.evaluate(
     async ([path, revision, index]) => window.pkmSpike.store.edit({
       path, expectedRevision: revision, startByte: 0, endByte: 0, replacement: `Race ${index}. `,
     }).then((result) => (result.ok ? "applied" : result.error)),
-    [DAILY, sha256(agentBytes), index],
+    [DAILY, sha256(beforeRace), index],
   )));
   assert.deepEqual(racing.sort(), ["applied", "conflict"]);
   const afterRace = (await exportStore(page))[DAILY];
-  assert.equal(afterRace.length, agentBytes.length + "Race 0. ".length);
+  assert.equal(afterRace.length, beforeRace.length + "Race 0. ".length);
 
   // Malformed requests return structured errors without touching the note.
   const rejected = await page.evaluate(async ([path, revision]) => {
