@@ -507,3 +507,11 @@ svg.mermaid { display: block; max-width: 100%; height: auto; margin: 0 auto; fon
 .mermaid-group text { fill: var(--muted); font-size: 12px; }
 .diagram-note { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .u-code .diagram-note { margin: 0 0 8px; padding: 0 12px; }
+
+/* Excalidraw drawings, read-only, drawn with clean lines. */
+.drawing-view { display: flex; flex-direction: column; gap: 10px; }
+.drawing-frame { overflow: auto; max-height: 78vh; padding: 8px; border-radius: 14px; background: var(--panel-2); }
+.drawing-frame.light { background: #ffffff; }
+:root[data-theme="dark"] .drawing-frame.light { filter: invert(93%) hue-rotate(180deg); }
+svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.drawing-frame-label { font-size: 14px; fill: #777; }

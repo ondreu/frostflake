@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -562,6 +562,25 @@ async function scenario(kind, url, workspace) {
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor();
   await waitForBytes(page, CANVAS, encode(withText.replace('"x": 320', '"x": 330')));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), CANVAS);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  // An Excalidraw note is drawn read-only from its packed data; images are
+  // named as not shown; there is no text editor; nothing is written.
+  const DRAWING = "Data/Pump.excalidraw.md";
+  const drawingText = readFileSync(new URL("../packages/ui/tests/fixtures/Pump.excalidraw.md", import.meta.url), "utf8");
+  await putExternal(page, DRAWING, encode(drawingText));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, DRAWING, "source");
+  assert.equal(await page.locator("form.replacement").count(), 0, "a drawing has no text editor");
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Drawing" }).click();
+  const sketch = page.getByRole("img", { name: /^Drawing of 5 elements: Pump, Check seals/ });
+  await sketch.waitFor();
+  assert.equal(await sketch.locator('[data-id="box"] rect').getAttribute("fill"), "#a5d8ff");
+  assert.equal(await sketch.locator('[data-id="arrow"] polygon').count(), 1);
+  assert.match(await page.locator(".drawing-view .notice").textContent(), /Images are not shown/);
+  await waitForBytes(page, DRAWING, encode(drawingText));
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), DRAWING);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   // A Mermaid flowchart is drawn as SVG (no inline styles, so no CSP

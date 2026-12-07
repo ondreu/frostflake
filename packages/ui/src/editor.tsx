@@ -7,6 +7,8 @@ import { Explorer } from "./explorer";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { CanvasView } from "./canvas-view";
+import { isDrawing } from "./excalidraw";
+import { DrawingView } from "./excalidraw-view";
 import { Icon } from "./icons";
 import { Preview } from "./preview";
 import { Shell } from "./shell";
@@ -168,8 +170,10 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
 
   const source = note ? visibleSource(note.source) : "";
   const selectedText = selection ? source.slice(selection.start, selection.end) : "";
-  // A canvas is read-only for now; its JSON is never edited by hand here.
-  const canWriteSource = canWrite && !!note && !isCanvas(note.path);
+  // An Excalidraw drawing (an `.excalidraw.md` note) is read-only here.
+  const drawing = !!note && /\.md$/i.test(note.path) && isDrawing(note.source);
+  // Canvases and drawings are never edited as raw text here.
+  const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
   const canSave = canWriteSource && selection && !busy && !conflict &&
     (selection.start !== selection.end || replacement.length > 0);
 
@@ -247,7 +251,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
                 <Icon name="refresh" /><span className="visually-hidden">Reload latest version</span>
               </button>
               <div className="seg" role="group" aria-label="View">
-                <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>{isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : "Preview"}</button>
+                <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>{isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview"}</button>
                 <button type="button" aria-pressed={view === "source"} onClick={() => setView("source")}>Source</button>
               </div>
             </>
@@ -291,7 +295,8 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
             <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
           )}
-          {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && (
+          {view === "preview" && drawing && <DrawingView key={note.path} source={note.source} />}
+          {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} openPath={(next) => void openPath(next)} />
           )}
