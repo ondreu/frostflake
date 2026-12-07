@@ -375,7 +375,6 @@ async function scenario(kind, url, workspace) {
   // every other byte; a task box is one byte; a stale save rebases when its
   // unit is unchanged and keeps the text when it is not.
   let current = agentBytes.toString("utf8");
-  page.once("dialog", (dialog) => dialog.accept()); // discards the source view's stale draft
   await openNote(page, DAILY, "preview");
   await previewEdit(page, "Met Zoë", " Then lunch.");
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
@@ -420,6 +419,25 @@ async function scenario(kind, url, workspace) {
   current = current.replace("status: draft\r\n", "status: final\r\n");
   await waitForBytes(page, DAILY, encode(current));
   assert.equal(await page.locator(".preview textarea").count(), 0, "no YAML editor");
+
+  // Bases: the automatic view lists every note, typed; a cell edit is one
+  // property edit planned by the core, and a row opens its note.
+  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "All notes" }).click();
+  const grid = page.locator("table.base-grid");
+  await grid.waitFor();
+  assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
+    [DAILY, "Research/Café sources.md", "Inbox/Decomposed accents.md", "Archive/Old survey.md"]);
+  assert.deepEqual(await grid.locator("thead th").allTextContents(), ["Name", "status", "aliases", "tags", "updated"]);
+  const OLD = "Archive/Old survey.md";
+  const oldBytes = (await exportStore(page))[OLD];
+  await grid.getByLabel(`Edit status of ${OLD}`).focus();
+  await page.keyboard.press("Enter");
+  await grid.getByLabel(`status of ${OLD}`, { exact: true }).fill("done");
+  await page.keyboard.press("Enter");
+  await waitForBytes(page, OLD, encode(new TextDecoder().decode(oldBytes).replace("status: archived", "status: done")));
+  await grid.locator(`tr[data-path="${OLD}"] td`, { hasText: "done" }).waitFor();
+  await grid.getByRole("button", { name: "2026-12-05.md" }).click();
+  await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor();
   const beforeRace = encode(current);
   await openNote(page, DAILY);
 

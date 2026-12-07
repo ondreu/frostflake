@@ -386,3 +386,24 @@ button.pill-status { font-weight: 500; max-width: 360px; cursor: pointer; }
 button.pill-status:hover:not(:disabled) { background: var(--panel-3); filter: none; }
 .pill-status { overflow: hidden; text-overflow: ellipsis; }
 .pill-status i { flex: none; }
+
+/* Bases: a table of notes by their properties. */
+.base-view { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.base-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.base-head .seg { flex-wrap: wrap; }
+.base-count { margin: 0; color: var(--muted); font-size: .9em; }
+.base-scroll { overflow: auto; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--panel); }
+.base-grid { border-collapse: separate; border-spacing: 0; width: 100%; font-size: .94em; }
+.base-grid th, .base-grid td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; max-width: 28em; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.base-grid thead th { position: sticky; top: 0; background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: .86em; z-index: 1; }
+.base-grid tbody th[scope="row"] { font-weight: 500; }
+.base-grid td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.base-grid td[tabindex] { cursor: text; }
+.base-grid td[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.base-grid tbody tr:hover td, .base-grid tbody tr:hover th[scope="row"] { background: var(--accent-softer); }
+.base-grid tr.base-group th { background: var(--panel-2); color: var(--ink-2); font-weight: 600; }
+.base-group-count { margin-left: 8px; color: var(--faint); font-weight: 400; }
+.base-open { display: inline-flex; align-items: center; gap: 6px; background: none; padding: 0; color: var(--ink); min-height: 0; }
+.base-open:hover { color: var(--accent-ink); }
+.cell-input { width: 100%; min-height: 0; padding: 2px 6px; font: inherit; }
+.base-unsupported { margin: 0; }

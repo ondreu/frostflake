@@ -197,6 +197,23 @@ pub fn frontmatter_edit(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
+/// Evaluates a base from a JSON request (`pkm_retrieval::bases::QueryRequest`:
+/// the `.base` text or none for the automatic base, the view, the local
+/// wall-clock time, and the notes with their text): the result as JSON, or
+/// `{"message"}` in words with `INVALID_REQUEST`.
+pub fn query_base(request: &[u8]) -> (i32, String) {
+    let Ok(request) = std::str::from_utf8(request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_retrieval::bases::query_json(request) {
+        Ok(json) => (status::OK, json),
+        Err(message) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "message": message }).to_string(),
+        ),
+    }
+}
+
 thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -374,6 +391,18 @@ pub unsafe extern "C" fn pkm_frontmatter_edit(
             input(request_ptr, request_len),
         )
     };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Evaluates a base; the input is the JSON request of [`query_base`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_query_base(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = query_base(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

@@ -199,6 +199,17 @@ try {
   await window.until(`return [...document.querySelectorAll('nav[aria-label="Files"] button')]
     .some((button) => button.title === 'Daily' && button.getAttribute('aria-expanded') !== null)`);
 
+  // Bases: the automatic view, evaluated by the core's query_base command,
+  // lists every note; reading it writes nothing.
+  await window.click(await window.find("xpath", "//nav[@aria-labelledby='bases-heading']//button[normalize-space()='All notes']"));
+  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 4");
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
+    [DAILY, "Research/Café sources.md", "Inbox/Decomposed accents.md", "Archive/Old survey.md"]);
+  const { ok: saved } = await window.invoke("query_base", { base: null, view: 0, nowMs: Date.now(), utcOffsetMinutes: 0 });
+  assert.equal(saved.total, 4);
+  assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "aliases", "status", "tags", "updated"]);
+  assert.deepEqual(await files(vault), original);
+
   // Open the BOM and CRLF note and replace a selected range with typed English text.
   await window.type(await window.css("form.open-note input"), DAILY);
   await window.click(await window.button("Open"));

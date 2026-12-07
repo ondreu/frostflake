@@ -1,0 +1,209 @@
+[
+ {
+  "view": 0,
+  "now_ms": 1796637600000,
+  "notes": [
+   {
+    "path": "Projects/Pump.md",
+    "size": 120,
+    "mtime_ms": 1796551200000,
+    "ctime_ms": 1794045600000,
+    "text": "﻿---\r\ntype: project\r\nstatus: active\r\npriority: 10\r\ndue: 2026-12-01\r\ntags: [work, work/maintenance]\r\n---\r\n# Pump\r\nSee [[Ana]].\r\n"
+   },
+   {
+    "path": "Projects/Valve.md",
+    "size": 80,
+    "mtime_ms": 1795860000000,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\npriority: 2\ndue: 2026-12-20\ndone: true\n---\n# Valve\n#work\n"
+   },
+   {
+    "path": "Projects/Archive/Filter.md",
+    "size": 40,
+    "mtime_ms": null,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\n---\nOld [[Pump]] notes.\n"
+   },
+   {
+    "path": "People/Ana Novák.md",
+    "size": 60,
+    "mtime_ms": 1796378400000,
+    "ctime_ms": null,
+    "text": "---\ntype: person\nrole: Engineer\naliases: [Ana]\n---\nWorks on [[Pump]] with Zoë 👋🏽.\n"
+   },
+   {
+    "path": "Inbox/Idea.md",
+    "size": 20,
+    "mtime_ms": 1796637600000,
+    "ctime_ms": null,
+    "text": "Just text, #idea/later.\n"
+   }
+  ]
+ },
+ {
+  "view": 1,
+  "now_ms": 1796637600000,
+  "notes": [
+   {
+    "path": "Projects/Pump.md",
+    "size": 120,
+    "mtime_ms": 1796551200000,
+    "ctime_ms": 1794045600000,
+    "text": "﻿---\r\ntype: project\r\nstatus: active\r\npriority: 10\r\ndue: 2026-12-01\r\ntags: [work, work/maintenance]\r\n---\r\n# Pump\r\nSee [[Ana]].\r\n"
+   },
+   {
+    "path": "Projects/Valve.md",
+    "size": 80,
+    "mtime_ms": 1795860000000,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\npriority: 2\ndue: 2026-12-20\ndone: true\n---\n# Valve\n#work\n"
+   },
+   {
+    "path": "Projects/Archive/Filter.md",
+    "size": 40,
+    "mtime_ms": null,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\n---\nOld [[Pump]] notes.\n"
+   },
+   {
+    "path": "People/Ana Novák.md",
+    "size": 60,
+    "mtime_ms": 1796378400000,
+    "ctime_ms": null,
+    "text": "---\ntype: person\nrole: Engineer\naliases: [Ana]\n---\nWorks on [[Pump]] with Zoë 👋🏽.\n"
+   },
+   {
+    "path": "Inbox/Idea.md",
+    "size": 20,
+    "mtime_ms": 1796637600000,
+    "ctime_ms": null,
+    "text": "Just text, #idea/later.\n"
+   }
+  ]
+ },
+ {
+  "view": 2,
+  "now_ms": 1796637600000,
+  "notes": [
+   {
+    "path": "Projects/Pump.md",
+    "size": 120,
+    "mtime_ms": 1796551200000,
+    "ctime_ms": 1794045600000,
+    "text": "﻿---\r\ntype: project\r\nstatus: active\r\npriority: 10\r\ndue: 2026-12-01\r\ntags: [work, work/maintenance]\r\n---\r\n# Pump\r\nSee [[Ana]].\r\n"
+   },
+   {
+    "path": "Projects/Valve.md",
+    "size": 80,
+    "mtime_ms": 1795860000000,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\npriority: 2\ndue: 2026-12-20\ndone: true\n---\n# Valve\n#work\n"
+   },
+   {
+    "path": "Projects/Archive/Filter.md",
+    "size": 40,
+    "mtime_ms": null,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\n---\nOld [[Pump]] notes.\n"
+   },
+   {
+    "path": "People/Ana Novák.md",
+    "size": 60,
+    "mtime_ms": 1796378400000,
+    "ctime_ms": null,
+    "text": "---\ntype: person\nrole: Engineer\naliases: [Ana]\n---\nWorks on [[Pump]] with Zoë 👋🏽.\n"
+   },
+   {
+    "path": "Inbox/Idea.md",
+    "size": 20,
+    "mtime_ms": 1796637600000,
+    "ctime_ms": null,
+    "text": "Just text, #idea/later.\n"
+   }
+  ]
+ },
+ {
+  "base": "filters:\n  and:\n    - 'type == \"project\"'\n    - not:\n        - 'file.inFolder(\"Projects/Archive\")'\nformulas:\n  late: 'if(due < today(), \"late\", \"on time\")'\n  next: 'due + \"1M\"'\nproperties:\n  formula.late:\n    displayName: Schedule\nsummaries: {}\nviews:\n  - type: table\n    name: By status\n    order: [file.basename, status, priority, formula.late, formula.next, file.tags, file.backlinks, done]\n    groupBy:\n      property: status\n      direction: DESC\n    sort:\n      - property: priority\n        direction: ASC\n  - type: cards\n    name: Recent\n    filters: 'file.mtime > now() - \"1 week\"'\n    limit: 1\n",
+  "view": 0,
+  "now_ms": 1796637600000,
+  "notes": [
+   {
+    "path": "Projects/Pump.md",
+    "size": 120,
+    "mtime_ms": 1796551200000,
+    "ctime_ms": 1794045600000,
+    "text": "﻿---\r\ntype: project\r\nstatus: active\r\npriority: 10\r\ndue: 2026-12-01\r\ntags: [work, work/maintenance]\r\n---\r\n# Pump\r\nSee [[Ana]].\r\n"
+   },
+   {
+    "path": "Projects/Valve.md",
+    "size": 80,
+    "mtime_ms": 1795860000000,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\npriority: 2\ndue: 2026-12-20\ndone: true\n---\n# Valve\n#work\n"
+   },
+   {
+    "path": "Projects/Archive/Filter.md",
+    "size": 40,
+    "mtime_ms": null,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\n---\nOld [[Pump]] notes.\n"
+   },
+   {
+    "path": "People/Ana Novák.md",
+    "size": 60,
+    "mtime_ms": 1796378400000,
+    "ctime_ms": null,
+    "text": "---\ntype: person\nrole: Engineer\naliases: [Ana]\n---\nWorks on [[Pump]] with Zoë 👋🏽.\n"
+   },
+   {
+    "path": "Inbox/Idea.md",
+    "size": 20,
+    "mtime_ms": 1796637600000,
+    "ctime_ms": null,
+    "text": "Just text, #idea/later.\n"
+   }
+  ]
+ },
+ {
+  "base": "filters:\n  and:\n    - 'type == \"project\"'\n    - not:\n        - 'file.inFolder(\"Projects/Archive\")'\nformulas:\n  late: 'if(due < today(), \"late\", \"on time\")'\n  next: 'due + \"1M\"'\nproperties:\n  formula.late:\n    displayName: Schedule\nsummaries: {}\nviews:\n  - type: table\n    name: By status\n    order: [file.basename, status, priority, formula.late, formula.next, file.tags, file.backlinks, done]\n    groupBy:\n      property: status\n      direction: DESC\n    sort:\n      - property: priority\n        direction: ASC\n  - type: cards\n    name: Recent\n    filters: 'file.mtime > now() - \"1 week\"'\n    limit: 1\n",
+  "view": 1,
+  "now_ms": 1796637600000,
+  "notes": [
+   {
+    "path": "Projects/Pump.md",
+    "size": 120,
+    "mtime_ms": 1796551200000,
+    "ctime_ms": 1794045600000,
+    "text": "﻿---\r\ntype: project\r\nstatus: active\r\npriority: 10\r\ndue: 2026-12-01\r\ntags: [work, work/maintenance]\r\n---\r\n# Pump\r\nSee [[Ana]].\r\n"
+   },
+   {
+    "path": "Projects/Valve.md",
+    "size": 80,
+    "mtime_ms": 1795860000000,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\npriority: 2\ndue: 2026-12-20\ndone: true\n---\n# Valve\n#work\n"
+   },
+   {
+    "path": "Projects/Archive/Filter.md",
+    "size": 40,
+    "mtime_ms": null,
+    "ctime_ms": null,
+    "text": "---\ntype: project\nstatus: done\n---\nOld [[Pump]] notes.\n"
+   },
+   {
+    "path": "People/Ana Novák.md",
+    "size": 60,
+    "mtime_ms": 1796378400000,
+    "ctime_ms": null,
+    "text": "---\ntype: person\nrole: Engineer\naliases: [Ana]\n---\nWorks on [[Pump]] with Zoë 👋🏽.\n"
+   },
+   {
+    "path": "Inbox/Idea.md",
+    "size": 20,
+    "mtime_ms": 1796637600000,
+    "ctime_ms": null,
+    "text": "Just text, #idea/later.\n"
+   }
+  ]
+ }
+]

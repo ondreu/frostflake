@@ -210,6 +210,21 @@ fn plan_property_edit(source: String, request: String) -> Result<String, String>
     pkm_retrieval::metadata::frontmatter_edit_json(&source, &request).map_err(str::to_owned)
 }
 
+/// Evaluates a base over the notes this session may read: the `.base` file
+/// at `base`, or the automatic base. `now_ms` and `utc_offset_minutes` come
+/// from the window, so dates follow the user's clock.
+#[tauri::command]
+async fn query_base(
+    session: tauri::State<'_, Session>,
+    base: Option<String>,
+    view: usize,
+    now_ms: i64,
+    utc_offset_minutes: i32,
+) -> Result<pkm_retrieval::bases::QueryResult, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.query_base(base.as_deref(), view, now_ms, utc_offset_minutes)).await
+}
+
 /// The vault profile's note types; a batch item of kind `create_note`
 /// creates one. Available in read-only mode, where no type is available.
 #[tauri::command]
@@ -347,6 +362,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_folder,
         note_properties,
         plan_property_edit,
+        query_base,
         sync_status,
         sync_conflicts
     ])

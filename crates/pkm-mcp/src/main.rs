@@ -149,6 +149,20 @@ struct ListTasks {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct QueryBase {
+    /// Vault-relative path of a .base file; omit for the automatic base (a
+    /// view of all notes, then one per note type).
+    base: Option<String>,
+    /// Index of the view to evaluate (default 0); the result lists every view.
+    view: Option<usize>,
+    /// The user's offset from UTC in minutes, for today(), now(), and file
+    /// times (default 0).
+    utc_offset_minutes: Option<i32>,
+    /// Rows to return, 1-500 (default 100); total counts every match.
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct RecoveryId {
     id: String,
 }
@@ -545,6 +559,49 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault task query failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Evaluate a base: a table of notes by their properties, as the apps show it. Pass base, the path of an Obsidian-compatible .base file, or omit it for the automatic base (all notes, then one view per type property). Returns views (name, type), the evaluated view, columns (id, name), groups of rows (path and one typed cell per column; dates as YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS), total matches, truncated, and unsupported: parts of the base this evaluator does not support, in words. Only notes in this client's read scope are rows or counted. Change a cell with set_frontmatter on the row's path.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn query_base(
+        &self,
+        Parameters(input): Parameters<QueryBase>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| {
+                    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+                });
+            let mut result = vault.query_base(
+                input.base.as_deref(),
+                input.view.unwrap_or(0),
+                now_ms,
+                input
+                    .utc_offset_minutes
+                    .unwrap_or(0)
+                    .clamp(-14 * 60, 14 * 60),
+            )?;
+            let mut room = input.limit.unwrap_or(100).clamp(1, 500);
+            let mut truncated = false;
+            for group in &mut result.groups {
+                if group.rows.len() > room {
+                    group.rows.truncate(room);
+                    truncated = true;
+                }
+                room -= group.rows.len();
+            }
+            result.groups.retain(|group| !group.rows.is_empty());
+            let mut value = serde_json::to_value(&result).map_err(io::Error::other)?;
+            value["truncated"] = json!(truncated);
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Base query task failed", None))?;
         vault_result(result)
     }
 

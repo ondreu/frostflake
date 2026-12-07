@@ -75,4 +75,15 @@ const edited = new TextDecoder().decode(propBytes.subarray(0, plan.start_byte)) 
   + new TextDecoder().decode(propBytes.subarray(plan.end_byte));
 assert.equal(edited, propNote.replace("count: 3", "count: 4"));
 assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set: { "": 1 } })), [5, { code: "invalid_key" }]);
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits; no imports");
+// Bases: the golden requests give the same JSON as the native build.
+const baseRequests = JSON.parse(readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases_requests.json", import.meta.url), "utf8"));
+const baseResults = baseRequests.map((request) => {
+  const [baseCode, result] = callRaw("pkm_query_base", JSON.stringify(request));
+  assert.equal(baseCode, 0, JSON.stringify(result));
+  return JSON.stringify(result);
+});
+assert.equal(`${baseResults.join("\n")}\n`,
+  readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases.json", import.meta.url), "utf8"),
+  "WASM base results differ from the native golden JSON");
+assert.deepEqual(callRaw("pkm_query_base", JSON.stringify({ base: "filters: [\n", now_ms: 0, notes: [] }))[0], 5);
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native; no imports");

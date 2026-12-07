@@ -1,0 +1,1429 @@
+//! Bases: tables and lists of notes by their properties, evaluated the same
+//! way everywhere (desktop, web through WebAssembly, MCP, later Android).
+//!
+//! A base is a vault file in Obsidian's `.base` shape (YAML): `filters`,
+//! `formulas`, `properties` (display names), and `views`, each view with its
+//! own `type`, `name`, `filters`, `order` (the columns), `sort`, `groupBy`,
+//! and `limit`. Filters are expressions in Obsidian's expression language
+//! (`status == "done"`, `file.hasTag("work")`, `file.mtime > now() - "1
+//! week"`), or `and`, `or`, and `not` lists of them. Unknown fields are kept
+//! by the file; parts this evaluator does not support are reported by name
+//! and never guessed, so a base shows them as unsupported instead of wrong.
+//!
+//! There is no I/O and no clock here: the caller passes the notes and the
+//! local wall-clock time.
+
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Number, Value as Json};
+use yaml_rust2::{Yaml, YamlLoader};
+
+use crate::metadata;
+
+/// A note as a base sees it: its file facts and its text.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NoteInput {
+    pub path: String,
+    #[serde(default)]
+    pub size: u64,
+    /// Modification and creation time, milliseconds since the Unix epoch in
+    /// local wall-clock time.
+    #[serde(default)]
+    pub mtime_ms: Option<i64>,
+    #[serde(default)]
+    pub ctime_ms: Option<i64>,
+    pub text: String,
+}
+
+/// A note's facts, read once per query.
+#[derive(Debug, Clone)]
+struct Row {
+    path: String,
+    size: u64,
+    mtime: Option<i64>,
+    ctime: Option<i64>,
+    properties: Map<String, Json>,
+    tags: Vec<String>,
+    /// Link targets as written (without heading or alias).
+    links: Vec<String>,
+}
+
+impl Row {
+    fn new(note: &NoteInput) -> Self {
+        let properties = match metadata::frontmatter(&note.text) {
+            Some(metadata::Frontmatter {
+                value: Some(Json::Object(object)),
+                ..
+            }) => object,
+            _ => Map::new(),
+        };
+        Self {
+            path: note.path.clone(),
+            size: note.size,
+            mtime: note.mtime_ms,
+            ctime: note.ctime_ms,
+            properties,
+            tags: metadata::tags(&note.text),
+            links: metadata::links(&note.text)
+                .into_iter()
+                .map(|link| link.target)
+                .collect(),
+        }
+    }
+
+    fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+
+    fn basename(&self) -> &str {
+        let name = self.name();
+        name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+    }
+
+    fn folder(&self) -> &str {
+        self.path.rsplit_once('/').map_or("", |(folder, _)| folder)
+    }
+
+    fn ext(&self) -> &str {
+        self.name().rsplit_once('.').map_or("", |(_, ext)| ext)
+    }
+
+    /// Whether a link target written in a note names this note.
+    fn is_named_by(&self, target: &str) -> bool {
+        let target = target.trim().trim_end_matches(".md");
+        let path = self.path.trim_end_matches(".md");
+        if target.eq_ignore_ascii_case(path) || target.eq_ignore_ascii_case(self.basename()) {
+            return true;
+        }
+        // An alias names the note too.
+        let alias = |value: &Json| {
+            value
+                .as_str()
+                .is_some_and(|alias| alias.trim().eq_ignore_ascii_case(target))
+        };
+        ["aliases", "alias"]
+            .iter()
+            .filter_map(|key| self.properties.get(*key))
+            .any(|value| match value {
+                Json::Array(items) => items.iter().any(alias),
+                other => alias(other),
+            })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Values
+
+/// A typed value. Dates are milliseconds since the epoch, local wall clock.
+#[derive(Debug, Clone, PartialEq)]
+enum Value {
+    Null,
+    Bool(bool),
+    Number(f64),
+    Text(String),
+    Date { ms: i64, time: bool },
+    List(Vec<Value>),
+    Object(Map<String, Json>),
+}
+
+impl Value {
+    fn from_json(json: &Json) -> Self {
+        match json {
+            Json::Null => Self::Null,
+            Json::Bool(value) => Self::Bool(*value),
+            Json::Number(number) => Self::Number(number.as_f64().unwrap_or(f64::NAN)),
+            Json::String(text) => parse_date(text).unwrap_or_else(|| Self::Text(text.clone())),
+            Json::Array(items) => Self::List(items.iter().map(Self::from_json).collect()),
+            Json::Object(object) => Self::Object(object.clone()),
+        }
+    }
+
+    fn to_json(&self) -> Json {
+        match self {
+            Self::Null => Json::Null,
+            Self::Bool(value) => Json::Bool(*value),
+            Self::Number(number) => number_json(*number),
+            Self::Text(text) => Json::String(text.clone()),
+            Self::Date { ms, time } => Json::String(format_date(*ms, *time)),
+            Self::List(items) => Json::Array(items.iter().map(Self::to_json).collect()),
+            Self::Object(object) => Json::Object(object.clone()),
+        }
+    }
+
+    fn truthy(&self) -> bool {
+        match self {
+            Self::Null => false,
+            Self::Bool(value) => *value,
+            Self::Number(number) => *number != 0.0 && !number.is_nan(),
+            Self::Text(text) => !text.is_empty(),
+            Self::Date { .. } => true,
+            Self::List(items) => !items.is_empty(),
+            Self::Object(object) => !object.is_empty(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Null => true,
+            Self::Text(text) => text.trim().is_empty(),
+            Self::List(items) => items.is_empty(),
+            Self::Object(object) => object.is_empty(),
+            _ => false,
+        }
+    }
+
+    /// Text for display, grouping, and string methods.
+    fn text(&self) -> String {
+        match self {
+            Self::Null => String::new(),
+            Self::Bool(value) => value.to_string(),
+            Self::Number(number) => number_json(*number).to_string(),
+            Self::Text(text) => text.clone(),
+            Self::Date { ms, time } => format_date(*ms, *time),
+            Self::List(items) => items.iter().map(Self::text).collect::<Vec<_>>().join(", "),
+            Self::Object(object) => Json::Object(object.clone()).to_string(),
+        }
+    }
+}
+
+fn number_json(number: f64) -> Json {
+    if number.fract() == 0.0 && number.abs() < 9e15 {
+        Json::Number(Number::from(number as i64))
+    } else {
+        Number::from_f64(number).map_or(Json::Null, Json::Number)
+    }
+}
+
+/// Equality as a filter sees it: a date equals the same date written as
+/// text; numbers compare by value.
+fn equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Date { ms: a, .. }, Value::Date { ms: b, .. }) => a == b,
+        (Value::Text(text), date @ Value::Date { .. })
+        | (date @ Value::Date { .. }, Value::Text(text)) => {
+            parse_date(text).is_some_and(|parsed| equal(&parsed, date))
+        }
+        (Value::List(a), Value::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| equal(x, y))
+        }
+        _ => left == right,
+    }
+}
+
+/// Ordering for comparisons and sorting; None when the types do not compare.
+fn compare(left: &Value, right: &Value) -> Option<Ordering> {
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) => a.partial_cmp(b),
+        (Value::Date { ms: a, .. }, Value::Date { ms: b, .. }) => Some(a.cmp(b)),
+        (Value::Text(text), date @ Value::Date { .. }) => compare(&parse_date(text)?, date),
+        (date @ Value::Date { .. }, Value::Text(text)) => compare(date, &parse_date(text)?),
+        (Value::Text(a), Value::Text(b)) => Some(
+            a.to_lowercase()
+                .cmp(&b.to_lowercase())
+                .then_with(|| a.cmp(b)),
+        ),
+        (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
+        _ => None,
+    }
+}
+
+/// The sort order of a column: typed, empty values last, then by text.
+fn sort_order(left: &Value, right: &Value) -> Ordering {
+    match (left.is_empty(), right.is_empty()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        _ => compare(left, right).unwrap_or_else(|| {
+            let rank = |value: &Value| match value {
+                Value::Bool(_) => 0,
+                Value::Number(_) => 1,
+                Value::Date { .. } => 2,
+                Value::Text(_) => 3,
+                _ => 4,
+            };
+            rank(left)
+                .cmp(&rank(right))
+                .then_with(|| left.text().cmp(&right.text()))
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dates (proleptic Gregorian, no time zones: the caller's wall clock)
+
+const DAY_MS: i64 = 86_400_000;
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(month <= 2), month, day)
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    let next = if month == 12 {
+        days_from_civil(year + 1, 1, 1)
+    } else {
+        days_from_civil(year, month + 1, 1)
+    };
+    next - days_from_civil(year, month, 1)
+}
+
+/// `YYYY-MM-DD`, optionally with `THH:MM[:SS]` (or a space instead of `T`).
+fn parse_date(text: &str) -> Option<Value> {
+    let text = text.trim();
+    let bytes = text.as_bytes();
+    let digits = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = text.get(range)?;
+        part.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| part.parse().ok())?
+    };
+    if text.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let (year, month, day) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
+    let mut ms = days_from_civil(year, month, day) * DAY_MS;
+    if text.len() == 10 {
+        return Some(Value::Date { ms, time: false });
+    }
+    if !matches!(bytes[10], b'T' | b' ') || text.len() < 16 || bytes[13] != b':' {
+        return None;
+    }
+    let (hour, minute) = (digits(11..13)?, digits(14..16)?);
+    let mut second = 0;
+    let mut rest = &text[16..];
+    if let Some(after) = rest.strip_prefix(':') {
+        second = digits(17..19)?;
+        rest = &after[2.min(after.len())..];
+    }
+    // Fractions and an offset are accepted and ignored: the wall clock counts.
+    let rest = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    if !(rest.is_empty()
+        || rest == "Z"
+        || (rest.len() == 6 && (rest.starts_with('+') || rest.starts_with('-'))))
+    {
+        return None;
+    }
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    ms += ((hour * 60 + minute) * 60 + second) * 1000;
+    Some(Value::Date { ms, time: true })
+}
+
+fn format_date(ms: i64, time: bool) -> String {
+    let days = ms.div_euclid(DAY_MS);
+    let (year, month, day) = civil_from_days(days);
+    if !time {
+        return format!("{year:04}-{month:02}-{day:02}");
+    }
+    let seconds = ms.rem_euclid(DAY_MS) / 1000;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+/// Adds a duration such as `"1 week"`, `"3d"`, or `"-2M"` to a date.
+fn add_duration(ms: i64, time: bool, duration: &str, sign: i64) -> Option<Value> {
+    let text = duration.trim();
+    let split = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '-' || c == '+'))
+        .unwrap_or(text.len());
+    let amount: i64 = text[..split].trim().parse().ok()?;
+    let amount = amount * sign;
+    let unit = text[split..].trim();
+    let fixed = match unit {
+        "s" | "sec" | "second" | "seconds" => Some(1000),
+        "m" | "min" | "minute" | "minutes" => Some(60_000),
+        "h" | "hour" | "hours" => Some(3_600_000),
+        "d" | "day" | "days" => Some(DAY_MS),
+        "w" | "week" | "weeks" => Some(7 * DAY_MS),
+        "M" | "month" | "months" | "y" | "year" | "years" => None,
+        _ => return None,
+    };
+    if let Some(step) = fixed {
+        return Some(Value::Date {
+            ms: ms + amount * step,
+            time: time || step < DAY_MS,
+        });
+    }
+    let months = if unit.starts_with('y') {
+        amount * 12
+    } else {
+        amount
+    };
+    let (year, month, day) = civil_from_days(ms.div_euclid(DAY_MS));
+    let index = year * 12 + (month - 1) + months;
+    let (year, month) = (index.div_euclid(12), index.rem_euclid(12) + 1);
+    let day = day.min(days_in_month(year, month));
+    Some(Value::Date {
+        ms: days_from_civil(year, month, day) * DAY_MS + ms.rem_euclid(DAY_MS),
+        time,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Expressions
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Text(String),
+    Number(f64),
+    Name(String),
+    Op(&'static str),
+}
+
+const OPERATORS: &[&str] = &[
+    "==", "!=", "<=", ">=", "&&", "||", "<", ">", "!", "+", "-", "*", "/", "%", "(", ")", "[", "]",
+    ",", ".",
+];
+
+fn tokenize(source: &str) -> Result<Vec<Token>, String> {
+    let mut tokens = Vec::new();
+    let chars: Vec<char> = source.chars().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        let c = chars[index];
+        if c.is_whitespace() {
+            index += 1;
+        } else if c == '"' || c == '\'' {
+            let mut text = String::new();
+            index += 1;
+            loop {
+                let Some(&next) = chars.get(index) else {
+                    return Err("a text value is not closed".into());
+                };
+                index += 1;
+                match next {
+                    '\\' => {
+                        let escaped = chars.get(index).copied().unwrap_or('\\');
+                        index += 1;
+                        text.push(match escaped {
+                            'n' => '\n',
+                            't' => '\t',
+                            other => other,
+                        });
+                    }
+                    _ if next == c => break,
+                    _ => text.push(next),
+                }
+            }
+            tokens.push(Token::Text(text));
+        } else if c.is_ascii_digit() {
+            let start = index;
+            while index < chars.len() && (chars[index].is_ascii_digit() || chars[index] == '.') {
+                index += 1;
+            }
+            let text: String = chars[start..index].iter().collect();
+            tokens.push(Token::Number(
+                text.parse()
+                    .map_err(|_| format!("{text} is not a number"))?,
+            ));
+        } else if c.is_alphabetic() || c == '_' {
+            let start = index;
+            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                index += 1;
+            }
+            tokens.push(Token::Name(chars[start..index].iter().collect()));
+        } else {
+            let rest: String = chars[index..chars.len().min(index + 2)].iter().collect();
+            let op = OPERATORS
+                .iter()
+                .find(|op| rest.starts_with(**op))
+                .ok_or_else(|| format!("unexpected {c:?}"))?;
+            tokens.push(Token::Op(op));
+            index += op.chars().count();
+        }
+    }
+    Ok(tokens)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Expr {
+    Literal(Value),
+    Name(String),
+    Member(Box<Expr>, String),
+    Index(Box<Expr>, Box<Expr>),
+    Call(Box<Expr>, Vec<Expr>),
+    Unary(&'static str, Box<Expr>),
+    Binary(&'static str, Box<Expr>, Box<Expr>),
+    List(Vec<Expr>),
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    at: usize,
+}
+
+impl Parser {
+    fn parse(source: &str) -> Result<Expr, String> {
+        let mut parser = Self {
+            tokens: tokenize(source)?,
+            at: 0,
+        };
+        let expr = parser.binary(0)?;
+        if parser.at != parser.tokens.len() {
+            return Err(format!("unexpected {:?}", parser.tokens[parser.at]));
+        }
+        Ok(expr)
+    }
+
+    fn peek_op(&self) -> Option<&'static str> {
+        match self.tokens.get(self.at) {
+            Some(Token::Op(op)) => Some(op),
+            _ => None,
+        }
+    }
+
+    fn eat(&mut self, op: &str) -> bool {
+        if self.peek_op() == Some(op) {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, op: &str) -> Result<(), String> {
+        if self.eat(op) {
+            Ok(())
+        } else {
+            Err(format!("expected {op}"))
+        }
+    }
+
+    fn binary(&mut self, level: usize) -> Result<Expr, String> {
+        const LEVELS: &[&[&str]] = &[
+            &["||"],
+            &["&&"],
+            &["==", "!="],
+            &["<", "<=", ">", ">="],
+            &["+", "-"],
+            &["*", "/", "%"],
+        ];
+        if level == LEVELS.len() {
+            return self.unary();
+        }
+        let mut left = self.binary(level + 1)?;
+        while let Some(op) = self.peek_op().filter(|op| LEVELS[level].contains(op)) {
+            self.at += 1;
+            let right = self.binary(level + 1)?;
+            left = Expr::Binary(op, Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn unary(&mut self) -> Result<Expr, String> {
+        if self.eat("!") {
+            return Ok(Expr::Unary("!", Box::new(self.unary()?)));
+        }
+        if self.eat("-") {
+            return Ok(Expr::Unary("-", Box::new(self.unary()?)));
+        }
+        self.postfix()
+    }
+
+    fn postfix(&mut self) -> Result<Expr, String> {
+        let mut expr = self.primary()?;
+        loop {
+            if self.eat(".") {
+                match self.tokens.get(self.at).cloned() {
+                    Some(Token::Name(name)) => {
+                        self.at += 1;
+                        expr = Expr::Member(Box::new(expr), name);
+                    }
+                    _ => return Err("expected a name after .".into()),
+                }
+            } else if self.eat("(") {
+                let args = self.items(")")?;
+                expr = Expr::Call(Box::new(expr), args);
+            } else if self.eat("[") {
+                let index = self.binary(0)?;
+                self.expect("]")?;
+                expr = Expr::Index(Box::new(expr), Box::new(index));
+            } else {
+                return Ok(expr);
+            }
+        }
+    }
+
+    fn items(&mut self, close: &str) -> Result<Vec<Expr>, String> {
+        let mut items = Vec::new();
+        if self.eat(close) {
+            return Ok(items);
+        }
+        loop {
+            items.push(self.binary(0)?);
+            if self.eat(close) {
+                return Ok(items);
+            }
+            self.expect(",")?;
+        }
+    }
+
+    fn primary(&mut self) -> Result<Expr, String> {
+        let token = self
+            .tokens
+            .get(self.at)
+            .cloned()
+            .ok_or("the expression ends early")?;
+        self.at += 1;
+        Ok(match token {
+            Token::Text(text) => Expr::Literal(Value::Text(text)),
+            Token::Number(number) => Expr::Literal(Value::Number(number)),
+            Token::Name(name) => match name.as_str() {
+                "true" => Expr::Literal(Value::Bool(true)),
+                "false" => Expr::Literal(Value::Bool(false)),
+                "null" => Expr::Literal(Value::Null),
+                _ => Expr::Name(name),
+            },
+            Token::Op("(") => {
+                let inner = self.binary(0)?;
+                self.expect(")")?;
+                inner
+            }
+            Token::Op("[") => Expr::List(self.items("]")?),
+            Token::Op(op) => return Err(format!("unexpected {op}")),
+        })
+    }
+}
+
+/// What an expression is evaluated against.
+struct Scope<'a> {
+    row: &'a Row,
+    rows: &'a [Row],
+    formulas: &'a BTreeMap<String, String>,
+    now_ms: i64,
+    depth: usize,
+}
+
+type Eval = Result<Value, String>;
+
+impl Scope<'_> {
+    fn eval(&self, expr: &Expr) -> Eval {
+        match expr {
+            Expr::Literal(value) => Ok(value.clone()),
+            Expr::List(items) => Ok(Value::List(
+                items
+                    .iter()
+                    .map(|item| self.eval(item))
+                    .collect::<Result<_, _>>()?,
+            )),
+            Expr::Name(name) => match name.as_str() {
+                "file" | "note" | "formula" | "this" => {
+                    Err(format!("{name} needs a property, as in {name}.name"))
+                }
+                _ => Ok(self.property(name)),
+            },
+            Expr::Member(target, name) => self.member(target, name),
+            Expr::Index(target, index) => {
+                let key = self.eval(index)?;
+                match (target.as_ref(), &key) {
+                    (Expr::Name(scope), Value::Text(key)) if scope == "note" => {
+                        Ok(self.property(key))
+                    }
+                    (Expr::Name(scope), Value::Text(key)) if scope == "formula" => {
+                        self.formula(key)
+                    }
+                    _ => match (self.eval(target)?, key) {
+                        (Value::List(items), Value::Number(index)) => {
+                            Ok(items.get(index as usize).cloned().unwrap_or(Value::Null))
+                        }
+                        (Value::Object(object), Value::Text(key)) => {
+                            Ok(object.get(&key).map_or(Value::Null, Value::from_json))
+                        }
+                        _ => Ok(Value::Null),
+                    },
+                }
+            }
+            Expr::Call(callee, args) => self.call(callee, args),
+            Expr::Unary(op, inner) => {
+                let value = self.eval(inner)?;
+                Ok(match *op {
+                    "!" => Value::Bool(!value.truthy()),
+                    _ => match value {
+                        Value::Number(number) => Value::Number(-number),
+                        _ => Value::Null,
+                    },
+                })
+            }
+            Expr::Binary(op, left, right) => self.binary(op, left, right),
+        }
+    }
+
+    fn property(&self, name: &str) -> Value {
+        self.row
+            .properties
+            .get(name)
+            .map_or(Value::Null, Value::from_json)
+    }
+
+    fn formula(&self, name: &str) -> Eval {
+        let source = self
+            .formulas
+            .get(name)
+            .ok_or_else(|| format!("there is no formula {name}"))?;
+        if self.depth > 16 {
+            return Err(format!("formula {name} refers to itself"));
+        }
+        let expr = Parser::parse(source)?;
+        Scope {
+            depth: self.depth + 1,
+            ..*self
+        }
+        .eval(&expr)
+    }
+
+    fn member(&self, target: &Expr, name: &str) -> Eval {
+        if let Expr::Name(scope) = target {
+            match scope.as_str() {
+                "note" => return Ok(self.property(name)),
+                "formula" => return self.formula(name),
+                "this" => return Err("this is not supported yet".into()),
+                "file" => return self.file_field(name),
+                _ => {}
+            }
+        }
+        let value = self.eval(target)?;
+        Ok(match (name, &value) {
+            ("length", Value::Text(text)) => Value::Number(text.chars().count() as f64),
+            ("length", Value::List(items)) => Value::Number(items.len() as f64),
+            ("year", Value::Date { ms, .. }) => {
+                Value::Number(civil_from_days(ms.div_euclid(DAY_MS)).0 as f64)
+            }
+            ("month", Value::Date { ms, .. }) => {
+                Value::Number(civil_from_days(ms.div_euclid(DAY_MS)).1 as f64)
+            }
+            ("day", Value::Date { ms, .. }) => {
+                Value::Number(civil_from_days(ms.div_euclid(DAY_MS)).2 as f64)
+            }
+            (_, Value::Object(object)) => object.get(name).map_or(Value::Null, Value::from_json),
+            // A missing property has no fields; that is empty, not an error.
+            (_, Value::Null) => Value::Null,
+            _ => return Err(format!("{name} is not supported on this value")),
+        })
+    }
+
+    fn file_field(&self, name: &str) -> Eval {
+        let row = self.row;
+        let text = |value: &str| Value::Text(value.to_owned());
+        let date = |ms: Option<i64>| ms.map_or(Value::Null, |ms| Value::Date { ms, time: true });
+        Ok(match name {
+            "name" => text(row.name()),
+            "basename" => text(row.basename()),
+            "path" => text(&row.path),
+            "folder" => text(row.folder()),
+            "ext" => text(row.ext()),
+            "size" => Value::Number(row.size as f64),
+            "mtime" => date(row.mtime),
+            "ctime" => date(row.ctime),
+            "tags" => Value::List(row.tags.iter().map(|tag| text(tag)).collect()),
+            "links" => Value::List(row.links.iter().map(|link| text(link)).collect()),
+            "backlinks" => Value::List(
+                self.rows
+                    .iter()
+                    .filter(|other| other.links.iter().any(|link| row.is_named_by(link)))
+                    .map(|other| text(&other.path))
+                    .collect(),
+            ),
+            "properties" => Value::Object(row.properties.clone()),
+            _ => return Err(format!("file.{name} is not supported")),
+        })
+    }
+
+    fn call(&self, callee: &Expr, args: &[Expr]) -> Eval {
+        let values =
+            || -> Result<Vec<Value>, String> { args.iter().map(|arg| self.eval(arg)).collect() };
+        let texts =
+            || -> Result<Vec<String>, String> { Ok(values()?.iter().map(Value::text).collect()) };
+        match callee {
+            Expr::Name(function) => {
+                let args = values()?;
+                let first = args.first().cloned().unwrap_or(Value::Null);
+                match function.as_str() {
+                    "now" => Ok(Value::Date {
+                        ms: self.now_ms,
+                        time: true,
+                    }),
+                    "today" => Ok(Value::Date {
+                        ms: self.now_ms.div_euclid(DAY_MS) * DAY_MS,
+                        time: false,
+                    }),
+                    "date" => Ok(match first {
+                        Value::Text(text) => parse_date(&text).unwrap_or(Value::Null),
+                        date @ Value::Date { .. } => date,
+                        _ => Value::Null,
+                    }),
+                    "if" => Ok(if first.truthy() {
+                        args.get(1).cloned().unwrap_or(Value::Null)
+                    } else {
+                        args.get(2).cloned().unwrap_or(Value::Null)
+                    }),
+                    "list" => Ok(match first {
+                        list @ Value::List(_) => list,
+                        Value::Null => Value::List(Vec::new()),
+                        other => Value::List(vec![other]),
+                    }),
+                    "number" => Ok(match first {
+                        Value::Number(number) => Value::Number(number),
+                        Value::Bool(value) => Value::Number(f64::from(u8::from(value))),
+                        Value::Text(text) => text.trim().parse().map_or(Value::Null, Value::Number),
+                        _ => Value::Null,
+                    }),
+                    _ => Err(format!("{function}() is not supported")),
+                }
+            }
+            Expr::Member(target, method) => {
+                if matches!(target.as_ref(), Expr::Name(name) if name == "file") {
+                    let row = self.row;
+                    return Ok(Value::Bool(match method.as_str() {
+                        "hasTag" => texts()?.iter().any(|wanted| {
+                            let wanted = metadata::normalize_tag(wanted);
+                            row.tags.iter().any(|tag| {
+                                *tag == wanted
+                                    || tag
+                                        .strip_prefix(&wanted)
+                                        .is_some_and(|r| r.starts_with('/'))
+                            })
+                        }),
+                        "inFolder" => texts()?.iter().any(|folder| {
+                            let folder = folder.trim_matches('/');
+                            folder.is_empty()
+                                || row.folder() == folder
+                                || row.folder().starts_with(&format!("{folder}/"))
+                        }),
+                        "hasLink" => texts()?.iter().any(|target| {
+                            let target = target.trim().trim_end_matches(".md");
+                            row.links.iter().any(|link| {
+                                let link = link.trim_end_matches(".md");
+                                link.eq_ignore_ascii_case(target)
+                                    || link.rsplit('/').next().is_some_and(|name| {
+                                        target
+                                            .rsplit('/')
+                                            .next()
+                                            .is_some_and(|wanted| name.eq_ignore_ascii_case(wanted))
+                                    })
+                            })
+                        }),
+                        "hasProperty" => texts()?
+                            .iter()
+                            .any(|name| row.properties.contains_key(name)),
+                        _ => return Err(format!("file.{method}() is not supported")),
+                    }));
+                }
+                let value = self.eval(target)?;
+                let args = values()?;
+                let arg = |index: usize| args.get(index).cloned().unwrap_or(Value::Null);
+                Ok(match (method.as_str(), &value) {
+                    ("isEmpty", _) => Value::Bool(value.is_empty()),
+                    ("isTruthy", _) => Value::Bool(value.truthy()),
+                    ("toString", _) => Value::Text(value.text()),
+                    ("contains", Value::List(items)) => {
+                        Value::Bool(items.iter().any(|item| equal(item, &arg(0))))
+                    }
+                    ("containsAll", Value::List(items)) => Value::Bool(
+                        args.iter()
+                            .all(|wanted| items.iter().any(|item| equal(item, wanted))),
+                    ),
+                    ("containsAny", Value::List(items)) => Value::Bool(
+                        args.iter()
+                            .any(|wanted| items.iter().any(|item| equal(item, wanted))),
+                    ),
+                    ("join", Value::List(items)) => Value::Text(
+                        items
+                            .iter()
+                            .map(Value::text)
+                            .collect::<Vec<_>>()
+                            .join(&arg(0).text()),
+                    ),
+                    ("contains", Value::Text(text)) => Value::Bool(text.contains(&arg(0).text())),
+                    ("startsWith", Value::Text(text)) => {
+                        Value::Bool(text.starts_with(&arg(0).text()))
+                    }
+                    ("endsWith", Value::Text(text)) => Value::Bool(text.ends_with(&arg(0).text())),
+                    ("lower", Value::Text(text)) => Value::Text(text.to_lowercase()),
+                    ("upper", Value::Text(text)) => Value::Text(text.to_uppercase()),
+                    ("trim", Value::Text(text)) => Value::Text(text.trim().to_owned()),
+                    ("format", Value::Date { ms, time }) => Value::Text(format_date(*ms, *time)),
+                    ("contains" | "startsWith" | "endsWith", Value::Null) => Value::Bool(false),
+                    (_, Value::Null) => Value::Null,
+                    _ => return Err(format!("{method}() is not supported on this value")),
+                })
+            }
+            _ => Err("only functions and methods can be called".into()),
+        }
+    }
+
+    fn binary(&self, op: &str, left: &Expr, right: &Expr) -> Eval {
+        if op == "&&" {
+            return Ok(Value::Bool(
+                self.eval(left)?.truthy() && self.eval(right)?.truthy(),
+            ));
+        }
+        if op == "||" {
+            return Ok(Value::Bool(
+                self.eval(left)?.truthy() || self.eval(right)?.truthy(),
+            ));
+        }
+        let (left, right) = (self.eval(left)?, self.eval(right)?);
+        Ok(match op {
+            "==" => Value::Bool(equal(&left, &right)),
+            "!=" => Value::Bool(!equal(&left, &right)),
+            "<" | "<=" | ">" | ">=" => {
+                Value::Bool(compare(&left, &right).is_some_and(|order| match op {
+                    "<" => order.is_lt(),
+                    "<=" => order.is_le(),
+                    ">" => order.is_gt(),
+                    _ => order.is_ge(),
+                }))
+            }
+            "+" | "-" => match (&left, &right) {
+                (Value::Number(a), Value::Number(b)) => {
+                    Value::Number(if op == "+" { a + b } else { a - b })
+                }
+                (Value::Date { ms, time }, Value::Text(duration)) => {
+                    add_duration(*ms, *time, duration, if op == "+" { 1 } else { -1 })
+                        .ok_or_else(|| format!("{duration:?} is not a duration"))?
+                }
+                (Value::Date { ms: a, .. }, Value::Date { ms: b, .. }) if op == "-" => {
+                    Value::Number((a - b) as f64)
+                }
+                (Value::Text(a), _) if op == "+" => Value::Text(format!("{a}{}", right.text())),
+                _ => Value::Null,
+            },
+            _ => match (&left, &right) {
+                (Value::Number(a), Value::Number(b)) => Value::Number(match op {
+                    "*" => a * b,
+                    "/" => a / b,
+                    _ => a % b,
+                }),
+                _ => Value::Null,
+            },
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The base file
+
+/// A filter: an expression, or `and`, `or`, `not` of filters.
+#[derive(Debug, Clone)]
+enum Filter {
+    Expr(String),
+    And(Vec<Filter>),
+    Or(Vec<Filter>),
+    Not(Vec<Filter>),
+}
+
+#[derive(Debug, Clone, Default)]
+struct View {
+    kind: String,
+    name: String,
+    filters: Option<Filter>,
+    order: Vec<String>,
+    sort: Vec<(String, bool)>,
+    group_by: Option<(String, bool)>,
+    limit: Option<usize>,
+}
+
+/// A parsed base: the parts this evaluator uses.
+#[derive(Debug, Clone, Default)]
+pub struct Base {
+    filters: Option<Filter>,
+    formulas: BTreeMap<String, String>,
+    display: BTreeMap<String, String>,
+    views: Vec<View>,
+    /// Fields and view types read but not supported, by name.
+    unsupported: Vec<String>,
+}
+
+fn yaml_text(yaml: &Yaml) -> Option<String> {
+    match yaml {
+        Yaml::String(text) | Yaml::Real(text) => Some(text.clone()),
+        Yaml::Integer(number) => Some(number.to_string()),
+        Yaml::Boolean(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+fn parse_filter(yaml: &Yaml) -> Result<Filter, String> {
+    if let Some(text) = yaml_text(yaml) {
+        return Ok(Filter::Expr(text));
+    }
+    let Yaml::Hash(hash) = yaml else {
+        return Err("a filter is an expression or an and, or, or not list".into());
+    };
+    let (key, value) = hash
+        .iter()
+        .next()
+        .filter(|_| hash.len() == 1)
+        .ok_or("a filter group has exactly one of and, or, not")?;
+    let items = match value {
+        Yaml::Array(items) => items.iter().map(parse_filter).collect::<Result<_, _>>()?,
+        other => vec![parse_filter(other)?],
+    };
+    match key.as_str() {
+        Some("and") => Ok(Filter::And(items)),
+        Some("or") => Ok(Filter::Or(items)),
+        Some("not") => Ok(Filter::Not(items)),
+        _ => Err("a filter group is and, or, or not".into()),
+    }
+}
+
+fn direction(yaml: &Yaml) -> bool {
+    !yaml["direction"]
+        .as_str()
+        .is_some_and(|text| text.eq_ignore_ascii_case("desc"))
+}
+
+impl Base {
+    /// Reads a `.base` file. Errors are in words for the user.
+    pub fn parse(source: &str) -> Result<Self, String> {
+        let documents = YamlLoader::load_from_str(source.trim_start_matches('\u{feff}'))
+            .map_err(|error| format!("The base file is not valid: {error}"))?;
+        let root = documents.into_iter().next().unwrap_or(Yaml::Null);
+        let mut base = Self::default();
+        let Yaml::Hash(hash) = &root else {
+            if root.is_null() {
+                base.views.push(View {
+                    kind: "table".into(),
+                    name: "Table".into(),
+                    ..View::default()
+                });
+                return Ok(base);
+            }
+            return Err("The base file is not a set of fields.".into());
+        };
+        for (key, value) in hash {
+            match key.as_str().unwrap_or_default() {
+                "filters" => base.filters = Some(parse_filter(value)?),
+                "formulas" => {
+                    if let Yaml::Hash(formulas) = value {
+                        for (name, source) in formulas {
+                            if let (Some(name), Some(source)) = (name.as_str(), yaml_text(source)) {
+                                base.formulas.insert(name.to_owned(), source);
+                            }
+                        }
+                    }
+                }
+                "properties" => {
+                    if let Yaml::Hash(properties) = value {
+                        for (id, settings) in properties {
+                            if let (Some(id), Some(name)) =
+                                (id.as_str(), settings["displayName"].as_str())
+                            {
+                                base.display.insert(id.to_owned(), name.to_owned());
+                            }
+                        }
+                    }
+                }
+                "views" => {
+                    for view in value.as_vec().map(Vec::as_slice).unwrap_or_default() {
+                        let parsed = base.parse_view(view)?;
+                        base.views.push(parsed);
+                    }
+                }
+                other => base.unsupported.push(format!("the {other} field")),
+            }
+        }
+        if base.views.is_empty() {
+            base.views.push(View {
+                kind: "table".into(),
+                name: "Table".into(),
+                ..View::default()
+            });
+        }
+        Ok(base)
+    }
+
+    fn parse_view(&mut self, yaml: &Yaml) -> Result<View, String> {
+        let kind = yaml["type"].as_str().unwrap_or("table").to_owned();
+        if !matches!(kind.as_str(), "table" | "list" | "cards") {
+            self.unsupported.push(format!("the {kind} view type"));
+        }
+        let mut view = View {
+            name: yaml["name"].as_str().unwrap_or(&kind).to_owned(),
+            kind,
+            ..View::default()
+        };
+        if !yaml["filters"].is_badvalue() {
+            view.filters = Some(parse_filter(&yaml["filters"])?);
+        }
+        if let Some(order) = yaml["order"].as_vec() {
+            view.order = order.iter().filter_map(yaml_text).collect();
+        }
+        if let Some(sort) = yaml["sort"].as_vec() {
+            view.sort = sort
+                .iter()
+                .filter_map(|item| Some((yaml_text(&item["property"])?, direction(item))))
+                .collect();
+        }
+        if let Some(property) = yaml_text(&yaml["groupBy"]["property"]) {
+            view.group_by = Some((property, direction(&yaml["groupBy"])));
+        }
+        view.limit = yaml["limit"].as_i64().and_then(|n| usize::try_from(n).ok());
+        Ok(view)
+    }
+
+    /// An automatic base for a vault: one table of every note, and one per
+    /// note type (the `type` property), with the properties those notes use
+    /// as columns, most used first.
+    pub fn automatic(notes: &[NoteInput]) -> Self {
+        let rows: Vec<Row> = notes.iter().map(Row::new).collect();
+        let columns = |rows: &[&Row]| {
+            let mut counts: HashMap<&str, usize> = HashMap::new();
+            for row in rows {
+                for key in row.properties.keys() {
+                    *counts.entry(key.as_str()).or_default() += 1;
+                }
+            }
+            let mut keys: Vec<(&str, usize)> = counts.into_iter().collect();
+            keys.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            let mut order = vec!["file.name".to_owned()];
+            order.extend(
+                keys.into_iter()
+                    .filter(|(key, _)| *key != "type")
+                    .take(8)
+                    .map(|(key, _)| format!("note.{key}")),
+            );
+            order
+        };
+        let all: Vec<&Row> = rows.iter().collect();
+        let mut base = Self::default();
+        let mut all_view = View {
+            kind: "table".into(),
+            name: "All notes".into(),
+            order: columns(&all),
+            sort: vec![("file.name".into(), true)],
+            ..View::default()
+        };
+        let mut types: BTreeMap<String, Vec<&Row>> = BTreeMap::new();
+        for row in &rows {
+            if let Some(Json::String(kind)) = row.properties.get("type")
+                && !kind.trim().is_empty()
+            {
+                types.entry(kind.clone()).or_default().push(row);
+            }
+        }
+        if !types.is_empty() {
+            all_view.order.insert(1, "note.type".into());
+        }
+        base.views.push(all_view);
+        for (kind, members) in types {
+            base.views.push(View {
+                kind: "table".into(),
+                filters: Some(Filter::Expr(format!(
+                    "type == {}",
+                    Json::String(kind.clone())
+                ))),
+                order: columns(&members),
+                sort: vec![("file.name".into(), true)],
+                name: kind,
+                ..View::default()
+            });
+        }
+        base
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Queries
+
+impl Base {
+    fn scope<'a>(&'a self, row: &'a Row, rows: &'a [Row], now_ms: i64) -> Scope<'a> {
+        Scope {
+            row,
+            rows,
+            formulas: &self.formulas,
+            now_ms,
+            depth: 0,
+        }
+    }
+}
+
+/// One column of a result.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Column {
+    pub id: String,
+    pub name: String,
+}
+
+/// One row: the note's path and a typed value per column.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ResultRow {
+    pub path: String,
+    pub cells: Vec<Json>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Group {
+    /// The group's value; null for notes without one.
+    pub key: Json,
+    pub rows: Vec<ResultRow>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ViewInfo {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+/// A view's result.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct QueryResult {
+    pub views: Vec<ViewInfo>,
+    pub view: usize,
+    pub columns: Vec<Column>,
+    pub groups: Vec<Group>,
+    /// Matching notes before the view's limit.
+    pub total: usize,
+    /// What this base uses that is not supported, in words, without
+    /// duplicates.
+    pub unsupported: Vec<String>,
+}
+
+fn column_name(id: &str, display: &BTreeMap<String, String>) -> String {
+    if let Some(name) = display.get(id) {
+        return name.clone();
+    }
+    let bare = id.strip_prefix("note.").unwrap_or(id);
+    match bare {
+        "file.name" | "file.basename" => "Name".into(),
+        "file.path" => "Path".into(),
+        "file.folder" => "Folder".into(),
+        "file.mtime" => "Modified".into(),
+        "file.ctime" => "Created".into(),
+        "file.size" => "Size".into(),
+        "file.tags" => "Tags".into(),
+        "file.links" => "Links".into(),
+        "file.backlinks" => "Backlinks".into(),
+        "file.ext" => "Extension".into(),
+        _ => bare.strip_prefix("formula.").unwrap_or(bare).to_owned(),
+    }
+}
+
+/// A column id as an expression: `note.status`, `file.name`, `formula.x`, or
+/// a bare property name (which may contain spaces).
+fn column_expr(id: &str) -> Expr {
+    for scope in ["note", "file", "formula"] {
+        if let Some(name) = id
+            .strip_prefix(scope)
+            .and_then(|rest| rest.strip_prefix('.'))
+        {
+            return Expr::Member(Box::new(Expr::Name(scope.into())), name.into());
+        }
+    }
+    Expr::Member(Box::new(Expr::Name("note".into())), id.into())
+}
+
+impl Base {
+    /// Evaluates view `view` (clamped to the views there are) over `notes`.
+    /// `now_ms` is the local wall-clock time for `now()` and `today()`.
+    pub fn query(&self, view: usize, notes: &[NoteInput], now_ms: i64) -> QueryResult {
+        let rows: Vec<Row> = notes
+            .iter()
+            .filter(|note| note.path.ends_with(".md"))
+            .map(Row::new)
+            .collect();
+        let index = view.min(self.views.len().saturating_sub(1));
+        let fallback = View::default();
+        let view = self.views.get(index).unwrap_or(&fallback);
+        let mut unsupported: Vec<String> = self.unsupported.clone();
+        let mut note = |message: String| {
+            if !unsupported.contains(&message) {
+                unsupported.push(message);
+            }
+        };
+        let rows = &rows;
+        let mut parsed: HashMap<String, Result<Expr, String>> = HashMap::new();
+        let mut matches = |filter: &Filter, row: &Row, note: &mut dyn FnMut(String)| {
+            fn check(
+                filter: &Filter,
+                scope: &Scope,
+                parsed: &mut HashMap<String, Result<Expr, String>>,
+                note: &mut dyn FnMut(String),
+            ) -> bool {
+                match filter {
+                    Filter::And(items) => items.iter().all(|f| check(f, scope, parsed, note)),
+                    Filter::Or(items) => items.iter().any(|f| check(f, scope, parsed, note)),
+                    Filter::Not(items) => !items.iter().any(|f| check(f, scope, parsed, note)),
+                    Filter::Expr(source) => {
+                        let expr = parsed
+                            .entry(source.clone())
+                            .or_insert_with(|| Parser::parse(source));
+                        match expr {
+                            Ok(expr) => match scope.eval(expr) {
+                                Ok(value) => value.truthy(),
+                                Err(error) => {
+                                    note(format!("filter {source}: {error}"));
+                                    false
+                                }
+                            },
+                            Err(error) => {
+                                note(format!("filter {source}: {error}"));
+                                false
+                            }
+                        }
+                    }
+                }
+            }
+            check(filter, &self.scope(row, rows, now_ms), &mut parsed, note)
+        };
+        let mut kept: Vec<&Row> = Vec::new();
+        for row in rows {
+            let base_ok = self
+                .filters
+                .as_ref()
+                .is_none_or(|filter| matches(filter, row, &mut note));
+            if base_ok
+                && view
+                    .filters
+                    .as_ref()
+                    .is_none_or(|filter| matches(filter, row, &mut note))
+            {
+                kept.push(row);
+            }
+        }
+        let order: Vec<String> = if view.order.is_empty() {
+            vec!["file.name".into()]
+        } else {
+            view.order.clone()
+        };
+        let mut value_of = |id: &str, row: &Row| -> Value {
+            match self.scope(row, rows, now_ms).eval(&column_expr(id)) {
+                Ok(value) => value,
+                Err(error) => {
+                    note(format!("{id}: {error}"));
+                    Value::Null
+                }
+            }
+        };
+        // Sort by the view's keys, then by path, so ties are stable.
+        let mut keyed: Vec<(Vec<Value>, Option<Value>, &Row)> = kept
+            .into_iter()
+            .map(|row| {
+                let keys = view.sort.iter().map(|(id, _)| value_of(id, row)).collect();
+                let group = view.group_by.as_ref().map(|(id, _)| value_of(id, row));
+                (keys, group, row)
+            })
+            .collect();
+        keyed.sort_by(|a, b| {
+            for (index, (_, ascending)) in view.sort.iter().enumerate() {
+                let order = sort_order(&a.0[index], &b.0[index]);
+                let order = if *ascending || a.0[index].is_empty() || b.0[index].is_empty() {
+                    order
+                } else {
+                    order.reverse()
+                };
+                if order.is_ne() {
+                    return order;
+                }
+            }
+            a.2.path.cmp(&b.2.path)
+        });
+        let total = keyed.len();
+        keyed.truncate(view.limit.unwrap_or(usize::MAX));
+        let mut groups: Vec<(Value, Vec<ResultRow>)> = Vec::new();
+        for (_, group, row) in keyed {
+            let cells = order.iter().map(|id| value_of(id, row).to_json()).collect();
+            let result = ResultRow {
+                path: row.path.clone(),
+                cells,
+            };
+            let key = group.unwrap_or(Value::Null);
+            let key = if key.is_empty() { Value::Null } else { key };
+            match groups.iter_mut().find(|(k, _)| equal(k, &key)) {
+                Some((_, rows)) => rows.push(result),
+                None => groups.push((key, vec![result])),
+            }
+        }
+        if let Some((_, ascending)) = &view.group_by {
+            groups.sort_by(|a, b| {
+                let order = sort_order(&a.0, &b.0);
+                if *ascending || a.0.is_empty() || b.0.is_empty() {
+                    order
+                } else {
+                    order.reverse()
+                }
+            });
+        }
+        drop(value_of);
+        QueryResult {
+            views: self
+                .views
+                .iter()
+                .map(|view| ViewInfo {
+                    name: view.name.clone(),
+                    kind: view.kind.clone(),
+                })
+                .collect(),
+            view: index,
+            columns: order
+                .iter()
+                .map(|id| Column {
+                    id: id.clone(),
+                    name: column_name(id, &self.display),
+                })
+                .collect(),
+            groups: groups
+                .into_iter()
+                .map(|(key, rows)| Group {
+                    key: key.to_json(),
+                    rows,
+                })
+                .collect(),
+            total,
+            unsupported,
+        }
+    }
+}
+
+/// The request [`query_json`] reads.
+#[derive(Debug, Deserialize)]
+pub struct QueryRequest {
+    /// The `.base` file's text; absent for the automatic base.
+    #[serde(default)]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub view: usize,
+    pub now_ms: i64,
+    pub notes: Vec<NoteInput>,
+}
+
+/// Runs a query from JSON (for WebAssembly and the desktop):
+/// [`QueryRequest`] in, [`QueryResult`] out. Errors are in words.
+pub fn query_json(request: &str) -> Result<String, String> {
+    let request: QueryRequest =
+        serde_json::from_str(request).map_err(|error| format!("invalid request: {error}"))?;
+    let base = match &request.base {
+        Some(source) => Base::parse(source)?,
+        None => Base::automatic(&request.notes),
+    };
+    let result = base.query(request.view, &request.notes, request.now_ms);
+    serde_json::to_string(&result).map_err(|error| error.to_string())
+}

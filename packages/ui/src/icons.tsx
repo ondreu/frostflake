@@ -16,6 +16,7 @@ const paths = {
   type: "M4 7V5h16v2 M9 19h6 M12 5v14",
   sync: "M20 7h-9a5 5 0 0 0 0 10h1 M17 4l3 3-3 3 M4 17h9a5 5 0 0 0 0-10h-1 M7 20l-3-3 3-3",
   chevron: "M9 6l6 6-6 6",
+  table: "M4 5h16v14H4z M4 10h16 M4 15h16 M10 5v14",
   refresh: "M20 11a8 8 0 0 0-14.3-4.9L4 8 M4 4v4h4 M4 13a8 8 0 0 0 14.3 4.9L20 16 M20 20v-4h-4",
 } as const;
 

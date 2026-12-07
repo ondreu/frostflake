@@ -24,6 +24,9 @@ const noCore: Core = {
   properties() {
     throw new Error("the sync worker does not edit notes");
   },
+  queryBase() {
+    throw new Error("the sync worker does not evaluate bases");
+  },
   planPropertyEdit() {
     throw new Error("the sync worker does not edit notes");
   },

@@ -1,0 +1,369 @@
+//! Bases on a synthetic vault: filters, columns, sorting, grouping, dates,
+//! unsupported parts, and the automatic base.
+
+use pkm_retrieval::bases::{Base, NoteInput, QueryResult, query_json};
+use serde_json::{Value, json};
+
+const DAY: i64 = 86_400_000;
+/// 2026-12-07 10:00 local wall clock.
+const NOW: i64 = 20_794 * DAY + 10 * 3_600_000;
+
+fn note(path: &str, mtime_days_ago: i64, text: &str) -> NoteInput {
+    NoteInput {
+        path: path.into(),
+        size: text.len() as u64,
+        mtime_ms: Some(NOW - mtime_days_ago * DAY),
+        ctime_ms: Some(NOW - 30 * DAY),
+        text: text.into(),
+    }
+}
+
+fn vault() -> Vec<NoteInput> {
+    vec![
+        note(
+            "Projects/Pump.md",
+            1,
+            "---\ntype: project\nstatus: active\npriority: 10\ndue: 2026-12-01\ntags: [work, work/maintenance]\n---\n# Pump\nSee [[Ana N.]].\n",
+        ),
+        note(
+            "Projects/Valve.md",
+            9,
+            "---\ntype: project\nstatus: done\npriority: 2\ndue: 2026-12-20\n---\n# Valve\n#work\n",
+        ),
+        note(
+            "Projects/Archive/Filter.md",
+            40,
+            "---\ntype: project\nstatus: done\n---\nOld [[Pump]] notes.\n",
+        ),
+        note(
+            "People/Ana.md",
+            3,
+            "---\ntype: person\nrole: Engineer\naliases: [Ana N.]\n---\nWorks on [[Pump]].\n",
+        ),
+        note("Inbox/Idea.md", 0, "Just text, #idea/later.\n"),
+        note("Attachments/map.png", 0, ""),
+    ]
+}
+
+fn paths(result: &QueryResult) -> Vec<Vec<&str>> {
+    result
+        .groups
+        .iter()
+        .map(|group| group.rows.iter().map(|row| row.path.as_str()).collect())
+        .collect()
+}
+
+fn query(base: &str, view: usize) -> QueryResult {
+    Base::parse(base).unwrap().query(view, &vault(), NOW)
+}
+
+#[test]
+fn filters_combine_and_or_not() {
+    let base = r#"
+filters:
+  and:
+    - 'type == "project"'
+    - not:
+        - file.inFolder("Projects/Archive")
+views:
+  - type: table
+    name: Active work
+    filters:
+      or:
+        - status == "active"
+        - file.hasTag("work")
+    order: [file.name, status, priority]
+"#;
+    let result = query(base, 0);
+    assert_eq!(paths(&result), [["Projects/Pump.md", "Projects/Valve.md"]]);
+    assert_eq!(result.total, 2);
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    let names: Vec<&str> = result.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Name", "status", "priority"]);
+    assert_eq!(
+        result.groups[0].rows[0].cells,
+        [json!("Pump.md"), json!("active"), json!(10)]
+    );
+}
+
+#[test]
+fn file_fields_tags_folders_and_links() {
+    let one = |filter: &str| {
+        let base = format!("filters: '{filter}'\nviews:\n  - type: table\n    name: T\n");
+        let result = query(&base, 0);
+        assert!(
+            result.unsupported.is_empty(),
+            "{filter}: {:?}",
+            result.unsupported
+        );
+        paths(&result)
+            .concat()
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    // Nested tags count for their parent, inline tags too; not the other way.
+    assert_eq!(
+        one(r#"file.hasTag("work")"#),
+        ["Projects/Pump.md", "Projects/Valve.md"]
+    );
+    assert_eq!(one(r##"file.hasTag("#idea")"##), ["Inbox/Idea.md"]);
+    assert_eq!(
+        one(r#"file.hasTag("work/maintenance")"#),
+        ["Projects/Pump.md"]
+    );
+    // Folders include subfolders, not name prefixes.
+    assert_eq!(one(r#"file.inFolder("Projects")"#).len(), 3);
+    assert_eq!(one(r#"file.inFolder("Proj")"#).len(), 0);
+    // Links by name; backlinks from other notes.
+    assert_eq!(
+        one(r#"file.hasLink("Pump")"#),
+        ["People/Ana.md", "Projects/Archive/Filter.md"]
+    );
+    assert_eq!(one("file.backlinks.length == 2"), ["Projects/Pump.md"]);
+    // A link to an alias is a backlink of the note with that alias.
+    assert_eq!(
+        one("file.backlinks.contains(\"Projects/Pump.md\")"),
+        ["People/Ana.md"]
+    );
+    assert_eq!(
+        one(r#"file.ext == "md" && file.folder == "Inbox""#),
+        ["Inbox/Idea.md"]
+    );
+    assert_eq!(
+        one(r#"file.basename.lower().startsWith("va")"#),
+        ["Projects/Valve.md"]
+    );
+    // Only notes are rows.
+    assert!(!one("true").contains(&"Attachments/map.png".to_owned()));
+    // Missing properties are empty, and an empty value is not an error.
+    assert_eq!(
+        one("status.isEmpty() && !file.hasTag(\"idea\")"),
+        ["People/Ana.md"]
+    );
+}
+
+#[test]
+fn dates_compare_and_add_durations() {
+    let one = |filter: &str| {
+        let base = format!("filters: '{filter}'\n");
+        let result = query(&base, 0);
+        assert!(
+            result.unsupported.is_empty(),
+            "{filter}: {:?}",
+            result.unsupported
+        );
+        paths(&result)
+            .concat()
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(one("due < today()"), ["Projects/Pump.md"]);
+    assert_eq!(one(r#"due > "2026-12-10""#), ["Projects/Valve.md"]);
+    assert_eq!(one(r#"due == date("2026-12-01")"#), ["Projects/Pump.md"]);
+    assert_eq!(
+        one(r#"file.mtime > now() - "1 week""#),
+        ["Inbox/Idea.md", "People/Ana.md", "Projects/Pump.md"]
+    );
+    assert_eq!(one(r#"due + "1M" == "2027-01-20""#), ["Projects/Valve.md"]);
+    assert_eq!(
+        one("due.year == 2026 && due.day == 1"),
+        ["Projects/Pump.md"]
+    );
+    // Month arithmetic clamps to the month's last day.
+    let base = "formulas:\n  next: 'date(\"2027-01-31\") + \"1 month\"'\nviews:\n  - type: table\n    name: T\n    filters: 'file.name == \"Ana.md\"'\n    order: [formula.next]\n";
+    assert_eq!(
+        query(base, 0).groups[0].rows[0].cells,
+        [json!("2027-02-28")]
+    );
+}
+
+#[test]
+fn typed_sort_groups_and_limit() {
+    let base = r#"
+filters: 'type == "project"'
+views:
+  - type: table
+    name: By priority
+    order: [file.name, priority]
+    sort:
+      - property: priority
+        direction: DESC
+  - type: table
+    name: By status
+    groupBy:
+      property: status
+      direction: ASC
+    sort:
+      - property: file.name
+        direction: ASC
+  - type: list
+    name: First
+    limit: 1
+    sort:
+      - property: note.priority
+        direction: ASC
+"#;
+    // Numbers sort as numbers (10 after 2), empty values last either way.
+    assert_eq!(
+        paths(&query(base, 0)),
+        [[
+            "Projects/Pump.md",
+            "Projects/Valve.md",
+            "Projects/Archive/Filter.md"
+        ]]
+    );
+    let grouped = query(base, 1);
+    let keys: Vec<&Value> = grouped.groups.iter().map(|group| &group.key).collect();
+    assert_eq!(keys, [&json!("active"), &json!("done")]);
+    assert_eq!(
+        paths(&grouped)[1],
+        ["Projects/Archive/Filter.md", "Projects/Valve.md"]
+    );
+    let first = query(base, 2);
+    assert_eq!(paths(&first), [["Projects/Valve.md"]]);
+    assert_eq!(first.total, 3);
+    assert_eq!(first.views.len(), 3);
+    assert_eq!(first.views[2].kind, "list");
+    // A view index past the end shows the last view.
+    assert_eq!(query(base, 9).view, 2);
+}
+
+#[test]
+fn unsupported_parts_are_named_not_guessed() {
+    let base = r#"
+filters: 'mystery(status)'
+summaries: {}
+views:
+  - type: map
+    name: Places
+"#;
+    let result = query(base, 0);
+    assert!(result.groups.is_empty(), "an unknown filter keeps no rows");
+    assert_eq!(
+        result.unsupported,
+        [
+            "the summaries field",
+            "the map view type",
+            "filter mystery(status): mystery() is not supported"
+        ]
+    );
+    // Errors in words for files that are not bases.
+    assert!(
+        Base::parse("- a\n- b\n")
+            .unwrap_err()
+            .contains("not a set of fields")
+    );
+    assert!(
+        Base::parse("filters: [\n")
+            .unwrap_err()
+            .starts_with("The base file is not valid")
+    );
+    // A syntax error in one filter is reported with the filter.
+    let result = query("filters: 'status == '\n", 0);
+    assert_eq!(
+        result.unsupported,
+        ["filter status == : the expression ends early"]
+    );
+}
+
+#[test]
+fn formulas_and_display_names() {
+    let base = r#"
+formulas:
+  late: 'if(due < today(), "late", "on time")'
+  double: 'priority * 2'
+  loop: 'formula.loop'
+properties:
+  formula.late:
+    displayName: Schedule
+views:
+  - type: table
+    name: T
+    filters: 'type == "project" && !due.isEmpty()'
+    order: [file.basename, formula.late, formula.double, formula.loop]
+    sort:
+      - property: file.name
+"#;
+    let result = query(base, 0);
+    let names: Vec<&str> = result.columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Name", "Schedule", "double", "loop"]);
+    assert_eq!(
+        result.groups[0].rows[0].cells,
+        [json!("Pump"), json!("late"), json!(20), Value::Null]
+    );
+    assert_eq!(
+        result.unsupported,
+        ["formula.loop: formula loop refers to itself"]
+    );
+}
+
+#[test]
+fn the_automatic_base_has_a_view_per_type() {
+    let notes = vault();
+    let base = Base::automatic(&notes);
+    let all = base.query(0, &notes, NOW);
+    let views: Vec<&str> = all.views.iter().map(|view| view.name.as_str()).collect();
+    assert_eq!(views, ["All notes", "person", "project"]);
+    assert_eq!(all.total, 5);
+    let ids: Vec<&str> = all.columns.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids[..3], ["file.name", "note.type", "note.status"]);
+    let projects = base.query(2, &notes, NOW);
+    assert_eq!(projects.total, 3);
+    let ids: Vec<&str> = projects.columns.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "file.name",
+            "note.status",
+            "note.due",
+            "note.priority",
+            "note.tags"
+        ]
+    );
+    let people = base.query(1, &notes, NOW);
+    assert_eq!(paths(&people), [["People/Ana.md"]]);
+}
+
+#[test]
+fn json_requests_for_the_apps() {
+    let notes: Vec<Value> = vault()
+        .iter()
+        .map(|note| json!({"path": note.path, "size": note.size, "mtime_ms": note.mtime_ms, "text": note.text}))
+        .collect();
+    let auto = query_json(&json!({"now_ms": NOW, "notes": notes}).to_string()).unwrap();
+    let auto: Value = serde_json::from_str(&auto).unwrap();
+    assert_eq!(auto["views"][0]["name"], "All notes");
+    let saved = query_json(
+        &json!({"base": "filters: 'status == \"done\"'\n", "view": 0, "now_ms": NOW, "notes": notes})
+            .to_string(),
+    )
+    .unwrap();
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved["total"], 2);
+    assert!(query_json("{").unwrap_err().starts_with("invalid request"));
+}
+
+/// Golden requests whose results `scripts/web_core_abi.mjs` also checks
+/// against the WASM build, so native and web evaluate bases alike. Set
+/// `PKM_BLESS=1` to rewrite the expected file after a deliberate change.
+#[test]
+fn golden_requests_match_their_json() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let requests: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("bases_requests.json")).unwrap())
+            .unwrap();
+    let results: Vec<String> = requests
+        .iter()
+        .map(|request| query_json(&request.to_string()).unwrap())
+        .collect();
+    let json = results.join("\n") + "\n";
+    if std::env::var_os("PKM_BLESS").is_some() {
+        std::fs::write(dir.join("bases.json"), &json).unwrap();
+    }
+    assert_eq!(
+        json,
+        std::fs::read_to_string(dir.join("bases.json")).unwrap()
+    );
+}

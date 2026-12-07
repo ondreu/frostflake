@@ -62,5 +62,35 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     async planPropertyEdit(source, edit) {
       return core.planPropertyEdit(source, edit);
     },
+    async queryBase(base, view) {
+      // Every note the browser stores, read as text; local wall-clock time.
+      const offset = -new Date().getTimezoneOffset() * 60_000;
+      const paths = (await store.list()).filter((path) =>
+        /\.md$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")));
+      const notes = [];
+      for (const path of paths) {
+        const { bytes } = await store.read(path);
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          continue; // Not UTF-8: not a note, as on the desktop.
+        }
+        notes.push({ path, size: bytes.length, mtime_ms: null, ctime_ms: null, text });
+      }
+      let source: string | null = null;
+      if (base !== null) {
+        try {
+          source = new TextDecoder().decode((await store.read(base)).bytes);
+        } catch (error) {
+          throw failed("note_not_found", `The base ${base} could not be read: ${describe(error)}`);
+        }
+      }
+      try {
+        return core.queryBase(source, view, Date.now() + offset, notes);
+      } catch (error) {
+        throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
+      }
+    },
   };
 }

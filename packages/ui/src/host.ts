@@ -36,6 +36,17 @@ export type CommandError =
   | { kind: "recovery_required"; recovery_id: string }
   | { kind: "failed"; code: string; message: string };
 
+/** A base's evaluated view, from the shared core (the same as MCP's `query_base`). */
+export type BaseResult = {
+  views: { name: string; type: string }[];
+  view: number;
+  columns: { id: string; name: string }[];
+  groups: { key: Json; rows: { path: string; cells: Json[] }[] }[];
+  total: number;
+  /** Parts of the base that are not supported yet, in words. */
+  unsupported: string[];
+};
+
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
@@ -52,6 +63,11 @@ export interface NoteHost {
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
   /** A folder's direct children (`""` is the vault root): folders first, then notes, by name. */
   listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
+  /**
+   * Evaluates a base over the notes this app may read: the `.base` file at
+   * `base`, or the automatic base (all notes, then one view per type) when null.
+   */
+  queryBase(base: string | null, view: number): Promise<BaseResult>;
 }
 
 export function errorMessage(error: unknown): string {

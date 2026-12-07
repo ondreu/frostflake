@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode, type SyntheticEven
 import { errorMessage, type Capabilities, type NoteHost, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
+import { BaseView, BasesNav, type BaseTarget } from "./bases";
 import { Explorer } from "./explorer";
 import { Icon } from "./icons";
 import { Preview } from "./preview";
@@ -59,6 +60,8 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
   const [status, setStatus] = useState("");
   const [view, setView] = useState<"preview" | "source">("preview");
   const [filesVersion, setFilesVersion] = useState(0);
+  /** A base shown instead of the note, or null. */
+  const [base, setBase] = useState<BaseTarget | null>(null);
 
   useEffect(() => {
     void host.capabilities().then(setCapabilities, (error) => setStatus(errorMessage(error)));
@@ -87,6 +90,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
     if (nextPath !== note?.path && replacement &&
       !window.confirm("Discard the draft replacement and open another note?")) return;
     setPath(nextPath);
+    setBase(null);
     await loadNote(nextPath);
   }
 
@@ -173,6 +177,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
             </label>
             <div className="actions"><button disabled={busy}>Open</button></div>
           </form>
+          <BasesNav host={host} current={base} refresh={filesVersion} onTarget={setBase} />
           <Explorer host={host} current={note?.path} refresh={filesVersion} disabled={busy}
             open={(next) => void openPath(next)} />
           {recent.length > 0 && (
@@ -192,14 +197,19 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
       )}
       docHead={(
         <>
-          {note && (
+          {base && (
+            <span className="row" aria-current="true">
+              <Icon name="table" /><span>{base.base ?? "Views"}</span>
+            </span>
+          )}
+          {note && !base && (
             <span className="row" aria-current="true" title={note.path}>
               <Icon name="file" /><span>{noteName(note.path)}</span>
             </span>
           )}
           <span className="grow" />
-          <p className="status" role="status">{status}</p>
-          {note && (
+          {!base && <p className="status" role="status">{status}</p>}
+          {note && !base && (
             <>
               <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
                 onClick={() => void loadNote(note.path)}>
@@ -219,10 +229,14 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
     >
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
-      {!note && (
-        <p className="instruction">Open a note by its path in the sidebar.</p>
+      {base && (
+        <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
+          onOpen={(next) => void openPath(next)} onTarget={setBase} />
       )}
-      {note && (
+      {!note && !base && (
+        <p className="instruction">Open a note from the sidebar.</p>
+      )}
+      {note && !base && (
         <section>
           <header className="note-header" data-path={note.path}>
             {note.path.includes("/") && (

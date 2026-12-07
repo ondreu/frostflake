@@ -96,7 +96,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
-            "vault_access", "list_note_types"}, tools
+            "vault_access", "list_note_types", "query_base"}, tools
         assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
@@ -130,6 +130,22 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert task["path"] == note.name and task["state"] == "open", task_page
         assert task["text"] == "[[Research]] [x-import:: preserve]", task_page
         assert source.encode()[task["start_byte"]:task["end_byte"]] == "- [ ] [[Research]] [x-import:: preserve]".encode()
+        auto = (await client.tool("query_base", {}))["structuredContent"]
+        assert auto["views"][0]["name"] == "All notes", auto
+        assert note.name in [row["path"] for group in auto["groups"] for row in group["rows"]], auto
+        base_file = root / "Smoke.base"
+        base_file.write_text(
+            "filters: 'file.hasLink(\"Research\")'\nsummaries: {}\n"
+            "views:\n  - type: table\n    name: Linked\n    order: [file.basename, file.links]\n")
+        try:
+            saved = (await client.tool("query_base", {"base": base_file.name, "limit": 1}))["structuredContent"]
+        finally:
+            base_file.unlink()
+        assert saved["total"] == 1 and saved["truncated"] is False, saved
+        assert saved["groups"][0]["rows"][0]["cells"] == ["Today", ["Research"]], saved
+        assert saved["unsupported"] == ["the summaries field"], saved
+        bad = await client.tool("query_base", {"base": note.name})
+        assert bad["isError"] is True and "invalid_base" in json.dumps(bad), bad
         untagged = (await client.tool("search", {"query": "resume", "tags": ["lab"]}))["structuredContent"]
         assert untagged["hits"] == [], untagged
         tagged_list = (await client.tool("list_notes", {"tags": ["lab"]}))["structuredContent"]
@@ -141,7 +157,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
-                    "preview_batch", "vault_access", "list_note_types"}
+                    "preview_batch", "vault_access", "list_note_types", "query_base"}
         if batches:
             expected.update({"apply_batch", "create_note"})
         if recovery:

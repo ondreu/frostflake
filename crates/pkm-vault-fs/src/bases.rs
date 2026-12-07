@@ -1,0 +1,119 @@
+//! Bases over the vault: the notes this client may read, evaluated by
+//! [`pkm_retrieval::bases`], the same evaluator the web app runs in
+//! WebAssembly.
+
+use std::ffi::OsStr;
+use std::io::{self, Read};
+use std::path::{Component, Path};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions};
+use pkm_retrieval::bases::{Base, NoteInput, QueryResult};
+
+use crate::search::visit_notes;
+use crate::{Vault, VaultError, load_note};
+
+/// Largest `.base` file read, in bytes.
+const MAX_BASE_BYTES: u64 = 1 << 20;
+
+fn millis(time: io::Result<SystemTime>, offset_ms: i64) -> Option<i64> {
+    let time = time.ok()?;
+    let since = time.duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis())
+        .ok()
+        .map(|ms| ms + offset_ms)
+}
+
+impl Vault {
+    /// Evaluates view `view` of the base at `base_path` (a vault-relative
+    /// `.base` file), or of the automatic base when `None`, over every note
+    /// this client may read. `now_ms` is the current time since the epoch
+    /// and `utc_offset_minutes` the local offset, so `today()` and file
+    /// times use the caller's wall clock.
+    pub fn query_base(
+        &self,
+        base_path: Option<&str>,
+        view: usize,
+        now_ms: i64,
+        utc_offset_minutes: i32,
+    ) -> Result<QueryResult, VaultError> {
+        let offset_ms = i64::from(utc_offset_minutes) * 60_000;
+        let source = base_path.map(|path| self.read_base(path)).transpose()?;
+        let mut notes = Vec::new();
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                let (note, file) = match load_note(directory, OsStr::new(name)) {
+                    Ok(loaded) => loaded,
+                    Err(VaultError::NotRegularFile) => return Ok(()),
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                let metadata = file.metadata()?;
+                notes.push(NoteInput {
+                    path: path.to_owned(),
+                    size: metadata.len(),
+                    mtime_ms: millis(metadata.modified().map(|t| t.into_std()), offset_ms),
+                    ctime_ms: millis(metadata.created().map(|t| t.into_std()), offset_ms),
+                    text: note.source().to_owned(),
+                });
+                Ok(())
+            },
+        )?;
+        let base = match source {
+            Some(source) => Base::parse(&source).map_err(VaultError::InvalidBase)?,
+            None => Base::automatic(&notes),
+        };
+        Ok(base.query(view, &notes, now_ms + offset_ms))
+    }
+
+    /// Reads a `.base` file the client may read, without following links.
+    fn read_base(&self, path: &str) -> Result<String, VaultError> {
+        let path = Path::new(path);
+        self.check_read(path)?;
+        let mut components = path.components();
+        let Some(Component::Normal(name)) = components.next_back() else {
+            return Err(VaultError::InvalidNotePath);
+        };
+        if !Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("base"))
+        {
+            return Err(VaultError::InvalidBase(
+                "A base is a file ending in .base.".into(),
+            ));
+        }
+        let mut directory: Dir = self.root.try_clone()?;
+        for component in components {
+            let Component::Normal(folder) = component else {
+                return Err(VaultError::InvalidNotePath);
+            };
+            directory = directory.open_dir_nofollow(folder)?;
+        }
+        if !directory.symlink_metadata(name)?.is_file() {
+            return Err(VaultError::NotRegularFile);
+        }
+        let file = directory.open_with(
+            name,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        )?;
+        let mut source = String::new();
+        file.take(MAX_BASE_BYTES + 1).read_to_string(&mut source)?;
+        if source.len() as u64 > MAX_BASE_BYTES {
+            return Err(VaultError::InvalidBase(
+                "The base file is larger than 1 MiB.".into(),
+            ));
+        }
+        Ok(source)
+    }
+}

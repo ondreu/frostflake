@@ -17,6 +17,7 @@ use staging::StagedFile;
 
 mod access;
 mod audit;
+mod bases;
 mod batch;
 mod check;
 mod durable;
@@ -125,6 +126,8 @@ pub enum VaultError {
         code: &'static str,
         message: String,
     },
+    /// A `.base` file that cannot be read as a base; the message is in words.
+    InvalidBase(String),
     Io(io::Error),
     Edit(EditError),
 }
@@ -168,6 +171,7 @@ impl fmt::Display for VaultError {
             Self::NoteType {
                 item_id, message, ..
             } => write!(formatter, "item {item_id}: {message}; nothing was written"),
+            Self::InvalidBase(message) => formatter.write_str(message),
             Self::InvalidReason => write!(
                 formatter,
                 "expected a single-line reason of at most {MAX_REASON_CHARS} characters"
@@ -213,6 +217,7 @@ impl VaultError {
             Self::InvalidReason => "invalid_reason",
             Self::MoveUnavailable => "move_unavailable",
             Self::NoteType { code, .. } => code,
+            Self::InvalidBase(_) => "invalid_base",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Io(error) if sealed::is_damaged(error) => "damaged_state",

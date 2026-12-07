@@ -1,0 +1,142 @@
+//! Bases over a synthetic vault: folder scopes apply to rows and counts,
+//! `.base` files are read without following links, and nothing is written.
+
+use std::fs;
+
+use pkm_vault_fs::{FolderScope, Vault, VaultError};
+
+const NOW: i64 = 20_794 * 86_400_000;
+
+fn fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    for folder in ["Projects/Alpha", "Private", "Bases"] {
+        fs::create_dir_all(root.path().join(folder)).unwrap();
+    }
+    fs::write(
+        root.path().join("Projects/Alpha/Pump.md"),
+        "\u{feff}---\r\ntype: project\r\nstatus: active\r\n---\r\n# Pump\r\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("Projects/Valve.md"),
+        "---\ntype: project\nstatus: done\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("Private/Salary.md"),
+        "---\ntype: project\nstatus: active\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("Bases/Projects.base"),
+        "filters: 'type == \"project\"'\nviews:\n  - type: table\n    name: Active\n    filters: 'status == \"active\"'\n    order: [file.name, status]\n",
+    )
+    .unwrap();
+    root
+}
+
+fn snapshot(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = walkdir(root);
+    files.sort();
+    files
+}
+
+fn walkdir(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(walkdir(&path));
+        } else {
+            out.push((path.display().to_string(), fs::read(&path).unwrap()));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_saved_base_and_the_automatic_base_over_the_vault() {
+    let root = fixture();
+    let before = snapshot(root.path());
+    let vault = Vault::open(root.path()).unwrap();
+    let saved = vault
+        .query_base(Some("Bases/Projects.base"), 0, NOW, 60)
+        .unwrap();
+    let rows: Vec<&str> = saved.groups[0]
+        .rows
+        .iter()
+        .map(|r| r.path.as_str())
+        .collect();
+    assert_eq!(rows, ["Private/Salary.md", "Projects/Alpha/Pump.md"]);
+    let auto = vault.query_base(None, 1, NOW, 0).unwrap();
+    assert_eq!(auto.views[1].name, "project");
+    assert_eq!(auto.total, 3);
+    assert_eq!(snapshot(root.path()), before, "a query writes nothing");
+}
+
+#[test]
+fn folder_scopes_apply_to_rows_and_counts() {
+    let root = fixture();
+    let mut vault = Vault::open(root.path()).unwrap();
+    vault
+        .set_scopes(
+            Some(FolderScope::new(&["Projects", "Bases"]).unwrap()),
+            None,
+        )
+        .unwrap();
+    let saved = vault
+        .query_base(Some("Bases/Projects.base"), 0, NOW, 0)
+        .unwrap();
+    let rows: Vec<&str> = saved.groups[0]
+        .rows
+        .iter()
+        .map(|r| r.path.as_str())
+        .collect();
+    assert_eq!(rows, ["Projects/Alpha/Pump.md"]);
+    assert_eq!(saved.total, 1);
+    let auto = vault.query_base(None, 0, NOW, 0).unwrap();
+    assert_eq!(auto.total, 2);
+    // A base outside the scope is not read.
+    fs::write(root.path().join("Private/Secret.base"), "views: []\n").unwrap();
+    assert!(matches!(
+        vault.query_base(Some("Private/Secret.base"), 0, NOW, 0),
+        Err(VaultError::OutOfScope)
+    ));
+}
+
+#[test]
+fn base_files_are_checked() {
+    let root = fixture();
+    let vault = Vault::open(root.path()).unwrap();
+    let error = vault
+        .query_base(Some("Projects/Valve.md"), 0, NOW, 0)
+        .unwrap_err();
+    assert_eq!(error.code(), "invalid_base");
+    fs::write(root.path().join("Bases/Broken.base"), "filters: [\n").unwrap();
+    let error = vault
+        .query_base(Some("Bases/Broken.base"), 0, NOW, 0)
+        .unwrap_err();
+    assert_eq!(error.code(), "invalid_base");
+    assert!(error.to_string().starts_with("The base file is not valid"));
+    let error = vault
+        .query_base(Some("../outside.base"), 0, NOW, 0)
+        .unwrap_err();
+    assert!(
+        matches!(error, VaultError::InvalidNotePath | VaultError::OutOfScope),
+        "{error:?}"
+    );
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("Linked.base"), "views: []\n").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("Linked.base"),
+            root.path().join("Bases/Linked.base"),
+        )
+        .unwrap();
+        let error = vault
+            .query_base(Some("Bases/Linked.base"), 0, NOW, 0)
+            .unwrap_err();
+        assert_eq!(error.code(), "not_regular_file");
+    }
+}

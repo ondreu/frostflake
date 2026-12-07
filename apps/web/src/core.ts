@@ -18,6 +18,7 @@ type Exports = {
   pkm_blocks(ptr: number, len: number): number;
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_query_base(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -50,7 +51,10 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-import type { Patch, Properties, PropertyEdit, Unit } from "../../../packages/ui/src/host.ts";
+import type { BaseResult, Patch, Properties, PropertyEdit, Unit } from "../../../packages/ui/src/host.ts";
+
+/** A note for a base query: its path, size, times (local wall clock, ms), and text. */
+export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
 
 export type Core = {
   revision(bytes: Uint8Array): string;
@@ -65,6 +69,11 @@ export type Core = {
   properties(source: string): Properties;
   /** One byte patch for a property edit, or null when nothing changes; throws `{code}`. */
   planPropertyEdit(source: string, edit: PropertyEdit): Patch | null;
+  /**
+   * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
+   * is the local wall-clock time. Throws `{message}` in words.
+   */
+  queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[]): BaseResult;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -142,6 +151,13 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { code: output?.code ?? "invalid_request" };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    queryBase(base, view, nowMs, notes) {
+      const request = new TextEncoder().encode(JSON.stringify({ base, view, now_ms: nowMs, notes }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_query_base(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? "The base could not be evaluated." };
+      return output as BaseResult;
     },
   };
 }
