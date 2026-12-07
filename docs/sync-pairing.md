@@ -1,0 +1,130 @@
+# Server sync setup without pasted secrets
+
+Status: designed by Iris, decided by Claude on December 7, 2026. Building is
+split into tasks; see `plan.md`. Customer-ready rule: no vault ID, token, or
+key is typed or pasted. Browsers cannot use the mesh, and Android on mobile
+data uses the server too.
+
+## Joining a server-synced vault
+
+The sync server is a blind, short-lived mailbox for a SPAKE2 exchange
+between an existing device and the new one. The server is never a PAKE
+peer, and it never sees the 6-digit code or the vault key.
+
+1. The existing device calls `POST /v1/vaults/{vault}/pairing` with its
+   device token. The server creates a slot and returns a random slot ID and
+   a join link. The device makes the 6-digit code locally
+   (`pairing::new_code()`), then shows the code, a countdown, and the join
+   link.
+2. The new device opens the join link (or types the server address; see
+   decision 1) and enters the code. Both devices exchange opaque SPAKE2
+   frames through `POST/GET /v1/pairing/{slot}/messages`.
+3. Inside the PAKE channel, the new device sends its device public key and
+   name. The existing device shows the name and a 16-hex fingerprint, as
+   mesh pairing does.
+4. On approval, the existing device calls `POST /v1/pairing/{slot}/approve`
+   with its token. In one transaction, the server creates the device and
+   its token, bound to the slot and the approved public key, and returns
+   the token to the existing device. The existing device then seals
+   `{vault_id, server_content_key, device_token}` with the PAKE session key
+   and posts it to the slot. The new device decrypts it and starts syncing.
+5. Limits:
+   - one active slot per vault, with a five-minute TTL;
+   - one PAKE attempt per slot: a wrong code consumes the slot;
+   - caps on message size and count;
+   - per-device and per-IP limits on creating slots;
+   - either side can cancel (`DELETE /v1/pairing/{slot}`).
+
+A network attacker sees TLS traffic, the slot URL, timing, and sizes.
+
+A malicious server can:
+- deny service;
+- withhold or replay data;
+- issue tokens;
+- record PAKE transcripts.
+
+It cannot decrypt the key or the notes. The code relies on a vetted SPAKE2
+implementation, the same as the mesh, with no server-side code verifier.
+
+## First device
+
+On first start with an empty store, `pkm-sync-server` creates a high-entropy
+one-time setup code and stores only its hash. `pkm-sync-server setup-code`
+prints it to the terminal, never to the normal log.
+
+`POST /v1/setup {setup_code, device_name}` creates the vault and the first
+device token, uses up the code, and returns the vault ID and the token. The
+device makes the keys locally (see "Keys"), shows the 24-word recovery kit,
+and uploads only ciphertext.
+
+The CLI commands `create-vault`, `add-device`, and `revoke-device` stay for
+automation and recovery. The self-hosting guide stops using them in its
+normal steps.
+
+## Keys
+
+The user sees one 24-word recovery kit. Two keys are derived from it,
+domain-separated:
+- the existing mesh membership root;
+- the server content key, shared by every server-synced device.
+
+Mesh-only devices do not need the server key. A mesh group that adds a
+server re-enters its saved kit once on the bridge device to derive the
+server key. If the kit is lost, a new server key is made and backed up
+separately.
+
+## Mesh and server together
+
+A bridge device (usually the desktop or the NAS) runs the mesh and server
+sync over the same vault, through one coordinator and one save lock.
+Mesh-only devices see server changes while the bridge is reachable. There
+is one bridge per group for now.
+
+## Removing a device
+
+Its server token is revoked at once. Every request with it gets the same
+404 as an unknown token, its long polls close, and it leaves the device
+list. The mesh removal is separate.
+
+This is token revocation, not cryptographic revocation: the device keeps
+what it already downloaded and the content key it holds. The UI says so
+plainly.
+
+A content-key epoch for stolen devices comes later: new writes use a new
+key, sent only to the remaining devices by PAKE, and old blobs stay on the
+old key.
+
+## Decisions on the open questions (December 7)
+
+1. **Join address.**
+   - The existing device shows the join link with a copy button (a QR code
+     later). The link carries the slot ID.
+   - A new device may instead type the bare server address. This works only
+     while the server has exactly one active slot; otherwise the app asks
+     for the link.
+2. **The server is trusted for authentication and availability only**,
+   never for confidentiality.
+3. **The setup code** is printed only by `setup-code` on the terminal,
+   never to stdout logs, so it stays out of container logs.
+4. **Browser key storage.** The content key is wrapped by a non-extractable
+   WebCrypto key in IndexedDB, never in plaintext in `localStorage`. The
+   existing strict CSP is the XSS defense. Copying the browser profile
+   copies access, as with any signed-in app; this is documented.
+5. **One recovery kit** covers both mesh and server, through derived keys.
+   A lost kit means a new server key; existing devices keep syncing.
+6. **Removal** in the prototype is token revocation with honest wording.
+   The content-key epoch is required before calling removal secure.
+
+## Build order
+
+1. A shared pairing module (SPAKE2 plus a transport-agnostic PAKE channel,
+   extracted from the mesh), the server's setup, pairing-slot, device-list,
+   and revoke endpoints, and key derivation from the kit.
+2. `pkm-sync-native::setup`: create with a setup code, start and approve
+   pairing, join, list devices, revoke. Then Settings → Sync on the
+   desktop: Add device, Remove, the approval sheet, and joining.
+3. `pkm-sync-web` exports and the web screens: the wrapped key and the
+   recovery-file download.
+4. The bridge coordinator for mesh plus server; Android on the same
+   screens.
+5. Updates to the self-hosting guide.
