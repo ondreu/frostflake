@@ -618,3 +618,13 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .pairing-code { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
 .pairing-address { font-family: var(--mono); user-select: all; }
 .add-device { margin-top: 16px; }
+
+/* Server sync setup: a link to copy, a code to type, and the device list. */
+.server-join-link { display: block; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-card); font-family: var(--mono); font-size: 12px; background: var(--panel-2); }
+.server-devices { display: grid; gap: 8px; margin-top: 18px; }
+.server-devices h3 { margin: 0; font-size: 15px; }
+.server-devices .device-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.server-devices .device-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-card); }
+.server-devices .device-name { font-weight: 600; }
+.sync-server-setup { margin-top: 18px; border-top: 1px solid var(--line-2); padding-top: 12px; }
+.sync-server-setup summary { cursor: pointer; font-weight: 600; }

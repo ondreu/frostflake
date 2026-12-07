@@ -29,6 +29,17 @@ export type PairingStatus =
   | { state: "failed"; reason: string }
   | { state: "ended" };
 
+/** The member side of adding a server device. */
+export type ServerPairingStatus =
+  | { state: "waiting"; code: string; join_url: string; expires_at: number }
+  | { state: "approve"; name: string; fingerprint: string }
+  | { state: "syncing"; name: string }
+  | { state: "added"; name: string }
+  | { state: "failed"; code: string; reason: string }
+  | { state: "ended" };
+
+export type ServerDevice = { device: string; name: string; revoked: boolean };
+
 export interface SyncSetupHost {
   state(): Promise<SetupState>;
   newKit(): Promise<KitView>;
@@ -44,6 +55,21 @@ export interface SyncSetupHost {
   /** Devices on the local network waiting to add this one, as addresses. */
   findDevices(): Promise<string[]>;
   join(address: string, code: string, name: string): Promise<void>;
+  /** Whether first server setup still needs the recovery-kit screen. */
+  serverNeedsKit(): Promise<boolean>;
+  /** Creates the recovery kit for a first server setup. */
+  serverNewKit(): Promise<KitView>;
+  /** Claims a server with its one-time setup code. */
+  serverSetup(address: string, setupCode: string, name: string, answers: string[] | null): Promise<void>;
+  /** Joins a server vault by link or bare address. */
+  serverJoin(address: string, code: string, name: string): Promise<void>;
+  serverConfigured(): Promise<boolean>;
+  serverAddDevice(): Promise<ServerPairingStatus>;
+  serverPairing(): Promise<ServerPairingStatus | null>;
+  serverAnswer(approve: boolean): Promise<void>;
+  serverCancelPairing(): Promise<void>;
+  serverDevices(): Promise<ServerDevice[]>;
+  serverRemoveDevice(device: string): Promise<void>;
 }
 
 /** A fingerprint in groups of four, as the device map shows it. */
@@ -241,10 +267,324 @@ function JoinGroup({ host, suggested, onDone, onBack }: {
   );
 }
 
+/** First server device: address, setup code, and the recovery kit. */
+export function ServerCreate({ host, suggested, onDone, onBack }: {
+  host: SyncSetupHost; suggested: string; onDone: () => void; onBack: () => void;
+}) {
+  const [name, setName] = useState(suggested);
+  const [address, setAddress] = useState("");
+  const [setupCode, setSetupCode] = useState("");
+  const [kit, setKit] = useState<KitView | null>(null);
+  const [needsKit, setNeedsKit] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [answers, setAnswers] = useState(["", "", ""]);
+  const [message, setMessage] = useState("");
+  const [working, setWorking] = useState(false);
+  const used = useRef(false);
+  useEffect(() => () => {
+    if (!used.current) void host.discardKit();
+  }, [host]);
+
+  const setup = async (typed: string[] | null) => {
+    setWorking(true);
+    setMessage("");
+    try {
+      await host.serverSetup(address, setupCode, name, typed);
+      used.current = true;
+      setKit(null);
+      onDone();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setWorking(false);
+    }
+  };
+  const begin = async () => {
+    setWorking(true);
+    setMessage("");
+    try {
+      if (await host.serverNeedsKit()) {
+        setNeedsKit(true);
+        setKit(await host.serverNewKit());
+      } else {
+        await setup(null);
+      }
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  if (kit && typing) {
+    return (
+      <form className="sync-setup" aria-label="Check the recovery kit" onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        void setup(answers);
+      }}>
+        <h3>Check that you wrote the words down</h3>
+        {kit.challenge.map((position, index) => (
+          <label key={position}>
+            Word {position}
+            <input value={answers[index]} autoComplete="off" spellCheck={false} required
+              onChange={(event) => setAnswers(answers.map((answer, at) => at === index ? event.target.value : answer))} />
+          </label>
+        ))}
+        {message && <p role="alert">{message}</p>}
+        <div className="sync-setup-actions">
+          <button type="submit" disabled={working}>Finish setup</button>
+          <button type="button" className="ghost" onClick={() => setTyping(false)} disabled={working}>Show the words</button>
+        </div>
+      </form>
+    );
+  }
+  if (kit) {
+    return (
+      <section className="sync-setup" aria-label="Recovery kit">
+        <h3>Your recovery kit</h3>
+        {needsKit && <p className="instruction">Create a new recovery kit to use a sync server.</p>}
+        <p className="instruction">
+          These 24 words let you add a device even if you lose all the others. Anyone who has them can add their own
+          device and read your notes, so keep them private.
+        </p>
+        <ol className="kit-words">
+          {kit.words.map((word, index) => <li key={index}>{word}</li>)}
+        </ol>
+        {message && <p role="alert">{message}</p>}
+        <div className="sync-setup-actions">
+          <button type="button" disabled={working} onClick={() => void (async () => {
+            setWorking(true);
+            setMessage("");
+            try {
+              if (await host.saveKit()) await setup(null);
+            } catch (error) {
+              setMessage(errorMessage(error));
+            } finally {
+              setWorking(false);
+            }
+          })()}>Save to a file and finish…</button>
+          <button type="button" className="secondary" disabled={working} onClick={() => {
+            setAnswers(["", "", ""]);
+            setTyping(true);
+          }}>I wrote them down</button>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <form className="sync-setup" aria-label="Set up this server" onSubmit={(event: FormEvent) => {
+      event.preventDefault();
+      void begin();
+    }}>
+      <h3>Set up this server</h3>
+      <p className="instruction">Enter the address of your sync server and the setup code it printed once.</p>
+      <label>
+        Server address
+        <input value={address} placeholder="https://sync.example.com" spellCheck={false}
+          onChange={(event) => setAddress(event.target.value)} required />
+      </label>
+      <label>
+        Setup code
+        <input value={setupCode} autoComplete="off" spellCheck={false}
+          onChange={(event) => setSetupCode(event.target.value)} required />
+        <span className="instruction">Your server prints this once. It is not your pairing code.</span>
+      </label>
+      <DeviceName value={name} onChange={setName} />
+      {message && <p role="alert">{message}</p>}
+      <div className="sync-setup-actions">
+        <button type="submit" disabled={working || !address.trim() || !setupCode.trim() || !name.trim()}>Set up</button>
+        <button type="button" className="ghost" onClick={onBack} disabled={working}>Back</button>
+      </div>
+    </form>
+  );
+}
+
+/** A new device joining a server vault by link, or a bare address. */
+function ServerJoin({ host, suggested, onDone, onBack }: {
+  host: SyncSetupHost; suggested: string; onDone: () => void; onBack: () => void;
+}) {
+  const [name, setName] = useState(suggested);
+  const [address, setAddress] = useState("");
+  const [code, setCode] = useState("");
+  const [message, setMessage] = useState("");
+  const [working, setWorking] = useState(false);
+  return (
+    <form className="sync-setup" aria-label="Join a server vault" onSubmit={(event: FormEvent) => {
+      event.preventDefault();
+      setWorking(true);
+      setMessage("");
+      void host.serverJoin(address, code, name).then(onDone, (error) => {
+        setMessage(errorMessage(error));
+        setWorking(false);
+      });
+    }}>
+      <h3>Join a server vault</h3>
+      <p className="instruction">Paste the join link from your other device, or type the server address while one device is waiting.</p>
+      <label>
+        Join link or server address
+        <input value={address} placeholder="https://sync.example.com/v1/pairing/…" spellCheck={false}
+          onChange={(event) => setAddress(event.target.value)} required />
+      </label>
+      <label>
+        Pairing code
+        <input value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={7} required
+          onChange={(event) => setCode(event.target.value)} />
+      </label>
+      <DeviceName value={name} onChange={setName} />
+      {working && <p className="instruction" role="status">Waiting for the other device to approve this one…</p>}
+      {message && <p role="alert">{message}</p>}
+      <div className="sync-setup-actions">
+        <button type="submit" disabled={working || !address.trim() || !code.trim() || !name.trim()}>Join</button>
+        <button type="button" className="ghost" onClick={onBack} disabled={working}>Back</button>
+      </div>
+    </form>
+  );
+}
+
+/** The server member screen: link, code, countdown, then approval. */
+export function ServerAddDevice({ host, onAdded }: { host: SyncSetupHost; onAdded?: () => void }) {
+  const [status, setStatus] = useState<ServerPairingStatus | null>(null);
+  const [message, setMessage] = useState("");
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (status?.state === "added") onAdded?.();
+  }, [status?.state, onAdded]);
+  useEffect(() => {
+    let live = true;
+    const poll = () => host.serverPairing().then((next) => live && setStatus(next), () => {});
+    void poll();
+    const pollTimer = window.setInterval(() => void poll(), 1000);
+    const tickTimer = window.setInterval(() => tick((value) => value + 1), 1000);
+    return () => {
+      live = false;
+      window.clearInterval(pollTimer);
+      window.clearInterval(tickTimer);
+    };
+  }, [host]);
+
+  const act = (step: () => Promise<unknown>) => {
+    setMessage("");
+    void step().catch((error) => setMessage(errorMessage(error)));
+  };
+  const start = () => act(async () => setStatus(await host.serverAddDevice()));
+  const close = () => act(async () => {
+    await host.serverCancelPairing();
+    setStatus(null);
+  });
+  const seconds = status?.state === "waiting"
+    ? Math.max(0, status.expires_at - Math.floor(Date.now() / 1000))
+    : 0;
+  const copy = () => {
+    if (status?.state !== "waiting") return;
+    void navigator.clipboard?.writeText(status.join_url).catch(() => {});
+  };
+
+  const body = (() => {
+    if (!status || status.state === "ended") {
+      return (
+        <>
+          <button type="button" className="secondary" onClick={start}>Add a device</button>
+          {status?.state === "ended" && <p className="instruction" role="status">The pairing ended or expired.</p>}
+        </>
+      );
+    }
+    switch (status.state) {
+      case "waiting":
+        return (
+          <>
+            <p className="instruction">On the new device, choose Join a server vault and open this link, or type the server address.</p>
+            <code className="server-join-link">{status.join_url}</code>
+            <div className="sync-setup-actions">
+              <button type="button" className="secondary" onClick={copy}>Copy link</button>
+            </div>
+            <p className="instruction">Pairing code</p>
+            <p className="pairing-code" aria-label="Pairing code">{status.code.replace(/^(\d{3})(\d{3})$/, "$1 $2")}</p>
+            <p className="instruction" role="status">Waiting for the new device… {seconds > 0 ? `Code expires in ${seconds} s.` : "Code expired."}</p>
+            <button type="button" className="ghost" onClick={close}>Cancel</button>
+          </>
+        );
+      case "approve":
+        return (
+          <>
+            <p role="status">Add <strong>{status.name}</strong> to your server devices?</p>
+            <p className="instruction">
+              Fingerprint <span className="device-fingerprint">{groupedFingerprint(status.fingerprint)}</span>
+            </p>
+            <div className="sync-setup-actions">
+              <button type="button" onClick={() => act(() => host.serverAnswer(true))}>Add {status.name}</button>
+              <button type="button" className="ghost" onClick={() => act(() => host.serverAnswer(false))}>Decline</button>
+            </div>
+          </>
+        );
+      case "syncing":
+        return <p role="status">Adding {status.name} and sending it the vault key…</p>;
+      case "added":
+        return (
+          <>
+            <p role="status">{status.name} was added. It now syncs through the server.</p>
+            <button type="button" className="secondary" onClick={close}>Done</button>
+          </>
+        );
+      case "failed":
+        return (
+          <>
+            <p role="alert">{status.reason}</p>
+            <button type="button" className="secondary" onClick={start}>Try again</button>
+          </>
+        );
+    }
+  })();
+
+  return (
+    <section className="sync-setup add-device" aria-label="Add a server device">
+      {body}
+      {message && <p role="alert">{message}</p>}
+    </section>
+  );
+}
+
+/** The server's devices, with an honest removal warning. */
+export function ServerDevices({ host, refreshKey = 0 }: {
+  host: SyncSetupHost; refreshKey?: number;
+}) {
+  const [devices, setDevices] = useState<ServerDevice[] | null>(null);
+  const [message, setMessage] = useState("");
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const load = () => host.serverDevices().then(setDevices, (error) => setMessage(errorMessage(error)));
+  useEffect(() => { void load(); }, [host, refreshKey]);
+  return (
+    <section className="server-devices" aria-label="Server devices">
+      <h3>Devices on this server</h3>
+      <p className="instruction">
+        Removing a device stops it from receiving new changes. It keeps the notes it already downloaded and the key it holds.
+        Removing it does not rotate the vault key yet.
+      </p>
+      {message && <p role="alert">{message}</p>}
+      {devices === null ? <p className="instruction" role="status">Reading devices…</p> : devices.length === 0
+        ? <p className="instruction">No devices are listed.</p>
+        : <ul className="device-list">{devices.map((device) => (
+          <li key={device.device}>
+            <span className="device-name">{device.name}</span>
+            {confirm === device.device ? (
+              <span className="sync-setup-actions">
+                <button type="button" onClick={() => void host.serverRemoveDevice(device.device).then(() => {
+                  setConfirm(null); return load();
+                }, (error) => setMessage(errorMessage(error)))}>Remove device</button>
+                <button type="button" className="ghost" onClick={() => setConfirm(null)}>Keep</button>
+              </span>
+            ) : (
+              <button type="button" className="ghost" onClick={() => setConfirm(device.device)}>Remove</button>
+            )}
+          </li>
+        ))}</ul>}
+    </section>
+  );
+}
+
 /** Settings → Sync when sync is off; `onStarted` runs once sync runs. */
 export function SyncSetup({ host, onStarted }: { host: SyncSetupHost; onStarted: () => void }) {
   const [state, setState] = useState<SetupState | null>(null);
-  const [step, setStep] = useState<"choose" | "create" | "join">("choose");
+  const [step, setStep] = useState<"choose" | "create" | "join" | "server-create" | "server-join">("choose");
   const [message, setMessage] = useState("");
   useEffect(() => {
     void host.state().then(setState, (error) => setMessage(errorMessage(error)));
@@ -264,16 +604,26 @@ export function SyncSetup({ host, onStarted }: { host: SyncSetupHost; onStarted:
   if (step === "join") {
     return <JoinGroup host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
   }
+  if (step === "server-create") {
+    return <ServerCreate host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
+  }
+  if (step === "server-join") {
+    return <ServerJoin host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
+  }
   return (
     <section className="sync-setup" aria-label="Set up sync">
       {problem}
-      <h3>Sync this vault with your other devices</h3>
+      <h3>Sync this vault</h3>
       <p className="instruction">
-        Your devices sync directly with each other on the local network. No server and no account.
+        Sync directly with your devices on the local network, or through your own sync server.
       </p>
       <div className="sync-setup-actions">
         <button type="button" onClick={() => setStep("create")}>This is my first device</button>
         <button type="button" className="secondary" onClick={() => setStep("join")}>Join my other device</button>
+      </div>
+      <div className="sync-setup-actions">
+        <button type="button" className="secondary" onClick={() => setStep("server-create")}>Set up this server</button>
+        <button type="button" className="secondary" onClick={() => setStep("server-join")}>Join a server vault</button>
       </div>
     </section>
   );

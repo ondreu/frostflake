@@ -27,6 +27,7 @@ use pkm_mesh_native::{
 use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
 use pkm_sync_native::{
     FileStateStore, SyncConfig, SyncService,
+    service::Timing as SyncTiming,
     setup::{
         self as server_setup, DeviceInfo as ServerDeviceInfo, MemberStatus,
         ServerCredentials,
@@ -340,7 +341,18 @@ fn start_server(
     if let Some(log) = &open.audit {
         replica.set_audit(log.clone(), "sync", &pkm_vault_fs::vault_id(&open.path));
     }
-    let service = SyncService::start(replica, config, store);
+    let timing = env::var("PKM_TEST_SYNC_INTERVAL_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(|millis| SyncTiming {
+            debounce: Duration::from_millis(20),
+            interval: Duration::from_millis(millis),
+            min_backoff: Duration::from_millis(20),
+            max_backoff: Duration::from_millis(200),
+            poll_seconds: 1,
+        })
+        .unwrap_or_default();
+    let service = SyncService::start_with(replica, config, store, timing);
     open.set_sync(Arc::new(service));
     lock(&open.setup).problem = None;
     Ok(())
@@ -422,7 +434,9 @@ pub async fn server_setup(
         };
         let credentials = server_setup::first_device_with_key(&server, &setup_code, &name, key)
             .map_err(|error| failed("server_setup_failed", error.to_string()))?;
-        let meta = server_meta(server, &credentials, &name);
+        // `credentials.server` is the normalized URL (a typed bare address
+        // gains its http:// scheme there); keep that form in the config.
+        let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
         files
             .save_server(&meta)
@@ -849,7 +863,16 @@ pub async fn mesh_save_kit(
     session: tauri::State<'_, Session>,
 ) -> Result<bool, CommandError> {
     let open = session.current()?;
-    refuse_setup(&open)?;
+    // A server setup on a legacy mesh group creates a new kit while the
+    // mesh group already exists; that kit uses the same save screen. A
+    // normal mesh group with a kit is still covered by refuse_setup.
+    let server_kit = open
+        .sync_files
+        .as_ref()
+        .is_some_and(|files| stored_server_key(&files.id).ok().flatten().is_none());
+    if !server_kit {
+        refuse_setup(&open)?;
+    }
     if lock(&open.setup).kit.is_none() {
         return Err(failed(
             "no_kit",

@@ -104,6 +104,17 @@ fn add_device(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_typed_bare_address_reaches_the_server() {
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate();
+    // A user may type the address without a scheme, as the server prints it.
+    let bare = h.base.strip_prefix("http://").unwrap();
+    let first = setup::first_device(bare, &h.code, "Desktop", &kit).unwrap();
+    assert_eq!(first.server, h.base);
+    assert_eq!(first.key.as_bytes(), &kit.server_content_key(""));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn first_device_values_and_join_by_link_and_address() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();

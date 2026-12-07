@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts } from "../../../packages/ui/src/conflict-review";
 import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui/src/device-map";
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
-import { AddDevice, SyncSetup } from "../../../packages/ui/src/sync-setup";
+import {
+  AddDevice, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup,
+} from "../../../packages/ui/src/sync-setup";
 import { useSettings } from "../../../packages/ui/src/settings";
 import { tauriHost } from "./tauri-host";
 import { tauriSyncSetup } from "./tauri-sync-setup";
@@ -17,6 +19,7 @@ export type SyncStatus = {
   pending: boolean;
   last_success_seconds_ago: number | null;
   last_error: string | null;
+  removed: boolean;
   retry_in_seconds: number | null;
   rewound: boolean;
   rounds: number;
@@ -38,7 +41,7 @@ const stateLabel: Record<SyncStatus["state"], string> = {
 
 /** One line that says whether this device's changes are on the server. */
 export function syncSummary(status: SyncStatus): string {
-  const label = stateLabel[status.state];
+  const label = status.removed ? "This device was removed" : stateLabel[status.state];
   if (status.state === "idle") {
     return status.pending ? "Changes waiting to sync" : label;
   }
@@ -154,8 +157,16 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
 }) {
   const { status, mesh, error } = useSync();
   const { close } = useSettings();
+  const [server, setServer] = useState(false);
+  const [serverRefresh, setServerRefresh] = useState(0);
+  const refreshServer = () => setServerRefresh((value) => value + 1);
+  useEffect(() => {
+    let live = true;
+    void tauriSyncSetup.serverConfigured().then((value) => live && setServer(value), () => {});
+    return () => { live = false; };
+  }, [status]);
   const open = (path: string) => { close(); return openNote(path); };
-  if (mesh) {
+  if (mesh && !server) {
     return (
       <div className="sync-settings-view">
         <p className="sync-summary" role="status" data-state={mesh.state}>{meshSummary(mesh).label}</p>
@@ -168,8 +179,22 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
         {error && <p className="sync-warning">{error}</p>}
         <DeviceMapView map={mesh} />
         <AddDevice host={tauriSyncSetup} />
+        <details className="sync-server-setup">
+          <summary>Sync server</summary>
+          <ServerCreate host={tauriSyncSetup} suggested="This device"
+            onDone={() => void store.refresh()} onBack={() => undefined} />
+        </details>
         <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
           open={(path) => void open(path)} onChanged={refreshFiles} />
+      </div>
+    );
+  }
+  if (!status && server) {
+    return (
+      <div className="sync-settings-view">
+        {error && <p className="sync-warning">{error}</p>}
+        <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} />
+        <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />
       </div>
     );
   }
@@ -184,7 +209,13 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
         <dt>Last synced</dt><dd>{ago(status.last_success_seconds_ago)}</dd>
         {(status.last_error || error) && <><dt>Problem</dt><dd>{status.last_error ?? error}</dd></>}
       </dl>
-      {status.state === "stopped" && (
+      {status.removed && (
+        <p className="sync-warning">
+          This device was removed from the vault. It keeps the notes it already downloaded and the key it holds,
+          but it will not receive new changes. Ask an owner for a new pairing.
+        </p>
+      )}
+      {status.state === "stopped" && !status.removed && (
         <p className="sync-warning">
           Changes stay on this device until sync works again. Restart the app after fixing the problem above.
         </p>
@@ -201,6 +232,8 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
           <ul>{status.too_large.map((path) => <li key={path}>{path}</li>)}</ul>
         </details>
       )}
+      {server && <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} />}
+      {server && <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />}
       <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
         open={(path) => void open(path)} onChanged={refreshFiles} />
     </div>

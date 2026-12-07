@@ -152,6 +152,7 @@ async function launch(config, pick, saveFile = join(workspace, "unused-kit.txt")
   const wrapper = join(workspace, `pkm-desktop-${Date.now()}`);
   await writeFile(wrapper, "#!/bin/sh\n"
     + `export PKM_CONFIG_DIR='${config}'\n`
+    + `export PKM_TEST_KEYRING_DIR='${config}/keyring'\n`
     + `export PKM_TEST_PICK_FOLDER='${pick}'\n`
     + `export PKM_TEST_SAVE_FILE='${saveFile}'\n`
     + "export PKM_TEST_MESH_HOST=127.0.0.1\n"

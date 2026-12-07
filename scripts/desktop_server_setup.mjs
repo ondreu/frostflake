@@ -1,0 +1,266 @@
+#!/usr/bin/env node
+// The server-sync setup window check: two desktop windows and a local
+// pkm-sync-server. The first window creates a vault and claims the server
+// with its setup code and recovery kit; the second joins by the link and
+// code shown by Add a device. A note crosses both ways byte for byte, then
+// the first removes the second and the second shows the plain removed state.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
+
+const [desktopBinary, binaries] = process.argv.slice(2).map((path) => resolve(path));
+assert.ok(desktopBinary && binaries, "usage: desktop_server_setup.mjs PKM_DESKTOP BINARIES_DIR");
+const serverBinary = join(binaries, "pkm-sync-server");
+const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
+const secondDriverUrl = process.env.TAURI_DRIVER_URL_SECOND ?? "http://127.0.0.1:4446";
+const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
+let secondDriverProcess;
+
+function webdriver(method, path, body, base = driver) {
+  const request = fetch(`${base}${path}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body && JSON.stringify(body),
+  }).then(async (response) => {
+    const { value } = await response.json();
+    if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(value)}`);
+    return value;
+  });
+  return request;
+}
+
+class Window {
+  constructor(id, base = driver) { this.id = id; this.base = base; }
+  call(method, path, body) { return webdriver(method, `/session/${this.id}${path}`, body, this.base); }
+  async find(using, value) { return (await this.call("POST", "/element", { using, value }))[ELEMENT]; }
+  css(selector) { return this.find("css selector", selector); }
+  button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
+  run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
+  click(element) { return this.call("POST", `/element/${element}/click`, {}); }
+  type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
+  clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
+  async fill(selector, text) {
+    const element = await this.css(selector);
+    await this.clear(element);
+    await this.type(element, text);
+  }
+  async until(script, ...args) {
+    for (let attempt = 0; attempt < 500; attempt++) {
+      const value = await this.run(script, ...args);
+      if (value) return value;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const text = await this.run("return document.body.innerText");
+    throw new Error(`Timed out waiting for ${script}; page: ${text.slice(0, 700)}`);
+  }
+}
+
+async function files(directory) {
+  const result = {};
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(directory, path);
+    if (entry.isFile() && !name.split("/").some((part) => part.startsWith("."))) {
+      result[name] = (await readFile(path)).toString("hex");
+    }
+  }
+  return result;
+}
+
+async function waitFor(check, what, tries = 100) {
+  for (let attempt = 0; attempt < tries; attempt++) {
+    if (await check()) return;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`Timed out waiting for ${what}`);
+}
+
+const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-server-setup-"));
+const children = [];
+let firstSession;
+let secondSession;
+
+async function startSecondDriver() {
+  if (secondDriverProcess) return secondDriverUrl;
+  secondDriverProcess = spawn("tauri-driver", ["--port", "4446", "--native-port", "9516"], {
+    stdio: "ignore",
+  });
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      const response = await fetch(`${secondDriverUrl}/status`);
+      if (response.ok) return secondDriverUrl;
+    } catch {}
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error("the second tauri-driver did not start");
+}
+
+async function launch(config, pick, base = driver) {
+  const wrapper = join(workspace, `pkm-desktop-${Date.now()}-${Math.random()}`);
+  await writeFile(wrapper, `#!/bin/sh
+export PKM_CONFIG_DIR='${config}'
+export PKM_TEST_PICK_FOLDER='${pick}'
+export PKM_TEST_KEYRING_DIR='${join(config, "keyring")}'
+export PKM_TEST_SYNC_INTERVAL_MS=100
+exec '${desktopBinary}' 2>>'${join(config + ".log")}'
+`);
+  await chmod(wrapper, 0o755);
+  const { sessionId } = await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
+  }, base);
+  return { window: new Window(sessionId, base), sessionId };
+}
+
+async function createVault(window, name) {
+  await window.until("return document.querySelector('.welcome h1')?.textContent === 'Rust PKM'");
+  await window.click(await window.button("Create a vault"));
+  await window.fill("form.welcome-card input:not([type])", name);
+  await window.click(await window.button("Choose a folder…"));
+  await window.until("return document.querySelector('.welcome-where code') !== null");
+  await window.click(await window.button("Create vault"));
+  await window.until("return document.querySelector('header .subtitle')?.textContent === arguments[0]", name);
+}
+
+async function openRecent(window, name) {
+  await window.until("return document.querySelector('.welcome-vaults') !== null");
+  await window.run(`[...document.querySelectorAll('.welcome-vault')]
+    .find((button) => button.textContent.includes(arguments[0]))?.click();`, name);
+  await window.until("return document.querySelector('header .subtitle')?.textContent === arguments[0]", name);
+}
+
+async function openSync(window) {
+  await window.click(await window.css(".side-foot button.row"));
+  await window.until("return document.querySelector('dialog.settings[open]') !== null");
+  await window.run(`[...document.querySelectorAll('dialog.settings .set-nav button')]
+    .find((button) => button.textContent === 'Sync').click()`);
+}
+
+async function setInput(window, selector, value) {
+  await window.run(`const input = document.querySelector(arguments[0]);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, arguments[1]);
+    input.dispatchEvent(new Event('input', { bubbles: true }));`, selector, value);
+}
+
+try {
+  const places = join(workspace, "Documents");
+  await mkdir(places);
+  const serverState = join(workspace, "server-state");
+  await mkdir(serverState, { mode: 0o700 });
+  const setupCode = spawnSync(serverBinary, [serverState, "setup-code"], { encoding: "utf8" });
+  assert.equal(setupCode.status, 0, setupCode.stderr);
+  const serverProcess = spawn(serverBinary, [serverState, "serve", "127.0.0.1:0"], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  children.push(serverProcess);
+  const serverLine = await new Promise((resolveLine, reject) => {
+    let buffered = "";
+    serverProcess.stderr.on("data", (chunk) => {
+      buffered += chunk;
+      const line = buffered.split("\n").find((part) => part.includes("listening on "));
+      if (line) resolveLine(line);
+    });
+    serverProcess.once("exit", (code) => reject(new Error(`sync server exited with ${code}`)));
+  });
+  const address = serverLine.match(/listening on (\S+)/)[1];
+  assert.match(address, /^127\.0\.0\.1:\d+$/);
+
+  // 1. First window: a vault, a recovery kit, then the server.
+  const firstConfig = join(workspace, "first-config");
+  const firstPlaces = join(workspace, "First");
+  await mkdir(firstPlaces);
+  const first = await launch(firstConfig, firstPlaces);
+  firstSession = first.sessionId;
+  await createVault(first.window, "First");
+  const firstVault = join(firstPlaces, "First");
+  await writeFile(join(firstVault, "Start.md"), "# Start\r\n\r\nFirst note.\r\n");
+  await openSync(first.window);
+  await first.window.click(await first.window.button("Set up this server"));
+  await first.window.fill("form[aria-label='Set up this server'] input[placeholder]", address);
+  await first.window.fill("form[aria-label='Set up this server'] input[autocomplete=off]", setupCode.stdout.trim());
+  await first.window.fill("form[aria-label='Set up this server'] label:last-of-type input", "Desktop");
+  await first.window.click(await first.window.button("Set up"));
+  await first.window.until("return document.querySelectorAll('.kit-words li').length === 24");
+  const words = await first.window.run("return [...document.querySelectorAll('.kit-words li')].map((li) => li.textContent)");
+  await first.window.click(await first.window.button("I wrote them down"));
+  await first.window.until("return document.querySelectorAll(\"form[aria-label='Check the recovery kit'] input\").length === 3");
+  const asked = await first.window.run(`return [...document.querySelectorAll("form[aria-label='Check the recovery kit'] label")]
+    .map((label) => Number(label.textContent.match(/Word (\\d+)/)[1]))`);
+  const inputs = "form[aria-label='Check the recovery kit'] input";
+  for (const [index, position] of asked.entries()) {
+    await first.window.run(`const input = document.querySelectorAll(arguments[0])[arguments[1]];
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, arguments[2]);
+      input.dispatchEvent(new Event('input', { bubbles: true }));`, inputs, index, ` ${words[position - 1].toUpperCase()} `);
+  }
+  await first.window.click(await first.window.button("Finish setup"));
+  await first.window.until("return document.querySelector(\"section[aria-label='Add a server device'] button\")?.textContent === 'Add a device'");
+  const firstConfigText = await readFile(join(firstConfig + ".log"), "utf8").catch(() => "");
+  assert.ok(!firstConfigText.includes(words.join(" ")), "the recovery kit appeared in the app log");
+
+  // 2. Add a device: the first window shows the link and code.
+  await first.window.click(await first.window.button("Add a device"));
+  const joinUrl = await first.window.until("return document.querySelector('.server-join-link')?.textContent");
+  const code = (await first.window.until("return document.querySelector('.pairing-code')?.textContent")).replace(" ", "");
+  assert.match(joinUrl, /^http:\/\/127\.0\.0\.1:\d+\/v1\/pairing\//);
+
+  // 3. Second window: a vault joins by link and code.
+  const secondConfig = join(workspace, "second-config");
+  const secondPlaces = join(workspace, "Second");
+  await mkdir(secondPlaces);
+  const second = await launch(secondConfig, secondPlaces, await startSecondDriver());
+  secondSession = second.sessionId;
+  await createVault(second.window, "Second");
+  const secondVault = join(secondPlaces, "Second");
+  await openSync(second.window);
+  await second.window.click(await second.window.button("Join a server vault"));
+  await second.window.fill("form[aria-label='Join a server vault'] input[placeholder]", joinUrl);
+  await second.window.fill("form[aria-label='Join a server vault'] input[inputmode=numeric]", code);
+  await second.window.fill("form[aria-label='Join a server vault'] label:last-of-type input", "Laptop");
+  await second.window.click(await second.window.button("Join"));
+  await first.window.until("return document.querySelector(\"section[aria-label='Add a server device'] strong\")?.textContent === 'Laptop'");
+  await first.window.click(await first.window.button("Add Laptop"));
+  await first.window.until("return [...document.querySelectorAll('.server-devices .device-name')].some((name) => name.textContent === 'Laptop')");
+  console.log("server setup: laptop approved and listed");
+  await second.window.until("return [...document.querySelectorAll('.server-devices .device-name')].some((name) => name.textContent === 'Laptop')");
+
+  // 4. A note crosses in both directions, byte for byte. The sync service's
+  // default interval is 30 s, so allow two rounds.
+  await writeFile(join(firstVault, "From the desktop.md"), "Written on the desktop.\n");
+  await waitFor(async () => (await files(secondVault))["From the desktop.md"] !== undefined,
+    "the desktop's note on the laptop", 500);
+  assert.equal((await files(secondVault))["From the desktop.md"], (await files(firstVault))["From the desktop.md"]);
+  await writeFile(join(secondVault, "From the laptop.md"), "Written on the laptop.\n");
+  await waitFor(async () => (await files(firstVault))["From the laptop.md"] !== undefined,
+    "the laptop's note on the desktop", 500);
+  assert.equal((await files(firstVault))["From the laptop.md"], (await files(secondVault))["From the laptop.md"]);
+  console.log("server setup: notes crossed both ways");
+
+  // 5. Remove the second device and check its plain state.
+  const removed = await first.window.run(`const row = [...document.querySelectorAll('.server-devices li')]
+    .find((item) => item.querySelector('.device-name')?.textContent === 'Laptop');
+    row?.querySelector('button')?.click(); return Boolean(row);`);
+  assert.equal(removed, true);
+  // Do the two clicks in one page script: with both sessions alive the
+  // first tauri-driver can stop answering between two WebDriver commands.
+  await first.window.run(`const row = [...document.querySelectorAll('.server-devices li')]
+    .find((item) => item.querySelector('.device-name')?.textContent === 'Laptop');
+    row?.querySelector('button')?.click();
+    setTimeout(() => [...document.querySelectorAll('.server-devices button')]
+      .find((item) => item.textContent === 'Remove device')?.click(), 100);
+    return true;`);
+  console.log("server setup: remove requested");
+  // The second window is still open and its token was revoked. Its sync
+  // status changes to the plain removed state without a reopen.
+  await second.window.until("return document.querySelector('dialog.settings[open]')?.innerText.includes('removed from the vault')");
+
+  console.log("Desktop server setup checks passed: the first window claimed the server through the recovery-kit "
+    + "screen, the second joined by link and code, notes crossed both ways byte for byte, and the second showed "
+    + "the plain removed state.");
+} finally {
+  if (firstSession) await webdriver("DELETE", `/session/${firstSession}`).catch(() => {});
+  if (secondSession) await webdriver("DELETE", `/session/${secondSession}`).catch(() => {});
+  for (const child of children) child.kill("SIGKILL");
+  secondDriverProcess?.kill("SIGKILL");
+  await rm(workspace, { recursive: true, force: true });
+}
