@@ -38,6 +38,34 @@ only says which bytes mean what.
 The user agreed on December 7 that existing code can be reworked as needed,
 sooner rather than later.
 
+## What the tree is and is not
+
+The tree **renders nothing**. It says which bytes of a Markdown note are what
+(a heading, a table cell, a wikilink, a fenced block and its language), and
+every renderer and editor reads that instead of parsing on its own.
+
+- **Mermaid:** the tree marks a ` ```mermaid ` fence and its content range;
+  Pele still draws it. A visual Mermaid editor (user request, December 7;
+  inspiration: the Volcanic Obsidian plugin) is a separate feature that
+  writes the fence content as one byte patch.
+- **Canvas (`.canvas`) and Excalidraw:** separate file formats (JSON, and
+  Excalidraw's Markdown wrapper with a JSON or compressed drawing block) with
+  their own parsers (`pkm-core/src/canvas.rs`, `packages/ui/src/excalidraw.ts`).
+  For an Excalidraw `.md` file the tree covers the Markdown wrapper
+  (frontmatter, `%%` sections, the drawing fence); the drawing data stays
+  with its own parser. Text cards inside a canvas are Markdown and use the
+  tree.
+- **Tables:** the tree gives rows and cells with exact ranges, which both the
+  inline table in the preview and a full-screen grid for Markdown tables
+  (today the grid opens only CSV files) edit by cell patches. Formula lines
+  and formula text in cells, in the syntax of the spreadsheet plugin chosen
+  later, are tokens of the table node; **evaluating** formulas is a separate
+  formula engine in the core (planned after phase A), not part of the parser.
+- **HTML embeds:** the tree marks HTML blocks and inline HTML (in scope
+  already). Rendering them is a separate, security-sensitive feature
+  (a sandboxed frame without scripts or same-origin access by default,
+  under the app's strict content security policy).
+
 ## Phase A: the tree (the work package)
 
 ### Deliverables
