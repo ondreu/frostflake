@@ -1,6 +1,6 @@
 # Lossless syntax tree for notes (`pkm-syntax`)
 
-Status: **A0 complete, parser plan awaiting review** (December 7). The
+Status: **A0 complete; dedicated parser reviewed by Iris and Claude, awaiting the user's approval to start A1** (December 7; see **Review of the A0 decision**). The
 design was reviewed by Iris and scoped with the user. The A0 probe found
 that the planned pulldown-cmark wrapper cannot implement the required
 block precedence through its text events. The estimate for a dedicated
@@ -207,9 +207,49 @@ user and Iris to confirm.
 | WASM and performance | 3–5 | Versioned range JSON, ABI, canonical hashes, browser timing, and size and memory work |
 | **Total** | **28–46** | Builder days, before any external review wait |
 
-A1 and A2 are pending approval of the revised implementation plan. The
-production acceptance checks for the tree, fixture matrix, consumer parity,
-fuzzing, versioned export, and full native/WASM determinism remain pending.
+#### Review of the A0 decision
+
+Reviewed by Iris and Claude on December 7 (awaiting the user's approval to
+start A1). Both agree: build the dedicated parser. The pulldown result is
+decisive, and the crux of the design is that opaque regions are decided
+before reference definitions are collected. The changes to the plan:
+
+- **Precedence for opaque regions is source order.** Comments (`%%`),
+  math blocks (`$$`), and fences are found at the same precedence, in
+  source order, and the first opener wins. A fence opened inside a comment
+  is inert, and the comment closes at its `%%`. A `%%` inside an open fence
+  is literal code. Both directions get fixtures.
+- **Reference definitions inside an opaque block are hidden** and never
+  resolve a link outside it, as proposed.
+- **Revised split.** A1 covers:
+  - the block parser and the tree core;
+  - the extension block layer (opaque regions before definitions);
+  - frontmatter entries and callouts;
+  - the test-only spec HTML renderer, so the 652 CommonMark examples run
+    from A1;
+  - a fuzz smoke for no panics and monotonic, tiling ranges;
+  - a `wasm32` build in CI with its size recorded (not yet a gate);
+  - the existing fixtures plus the CommonMark block examples.
+
+  A2 covers:
+  - the inline parser and the Obsidian inline precedence;
+  - GFM;
+  - the full fuzzing run and the property tests;
+  - the WASM export, performance, and the size gate.
+- **pulldown stays only as a dev-only differential oracle** for the plain
+  CommonMark subset (acceptance 5), from A1. It is never shipped.
+- **Gates.**
+  - The WASM size cap is set after A1 from measurements, and it is gated on
+    brotli-compressed size, not raw. The 248 KB raw probe was about 70 KB
+    compressed, and a full GFM and extensions parser may land at
+    250–400 KB raw.
+  - GFM autolink literals (bare URLs) are carved out of the conformance
+    target. Obsidian does not follow their GFM rules. Bare URLs are linked
+    by the app's renderer, not by the tree.
+
+The production acceptance checks remain pending: the tree, the fixture
+matrix, consumer parity, fuzzing, the versioned export, and full
+native/WASM determinism.
 
 ## Phases A1 and A2: the tree
 
@@ -354,8 +394,8 @@ The tree follows Obsidian for these, each with fixtures:
 | `[^1]` | text (GFM: footnote) | footnote |
 | `- [-]`, `- [/]` | text (GFM: only `[ ]` and `[x]`) | task with a custom state |
 | frontmatter | thematic break and text | frontmatter |
-| `%%` comment containing the start of a fence | fence can consume later headings | comment closes before the next heading (`comment-fence.md`, pending confirmation) |
-| Reference definition inside `%%` or `$$` | can resolve a link outside the block | opaque block hides the definition (`comment-reference.md` and `math-block.md`, pending confirmation) |
+| `%%` comment containing the start of a fence | fence can consume later headings | opaque regions in source order, first opener wins: the fence inside the comment is inert and the comment closes at its `%%`; a `%%` inside an open fence is code (`comment-fence.md`; reviewed by Iris and Claude, awaiting the user) |
+| Reference definition inside `%%` or `$$` | can resolve a link outside the block | opaque block hides the definition (`comment-reference.md` and `math-block.md`; reviewed by Iris and Claude, awaiting the user) |
 
 Any further difference the builder finds is added to this table with a
 fixture and confirmed by the user and Iris.
@@ -409,9 +449,10 @@ All with synthetic notes in English; nothing from a real vault.
    the invariants, with a short corpus run in CI and one run of at least 30
    minutes before review, its result recorded.
 2. **CommonMark and GFM:** every CommonMark 0.31.2 example and every GFM
-   0.29-gfm extension example passes through a test-only HTML renderer.
-   A deviation is allowed only as an Obsidian case in the table above, with a
-   fixture and a reason.
+   0.29-gfm extension example passes through a test-only HTML renderer,
+   except the GFM autolink literal examples (bare URLs are linked by the
+   app's renderer, not the tree). A deviation is allowed only as an Obsidian
+   case in the table above, with a fixture and a reason.
 3. **Fixture matrix,** with a minimum of five cases per extension and per
    interaction: frontmatter (the cases in **Frontmatter**), fences in quotes
    and lists, tables with escaped pipes and code spans, wikilinks in tables,
@@ -441,9 +482,10 @@ All with synthetic notes in English; nothing from a real vault.
    the CPU), warm and cold runs, peak memory recorded: a 1 MB synthetic note
    under 50 ms natively and under 150 ms in WASM in Chromium; a 1 MB note of
    pathological constructs (CommonMark's `pathological_tests.py` cases) and
-   the depth-limit input each under 100 ms natively. `pkm_web.wasm`
-   (1,279,973 bytes raw today) grows by at most 200 KB raw, measured with
-   `wc -c` on the release build; the module has no imports.
+   the depth-limit input each under 100 ms natively. The `pkm_web.wasm`
+   size cap is set after A1 from measurements, as brotli-compressed bytes of
+   the release build (the raw size is recorded too). The module has no
+   imports.
 9. **JSON export:** schema version, stable field order, range-scoped output,
    and a size cap that refuses rather than truncates.
 10. **No second parser:** TypeScript gains no Markdown parsing in phase A.
