@@ -1,6 +1,6 @@
 # Lossless syntax tree for notes (`pkm-syntax`)
 
-Status: **A2 in progress**
+Status: **A2 done**
 
 ## Why
 
@@ -578,7 +578,38 @@ All with synthetic notes in English; nothing from a real vault.
 7. **Editor parity:** compare the diagnostic projection's unit and content
    ranges with the old splitter on the fixture corpus. Record the
    differences. Phase B runs the existing block and window tests against
-   the production migration.
+   the production migration. The December 7 run over the 256 fixture,
+   agreement, and A0 notes matched 214 exactly; 20 differ in unit ranges, 28
+   in content ranges, and 35 in unit kinds (the counts overlap). Each is a
+   place where the old splitter disagreed with Obsidian, so phase B changes
+   what the editor shows and edits on purpose:
+   - `%%` comments become one opaque unit instead of a paragraph (and a
+     fence inside a comment no longer swallows the following heading).
+     Example: `%%\n```text\n%%\n\n# Visible\n` was a `%%` paragraph plus a
+     fence; it is now a Comment followed by a Heading.
+   - Block math becomes its own unit. Example: `$$\n%% inline %%\n~~~\n$$`
+     was a paragraph; it is now a MathBlock.
+   - Footnote definitions become their own unit. Example:
+     `[^a]: Brief note.` was a paragraph; it is now a FootnoteDefinition.
+   - Task markers leave the editable content range: `- [x] Done` had content
+     at bytes 2..12 and now has it at 6..12, so editing an item never
+     rewrites its checkbox.
+   - A fence inside a list item stays inside the item: `- ~~~text\n  Payload\n  ~~~`
+     was a 0..20 item plus a fence that escaped it; the item is now 0..26.
+   - Indented code in a list item is an indented-code unit, not list prose
+     (`- two\n\n      code in two`).
+   - An unclosed fence is `Unknown`, not a fence unit (` ```\ncode\n\nmore `).
+   - A lone CR and CRLF are real line endings: `bytes.note`'s lone CR no
+     longer splits the paragraph at 12..21; the tree has a line ending at
+     12..13 and the quote at 13..21.
+   - A setext heading survives a blank line inside a comment:
+     `Before %% hidden\n\nmore %% after\n---` is one Heading, not a paragraph.
+   - A reference definition is a paragraph unit in the projection; the old
+     splitter's `reference` kind disappears (`[ref]: https://example.com/a title`).
+   - A list item that contains a quote includes it: `containers.md`'s item
+     is 0..61, not a 0..21 item plus a separate quote.
+   - An unclosed inline comment extends the paragraph's content range to the
+     rest of the input instead of stopping at the comment opener.
 8. **Performance and size (A2 gates),** release build on the Bazzite desktop
    (AMD Ryzen 5 5500; record the machine with the numbers), warm and cold
    runs, peak memory recorded: a 1 MB synthetic note under 100 ms warm
@@ -641,6 +672,12 @@ the session container). `scripts/syntax_bench.sh` regenerates every case, runs
 the gate inputs natively and in Chromium, and fails a case above twice its
 checkpoint warm time (with a 10 ms floor for sub-millisecond cases). It is a
 milestone benchmark, not a `check.sh` or CI step.
+
+The release `pkm_web.wasm` at this point is 2,082,555 raw and 472,741 Brotli
+bytes (quality 11) with zero imports. The compressed size cap is **520,000
+bytes**, about 10% above the measurement; `crates/pkm-syntax/harness/
+wasm-size.mjs` enforces the cap and the zero-import rule in CI and records
+the raw size beside it.
 
 ## Phase B: moving consumers onto the tree
 

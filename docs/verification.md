@@ -503,7 +503,7 @@ threads).
 - Native, WebKitGTK 2.54.2 under Xvfb via tauri-driver 2.2.0, debug desktop
   build: 12 full parses in 1,546 ms while typing 45 keys and scrolling. Frame
   gaps: median 16 ms, p95 24 ms, max 77 ms; the no-parse baseline was median
-  16 ms, p95 23 ms, max 70 ms. Keydown to input: media 1 ms, max 1 ms
+  16 ms, p95 23 ms, max 70 ms. Keydown to input: median 1 ms, max 1 ms
   (baseline max 2 ms). The debug build's one-off 70 ms frame also appears
   without parsing, so parsing adds no visible stall.
 
@@ -511,3 +511,73 @@ The desktop command tests ran with `cargo test --manifest-path
 apps/desktop/src-tauri/Cargo.toml --lib syntax_tests` inside the rootless
 Fedora 44 rig; the workspace `check.sh` does not build that separate
 workspace.
+
+## Syntax tree A2 hardening and acceptance
+
+December 7, 2026. The remaining A2 acceptance work on top of the background
+parsing commit.
+
+**Fixture matrix.** `tags.json` grew from one case to ten (nested, Unicode,
+numeric-only, code, link targets, boundaries and trailing slashes, a line-start
+tag beside headings, frontmatter, escaped and emphasized tags), and the
+harness still requires at least five cases for every extension and
+interaction. The catalogs now hold 135 matrix cases and 110 agreement cases.
+The pinned suites pass: CommonMark 652/652 and GFM 13/24 in scope (11 autolink
+exclusions).
+
+**Limits.** The first long fuzz run found a depth-cap leak: with a small cap,
+a leaf whose content was emitted as gap tokens pushed `Marker` tokens one
+level below the boundary (the fuzz input `1\n1\n>[<ctrl>%%1=&>:#0>#g#1` with
+a cap of 2 produced `depth 3 (cap 2) has Marker at 5..22`). `projection::
+children` now collapses the whole subtree at the boundary before pushing
+anything, `frontmatter` does the same for its body and entries, and the depth
+is clamped to at least 1. The regression test fails without the fix with that
+exact message and passes with it; a node-cap test asserts an overflowing parse
+returns exactly one `Unknown` node covering the source. Four proptest
+properties (512 cases each) check tiling, UTF-8 boundaries and containment,
+valid-or-refused JSON within budget, reduced limits that drop no bytes, and a
+two-node budget returning one opaque node. The fuzz target also checks every
+export is valid JSON within budget or refused.
+
+**Long fuzz run.** `cargo +nightly fuzz run tiling -- -max_total_time=1800
+-print_final_stats=1` on the Bazzite desktop, starting from the previous
+corpus (13,134 units, 534 KB) plus the crash input: 2,446,943 executions in
+1,801 s, 17,174 new units, final corpus 30,974 files (121 MB), peak RSS
+653 MB, exit 0, no crashes. The crash from the first run is fixed and kept as
+a corpus seed and a regression test.
+
+**JSON export (item 9).** Six `pkm-web` tests cover the exact schema version
+and field order, whole-document parity with `pkm_syntax`, range scoping,
+determinism with parent/containment ordering, refusal at the exact byte
+boundary, and invalid ranges, requests, and UTF-8. The export returns an
+error instead of a partial string; the fuzz target asserts the same.
+
+**Browser module size.** Release `pkm_web.wasm`: 2,082,555 raw bytes, 472,741
+Brotli bytes at quality 11, zero imports. The cap is 520,000 Brotli bytes,
+enforced by `crates/pkm-syntax/harness/wasm-size.mjs` in CI; the raw size is
+recorded beside it.
+
+**Editor parity (item 7).** On 256 fixture, agreement, and A0 notes, 214
+match the old splitter exactly; 20 differ in unit ranges, 28 in content
+ranges, and 35 in unit kinds (counts overlap). The categories and a synthetic
+example each are recorded under acceptance item 7 in `docs/syntax-tree.md`.
+
+**Benchmark after the projection change.** `scripts/syntax_bench.sh` passed
+all absolute gates and every twice-the-checkpoint regression guard on the
+idle Bazzite desktop (Ryzen 5 5500, Chromium 149.0.7827.55):
+
+| Input | Native cold / warm (ms) | WASM cold / warm (ms) |
+| --- | ---: | ---: |
+| normal-1mb | 64.2 / 60.6 | 112.1 / 42.3 |
+| pathological-1mb | 136.3 / 91.4 | 105.0 / 71.2 |
+| depth-256 | 0.1 / 0.0 | 0.2 / 0.1 |
+| depth-256-1mb | 107.5 / 119.4 | 99.1 / 50.6 |
+| record-limit | 78.6 / 84.9 | — |
+
+The worst case remains unclosed `<!--` at 209.2 ms cold and 227.3 ms warm
+natively. Every other pathological case stayed under 140 ms warm.
+
+Full `scripts/check.sh` passed on the final A2 tree after rebasing onto
+`b26db42`, including the workspace tests, the WASM checks, the rootless
+integration harnesses, the frontend type checks, and the shared UI tests; the
+log ends with `All checks passed.`
