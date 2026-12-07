@@ -50,4 +50,29 @@ const units = new TextDecoder().decode(
 assert.equal(blockStatus, 0);
 assert.equal(units, readFileSync(new URL("../crates/pkm-core/tests/golden/blocks.json", import.meta.url), "utf8"),
   "WASM units differ from the native golden JSON");
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native; no imports");
+
+// Properties: typed and ordered; an edit is one patch with set_frontmatter's rules.
+function callRaw(name, ...inputs) {
+  const allocations = inputs.map((text) => {
+    const bytes = new TextEncoder().encode(text);
+    const at = wasm.pkm_alloc(bytes.length);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    return [at, bytes.length];
+  });
+  const code = wasm[name](...allocations.flat());
+  for (const [at, length] of allocations) wasm.pkm_free(at, length);
+  const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
+  return [code, JSON.parse(new TextDecoder().decode(out))];
+}
+const propNote = "---\r\ntags: [a, b]\r\ncount: 3\r\n---\r\nBody\r\n";
+const [propsCode, props] = callRaw("pkm_properties", propNote);
+assert.equal(propsCode, 0);
+assert.deepEqual(props, { present: true, error: null, properties: [["tags", ["a", "b"]], ["count", 3]] });
+const [planCode, plan] = callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set: { count: 4 } }));
+assert.equal(planCode, 0);
+const propBytes = new TextEncoder().encode(propNote);
+const edited = new TextDecoder().decode(propBytes.subarray(0, plan.start_byte)) + plan.replacement
+  + new TextDecoder().decode(propBytes.subarray(plan.end_byte));
+assert.equal(edited, propNote.replace("count: 3", "count: 4"));
+assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set: { "": 1 } })), [5, { code: "invalid_key" }]);
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits; no imports");

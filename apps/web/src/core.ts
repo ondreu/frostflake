@@ -16,6 +16,8 @@ type Exports = {
   pkm_new_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
   pkm_blocks(ptr: number, len: number): number;
+  pkm_properties(ptr: number, len: number): number;
+  pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
 };
 
 export type EditResult =
@@ -48,7 +50,7 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-import type { Unit } from "../../../packages/ui/src/host.ts";
+import type { Patch, Properties, PropertyEdit, Unit } from "../../../packages/ui/src/host.ts";
 
 export type Core = {
   revision(bytes: Uint8Array): string;
@@ -59,6 +61,10 @@ export type Core = {
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
   /** The note's edit units, with UTF-8 byte offsets. */
   blocks(source: string): Unit[];
+  /** The note's properties, typed and in source order. */
+  properties(source: string): Properties;
+  /** One byte patch for a property edit, or null when nothing changes; throws `{code}`. */
+  planPropertyEdit(source: string, edit: PropertyEdit): Patch | null;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -124,6 +130,18 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_blocks(ptr, len));
       if (status !== 0) throw new Error("The note is not valid UTF-8.");
       return JSON.parse(new TextDecoder().decode(result())) as Unit[];
+    },
+    properties(source) {
+      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_properties(ptr, len));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      return JSON.parse(new TextDecoder().decode(result())) as Properties;
+    },
+    planPropertyEdit(source, edit) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_frontmatter_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
   };
 }

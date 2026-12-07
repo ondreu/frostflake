@@ -184,6 +184,20 @@ fn note_blocks(source: String) -> String {
     pkm_core::blocks::blocks_json(&source)
 }
 
+/// The note's properties for the editor, as JSON (the same as the web build).
+#[tauri::command]
+fn note_properties(source: String) -> String {
+    pkm_retrieval::metadata::properties_json(&source)
+}
+
+/// Plans a property edit as one byte patch (JSON, or `null` for no
+/// change); the editor writes it with `edit_note`. Errors are
+/// `set_frontmatter`'s codes.
+#[tauri::command]
+fn plan_property_edit(source: String, request: String) -> Result<String, String> {
+    pkm_retrieval::metadata::frontmatter_edit_json(&source, &request).map_err(str::to_owned)
+}
+
 /// The vault profile's note types; a batch item of kind `create_note`
 /// creates one. Available in read-only mode, where no type is available.
 #[tauri::command]
@@ -318,6 +332,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         apply_batch,
         note_types,
         note_blocks,
+        note_properties,
+        plan_property_edit,
         sync_status,
         sync_conflicts
     ])

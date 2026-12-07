@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { errorMessage, type NoteHost, type Snapshot } from "./host";
+import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { PropertiesCard } from "./properties";
 import {
-  applyPatch, dateLink, inline, relativeDate, lineEnding, properties, safeHref, sessionPatch, tableCells, taskToggle, utf8Length, visible,
-  type Inline, type Patch, type PropertyValue, type Unit,
+  applyPatch, dateLink, inline, relativeDate, lineEnding, safeHref, sessionPatch, tableCells, taskToggle, utf8Length, visible,
+  type Inline, type Patch, type Unit,
 } from "./units";
 import { useSettings } from "./settings";
 
@@ -38,6 +39,13 @@ export type PreviewProps = {
   openPath: (path: string) => void;
 };
 
+const PROPERTY_ERRORS: Record<string, string> = {
+  invalid_frontmatter: "The properties can't be read, so nothing was changed. Fix them in the Source view.",
+  duplicate_key: "This property appears twice, so nothing was changed. Fix it in the Source view.",
+  invalid_key: "A property name can't be empty, start or end with a space, or span lines.",
+  unrepresentable: "This value can't be stored as a property, so nothing was changed.",
+};
+
 /** How long typing pauses before a draft is saved. */
 const SAVE_AFTER_MS = 700;
 
@@ -71,6 +79,7 @@ function locate(source: string, base: string, near: number): number | null {
 export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, openPath }: PreviewProps) {
   const { settings } = useSettings();
   const [units, setUnits] = useState<Unit[] | null>(null);
+  const [props, setProps] = useState<Properties | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [lost, setLost] = useState<string | null>(null);
   const sessionRef = useRef<Session | null>(null);
@@ -82,6 +91,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
   useEffect(() => {
     let live = true;
     host.blocks(note.source).then((next) => live && setUnits(next), (error) => onStatus(errorMessage(error)));
+    host.properties(note.source).then((next) => live && setProps(next), (error) => onStatus(errorMessage(error)));
     return () => { live = false; };
   }, [host, note.source, onStatus]);
 
@@ -244,6 +254,56 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
     }
   }
 
+  /**
+   * A property edit: the core plans the byte patch from the latest source,
+   * written after any open text edit; a stale revision is planned again on
+   * the latest version (a property edit says what to set, not where).
+   */
+  async function editProperties(edit: PropertyEdit): Promise<boolean> {
+    if (!canWrite) return false;
+    if (sessionRef.current) await finish();
+    const run = queue.current.then(async () => {
+      let latest = noteRef.current;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        let patch: Patch | null;
+        try {
+          patch = await host.planPropertyEdit(latest.source, edit);
+        } catch (error) {
+          onStatus(PROPERTY_ERRORS[(error as { code?: string })?.code ?? ""] ?? errorMessage(error));
+          return false;
+        }
+        if (!patch) return true;
+        try {
+          const saved = await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
+          noteRef.current = saved;
+          onNote(saved);
+          if (saved.recovery_id) onRecovery(saved.recovery_id);
+          onStatus("Saved.");
+          return true;
+        } catch (error) {
+          const result = error as { kind?: string; recovery_id?: string } | null;
+          if (result?.kind === "conflict") {
+            latest = await host.readNote(latest.path);
+            noteRef.current = latest;
+            onNote(latest);
+            continue;
+          }
+          if (result?.kind === "recovery_required" && result.recovery_id) {
+            onRecovery(result.recovery_id);
+            onStatus("Review the saved recovery versions before editing again.");
+          } else {
+            onStatus(errorMessage(error));
+          }
+          return false;
+        }
+      }
+      onStatus("The note kept changing elsewhere, so the property was not saved. Try again.");
+      return false;
+    });
+    queue.current = run.catch(() => false);
+    return run;
+  }
+
   function clickUnit(unit: Unit, event: MouseEvent) {
     const target = event.target as HTMLElement;
     if (target.closest("a, button, input")) return;
@@ -296,24 +356,6 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         }
       }
     });
-  }
-
-  function propertyValue(key: string, value: PropertyValue): ReactNode {
-    const list = Array.isArray(value) ? value : null;
-    if (/^tags?$/i.test(key)) {
-      const tags = list ?? value.toString().split(/[\s,]+/).filter(Boolean);
-      return <span className="chips">{tags.map((tag) => <span key={tag} className="u-tag">#{tag.replace(/^#/, "")}</span>)}</span>;
-    }
-    if (list) return <span className="chips">{list.map((item, i) => <span key={i} className="chip">{renderInline(inline(item))}</span>)}</span>;
-    const text = value as string;
-    if (text === "true" || text === "false") {
-      return <input type="checkbox" checked={text === "true"} disabled aria-label={key} />;
-    }
-    const iso = /^\d{4}-\d{2}-\d{2}$/.test(text) ? dateLink(text) : null;
-    if (iso) {
-      return <time dateTime={iso} title={iso}>{settings.relativeDates ? relativeDate(iso, new Date()) : iso}</time>;
-    }
-    return renderInline(inline(text));
   }
 
   function body(unit: Unit): ReactNode {
@@ -378,15 +420,11 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
       }
       case "indented_code":
         return <figure className="u-code"><pre><code>{content.replace(/^( {4}|\t)/gm, "")}</code></pre></figure>;
-      case "frontmatter": {
-        const props = properties(content);
-        return (
-          <dl className="u-props" aria-label="Properties">
-            {props.length === 0 && <div><dt>Properties</dt><dd className="u-empty">None</dd></div>}
-            {props.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{propertyValue(key, value)}</dd></div>)}
-          </dl>
+      case "frontmatter":
+        return props && (
+          <PropertiesCard properties={props} canWrite={canWrite} relativeDates={settings.relativeDates}
+            onEdit={editProperties} />
         );
-      }
       case "rule":
         return <hr />;
       case "html":
@@ -432,6 +470,11 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
             </button>
             <button type="button" className="secondary" onClick={() => setLost(null)}>Dismiss</button>
           </div>
+        </div>
+      )}
+      {props && !props.present && canWrite && !session && (
+        <div className="unit k-frontmatter">
+          <PropertiesCard properties={props} canWrite relativeDates={settings.relativeDates} onEdit={editProperties} />
         </div>
       )}
       {shown(before)}

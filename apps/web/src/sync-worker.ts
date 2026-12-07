@@ -21,6 +21,12 @@ const noCore: Core = {
   blocks() {
     throw new Error("the sync worker does not edit notes");
   },
+  properties() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planPropertyEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
 };
 
 let runner: Promise<SyncRunner> | null = null;

@@ -3738,6 +3738,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-core",
  "pkm-profile",
+ "pkm-retrieval",
  "pkm-vault-fs",
  "serde",
  "serde_json",

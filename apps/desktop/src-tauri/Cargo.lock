@@ -3045,6 +3045,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-core",
  "pkm-embed",
+ "pkm-retrieval",
  "pkm-sync-native",
  "pkm-vault-fs",
  "serde",

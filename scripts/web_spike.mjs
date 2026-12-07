@@ -393,6 +393,26 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Edit Markdown").press("Escape");
   current += "\r\nClosing line.\r\n";
   await waitForBytes(page, DAILY, encode(current));
+  // Properties edit as typed fields: each change is one byte patch planned
+  // by the core (set_frontmatter's rules), and the rest of the note stays.
+  await page.getByRole("button", { name: "Remove journal from tags" }).click();
+  current = current.replace("tags: [daily, journal]\r\n", "tags: [daily]\r\n");
+  await waitForBytes(page, DAILY, encode(current));
+  await page.getByLabel("Add to tags").fill("review");
+  await page.getByLabel("Add to tags").press("Enter");
+  current = current.replace("tags: [daily]\r\n", "tags: [daily, review]\r\n");
+  await waitForBytes(page, DAILY, encode(current));
+  await page.getByRole("button", { name: "Add property" }).click();
+  await page.getByLabel("Property name").fill("status");
+  await page.getByLabel("Property value").fill("draft");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  current = current.replace("tags: [daily, review]\r\n---", "tags: [daily, review]\r\nstatus: draft\r\n---");
+  await waitForBytes(page, DAILY, encode(current));
+  await page.getByLabel("status", { exact: true }).fill("final");
+  await page.getByLabel("status", { exact: true }).press("Enter");
+  current = current.replace("status: draft\r\n", "status: final\r\n");
+  await waitForBytes(page, DAILY, encode(current));
+  assert.equal(await page.locator(".preview textarea").count(), 0, "no YAML editor");
   const beforeRace = encode(current);
   await openNote(page, DAILY);
 

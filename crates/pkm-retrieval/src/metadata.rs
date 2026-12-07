@@ -751,6 +751,79 @@ pub fn edit_frontmatter(
     Ok(Some(edit))
 }
 
+/// The note's properties for an editor, in source order, as JSON:
+/// `{"present": bool, "properties": [[key, value], ...] | null, "error":
+/// string | null}`. Values are typed (text, number, true/false, lists,
+/// nested mappings); `properties` is null when the block is not a valid
+/// mapping, which an editor shows as such instead of the YAML.
+pub fn properties_json(source: &str) -> String {
+    let Some(block) = frontmatter(source) else {
+        return serde_json::json!({"present": false, "properties": [], "error": null}).to_string();
+    };
+    let ordered = match YamlLoader::load_from_str(&block.raw) {
+        Ok(documents) => match documents.first() {
+            None | Some(Yaml::Null) => Some(Vec::new()),
+            Some(Yaml::Hash(hash)) => Some(
+                hash.iter()
+                    .map(|(key, value)| {
+                        let key = match key {
+                            Yaml::String(text) => text.clone(),
+                            other => yaml_to_json(other).to_string(),
+                        };
+                        Value::Array(vec![Value::String(key), yaml_to_json(value)])
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            Some(_) => None,
+        },
+        Err(_) => None,
+    };
+    serde_json::json!({
+        "present": true,
+        "properties": ordered,
+        "error": block.error.or_else(|| ordered_error(&ordered)),
+    })
+    .to_string()
+}
+
+fn ordered_error(ordered: &Option<Vec<Value>>) -> Option<String> {
+    ordered
+        .is_none()
+        .then(|| "frontmatter is not a mapping".to_owned())
+}
+
+/// Plans a property edit from JSON `{"set": {key: value}, "remove": [key]}`:
+/// the one byte patch `{"start_byte", "end_byte", "replacement"}` that
+/// [`edit_frontmatter`] gives, or `null` when nothing changes. The same
+/// rules as MCP's `set_frontmatter`; errors are its codes, plus
+/// `invalid_request` for malformed JSON.
+pub fn frontmatter_edit_json(source: &str, request: &str) -> Result<String, &'static str> {
+    let request: Value = serde_json::from_str(request).map_err(|_| "invalid_request")?;
+    let empty = Map::new();
+    let set = match request.get("set") {
+        None => &empty,
+        Some(Value::Object(set)) => set,
+        Some(_) => return Err("invalid_request"),
+    };
+    let remove = match request.get("remove") {
+        None => Vec::new(),
+        Some(Value::Array(keys)) => keys
+            .iter()
+            .map(|key| key.as_str().map(str::to_owned).ok_or("invalid_request"))
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(_) => return Err("invalid_request"),
+    };
+    Ok(match edit_frontmatter(source, set, &remove)? {
+        None => "null".to_owned(),
+        Some(edit) => serde_json::json!({
+            "start_byte": edit.start_byte,
+            "end_byte": edit.end_byte,
+            "replacement": edit.replacement,
+        })
+        .to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -855,6 +928,43 @@ mod tests {
                 result
             }
         })
+    }
+
+    #[test]
+    fn properties_for_an_editor_keep_source_order_and_types() {
+        let source = "\u{feff}---\r\ntitle: Plan\r\ntags: [b, a]\r\ncount: 3\r\ndone: true\r\nwhen: 2026-12-05\r\n---\r\nBody\r\n";
+        let json: Value = serde_json::from_str(&properties_json(source)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"present": true, "error": null, "properties": [
+                ["title", "Plan"], ["tags", ["b", "a"]], ["count", 3], ["done", true], ["when", "2026-12-05"],
+            ]})
+        );
+        let none: Value = serde_json::from_str(&properties_json("Body\n")).unwrap();
+        assert_eq!(none["present"], false);
+        let broken: Value = serde_json::from_str(&properties_json("---\n- a\n---\n")).unwrap();
+        assert_eq!(broken["properties"], Value::Null);
+        assert!(broken["error"].is_string());
+        // An edit plan is one byte patch; applying it changes only that key.
+        let plan: Value = serde_json::from_str(
+            &frontmatter_edit_json(source, r#"{"set": {"count": 4}}"#).unwrap(),
+        )
+        .unwrap();
+        let (start, end) = (
+            plan["start_byte"].as_u64().unwrap() as usize,
+            plan["end_byte"].as_u64().unwrap() as usize,
+        );
+        let mut edited = source.to_owned();
+        edited.replace_range(start..end, plan["replacement"].as_str().unwrap());
+        assert_eq!(edited, source.replace("count: 3", "count: 4"));
+        assert_eq!(
+            frontmatter_edit_json(source, r#"{"set": {"count": 3}}"#).unwrap(),
+            "null"
+        );
+        assert_eq!(
+            frontmatter_edit_json(source, "nope"),
+            Err("invalid_request")
+        );
     }
 
     #[test]

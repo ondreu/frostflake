@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { NoteHost, Snapshot, Unit } from "../../../packages/ui/src/host";
+import type { NoteHost, Patch, Properties, Snapshot, Unit } from "../../../packages/ui/src/host";
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -11,4 +11,15 @@ export const tauriHost: NoteHost = {
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
   editNote: (request) => invoke<Snapshot>("edit_note", request),
   blocks: async (source) => JSON.parse(await invoke<string>("note_blocks", { source })) as Unit[],
+  properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
+  async planPropertyEdit(source, edit) {
+    let json: string;
+    try {
+      json = await invoke<string>("plan_property_edit", { source, request: JSON.stringify(edit) });
+    } catch (code) {
+      throw { code };
+    }
+    const plan = JSON.parse(json);
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
 };

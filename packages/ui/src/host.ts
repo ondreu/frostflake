@@ -1,9 +1,18 @@
 // The note host connects the shared editor to its platform: Tauri commands on
 // desktop and mobile, browser storage on the web.
 
-import type { Unit } from "./units";
+import type { Patch, Unit } from "./units";
 
-export type { Unit, UnitKind } from "./units";
+export type { Patch, Unit, UnitKind } from "./units";
+
+/** A property value as the core reads it from YAML. */
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
+/** The note's properties, typed and in source order; null properties: not a valid mapping. */
+export type Properties = { present: boolean; properties: [string, Json][] | null; error: string | null };
+
+/** Keys to set (to JSON values) and keys to remove. */
+export type PropertyEdit = { set?: Record<string, Json>; remove?: string[] };
 
 export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
 
@@ -29,6 +38,14 @@ export interface NoteHost {
   editNote(request: EditRequest): Promise<Snapshot>;
   /** The note's edit units, computed by the shared core. */
   blocks(source: string): Promise<Unit[]>;
+  /** The note's properties, read by the shared core. */
+  properties(source: string): Promise<Properties>;
+  /**
+   * The byte patch for a property edit, planned by the shared core with the
+   * same rules as MCP's `set_frontmatter`; null when nothing changes.
+   * Throws `{code}`.
+   */
+  planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
 }
 
 export function errorMessage(error: unknown): string {
