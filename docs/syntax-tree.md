@@ -1,6 +1,6 @@
 # Lossless syntax tree for notes (`pkm-syntax`)
 
-Status: **Decision (December 7, after Iris's parser survey): borrow comrak 1.3.0, pinned, unforked, behind our own lossless projection. A1 restarts on that basis; see **Borrowed parser decision**.**
+Status: **A1 in progress**
 
 ## Why
 
@@ -252,6 +252,37 @@ The caveats:
 
 The WASM size gate uses brotli bytes, as already decided: comrak adds
 about 134 KB compressed.
+
+##### Unforked A1 checkpoint
+
+A1 is blocked on multiline inline comments. The prototype flattens the
+comment body to spaces before a second parse and projects source ranges
+back onto the original bytes. It passes the single-comment case with a
+hidden fence and reference definition. With two such comments, comrak
+mistakes the first closer for a block opener and hides the second opener
+from the discovery pass. In `[label](<before%%hidden\n%%>)`, flattening an
+original line break creates a resolved link instead of preserving the
+comment and stray link syntax. A line-preserving mask keeps the angle
+destination invalid, but an empty line within the comment still separates
+blocks and can attach a setext underline to a different paragraph.
+Repeated parsing can expose the next opener, while still leaving these
+block and inline context changes unresolved. The public parser API
+provides no callback to mark opaque source before it opens blocks and
+collects definitions.
+
+Resume with the narrow comrak fork described above. Keep the patch focused
+on sharing the multiline inline comment boundary between block collection
+and inline parsing while retaining original source positions. Both
+regressions are retained in the harness, and the checkpoint stays local.
+The editor, merge, metadata, and preview consumers stay on their existing
+parsers until phase B. Pulldown is useful as an independent dev-only
+reference for plain CommonMark block structure and link destinations.
+
+After A1 clears the blocker, allow **6–9 builder days for A2**. Allow 2–3
+days for extension and legacy agreement cases, 2–3 for property testing,
+the full fuzz run and performance fixes, and 2–3 for cross-target parity,
+release size, and acceptance reruns. This estimate excludes the fork
+and A1 re-verification.
 
 #### Review of the A0 decision
 

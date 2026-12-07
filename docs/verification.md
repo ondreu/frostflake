@@ -121,3 +121,89 @@ Commands and the candidate interface are in the [harness README](../crates/pkm-s
 | Trait fuzz entry point | 2026-12-07: seven harness tests passed, including rejection of gaps, overlaps, invalid UTF-8 endpoints, unordered node ranges, and invalid parents. The seed exporter wrote 234 files, including two empty fixtures. The stable libFuzzer build ran 10,000 calls using the synthetic partitioner with seed 73, without coverage instrumentation. Full parser fuzzing awaits a candidate. |
 | Release WASM size recording | 2026-12-07: `pkm_web.wasm` on `df88f27` was 1,423,586 raw bytes and 341,079 Brotli bytes (quality 11), with zero imports. The preceding `c042287` measurement was 1,294,601 raw bytes and 320,110 Brotli bytes with zero imports. The CI summary reporter was verified locally with both builds. |
 | Full pre-push suite | 2026-12-07: `scripts/check.sh` passed on the `c042287` baseline (339 Rust tests, 36 UI tests) and after rebasing the harness onto `df88f27` (361 Rust tests, 36 UI tests). Windows and Android targets were absent on this container. |
+
+## Syntax tree A1 checkpoint
+
+December 7, 2026, session container from `origin/main` at `9f86c23`.
+The prototype pins comrak 1.3.0 with Cargo default features disabled.
+The parser and its regressions are a local checkpoint. A1 is in progress.
+
+| Check | Result |
+| --- | --- |
+| CommonMark 0.31.2 | 652/652 passed. The runner renders the same comrak AST used to build the tree and checks projected byte tiling separately. A renderer from the projected tree is pending. |
+| GFM 0.29-gfm | 13/13 in scope passed, 11 literal-autolink cases excluded. The test renderer supplies the tagfilter rule and canonical checkbox HTML. |
+| Obsidian matrix | The original 113 cases and the new single mid-paragraph comment case passed, including opaque-region order and reference hiding. Final matrix: 114/116. The two additional mid-paragraph regressions below fail. |
+| Legacy agreement | 102/110 passed. Remaining cases cover hard breaks, spaced inline math, same-line display math, an invalid reference definition with an unquoted title, and four malformed frontmatter cases. |
+| Gap tokens | A synthetic round trip recovered every byte across list and quote markers, table delimiters and a missing cell, link tails, frontmatter entries and comments, footnote labels, and callout prefixes. The missing cell has a zero-width node and contributes no leaf. The document root covers its final newline. |
+| Projection limits | Reduced depth and node limits and the 5,000 generated agreement input smoke passed. The projection retains a later heading after an over-depth quote and preserves the source as Unknown when the node budget is exhausted. The stable libFuzzer smoke ran 10,000 calls (seed 73, 235 nonempty seeds), with no coverage instrumentation. |
+| Independent oracle | Dev-only pulldown-cmark 0.13.6 agreed with projected block nesting and link/image destinations on 200/200 generated plain CommonMark notes. |
+| Formatting and lint | Workspace formatting and pkm-syntax Clippy passed during the prototype run. |
+
+The line-start closer in the single mid-paragraph comment can hide a fence
+and a reference definition while preserving the heading after the closer.
+With two such comments, the initial AST hides the second opener. The
+first comment and heading survive, while the second closing marker and
+heading are projected as Unknown. Flattening the comment in
+`[label](<before%%hidden\\n%%>)` makes comrak recognize a Markdown link
+whose destination crosses an original line break. A separate
+line-preserving mask leaves an empty line inside a comment visible to
+the block parser, which can split a paragraph and change setext heading
+attachment. The narrow parser fork is the next A1 step.
+
+The diagnostic blocks projection compared all 237 synthetic notes with
+`pkm_blocks`. Every projected unit tiled the source. 198 cases matched
+in kind, unit range, and content range. Overlapping differences include
+18 unit-range cases, 26 content-range cases, and 32 kind cases.
+
+- In `a0-containers`, the projected list item owns `0..61` and contains
+  the nested quote. The legacy splitter emitted a list item at `0..21`
+  and a separate quote at `21..61`.
+- In `a0-bytes`, the projected lone CR at `12..13` separates the quote
+  at `13..21`. The legacy LF-based splitter emitted one paragraph at
+  `12..21`.
+- Inner fence closers in list fixtures stay with the nested fence.
+  Custom task content starts after the checkbox. Footnotes and math
+  have explicit kinds. Malformed fences become Unknown.
+- The legacy splitter recognizes the unquoted-title example in
+  `merge-31` as a reference. Comrak treats it as prose. The new chained
+  comment regression exposes a prototype bug in the visible heading.
+
+The comparison uses a test-only projection. The production editor still
+calls the existing splitter. The full `scripts/check.sh` push gate and
+desktop and web consumer checks were not run for this local checkpoint.
+
+Release `pkm_web.wasm` on this container, Rust 1.100.1, Brotli quality 11
+
+| Build | Raw bytes | Brotli bytes | Imports |
+| --- | ---: | ---: | ---: |
+| Baseline `9f86c23` | 1,458,473 | 347,449 | 0 |
+| A1 prototype | 1,959,248 | 459,357 | 0 |
+| Growth | 500,775 | 111,908 | 0 |
+
+The earlier estimate of about 134 KB compressed measured the standalone
+comrak probe. The release module delta above includes the projection and
+ABI. The zero-import core ABI smoke passed, including syntax JSON and
+invalid UTF-8 result handling.
+
+SHA-256 of exact native and WASM versioned JSON matched on all 237
+synthetic notes, 652 CommonMark example inputs, and 24 GFM example
+inputs. The ABI runs note mode on both targets for parity.
+
+Release timings on an Intel Xeon Platinum 8573C session with a two-CPU
+quota, Rust 1.100.1, and Chromium 156.0.8078.79. The benchmark measures
+parsing and token traversal, excluding JSON serialization. Cold is the
+first parse. Warm is the median of ten repeats. The table shows the
+repeat run started with no compiler active.
+
+| Input | Native cold / warm (ms) | Chromium WASM cold / warm (ms) | Peak RSS (KiB) | WASM memory (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MB note | 103.591 / 56.187 | 349.0 / 49.3 | 54,768 | 60,489,728 |
+| 1 MB pathological note | 1,114.603 / 864.866 | 1,037.5 / 720.5 | 136,552 | 90,898,432 |
+| 256 nested quotes, 518 bytes | 0.481 / 0.030 | 0.2 / <0.1 | 18,676 | 1,310,720 |
+| 1 MB repeated 256-deep quotes | 210.706 / 186.599 | 297.6 / 71.2 | 158,792 | 144,375,808 |
+
+The prototype exceeds the cold 1 MB native and browser targets and the
+native pathological and repeated-depth targets. The first run also
+exceeded these targets. Profiling should separate upstream parse cost
+from the projection's field scan, which currently searches the remaining
+text for each unmatched opener.
