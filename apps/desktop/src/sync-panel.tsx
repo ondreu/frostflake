@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts } from "../../../packages/ui/src/conflict-review";
+import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui/src/device-map";
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
 import { useSettings } from "../../../packages/ui/src/settings";
@@ -53,31 +54,34 @@ function ago(seconds: number | null): string {
   return `${Math.floor(seconds / 3600)} h ago`;
 }
 
-type SyncView = { status: SyncStatus | null; error: string };
+type SyncView = { status: SyncStatus | null; mesh: DeviceMap | null; error: string };
 
 /** Conflict copies in the vault, read again after each sync round and each review. */
 export const conflicts = conflictStore(() => tauriHost.listConflicts());
 
 /** Polls the embedded sync service once for the whole window. */
 const store = (() => {
-  let view: SyncView = { status: null, error: "" };
+  let view: SyncView = { status: null, mesh: null, error: "" };
   const listeners = new Set<() => void>();
   let timer: number | undefined;
   let rounds: number | null = null;
+  let meshRound: number | null = null;
   const set = (next: Partial<SyncView>) => {
     view = { ...view, ...next };
     for (const listener of listeners) listener();
   };
   async function poll() {
     try {
-      const status = await invoke<SyncStatus | null>("sync_status");
-      if (status && rounds !== status.rounds) {
-        rounds = status.rounds;
+      const [status, mesh] = await Promise.all([
+        invoke<SyncStatus | null>("sync_status"), invoke<DeviceMap | null>("mesh_devices"),
+      ]);
+      // Conflict copies can appear after any round.
+      if ((status && rounds !== status.rounds) || (mesh && meshRound !== mesh.last_round_at)) {
+        rounds = status?.rounds ?? null;
+        meshRound = mesh?.last_round_at ?? null;
         await conflicts.refresh();
-        set({ status, error: "" });
-      } else {
-        set({ status, error: "" });
       }
+      set({ status, mesh, error: "" });
     } catch (error) {
       set({ error: errorMessage(error) });
     }
@@ -106,23 +110,32 @@ const useSync = () => useSyncExternalStore(store.subscribe, store.get);
  * nothing when the app runs without `--sync`.
  */
 export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; open: (path: string) => Promise<void> }) {
-  const { status, error } = useSync();
+  const { status, mesh, error } = useSync();
   const copies = useConflicts(conflicts);
   const pulled = useRef<number | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
 
   useEffect(() => {
-    if (!status) return;
+    if (!status && !mesh) return;
+    // A server round that pulled something, or any mesh round, may have
+    // changed the open note.
+    const marker = status ? status.pulled : mesh?.last_round_at ?? 0;
     const before = pulled.current;
-    pulled.current = status.pulled;
+    pulled.current = marker;
     const current = noteRef.current;
-    if (before === null || status.pulled <= before || !current) return;
+    if (before === null || marker <= before || !current) return;
     void invoke<Snapshot>("read_note", { path: current.path }).then((latest) => {
       if (latest.revision !== noteRef.current?.revision) void open(current.path);
     }, () => {});
-  }, [status, open]);
+  }, [status, mesh, open]);
 
+  if (mesh) {
+    const summary = meshSummary(mesh);
+    const tone = error || (copies.length && summary.tone !== "trouble") ? "trouble" : summary.tone;
+    const label = copies.length && summary.tone !== "trouble" ? reviewLabel(copies.length) : summary.label;
+    return <SyncPill tone={tone} label={label} detail={error || undefined} state={mesh.state} />;
+  }
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped";
   const tone = copies.length || trouble || error ? "trouble" : status.state === "idle" && !status.pending ? "ok" : "busy";
@@ -135,9 +148,26 @@ export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; ope
 export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
   open: (path: string) => Promise<void>; busy: boolean; canWrite: boolean; refreshFiles: () => void;
 }) {
-  const { status, error } = useSync();
+  const { status, mesh, error } = useSync();
   const { close } = useSettings();
   const open = (path: string) => { close(); return openNote(path); };
+  if (mesh) {
+    return (
+      <div className="sync-settings-view">
+        <p className="sync-summary" role="status" data-state={mesh.state}>{meshSummary(mesh).label}</p>
+        {mesh.state === "error" && (
+          <p className="sync-warning">
+            The last sync round could not read or write the vault folder. Changes stay on this device until it works
+            again.
+          </p>
+        )}
+        {error && <p className="sync-warning">{error}</p>}
+        <DeviceMapView map={mesh} />
+        <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
+          open={(path) => void open(path)} onChanged={refreshFiles} />
+      </div>
+    );
+  }
   if (!status) {
     return <p className="instruction">Sync is off. Start the app with a sync settings file to turn it on.</p>;
   }

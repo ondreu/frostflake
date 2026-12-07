@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The native desktop window checks: builds the desktop app with its bundled
 # frontend, starts Xvfb (unless DISPLAY is set) and tauri-driver, and runs
-# scripts/desktop_window.mjs and scripts/desktop_sync.mjs on synthetic vaults.
+# scripts/desktop_window.mjs, scripts/desktop_sync.mjs, and scripts/desktop_mesh.mjs
+# on synthetic vaults.
 #
 # Needs WebKitGTK 4.1 (libwebkit2gtk-4.1-dev), WebKitWebDriver
 # (webkit2gtk-driver), Xvfb, Node 22, and tauri-driver (cargo install
@@ -20,7 +21,7 @@ step "build"
 [[ -d apps/desktop/node_modules ]] || npm --prefix apps/desktop ci --no-audit --no-fund
 npm --prefix apps/desktop run build
 cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
-cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
+cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
 desktop=apps/desktop/src-tauri/target/debug/pkm-desktop
 
 if [[ -z "${DISPLAY:-}" ]]; then
@@ -37,5 +38,7 @@ step "desktop window"
 node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
 step "desktop sync"
 node scripts/desktop_sync.mjs "$desktop" target/debug
+step "desktop mesh"
+node scripts/desktop_mesh.mjs "$desktop" target/debug
 
 printf '\nDesktop checks passed.\n'

@@ -1407,7 +1407,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The mesh device too: opening it takes its owner lock.
     let mesh = match mesh {
         Some(file) => {
-            let config = mesh::MeshConfig::load(&file).map_err(io::Error::other)?;
+            let config =
+                pkm_mesh_native::config::MeshConfig::load(&file).map_err(io::Error::other)?;
             let state = MeshState::open(&config.state)
                 .map_err(|error| io::Error::other(format!("mesh state: {error}")))?;
             Some((config, state))

@@ -1,6 +1,12 @@
 use std::{env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
+use pkm_mesh_native::{
+    config::MeshConfig,
+    map::{DeviceMap, device_map},
+    service::MeshService,
+    state::MeshState,
+};
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, ListKind,
@@ -14,6 +20,9 @@ struct Session {
     allow_write: bool,
     /// Background sync, when the app owns the vault's replica (`--sync`).
     sync: Option<Arc<SyncService>>,
+    /// Serverless sync between the user's devices (`--mesh`), with its
+    /// seconds between rounds.
+    mesh: Option<(Arc<MeshService>, u64)>,
 }
 
 impl Session {
@@ -188,6 +197,14 @@ async fn apply_batch(
 #[tauri::command]
 fn sync_status(session: tauri::State<'_, Session>) -> Option<SyncStatus> {
     session.sync.as_ref().map(|sync| sync.status())
+}
+
+/// The device map (Settings → Sync), or `None` without `--mesh`.
+#[tauri::command]
+fn mesh_devices(session: tauri::State<'_, Session>) -> Option<DeviceMap> {
+    session.mesh.as_ref().map(|(mesh, interval)| {
+        device_map(&mesh.status(), pkm_mesh_native::contacts::now(), *interval)
+    })
 }
 
 /// Conflict copies in the vault, found by name.
@@ -485,6 +502,7 @@ struct Arguments {
     vault: PathBuf,
     allow_write: bool,
     sync: Option<PathBuf>,
+    mesh: Option<PathBuf>,
     profile: Option<PathBuf>,
 }
 
@@ -492,7 +510,8 @@ fn arguments() -> io::Result<Arguments> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: pkm-desktop VAULT [--allow-write] [--sync SETTINGS_FILE] [--profile PROFILE_FILE]",
+            "usage: pkm-desktop VAULT [--allow-write] [--sync SETTINGS_FILE | --mesh SETTINGS_FILE] \
+             [--profile PROFILE_FILE]",
         )
     };
     let mut args = env::args_os().skip(1);
@@ -504,6 +523,7 @@ fn arguments() -> io::Result<Arguments> {
         vault: vault.into(),
         allow_write: false,
         sync: None,
+        mesh: None,
         profile: None,
     };
     while let Some(flag) = args.next() {
@@ -511,6 +531,9 @@ fn arguments() -> io::Result<Arguments> {
             Some("--allow-write") if !parsed.allow_write => parsed.allow_write = true,
             Some("--sync") if parsed.sync.is_none() => {
                 parsed.sync = Some(args.next().ok_or_else(invalid)?.into());
+            }
+            Some("--mesh") if parsed.mesh.is_none() => {
+                parsed.mesh = Some(args.next().ok_or_else(invalid)?.into());
             }
             Some("--profile") if parsed.profile.is_none() => {
                 parsed.profile = Some(args.next().ok_or_else(invalid)?.into());
@@ -522,6 +545,18 @@ fn arguments() -> io::Result<Arguments> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "--sync writes what other devices changed into the vault: pass --allow-write",
+        ));
+    }
+    if parsed.mesh.is_some() && !parsed.allow_write {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--mesh writes what other devices changed into the vault: pass --allow-write",
+        ));
+    }
+    if parsed.mesh.is_some() && parsed.sync.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--sync and --mesh are two ways to sync the vault: choose one",
         ));
     }
     Ok(parsed)
@@ -556,6 +591,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         resolve_link,
         query_base,
         sync_status,
+        mesh_devices,
         sync_conflicts,
         compare_conflict,
         resolve_conflict
@@ -601,6 +637,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         vault: path,
         allow_write,
         sync,
+        mesh,
         profile,
     } = arguments()?;
     // Take the replica before anything else, so a second owner fails fast.
@@ -609,6 +646,16 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             let config = SyncConfig::load(&file).map_err(io::Error::other)?;
             let store = FileStateStore::open_owned(&config.state)?;
             Some((config, store))
+        }
+        None => None,
+    };
+    // The mesh device too: opening it takes its owner lock.
+    let mesh = match mesh {
+        Some(file) => {
+            let config = MeshConfig::load(&file).map_err(io::Error::other)?;
+            let state = MeshState::open(&config.state)
+                .map_err(|error| io::Error::other(format!("mesh state: {error}")))?;
+            Some((config, state))
         }
         None => None,
     };
@@ -639,14 +686,38 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         Some((config, store)) => {
             let mut replica = vault.view()?;
             replica.set_scopes(None, None)?;
-            if let Some(log) = audit_log {
-                replica.set_audit(log, "sync", &pkm_vault_fs::vault_id(&path));
+            if let Some(log) = &audit_log {
+                replica.set_audit(log.clone(), "sync", &pkm_vault_fs::vault_id(&path));
             }
             eprintln!(
                 "pkm-desktop: syncing the vault as device {} with {}",
                 config.device, config.server
             );
             Some(Arc::new(SyncService::start(replica, config, store)))
+        }
+        None => None,
+    };
+    let mesh = match mesh {
+        Some((config, state)) => {
+            // Every file, outside any scope, audited as the mesh's writes.
+            let mut replica = vault.view()?;
+            replica.set_scopes(None, None)?;
+            if let Some(log) = &audit_log {
+                replica.set_audit(log.clone(), "mesh", &pkm_vault_fs::vault_id(&path));
+            }
+            let service = MeshService::start(
+                state,
+                replica,
+                config.settings(),
+                Box::new(|message| eprintln!("pkm-desktop: mesh: {message}")),
+            )
+            .map_err(io::Error::other)?;
+            eprintln!(
+                "pkm-desktop: serverless sync, listening on {}",
+                service.listening()
+            );
+            service.spawn();
+            Some((service, config.interval))
         }
         None => None,
     };
@@ -657,6 +728,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             vault,
             allow_write,
             sync,
+            mesh,
         })
         .run(tauri::generate_context!())?;
     Ok(())
@@ -680,6 +752,7 @@ pub fn run_mobile() {
                 vault: Arc::new(vault),
                 allow_write: true,
                 sync: None,
+                mesh: None,
             });
             Ok(())
         })

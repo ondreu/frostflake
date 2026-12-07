@@ -3,66 +3,12 @@
 //! shows device names, short fingerprints, and times; never full keys,
 //! addresses, relay URLs, or the state folder.
 
-use std::{
-    net::SocketAddr,
-    path::{Path, PathBuf},
-};
-
 use pkm_mesh_native::{
     contacts::Via,
-    service::{LanSettings, MeshStatus},
+    service::MeshStatus,
     state::{DeviceStatus, DeviceView},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
-
-/// The settings file `--mesh` names (JSON).
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct MeshConfig {
-    /// The device's private state folder (`pkm-mesh create` or `join`).
-    pub state: PathBuf,
-    /// `HOST:PORT` to accept sessions on.
-    pub listen: String,
-    /// Peers to dial every interval, as `HOST:PORT`.
-    #[serde(default)]
-    pub peers: Vec<String>,
-    /// The UDP port for discovery on the local network, when on.
-    #[serde(default)]
-    pub discover: Option<u16>,
-    /// Where announcements go, by default the broadcast address.
-    #[serde(default)]
-    pub announce: Option<SocketAddr>,
-    /// Seconds between rounds.
-    #[serde(default = "default_interval")]
-    pub interval: u64,
-}
-
-fn default_interval() -> u64 {
-    30
-}
-
-impl MeshConfig {
-    pub(crate) fn load(file: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(file).map_err(|error| format!("mesh settings: {error}"))?;
-        let config: Self =
-            serde_json::from_slice(&bytes).map_err(|error| format!("mesh settings: {error}"))?;
-        if config.interval == 0 {
-            return Err("mesh settings: interval must be at least 1 second".into());
-        }
-        Ok(config)
-    }
-
-    pub(crate) fn settings(&self) -> LanSettings {
-        LanSettings {
-            listen: self.listen.clone(),
-            peers: self.peers.clone(),
-            discover: self.discover,
-            announce: self.announce,
-            interval: self.interval,
-        }
-    }
-}
 
 /// How recently a device must have synced to count as seen.
 const RECENT_SECONDS: u64 = 600;

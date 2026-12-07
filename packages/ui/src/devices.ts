@@ -1,0 +1,92 @@
+// The device map's data and layout, apart from React so it can be tested
+// alone. Mirrors `pkm_mesh_native::map::DeviceMap`.
+
+export type MapDevice = {
+  name: string;
+  fingerprint: string;
+  status: "this" | "member" | "removed";
+  added_by: string | null;
+  last_session_at: number | null;
+  sessions: number;
+  via: "lan" | "internet" | "relay" | null;
+  active: boolean;
+};
+
+export type DeviceMap = {
+  as_of: number;
+  state: "starting" | "running" | "error";
+  devices: MapDevice[];
+  last_round_at: number | null;
+  next_round_at: number | null;
+};
+
+export const viaLabel: Record<NonNullable<MapDevice["via"]>, string> = {
+  lan: "local network",
+  internet: "internet",
+  relay: "your relay",
+};
+
+/** "just now", "5 min ago", "3 h ago", "2 days ago". */
+export function seenAgo(seconds: number): string {
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  const days = Math.floor(seconds / 86400);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
+}
+
+/** How this device reaches another, in a few words. */
+export function contactLine(device: MapDevice, now: number): string {
+  if (device.last_session_at === null || device.via === null) {
+    return device.status === "this" ? "This device" : "Not seen from this device yet";
+  }
+  // "Active" means a session ended within the last two rounds: seen
+  // recently, not a promise that the device is reachable now.
+  const over = `over the ${viaLabel[device.via]}`.replace("over the your relay", "through your relay");
+  return `Synced ${seenAgo(Math.max(0, now - device.last_session_at))} ${over}`;
+}
+
+/** Who admitted a device, for the list (a thief's additions stand out). */
+export function addedLine(device: MapDevice): string {
+  if (device.status === "removed") return "Removed; it gets nothing new";
+  if (device.added_by) return `Added by ${device.added_by}`;
+  return "First device, set up with the recovery kit";
+}
+
+/**
+ * Sync at a glance for the top bar: ok only when the last round worked and
+ * another device synced recently (or there is no other device yet).
+ */
+export function meshSummary(map: DeviceMap): { tone: "ok" | "busy" | "trouble"; label: string } {
+  if (map.state === "error") return { tone: "trouble", label: "Sync problem" };
+  if (map.state === "starting") return { tone: "busy", label: "Connecting" };
+  const members = map.devices.filter((device) => device.status === "member");
+  if (!members.length) return { tone: "ok", label: "Only this device" };
+  if (members.some((device) => device.active)) return { tone: "ok", label: "Synced" };
+  return { tone: "busy", label: "Waiting for your other devices" };
+}
+
+export type Placed = { device: MapDevice; x: number; y: number };
+
+/**
+ * This device in the middle of a `size` square, the other members evenly
+ * on a circle around it, the first at the top. Removed devices are listed
+ * apart and not placed.
+ */
+export function mapLayout(devices: MapDevice[], size: number): { center: Placed | null; members: Placed[] } {
+  const middle = size / 2;
+  const me = devices.find((device) => device.status === "this");
+  const members = devices.filter((device) => device.status === "member");
+  const radius = size * 0.34;
+  return {
+    center: me ? { device: me, x: middle, y: middle } : null,
+    members: members.map((device, index) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI * index) / members.length;
+      return {
+        device,
+        x: Math.round((middle + radius * Math.cos(angle)) * 10) / 10,
+        y: Math.round((middle + radius * Math.sin(angle)) * 10) / 10,
+      };
+    }),
+  };
+}

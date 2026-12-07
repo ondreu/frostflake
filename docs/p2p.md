@@ -486,9 +486,12 @@ of the user's devices. The settings file is JSON, outside the vault:
  "peers": ["192.168.1.20:7420"], "discover": 7421, "interval": 30}
 ```
 
-`state` is the device's private folder (from `pkm-mesh create` or `join`);
-`peers`, `discover`, and `announce` are optional, and `interval` defaults
-to 30 seconds. Decisions from Iris's review (December 6):
+`state` is the device's private folder (from `pkm-mesh create` or `join`;
+since December 7 a relative path is taken from the settings file's folder,
+as for the server sync settings); `peers`, `discover`, and `announce` are
+optional, and `interval` defaults to 30 seconds. The desktop app takes the
+same file: `pkm-desktop VAULT --allow-write --mesh SETTINGS_FILE` (December
+7; the same rules below, and Settings → Sync shows the device map). Decisions from Iris's review (December 6):
 
 - `--mesh` requires `--allow-write`, because it writes what other devices
   changed into the vault, and `--sync` and `--mesh` are exclusive. Since

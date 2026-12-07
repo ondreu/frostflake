@@ -528,3 +528,23 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 
 /* A heading or block a link pointed at, briefly marked. */
 .preview .unit.anchored { background: color-mix(in oklab, var(--accent) 14%, transparent); border-radius: 8px; transition: background .4s; }
+
+/* The device map in Settings → Sync. */
+.device-map { display: grid; gap: 8px; }
+.map-picture { width: 100%; max-width: 340px; height: auto; margin: 0 auto; display: block; overflow: visible; }
+.map-edge { stroke: var(--faint); stroke-width: 2.5; }
+.map-edge[data-kind="active"] { stroke: var(--accent); stroke-width: 3.5; }
+.map-edge[data-kind="never"] { stroke-dasharray: 4 7; stroke-linecap: round; }
+.map-node circle { fill: var(--panel); stroke: var(--line-2); stroke-width: 2.5; }
+.map-node[data-active] circle { stroke: var(--accent); fill: var(--accent-softer); }
+.map-node[data-status="this"] circle { fill: var(--accent); stroke: var(--accent); }
+.map-node text { fill: var(--ink); font-size: 15px; paint-order: stroke; stroke: var(--panel); stroke-width: 6px; stroke-linejoin: round; }
+.map-node .map-note { fill: var(--muted); font-size: 13px; }
+.map-legend { margin: 0; color: var(--muted); font-size: 12px; text-align: center; }
+.device-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.device-list li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-ctrl); }
+.device-list li[data-status="removed"] { color: var(--muted); }
+.device-name { font-weight: 600; }
+.device-contact, .device-added { grid-column: 1; color: var(--ink-2); font-size: 13px; }
+.device-list li[data-active] .device-contact { color: var(--accent-ink); }
+.device-fingerprint { grid-column: 2; grid-row: 1; color: var(--muted); font-family: var(--mono, monospace); font-size: 11px; }

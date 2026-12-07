@@ -187,3 +187,116 @@ fn the_device_map_lists_this_device_members_and_removed_ones_with_their_contacts
     fs::write(&path, &text).unwrap();
     assert_eq!(Contacts::load(state_a.path()).0.len(), 1);
 }
+
+#[test]
+fn the_map_names_who_added_each_device_and_which_are_active() {
+    use pkm_mesh_native::{
+        contacts::{Contact, Via},
+        map::device_map,
+        service::{LastRound, MeshStatus},
+        state::{DeviceStatus, DeviceView},
+    };
+    let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+    let first = MeshState::create_first(dirs[0].path(), &root(), "Desktop").unwrap();
+    let key = |index: usize| {
+        MeshState::create_joining(dirs[index].path(), first.device.roster.create_op().clone())
+            .unwrap()
+            .device
+            .member_key()
+    };
+    let (me, laptop, phone, stolen) = (first.device.member_key(), key(1), key(2), key(3));
+    let contact = |last, via| Contact {
+        last,
+        via,
+        sessions: 4,
+        received: 1,
+        sent: 1,
+    };
+    let view = |key, name: &str, status, added_by, contact| DeviceView {
+        key,
+        name: name.into(),
+        status,
+        added_by,
+        contact,
+    };
+    let now = 10_000;
+    let status = MeshStatus {
+        as_of: now,
+        device: me,
+        listening: "127.0.0.1:1".parse().unwrap(),
+        devices: vec![
+            view(
+                stolen,
+                "Old phone",
+                DeviceStatus::Removed,
+                None,
+                Some(contact(10, Via::Lan)),
+            ),
+            view(
+                phone,
+                "phone",
+                DeviceStatus::Member,
+                Some(laptop),
+                Some(contact(now - 3_600, Via::Relay)),
+            ),
+            view(
+                laptop,
+                "Laptop",
+                DeviceStatus::Member,
+                Some(me),
+                Some(contact(now - 50, Via::Lan)),
+            ),
+            view(me, "Desktop", DeviceStatus::ThisDevice, None, None),
+        ],
+        discovered: Vec::new(),
+        last_round: Some(LastRound {
+            at: now - 5,
+            result: Ok((0, 0, 0)),
+        }),
+        next_round_at: Some(now + 25),
+        recent_writes: Vec::new(),
+    };
+    let map = device_map(&status, now, 30);
+    assert_eq!(map.state, "running");
+    type Row<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>, bool);
+    let rows: Vec<Row> = map
+        .devices
+        .iter()
+        .map(|d| {
+            (
+                d.name.as_str(),
+                d.status,
+                d.added_by.as_deref(),
+                d.via,
+                d.active,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Desktop", "this", None, None, false),
+            ("Laptop", "member", Some("Desktop"), Some("lan"), true),
+            ("phone", "member", Some("Laptop"), Some("relay"), false),
+            ("Old phone", "removed", None, Some("lan"), false),
+        ]
+    );
+    assert_eq!(map.devices[1].fingerprint, laptop.hex()[..16]);
+    // Nothing that locates a device: no address, no full key.
+    let json = serde_json::to_string(&map).unwrap();
+    assert!(
+        !json.contains("127.0.0.1") && !json.contains(&laptop.hex()),
+        "{json}"
+    );
+    // A failed round is an error; a laptop 61 s ago with 20 s rounds is not active.
+    let failed = MeshStatus {
+        last_round: Some(LastRound {
+            at: now,
+            result: Err("disk".into()),
+        }),
+        ..status
+    };
+    let map = device_map(&failed, now + 11, 20);
+    assert_eq!(map.state, "error");
+    assert!(!map.devices[1].active);
+}

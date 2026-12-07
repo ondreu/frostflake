@@ -95,6 +95,20 @@ copy in English and keep it ready for translation (Czech later).
   (time, local network, internet directly, or through the user's relay, and counts). A device's contacts with
   others are known only on that device; edges between two other devices
   are not shown yet. Platform and online-now are not recorded yet.
+  Built on the desktop (December 7, `packages/ui/src/device-map.tsx`):
+  this device in the middle, the other members around it, labels on the
+  outer side; an accent line for a device seen in the last two rounds
+  (a session ended then, not a promise it is reachable now, as Iris
+  pointed out), grey for one seen earlier, dashed for a member never met
+  from here (it still syncs through the others); a legend says so. The
+  list below repeats it in words, with "Added by X" (or the recovery kit
+  for the first device), a 16-hex fingerprint in groups of four, and the
+  removed devices. The top bar pill stays one line: Synced, Waiting for
+  your other devices, Only this device, Connecting, or Sync problem.
+  Still to come: the sync-server sphere, platform, edges between two
+  other devices, removing a device from its node, and pairing from the
+  app; the web and Android shells reuse the component once they run the
+  mesh.
 - **Removing a device.** The removal screen names who approved each device
   and lists the devices the removed one approved, directly or through
   them, checked by default with "Also remove": a thief may have approved
