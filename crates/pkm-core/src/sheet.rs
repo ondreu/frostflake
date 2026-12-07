@@ -129,7 +129,7 @@ pub fn parse(source: &str) -> Result<Sheet, SheetError> {
             at = rest_end;
         } else {
             let end = source[at..]
-                .find(|c: char| c == delimiter || c == '\n' || c == '\r')
+                .find([delimiter, '\n', '\r'])
                 .map_or(source.len(), |offset| at + offset);
             value = source[at..end].to_owned();
             at = end;
