@@ -227,13 +227,15 @@ try {
   // 4. A note crosses in both directions, byte for byte. The sync service's
   // default interval is 30 s, so allow two rounds.
   await writeFile(join(firstVault, "From the desktop.md"), "Written on the desktop.\n");
-  await waitFor(async () => (await files(secondVault))["From the desktop.md"] !== undefined,
-    "the desktop's note on the laptop", 500);
-  assert.equal((await files(secondVault))["From the desktop.md"], (await files(firstVault))["From the desktop.md"]);
+  await waitFor(async () => {
+    const [a, b] = [await files(secondVault), await files(firstVault)];
+    return a["From the desktop.md"] !== undefined && a["From the desktop.md"] === b["From the desktop.md"];
+  }, "the desktop's exact note bytes on the laptop", 500);
   await writeFile(join(secondVault, "From the laptop.md"), "Written on the laptop.\n");
-  await waitFor(async () => (await files(firstVault))["From the laptop.md"] !== undefined,
-    "the laptop's note on the desktop", 500);
-  assert.equal((await files(firstVault))["From the laptop.md"], (await files(secondVault))["From the laptop.md"]);
+  await waitFor(async () => {
+    const [a, b] = [await files(firstVault), await files(secondVault)];
+    return a["From the laptop.md"] !== undefined && a["From the laptop.md"] === b["From the laptop.md"];
+  }, "the laptop's exact note bytes on the desktop", 500);
   console.log("server setup: notes crossed both ways");
 
   // 5. Remove the second device and check its plain state.
