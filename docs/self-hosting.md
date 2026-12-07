@@ -88,7 +88,7 @@ With `SYNC_TLS=internal`, copy Caddy's root certificate to each device:
 docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./sync-ca.pem
 ```
 
-Point a device at the server, for example `pkm-mcp --sync FILE` with a
+Point a device at the server, for example `pkm-mcp VAULT --allow-write --sync FILE` with a
 settings file (mode 0600) such as
 
 ```json

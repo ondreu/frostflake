@@ -491,10 +491,10 @@ of the user's devices. The settings file is JSON, outside the vault:
 to 30 seconds. Decisions from Iris's review (December 6):
 
 - `--mesh` requires `--allow-write`, because it writes what other devices
-  changed into the vault, and `--sync` and `--mesh` are exclusive. (`--sync`
-  still writes pulled changes without `--allow-write`, per the user's
-  decision that a replica always pushes; Iris raised the asymmetry for the
-  user.)
+  changed into the vault, and `--sync` and `--mesh` are exclusive. Since
+  December 7 `--sync` requires `--allow-write` too (the user left the
+  choice to the coding session; a replica still always pushes once it
+  runs).
 - The mesh writes through a view of the vault with the agent's scopes off,
   audited as client `mesh`. Its writes use the same revision-checked path
   as the agent's, so a stale agent edit after a mesh write is a conflict,

@@ -1000,11 +1000,20 @@ fn arguments() -> io::Result<Arguments> {
             "--sync and --mesh are two ways to sync the vault: choose one",
         ));
     }
-    if parsed.mesh.is_some() && !parsed.allow_write {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "--mesh writes what other devices changed into the vault: pass --allow-write",
-        ));
+    // Sync writes what other devices changed into the vault, so it needs
+    // the same permission as an edit.
+    for (flag, given) in [
+        ("--sync", parsed.sync.is_some()),
+        ("--mesh", parsed.mesh.is_some()),
+    ] {
+        if given && !parsed.allow_write {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{flag} writes what other devices changed into the vault: pass --allow-write"
+                ),
+            ));
+        }
     }
     if !parsed.write_scope.is_empty() && !parsed.allow_write {
         return Err(io::Error::new(

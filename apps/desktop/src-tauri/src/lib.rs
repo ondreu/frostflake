@@ -286,6 +286,12 @@ fn arguments() -> io::Result<Arguments> {
             _ => return Err(invalid()),
         }
     }
+    if parsed.sync.is_some() && !parsed.allow_write {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--sync writes what other devices changed into the vault: pass --allow-write",
+        ));
+    }
     Ok(parsed)
 }
 

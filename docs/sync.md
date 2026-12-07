@@ -448,7 +448,9 @@ CA, such as Caddy's internal one); without it, the public web roots.
 add-device VAULT NAME --token-file FILE` writes the device token to a new
 private file instead of printing it.
 
-- `pkm-mcp VAULT --sync FILE` makes the process the owner of the vault's
+- `pkm-mcp VAULT --allow-write --sync FILE` (and `pkm-desktop` with the same
+  flags; since December 7 `--sync` requires `--allow-write`, because pulling
+  writes into the vault) makes the process the owner of the vault's
   replica. `FILE` (mode 0600) names the server URL, vault id, device name,
   token file, key file, and state directory. One owner per replica: the
   process takes an exclusive lock on the state directory, and a second
