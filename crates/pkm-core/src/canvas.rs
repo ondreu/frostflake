@@ -1420,6 +1420,46 @@ pub fn edit_card(source: &str, id: &str, edit: &CardEdit) -> Result<Option<Patch
     )
 }
 
+/// Where a file card names its file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileReference {
+    /// The vault-relative path the card shows, unescaped.
+    pub file: String,
+    /// The byte span of the `file` value in the source: the JSON string
+    /// literal with its quotes, so a replacement is a whole literal such as
+    /// [`file_value`] writes.
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The `file` value of every file card (a node whose `type` is `"file"`
+/// and whose `file` is a string), in file order. A repeated key counts
+/// once, as the last one, as JSON readers take it. The `subpath` is a
+/// separate value and is not part of the span.
+pub fn file_references(source: &str) -> Result<Vec<FileReference>, CanvasError> {
+    let root = parse(source)?;
+    // `parse` checked that `nodes` is a list.
+    let nodes = root.field("nodes").map_or(&[][..], Value::items);
+    Ok(nodes
+        .iter()
+        .filter(|node| node.string_field("type") == Some("file"))
+        .filter_map(|node| match node.field("file") {
+            Some(Value::String { text, start, end }) => Some(FileReference {
+                file: text.clone(),
+                start: *start,
+                end: *end,
+            }),
+            _ => None,
+        })
+        .collect())
+}
+
+/// A path as the JSON string literal a file card's `file` holds, quotes
+/// included, escaped as this module writes every string.
+pub fn file_value(path: &str) -> String {
+    json_string(path)
+}
+
 /// A planned patch as JSON: `{"start_byte","end_byte","replacement"}`,
 /// `null` when nothing changes, or `{"error","message"}`.
 fn patch_json(plan: Result<Option<Patch>, CanvasError>) -> String {
@@ -3036,5 +3076,42 @@ mod tests {
                 "{errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn file_references_span_the_file_literal_of_file_cards_only() {
+        let source = indented(
+            &[
+                r##"{"id":"a","type":"file","file":"Research/Spills.md","subpath":"#Steps","x":0,"y":0,"width":200,"height":60}"##,
+                r#"{"id":"b","type":"text","text":"x","file":"Ignored.md","x":0,"y":0,"width":200,"height":60}"#,
+                r#"{"id":"c","type":"file","file":"Data/Par\"ts é.csv","file":"Data/Last.csv","x":0,"y":0,"width":200,"height":60}"#,
+                r#"{"id":"d","type":"file","file":7,"x":0,"y":0,"width":200,"height":60}"#,
+            ],
+            &[],
+        );
+        let found = file_references(&source).unwrap();
+        let files: Vec<&str> = found.iter().map(|found| found.file.as_str()).collect();
+        assert_eq!(files, ["Research/Spills.md", "Data/Last.csv"]);
+        for reference in &found {
+            assert_eq!(
+                &source[reference.start..reference.end],
+                file_value(&reference.file)
+            );
+        }
+        let escaped = file_value("Data/a \"b\"\\c.csv");
+        assert_eq!(escaped, r#""Data/a \"b\"\\c.csv""#);
+        assert_eq!(
+            file_references("{\"nodes\":[").unwrap_err().code(),
+            "invalid_json"
+        );
+        assert_eq!(
+            file_references("{\"edges\":[]}").unwrap_err(),
+            CanvasError::NotACanvas
+        );
+        assert!(
+            file_references("\u{feff}{\"nodes\":[]}")
+                .unwrap()
+                .is_empty()
+        );
     }
 }

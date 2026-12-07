@@ -77,6 +77,10 @@ pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
+/// The kinds of file a batch `move` moves, by extension: notes, sheets,
+/// canvases, and bases. Links to each are kept pointing at it.
+pub(crate) const MOVABLE_EXTENSIONS: &[&str] = &["md", "csv", "canvas", "base"];
+
 /// Crash points for interruption tests, debug builds only: when
 /// `PKM_TEST_CRASH_AT` names this point, the process aborts here without
 /// unwinding, as a `kill -9` would. Release builds ignore the variable.
@@ -492,15 +496,43 @@ impl Vault {
         })
     }
 
+    /// The folder and file name of a note, sheet, or canvas.
     fn note_location<'path>(&self, path: &'path Path) -> Result<(Dir, &'path OsStr), VaultError> {
+        // Notes, sheets (CSV), and canvases (JSON Canvas): text files read
+        // and written with the same rules.
+        self.location(path, &["md", "csv", "canvas"])
+    }
+
+    /// The folder and file name of a file a batch `move` may move: a note,
+    /// sheet, or canvas, or a base (`.base`), which is moved but never
+    /// read or written as a note.
+    pub(crate) fn movable_location<'path>(
+        &self,
+        path: &'path Path,
+    ) -> Result<(Dir, &'path OsStr), VaultError> {
+        self.location(path, MOVABLE_EXTENSIONS)
+    }
+
+    /// Reads a file a batch `move` may move (see
+    /// [`Vault::movable_location`]) with the note rules.
+    pub(crate) fn read_movable(&self, path: impl AsRef<Path>) -> Result<Note, VaultError> {
+        self.check_read(path.as_ref())?;
+        let (directory, name) = self.movable_location(path.as_ref())?;
+        let (note, _) = load_note(&directory, name)?;
+        Ok(note)
+    }
+
+    fn location<'path>(
+        &self,
+        path: &'path Path,
+        extensions: &[&str],
+    ) -> Result<(Dir, &'path OsStr), VaultError> {
         let mut components = path.components();
         let Some(Component::Normal(name)) = components.next_back() else {
             return Err(VaultError::InvalidNotePath);
         };
-        // Notes, sheets (CSV), and canvases (JSON Canvas): text files read
-        // and written with the same rules.
         if !Path::new(name).extension().is_some_and(|extension| {
-            ["md", "csv", "canvas"]
+            extensions
                 .iter()
                 .any(|known| extension.eq_ignore_ascii_case(known))
         }) {

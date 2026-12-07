@@ -598,12 +598,18 @@ async def typed_smoke(command, root, state):
 
 
 async def move_smoke(command, root):
-    """A previewed move with link updates, a stale preview, and byte checks."""
+    """A previewed move with link updates, a stale preview, moves of a sheet
+    (with a link and a canvas card) and a base, and byte checks."""
     files = {
         "Research/Spills.md": "\ufeff# Spills\r\n\r\nSee [kit](../Procedures/Kit.md).\r\n",
         "Daily/Today.md": "- [ ] Read [[Spills#Steps|the steps]] and ![[Spills]]\n",
         "Procedures/Kit.md": "Use [spills](../Research/Spills.md) here.\n",
         "Research/Other.md": "# Other\n",
+        "Data/Parts.csv": "\ufeffItem;Qty\r\nValve;2\r\n",
+        "Data/Index.md": "[parts](Parts.csv) and [[Parts.csv]] but not `[[Parts.csv]]`\r\n",
+        "Maps/Plant.canvas": '{"nodes":[{"id":"s","type":"file","file":"Data/Parts.csv",'
+                             '"x":0,"y":0,"width":200,"height":80}],"edges":[]}',
+        "Views/Parts.base": "views:\n  - type: table\n    name: Parts\n",
     }
     (root / "Archive").mkdir()
     for path, text in files.items():
@@ -631,6 +637,35 @@ async def move_smoke(command, root):
         updates = (await client.tool("preview_batch", move("move-3", [])))["structuredContent"]["items"][0]["link_updates"]
         applied = (await client.tool("apply_batch", move("move-3", updates)))["structuredContent"]
         assert applied["items"][0]["status"] == "applied", applied
+
+        # A sheet moves with the link and the canvas card that point at it;
+        # a base moves at the revision read_note gives for it.
+        def move_file(batch_id, path, revision, new_path, updates):
+            return {"batch_id": batch_id, "items": [{"item_id": "move", "path": path,
+                    "operation": {"kind": "move", "expected_revision": revision,
+                                  "new_path": new_path, "link_updates": updates}}]}
+        for path, new_path, expected in [
+            ("Data/Parts.csv", "Archive/Spare parts.csv", [
+                ("Data/Index.md", "../Archive/Spare%20parts.csv"),
+                ("Data/Index.md", "Spare parts.csv"),
+                ("Maps/Plant.canvas", '"Archive/Spare parts.csv"')]),
+            ("Views/Parts.base", "Archive/Parts.base", []),
+        ]:
+            revision = (await client.tool("read_note", {"path": path}))["structuredContent"]["revision"]
+            preview = (await client.tool(
+                "preview_batch", move_file(f"preview {path}", path, revision, new_path, [])))["structuredContent"]
+            [item] = preview["items"]
+            assert item["status"] == "would_apply" and item["new_path"] == new_path, preview
+            updates = item.get("link_updates", [])
+            assert [(u["path"], u["replacement"]) for u in updates] == expected, preview
+            applied = (await client.tool(
+                "apply_batch", move_file(f"apply {path}", path, revision, new_path, updates)))["structuredContent"]
+            assert applied["items"][0]["status"] == "applied", applied
+    files["Archive/Spare parts.csv"] = files.pop("Data/Parts.csv")
+    files["Archive/Parts.base"] = files.pop("Views/Parts.base")
+    files["Data/Index.md"] = ("[parts](../Archive/Spare%20parts.csv) and [[Spare parts.csv]] "
+                              "but not `[[Parts.csv]]`\r\n")
+    files["Maps/Plant.canvas"] = files["Maps/Plant.canvas"].replace("Data/Parts.csv", "Archive/Spare parts.csv")
     moved = files.pop("Research/Spills.md")
     files["Archive/Spill kit.md"] = moved
     files["Daily/Today.md"] = files["Daily/Today.md"].replace("Spills", "Spill kit")
@@ -735,7 +770,7 @@ if __name__ == "__main__":
             if not recovery:
                 with TemporaryDirectory(prefix="pkm-mcp-move-") as directory:
                     asyncio.run(move_smoke(command, Path(directory)))
-                print("MCP move smoke passed: preview, link updates, stale preview refused, bytes")
+                print("MCP move smoke passed: preview, link updates, stale preview refused, sheet with link and canvas card, base, bytes")
                 with TemporaryDirectory(prefix="pkm-mcp-scope-") as directory:
                     asyncio.run(scope_smoke(command, Path(directory), state))
                 print("MCP scope smoke passed: read and write scopes, hidden notes, audit records, external edit")

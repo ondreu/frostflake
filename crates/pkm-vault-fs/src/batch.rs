@@ -22,7 +22,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::{
     SAVE_LOCK, Vault, VaultError,
-    search::{fold, visit_notes},
+    search::{fold, visit_files},
 };
 
 #[derive(Clone, Deserialize, JsonSchema, Serialize)]
@@ -91,8 +91,10 @@ pub enum BatchOperation {
         expected_revision: String,
         line: String,
     },
-    /// Moves or renames the note to `new_path` (the folder must exist and
-    /// the name must be free) and updates every link to it. `link_updates`
+    /// Moves or renames the note, sheet (`.csv`), canvas (`.canvas`), or
+    /// base (`.base`) to `new_path`, which keeps the extension (the folder
+    /// must exist and the name must be free), and updates every link to it
+    /// in notes and every canvas file card that shows it. `link_updates`
     /// must equal the list `preview_batch` returns for the same move; the move
     /// is rejected with `links_changed` otherwise. A move must be the only item
     /// of its batch.
@@ -692,13 +694,15 @@ impl Vault {
                     recovery_id: Some(id),
                     ..
                 }) => self.recover_batch_item(&item, after_revision, id)?,
+                // `read_movable` reads every file a batch item writes: the
+                // notes, and a moved sheet, canvas, or base.
                 Some(Entry::Pending {
                     after_revision,
                     recovery_id: None,
                     link_revisions,
                 }) if link_revisions.is_empty()
                     && self
-                        .read_note(item.written_path())
+                        .read_movable(item.written_path())
                         .is_ok_and(|note| note.revision().to_string() == *after_revision) =>
                 {
                     Some(BatchOutcome::Applied {
@@ -709,8 +713,8 @@ impl Vault {
                 }
                 Some(Entry::Pending { link_revisions, .. })
                     if matches!(item.operation, BatchOperation::Move { .. })
-                        && self.read_note(&item.path).is_err()
-                        && self.read_note(item.written_path()).is_ok() =>
+                        && self.read_movable(&item.path).is_err()
+                        && self.read_movable(item.written_path()).is_ok() =>
                 {
                     // The rename happened; finish the link updates still due.
                     let BatchOperation::Move { link_updates, .. } = &item.operation else {
@@ -878,9 +882,22 @@ impl Vault {
         let path = Path::new(&item.path);
         self.check_write(path)
             .map_err(|error| item.failure(error))?;
-        // Batch items are note operations: a sheet changes cell by cell
-        // (`Vault::set_cell`), a canvas is read-only for now, and links to a
-        // moved sheet or canvas are not planned yet.
+        // A move takes a note, sheet, canvas, or base, with the links to it.
+        if let BatchOperation::Move {
+            expected_revision,
+            new_path,
+            ..
+        } = &item.operation
+        {
+            self.movable_location(path)
+                .map_err(|error| item.failure(error))?;
+            return self
+                .plan_move(item, expected_revision, new_path, read)
+                .map(Prepared::Move);
+        }
+        // Other batch items are note operations: a sheet changes cell by
+        // cell (`Vault::set_cell`) and a canvas card by card
+        // (`Vault::change_canvas`).
         if crate::sheets::is_not_markdown_path(&item.path) {
             return Err(item.rejected("not_a_note", None, None));
         }
@@ -906,15 +923,7 @@ impl Vault {
             }
         };
         let (expected, start, end, replacement) = match &item.operation {
-            BatchOperation::Move {
-                expected_revision,
-                new_path,
-                ..
-            } => {
-                return self
-                    .plan_move(item, expected_revision, new_path, read)
-                    .map(Prepared::Move);
-            }
+            BatchOperation::Move { .. } => unreachable!("moves are planned above"),
             BatchOperation::Create {
                 source,
                 create_folders,
@@ -1111,8 +1120,11 @@ impl Vault {
         self.equivalent_path_except(name, None)
     }
 
-    /// Like `equivalent_path`, ignoring the note at `except` (a note being
-    /// moved does not collide with itself).
+    /// Like `equivalent_path`, ignoring the file at `except` (a file being
+    /// moved does not collide with itself). Only files of the same kind as
+    /// `name` (by extension) collide: links name a sheet, canvas, or base
+    /// with its extension, so a note and a sheet of the same name are told
+    /// apart.
     pub(crate) fn equivalent_path_except(
         &self,
         name: &OsStr,
@@ -1120,14 +1132,22 @@ impl Vault {
     ) -> Result<Option<Related>, VaultError> {
         let key = name_key(name);
         let loose_key = fold(&key);
+        let extension = Path::new(name)
+            .extension()
+            .map(|extension| extension.to_ascii_lowercase());
         let mut exact: Option<String> = None;
         let mut candidate: Option<String> = None;
-        visit_notes(
+        visit_files(
             &self.root,
             "",
             &crate::access::Access::default(),
+            false,
             &mut |_, name, path| {
-                if except == Some(path) {
+                let same_kind = Path::new(name)
+                    .extension()
+                    .map(|extension| extension.to_ascii_lowercase())
+                    == extension;
+                if except == Some(path) || !same_kind {
                     return Ok(());
                 }
                 let other = name_key(OsStr::new(name));
@@ -1477,6 +1497,120 @@ mod tests {
             spills
         );
         assert!(!root.path().join("Research/Spills.md").exists());
+        Ok(())
+    }
+
+    /// Journals a planned move as pending and renames the file, as a
+    /// process stopped right after the rename leaves it; returns the
+    /// request to replay.
+    fn interrupt_after_rename(
+        vault: &Vault,
+        root: &Path,
+        from: &str,
+        to: &str,
+        source: &str,
+    ) -> Result<BatchRequest, Box<dyn std::error::Error>> {
+        let mut request = BatchRequest {
+            now: None,
+            time_zone: None,
+            batch_id: format!("interrupted-{to}"),
+            reason: None,
+            items: vec![BatchItem {
+                item_id: "move".into(),
+                path: from.into(),
+                operation: BatchOperation::Move {
+                    expected_revision: Note::from_source(source.into()).revision().to_string(),
+                    new_path: to.into(),
+                    link_updates: Vec::new(),
+                },
+            }],
+        };
+        let Ok(Prepared::Move(planned)) = vault.prepare(&request.items[0]) else {
+            panic!("the move prepares");
+        };
+        let BatchOperation::Move { link_updates, .. } = &mut request.items[0].operation else {
+            unreachable!();
+        };
+        link_updates.clone_from(&planned.updates);
+        let store = vault.batch_store.as_ref().unwrap();
+        let name = format!(
+            "{}-{}.json",
+            store.namespace,
+            Note::from_source(request.batch_id.clone()).revision()
+        );
+        store.save(
+            &name,
+            &Journal {
+                now: None,
+                request_hash: Note::from_source(serde_json::to_string(&request)?)
+                    .revision()
+                    .to_string(),
+                entries: vec![Some(Entry::Pending {
+                    after_revision: planned.note.revision().to_string(),
+                    recovery_id: None,
+                    link_revisions: planned.link_revisions.clone(),
+                })],
+            },
+        )?;
+        fs::rename(root.join(from), root.join(to))?;
+        Ok(request)
+    }
+
+    #[test]
+    fn a_replay_finishes_interrupted_moves_of_bases() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        for folder in ["Views", "Data", "Archive"] {
+            fs::create_dir(root.path().join(folder))?;
+        }
+        let base = "views:\r\n  - type: table\r\n    name: Parts\r\n";
+        let stock = "\u{feff}views:\n  - type: cards\n    name: Stock\n";
+        fs::write(root.path().join("Views/Parts.base"), base)?;
+        fs::write(root.path().join("Views/Stock.base"), stock)?;
+        fs::write(root.path().join("Data/Index.md"), "Open [[Parts.base]].\n")?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        // A base with a link to it: the rename happened, the link update
+        // did not.
+        let base_move = interrupt_after_rename(
+            &vault,
+            root.path(),
+            "Views/Parts.base",
+            "Archive/Parts view.base",
+            base,
+        )?;
+        // A base nothing links to: only the rename was due.
+        let stock_move = interrupt_after_rename(
+            &vault,
+            root.path(),
+            "Views/Stock.base",
+            "Archive/Stock.base",
+            stock,
+        )?;
+        drop(vault);
+
+        let reopened = Vault::open_with_batch_state(root.path(), state.path())?;
+        for request in [base_move, stock_move] {
+            let replay = serde_json::to_value(reopened.apply_batch(request)?)?;
+            assert_eq!(replay["items"][0]["status"], "applied", "{replay}");
+            assert!(
+                replay["items"][0].get("link_conflicts").is_none(),
+                "{replay}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(root.path().join("Data/Index.md"))?,
+            "Open [[Parts view.base]].\n"
+        );
+        assert_eq!(
+            fs::read(root.path().join("Archive/Parts view.base"))?,
+            base.as_bytes()
+        );
+        assert_eq!(
+            fs::read(root.path().join("Archive/Stock.base"))?,
+            stock.as_bytes()
+        );
+        assert!(!root.path().join("Views/Parts.base").exists());
+        assert!(!root.path().join("Views/Stock.base").exists());
         Ok(())
     }
 

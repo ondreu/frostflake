@@ -130,6 +130,13 @@ impl Vault {
         Ok(pkm_retrieval::graph::build(&notes, options))
     }
 
+    /// The raw text and revision of a `.base` file the client may read, as
+    /// a batch `move` of the base expects it. A base is never written as a
+    /// note.
+    pub fn read_base_source(&self, path: &str) -> Result<pkm_core::Note, VaultError> {
+        self.read_base(path).map(pkm_core::Note::from_source)
+    }
+
     /// Reads a `.base` file the client may read, without following links.
     fn read_base(&self, path: &str) -> Result<String, VaultError> {
         let path = Path::new(path);

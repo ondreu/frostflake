@@ -118,8 +118,9 @@ fn note_operations_on_a_sheet_are_rejected_and_change_nothing() {
         serde_json::json!({"kind": "set_frontmatter", "expected_revision": revision, "set": {"a": 1}}),
         serde_json::json!({"kind": "edit", "expected_revision": revision,
             "start_byte": 0, "end_byte": 0, "replacement": "a,b\n"}),
-        serde_json::json!({"kind": "move", "expected_revision": revision, "new_path": "Parts.csv"}),
     ];
+    // A move is not a note operation: a sheet moves with the links to it
+    // (see tests/move_files.rs).
     for (index, operation) in operations.into_iter().enumerate() {
         let request: pkm_vault_fs::BatchRequest = serde_json::from_value(serde_json::json!({
             "batch_id": format!("sheet-{index}"),
@@ -145,7 +146,10 @@ fn note_operations_on_a_sheet_are_rejected_and_change_nothing() {
         fs::read_to_string(root.path().join("Data/Parts.csv")).unwrap(),
         CSV
     );
-    assert!(!root.path().join("Parts.csv").exists());
+    assert_eq!(
+        fs::read_to_string(root.path().join("Data/Notes.md")).unwrap(),
+        "See [parts](Parts.csv).\n"
+    );
 }
 
 #[test]

@@ -502,7 +502,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, or of a .canvas file, JSON Canvas 1.0). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
+        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, of a .canvas file, JSON Canvas 1.0, or of a .base file, whose revision an apply_batch move of the base expects; a base is read whole, without a range, metadata, or backlinks). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_note(
@@ -512,7 +512,13 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let path = input.path;
+            let base = std::path::Path::new(&path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("base"));
             let mut snapshot = match (input.start_byte, input.end_byte) {
+                (None, None) if base => {
+                    NoteSnapshot::new(path.clone(), vault.read_base_source(&path)?)
+                }
                 (None, None) => NoteSnapshot::new(path.clone(), vault.read_note(&path)?),
                 (start, end) => {
                     let start = start.unwrap_or(0);
@@ -696,7 +702,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Preview an apply_batch request without writing anything: the same validation, and for each item would_apply with the exact change (start_byte, end_byte, removed, inserted) and planned_revision, would_skip, or rejected with the reason and revisions. Items see the planned results of earlier items, so a later item on the same note can use an earlier item's planned_revision. For a move, would_apply also lists new_path and every link_updates entry the move needs (or rejects with link_problems); send the move to apply_batch with exactly those link_updates. The preview does not check whether the batch_id was already applied.",
+        description = "Preview an apply_batch request without writing anything: the same validation, and for each item would_apply with the exact change (start_byte, end_byte, removed, inserted) and planned_revision, would_skip, or rejected with the reason and revisions. Items see the planned results of earlier items, so a later item on the same note can use an earlier item's planned_revision. A move takes a note, a .csv sheet, a .canvas file, or a .base file (the extension stays); the other operations take notes only. For a move, would_apply also lists new_path and every link_updates entry the move needs: links in notes (the file part of the target, in the link's own style; a sheet, canvas, or base keeps its extension) and file cards in canvases (the whole JSON string of the card's file value, quotes included). Bases are not rewritten, so a base filter that names the old path keeps it. A move with links that cannot keep their meaning is rejected with link_problems; send the move to apply_batch with exactly those link_updates. The preview does not check whether the batch_id was already applied.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_batch(
@@ -711,7 +717,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. A move must be alone in its batch and carry the link_updates from preview_batch; if the vault changed since, it is rejected with links_changed and nothing is written, so preview again. After an interrupted reply or a sync_failed error, resend the exact request with the same batch_id. Use a new batch_id to repair rejected items. search_index reports whether hybrid search has vectors for the batch's notes, as for edit_note.",
+        description = "Apply 1 to 6 ordered test-vault operations, returning each item's outcome. A move (of a note, sheet, canvas, or base) must be alone in its batch and carry the link_updates from preview_batch; if the vault changed since, it is rejected with links_changed and nothing is written, so preview again. After an interrupted reply or a sync_failed error, resend the exact request with the same batch_id. Use a new batch_id to repair rejected items. search_index reports whether hybrid search has vectors for the batch's notes, as for edit_note.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

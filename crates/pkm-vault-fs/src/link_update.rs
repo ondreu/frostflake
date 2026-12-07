@@ -1,17 +1,23 @@
-//! Plans the link edits that keep every link pointing at the same note when
-//! a note moves. Pure: it takes note paths and sources and returns edits.
+//! Plans the link edits that keep every link pointing at the same file when
+//! a note, sheet, canvas, or base moves: links in notes, and file cards on
+//! canvases. Pure: it takes paths and sources and returns edits.
 
+use std::path::Path;
+
+use pkm_core::canvas;
 use pkm_retrieval::metadata::{self, Link, LinkKind};
 use serde::Serialize;
 
-use crate::{Vault, VaultError, load_note, note_info::LinkResolver, search::visit_notes};
+use crate::{Vault, VaultError, load_note, note_info::LinkResolver, search::visit_files};
 
-/// One planned replacement of a link target inside a note.
+/// One planned replacement of a link target inside a note or canvas.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LinkEdit {
-    /// The note that holds the link, at its path after the move.
+    /// The note or canvas that holds the link, at its path after the move.
     pub path: String,
-    /// The byte range of the note part of the target in the current source.
+    /// The byte range of the file part of the target in the current
+    /// source; in a canvas, the file card's `file` string literal, quotes
+    /// included.
     pub start_byte: usize,
     pub end_byte: usize,
     pub removed: String,
@@ -24,10 +30,11 @@ pub struct LinkProblem {
     pub path: String,
     pub start_byte: usize,
     pub end_byte: usize,
-    /// `would_resolve_elsewhere`: a link that resolved nowhere would start
-    /// resolving to the moved note; `unrepresentable`: no target text found;
-    /// `outside_write_scope`: the note holding the link may not be changed by
-    /// this client. The path is empty when the client may not read it.
+    /// `would_resolve_elsewhere`: a link or canvas file card that resolved
+    /// nowhere would start resolving to the moved file; `unrepresentable`:
+    /// no target text found; `outside_write_scope`: the note or canvas
+    /// holding the link may not be changed by this client. The path is
+    /// empty when the client may not read it.
     pub reason: String,
 }
 
@@ -156,10 +163,17 @@ fn candidates(link: &Link, raw: &str, angle: bool, source: &str, destination: &s
     }
 }
 
-/// Plans the edits that keep links meaning the same note after `from` moves
-/// to `to`. `notes` are the vault's notes (path, source) before the move.
+/// Plans the edits that keep links meaning the same file after `from` moves
+/// to `to`. `notes` are the vault's notes (path, source) before the move;
+/// `files` are the paths of its sheets, canvases, and bases, which links
+/// name with their extension (`[[Parts.csv]]`, `[x](Data/Parts.csv)`).
 /// Edits refer to each note's path after the move and its current source.
-pub fn plan_link_updates(notes: &[(String, String)], from: &str, to: &str) -> LinkPlan {
+pub fn plan_link_updates(
+    notes: &[(String, String)],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
     let moved = |path: &str| -> String {
         if path == from {
             to.to_owned()
@@ -167,12 +181,13 @@ pub fn plan_link_updates(notes: &[(String, String)], from: &str, to: &str) -> Li
             path.to_owned()
         }
     };
-    let before = LinkResolver::new(notes.iter().map(|(path, _)| path.clone()));
-    let after = LinkResolver::new(notes.iter().map(|(path, _)| moved(path)));
+    let paths = || notes.iter().map(|(path, _)| path).chain(files);
+    let before = LinkResolver::new(paths().cloned());
+    let after = LinkResolver::new(paths().map(|path| moved(path)));
     let mut plan = LinkPlan::default();
     for (path, source) in notes {
         let new_path = moved(path);
-        for link in metadata::links(source) {
+        for link in metadata::links_to(source, crate::MOVABLE_EXTENSIONS) {
             let old_target = before.resolve(path, &link);
             let expected = old_target.as_deref().map(moved);
             let actual = after.resolve(&new_path, &link);
@@ -206,10 +221,12 @@ pub fn plan_link_updates(notes: &[(String, String)], from: &str, to: &str) -> Li
                         &source[link.start_byte..start],
                         &source[end..link.end_byte]
                     );
-                    metadata::links(&text).first().is_some_and(|parsed| {
-                        parsed.end_byte == text.len()
-                            && after.resolve(&new_path, parsed).as_deref() == Some(&expected)
-                    })
+                    metadata::links_to(&text, crate::MOVABLE_EXTENSIONS)
+                        .first()
+                        .is_some_and(|parsed| {
+                            parsed.end_byte == text.len()
+                                && after.resolve(&new_path, parsed).as_deref() == Some(&expected)
+                        })
                 });
             match chosen {
                 Some(inserted) => plan.edits.push(LinkEdit {
@@ -229,6 +246,104 @@ pub fn plan_link_updates(notes: &[(String, String)], from: &str, to: &str) -> Li
         }
     }
     plan
+}
+
+/// Plans the edits that keep canvas file cards showing the same file after
+/// `from` (a note, sheet, canvas, or base) moves to `to`. `canvases` are the
+/// vault's canvases (path, source) and `paths` every file's path, both
+/// before the move.
+///
+/// A card's `file` is a vault-relative path: it shows the file at exactly
+/// that path, or else the file whose path differs only in case, as links
+/// resolve. Each edit replaces the whole JSON string literal of the value,
+/// quotes included, with the new path written as a JSON string; the card's
+/// `subpath` and every other byte stay. A card that showed no file and
+/// would show the moved file at `to` is a problem
+/// (`would_resolve_elsewhere`), as for links.
+///
+/// A canvas that is not valid JSON Canvas has no cards Obsidian or the apps
+/// can show, so it is skipped without a problem, as a note that is not
+/// UTF-8 has no links.
+pub(crate) fn plan_canvas_updates(
+    canvases: &[(String, String)],
+    paths: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    let moved = |path: &str| -> String {
+        if path == from {
+            to.to_owned()
+        } else {
+            path.to_owned()
+        }
+    };
+    let before = CardResolver::new(paths.iter().cloned());
+    let after = CardResolver::new(paths.iter().map(|path| moved(path)));
+    let mut plan = LinkPlan::default();
+    for (path, source) in canvases {
+        let Ok(references) = canvas::file_references(source) else {
+            continue;
+        };
+        let new_path = moved(path);
+        for reference in references {
+            let shown = before.resolve(&reference.file);
+            if shown == Some(from) {
+                let inserted = canvas::file_value(to);
+                let removed = &source[reference.start..reference.end];
+                if inserted != removed {
+                    plan.edits.push(LinkEdit {
+                        path: new_path.clone(),
+                        start_byte: reference.start,
+                        end_byte: reference.end,
+                        removed: removed.to_owned(),
+                        inserted,
+                    });
+                }
+            } else if shown.is_none() && after.resolve(&reference.file) == Some(to) {
+                plan.problems.push(LinkProblem {
+                    path: new_path.clone(),
+                    start_byte: reference.start,
+                    end_byte: reference.end,
+                    reason: "would_resolve_elsewhere".into(),
+                });
+            }
+        }
+    }
+    plan
+}
+
+/// Which file a canvas file card shows: the file at exactly its path, or
+/// else the one whose path differs only in case (the first in sort order
+/// when several do).
+struct CardResolver {
+    exact: std::collections::HashSet<String>,
+    by_lower: std::collections::HashMap<String, String>,
+}
+
+impl CardResolver {
+    fn new(paths: impl IntoIterator<Item = String>) -> Self {
+        let mut exact = std::collections::HashSet::new();
+        let mut by_lower: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for path in paths {
+            let lower = path.to_lowercase();
+            match by_lower.get(&lower) {
+                Some(kept) if kept.as_str() <= path.as_str() => {}
+                _ => {
+                    by_lower.insert(lower, path.clone());
+                }
+            }
+            exact.insert(path);
+        }
+        Self { exact, by_lower }
+    }
+
+    fn resolve(&self, file: &str) -> Option<&str> {
+        self.exact
+            .get(file)
+            .or_else(|| self.by_lower.get(&file.to_lowercase()))
+            .map(String::as_str)
+    }
 }
 
 /// Plans edits for relative Markdown links to non-note files (attachments)
@@ -299,21 +414,50 @@ fn edits_by_path(plan: &LinkPlan) -> std::collections::HashMap<&str, Vec<&LinkEd
 }
 
 impl Vault {
-    /// Plans the link edits a move of `from` to `to` needs, without writing.
-    /// Every note in the vault is read, because a note outside this client's
-    /// scope may link to the moved note; edits it would need become problems
-    /// (`outside_write_scope`), and their paths are withheld when the client
-    /// may not read them.
+    /// Plans the link edits a move of `from` (a note, sheet, canvas, or
+    /// base) to `to` needs, without writing: links in notes, and file cards
+    /// on canvases. Every note and canvas in the vault is read, because one
+    /// outside this client's scope may link to the moved file; edits it
+    /// would need become problems (`outside_write_scope`), and their paths
+    /// are withheld when the client may not read them.
+    ///
+    /// Bases are not rewritten: a base's filters may name paths (for
+    /// example `file.inFolder("Data")` or `file.path == "Data/Parts.csv"`),
+    /// but they are YAML expressions this plan does not edit, so a base
+    /// that names the moved file by path keeps naming its old path.
     pub fn plan_move_links(&self, from: &str, to: &str) -> Result<LinkPlan, VaultError> {
         let mut notes = Vec::new();
-        visit_notes(
+        let mut canvases = Vec::new();
+        // Sheets, canvases, and bases, which links name with their extension.
+        let mut files = Vec::new();
+        // Every file, for which file a canvas card shows.
+        let mut paths = Vec::new();
+        visit_files(
             &self.root,
             "",
             &crate::access::Access::default(),
+            false,
             &mut |directory, name, path| {
+                paths.push(path.to_owned());
+                let extension = Path::new(name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase);
+                let into = match extension.as_deref() {
+                    Some("md") => &mut notes,
+                    Some("canvas") => {
+                        files.push(path.to_owned());
+                        &mut canvases
+                    }
+                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
+                        files.push(path.to_owned());
+                        return Ok(());
+                    }
+                    _ => return Ok(()),
+                };
                 match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => notes.push((path.to_owned(), note.source().to_owned())),
-                    // Not UTF-8 Markdown or not a regular file: it has no links.
+                    Ok((note, _)) => into.push((path.to_owned(), note.source().to_owned())),
+                    // Not UTF-8 or not a regular file: it has no links.
                     Err(VaultError::NotRegularFile) => {}
                     Err(VaultError::Io(error))
                         if matches!(
@@ -325,7 +469,10 @@ impl Vault {
                 Ok(())
             },
         )?;
-        let mut plan = plan_link_updates(&notes, from, to);
+        let mut plan = plan_link_updates(&notes, &files, from, to);
+        let cards = plan_canvas_updates(&canvases, &paths, from, to);
+        plan.edits.extend(cards.edits);
+        plan.problems.extend(cards.problems);
         if let Some((_, source)) = notes.iter().find(|(path, _)| path == from) {
             let exists = |path: &str| {
                 self.access.can_read(path)
@@ -334,8 +481,26 @@ impl Vault {
                         .symlink_metadata(path)
                         .is_ok_and(|metadata| metadata.is_file())
             };
-            plan.edits
-                .extend(plan_attachment_updates(source, from, to, &exists));
+            // A relative link to a sheet, canvas, or base is planned above
+            // as a link; the same span is not planned twice.
+            let planned: Vec<(usize, usize)> = plan
+                .edits
+                .iter()
+                .filter(|edit| edit.path == to)
+                .map(|edit| (edit.start_byte, edit.end_byte))
+                .chain(
+                    plan.problems
+                        .iter()
+                        .filter(|problem| problem.path == to)
+                        .map(|problem| (problem.start_byte, problem.end_byte)),
+                )
+                .collect();
+            let attachments = plan_attachment_updates(source, from, to, &exists);
+            plan.edits.extend(attachments.into_iter().filter(|edit| {
+                !planned
+                    .iter()
+                    .any(|(start, end)| edit.start_byte < *end && *start < edit.end_byte)
+            }));
         }
         let mut outside = Vec::new();
         plan.edits.retain(|edit| {
@@ -395,7 +560,7 @@ mod tests {
                  [abs](/Research/Spills.md), `[[Spills]]`, [[Other]].\r\n",
             ),
         ]);
-        let plan = plan_link_updates(&vault, "Research/Spills.md", "Research/Spill kit.md");
+        let plan = plan_link_updates(&vault, &[], "Research/Spills.md", "Research/Spill kit.md");
         assert!(plan.problems.is_empty(), "{plan:?}");
         assert_eq!(
             rewritten(&vault, &plan, "Daily/2026-12-06.md", "Daily/2026-12-06.md"),
@@ -416,7 +581,7 @@ mod tests {
                 "Read [[Plan]] and [<p>](<../Inbox/Plan.md>).\n",
             ),
         ]);
-        let plan = plan_link_updates(&vault, "Inbox/Plan.md", "Projects/Plan.md");
+        let plan = plan_link_updates(&vault, &[], "Inbox/Plan.md", "Projects/Plan.md");
         assert!(plan.problems.is_empty(), "{plan:?}");
         // The moved note's links must still mean the Inbox kit, although a
         // bare [[Kit]] would now prefer Projects/Kit.md.
@@ -433,7 +598,7 @@ mod tests {
     #[test]
     fn a_ghost_link_that_would_start_resolving_is_reported() {
         let vault = notes(&[("A.md", "# A\n"), ("B.md", "Waiting for [[New name]].\n")]);
-        let plan = plan_link_updates(&vault, "A.md", "New name.md");
+        let plan = plan_link_updates(&vault, &[], "A.md", "New name.md");
         assert!(plan.edits.is_empty());
         assert_eq!(plan.problems.len(), 1);
         assert_eq!(plan.problems[0].reason, "would_resolve_elsewhere");
@@ -459,6 +624,113 @@ mod tests {
             plan_attachment_updates(source, "Research/Note.md", "Research/New.md", &exists)
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn links_to_a_moved_sheet_keep_their_style_and_extension() {
+        let vault = notes(&[
+            (
+                "Daily/2026-12-07.md",
+                "See [[Parts.csv]], [[parts.CSV|the parts]], ![[Parts.csv]], \
+                 [[Data/Parts.csv|by path]], [rel](../Data/Parts.csv), \
+                 [abs](/Data/Parts.csv), [angle](<../Data/Parts.csv>), \
+                 `[[Parts.csv]]`, [[Parts]], [[Data/Parts]].\r\n",
+            ),
+            ("Data/Index.md", "[parts](Parts.csv) and [[Parts.csv]]\n"),
+        ]);
+        let files = ["Data/Parts.csv".to_owned(), "Maps/Plant.canvas".to_owned()];
+        let plan = plan_link_updates(&vault, &files, "Data/Parts.csv", "Archive/Spare parts.csv");
+        assert!(plan.problems.is_empty(), "{plan:?}");
+        assert_eq!(
+            rewritten(&vault, &plan, "Daily/2026-12-07.md", "Daily/2026-12-07.md"),
+            "See [[Spare parts.csv]], [[Spare parts.csv|the parts]], ![[Spare parts.csv]], \
+             [[Archive/Spare parts.csv|by path]], [rel](../Archive/Spare%20parts.csv), \
+             [abs](/Archive/Spare%20parts.csv), [angle](<../Archive/Spare parts.csv>), \
+             `[[Parts.csv]]`, [[Parts]], [[Data/Parts]].\r\n"
+        );
+        assert_eq!(
+            rewritten(&vault, &plan, "Data/Index.md", "Data/Index.md"),
+            "[parts](../Archive/Spare%20parts.csv) and [[Spare parts.csv]]\n"
+        );
+        // Without the sheet among the vault's files the links resolve to
+        // nothing, so nothing would be planned: the resolver must know it.
+        assert!(
+            plan_link_updates(&vault, &[], "Data/Parts.csv", "Archive/P.csv")
+                .edits
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn canvas_cards_follow_the_file_they_show() {
+        let canvases = notes(&[
+            (
+                "Maps/Plant.canvas",
+                r##"{"nodes":[{"id":"a","type":"file","file":"Research/Spills.md","subpath":"#Steps","x":0,"y":0,"width":1,"height":1},{"id":"b","type":"file","file":"research/OTHER.md","x":0,"y":0,"width":1,"height":1},{"id":"c","type":"file","file":"Archive/Spills.md","x":0,"y":0,"width":1,"height":1},{"id":"d","type":"text","text":"Research/Spills.md","x":0,"y":0,"width":1,"height":1}]}"##,
+            ),
+            (
+                "Maps/Broken.canvas",
+                "{\"nodes\":[{\"file\":\"Research/Spills.md\"",
+            ),
+        ]);
+        let paths: Vec<String> = [
+            "Research/Spills.md",
+            "Research/Other.md",
+            "Maps/Plant.canvas",
+            "Maps/Broken.canvas",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let plan = plan_canvas_updates(&canvases, &paths, "Research/Spills.md", "Archive/S.md");
+        assert!(plan.problems.is_empty(), "{plan:?}");
+        assert_eq!(plan.edits.len(), 1, "{plan:?}");
+        let edit = &plan.edits[0];
+        assert_eq!(edit.path, "Maps/Plant.canvas");
+        assert_eq!(
+            (edit.removed.as_str(), edit.inserted.as_str()),
+            ("\"Research/Spills.md\"", "\"Archive/S.md\"")
+        );
+        assert_eq!(&canvases[0].1[edit.start_byte..edit.end_byte], edit.removed);
+
+        // A card names a file by a path that differs in case; a card that
+        // showed nothing and would show the moved file is a problem.
+        let plan = plan_canvas_updates(&canvases, &paths, "Research/Other.md", "Archive/Spills.md");
+        let removed: Vec<_> = plan
+            .edits
+            .iter()
+            .map(|edit| edit.removed.as_str())
+            .collect();
+        assert_eq!(removed, ["\"research/OTHER.md\""]);
+        assert_eq!(plan.problems.len(), 1, "{plan:?}");
+        assert_eq!(plan.problems[0].reason, "would_resolve_elsewhere");
+
+        // An exact path wins over one that differs only in case.
+        let both = [
+            "Research/Spills.md".to_owned(),
+            "research/spills.md".to_owned(),
+        ];
+        let canvas = notes(&[(
+            "Plant.canvas",
+            r#"{"nodes":[{"id":"a","type":"file","file":"research/spills.md"}]}"#,
+        )]);
+        assert!(
+            plan_canvas_updates(&canvas, &both, "Research/Spills.md", "S.md")
+                .edits
+                .is_empty()
+        );
+        // A canvas that moves keeps its own cards, unless one shows itself.
+        let own = notes(&[(
+            "Plant.canvas",
+            r#"{"nodes":[{"id":"a","type":"file","file":"Plant.canvas"}]}"#,
+        )]);
+        let plan = plan_canvas_updates(
+            &own,
+            &["Plant.canvas".to_owned()],
+            "Plant.canvas",
+            "Maps/Plant.canvas",
+        );
+        assert_eq!(plan.edits[0].path, "Maps/Plant.canvas");
+        assert_eq!(plan.edits[0].inserted, "\"Maps/Plant.canvas\"");
     }
 
     #[test]

@@ -104,14 +104,14 @@ const outcomeLabel = { applied: "Saved", skipped: "Skipped", rejected: "Rejected
 const reasonLabel: Record<string, string> = {
   conflict: "The note has changed. Reload the latest version.",
   recovery_required: "Review the saved versions.",
-  equivalent_exists: "A note with the same name already exists.",
-  equivalent_candidate: "A note with a similar name and different accents already exists.",
+  equivalent_exists: "A file of this kind with the same name already exists.",
+  equivalent_candidate: "A file of this kind with a similar name and different accents already exists.",
   task_exists: "The note already contains this task.",
   unchanged: "The content is unchanged.",
-  exists: "A note already exists at that path.",
+  exists: "A file already exists at that path.",
   folder_not_found: "The target folder does not exist.",
-  links_changed: "Notes changed since the preview. Preview the move again.",
-  link_problems: "Some links cannot be kept pointing at this note.",
+  links_changed: "Links changed since the preview. Preview the move again.",
+  link_problems: "Some links cannot be kept pointing at this file.",
   move_not_alone: "A move must be the only change in its batch.",
   move_unavailable: "Moves are not available in test-recovery mode.",
   out_of_scope: "The path is outside the folders this client may change.",
@@ -124,8 +124,9 @@ type MovePreview = {
   related_path?: string;
 };
 
-/** Previews a move of the open note, lists every link update, and applies
- * exactly that plan after confirmation. */
+/** Previews a move of the open note, sheet, or canvas, lists every link
+ * update (links in notes and canvas file cards), and applies exactly that
+ * plan after confirmation. */
 function MoveNote({ note, busy, setBusy }: {
   note: Snapshot; busy: boolean; setBusy: (busy: boolean) => void;
 }) {
@@ -162,7 +163,7 @@ function MoveNote({ note, busy, setBusy }: {
       const [outcome] = result.items;
       setPlan(undefined);
       setStatus(outcome.status === "applied"
-        ? `Moved to ${target.trim()}. Open the note at its new path.`
+        ? `Moved to ${target.trim()}. Open it at its new path.`
         : `Not moved: ${reasonLabel[outcome.reason ?? ""] ?? outcome.reason}`);
     } catch (error) {
       setStatus(errorMessage(error));
@@ -198,7 +199,7 @@ function MoveNote({ note, busy, setBusy }: {
           {plan.link_problems?.length ? (
             <ul className="batch-items" aria-label="Link problems">
               {plan.link_problems.map((problem, index) => (
-                <li key={index}>{problem.path || "A note you cannot read"} · {problem.reason}</li>
+                <li key={index}>{problem.path || "A file you cannot read"} · {problem.reason}</li>
               ))}
             </ul>
           ) : null}

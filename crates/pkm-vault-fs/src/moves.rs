@@ -1,4 +1,5 @@
-//! Moving or renaming a note with every link that points at it. A move is
+//! Moving or renaming a note, sheet, canvas, or base with every link that
+//! points at it: links in notes and file cards on canvases. A move is
 //! planned with `preview_batch`, which lists each link update; `apply_batch`
 //! applies the move only when the request carries exactly the updates the
 //! plan produces at that moment, so an agent never applies link edits it has
@@ -24,12 +25,13 @@ use crate::{
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkUpdate {
-    /// The note holding the link, at its path after the move.
+    /// The note or canvas holding the link, at its path after the move.
     pub path: String,
-    /// That note's revision before the move.
+    /// That file's revision before the move.
     pub expected_revision: String,
-    /// The note part of the link target, as UTF-8 byte offsets in that
-    /// revision.
+    /// As UTF-8 byte offsets in that revision: in a note, the file part of
+    /// the link target; in a canvas, the file card's whole `file` string
+    /// value, quotes included (the replacement is a JSON string literal).
     pub start_byte: usize,
     pub end_byte: usize,
     pub replacement: String,
@@ -68,7 +70,10 @@ fn is_not_found(error: &VaultError) -> bool {
 
 impl Vault {
     /// Validates a move and plans its link updates. `read` returns the note
-    /// a path holds before the move.
+    /// or canvas a path holds before the move; the moved file itself and
+    /// the target are read with [`Vault::read_movable`], which also reads a
+    /// base. (A move is alone in its batch, so no earlier item's planned
+    /// result can be at either path.)
     pub(crate) fn plan_move(
         &self,
         item: &BatchItem,
@@ -82,14 +87,15 @@ impl Vault {
         let target = Path::new(to);
         self.check_write(target)
             .map_err(|error| item.failure(error))?;
-        let (_, to_name) = match self.note_location(target) {
+        let (_, to_name) = match self.movable_location(target) {
             Ok(location) => location,
             Err(error) if is_not_found(&error) => {
                 return Err(item.rejected("folder_not_found", None, None));
             }
             Err(error) => return Err(item.failure(error)),
         };
-        // A move keeps the kind: a note stays a note, a sheet a sheet.
+        // A move keeps the kind: a note stays a note, a sheet a sheet, a
+        // canvas a canvas, and a base a base.
         let kind = |path: &str| {
             Path::new(path)
                 .extension()
@@ -104,7 +110,9 @@ impl Vault {
                 revision: Some(base.to_string()),
             });
         }
-        let current = read(Path::new(&item.path)).map_err(|error| item.failure(error))?;
+        let current = self
+            .read_movable(&item.path)
+            .map_err(|error| item.failure(error))?;
         if current.revision() != base {
             return Err(item.failure(
                 EditError::StaleRevision {
@@ -113,13 +121,13 @@ impl Vault {
                 .into(),
             ));
         }
-        match read(target) {
+        match self.read_movable(target) {
             Ok(_) => return Err(item.rejected("exists", None, Some(to.to_owned()))),
             Err(error) if is_not_found(&error) => {}
             Err(error) => return Err(item.failure(error)),
         }
         // Moving without renaming adds no name to the vault, so an existing
-        // note with the same name elsewhere is no reason to refuse.
+        // file of the same kind and name elsewhere is no reason to refuse.
         let from_name = Path::new(&item.path).file_name().unwrap_or_default();
         let renamed = crate::batch::name_key(from_name) != crate::batch::name_key(to_name);
         if renamed
@@ -204,8 +212,8 @@ impl Vault {
         if self.recovery.is_some() {
             return Err(VaultError::MoveUnavailable);
         }
-        let (from_dir, from_name) = self.note_location(Path::new(&planned.from))?;
-        let (to_dir, to_name) = self.note_location(Path::new(&planned.to))?;
+        let (from_dir, from_name) = self.movable_location(Path::new(&planned.from))?;
+        let (to_dir, to_name) = self.movable_location(Path::new(&planned.to))?;
         self.audited(
             PlannedWrite {
                 kind: "move",
@@ -286,7 +294,7 @@ impl Vault {
                 _ => conflicts.push(path.to_owned()),
             }
         }
-        let revision = self.read_note(to)?.revision().to_string();
+        let revision = self.read_movable(to)?.revision().to_string();
         Ok((revision, conflicts))
     }
 

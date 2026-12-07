@@ -289,6 +289,14 @@ fn percent_decode(text: &str) -> String {
 /// Links inside code, comments, and frontmatter are ignored. External URLs
 /// are not note links.
 pub fn links(source: &str) -> Vec<Link> {
+    links_to(source, &["md"])
+}
+
+/// Like [`links`], with Markdown links to a file whose extension is one of
+/// `extensions` (compared ignoring case), such as `["md", "csv"]` for
+/// links to notes and sheets. Wikilinks and embeds are found whatever
+/// they name.
+pub fn links_to(source: &str, extensions: &[&str]) -> Vec<Link> {
     let mut found = Vec::new();
     for (start, line) in prose_lines(source) {
         let mut index = 0;
@@ -338,10 +346,15 @@ pub fn links(source: &str) -> Vec<Link> {
                     || raw_target.starts_with("mailto:")
                     || raw_target.starts_with('#');
                 let (note, heading, block) = split_target(&percent_decode(raw_target));
-                let markdown = std::path::Path::new(&note)
+                let known = std::path::Path::new(&note)
                     .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
-                if !text.contains('[') && !external && markdown {
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| {
+                        extensions
+                            .iter()
+                            .any(|known| extension.eq_ignore_ascii_case(known))
+                    });
+                if !text.contains('[') && !external && known {
                     found.push(Link {
                         kind: LinkKind::Markdown,
                         target: note,

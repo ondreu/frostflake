@@ -18,7 +18,7 @@ pub fn is_sheet_path(path: &str) -> bool {
 
 /// Whether a path names a file that is read like a note but is not
 /// Markdown: a sheet or a canvas. Note operations (tasks, front matter,
-/// moves with link updates, byte edits over MCP) do not apply to it.
+/// creates, byte edits over MCP) do not apply to it; a batch `move` does.
 pub fn is_not_markdown_path(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|extension| {
         extension.eq_ignore_ascii_case("csv") || extension.eq_ignore_ascii_case("canvas")
