@@ -673,19 +673,45 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), DRAWING);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  // A Mermaid flowchart is drawn as SVG (no inline styles, so no CSP
-  // violation); another diagram kind shows its code with a note.
+  // Mermaid diagrams are drawn by Pele as SVG, in the theme's colors and
+  // without a CSP violation (its style attributes go through the CSSOM);
+  // a diagram with a mistake or of an unknown kind shows its code with a
+  // note.
+  const refused = [];
+  const watchCsp = (message) => { if (/Content Security Policy|Refused to/i.test(message.text())) refused.push(message.text()); };
+  page.on("console", watchCsp);
   const DIAGRAM = "Data/Flow.md";
-  const diagramText = "# Flow\n\n```mermaid\nflowchart LR\n  A[Order] -->|ok| B{Stock?}\n  B --> C([Ship])\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n";
+  const diagramText = "# Flow\n\n```mermaid\nflowchart LR\n  A[Order] -->|ok| B{Stock?}\n  B --> C([Ship])\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n\n```mermaid\nflowchart LR\n  A -->\n```\n\n```mermaid\nnonsense\n```\n";
   await putExternal(page, DIAGRAM, encode(diagramText));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, DIAGRAM, "preview");
-  const flow = page.getByRole("img", { name: "Flowchart of 3 steps: Order, Stock?, Ship" });
-  await flow.waitFor();
-  assert.equal(await flow.locator(".mermaid-node").count(), 3);
-  assert.equal(await flow.locator(".mermaid-edge text").textContent(), "ok");
-  assert.match(await page.locator(".preview .diagram-note").textContent(), /sequenceDiagram.*shown as text/);
+  const flow = page.getByRole("img", { name: "Diagram: flowchart LR" });
+  await flow.locator("svg.pele-flowchart").waitFor();
+  assert.deepEqual((await flow.locator("svg text").allTextContents()).sort(), ["Order", "Ship", "Stock?", "ok"]);
+  const sequence = page.getByRole("img", { name: "Diagram: sequenceDiagram" });
+  await sequence.locator("svg.pele-sequence").waitFor();
+  assert.match(await sequence.textContent(), /hi/);
+  // The theme reaches the drawing: Pele's background is the panel color.
+  const colors = await flow.locator("svg").evaluate((svg) => {
+    const box = getComputedStyle(svg.closest("figure"));
+    return { pele: box.getPropertyValue("--pele-bg").trim(), panel: box.getPropertyValue("--panel-2").trim(), own: svg.style.getPropertyValue("--_bg") };
+  });
+  assert.equal(colors.pele, colors.panel, "Pele draws on the panel color");
+  assert.ok(colors.panel, "the panel color is defined");
+  assert.match(colors.own, /var\(--pele-bg/, "Pele's own style attribute was applied through the CSSOM");
+  const notes = await page.locator(".preview .diagram-note").allTextContents();
+  assert.equal(notes.length, 2);
+  assert.match(notes[0], /has a mistake.*Parse error on line 2\./);
+  assert.match(notes[1], /not supported; its text is shown/);
+  assert.equal(await page.locator(".preview .u-code code", { hasText: "nonsense" }).count(), 1);
+  assert.equal(await page.locator(".preview svg script, .preview svg foreignObject").count(), 0);
+  assert.deepEqual(refused, [], "no content security policy violation while drawing diagrams");
+  // The watcher does see a violation: an inline style set by parsing markup.
+  await page.evaluate(() => { const probe = document.createElement("div"); probe.innerHTML = '<i style="color: red"></i>'; document.body.append(probe); probe.remove(); });
+  await page.waitForTimeout(200);
+  page.off("console", watchCsp);
+  assert.equal(refused.length, 1, `the CSP watcher sees a probe violation: ${refused.join(" | ")}`);
   await page.evaluate((path) => window.pkmSpike.store.remove(path), DIAGRAM);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);

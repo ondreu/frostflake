@@ -1,128 +1,96 @@
-import { useMemo } from "react";
-import { diagramKind, layoutFlowchart, parseFlowchart, tooLarge, type End, type Placed, type Route } from "./mermaid";
+import { useEffect, useRef, useState } from "react";
+import { renderAsync } from "pele/lazy";
 
-// A Mermaid flowchart drawn as plain SVG; other diagram kinds show their
-// code with a note in words. Click the figure to edit its text, as any block.
+// A Mermaid diagram drawn by Pele (https://pele.run, the Obsidian team's
+// renderer: every Mermaid 12.1 diagram type, no runtime dependencies), each
+// diagram type loaded only when a note uses it. Click the figure to edit
+// its text, as any block.
+//
+// The strict content security policy (`style-src 'self'`) refuses style
+// attributes in markup parsed into the page, and Pele's SVG carries some.
+// So the SVG is parsed apart from the page, scripts, event handlers, and
+// outside links are dropped, and each style attribute is applied through
+// the CSSOM, which the policy allows in every engine. (Chromium also lets
+// attributes of imported nodes through; the web checks watch for any
+// violation.) Colors come from the theme (`--pele-*` in
+// ui.css).
 
-function shapeOf(node: Placed) {
-  const { x, y, width: w, height: h } = node;
-  switch (node.shape) {
-    case "round": return <rect x={x} y={y} width={w} height={h} rx={10} />;
-    case "stadium": return <rect x={x} y={y} width={w} height={h} rx={h / 2} />;
-    case "circle": return <circle cx={x + w / 2} cy={y + h / 2} r={w / 2} />;
-    case "double-circle":
-      return <g><circle cx={x + w / 2} cy={y + h / 2} r={w / 2} /><circle cx={x + w / 2} cy={y + h / 2} r={w / 2 - 5} /></g>;
-    case "diamond":
-      return <polygon points={`${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}`} />;
-    case "hexagon":
-      return <polygon points={`${x + 12},${y} ${x + w - 12},${y} ${x + w},${y + h / 2} ${x + w - 12},${y + h} ${x + 12},${y + h} ${x},${y + h / 2}`} />;
-    case "parallelogram":
-      return <polygon points={`${x + 12},${y} ${x + w},${y} ${x + w - 12},${y + h} ${x},${y + h}`} />;
-    case "parallelogram-alt":
-      return <polygon points={`${x},${y} ${x + w - 12},${y} ${x + w},${y + h} ${x + 12},${y + h}`} />;
-    case "trapezoid":
-      return <polygon points={`${x + 12},${y} ${x + w - 12},${y} ${x + w},${y + h} ${x},${y + h}`} />;
-    case "trapezoid-alt":
-      return <polygon points={`${x},${y} ${x + w},${y} ${x + w - 12},${y + h} ${x + 12},${y + h}`} />;
-    case "flag":
-      return <polygon points={`${x},${y} ${x + w},${y} ${x + w},${y + h} ${x},${y + h} ${x + 12},${y + h / 2}`} />;
-    case "cylinder":
-      return (
-        <g>
-          <path d={`M${x},${y + 6} a${w / 2},6 0 0 0 ${w},0 a${w / 2},6 0 0 0 ${-w},0 v${h - 12} a${w / 2},6 0 0 0 ${w},0 v${-(h - 12)}`} />
-        </g>
-      );
-    case "subroutine":
-      return (
-        <g>
-          <rect x={x} y={y} width={w} height={h} />
-          <path d={`M${x + 8},${y} v${h} M${x + w - 8},${y} v${h}`} />
-        </g>
-      );
-    default: return <rect x={x} y={y} width={w} height={h} rx={3} />;
+const DROP = new Set(["script", "foreignobject", "iframe", "object", "embed"]);
+
+/** The SVG text as page nodes, without anything that runs or loads. */
+export function svgNode(markup: string): SVGSVGElement | null {
+  const parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
+  const root = parsed.documentElement;
+  if (root.nodeName !== "svg" || parsed.getElementsByTagName("parsererror").length) return null;
+  const styles: string[] = [];
+  for (const element of [root, ...Array.from(root.querySelectorAll("*"))]) {
+    if (DROP.has(element.nodeName.toLowerCase())) {
+      element.remove();
+      continue;
+    }
+    for (const attribute of Array.from(element.attributes)) {
+      const name = attribute.name.toLowerCase();
+      const value = attribute.value.trim().toLowerCase();
+      if (name.startsWith("on") || ((name === "href" || name === "xlink:href") && !value.startsWith("#"))) {
+        element.removeAttribute(attribute.name);
+      }
+    }
+    styles.push(element.getAttribute("style") ?? "");
+    element.removeAttribute("style");
   }
+  const svg = document.importNode(root, true) as unknown as SVGSVGElement;
+  // Elements kept, in the same document order as `styles`.
+  const kept = [svg, ...Array.from(svg.querySelectorAll("*"))] as (SVGElement)[];
+  kept.forEach((element, index) => {
+    if (styles[index]) element.style.cssText = styles[index];
+  });
+  return svg;
 }
 
-function path(points: Route["points"]) {
-  if (points.length <= 2) return `M ${points.map((p) => `${p.x} ${p.y}`).join(" L ")}`;
-  // Through the middle points with smooth corners.
-  let d = `M ${points[0].x} ${points[0].y}`;
-  for (let i = 1; i < points.length - 1; i += 1) {
-    const [a, b, c] = [points[i - 1], points[i], points[i + 1]];
-    const before = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    const after = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2 };
-    d += ` L ${before.x} ${before.y} Q ${b.x} ${b.y} ${after.x} ${after.y}`;
-  }
-  const last = points[points.length - 1];
-  return `${d} L ${last.x} ${last.y}`;
-}
+type Drawn = { svg: SVGSVGElement } | { error: string } | null;
 
 export function MermaidDiagram({ code, id }: { code: string; id: string }) {
-  const chart = useMemo(() => parseFlowchart(code), [code]);
-  const large = chart ? tooLarge(chart) : null;
-  const layout = useMemo(() => (chart && chart.nodes.length && !large ? layoutFlowchart(chart) : null), [chart, large]);
-  if (!chart || !layout) {
-    const kind = diagramKind(code);
-    return (
-      <figure className="u-code">
-        <figcaption>mermaid</figcaption>
-        {code.trim() && (
-          <p className="diagram-note">
-            {large ?? (chart ? "This flowchart has no nodes yet."
-              : `${kind ? `“${kind}” diagrams are` : "This diagram is"} shown as text for now; flowcharts are drawn.`)}
-          </p>
-        )}
-        <pre><code>{code}</code></pre>
-      </figure>
-    );
-  }
-  const marker = (end: End) => end === "none" ? undefined : `url(#mermaid-${end}-${id})`;
-  const steps = layout.nodes.map((node) => node.label.replace(/\n/g, " ")).join(", ");
-  const lines = (label: string) => label.split("\n");
+  const frame = useRef<HTMLDivElement>(null);
+  const [drawn, setDrawn] = useState<Drawn>(null);
+
+  useEffect(() => {
+    let current = true;
+    const font = frame.current ? getComputedStyle(frame.current).fontFamily : undefined;
+    renderAsync(code, { idPrefix: `mermaid-${id}-`, links: false, images: false, fontFamily: font })
+      .then(({ svg }) => {
+        const node = svgNode(svg);
+        if (current) setDrawn(node ? { svg: node } : { error: "The diagram could not be drawn." });
+      }, (error: unknown) => {
+        if (current) setDrawn({ error: describe(error) });
+      });
+    return () => { current = false; };
+  }, [code, id]);
+
+  useEffect(() => {
+    const target = frame.current;
+    if (!target) return;
+    target.replaceChildren(...(drawn && "svg" in drawn ? [drawn.svg] : []));
+  }, [drawn]);
+
+  const error = drawn && "error" in drawn ? drawn.error : null;
   return (
-    <figure className="u-diagram">
-      <svg className="mermaid" viewBox={`0 0 ${layout.width} ${layout.height}`} width={layout.width}
-        role="img" aria-label={chart.title ? `${chart.title}: flowchart of ${layout.nodes.length} steps: ${steps}`
-          : `Flowchart of ${layout.nodes.length} steps: ${steps}`}
-        aria-description={chart.description}>
-        <defs>
-          <marker id={`mermaid-arrow-${id}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-            <path d="M0 0L10 5L0 10z" className="mermaid-head" />
-          </marker>
-          <marker id={`mermaid-circle-${id}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-            <circle cx="5" cy="5" r="4" className="mermaid-end" />
-          </marker>
-          <marker id={`mermaid-cross-${id}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-            <path d="M2 1L8 9M8 1L2 9" className="mermaid-cross" />
-          </marker>
-        </defs>
-        {layout.groups.map((group, index) => (
-          <g key={index} className="mermaid-group">
-            <rect x={group.x} y={group.y} width={group.width} height={group.height} rx={8} />
-            {group.label && <text x={group.x + 10} y={group.y + 16}>{group.label}</text>}
-          </g>
-        ))}
-        {layout.edges.filter((edge) => edge.line !== "invisible").map((edge, index) => (
-          <g key={index} className={`mermaid-edge ${edge.line}`}>
-            <path d={path(edge.points)} markerEnd={marker(edge.end)} markerStart={marker(edge.start)} />
-            {edge.label && (
-              <text x={edge.labelAt.x} y={edge.labelAt.y} textAnchor="middle" dominantBaseline="middle">{edge.label}</text>
-            )}
-          </g>
-        ))}
-        {layout.nodes.map((node) => (
-          <g key={node.id} className="mermaid-node" data-id={node.id}>
-            {shapeOf(node)}
-            <text x={node.x + node.width / 2} y={node.y + node.height / 2 - ((lines(node.label).length - 1) * 18) / 2}
-              textAnchor="middle" dominantBaseline="middle">
-              {lines(node.label).map((line, index) => (
-                <tspan key={index} x={node.x + node.width / 2} dy={index === 0 ? 0 : 18}>{line}</tspan>
-              ))}
-            </text>
-          </g>
-        ))}
-      </svg>
-      {chart.skipped.length > 0 && <figcaption className="diagram-note">Not drawn: {chart.skipped.join(" ")}</figcaption>}
+    <figure className={error ? "u-code" : "mermaid"} aria-busy={drawn === null}>
+      {error && <figcaption>mermaid</figcaption>}
+      {error && code.trim() && <p className="diagram-note">{error}</p>}
+      <div ref={frame} className="mermaid-frame" role={error ? undefined : "img"}
+        aria-label={error ? undefined : `Diagram: ${code.trim().split("\n")[0]}`} hidden={Boolean(error)} />
+      {error && <pre><code>{code}</code></pre>}
     </figure>
   );
+}
+
+function describe(error: unknown): string {
+  const failure = error as { code?: string; message?: string } | null;
+  switch (failure?.code) {
+    case "unsupported-diagram": return "This kind of diagram is not supported; its text is shown.";
+    case "limit": return "This diagram is too large to draw; its text is shown.";
+    case "syntax": case "semantic":
+      return `The diagram has a mistake, so its text is shown: ${(failure.message ?? "it could not be read").split("\n")[0].replace(/[.:]$/, "")}.`;
+    default: return "The diagram could not be drawn; its text is shown.";
+  }
 }

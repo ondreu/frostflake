@@ -33,7 +33,7 @@ function contentSecurityPolicy(): Plugin {
 export default defineConfig({
   build: { target: "es2022" },
   plugins: [contentSecurityPolicy()],
-  // The shared UI lives in packages/ui; resolve React from this app only.
-  resolve: { dedupe: ["react", "react-dom"] },
+  // The shared UI lives in packages/ui; resolve React and Pele from this app only.
+  resolve: { dedupe: ["react", "react-dom", "pele"] },
   server: { fs: { allow: ["../.."] } },
 });

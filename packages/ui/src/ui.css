@@ -506,21 +506,15 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .scheme-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line-2); }
 .scheme-dots i + i { margin-left: -4px; }
 
-/* Mermaid flowcharts, drawn here as plain SVG. */
-.u-diagram { margin: 0; padding: 14px; overflow-x: auto; background: var(--panel-2); border-radius: 12px; }
-svg.mermaid { display: block; max-width: 100%; height: auto; margin: 0 auto; font-size: 13px; }
-.mermaid-node rect, .mermaid-node polygon, .mermaid-node circle, .mermaid-node path {
-  fill: var(--panel); stroke: var(--accent); stroke-width: 1.5; }
-.mermaid-node text { fill: var(--ink); }
-.mermaid-edge path { fill: none; stroke: var(--muted); stroke-width: 1.6; }
-.mermaid-edge.dotted path { stroke-dasharray: 4 4; }
-.mermaid-edge.thick path { stroke-width: 3.2; }
-.mermaid-edge text { fill: var(--ink-2, var(--ink)); paint-order: stroke; stroke: var(--panel-2); stroke-width: 4px; }
-.mermaid-head { fill: var(--muted); }
-.mermaid-end { fill: var(--panel-2); stroke: var(--muted); stroke-width: 1.6; }
-.mermaid-cross { stroke: var(--muted); stroke-width: 1.8; fill: none; }
-.mermaid-group rect { fill: color-mix(in oklab, var(--ink) 4%, transparent); stroke: var(--line-2, var(--line)); }
-.mermaid-group text { fill: var(--muted); font-size: 12px; }
+/* Mermaid diagrams, drawn by Pele in the theme's colors. */
+figure.mermaid {
+  margin: 0; padding: 14px; overflow-x: auto; background: var(--panel-2); border-radius: 12px;
+  --pele-bg: var(--panel-2); --pele-fg: var(--ink); --pele-muted: var(--muted); --pele-line: var(--muted);
+  --pele-surface: var(--panel); --pele-surface-alt: var(--panel-3); --pele-border: var(--line-2);
+  --pele-accent: var(--accent); --pele-font: inherit; --pele-radius: 6px;
+}
+.mermaid-frame { min-height: 24px; }
+.mermaid-frame svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .diagram-note { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .u-code .diagram-note { margin: 0 0 8px; padding: 0 12px; }
 
