@@ -352,6 +352,137 @@ fn format_date(ms: i64, time: bool) -> String {
     )
 }
 
+const WEEKDAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// Formats a date with Moment.js-style tokens: `YYYY`, `YY`, `MM`, `M`, `DD`,
+/// `D`, `HH`, `H`, `mm`, `ss`, `ddd`, `dddd`, `MMM`, and `MMMM` (English
+/// names). Text in `[brackets]` is copied without the brackets, and any other
+/// character is copied as it is. A date without a time has midnight fields.
+fn format_pattern(ms: i64, time: bool, pattern: &str) -> String {
+    let days = ms.div_euclid(DAY_MS);
+    let (year, month, day) = civil_from_days(days);
+    // 1970-01-01 was a Thursday; Monday is index 0.
+    let weekday = WEEKDAYS[(days + 3).rem_euclid(7) as usize];
+    let seconds = if time {
+        ms.rem_euclid(DAY_MS) / 1000
+    } else {
+        0
+    };
+    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let month_name = MONTHS[(month - 1) as usize];
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(ch) = rest.chars().next() {
+        if let Some(bracketed) = rest.strip_prefix('[')
+            && let Some(end) = bracketed.find(']')
+            && !bracketed[..end].contains('[')
+        {
+            out.push_str(&bracketed[..end]);
+            rest = &bracketed[end + 1..];
+            continue;
+        }
+        // Longest tokens first, so MMMM is not read as MM and M.
+        const TOKENS: [&str; 14] = [
+            "YYYY", "YY", "MMMM", "MMM", "MM", "M", "DD", "D", "dddd", "ddd", "HH", "H", "mm", "ss",
+        ];
+        match TOKENS.iter().find(|token| rest.starts_with(**token)) {
+            Some(token) => {
+                out.push_str(&match *token {
+                    "YYYY" => format!("{year:04}"),
+                    "YY" => format!("{:02}", year.rem_euclid(100)),
+                    "MMMM" => month_name.to_owned(),
+                    "MMM" => month_name[..3].to_owned(),
+                    "MM" => format!("{month:02}"),
+                    "M" => month.to_string(),
+                    "DD" => format!("{day:02}"),
+                    "D" => day.to_string(),
+                    "dddd" => weekday.to_owned(),
+                    "ddd" => weekday[..3].to_owned(),
+                    "HH" => format!("{hour:02}"),
+                    "H" => hour.to_string(),
+                    "mm" => format!("{minute:02}"),
+                    _ => format!("{second:02}"),
+                });
+                rest = &rest[token.len()..];
+            }
+            None => {
+                out.push(ch);
+                rest = &rest[ch.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
+/// A number with `digits` decimals, rounding half away from zero, as in
+/// JavaScript's toFixed but on the exact binary value, so 1.005 (stored just
+/// below one half) rounds down and 2.345 (stored just above) rounds up.
+fn to_fixed(number: f64, digits: usize) -> String {
+    if !number.is_finite() {
+        return format!("{number:.digits$}");
+    }
+    // Every finite f64 has a decimal expansion of at most 1074 digits, so
+    // this expansion is exact.
+    let exact = format!("{:.1100}", number.abs());
+    let (whole, fraction) = exact.split_once('.').unwrap_or((exact.as_str(), ""));
+    let mut kept: Vec<u8> = whole.bytes().chain(fraction.bytes().take(digits)).collect();
+    let mut whole_len = whole.len();
+    if fraction
+        .as_bytes()
+        .get(digits)
+        .is_some_and(|next| *next >= b'5')
+    {
+        let mut carry = true;
+        for byte in kept.iter_mut().rev() {
+            if *byte == b'9' {
+                *byte = b'0';
+            } else {
+                *byte += 1;
+                carry = false;
+                break;
+            }
+        }
+        if carry {
+            kept.insert(0, b'1');
+            whole_len += 1;
+        }
+    }
+    let mut out = String::new();
+    if number < 0.0 {
+        out.push('-');
+    }
+    for (index, byte) in kept.iter().enumerate() {
+        if index == whole_len && digits > 0 {
+            out.push('.');
+        }
+        out.push(char::from(*byte));
+    }
+    out
+}
+
 /// The parts of a duration such as `"1 week"`, `"3d"`, `"-2M"`, or
 /// `"1y 2M 3d"`: each an amount and a unit, months for calendar units and
 /// milliseconds for fixed ones.
@@ -436,10 +567,11 @@ fn slice_range(len: usize, start: &Value, end: &Value) -> (usize, usize) {
     (start, at(end, len).max(start))
 }
 
-/// A digit count argument, such as `round(2)`: 0 to 15.
-fn digits(value: &Value) -> i32 {
+/// A digit count argument, such as `round(2)`: 0 to `max`. Anything that is
+/// not a finite number counts as 0, and larger numbers are clamped to `max`.
+fn digits(value: &Value, max: i32) -> i32 {
     match value {
-        Value::Number(number) if number.is_finite() => number.clamp(0.0, 15.0) as i32,
+        Value::Number(number) if number.is_finite() => number.clamp(0.0, f64::from(max)) as i32,
         _ => 0,
     }
 }
@@ -956,7 +1088,13 @@ impl Scope<'_> {
                     ("lower", Value::Text(text)) => Value::Text(text.to_lowercase()),
                     ("upper", Value::Text(text)) => Value::Text(text.to_uppercase()),
                     ("trim", Value::Text(text)) => Value::Text(text.trim().to_owned()),
-                    ("format", Value::Date { ms, time }) => Value::Text(format_date(*ms, *time)),
+                    // Without a pattern, ISO text, as Obsidian formats a date.
+                    ("format", Value::Date { ms, time }) if args.is_empty() => {
+                        Value::Text(format_date(*ms, *time))
+                    }
+                    ("format", Value::Date { ms, time }) => {
+                        Value::Text(format_pattern(*ms, *time, &arg(0).text()))
+                    }
                     ("date", Value::Date { ms, .. }) => Value::Date {
                         ms: ms.div_euclid(DAY_MS) * DAY_MS,
                         time: false,
@@ -1013,14 +1151,14 @@ impl Scope<'_> {
                             .collect(),
                     ),
                     ("round", Value::Number(number)) => {
-                        let scale = 10f64.powi(digits(&arg(0)));
+                        let scale = 10f64.powi(digits(&arg(0), 15));
                         Value::Number((number * scale).round() / scale)
                     }
                     ("floor", Value::Number(number)) => Value::Number(number.floor()),
                     ("ceil", Value::Number(number)) => Value::Number(number.ceil()),
                     ("abs", Value::Number(number)) => Value::Number(number.abs()),
                     ("toFixed", Value::Number(number)) => {
-                        Value::Text(format!("{number:.*}", digits(&arg(0)) as usize))
+                        Value::Text(to_fixed(*number, digits(&arg(0), 20) as usize))
                     }
                     ("contains" | "startsWith" | "endsWith", Value::Null) => Value::Bool(false),
                     (_, Value::Null) => Value::Null,

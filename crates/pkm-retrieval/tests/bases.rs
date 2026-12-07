@@ -441,3 +441,165 @@ fn review_mismatches_with_obsidian_are_fixed() {
     let names: Vec<String> = query(base, 0).columns.into_iter().map(|c| c.name).collect();
     assert_eq!(names, ["Job", "State"]);
 }
+
+/// A date formula on a synthetic note: 2026-03-04 07:08:09, a Wednesday.
+fn formatted(pattern: &str) -> Value {
+    formula(&format!(
+        r#"date("2026-03-04T07:08:09").format("{pattern}")"#
+    ))
+}
+
+#[test]
+fn date_format_every_token() {
+    let tokens = [
+        ("YYYY", "2026"),
+        ("YY", "26"),
+        ("MM", "03"),
+        ("M", "3"),
+        ("DD", "04"),
+        ("D", "4"),
+        ("HH", "07"),
+        ("H", "7"),
+        ("mm", "08"),
+        ("ss", "09"),
+        ("ddd", "Wed"),
+        ("dddd", "Wednesday"),
+        ("MMM", "Mar"),
+        ("MMMM", "March"),
+    ];
+    for (token, expected) in tokens {
+        assert_eq!(formatted(token), json!(expected), "{token}");
+    }
+    assert_eq!(
+        formatted("YYYY YY MM M DD D HH H mm ss ddd dddd MMM MMMM"),
+        json!("2026 26 03 3 04 4 07 7 08 09 Wed Wednesday Mar March")
+    );
+}
+
+#[test]
+fn date_format_literals_and_other_characters() {
+    assert_eq!(
+        formula(r#"date("2026-12-07T14:05").format("YYYY-MM-DD [at] HH:mm")"#),
+        json!("2026-12-07 at 14:05")
+    );
+    // Bracketed text is literal, even when it spells tokens.
+    assert_eq!(formatted("[YYYY] YYYY"), json!("YYYY 2026"));
+    // A bracket with no closing bracket is an ordinary character.
+    assert_eq!(formatted("[HH"), json!("[07"));
+    // Other characters are copied as they are.
+    assert_eq!(formatted("x/y, 100%"), json!("x/y, 100%"));
+}
+
+#[test]
+fn date_format_without_a_time_is_midnight() {
+    assert_eq!(
+        formula(r#"date("2026-12-07").format("YYYY-MM-DD HH:mm:ss H")"#),
+        json!("2026-12-07 00:00:00 0")
+    );
+}
+
+#[test]
+fn date_format_all_weekdays_and_months() {
+    // 2026-12-07 is a Monday, so seven days from there cover the week.
+    let weekdays = [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ];
+    for (offset, name) in weekdays.iter().enumerate() {
+        let day = 7 + offset;
+        assert_eq!(
+            formula(&format!(r#"date("2026-12-{day:02}").format("dddd ddd")"#)),
+            json!(format!("{name} {}", &name[..3])),
+            "2026-12-{day:02}"
+        );
+    }
+    let months = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    for (index, name) in months.iter().enumerate() {
+        let month = index + 1;
+        assert_eq!(
+            formula(&format!(r#"date("2026-{month:02}-15").format("MMMM MMM")"#)),
+            json!(format!("{name} {}", &name[..3])),
+            "2026-{month:02}"
+        );
+    }
+}
+
+#[test]
+fn date_format_wrong_or_missing_argument_is_text() {
+    // Like startsWith() and contains(), the argument is read as text: a number
+    // is its own pattern and a missing argument is the empty pattern.
+    assert_eq!(formula(r#"date("2026-12-07").format(5)"#), json!("5"));
+    // Without a pattern, ISO text, as before and as in Obsidian.
+    assert_eq!(
+        formula(r#"date("2026-12-07").format()"#),
+        json!("2026-12-07")
+    );
+}
+
+#[test]
+fn number_to_fixed_has_digits_zero_to_twenty() {
+    assert_eq!(formula("(3.14159).toFixed(0)"), json!("3"));
+    assert_eq!(formula("(3.14159).toFixed(2)"), json!("3.14"));
+    assert_eq!(
+        formula("(0.1).toFixed(20)"),
+        json!("0.10000000000000000555")
+    );
+    assert_eq!(
+        formula("(1 / 3).toFixed(20)"),
+        json!("0.33333333333333331483")
+    );
+    // Digits above 20 are clamped to 20, as round() clamps to its maximum.
+    assert_eq!(formula("(0.1).toFixed(25)"), formula("(0.1).toFixed(20)"));
+}
+
+#[test]
+fn number_to_fixed_rounds_half_away_from_zero() {
+    assert_eq!(formula("(2.345).toFixed(2)"), json!("2.35"));
+    assert_eq!(formula("(-2.345).toFixed(2)"), json!("-2.35"));
+    assert_eq!(formula("(-2.5).toFixed(0)"), json!("-3"));
+    assert_eq!(formula("(2.5).toFixed(0)"), json!("3"));
+    assert_eq!(formula("(9.5).toFixed(0)"), json!("10"));
+    assert_eq!(formula("(99.5).toFixed(0)"), json!("100"));
+    assert_eq!(formula("(0.125).toFixed(2)"), json!("0.13"));
+    assert_eq!(formula("(-0.125).toFixed(2)"), json!("-0.13"));
+    // 1.005 is stored just below the half-way point, so it rounds down.
+    assert_eq!(formula("(1.005).toFixed(2)"), json!("1.00"));
+    assert_eq!(formula("(-0.5).toFixed(0)"), json!("-1"));
+}
+
+#[test]
+fn number_to_fixed_wrong_or_missing_digits_is_zero() {
+    // As with round(), a digit count that is not a number means zero digits.
+    assert_eq!(formula(r#"(2.5).toFixed("2")"#), json!("3"));
+    assert_eq!(formula("(2.5).toFixed()"), json!("3"));
+    assert_eq!(formula(r#"(2.5).round("2")"#), json!(3));
+}
+
+#[test]
+fn date_format_and_to_fixed_are_not_unsupported() {
+    let base = "formulas:\n  a: 'date(\"2026-12-07T09:30\").format(\"YYYY-MM-DD HH:mm\")'\n  b: '(-2.5).toFixed(0)'\nviews:\n  - type: table\n    name: T\n    filters: 'file.name == \"Ana.md\"'\n    order: [formula.a, formula.b]\n";
+    let result = query(base, 0);
+    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    assert_eq!(
+        result.groups[0].rows[0].cells,
+        [json!("2026-12-07 09:30"), json!("-3")]
+    );
+}
