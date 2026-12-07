@@ -128,6 +128,47 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!result) return <p className="instruction">Loading…</p>;
   const grouped = result.groups.length > 1 || result.groups.some((group) => group.key !== null);
+  const layout = result.views[result.view]?.type;
+  const nameIndex = result.columns.findIndex((column) => column.id === "file.name" || column.id === "file.basename");
+
+  /** The row's title: opens Markdown notes and bases; other files show their name. */
+  function title(row: { path: string; cells: Json[] }) {
+    const name = String((nameIndex >= 0 ? row.cells[nameIndex] : null) ?? row.path);
+    if (!/\.(md|base)$/i.test(row.path)) return <span className="base-item-title" title={row.path}>{name}</span>;
+    return (
+      <button type="button" className="link base-open base-item-title" title={row.path} onClick={() => onOpen(row.path)}>
+        <Icon name="file" /><span>{name}</span>
+      </button>
+    );
+  }
+
+  /** A property in a list or card: checkboxes stay editable, the rest shows its value. */
+  function value(row: { path: string; cells: Json[] }, index: number) {
+    const column = result!.columns[index];
+    const cell = row.cells[index];
+    if (columnProperty(column.id) !== null && typeof cell === "boolean" && canWrite) {
+      return (
+        <input type="checkbox" className="prop-check" checked={cell} aria-label={`${column.name} of ${row.path}`}
+          onChange={(event) => void commit(row.path, column.id, event.currentTarget.checked)} />
+      );
+    }
+    return <Cell value={cell} relative={settings.relativeDates} />;
+  }
+
+  /** The properties a list item or card shows: every column but the name, when it has a value. */
+  const shown = (row: { cells: Json[] }) => result!.columns
+    .map((column, index) => ({ column, index }))
+    .filter(({ index }) => index !== nameIndex && row.cells[index] !== null && row.cells[index] !== "" &&
+      !(Array.isArray(row.cells[index]) && (row.cells[index] as Json[]).length === 0));
+
+  function groupHeading(group: { key: Json; rows: unknown[] }) {
+    return (
+      <h3 className="base-group-head">
+        {group.key === null ? "None" : <Cell value={group.key} relative={settings.relativeDates} />}
+        <span className="base-group-count">{group.rows.length}</span>
+      </h3>
+    );
+  }
   return (
     <section className="base-view" aria-label="Base">
       <header className="base-head">
@@ -146,7 +187,54 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
           Not supported yet, so left out: {result.unsupported.join("; ")}.
         </p>
       )}
-      <div className="base-scroll">
+      {layout === "list" && (
+        <div className="base-scroll">
+          {result.groups.map((group, groupIndex) => (
+            <section key={groupIndex} className="base-group-block">
+              {grouped && groupHeading(group)}
+              <ul className="base-list">
+                {group.rows.map((row) => (
+                  <li key={row.path} data-path={row.path}>
+                    {title(row)}
+                    {shown(row).map(({ column, index }) => (
+                      <span key={column.id} className="base-list-prop" title={column.name}>
+                        <span className="sr-only">{column.name}: </span>{value(row, index)}
+                      </span>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          {result.total === 0 && <p className="instruction">No notes match this view.</p>}
+        </div>
+      )}
+      {layout === "cards" && (
+        <div className="base-scroll">
+          {result.groups.map((group, groupIndex) => (
+            <section key={groupIndex} className="base-group-block">
+              {grouped && groupHeading(group)}
+              <div className="base-cards">
+                {group.rows.map((row) => (
+                  <article key={row.path} className="base-card" data-path={row.path}>
+                    {title(row)}
+                    <dl>
+                      {shown(row).map(({ column, index }) => (
+                        <div key={column.id}>
+                          <dt>{column.name}</dt>
+                          <dd>{value(row, index)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </article>
+                ))}
+              </div>
+            </section>
+          ))}
+          {result.total === 0 && <p className="instruction">No notes match this view.</p>}
+        </div>
+      )}
+      {layout !== "list" && layout !== "cards" && <div className="base-scroll">
         <table className="base-grid">
           <thead>
             <tr>{result.columns.map((column) => <th key={column.id} scope="col" title={column.id}>{column.name}</th>)}</tr>
@@ -222,7 +310,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
           ))}
         </table>
         {result.total === 0 && <p className="instruction">No notes match this view.</p>}
-      </div>
+      </div>}
     </section>
   );
 }

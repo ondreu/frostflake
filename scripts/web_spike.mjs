@@ -449,7 +449,9 @@ async function scenario(kind, url, workspace) {
   // A saved base file opens from the explorer with its own views.
   await page.evaluate(() => window.pkmSpike.store.put("Views/Surveys.base", new TextEncoder().encode(
     "views:\n  - type: table\n    name: Done\n    filters: 'status == \"done\"'\n    order: [file.name, status]\n" +
-    "  - type: table\n    name: Base files\n    filters: 'file.ext == \"base\"'\n    order: [file.name, file.size]\n")));
+    "  - type: table\n    name: Base files\n    filters: 'file.ext == \"base\"'\n    order: [file.name, file.size]\n" +
+    "  - type: list\n    name: Done list\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n" +
+    "  - type: cards\n    name: Done cards\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n")));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   const files = page.locator('nav[aria-label="Files"]');
@@ -457,11 +459,25 @@ async function scenario(kind, url, workspace) {
   await files.locator('button[title="Views/Surveys.base"]').click();
   await page.locator(`table.base-grid tr[data-path="${OLD}"]`).waitFor();
   assert.equal(await page.locator("table.base-grid tbody tr[data-path]").count(), 1);
-  assert.equal(await page.getByRole("tab", { name: "Done" }).getAttribute("aria-selected"), "true");
+  assert.equal(await page.getByRole("tab", { name: "Done", exact: true }).getAttribute("aria-selected"), "true");
   // Other files than notes are rows too, with file facts only.
   await page.getByRole("tab", { name: "Base files" }).click();
   await page.locator('table.base-grid tr[data-path="Views/Surveys.base"]').waitFor();
   assert.equal(await page.locator("table.base-grid tbody tr[data-path]").count(), 1);
+  // List and cards views: the name opens the note, set properties show as
+  // values, empty ones are left out.
+  await page.getByRole("tab", { name: "Done list" }).click();
+  const item = page.locator(`ul.base-list li[data-path="${OLD}"]`);
+  await item.waitFor();
+  assert.equal(await page.locator("table.base-grid").count(), 0);
+  assert.deepEqual(await item.locator(".base-list-prop").allTextContents(), ["status: done"]);
+  await page.getByRole("tab", { name: "Done cards" }).click();
+  const baseCard = page.locator(`article.base-card[data-path="${OLD}"]`);
+  await baseCard.waitFor();
+  assert.deepEqual(await baseCard.locator("dt").allTextContents(), ["status"]);
+  assert.deepEqual(await baseCard.locator("dd").allTextContents(), ["done"]);
+  await baseCard.getByRole("button", { name: "Old survey.md" }).click();
+  await page.locator(`.note-header[data-path="${OLD}"]`).waitFor();
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
