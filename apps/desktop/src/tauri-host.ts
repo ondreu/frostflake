@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { NoteHost, Patch, Properties, Snapshot, Unit } from "../../../packages/ui/src/host";
+import type { FolderPage, NoteHost, Patch, Properties, Snapshot, Unit } from "../../../packages/ui/src/host";
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -11,6 +11,7 @@ export const tauriHost: NoteHost = {
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
   editNote: (request) => invoke<Snapshot>("edit_note", request),
   blocks: async (source) => JSON.parse(await invoke<string>("note_blocks", { source })) as Unit[],
+  listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
   async planPropertyEdit(source, edit) {
     let json: string;

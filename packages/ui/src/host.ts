@@ -1,7 +1,11 @@
 // The note host connects the shared editor to its platform: Tauri commands on
 // desktop and mobile, browser storage on the web.
 
+import type { FolderPage } from "./tree";
 import type { Patch, Unit } from "./units";
+
+export type { FolderEntry, FolderPage } from "./tree";
+export { folderPage } from "./tree";
 
 export type { Patch, Unit, UnitKind } from "./units";
 
@@ -46,6 +50,8 @@ export interface NoteHost {
    * Throws `{code}`.
    */
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
+  /** A folder's direct children (`""` is the vault root): folders first, then notes, by name. */
+  listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
 }
 
 export function errorMessage(error: unknown): string {

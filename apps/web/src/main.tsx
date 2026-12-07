@@ -32,7 +32,9 @@ const SYNC_STATES: Record<SyncStatus["state"], string> = {
 };
 
 /** Sync with a server: a form, then the state in words. */
-function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSync) => void }) {
+function SyncPanel({ store, onStart, onChange }: {
+  store: NoteStore; onStart: (sync: WebSync) => void; onChange: () => void;
+}) {
   const [settings, setSettings] = useState<SyncSettings>({ server: "", vault_id: "", device: "Browser", token: "", key: "" });
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [message, setMessage] = useState("");
@@ -50,7 +52,16 @@ function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSy
       const sync = new WebSync(trimmed, workerRunner({
         vault: (store as OpfsStore).name, state: `vault-${trimmed.vault_id}`, maxFileBytes: DEFAULT_MAX_FILE_BYTES,
       }));
-      sync.subscribe(() => setStatus(sync.current()));
+      let applied = -1;
+      sync.subscribe(() => {
+        const current = sync.current();
+        setStatus(current);
+        // Pulled changes may add or remove files.
+        if (current && current.server_sequence !== applied) {
+          applied = current.server_sequence;
+          onChange();
+        }
+      });
       sync.start();
       onStart(sync);
       setMessage("");
@@ -85,38 +96,25 @@ function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSy
   );
 }
 
-function NotesPanel({ store, open, busy }: { store: NoteStore; open: (path: string) => Promise<void>; busy: boolean }) {
-  const [paths, setPaths] = useState<string[]>([]);
+/** Synthetic data for trying the app; the notes appear in the file explorer. */
+function SampleData({ store, refresh, busy }: { store: NoteStore; refresh: () => void; busy: boolean }) {
   const [status, setStatus] = useState("");
-  const refresh = () => store.list().then((all) => setPaths(all.filter((path) => path.endsWith(".md"))));
-  useEffect(() => void refresh(), [store]);
-
   async function importFixture() {
     try {
       for (const [path, text] of Object.entries(fixture.files)) await store.put(path, new TextEncoder().encode(text));
-      await refresh();
+      refresh();
       setStatus("Imported the synthetic fixture.");
     } catch (error) {
       setStatus(`The fixture could not be stored: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-
   return (
-    <section className="notes" aria-labelledby="notes-heading">
-      <h2 id="notes-heading" className="cap">Notes in this browser</h2>
+    <section className="notes" aria-labelledby="sample-heading">
+      <h2 id="sample-heading" className="cap">Sample notes</h2>
       <button type="button" className="secondary" disabled={busy} onClick={() => void importFixture()}>
         Import synthetic fixture
       </button>
       <p role="status">{status}</p>
-      <ul>
-        {paths.map((path) => (
-          <li key={path}>
-            <button type="button" className="row" title={path} disabled={busy} onClick={() => void open(path)}>
-              <Icon name="file" /><span>{path}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }
@@ -134,8 +132,10 @@ try {
   const host = browserHost(core, store, () => spike.sync?.notifyWrite());
   root.render(
     <Editor host={host} subtitle={subtitle}
-      sidebar={(context) => <NotesPanel store={store} open={context.openPath} busy={context.busy} />}
-      panels={() => <SyncPanel store={store} onStart={(sync) => (spike.sync = sync)} />} />,
+      sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
+      panels={(context) => (
+        <SyncPanel store={store} onStart={(sync) => (spike.sync = sync)} onChange={context.refreshFiles} />
+      )} />,
   );
   // Test hooks for the automated checks; the UI above is the primary path.
   Object.assign(window, { pkmSpike: spike });

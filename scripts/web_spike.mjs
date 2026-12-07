@@ -130,7 +130,14 @@ const replacementField = (page) => page.getByLabel("Replacement");
 
 // Opens a note in the given view: "source" (the byte-range tools) or "preview".
 async function openNote(page, path, view = "source") {
-  await page.getByRole("button", { name: path, exact: true }).click();
+  // Through the file explorer: open each folder on the way, then the note.
+  const files = page.locator('nav[aria-label="Files"]');
+  const parts = path.split("/");
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
+    if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
+  }
+  await files.locator(`button[title="${path}"]`).click();
   await page.locator(`.note-header[data-path="${path}"]`).waitFor();
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
   const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : "Preview" });

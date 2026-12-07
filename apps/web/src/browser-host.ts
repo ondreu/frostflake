@@ -1,4 +1,4 @@
-import type { CommandError, NoteHost, Snapshot } from "../../../packages/ui/src/host.ts";
+import { folderPage, type CommandError, type NoteHost, type Snapshot } from "../../../packages/ui/src/host.ts";
 import type { Core } from "./core.ts";
 import type { NoteStore } from "./storage.ts";
 
@@ -52,6 +52,9 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     },
     async blocks(source) {
       return core.blocks(source);
+    },
+    async listFolder(folder) {
+      return folderPage(await store.list(), folder);
     },
     async properties(source) {
       return core.properties(source);

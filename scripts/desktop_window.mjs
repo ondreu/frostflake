@@ -195,6 +195,10 @@ try {
     await window.until("return document.body.innerText.toLowerCase().includes(arguments[0].toLowerCase())", text);
   }
 
+  // The file explorer lists the vault's folders from the core's listing.
+  await window.until(`return [...document.querySelectorAll('nav[aria-label="Files"] button')]
+    .some((button) => button.title === 'Daily' && button.getAttribute('aria-expanded') !== null)`);
+
   // Open the BOM and CRLF note and replace a selected range with typed English text.
   await window.type(await window.css("form.open-note input"), DAILY);
   await window.click(await window.button("Open"));

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode, type SyntheticEven
 import { errorMessage, type Capabilities, type NoteHost, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
+import { Explorer } from "./explorer";
 import { Icon } from "./icons";
 import { Preview } from "./preview";
 import { Shell } from "./shell";
@@ -16,6 +17,8 @@ export type PanelContext = {
   setQueue: (queue: DraftItem[]) => void;
   recoveryId: string | null;
   setRecoveryId: (id: string | null) => void;
+  /** Reloads the file explorer after files were added, moved, or removed. */
+  refreshFiles: () => void;
 };
 
 export type EditorProps = {
@@ -50,6 +53,7 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
   const [conflict, setConflict] = useState(false);
   const [status, setStatus] = useState("");
   const [view, setView] = useState<"preview" | "source">("preview");
+  const [filesVersion, setFilesVersion] = useState(0);
 
   useEffect(() => {
     void host.capabilities().then(setCapabilities, (error) => setStatus(errorMessage(error)));
@@ -136,6 +140,7 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
 
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
+    refreshFiles: () => setFilesVersion((version) => version + 1),
   };
   return (
     <Shell
@@ -163,6 +168,8 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
             </label>
             <div className="actions"><button disabled={busy}>Open</button></div>
           </form>
+          <Explorer host={host} current={note?.path} refresh={filesVersion} disabled={busy}
+            open={(next) => void openPath(next)} />
           {recent.length > 0 && (
             <section aria-labelledby="recent-heading">
               <h2 id="recent-heading" className="cap">Recent</h2>

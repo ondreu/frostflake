@@ -3,8 +3,8 @@ use std::{env, io, path::PathBuf, sync::Arc};
 use pkm_core::{EditError, Note, Revision};
 use pkm_sync_native::{ConflictCopy, FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, NoteTypes, RecoveryReport,
-    RecoverySummary, SearchPage, Vault, VaultError,
+    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ListKind, ListPage, NoteTypes,
+    RecoveryReport, RecoverySummary, SearchPage, Vault, VaultError,
 };
 use serde::Serialize;
 
@@ -125,6 +125,18 @@ async fn prune_recovery(
         only: ids,
     };
     vault_task(move || vault.prune_recovery(&options, Some("desktop cleanup"))).await
+}
+
+/// One folder's direct children for the file explorer: folders, then
+/// notes, by name, paginated; hidden entries and links are skipped.
+#[tauri::command]
+async fn list_folder(
+    session: tauri::State<'_, Session>,
+    folder: String,
+    cursor: Option<String>,
+) -> Result<ListPage, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.list_notes(&folder, ListKind::All, cursor.as_deref(), 100)).await
 }
 
 #[tauri::command]
@@ -332,6 +344,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         apply_batch,
         note_types,
         note_blocks,
+        list_folder,
         note_properties,
         plan_property_edit,
         sync_status,

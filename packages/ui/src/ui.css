@@ -372,3 +372,13 @@ dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
 
 .sync-form { display: grid; gap: 10px; }
 .sync-form small { font-weight: 400; color: var(--faint); font-size: 11px; }
+
+/* File explorer */
+.tree { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.tree-row { width: 100%; justify-content: flex-start; }
+.tree-row .twist { display: inline-grid; place-items: center; width: 12px; transition: transform .12s; color: var(--faint); }
+.tree-row .twist svg.icon { width: 12px; height: 12px; }
+.tree-row[aria-expanded="true"] .twist { transform: rotate(90deg); }
+.tree-note { margin: 2px 0; font-size: 11.5px; color: var(--faint); }
+.tree-more { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.tree-row { height: 28px; }
