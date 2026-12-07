@@ -19,6 +19,7 @@ tauri-build = { version = "2", default-features = false, features = ["config-jso
 getrandom = "0.3"
 keyring = "4.2"
 pkm-core = { path = "../../../crates/pkm-core" }
+pkm-syntax = { path = "../../../crates/pkm-syntax" }
 pkm-vault-fs = { path = "../../../crates/pkm-vault-fs" }
 pkm-profile = { path = "../../../crates/pkm-profile" }
 pkm-embed = { path = "../../../crates/pkm-embed" }

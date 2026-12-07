@@ -17,6 +17,7 @@ type Exports = {
   pkm_note_types(ptr: number, len: number): number;
   pkm_profile_presets(): number;
   pkm_blocks(ptr: number, len: number): number;
+  pkm_syntax_range(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_query_base(ptr: number, len: number): number;
@@ -64,7 +65,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
+import type { BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
@@ -80,6 +81,12 @@ export type Core = {
   presets(): { presets: PresetChoice[]; max: number };
   /** The note's edit units, with UTF-8 byte offsets. */
   blocks(source: string): Unit[];
+  /**
+   * The note's syntax tree as versioned JSON for the byte range `start..end`
+   * (default: the whole note), at most `maxBytes` (default 16 MiB). Refused,
+   * never truncated: `{ok: false, error: "too_large" | "invalid_range"}`.
+   */
+  syntax(source: string, start?: number, end?: number, maxBytes?: number): SyntaxResult;
   /** The note's properties, typed and in source order. */
   properties(source: string): Properties;
   /** One byte patch for a property edit, or null when nothing changes; throws `{code}`. */
@@ -181,6 +188,22 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_blocks(ptr, len));
       if (status !== 0) throw new Error("The note is not valid UTF-8.");
       return JSON.parse(new TextDecoder().decode(result())) as Unit[];
+    },
+    syntax(source, start, end, maxBytes) {
+      const bytes = new TextEncoder().encode(source);
+      const request = JSON.stringify({
+        start: start ?? 0,
+        end: end ?? bytes.length,
+        max_bytes: maxBytes ?? 16 * 1024 * 1024,
+      });
+      const status = withInputs(
+        [bytes, new TextEncoder().encode(request)],
+        ([sp, sl, rp, rl]) => wasm.pkm_syntax_range(sp, sl, rp, rl),
+      );
+      if (status === 7) return { ok: false, error: "too_large" } as const;
+      if (status === 2) return { ok: false, error: "invalid_range" } as const;
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      return { ok: true, json: new TextDecoder().decode(result()) } as const;
     },
     properties(source) {
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_properties(ptr, len));

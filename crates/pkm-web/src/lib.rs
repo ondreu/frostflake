@@ -690,6 +690,57 @@ pub unsafe extern "C" fn pkm_syntax(ptr: *const u8, len: usize) -> i32 {
     code
 }
 
+/// A range-scoped syntax export request: byte offsets and a JSON byte budget.
+#[derive(serde::Deserialize)]
+struct SyntaxRange {
+    start: Option<usize>,
+    end: Option<usize>,
+    max_bytes: Option<usize>,
+}
+
+/// The note's syntax tree as versioned JSON for `start..end`, refused rather
+/// than truncated above `max_bytes`. Defaults are the whole note and
+/// `SYNTAX_RESULT_LIMIT`.
+pub fn syntax_range(bytes: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(bytes) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    let Ok(request) = serde_json::from_slice::<SyntaxRange>(request) else {
+        return (status::INVALID_REQUEST, String::new());
+    };
+    let start = request.start.unwrap_or(0);
+    let end = request.end.unwrap_or(source.len());
+    if start > end || end > source.len() {
+        return (status::INVALID_RANGE, String::new());
+    }
+    match pkm_syntax::parse(source)
+        .to_json(start..end, request.max_bytes.unwrap_or(SYNTAX_RESULT_LIMIT))
+    {
+        Ok(json) => (status::OK, json),
+        Err(_) => (status::TOO_LARGE, String::new()),
+    }
+}
+
+/// The note's syntax tree as range-scoped JSON; inputs are the source and the
+/// JSON request (`{"start", "end", "max_bytes"}`, each optional).
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_syntax_range(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = syntax_range(unsafe { input(source_ptr, source_len) }, unsafe {
+        input(request_ptr, request_len)
+    });
+    set_result(json.into_bytes());
+    code
+}
+
 /// The note's properties as JSON; the input is the note's UTF-8 source.
 ///
 /// # Safety

@@ -58,12 +58,27 @@ export type GraphData = {
   total: number;
 };
 
+/**
+ * A range-scoped syntax tree export: versioned JSON, or why it was refused.
+ * `superseded` means a newer request replaced this one before it ran.
+ */
+export type SyntaxResult =
+  | { ok: true; json: string }
+  | { ok: false; error: "too_large" | "invalid_range" | "superseded" | "failed" };
+
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
   editNote(request: EditRequest): Promise<Snapshot>;
   /** The note's edit units, computed by the shared core. */
   blocks(source: string): Promise<Unit[]>;
+  /**
+   * The note's lossless syntax tree as versioned JSON for the byte range
+   * `start..end` (the whole note by default), at most `maxBytes` of JSON.
+   * Parsing runs off the UI thread: a worker on the web, a background thread
+   * natively. The export is refused, never truncated.
+   */
+  syntax(source: string, start?: number, end?: number, maxBytes?: number): Promise<SyntaxResult>;
   /** The note's properties, read by the shared core. */
   properties(source: string): Promise<Properties>;
   /**

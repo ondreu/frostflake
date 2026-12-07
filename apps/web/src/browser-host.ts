@@ -1,5 +1,6 @@
 import { folderPage, type CommandError, type NoteHost, type Snapshot } from "../../../packages/ui/src/host.ts";
 import type { Core } from "./core.ts";
+import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
 
 const messages = {
@@ -7,6 +8,9 @@ const messages = {
   invalid_utf8: "The note is not valid UTF-8.",
   invalid_revision: "The revision is malformed.",
 };
+
+/** One worker per page; created on the first syntax request. */
+let syntaxReader: SyntaxWorker | undefined;
 
 function failed(code: string, message: string): CommandError {
   return { kind: "failed", code, message };
@@ -74,6 +78,10 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     },
     async blocks(source) {
       return core.blocks(source);
+    },
+    syntax(source, start, end, maxBytes) {
+      syntaxReader ??= new SyntaxWorker();
+      return syntaxReader.parse(source, start, end, maxBytes);
     },
     async listPaths() {
       return (await store.list())

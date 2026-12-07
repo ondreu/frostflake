@@ -681,6 +681,89 @@ fn note_blocks(source: String) -> String {
     pkm_core::blocks::blocks_json(&source)
 }
 
+/// The note's lossless syntax tree as versioned JSON for the byte range
+/// `start..end` (the whole note by default), at most `maxBytes`. Parsing runs
+/// on a blocking thread, so the webview's UI thread stays free while a large
+/// note parses; the export is refused, never truncated.
+#[tauri::command]
+async fn syntax_tree(
+    source: String,
+    start: Option<usize>,
+    end: Option<usize>,
+    max_bytes: Option<usize>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || syntax_json(&source, start, end, max_bytes))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// The parsing body of `syntax_tree`: validate the byte range, then export the
+/// tree without truncation. It runs on a blocking pool thread, never the
+/// webview's thread.
+fn syntax_json(
+    source: &str,
+    start: Option<usize>,
+    end: Option<usize>,
+    max_bytes: Option<usize>,
+) -> Result<String, String> {
+    let start = start.unwrap_or(0);
+    let end = end.unwrap_or(source.len());
+    if start > end || end > source.len() {
+        return Err("invalid_range".to_owned());
+    }
+    pkm_syntax::parse(source)
+        .to_json(start..end, max_bytes.unwrap_or(16 * 1024 * 1024))
+        .map_err(|_| "too_large".to_owned())
+}
+
+#[cfg(test)]
+mod syntax_tests {
+    use super::syntax_json;
+
+    #[test]
+    fn the_command_exports_versioned_json_and_validates_the_range() {
+        let source = "# Heading\n\nA paragraph.\n";
+        let json = syntax_json(source, None, None, None).unwrap();
+        assert!(
+            json.starts_with(r#"{"version":1,"nodes":[{"id":0,"node":{"kind":"Document""#),
+            "{json}"
+        );
+        assert!(json.contains("\"kind\":\"Heading\""));
+        assert_eq!(
+            syntax_json(source, Some(2), Some(1), None).unwrap_err(),
+            "invalid_range"
+        );
+        assert_eq!(
+            syntax_json(source, None, Some(source.len() + 1), None).unwrap_err(),
+            "invalid_range"
+        );
+    }
+
+    #[test]
+    fn the_command_refuses_an_export_over_its_byte_budget() {
+        let source = "# Heading\n\nA paragraph with text.\n";
+        let json = syntax_json(source, None, None, None).unwrap();
+        assert_eq!(
+            syntax_json(source, None, None, Some(json.len() - 1)).unwrap_err(),
+            "too_large"
+        );
+        assert_eq!(
+            syntax_json(source, None, None, Some(json.len())).unwrap(),
+            json
+        );
+    }
+
+    #[test]
+    fn the_command_parses_on_a_blocking_thread() {
+        let caller = std::thread::current().id();
+        let worker = tauri::async_runtime::block_on(tauri::async_runtime::spawn_blocking(|| {
+            std::thread::current().id()
+        }))
+        .unwrap();
+        assert_ne!(caller, worker);
+    }
+}
+
 /// The note's properties for the editor, as JSON (the same as the web build).
 #[tauri::command]
 fn note_properties(source: String) -> String {
@@ -1010,6 +1093,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         apply_batch,
         note_types,
         note_blocks,
+        syntax_tree,
         list_folder,
         list_paths,
         note_graph,

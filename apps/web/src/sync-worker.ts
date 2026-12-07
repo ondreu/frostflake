@@ -24,6 +24,9 @@ const noCore: Core = {
   blocks() {
     throw new Error("the sync worker does not edit notes");
   },
+  syntax() {
+    throw new Error("the sync worker does not parse notes");
+  },
   properties() {
     throw new Error("the sync worker does not edit notes");
   },

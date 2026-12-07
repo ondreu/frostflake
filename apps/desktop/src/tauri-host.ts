@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BaseResult, ConflictCopy, ConflictComparison, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SheetGrid, Snapshot, Unit } from "../../../packages/ui/src/host";
+import type { BaseResult, ConflictCopy, ConflictComparison, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -11,6 +11,17 @@ export const tauriHost: NoteHost = {
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
   editNote: (request) => invoke<Snapshot>("edit_note", request),
   blocks: async (source) => JSON.parse(await invoke<string>("note_blocks", { source })) as Unit[],
+  async syntax(source, start, end, maxBytes): Promise<SyntaxResult> {
+    try {
+      const json = await invoke<string>("syntax_tree", {
+        source, start: start ?? null, end: end ?? null, maxBytes: maxBytes ?? null,
+      });
+      return { ok: true, json };
+    } catch (error) {
+      const code = String(error);
+      return { ok: false, error: code === "too_large" ? "too_large" : code === "invalid_range" ? "invalid_range" : "failed" };
+    }
+  },
   listPaths: () => invoke<string[]>("list_paths"),
   graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),

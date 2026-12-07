@@ -462,3 +462,51 @@ in a fresh process; warm is the median of the next three.
 All gates pass. The worst case is unclosed `<!--` at 229.3 ms warm and
 234.4 ms cold natively. `record-limit` is the 1,000,001-blank-line limit
 input: the projection refuses it as one opaque node and spends 83.5 ms warm.
+
+## Syntax tree A2 background parsing
+
+December 7, 2026. The background-parsing API phase B will use, without moving
+any consumer onto it yet. `NoteHost.syntax(source, start?, end?, maxBytes?)`
+returns the versioned range-scoped JSON or a refusal (`too_large`,
+`invalid_range`); `packages/ui` calls it `host.syntax()`.
+
+- Web: `apps/web/src/syntax-worker.ts` runs `pkm_web.wasm` in a dedicated
+  worker and coalesces requests (a request replaced before it runs answers
+  `superseded`; the latest always runs). `apps/web/src/syntax.ts` is the
+  message client and parses nothing. The ABI gained `pkm_syntax_range`
+  (`{"start","end","max_bytes"}`, each optional) next to `pkm_syntax`.
+- Native: `apps/desktop/src-tauri` command `syntax_tree` validates the range
+  and parses in `tauri::async_runtime::spawn_blocking`, so the WebKit UI
+  thread stays free. The shared host API is implemented by `tauri-host.ts`.
+- TypeScript still parses no Markdown: the worker only forwards bytes to the
+  Rust core.
+
+Tests: `crates/pkm-web/tests/syntax.rs` (5 passed: versioned schema and exact
+field order, whole-document parity with `pkm_syntax`, range scoping, a byte
+cap that refuses instead of truncating, invalid ranges/requests); the desktop
+crate's `syntax_tests` (3 passed: export and range validation, byte-budget
+refusal, and a check that the command's work runs on a different thread than
+the caller). `scripts/web_syntax_bg.mjs` asserts worker coalescing and that
+the export's root covers the whole 1 MB source.
+
+Interaction measurements. Both used the 1 MB pathological input while a small
+note stayed open and editable, so the numbers isolate background parsing from
+rendering a 1 MB note. Machine: Bazzite desktop, AMD Ryzen 5 5500 (12
+threads).
+
+- Web, Chromium 149.0.7827.55, the built app on OPFS: the worker parsed the
+  pathological note 108 times in 1,277 ms while the page received 45 typed
+  keys and scrolled. Frame gaps: median 16.7 ms, p95 16.8 ms, max 16.8 ms
+  (the same as the no-parse baseline); keydown to input: median 0.4 ms, max
+  0.7 ms; no page errors.
+- Native, WebKitGTK 2.54.2 under Xvfb via tauri-driver 2.2.0, debug desktop
+  build: 12 full parses in 1,546 ms while typing 45 keys and scrolling. Frame
+  gaps: median 16 ms, p95 24 ms, max 77 ms; the no-parse baseline was median
+  16 ms, p95 23 ms, max 70 ms. Keydown to input: media 1 ms, max 1 ms
+  (baseline max 2 ms). The debug build's one-off 70 ms frame also appears
+  without parsing, so parsing adds no visible stall.
+
+The desktop command tests ran with `cargo test --manifest-path
+apps/desktop/src-tauri/Cargo.toml --lib syntax_tests` inside the rootless
+Fedora 44 rig; the workspace `check.sh` does not build that separate
+workspace.
