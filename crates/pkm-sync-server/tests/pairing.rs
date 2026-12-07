@@ -1,7 +1,16 @@
 //! Server-side setup and pairing over a real HTTP server, with two
 //! in-process clients exchanging SPAKE2 frames through the server.
 
-use std::{cell::Cell, fs, net::SocketAddr, path::Path, sync::Arc, thread, time::Duration};
+use std::{
+    cell::Cell,
+    fs,
+    net::{IpAddr, SocketAddr},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pkm_pairing::{Conn, JOINER, PairingSecrets, PakeError, accept_joiner, establish};
@@ -24,10 +33,14 @@ struct Harness {
 
 impl Harness {
     async fn new(pairing: PairingConfig) -> Self {
+        Self::with_proxies(pairing, Vec::new()).await
+    }
+
+    async fn with_proxies(pairing: PairingConfig, proxies: Vec<IpAddr>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
         let setup_code = store.ensure_setup_code().unwrap().unwrap();
-        let server = Server::with_pairing_config(store, Vec::new(), Vec::new(), pairing);
+        let server = Server::with_proxies(store, Vec::new(), Vec::new(), proxies, pairing);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let app = router(server.clone()).into_make_service_with_connect_info::<SocketAddr>();
@@ -840,6 +853,200 @@ fn setup_code_command_prints_the_code_to_stdout_only_once_per_store() {
     assert!(second.status.success());
     assert_eq!(String::from_utf8(second.stdout).unwrap().trim(), code);
     assert!(contains(root.path(), code.as_bytes()));
+}
+
+/// A POST with extra headers, for the forwarding tests.
+fn post_with_headers(url: &str, headers: &[(&str, &str)], body: Value) -> (u16, Vec<u8>) {
+    let mut request = ureq::http::Request::builder()
+        .method("POST")
+        .uri(url)
+        .header("Content-Type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let request = request.body(serde_json::to_vec(&body).unwrap()).unwrap();
+    let mut response = agent().run(request).unwrap();
+    let status = response.status().as_u16();
+    (status, response.body_mut().read_to_vec().unwrap())
+}
+
+/// One setup attempt with a wrong code, as the client `forwarded` says.
+/// A wrong code answers 404; a limited attempt answers 429.
+fn attempt_setup(h: &Harness, forwarded: &str) -> u16 {
+    post_with_headers(
+        &format!("{}/v1/setup", h.base),
+        &[("X-Forwarded-For", forwarded)],
+        json!({"setup_code": "wrong", "device_name": "Member"}),
+    )
+    .0
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_spoofed_forwarded_for_is_ignored_without_a_trusted_proxy() {
+    let h = Harness::new(PairingConfig {
+        setup_per_minute: 1,
+        ..PairingConfig::default()
+    })
+    .await;
+    assert_eq!(attempt_setup(&h, "198.51.100.1"), 404);
+    assert_eq!(attempt_setup(&h, "198.51.100.2"), 429);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_trusted_proxy_gives_each_forwarded_client_its_own_bucket() {
+    let h = Harness::with_proxies(
+        PairingConfig {
+            setup_per_minute: 1,
+            ..PairingConfig::default()
+        },
+        vec![IpAddr::from([127, 0, 0, 1])],
+    )
+    .await;
+    assert_eq!(attempt_setup(&h, "198.51.100.1"), 404);
+    // The proxy appends the real client last; a forged left entry changes nothing.
+    assert_eq!(attempt_setup(&h, "192.0.2.9, 198.51.100.1"), 429);
+    assert_eq!(attempt_setup(&h, "198.51.100.2"), 404);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forwarded_for_from_an_untrusted_peer_is_ignored() {
+    let h = Harness::with_proxies(
+        PairingConfig {
+            setup_per_minute: 1,
+            ..PairingConfig::default()
+        },
+        vec![IpAddr::from([203, 0, 113, 7])],
+    )
+    .await;
+    assert_eq!(attempt_setup(&h, "198.51.100.1"), 404);
+    assert_eq!(attempt_setup(&h, "198.51.100.2"), 429);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn join_url_takes_its_scheme_from_forwarded_proto_only_from_a_trusted_proxy() {
+    let cases = [
+        (Vec::new(), "http"),
+        (vec![IpAddr::from([203, 0, 113, 7])], "http"),
+        (vec![IpAddr::from([127, 0, 0, 1])], "https"),
+    ];
+    for (proxies, scheme) in cases {
+        let h = Harness::with_proxies(PairingConfig::default(), proxies).await;
+        let (vault, _, token) = setup(&h);
+        let bearer = format!("Bearer {token}");
+        let (status, body) = post_with_headers(
+            &format!("{}/v1/vaults/{vault}/pairing", h.base),
+            &[
+                ("Authorization", bearer.as_str()),
+                ("X-Forwarded-Proto", "https"),
+            ],
+            json!({}),
+        );
+        assert_eq!(status, 200);
+        let join_url = json(&body)["join_url"].as_str().unwrap().to_owned();
+        assert!(
+            join_url.starts_with(&format!("{scheme}://")),
+            "expected {scheme}, got {join_url}"
+        );
+    }
+}
+
+/// Kills the server process when the test ends, even on failure.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A new state directory, private as the server requires.
+fn private_state() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    root
+}
+
+#[test]
+fn revoke_device_says_when_the_device_is_unknown_and_exits_nonzero() {
+    let root = private_state();
+    let binary = env!("CARGO_BIN_EXE_pkm-sync-server");
+    let vault = Command::new(binary)
+        .arg(root.path())
+        .arg("create-vault")
+        .output()
+        .unwrap();
+    assert!(vault.status.success());
+    let device = pkm_sync::DeviceId::random().unwrap().to_string();
+    let output = Command::new(binary)
+        .arg(root.path())
+        .args(["revoke-device", &device])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no such device"));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn setup_code_after_a_vault_exists_says_the_server_is_already_set_up() {
+    let root = private_state();
+    let binary = env!("CARGO_BIN_EXE_pkm-sync-server");
+    let vault = Command::new(binary)
+        .arg(root.path())
+        .arg("create-vault")
+        .output()
+        .unwrap();
+    assert!(vault.status.success());
+    let output = Command::new(binary)
+        .arg(root.path())
+        .arg("setup-code")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("this server is already set up; add devices from the app")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn database_files_are_owner_only_even_under_a_permissive_umask() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::fs::PermissionsExt;
+    let root = private_state();
+    let binary = env!("CARGO_BIN_EXE_pkm-sync-server");
+    // The umask is set in the child shell only, so the test runner's own is untouched.
+    let child = Command::new("sh")
+        .arg("-c")
+        .arg("umask 022; exec \"$0\" \"$@\"")
+        .arg(binary)
+        .arg(root.path())
+        .args(["serve", "127.0.0.1:0"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut running = Running(child);
+    let stderr = running.0.stderr.take().unwrap();
+    let ready = BufReader::new(stderr)
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line.contains("listening on"));
+    assert!(ready, "the server did not start");
+    for name in ["sync.sqlite3", "sync.sqlite3-wal", "sync.sqlite3-shm"] {
+        let path = root.path().join(name);
+        let mode = fs::metadata(&path)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

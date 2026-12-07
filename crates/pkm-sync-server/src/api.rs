@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     convert::Infallible,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -96,6 +96,9 @@ pub struct Server {
     /// Web app origins (`https://app.example.com`) that may call the API
     /// from a browser. Requests carrying any other `Origin` are refused.
     allowed_origins: Vec<String>,
+    /// Peers whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are
+    /// believed. Empty unless the operator names a reverse proxy.
+    trusted_proxies: Vec<IpAddr>,
     pairing: PairingConfig,
     rate: RateLimits,
     /// Set once the process is stopping: open long polls and event streams
@@ -118,6 +121,19 @@ impl Server {
         origins: Vec<String>,
         pairing: PairingConfig,
     ) -> Arc<Self> {
+        Self::with_proxies(store, allowed_hosts, origins, Vec::new(), pairing)
+    }
+
+    /// Like [`Server::with_pairing_config`], and the peers in
+    /// `trusted_proxies` (such as a reverse proxy on this machine) may set
+    /// `X-Forwarded-For` and `X-Forwarded-Proto` for their clients.
+    pub fn with_proxies(
+        store: Store,
+        allowed_hosts: Vec<String>,
+        origins: Vec<String>,
+        trusted_proxies: Vec<IpAddr>,
+        pairing: PairingConfig,
+    ) -> Arc<Self> {
         let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "[::1]", "::1"]
             .into_iter()
             .map(String::from)
@@ -136,6 +152,7 @@ impl Server {
                 .into_iter()
                 .map(|origin| origin.trim_end_matches('/').to_ascii_lowercase())
                 .collect(),
+            trusted_proxies,
             pairing,
             rate: RateLimits::new(),
             stopping: tokio::sync::watch::Sender::new(false),
@@ -152,6 +169,33 @@ impl Server {
         origins: Vec<String>,
     ) -> Arc<Self> {
         Self::with_pairing_config(store, allowed_hosts, origins, PairingConfig::default())
+    }
+
+    /// The client's address for rate limits. Only a trusted proxy's peer
+    /// may name the client, through the right-most `X-Forwarded-For` entry
+    /// that is not itself a trusted proxy. Anything else, including a bad
+    /// entry, falls back to the socket peer.
+    fn client_ip(&self, addr: SocketAddr, headers: &HeaderMap) -> String {
+        let peer = addr.ip();
+        if !self.trusted_proxies.contains(&peer) {
+            return peer.to_string();
+        }
+        let mut chain = Vec::new();
+        for value in headers.get_all("x-forwarded-for") {
+            let Ok(text) = value.to_str() else {
+                return peer.to_string();
+            };
+            chain.extend(text.split(','));
+        }
+        for entry in chain.iter().rev() {
+            let Ok(ip) = entry.trim().parse::<IpAddr>() else {
+                return peer.to_string();
+            };
+            if !self.trusted_proxies.contains(&ip) {
+                return ip.to_string();
+            }
+        }
+        peer.to_string()
     }
 
     /// Ends open long polls and event streams; call it when shutdown starts.
@@ -289,17 +333,16 @@ fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 64 && !name.chars().any(char::is_control)
 }
 
-fn client_ip(ConnectInfo(addr): ConnectInfo<SocketAddr>) -> String {
-    addr.ip().to_string()
-}
-
-fn join_url(headers: &HeaderMap, slot: &str) -> String {
+/// The URL a joiner opens. `X-Forwarded-Proto` counts only when the
+/// request came from a trusted proxy.
+fn join_url(headers: &HeaderMap, slot: &str, from_trusted_proxy: bool) -> String {
     let host = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("localhost");
-    let scheme = headers
-        .get("x-forwarded-proto")
+    let scheme = from_trusted_proxy
+        .then(|| headers.get("x-forwarded-proto"))
+        .flatten()
         .and_then(|value| value.to_str().ok())
         .filter(|value| *value == "https" || *value == "http")
         .unwrap_or("http");
@@ -309,10 +352,11 @@ fn join_url(headers: &HeaderMap, slot: &str) -> String {
 async fn setup(
     State(server): State<Arc<Server>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(request): Json<SetupRequest>,
 ) -> Response {
     if !server.rate.allow(
-        &format!("setup:{}", client_ip(ConnectInfo(addr))),
+        &format!("setup:{}", server.client_ip(addr, &headers)),
         server.pairing.setup_per_minute,
         Duration::from_secs(60),
     ) {
@@ -343,7 +387,7 @@ async fn create_pairing(
 ) -> Response {
     let result = async {
         let (vault, device) = authorize(&server, &vault, &headers).await?;
-        let ip = client_ip(ConnectInfo(addr));
+        let ip = server.client_ip(addr, &headers);
         if !server.rate.allow(
             &format!("slot-device:{device}"),
             server.pairing.slots_per_minute,
@@ -362,7 +406,11 @@ async fn create_pairing(
         .await?;
         Ok::<_, Response>(
             Json(PairingResponse {
-                join_url: join_url(&headers, &slot.slot),
+                join_url: join_url(
+                    &headers,
+                    &slot.slot,
+                    server.trusted_proxies.contains(&addr.ip()),
+                ),
                 slot: slot.slot,
                 expires_at: slot.expires_at,
             })
@@ -416,7 +464,7 @@ async fn pairing_message(
         })
         .await?;
         if !server.rate.allow(
-            &format!("pairing-message:{}", client_ip(ConnectInfo(addr))),
+            &format!("pairing-message:{}", server.client_ip(addr, &headers)),
             60,
             Duration::from_secs(60),
         ) {

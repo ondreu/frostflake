@@ -85,8 +85,9 @@ pkm-sync-server: /dev/shm/pkm-selfhost-test/open must not be accessible to other
 
 The directory holds `sync.sqlite3` (the database, with `-wal` and `-shm`
 files while the server runs), `blobs/` (sealed data), and, until the first
-device is set up, a `setup-code` file. Put it on the server's own disk, not
-on a shared folder.
+device is set up, a `setup-code` file. The server creates the database files
+owner-only (mode 0600). Put the directory on the server's own disk, not on a
+shared folder.
 
 Create the directory and start the server on the loopback address, with the
 name clients will use:
@@ -146,8 +147,9 @@ device, and never paste it into a chat or a ticket. The vault key stays on the
 device; the server never receives it.
 
 A second request with the same code, or any unknown code, returns
-`HTTP 404` with `{"error":"not_found"}`. Once a vault exists,
-`setup-code` also reports `pkm-sync-server: not found` and exits with 1.
+`HTTP 404` with `{"error":"not_found"}`. Once a vault exists, `setup-code`
+prints nothing to stdout, reports `pkm-sync-server: this server is already set
+up; add devices from the app` on stderr, and exits with 1.
 
 The app's own setup screen comes in the next release. Until then, run the
 request above from any HTTP client.
@@ -187,6 +189,22 @@ device and give that copy as the client's CA file. Devices that do not trust it
 fail with `invalid peer certificate: UnknownIssuer`. With a public certificate
 from Let's Encrypt (`tls` followed by an email address and a public name), no
 CA file is needed.
+
+Caddy connects from this machine, so the server must be told to believe it.
+Start the server with `--trusted-proxy 127.0.0.1` (the flag may repeat, once
+per proxy address):
+
+```sh
+pkm-sync-server /var/lib/pkm-sync serve 127.0.0.1:8080 --allowed-host sync.example.home --trusted-proxy 127.0.0.1
+```
+
+Caddy sets `X-Forwarded-For` and `X-Forwarded-Proto`. With the flag, the server
+takes each client's address from the right-most `X-Forwarded-For` entry that
+is not a trusted proxy, so rate limits are per client, and it takes the scheme
+for join links from `X-Forwarded-Proto`. Without the flag, the server ignores
+both headers: every client then shares the proxy's rate limit, and join links
+use `http://`. Name only proxies you run; headers from any other peer are
+ignored.
 
 Clients connect to `https://sync.example.home:8443`, or the public address and
 port you chose. Browsers cannot take a CA file: they need the root certificate
@@ -245,6 +263,11 @@ The API route is `DELETE /v1/vaults/<vault id>/devices/<device id>`, with
 the token of a device that is still active.
 
 ## 7. Backups and restore
+
+Take the first backup after setup, not before. Until the first device is set
+up, the data directory holds the plaintext `setup-code` file, and the server
+deletes it at setup. A backup taken earlier holds a code that can still create
+the first device, so keep it private or delete it.
 
 Back up the whole data directory, but only while the server is stopped. The
 database and the blobs must come from the same moment. A clean stop (Ctrl-C,
@@ -340,7 +363,7 @@ Error responses are JSON with an `error` code. The codes and HTTP statuses:
 
 - **`not_found` (HTTP 404)** on setup: the setup code is wrong or already
   used. Setup is for the first device only; once a vault exists, `setup-code`
-  reports `not found`. On device routes, the token is wrong, revoked, or the
+  reports that the server is already set up. On device routes, the token is wrong, revoked, or the
   vault id is wrong. The server gives the same answer in each case by design.
 - **`unknown_host` (HTTP 421).** The `Host` header is not in
   `--allowed-host` (or `PKM_SYNC_ALLOWED_HOSTS`). Check the name clients use.
@@ -348,8 +371,8 @@ Error responses are JSON with an `error` code. The codes and HTTP statuses:
   origin is not in the allowed origins. It must match exactly, including
   `https://` and any port.
 - **`too_many` (HTTP 429).** Too many setup or pairing requests in a minute.
-  The limits count per client address, and behind a proxy the server sees only
-  the proxy's address, so all clients share one limit. Wait a minute.
+  The limits count per client address. Behind Caddy, start the server with
+  `--trusted-proxy` (section 4). Wait a minute.
 - **`pairing_active` (HTTP 409).** A pairing invitation is already open for
   this vault. Wait for it to expire (five minutes) or cancel it on the device
   that opened it.

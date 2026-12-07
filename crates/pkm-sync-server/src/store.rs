@@ -173,7 +173,9 @@ impl Store {
     /// Opens or creates the store in `root`, a private directory.
     pub fn open(root: &Path) -> Result<Self> {
         fs::create_dir_all(root.join("blobs"))?;
-        let connection = Connection::open(root.join("sync.sqlite3"))?;
+        let path = root.join("sync.sqlite3");
+        private_database(&path)?;
+        let connection = Connection::open(&path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -282,10 +284,13 @@ impl Store {
     }
 
     pub fn revoke_device(&self, device: DeviceId) -> Result<()> {
-        self.database().execute(
+        let changed = self.database().execute(
             "UPDATE devices SET revoked = 1 WHERE device_id = ?1",
             [device.to_string()],
         )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
         Ok(())
     }
 
@@ -931,6 +936,30 @@ fn random_hex(bytes: usize) -> Result<String> {
     let mut data = vec![0u8; bytes];
     getrandom::fill(&mut data).map_err(random_error)?;
     Ok(data.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Creates the database owner-only (and tightens an existing one) before
+/// SQLite opens it. SQLite gives `-wal` and `-shm` the database's mode, so
+/// they are owner-only too.
+fn private_database(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+    }
+    Ok(())
 }
 
 fn write_private(path: &Path, text: &str) -> io::Result<()> {

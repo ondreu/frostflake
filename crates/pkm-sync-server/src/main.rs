@@ -9,18 +9,27 @@
 //!                                   private file (mode 0600) instead
 //!   revoke-device DEVICE
 //!   serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]...
+//!                 [--trusted-proxy IP]...
 //!                                   (also PKM_SYNC_ALLOWED_HOSTS and
 //!                                   PKM_SYNC_ALLOWED_ORIGINS, comma-separated);
 //!                                   an origin is a web app's scheme, host, and
-//!                                   port, such as https://app.example.com
+//!                                   port, such as https://app.example.com;
+//!                                   a trusted proxy is the address of a reverse
+//!                                   proxy, such as Caddy on this machine, whose
+//!                                   X-Forwarded-For and X-Forwarded-Proto
+//!                                   headers are believed; other peers' are ignored
 //!
 //! STATE is a private directory (mode 0700 on Unix) on the server's disk.
 
-use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use pkm_sync::{DeviceId, VaultId};
 use pkm_sync_server::{
-    api::{Server, router},
+    api::{PairingConfig, Server, router},
     store::{Store, StoreError},
 };
 
@@ -30,7 +39,7 @@ fn usage() -> ExitCode {
          pkm-sync-server STATE setup-code\n       \
          pkm-sync-server STATE add-device VAULT NAME [--token-file FILE]\n       \
          pkm-sync-server STATE revoke-device DEVICE\n       \
-         pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]..."
+         pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]... [--trusted-proxy IP]..."
     );
     ExitCode::from(2)
 }
@@ -95,7 +104,12 @@ async fn main() -> ExitCode {
                     println!("{code}");
                     Ok(())
                 }
-                Ok(None) => Err(StoreError::NotFound),
+                Ok(None) => {
+                    eprintln!(
+                        "pkm-sync-server: this server is already set up; add devices from the app"
+                    );
+                    return ExitCode::FAILURE;
+                }
                 Err(error) => Err(error),
             },
             Err(error) => Err(error),
@@ -131,7 +145,13 @@ async fn main() -> ExitCode {
             })
         }
         ("revoke-device", [device]) => match device.parse::<DeviceId>() {
-            Ok(device) => store.revoke_device(device),
+            Ok(device) => match store.revoke_device(device) {
+                Err(StoreError::NotFound) => {
+                    eprintln!("pkm-sync-server: no such device");
+                    return ExitCode::FAILURE;
+                }
+                result => result,
+            },
             Err(_) => return usage(),
         },
         ("serve", [address, options @ ..]) => {
@@ -150,11 +170,16 @@ async fn main() -> ExitCode {
             };
             let mut hosts = list("PKM_SYNC_ALLOWED_HOSTS");
             let mut origins = list("PKM_SYNC_ALLOWED_ORIGINS");
+            let mut proxies = Vec::new();
             let mut options = options.iter();
             while let Some(option) = options.next() {
                 match (option.as_str(), options.next()) {
                     ("--allowed-host", Some(host)) => hosts.push(host.clone()),
                     ("--allowed-origin", Some(origin)) => origins.push(origin.clone()),
+                    ("--trusted-proxy", Some(proxy)) => match proxy.parse::<IpAddr>() {
+                        Ok(proxy) => proxies.push(proxy),
+                        Err(_) => return usage(),
+                    },
                     _ => return usage(),
                 }
             }
@@ -162,7 +187,9 @@ async fn main() -> ExitCode {
                 eprintln!("pkm-sync-server: setup code: {error}");
                 return ExitCode::FAILURE;
             }
-            return serve(Server::with_origins(store, hosts, origins), address).await;
+            let server =
+                Server::with_proxies(store, hosts, origins, proxies, PairingConfig::default());
+            return serve(server, address).await;
         }
         _ => return usage(),
     };
