@@ -1,39 +1,20 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
+import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
 
 // App settings: kept on this device (app config), never in the vault.
 
 export type ThemeMode = "system" | "light" | "dark";
 
-/** A few base colors; every other token derives from them. */
-export type BaseColors = { accent: string; canvas: string };
-
-/**
- * A theme preset: named base colors for light and dark. Catppuccin,
- * Solarized, and others are added here later; a user's own colors are a
- * preset with id "custom".
- */
-export type ThemePreset = { id: string; name: string; light: BaseColors; dark: BaseColors };
-
-export const ACCENTS: { id: string; name: string; light: string; dark: string }[] = [
-  { id: "teal", name: "Teal", light: "#127A72", dark: "#5CC2B4" },
-  { id: "moss", name: "Moss", light: "#5C7A4A", dark: "#9BC184" },
-  { id: "sand", name: "Sand", light: "#A97A45", dark: "#DDB07A" },
-  { id: "slate", name: "Slate", light: "#5C7590", dark: "#9DB4CF" },
-  { id: "clay", name: "Clay", light: "#A4606C", dark: "#D89AA6" },
-];
-
-export const CANVASES: { id: string; name: string; light: string; dark: string }[] = [
-  { id: "dirty", name: "Dirty white", light: "#E8E5DF", dark: "#17181A" },
-  { id: "paper", name: "Paper", light: "#EEEDEA", dark: "#1A1A1A" },
-  { id: "gray", name: "Gray", light: "#E3E4E6", dark: "#151719" },
-];
+export { ACCENTS, CANVASES, THEMES, themeVariables, type BaseColors, type ThemePreset } from "./theme";
 
 export type Settings = {
   mode: ThemeMode;
-  /** An id from ACCENTS, or a custom color as #RRGGBB. */
+  /** A color scheme from THEMES. */
+  theme: string;
+  /** An id from ACCENTS, "theme" for the color scheme's own, or #RRGGBB. */
   accent: string;
-  /** An id from CANVASES, or a custom color as #RRGGBB. */
+  /** An id from CANVASES, "theme" for the color scheme's own, or #RRGGBB. */
   canvas: string;
   shadows: boolean;
   /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
@@ -43,7 +24,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  mode: "system", accent: "teal", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
+  mode: "system", theme: "default", accent: "teal", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
 };
 
 const KEY = "pkm-settings";
@@ -57,52 +38,6 @@ function load(): Settings {
     if (theme === "light" || theme === "dark") return { ...DEFAULT_SETTINGS, mode: theme };
   } catch { /* unreadable: defaults */ }
   return DEFAULT_SETTINGS;
-}
-
-const HEX = /^#[0-9a-f]{6}$/i;
-
-/** The CSS variables a choice of base colors sets, for one mode. */
-export function themeVariables(settings: Settings, dark: boolean): Record<string, string> {
-  const vars: Record<string, string> = {};
-  const preset = ACCENTS.find((accent) => accent.id === settings.accent);
-  const accent = preset ? (dark ? preset.dark : preset.light) : HEX.test(settings.accent) ? settings.accent : null;
-  if (accent && settings.accent !== "teal") {
-    if (dark) {
-      // A custom color is lifted for contrast on dark panels.
-      const lifted = preset ? accent : `color-mix(in oklab, ${accent} 70%, white)`;
-      vars["--accent"] = lifted;
-      vars["--accent-ink"] = `color-mix(in oklab, ${lifted} 70%, white)`;
-      vars["--on-accent"] = "#0F1B19";
-    } else {
-      vars["--accent"] = accent;
-      vars["--accent-ink"] = `color-mix(in oklab, ${accent} 78%, black)`;
-      vars["--on-accent"] = "#FFFFFF";
-    }
-    vars["--green"] = vars["--accent"];
-  }
-  const canvasPreset = CANVASES.find((canvas) => canvas.id === settings.canvas);
-  const custom = HEX.test(settings.canvas) ? settings.canvas : null;
-  if (settings.canvas !== "dirty" && (canvasPreset || custom)) {
-    const base = canvasPreset ? (dark ? canvasPreset.dark : canvasPreset.light)
-      : dark ? `color-mix(in oklab, ${custom} 14%, #141516)` : custom!;
-    vars["--bg"] = base;
-    if (dark) {
-      vars["--panel"] = `color-mix(in oklab, ${base} 86%, white)`;
-      vars["--panel-2"] = `color-mix(in oklab, ${base} 81%, white)`;
-      vars["--panel-3"] = `color-mix(in oklab, ${base} 75%, white)`;
-    } else {
-      vars["--panel"] = `color-mix(in oklab, ${base} 12%, white)`;
-      vars["--panel-2"] = `color-mix(in oklab, ${base} 30%, white)`;
-      vars["--panel-3"] = `color-mix(in oklab, ${base} 45%, white)`;
-    }
-  }
-  if (!settings.shadows) {
-    vars["--shadow"] = "none";
-    vars["--shadow-lg"] = "none";
-  }
-  vars["--body-size"] = `${settings.bodySize}px`;
-  vars["--line-width"] = `${settings.lineWidth}px`;
-  return vars;
 }
 
 /** A settings section an app adds, such as Sync. */
@@ -276,6 +211,17 @@ function SettingsDialog({ initial, extra, onClose }: {
                     { value: "dark", label: <><Icon name="moon" />Dark</> },
                   ]} />
                 </Row>
+                <Row title="Color scheme" hint="Colors for light and dark together. Accent and canvas below can still change.">
+                  <Choice label="Color scheme" value={settings.theme}
+                    onChange={(theme) => update({ theme, accent: "theme", canvas: "theme" })}
+                    options={THEMES.map((theme) => ({
+                      value: theme.id,
+                      label: <><span className="scheme-dots" aria-hidden="true">
+                        <i style={{ background: (dark ? theme.dark : theme.light).canvas }} />
+                        <i style={{ background: (dark ? theme.dark : theme.light).accent }} />
+                      </span>{theme.name}</>,
+                    }))} />
+                </Row>
                 <Row title="Accent" hint="Buttons, links, selection, and focus follow this color.">
                   <Swatches label="Accent" value={settings.accent} options={ACCENTS} dark={dark}
                     onChange={(accent) => update({ accent })} />
@@ -289,7 +235,8 @@ function SettingsDialog({ initial, extra, onClose }: {
                 </Row>
                 <div className="set-actions">
                   <button type="button" className="secondary" onClick={() => update({
-                    accent: DEFAULT_SETTINGS.accent, canvas: DEFAULT_SETTINGS.canvas, shadows: DEFAULT_SETTINGS.shadows,
+                    theme: DEFAULT_SETTINGS.theme, accent: DEFAULT_SETTINGS.accent, canvas: DEFAULT_SETTINGS.canvas,
+                    shadows: DEFAULT_SETTINGS.shadows,
                   })}>Reset colors</button>
                 </div>
               </>

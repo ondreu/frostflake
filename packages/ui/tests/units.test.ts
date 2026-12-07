@@ -237,3 +237,31 @@ test("the graph layout is deterministic, inside the frame, and keeps links short
   assert.deepEqual(layout(0, []), []);
   assert.deepEqual(layout(1, []), [{ x: 0.5, y: 0.5 }]);
 });
+
+test("color schemes set the base colors and derive the rest", async () => {
+  const { themeVariables } = await import("../src/theme.ts");
+  const base = { accent: "teal", canvas: "dirty", shadows: true, bodySize: 16, lineWidth: 760 };
+  // The default look sets no colors at all, from either spelling.
+  for (const settings of [base, { ...base, theme: "default", accent: "theme", canvas: "theme" }]) {
+    const vars = themeVariables(settings, false);
+    assert.deepEqual(Object.keys(vars).sort(), ["--body-size", "--line-width"]);
+  }
+  // Catppuccin in dark mode: its canvas, panel, text, and accent exactly.
+  const mocha = themeVariables({ ...base, theme: "catppuccin", accent: "theme", canvas: "theme" }, true);
+  assert.equal(mocha["--bg"], "#11111B");
+  assert.equal(mocha["--panel"], "#1E1E2E");
+  assert.equal(mocha["--ink"], "#CDD6F4");
+  assert.equal(mocha["--accent"], "#CBA6F7");
+  assert.equal(mocha["--on-accent"], "#0F1B19");
+  assert.match(mocha["--muted"], /^color-mix\(in oklab, #CDD6F4 66%, #1E1E2E\)$/);
+  // A swatch chosen under a scheme replaces only the accent.
+  const solarized = themeVariables({ ...base, theme: "solarized", accent: "moss", canvas: "theme" }, false);
+  assert.equal(solarized["--accent"], "#5C7A4A");
+  assert.equal(solarized["--bg"], "#EEE8D5");
+  assert.equal(solarized["--ink"], "#586E75");
+  // A custom accent is lifted in dark mode; shadows can be turned off.
+  const custom = themeVariables({ ...base, accent: "#123456", shadows: false }, true);
+  assert.equal(custom["--accent"], "color-mix(in oklab, #123456 70%, white)");
+  assert.equal(custom["--shadow"], "none");
+  assert.equal(custom["--ink"], undefined);
+});

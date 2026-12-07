@@ -447,3 +447,6 @@ svg.graph { width: 100%; flex: 1; min-height: 420px; max-height: 78vh; backgroun
 .graph-node.ghost text { fill: var(--muted); font-style: italic; }
 .graph-node.dim { opacity: .25; }
 .graph-view .seg button { white-space: nowrap; }
+.scheme-dots { display: inline-flex; margin-right: 6px; }
+.scheme-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line-2); }
+.scheme-dots i + i { margin-left: -4px; }

@@ -260,6 +260,13 @@ async function scenario(kind, url, workspace) {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
   await settings.getByRole("radio", { name: "Moss" }).click();
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--accent")), "#9BC184");
+  // A color scheme sets canvas, panels, and text for the mode; a swatch then changes only the accent.
+  const cssVar = (name) => page.evaluate((name) => document.documentElement.style.getPropertyValue(name), name);
+  await settings.getByRole("group", { name: "Color scheme" }).getByRole("button", { name: "Catppuccin" }).click();
+  assert.deepEqual([await cssVar("--bg"), await cssVar("--panel"), await cssVar("--ink"), await cssVar("--accent")],
+    ["#11111B", "#1E1E2E", "#CDD6F4", "#CBA6F7"]);
+  await settings.getByRole("radio", { name: "Moss" }).click();
+  assert.deepEqual([await cssVar("--bg"), await cssVar("--accent")], ["#11111B", "#9BC184"]);
   await settings.getByRole("button", { name: "Editor" }).click();
   await settings.getByRole("switch", { name: "Relative dates" }).click();
   await settings.getByRole("button", { name: "Appearance" }).click();
@@ -269,10 +276,11 @@ async function scenario(kind, url, workspace) {
   await settings.waitFor({ state: "detached" });
   assert.deepEqual(
     await page.evaluate(() => {
-      const { mode, accent, relativeDates } = JSON.parse(localStorage.getItem("pkm-settings"));
-      return { mode, accent, relativeDates, theme: document.documentElement.dataset.theme };
+      const { mode, theme: scheme, accent, relativeDates } = JSON.parse(localStorage.getItem("pkm-settings"));
+      return { mode, scheme, accent, relativeDates, theme: document.documentElement.dataset.theme,
+        bg: document.documentElement.style.getPropertyValue("--bg") };
     }),
-    { mode: "light", accent: "teal", relativeDates: true, theme: "light" });
+    { mode: "light", scheme: "default", accent: "teal", relativeDates: true, theme: "light", bg: "" });
 
   // Every note renders in the live preview without writing anything.
   for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path, "preview");
