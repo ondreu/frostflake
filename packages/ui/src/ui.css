@@ -515,3 +515,6 @@ svg.mermaid { display: block; max-width: 100%; height: auto; margin: 0 auto; fon
 :root[data-theme="dark"] .drawing-frame.light { filter: invert(93%) hue-rotate(180deg); }
 svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .drawing-frame-label { font-size: 14px; fill: #777; }
+
+/* A heading or block a link pointed at, briefly marked. */
+.preview .unit.anchored { background: color-mix(in oklab, var(--accent) 14%, transparent); border-radius: 8px; transition: background .4s; }

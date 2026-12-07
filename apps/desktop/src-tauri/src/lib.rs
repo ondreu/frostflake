@@ -297,6 +297,22 @@ async fn note_graph(
     vault_task(move || vault.graph(&options)).await
 }
 
+/// Where a wikilink in `source` leads (file, heading, block), among the
+/// files this session may read, or `None` when no file matches.
+#[tauri::command]
+async fn resolve_link(
+    session: tauri::State<'_, Session>,
+    source: String,
+    target: String,
+) -> Result<Option<pkm_retrieval::links::Target>, CommandError> {
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let paths = vault.list_paths()?;
+        Ok(pkm_retrieval::links::resolve_wikilink(paths, &source, &target))
+    })
+    .await
+}
+
 /// The vault profile's note types; a batch item of kind `create_note`
 /// creates one. Available in read-only mode, where no type is available.
 #[tauri::command]
@@ -440,6 +456,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_cell_edit,
         plan_table_cell_edit,
         plan_canvas_edit,
+        resolve_link,
         query_base,
         sync_status,
         sync_conflicts

@@ -564,6 +564,30 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), CANVAS);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // Wikilinks resolve as the core does: by name in another folder, to a
+  // heading (marked when shown), in the same note, or not at all, in words.
+  const LINKS = "Data/Links.md";
+  const TARGET = "Archive/Target.md";
+  await putExternal(page, TARGET, encode("# Target\n\n" + "Filler line.\n\n".repeat(60) + "## Steps\n\nDo it.\n"));
+  await putExternal(page, LINKS, encode("See [[Target#Steps|the steps]], [[Missing]], and [[#Local]].\n\n" + "Filler.\n\n".repeat(60) + "## Local\n\nHere.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, LINKS, "preview");
+  await page.getByRole("button", { name: "the steps" }).click();
+  await page.locator(`.note-header[data-path="${TARGET}"]`).waitFor();
+  const anchored = page.locator(".preview .unit.anchored");
+  await anchored.waitFor();
+  assert.equal((await anchored.textContent()).trim(), "Steps");
+  assert.ok(await anchored.evaluate((element) => element.getBoundingClientRect().top < window.innerHeight), "scrolled into view");
+  await openNote(page, LINKS, "preview");
+  await page.getByRole("button", { name: "Missing" }).click();
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "No file named “Missing” yet.");
+  await page.getByRole("button", { name: "#Local" }).click();
+  await page.locator(".preview .unit.anchored").waitFor();
+  assert.equal((await page.locator(".preview .unit.anchored").textContent()).trim(), "Local");
+  for (const path of [LINKS, TARGET]) await page.evaluate((path) => window.pkmSpike.store.remove(path), path);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   // An Excalidraw note is drawn read-only from its packed data; images are
   // named as not shown; there is no text editor; nothing is written.
   const DRAWING = "Data/Pump.excalidraw.md";

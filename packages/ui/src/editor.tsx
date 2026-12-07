@@ -10,7 +10,7 @@ import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { DrawingView } from "./excalidraw-view";
 import { Icon } from "./icons";
-import { Preview } from "./preview";
+import { Preview, type Anchor } from "./preview";
 import { Shell } from "./shell";
 import { SheetView } from "./sheet";
 import { QuickSwitcher } from "./switcher";
@@ -73,6 +73,8 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
   const [filesVersion, setFilesVersion] = useState(0);
   /** A base shown instead of the note, or null. */
   const [base, setBase] = useState<BaseTarget | null>(null);
+  /** Where in the opened note to go: a heading or block a link named. */
+  const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -108,8 +110,19 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
     }
   }
 
-  async function openPath(nextPath: string) {
+  async function openPath(nextPath: string, at?: Anchor) {
     setGraphOn(false);
+    // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
+    const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
+    if (hash && !at) {
+      nextPath = hash[1];
+      at = hash[2].startsWith("^") ? { block: hash[2].slice(1) } : { heading: hash[2].split("#").pop() };
+    }
+    setAnchor(at?.heading || at?.block ? { ...at, nonce: Date.now() } : undefined);
+    if (nextPath === note?.path && at && !base) {
+      setView("preview");
+      return;
+    }
     if (/\.base$/i.test(nextPath)) {
       setBase({ base: nextPath, view: 0 });
       return;
@@ -298,7 +311,8 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
           {view === "preview" && drawing && <DrawingView key={note.path} source={note.source} />}
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} openPath={(next) => void openPath(next)} />
+              onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor}
+              openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>
             <label>

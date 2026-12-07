@@ -23,6 +23,7 @@ type Exports = {
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_resolve_link(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
 };
 
@@ -56,7 +57,7 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-import type { BaseResult, CanvasCardEdit, GraphData, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
+import type { BaseResult, CanvasCardEdit, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
@@ -86,6 +87,7 @@ export type Core = {
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
+  resolveLink(paths: string[], source: string, target: string): LinkTarget | null;
   /** The note graph over `notes`; throws `{message}`. */
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
 };
@@ -199,6 +201,13 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    resolveLink(paths, source, target) {
+      const request = new TextEncoder().encode(JSON.stringify({ paths, source, target }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_resolve_link(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: "The link could not be followed." };
+      return output as LinkTarget | null;
     },
     planCanvasEdit(source, edit) {
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];

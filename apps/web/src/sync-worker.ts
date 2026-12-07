@@ -42,6 +42,9 @@ const noCore: Core = {
   planTableCellEdit() {
     throw new Error("the sync worker does not edit notes");
   },
+  resolveLink() {
+    throw new Error("the sync worker does not follow links");
+  },
   planCanvasEdit() {
     throw new Error("the sync worker does not edit notes");
   },

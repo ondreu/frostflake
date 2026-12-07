@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BaseResult, FolderPage, GraphData, NoteHost, Patch, Properties, SheetGrid, Snapshot, Unit } from "../../../packages/ui/src/host";
+import type { BaseResult, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SheetGrid, Snapshot, Unit } from "../../../packages/ui/src/host";
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -26,6 +26,7 @@ export const tauriHost: NoteHost = {
     if (plan?.error) throw { message: plan.error };
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
   },
+  resolveLink: (source, target) => invoke<LinkTarget | null>("resolve_link", { source, target }),
   async planCanvasEdit(source, edit) {
     const plan = JSON.parse(await invoke<string>("plan_canvas_edit", {
       source, id: edit.id, x: edit.x ?? null, y: edit.y ?? null, width: edit.width ?? null,

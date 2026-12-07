@@ -243,6 +243,11 @@ try {
   assert.deepEqual(JSON.parse(canvasPlan), { start_byte: 49, end_byte: 56, replacement: '40,"y":-2' });
   const { ok: noCard } = await window.invoke("plan_canvas_edit", { source: canvasSource, id: "zz", x: 1 });
   assert.equal(JSON.parse(noCard).error, "node_not_found");
+  // Wikilinks resolve over IPC among the files this window may read.
+  const { ok: linked } = await window.invoke("resolve_link", { source: DAILY, target: "Café sources#Notes" });
+  assert.deepEqual(linked, { path: "Research/Café sources.md", heading: "Notes" });
+  const { ok: nowhere } = await window.invoke("resolve_link", { source: DAILY, target: "Nope" });
+  assert.equal(nowhere, null);
   // The note graph from the core over IPC: the daily note links to its sources.
   const { ok: graph } = await window.invoke("note_graph", { center: DAILY, depth: 1 });
   assert.deepEqual(graph.nodes.map((node) => node.id).sort(), [DAILY, "Research/Café sources.md"]);

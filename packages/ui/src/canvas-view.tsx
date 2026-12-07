@@ -275,7 +275,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
         return (
           <div key={node.id} {...common}>
             {opens ? (
-              <button type="button" className="canvas-file" onClick={() => onOpen(node.file)} title={node.file}>
+              <button type="button" className="canvas-file" onClick={() => onOpen(node.file + (node.subpath ?? ""))} title={node.file}>
                 {fileName(node.file)}{node.subpath ?? ""}
               </button>
             ) : (

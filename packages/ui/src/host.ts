@@ -104,7 +104,17 @@ export interface NoteHost {
    * `{message}`.
    */
   planCanvasEdit(source: string, edit: CanvasCardEdit): Promise<Patch | null>;
+  /**
+   * Where a wikilink in the note at `source` leads, as Obsidian resolves it
+   * (by name, preferring the note's folder, then the shortest path), or null
+   * when no file matches. `target` is the link as written: `Note`,
+   * `Folder/Note`, `Note#Heading`, `Note#^block`, or `#Heading`.
+   */
+  resolveLink(source: string, target: string): Promise<LinkTarget | null>;
 }
+
+/** Where a link leads: a vault path and, optionally, a heading or block in it. */
+export type LinkTarget = { path: string; heading?: string; block?: string };
 
 /** What to change on one canvas card; leave out what stays. */
 export type CanvasCardEdit = { id: string; x?: number; y?: number; width?: number; height?: number; text?: string };

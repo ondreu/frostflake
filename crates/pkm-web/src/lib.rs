@@ -341,6 +341,35 @@ pub fn graph(request: &[u8]) -> (i32, String) {
     }
 }
 
+/// The request [`resolve_link`] reads: the vault's paths, the note the
+/// link is in, and the link target as written.
+#[derive(serde::Deserialize)]
+struct ResolveLink {
+    paths: Vec<String>,
+    source: String,
+    target: String,
+}
+
+/// Resolves a wikilink: `{"path", "heading"?, "block"?}`, or `null` when no
+/// file matches ([`pkm_retrieval::links::resolve_wikilink`]).
+pub fn resolve_link(request: &[u8]) -> (i32, String) {
+    match serde_json::from_slice::<ResolveLink>(request) {
+        Ok(request) => (
+            status::OK,
+            serde_json::to_string(&pkm_retrieval::links::resolve_wikilink(
+                request.paths,
+                &request.source,
+                &request.target,
+            ))
+            .unwrap_or_else(|_| "null".to_owned()),
+        ),
+        Err(_) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
 thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
@@ -609,6 +638,18 @@ pub unsafe extern "C" fn pkm_canvas_edit(
 pub unsafe extern "C" fn pkm_query_base(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = query_base(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Resolves a wikilink; the input is the JSON request of [`resolve_link`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_resolve_link(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = resolve_link(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

@@ -37,8 +37,18 @@ export type PreviewProps = {
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
-  openPath: (path: string) => void;
+  openPath: (path: string, anchor?: Anchor) => void;
+  /** A heading or block to show once the note is drawn; `nonce` repeats a jump. */
+  anchor?: Anchor & { nonce: number };
 };
+
+/** A place in a note: a heading, or a block (`^id`). */
+export type Anchor = { heading?: string; block?: string };
+
+/** Heading text compared as Obsidian does: case, spacing, and markup ignored. */
+function headingKey(text: string) {
+  return text.normalize("NFC").replace(/[*_`~=[\]#]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
 
 const PROPERTY_ERRORS: Record<string, string> = {
   invalid_frontmatter: "The properties can't be read, so nothing was changed. Fix them in the Source view.",
@@ -77,9 +87,50 @@ function locate(source: string, base: string, near: number): number | null {
  * is one byte patch against the original bytes: bytes outside it, and
  * line endings of lines the user kept, stay exactly as they were.
  */
-export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, openPath }: PreviewProps) {
+export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor }: PreviewProps) {
   const { settings } = useSettings();
   const [units, setUnits] = useState<Unit[] | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  /** The last jump shown, so later redraws (after edits) do not jump again. */
+  const jumped = useRef<number | null>(null);
+
+  /** Follows a wikilink as the core resolves it: by name, path, heading, or block. */
+  async function follow(target: string) {
+    try {
+      const found = await host.resolveLink(note.path, target);
+      if (!found) {
+        onStatus(`No file named “${target.split("#")[0] || target}” yet.`);
+        return;
+      }
+      openPath(found.path, { heading: found.heading, block: found.block });
+    } catch (error) {
+      onStatus(errorMessage(error));
+    }
+  }
+
+  // Shows the heading or block a link pointed at, once the note is drawn.
+  useEffect(() => {
+    if (!anchor || !units || !root.current || jumped.current === anchor.nonce) return;
+    jumped.current = anchor.nonce;
+    const blocks = Array.from(root.current.querySelectorAll<HTMLElement>(".unit"));
+    const target = anchor.heading
+      ? blocks.find((block) => block.dataset.unit === "heading"
+        && headingKey(block.textContent ?? "") === headingKey(anchor.heading!))
+      : anchor.block
+        ? blocks.find((block) => new RegExp(`\\^${anchor.block!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`).test(block.textContent ?? ""))
+        : undefined;
+    if (!target) {
+      if (anchor.heading || anchor.block) {
+        onStatus(anchor.heading ? `The heading “${anchor.heading}” is not in this note.` : "That block is not in this note.");
+      }
+      return;
+    }
+    target.scrollIntoView({ block: "start" });
+    target.classList.add("anchored");
+    const timer = window.setTimeout(() => target.classList.remove("anchored"), 1600);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor?.nonce, units]);
   const [props, setProps] = useState<Properties | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [lost, setLost] = useState<string | null>(null);
@@ -475,7 +526,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
           const date = settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
           return (
             <button key={index} type="button" className={date ? "wikilink date" : "wikilink"} title={node.target}
-              onClick={() => openPath(/\.md$/i.test(node.target) ? node.target : `${node.target}.md`)}>
+              onClick={() => void follow(node.target)}>
               {date ? relativeDate(date, new Date()) : node.label}
             </button>
           );
@@ -589,7 +640,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
     ));
 
   return (
-    <div className="preview">
+    <div className="preview" ref={root}>
       {lost !== null && (
         <div className="banner" role="alert">
           <p>Your text was not saved:</p>

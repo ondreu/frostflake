@@ -81,6 +81,11 @@ impl LinkResolver {
         }
         let target = with_extension(&link.target);
         if link.target.contains('/') {
+            // A path with its own extension (`Data/Parts.csv`) as written.
+            let raw = link.target.trim_start_matches('/').to_lowercase();
+            if let Some(path) = self.by_path.get(&raw) {
+                return Some(path.clone());
+            }
             let trimmed = target.trim_start_matches('/');
             if let Some(path) = self.by_path.get(&trimmed.to_lowercase()) {
                 return Some(path.clone());
@@ -102,5 +107,126 @@ impl LinkResolver {
             .find(|candidate| folder(candidate) == source_folder)
             .or_else(|| candidates.first())
             .cloned()
+    }
+}
+
+/// Where a wikilink leads: the file, and the heading or block in it.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Target {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<String>,
+}
+
+/// Resolves the target of a wikilink as written (`Note`, `Folder/Note`,
+/// `Note#Heading`, `Note#^block`, `#Heading` for the source itself, with or
+/// without `|alias`) against `paths`, which may hold sheets, canvases, and
+/// bases as well as notes.
+pub fn resolve_wikilink(
+    paths: impl IntoIterator<Item = String>,
+    source: &str,
+    raw: &str,
+) -> Option<Target> {
+    let raw = raw.split('|').next().unwrap_or(raw).trim();
+    let (name, anchor) = raw
+        .split_once('#')
+        .map_or((raw, None), |(name, anchor)| (name, Some(anchor)));
+    let (heading, block) = match anchor.map(str::trim).filter(|anchor| !anchor.is_empty()) {
+        Some(anchor) => match anchor.strip_prefix('^') {
+            Some(block) => (None, Some(block.to_owned())),
+            // `Note#Part#Sub` names a nested heading; the last part is the heading.
+            None => (
+                anchor.rsplit('#').next().map(|part| part.trim().to_owned()),
+                None,
+            ),
+        },
+        None => (None, None),
+    };
+    let link = Link {
+        kind: metadata::LinkKind::Wikilink,
+        target: name.trim().to_owned(),
+        heading: None,
+        block: None,
+        alias: None,
+        start_byte: 0,
+        end_byte: 0,
+    };
+    let path = LinkResolver::new(paths).resolve(source, &link)?;
+    Some(Target {
+        path,
+        heading,
+        block,
+    })
+}
+
+#[cfg(test)]
+mod wikilink_tests {
+    use super::*;
+
+    fn paths() -> Vec<String> {
+        [
+            "Research/Spills.md",
+            "Archive/Spills.md",
+            "Daily/2026-12-07.md",
+            "Data/Parts.csv",
+            "Maps/Plant.canvas",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
+
+    #[test]
+    fn wikilinks_resolve_by_name_path_and_anchor() {
+        let target = |source: &str, raw: &str| resolve_wikilink(paths(), source, raw);
+        assert_eq!(
+            target("Daily/2026-12-07.md", "Spills#Steps|the steps"),
+            Some(Target {
+                path: "Archive/Spills.md".into(),
+                heading: Some("Steps".into()),
+                block: None
+            })
+        );
+        // The source's own folder first.
+        assert_eq!(
+            target("Research/Other.md", "spills").unwrap().path,
+            "Research/Spills.md"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "Research/Spills#^abc")
+                .unwrap()
+                .block
+                .as_deref(),
+            Some("abc")
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "#Morning").unwrap().path,
+            "Daily/2026-12-07.md"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "Spills#Top#Steps")
+                .unwrap()
+                .heading
+                .as_deref(),
+            Some("Steps")
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "Parts.csv").unwrap().path,
+            "Data/Parts.csv"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "Data/Parts.csv")
+                .unwrap()
+                .path,
+            "Data/Parts.csv"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "Maps/Plant.canvas")
+                .unwrap()
+                .path,
+            "Maps/Plant.canvas"
+        );
+        assert_eq!(target("Daily/2026-12-07.md", "Missing"), None);
     }
 }

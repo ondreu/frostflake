@@ -99,6 +99,12 @@ assert.deepEqual(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", x: 
 assert.deepEqual(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", text: "t" })), [0, null]);
 assert.equal(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", width: 0 }))[1].error, "invalid_value");
 assert.equal(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", colour: "1" }))[0], 5);
+// Wikilinks: by name, preferring the shortest path, with heading or block.
+assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["A/Spills.md", "Spills.md", "Data/Parts.csv"], source: "B/x.md", target: "Spills#Steps|x" })),
+  [0, { path: "Spills.md", heading: "Steps" }]);
+assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["Data/Parts.csv"], source: "x.md", target: "Data/Parts.csv#^b1" })),
+  [0, { path: "Data/Parts.csv", block: "b1" }]);
+assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: [], source: "x.md", target: "Nope" })), [0, null]);
 // The note graph: a resolved link, a ghost, and the JSON shape native tests check.
 assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", text: "[[B]] [[C]]" }, { path: "C.md", text: "" }] })),
   [0, {
