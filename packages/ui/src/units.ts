@@ -375,16 +375,59 @@ export function tableCells(line: string): string[] {
   return cells;
 }
 
-/** Simple `key: value` frontmatter lines, for the properties card. */
-export function properties(yaml: string): [string, string][] {
-  const out: [string, string][] = [];
+export type PropertyValue = string | string[];
+
+function unquote(value: string): string {
+  const trimmed = value.trim();
+  if (/^".*"$/.test(trimmed)) return trimmed.slice(1, -1).replace(/\\"/g, '"');
+  if (/^'.*'$/.test(trimmed)) return trimmed.slice(1, -1).replace(/''/g, "'");
+  return trimmed;
+}
+
+/**
+ * Frontmatter as properties for display: `key: value`, flow lists
+ * (`[a, b]`), and block lists (`- a`). Display only; edits are byte
+ * patches of the source.
+ */
+export function properties(yaml: string): [string, PropertyValue][] {
+  const out: [string, PropertyValue][] = [];
   for (const line of visible(yaml).split("\n")) {
-    const match = /^([^\s:#][^:]*):\s*(.*)$/.exec(line);
-    if (match) out.push([match[1].trim(), match[2].trim()]);
-    else if (/^\s+-\s+/.test(line) && out.length) {
+    const item = /^\s+-\s+(.*)$/.exec(line) ?? /^-\s+(.*)$/.exec(line);
+    if (item && out.length) {
       const last = out[out.length - 1];
-      last[1] = last[1] ? `${last[1]}, ${line.replace(/^\s+-\s+/, "")}` : line.replace(/^\s+-\s+/, "");
+      last[1] = [...(Array.isArray(last[1]) ? last[1] : last[1] ? [last[1]] : []), unquote(item[1])];
+      continue;
     }
+    const match = /^([^\s:#][^:]*):\s*(.*)$/.exec(line);
+    if (!match) continue;
+    const value = match[2].trim();
+    const flow = /^\[(.*)\]$/.exec(value);
+    out.push([match[1].trim(), flow ? flow[1].split(",").map(unquote).filter(Boolean) : unquote(value)]);
   }
   return out;
+}
+
+/** The ISO date a link names (`2026-12-05`, or a path ending in one), else null. */
+export function dateLink(target: string): string | null {
+  const name = target.split("/").pop()!.replace(/\.md$/i, "");
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(name);
+  if (!match) return null;
+  const date = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3]));
+  return date.getUTCMonth() === +match[2] - 1 && date.getUTCDate() === +match[3] ? name : null;
+}
+
+/** An ISO date relative to `today` (local calendar days): Today, Yesterday, In 3 days, Dec 5, ... */
+export function relativeDate(iso: string, today: Date): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  const days = Math.round(
+    (Date.UTC(year, month - 1, day) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86_400_000);
+  if (Math.abs(days) < 7) {
+    const text = new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(days, "day");
+    return text[0].toUpperCase() + text.slice(1);
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const sameYear = year === today.getFullYear();
+  return new Intl.DateTimeFormat("en", {
+    month: "short", day: "numeric", year: sameYear ? undefined : "numeric", timeZone: "UTC",
+  }).format(date);
 }

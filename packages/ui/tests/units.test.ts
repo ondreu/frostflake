@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  applyPatch, diff, findUnit, hunks, inline, lineEnding, properties, sessionPatch, sliceBytes, tableCells, taskToggle,
+  applyPatch, dateLink, diff, findUnit, hunks, relativeDate, inline, lineEnding, properties, sessionPatch, sliceBytes, tableCells, taskToggle,
   utf8Length, visible, type Unit,
 } from "../src/units.ts";
 
@@ -112,7 +112,8 @@ test("comments and inline fields", () => {
 
 test("table cells and properties", () => {
   assert.deepEqual(tableCells("| a | b \\| c |"), ["a", "b | c"]);
-  assert.deepEqual(properties("title: Plan\r\ntags:\r\n  - a\r\n  - b\r\n"), [["title", "Plan"], ["tags", "a, b"]]);
+  assert.deepEqual(properties("title: Plan\r\ntags:\r\n  - a\r\n  - b\r\n"), [["title", "Plan"], ["tags", ["a", "b"]]]);
+  assert.deepEqual(properties("tags: [daily, \"journal\"]\nname: 'Zoë'\n"), [["tags", ["daily", "journal"]], ["name", "Zoë"]]);
 });
 
 test("random edits: the patched note reads as typed, and kept lines keep their endings", () => {
@@ -154,4 +155,19 @@ test("random edits: the patched note reads as typed, and kept lines keep their e
       if (own && now) assert.equal(now, own, JSON.stringify({ base, edited, result, line }));
     }
   }
+});
+
+test("date links read as relative dates", () => {
+  const today = new Date(2026, 11, 7, 23, 30); // local time, late evening
+  assert.equal(dateLink("2026-12-05"), "2026-12-05");
+  assert.equal(dateLink("Daily/2026-12-05.md"), "2026-12-05");
+  assert.equal(dateLink("2026-02-30"), null);
+  assert.equal(dateLink("Meeting 2026-12-05"), null);
+  assert.equal(relativeDate("2026-12-07", today), "Today");
+  assert.equal(relativeDate("2026-12-06", today), "Yesterday");
+  assert.equal(relativeDate("2026-12-08", today), "Tomorrow");
+  assert.equal(relativeDate("2026-12-04", today), "3 days ago");
+  assert.equal(relativeDate("2026-12-10", today), "In 3 days");
+  assert.equal(relativeDate("2026-11-20", today), "Nov 20");
+  assert.equal(relativeDate("2025-12-05", today), "Dec 5, 2025");
 });

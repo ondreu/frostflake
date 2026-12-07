@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import {
-  applyPatch, inline, lineEnding, properties, safeHref, sessionPatch, tableCells, taskToggle, utf8Length, visible,
-  type Inline, type Patch, type Unit,
+  applyPatch, dateLink, inline, relativeDate, lineEnding, properties, safeHref, sessionPatch, tableCells, taskToggle, utf8Length, visible,
+  type Inline, type Patch, type PropertyValue, type Unit,
 } from "./units";
+import { useSettings } from "./settings";
 
 /**
  * The part of the note being edited: its original bytes (`base`, raw, at
@@ -68,6 +69,7 @@ function locate(source: string, base: string, near: number): number | null {
  * line endings of lines the user kept, stay exactly as they were.
  */
 export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, openPath }: PreviewProps) {
+  const { settings } = useSettings();
   const [units, setUnits] = useState<Unit[] | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [lost, setLost] = useState<string | null>(null);
@@ -268,14 +270,24 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         case "del": return <del key={index}>{renderInline(node.children)}</del>;
         case "mark": return <mark key={index}>{renderInline(node.children)}</mark>;
         case "comment": return <span key={index} className="u-comment" title="Comment">%% {node.text} %%</span>;
-        case "field": return <span key={index} className="u-field"><b>{node.key}</b> {node.value}</span>;
+        case "field": {
+          const date = settings.relativeDates ? dateLink(node.value) : null;
+          return (
+            <span key={index} className="u-field" title={date ?? undefined}>
+              <b>{node.key}</b> {date ? relativeDate(date, new Date()) : node.value}
+            </span>
+          );
+        }
         case "tag": return <span key={index} className="u-tag">#{node.tag}</span>;
-        case "wikilink": return (
-          <button key={index} type="button" className="wikilink" title={node.target}
-            onClick={() => openPath(/\.md$/i.test(node.target) ? node.target : `${node.target}.md`)}>
-            {node.label}
-          </button>
-        );
+        case "wikilink": {
+          const date = settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
+          return (
+            <button key={index} type="button" className={date ? "wikilink date" : "wikilink"} title={node.target}
+              onClick={() => openPath(/\.md$/i.test(node.target) ? node.target : `${node.target}.md`)}>
+              {date ? relativeDate(date, new Date()) : node.label}
+            </button>
+          );
+        }
         case "link": {
           const href = safeHref(node.href);
           return href
@@ -284,6 +296,24 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         }
       }
     });
+  }
+
+  function propertyValue(key: string, value: PropertyValue): ReactNode {
+    const list = Array.isArray(value) ? value : null;
+    if (/^tags?$/i.test(key)) {
+      const tags = list ?? value.toString().split(/[\s,]+/).filter(Boolean);
+      return <span className="chips">{tags.map((tag) => <span key={tag} className="u-tag">#{tag.replace(/^#/, "")}</span>)}</span>;
+    }
+    if (list) return <span className="chips">{list.map((item, i) => <span key={i} className="chip">{renderInline(inline(item))}</span>)}</span>;
+    const text = value as string;
+    if (text === "true" || text === "false") {
+      return <input type="checkbox" checked={text === "true"} disabled aria-label={key} />;
+    }
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(text) ? dateLink(text) : null;
+    if (iso) {
+      return <time dateTime={iso} title={iso}>{settings.relativeDates ? relativeDate(iso, new Date()) : iso}</time>;
+    }
+    return renderInline(inline(text));
   }
 
   function body(unit: Unit): ReactNode {
@@ -352,8 +382,8 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         const props = properties(content);
         return (
           <dl className="u-props" aria-label="Properties">
-            {props.length === 0 && <div><dt>Properties</dt><dd className="mono">{content}</dd></div>}
-            {props.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
+            {props.length === 0 && <div><dt>Properties</dt><dd className="u-empty">None</dd></div>}
+            {props.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{propertyValue(key, value)}</dd></div>)}
           </dl>
         );
       }
@@ -372,14 +402,16 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
   const before = session ? units.filter((unit) => unit.end <= session.start) : units;
   const after = session ? units.filter((unit) => unit.start >= sessionEnd && unit.end > sessionEnd) : [];
   // An empty unit list after the session (appending at the end) is fine.
+  // Properties are never edited as YAML; their editor comes with typed fields.
+  const editable = (unit: Unit) => canWrite && unit.kind !== "frontmatter";
   const shown = (list: Unit[]) => list
     .filter((unit) => unit.kind !== "bom" && unit.kind !== "blank")
     .map((unit) => (
       <div key={`${unit.start}:${unit.hash}`} className={`unit k-${unit.kind}`} data-unit={unit.kind}
-        data-start={unit.start} tabIndex={canWrite ? 0 : undefined}
-        title={canWrite ? "Click to edit" : undefined}
-        onClick={canWrite ? (event) => clickUnit(unit, event) : undefined}
-        onKeyDown={canWrite ? (event) => keyUnit(unit, event) : undefined}
+        data-start={unit.start} tabIndex={editable(unit) ? 0 : undefined}
+        title={editable(unit) ? "Click to edit" : undefined}
+        onClick={editable(unit) ? (event) => clickUnit(unit, event) : undefined}
+        onKeyDown={editable(unit) ? (event) => keyUnit(unit, event) : undefined}
         style={unit.kind === "list_item" || unit.kind === "list_paragraph"
           ? { paddingLeft: `calc(10px + ${Math.min(unit.level, 16) * 0.5 + (unit.kind === "list_paragraph" ? 1.6 : 0)}em)` }
           : undefined}>

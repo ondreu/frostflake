@@ -244,6 +244,29 @@ async function scenario(kind, url, workspace) {
 
   // Import, then open and read every note without changing the file set.
   await importFixture(page);
+  // Settings: the theme mode is only in the settings dialog, applies at
+  // once, and is kept on the device; relative dates are an editor option.
+  assert.equal(await page.locator("nav[aria-label='Vault'] [aria-label='Theme']").count(), 0);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }).click();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
+  await settings.getByRole("radio", { name: "Moss" }).click();
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--accent")), "#9BC184");
+  await settings.getByRole("button", { name: "Editor" }).click();
+  await settings.getByRole("switch", { name: "Relative dates" }).click();
+  await settings.getByRole("button", { name: "Appearance" }).click();
+  await settings.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Light" }).click();
+  await settings.getByRole("button", { name: "Reset colors" }).click();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "detached" });
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const { mode, accent, relativeDates } = JSON.parse(localStorage.getItem("pkm-settings"));
+      return { mode, accent, relativeDates, theme: document.documentElement.dataset.theme };
+    }),
+    { mode: "light", accent: "teal", relativeDates: true, theme: "light" });
+
   // Every note renders in the live preview without writing anything.
   for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path, "preview");
   assert.equal(await page.locator('.preview [data-unit="frontmatter"]').count(), 1, "the survey's properties card");

@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Icon } from "./icons";
+import { SettingsProvider, useSettings } from "./settings";
 
-export type Theme = "light" | "dark";
-
-const THEME_KEY = "pkm-theme";
 const LAYOUT_KEY = "pkm-layout";
 
 function stored<T>(key: string, fallback: T): T {
@@ -13,22 +11,6 @@ function stored<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
-}
-
-/** The theme, saved on this device (app settings, never the vault). */
-export function useTheme(): [Theme, (theme: Theme) => void] {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = (() => {
-      try { return localStorage.getItem(THEME_KEY); } catch { return null; }
-    })();
-    if (saved === "light" || saved === "dark") return saved;
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  });
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem(THEME_KEY, theme); } catch { /* private mode: not kept */ }
-  }, [theme]);
-  return [theme, setTheme];
 }
 
 type Layout = { side: number; ctx: number; rail: boolean; context: boolean };
@@ -54,10 +36,15 @@ export type ShellProps = {
  * The four-panel shell: top bar, sidebar, document, and context, as
  * separate rounded panels with gaps. The gaps resize the side panels (mouse
  * or arrow keys), the sidebar collapses to a rail, and the context panel
- * closes and reopens. The layout and theme are kept on this device.
+ * closes and reopens. The layout is kept on this device; the theme and
+ * other settings live in the settings dialog (see settings.tsx).
  */
-export function Shell({ top, topRight, sidebar, docHead, children, context, contextTitle = "Context" }: ShellProps) {
-  const [theme, setTheme] = useTheme();
+export function Shell(props: ShellProps) {
+  return <SettingsProvider><Frame {...props} /></SettingsProvider>;
+}
+
+function Frame({ top, topRight, sidebar, docHead, children, context, contextTitle = "Context" }: ShellProps) {
+  const { open: openSettings } = useSettings();
   const [layout, setLayout] = useState<Layout>(() =>
     stored<Layout>(LAYOUT_KEY, { side: 246, ctx: 320, rail: false, context: true }));
   const main = useRef<HTMLDivElement>(null);
@@ -117,14 +104,9 @@ export function Shell({ top, topRight, sidebar, docHead, children, context, cont
         <nav className={layout.rail ? "side panel rail" : "side panel"} aria-label="Vault">
           <div className="side-scroll">{sidebar}</div>
           <div className="side-foot">
-            <div className="seg theme-switch" role="group" aria-label="Theme">
-              <button type="button" aria-pressed={theme === "light"} onClick={() => setTheme("light")}>
-                <Icon name="sun" />Light
-              </button>
-              <button type="button" aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}>
-                <Icon name="moon" />Dark
-              </button>
-            </div>
+            <button type="button" className="row" onClick={openSettings}>
+              <Icon name="gear" /><span>Settings</span>
+            </button>
           </div>
           <button type="button" className="grip" aria-label="Resize sidebar"
             onPointerDown={(event) => drag("side", event)} onKeyDown={(event) => nudge("side", event)} />
