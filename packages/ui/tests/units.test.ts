@@ -174,7 +174,7 @@ test("date links read as relative dates", () => {
 
 test("folder pages from flat paths: folders first, hidden skipped, only notes and bases", async () => {
   const { folderPage } = await import("../src/tree.ts");
-  const paths = ["b.md", "A.md", "Daily/2026-12-05.md", "Daily/Old/x.md", ".obsidian/app.json", "pic.png", "Zeta/y.md", "Tasks.base"];
+  const paths = ["b.md", "A.md", "Daily/2026-12-05.md", "Daily/Old/x.md", ".obsidian/app.json", "pic.png", "Zeta/y.md", "Tasks.base", "Parts.csv"];
   assert.deepEqual(folderPage(paths, ""), {
     folder: "",
     entries: [
@@ -182,9 +182,18 @@ test("folder pages from flat paths: folders first, hidden skipped, only notes an
       { kind: "folder", path: "Zeta", name: "Zeta" },
       { kind: "note", path: "A.md", name: "A.md" },
       { kind: "note", path: "b.md", name: "b.md" },
+      { kind: "sheet", path: "Parts.csv", name: "Parts.csv" },
       { kind: "base", path: "Tasks.base", name: "Tasks.base" },
     ],
     next_cursor: null,
   });
   assert.deepEqual(folderPage(paths, "Daily").entries.map((entry) => entry.path), ["Daily/Old", "Daily/2026-12-05.md"]);
+});
+
+test("sheet columns are named like a spreadsheet's", async () => {
+  const { columnName, isSheet } = await import("../src/grid.ts");
+  assert.deepEqual([0, 1, 25, 26, 27, 51, 52, 701, 702].map(columnName),
+    ["A", "B", "Z", "AA", "AB", "AZ", "BA", "ZZ", "AAA"]);
+  assert.equal(isSheet("Data/Parts.CSV"), true);
+  assert.equal(isSheet("Data/Parts.md"), false);
 });

@@ -349,6 +349,13 @@ impl Vault {
     fn note_candidates(&self, paths: &[&str]) -> Result<Vec<Candidate>, VaultError> {
         let mut candidates = Vec::new();
         for path in paths {
+            // Only notes are searched; sheets are not indexed.
+            if !std::path::Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+            {
+                continue;
+            }
             let note = match self.read_note(path) {
                 Ok(note) => note,
                 Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => continue,

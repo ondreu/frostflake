@@ -1,0 +1,182 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { columnName } from "./grid";
+import { errorMessage, type NoteHost, type SheetGrid, type Snapshot } from "./host";
+
+// Sheets: a CSV file as a grid. The shared core parses it and plans each
+// cell edit as one byte patch (quoting as needed), so every other byte of
+// the file stays as it was; the write is an ordinary revision-checked edit.
+
+type Position = { row: number; column: number };
+
+/** Writes one cell, planning the patch again on a newer version. */
+async function writeCell(host: NoteHost, note: Snapshot, at: Position, value: string): Promise<Snapshot> {
+  let latest = note;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const patch = await host.planCellEdit(latest.source, at.row, at.column, value);
+    if (!patch) return latest;
+    try {
+      return await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
+    } catch (error) {
+      if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
+      latest = await host.readNote(latest.path);
+    }
+  }
+  throw { kind: "failed", code: "conflict", message: "The sheet keeps changing; try again." };
+}
+
+export function SheetView({ host, note, canWrite, onNote, onStatus }: {
+  host: NoteHost;
+  note: Snapshot;
+  canWrite: boolean;
+  onNote: (note: Snapshot) => void;
+  onStatus: (status: string) => void;
+}) {
+  const [grid, setGrid] = useState<SheetGrid | null>(null);
+  const [active, setActive] = useState<Position>({ row: 0, column: 0 });
+  const [editing, setEditingState] = useState<{ at: Position; draft: string } | null>(null);
+  /** The open edit, read by blur handlers that run after it closed. */
+  const open = useRef(false);
+  const setEditing = (next: { at: Position; draft: string } | null) => {
+    open.current = next !== null;
+    setEditingState(next);
+  };
+  const table = useRef<HTMLTableElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    host.sheet(note.source).then(
+      (next) => { if (live) setGrid(next); },
+      (error) => { if (live) setGrid({ error: errorMessage(error) }); },
+    );
+    return () => { live = false; };
+  }, [host, note.source]);
+
+  // Keep the focus on the active cell after moves and edits.
+  useEffect(() => {
+    if (editing) return;
+    const cell = table.current?.querySelector<HTMLElement>(
+      `[data-row="${active.row}"][data-column="${active.column}"]`);
+    // Also after an edit closes, when its field took the focus with it.
+    const focus = document.activeElement;
+    if (cell && (table.current?.contains(focus) || focus === document.body)) cell.focus();
+  }, [active, editing, grid]);
+
+  if (!grid) return <p className="instruction">Loading…</p>;
+  if ("error" in grid) return <p className="notice" role="alert">This file cannot be shown as a sheet: {grid.error}</p>;
+
+  const rows = grid.rows;
+  const width = Math.max(1, ...rows.map((row) => row.length));
+  // One empty row and column past the end, to add to the sheet.
+  const height = rows.length + (canWrite ? 1 : 0);
+  const columns = width + (canWrite ? 1 : 0);
+  const value = (at: Position) => rows[at.row]?.[at.column] ?? "";
+
+  async function commit(at: Position, next: string) {
+    setEditing(null);
+    if (next === value(at)) return;
+    onStatus("Saving…");
+    try {
+      onNote(await writeCell(host, note, at, next));
+      onStatus("Saved.");
+    } catch (error) {
+      onStatus(errorMessage(error));
+    }
+  }
+
+  function move(rowStep: number, columnStep: number) {
+    setActive(({ row, column }) => ({
+      row: Math.min(height - 1, Math.max(0, row + rowStep)),
+      column: Math.min(columns - 1, Math.max(0, column + columnStep)),
+    }));
+  }
+
+  function onCellKey(event: KeyboardEvent<HTMLElement>, at: Position) {
+    const steps: Record<string, [number, number]> = {
+      ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
+    };
+    if (steps[event.key]) {
+      event.preventDefault();
+      move(...steps[event.key]);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setActive({ row: event.ctrlKey ? 0 : at.row, column: 0 });
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setActive({ row: event.ctrlKey ? height - 1 : at.row, column: columns - 1 });
+    } else if (canWrite && (event.key === "Enter" || event.key === "F2")) {
+      event.preventDefault();
+      setEditing({ at, draft: value(at) });
+    } else if (canWrite && (event.key === "Delete" || event.key === "Backspace")) {
+      event.preventDefault();
+      void commit(at, "");
+    } else if (canWrite && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      // Typing starts an edit that replaces the cell, as in spreadsheets.
+      event.preventDefault();
+      setEditing({ at, draft: event.key });
+    }
+  }
+
+  function onEditKey(event: KeyboardEvent<HTMLInputElement>, at: Position) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setEditing(null);
+    } else if (event.key === "Enter" || event.key === "Tab") {
+      event.preventDefault();
+      void commit(at, event.currentTarget.value);
+      if (event.key === "Enter") move(event.shiftKey ? -1 : 1, 0);
+      else move(0, event.shiftKey ? -1 : 1);
+    }
+  }
+
+  const cell = (at: Position, header: boolean) => {
+    const label = `${columnName(at.column)}${at.row + 1}`;
+    const isActive = active.row === at.row && active.column === at.column;
+    const content = editing && editing.at.row === at.row && editing.at.column === at.column
+      ? (
+        <input className="cell-input" aria-label={`Cell ${label}`} autoFocus value={editing.draft}
+          onChange={(event) => setEditing({ at, draft: event.currentTarget.value })}
+          onBlur={(event) => { if (open.current) void commit(at, event.currentTarget.value); }}
+          onKeyDown={(event) => onEditKey(event, at)} />
+      )
+      : value(at);
+    const props = {
+      "data-row": at.row,
+      "data-column": at.column,
+      tabIndex: isActive ? 0 : -1,
+      "aria-label": `${label}: ${value(at) || "empty"}`,
+      "aria-selected": isActive,
+      className: at.row >= rows.length || at.column >= width ? "sheet-new" : undefined,
+      onFocus: () => setActive(at),
+      onClick: () => setActive(at),
+      onDoubleClick: canWrite ? () => setEditing({ at, draft: value(at) }) : undefined,
+      onKeyDown: editing ? undefined : (event: KeyboardEvent<HTMLElement>) => onCellKey(event, at),
+    };
+    return header
+      ? <th key={at.column} scope="col" role="columnheader" {...props}>{content}</th>
+      : <td key={at.column} role="gridcell" {...props}>{content}</td>;
+  };
+
+  return (
+    <div className="base-scroll sheet-scroll">
+      <table className="base-grid sheet-grid" role="grid" aria-label="Sheet" ref={table}
+        aria-rowcount={height} aria-colcount={columns} aria-readonly={!canWrite}>
+        <thead>
+          <tr>
+            <th className="sheet-corner" aria-hidden="true" />
+            {Array.from({ length: columns }, (_, column) => (
+              <th key={column} className="sheet-letter" aria-hidden="true">{columnName(column)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: height }, (_, row) => (
+            <tr key={row} className={row === 0 ? "sheet-head" : undefined}>
+              <th className="sheet-number" scope="row" aria-hidden="true">{row + 1}</th>
+              {Array.from({ length: columns }, (_, column) => cell({ row, column }, row === 0))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

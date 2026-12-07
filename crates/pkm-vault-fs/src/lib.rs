@@ -135,7 +135,9 @@ pub enum VaultError {
 impl fmt::Display for VaultError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidNotePath => formatter.write_str("expected a relative Markdown path"),
+            Self::InvalidNotePath => {
+                formatter.write_str("expected a relative Markdown or CSV path")
+            }
             Self::NotRegularFile => formatter.write_str("note must be a regular file"),
             Self::InvalidCursor => formatter.write_str("invalid search cursor"),
             Self::CursorExpired => {
@@ -455,10 +457,10 @@ impl Vault {
         let Some(Component::Normal(name)) = components.next_back() else {
             return Err(VaultError::InvalidNotePath);
         };
-        if !Path::new(name)
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-        {
+        // Notes, and sheets (CSV), which are edited as text the same way.
+        if !Path::new(name).extension().is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("csv")
+        }) {
             return Err(VaultError::InvalidNotePath);
         }
         let mut directory = self.root.try_clone()?;

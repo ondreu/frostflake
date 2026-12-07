@@ -89,6 +89,15 @@ impl Vault {
             }
             Err(error) => return Err(item.failure(error)),
         };
+        // A move keeps the kind: a note stays a note, a sheet a sheet.
+        let kind = |path: &str| {
+            Path::new(path)
+                .extension()
+                .map(|extension| extension.to_ascii_lowercase())
+        };
+        if kind(to) != kind(&item.path) {
+            return Err(item.failure(VaultError::InvalidNotePath));
+        }
         if to == item.path {
             return Err(BatchOutcome::Skipped {
                 reason: "unchanged".into(),

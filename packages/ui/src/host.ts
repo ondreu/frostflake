@@ -47,6 +47,9 @@ export type BaseResult = {
   unsupported: string[];
 };
 
+/** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
+export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
+
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
@@ -68,6 +71,13 @@ export interface NoteHost {
    * `base`, or the automatic base (all notes, then one view per type) when null.
    */
   queryBase(base: string | null, view: number): Promise<BaseResult>;
+  /** A sheet's grid, parsed by the shared core. */
+  sheet(source: string): Promise<SheetGrid>;
+  /**
+   * The byte patch that sets one cell (quoting as needed, every other byte
+   * kept), or null when nothing changes. Throws `{message}`.
+   */
+  planCellEdit(source: string, row: number, column: number, value: string): Promise<Patch | null>;
 }
 
 export function errorMessage(error: unknown): string {

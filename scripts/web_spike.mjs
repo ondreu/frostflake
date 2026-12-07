@@ -457,6 +457,42 @@ async function scenario(kind, url, workspace) {
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // A CSV file opens as a grid; a cell edit is one patch, every other byte kept.
+  const SHEET = "Data/Parts.csv";
+  const sheetText = "\ufeffItem;Qty;Note\r\nValve;2;\"Use \"\"new\"\" seals\"\r\nPump;1;\r\n";
+  await putExternal(page, SHEET, encode(sheetText));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, SHEET);
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Grid" }).click();
+  const sheet = page.getByRole("grid", { name: "Sheet" });
+  await sheet.waitFor();
+  assert.equal(await sheet.locator('[data-row="1"][data-column="2"]').textContent(), 'Use "new" seals');
+  // Keyboard: from A1, Down twice and Right twice reaches C3 (Pump's note).
+  await sheet.locator('[data-row="0"][data-column="0"]').click();
+  for (const key of ["ArrowDown", "ArrowDown", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "C3: empty");
+  await page.keyboard.type("Spare; check");
+  await page.keyboard.press("Enter");
+  const afterCell = sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n");
+  await waitForBytes(page, SHEET, encode(afterCell));
+  // Enter moved down into the empty row past the end; typing there adds a row.
+  await sheet.locator('[data-row="3"][data-column="2"]').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "C4: empty");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("Gasket");
+  await page.keyboard.press("Tab");
+  await waitForBytes(page, SHEET, encode(afterCell + "Gasket\r\n"));
+  // Escape leaves a cell unchanged; Delete empties it.
+  await sheet.locator('[data-row="1"][data-column="1"]').click();
+  await page.keyboard.type("9");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Delete");
+  await waitForBytes(page, SHEET, encode(afterCell.replace("Valve;2;", "Valve;;") + "Gasket\r\n"));
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), SHEET);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   const beforeRace = encode(current);
   await openNote(page, DAILY);
 

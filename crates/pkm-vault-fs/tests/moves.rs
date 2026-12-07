@@ -263,6 +263,11 @@ fn targets_scopes_and_batch_shape_are_checked() {
         reason(request("t", "Research/spills.md", json!([])), &vault),
         ""
     );
+    // A move keeps the kind: a note does not become a sheet.
+    assert_eq!(
+        reason(request("t", "Research/Spills.csv", json!([])), &vault),
+        "invalid_note_path"
+    );
     let mut two = request("t", "Archive/Spills.md", json!([]));
     two.items.push(
         serde_json::from_value(json!({"item_id": "x", "path": "Research/Other.md",

@@ -441,7 +441,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the exact Markdown source and revision of an existing vault note. Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
+        description = "Read the exact Markdown source and revision of an existing vault note (or the text of a .csv sheet). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_note(
@@ -506,7 +506,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, and saved bases (kind base, .base files; evaluate them with query_base). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
+        description = "List the direct children of a vault folder: subfolders first, then Markdown notes with title, revision, size, updated date, and archived flag, saved bases (kind base, .base files; evaluate them with query_base), and sheets (kind sheet, .csv files; read_note and edit_note work on them as text). Expand folders one call at a time to build a tree. Hidden entries are skipped. Pass next_cursor to continue; it marks a position, so concurrent changes do not expire it.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_notes(
@@ -807,7 +807,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Replace a UTF-8 byte range in an existing test-vault note. A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit. search_index tells whether hybrid search already has vectors for the note; search always reads the saved text, and pending passages only make the next hybrid search slower.",
+        description = "Replace a UTF-8 byte range in an existing test-vault note or .csv sheet. A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit. search_index tells whether hybrid search already has vectors for the note; search always reads the saved text, and pending passages only make the next hybrid search slower.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

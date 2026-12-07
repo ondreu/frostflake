@@ -19,6 +19,8 @@ type Exports = {
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_query_base(ptr: number, len: number): number;
+  pkm_sheet(ptr: number, len: number): number;
+  pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
 };
 
 export type EditResult =
@@ -51,7 +53,7 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-import type { BaseResult, Patch, Properties, PropertyEdit, Unit } from "../../../packages/ui/src/host.ts";
+import type { BaseResult, Patch, Properties, PropertyEdit, SheetGrid, Unit } from "../../../packages/ui/src/host.ts";
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
@@ -74,6 +76,10 @@ export type Core = {
    * is the local wall-clock time. Throws `{message}` in words.
    */
   queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[]): BaseResult;
+  /** A sheet's grid (CSV text), or `{error}` in words. */
+  sheet(source: string): SheetGrid;
+  /** One byte patch for a cell edit, or null when nothing changes; throws `{message}`. */
+  planCellEdit(source: string, row: number, column: number, value: string): Patch | null;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -158,6 +164,18 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: output?.message ?? "The base could not be evaluated." };
       return output as BaseResult;
+    },
+    sheet(source) {
+      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_sheet(ptr, len));
+      if (status !== 0) return { error: "The sheet is not valid UTF-8." };
+      return JSON.parse(new TextDecoder().decode(result())) as SheetGrid;
+    },
+    planCellEdit(source, row, column, value) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ row, column, value }))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_cell_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
   };
 }

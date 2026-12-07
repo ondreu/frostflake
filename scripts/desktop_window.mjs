@@ -210,7 +210,30 @@ try {
   assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "aliases", "status", "tags", "updated"]);
   assert.deepEqual(await files(vault), original);
 
+  // A CSV file opens as a grid (the core's sheet_grid command); a cell edit
+  // through the keyboard is one patch (plan_cell_edit), every other byte kept.
+  const sheetPath = "Data/Parts.csv";
+  const sheetText = "\ufeffItem;Qty;Note\r\nValve;2;\"Use \"\"new\"\" seals\"\r\nPump;1;\r\n";
+  await mkdir(join(vault, "Data"));
+  await writeFile(join(vault, sheetPath), encode(sheetText));
+  await window.type(await window.css("form.open-note input"), sheetPath);
+  await window.click(await window.button("Open"));
+  await window.until("return document.querySelector('[role=grid][aria-label=Sheet]') !== null");
+  assert.equal(await window.run("return document.querySelector('[data-row=\"1\"][data-column=\"2\"]').textContent"), 'Use "new" seals');
+  const target = await window.css('[data-row="2"][data-column="2"]');
+  await window.click(target);
+  await window.type(target, "\uE007");
+  const field = await window.css("input[aria-label='Cell C3']");
+  await window.type(field, "Spare; check\uE007");
+  await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+  assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
+  const { ok: plan } = await window.invoke("plan_cell_edit", { source: "a,b\n", row: 0, column: 1, value: "x,y" });
+  assert.deepEqual(JSON.parse(plan), { start_byte: 2, end_byte: 3, replacement: '"x,y"' });
+  await rm(join(vault, "Data"), { recursive: true });
+  assert.deepEqual(await files(vault), original);
+
   // Open the BOM and CRLF note and replace a selected range with typed English text.
+  await window.clear(await window.css("form.open-note input"));
   await window.type(await window.css("form.open-note input"), DAILY);
   await window.click(await window.button("Open"));
   await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");

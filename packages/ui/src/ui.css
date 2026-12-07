@@ -402,6 +402,14 @@ button.pill-status:hover:not(:disabled) { background: var(--panel-3); filter: no
 .base-grid td[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .base-grid tbody tr:hover td, .base-grid tbody tr:hover th[scope="row"] { background: var(--accent-softer); }
 .base-grid tr.base-group th { background: var(--panel-2); color: var(--ink-2); font-weight: 600; }
+.sheet-grid { width: auto; min-width: 100%; }
+.sheet-grid th.sheet-letter, .sheet-grid th.sheet-corner { text-align: center; min-width: 3em; }
+.sheet-grid th.sheet-number { position: sticky; left: 0; background: var(--panel-2); color: var(--muted); font-weight: 500; font-size: .86em; text-align: right; min-width: 3em; }
+.sheet-grid td, .sheet-grid tr.sheet-head th[data-row] { border-right: 1px solid var(--line); min-width: 6em; cursor: cell; }
+.sheet-grid tr.sheet-head th[data-row] { position: static; color: var(--ink); background: var(--panel); font-weight: 600; font-size: 1em; }
+.sheet-grid [aria-selected="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sheet-grid .sheet-new { background: transparent; }
+.sheet-grid tbody tr:last-child .sheet-new, .sheet-grid .sheet-new { color: var(--muted); }
 .base-group-count { margin-left: 8px; color: var(--faint); font-weight: 400; }
 .base-open { display: inline-flex; align-items: center; gap: 6px; background: none; padding: 0; color: var(--ink); min-height: 0; }
 .base-open:hover { color: var(--accent-ink); }

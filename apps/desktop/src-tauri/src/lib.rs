@@ -210,6 +210,20 @@ fn plan_property_edit(source: String, request: String) -> Result<String, String>
     pkm_retrieval::metadata::frontmatter_edit_json(&source, &request).map_err(str::to_owned)
 }
 
+/// A sheet (CSV text) as a grid: JSON `{"delimiter", "rows"}` or
+/// `{"error"}` in words.
+#[tauri::command]
+fn sheet_grid(source: String) -> String {
+    pkm_core::sheet::sheet_json(&source)
+}
+
+/// Plans one cell edit as a byte patch (JSON, `null` for no change, or
+/// `{"error"}`); the grid writes it with `edit_note`.
+#[tauri::command]
+fn plan_cell_edit(source: String, row: usize, column: usize, value: String) -> String {
+    pkm_core::sheet::cell_edit_json(&source, row, column, &value)
+}
+
 /// Evaluates a base over the notes this session may read: the `.base` file
 /// at `base`, or the automatic base. `now_ms` and `utc_offset_minutes` come
 /// from the window, so dates follow the user's clock.
@@ -362,6 +376,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_folder,
         note_properties,
         plan_property_edit,
+        sheet_grid,
+        plan_cell_edit,
         query_base,
         sync_status,
         sync_conflicts

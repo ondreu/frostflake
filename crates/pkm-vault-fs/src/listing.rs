@@ -36,6 +36,11 @@ pub enum ListEntry {
         path: String,
         name: String,
     },
+    /// A sheet (`.csv` file), read and edited as text like a note.
+    Sheet {
+        path: String,
+        name: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -67,6 +72,12 @@ fn is_base(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("base"))
+}
+
+pub(crate) fn is_sheet(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
 }
 
 /// Sort key: folders before notes, then by name.
@@ -135,7 +146,9 @@ impl Vault {
             let is_folder = file_type.is_dir();
             let wanted = match kind {
                 ListKind::All => {
-                    is_folder || (file_type.is_file() && (is_markdown(name) || is_base(name)))
+                    is_folder
+                        || (file_type.is_file()
+                            && (is_markdown(name) || is_base(name) || is_sheet(name)))
                 }
                 ListKind::Folders => is_folder,
                 ListKind::Notes => file_type.is_file() && is_markdown(name),
@@ -160,7 +173,7 @@ impl Vault {
         if !required.is_empty() {
             children.retain(|(_, is_folder, name)| {
                 *is_folder
-                    || !is_base(name)
+                    || is_markdown(name)
                         && load_note(&directory, name.as_ref()).is_ok_and(|(note, _)| {
                             let tags = pkm_retrieval::metadata::tags(note.source());
                             required.iter().all(|tag| tags.contains(tag))
@@ -188,6 +201,13 @@ impl Vault {
             }
             if is_base(name) {
                 entries.push(ListEntry::Base {
+                    path,
+                    name: name.clone(),
+                });
+                continue;
+            }
+            if is_sheet(name) {
+                entries.push(ListEntry::Sheet {
                     path,
                     name: name.clone(),
                 });
@@ -260,7 +280,8 @@ mod tests {
             .map(|entry| match entry {
                 ListEntry::Folder { path, .. }
                 | ListEntry::Note { path, .. }
-                | ListEntry::Base { path, .. } => path.as_str(),
+                | ListEntry::Base { path, .. }
+                | ListEntry::Sheet { path, .. } => path.as_str(),
             })
             .collect();
         assert_eq!(paths, ["Archive", "Research", "top.md"]);
@@ -320,7 +341,8 @@ mod tests {
             .map(|entry| match entry {
                 ListEntry::Folder { name, .. }
                 | ListEntry::Note { name, .. }
-                | ListEntry::Base { name, .. } => name.as_str(),
+                | ListEntry::Base { name, .. }
+                | ListEntry::Sheet { name, .. } => name.as_str(),
             })
             .collect();
         assert_eq!(names, ["Deep", "tagged.md"]);

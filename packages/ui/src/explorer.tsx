@@ -96,7 +96,7 @@ export function Explorer({ host, current, open, refresh = 0, disabled }: {
           <li key={entry.path}>
             <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path}
               disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }} onClick={() => open(entry.path)}>
-              <Icon name={entry.kind === "base" ? "table" : "file"} /><span>{entry.name.replace(/\.(md|base)$/i, "")}</span>
+              <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table" : "file"} /><span>{entry.name.replace(/\.(md|base|csv)$/i, "")}</span>
             </button>
           </li>
         ))}

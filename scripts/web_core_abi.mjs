@@ -75,6 +75,16 @@ const edited = new TextDecoder().decode(propBytes.subarray(0, plan.start_byte)) 
   + new TextDecoder().decode(propBytes.subarray(plan.end_byte));
 assert.equal(edited, propNote.replace("count: 3", "count: 4"));
 assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set: { "": 1 } })), [5, { code: "invalid_key" }]);
+// Sheets: the grid and a cell edit planned as one patch, quoted as needed.
+const csv = "\ufeffItem;Note\r\nPump;\r\n";
+assert.deepEqual(callRaw("pkm_sheet", csv), [0, { delimiter: ";", rows: [["Item", "Note"], ["Pump", ""]] }]);
+const [cellCode, cell] = callRaw("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 1, value: "a; b" }));
+assert.equal(cellCode, 0);
+const csvBytes = new TextEncoder().encode(csv);
+assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(csvBytes.subarray(0, cell.start_byte)) + cell.replacement
+  + new TextDecoder().decode(csvBytes.subarray(cell.end_byte)), csv.replace("Pump;", "Pump;\"a; b\""));
+assert.deepEqual(callRaw("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 0, value: "Pump" })), [0, null]);
+assert.equal(callRaw("pkm_cell_edit", csv, "{}")[0], 5);
 // Bases: the golden requests give the same JSON as the native build.
 const baseRequests = JSON.parse(readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases_requests.json", import.meta.url), "utf8"));
 const baseResults = baseRequests.map((request) => {
@@ -86,4 +96,4 @@ assert.equal(`${baseResults.join("\n")}\n`,
   readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases.json", import.meta.url), "utf8"),
   "WASM base results differ from the native golden JSON");
 assert.deepEqual(callRaw("pkm_query_base", JSON.stringify({ base: "filters: [\n", now_ms: 0, notes: [] }))[0], 5);
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits; no imports");

@@ -4,9 +4,11 @@ import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
 import { Explorer } from "./explorer";
+import { isSheet } from "./grid";
 import { Icon } from "./icons";
 import { Preview } from "./preview";
 import { Shell } from "./shell";
+import { SheetView } from "./sheet";
 import type { SettingsSection } from "./settings";
 
 export type PanelContext = {
@@ -41,7 +43,7 @@ export type EditorProps = {
 const RECENT = 8;
 
 function noteName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+  return (path.split("/").pop() ?? path).replace(/\.(md|csv)$/i, "");
 }
 
 export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, settings }: EditorProps) {
@@ -220,7 +222,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
                 <Icon name="refresh" /><span className="visually-hidden">Reload latest version</span>
               </button>
               <div className="seg" role="group" aria-label="View">
-                <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>Preview</button>
+                <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>{isSheet(note.path) ? "Grid" : "Preview"}</button>
                 <button type="button" aria-pressed={view === "source"} onClick={() => setView("source")}>Source</button>
               </div>
             </>
@@ -252,7 +254,11 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
             )}
             <h1>{noteName(note.path)}</h1>
           </header>
-          {view === "preview" && (
+          {view === "preview" && isSheet(note.path) && (
+            <SheetView key={note.path} host={host} note={note} canWrite={canWrite}
+              onNote={setNote} onStatus={setStatus} />
+          )}
+          {view === "preview" && !isSheet(note.path) && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} openPath={(next) => void openPath(next)} />
           )}

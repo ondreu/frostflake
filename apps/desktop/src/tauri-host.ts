@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BaseResult, FolderPage, NoteHost, Patch, Properties, Snapshot, Unit } from "../../../packages/ui/src/host";
+import type { BaseResult, FolderPage, NoteHost, Patch, Properties, SheetGrid, Snapshot, Unit } from "../../../packages/ui/src/host";
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -16,6 +16,12 @@ export const tauriHost: NoteHost = {
     base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),
   }),
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
+  sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
+  async planCellEdit(source, row, column, value) {
+    const plan = JSON.parse(await invoke<string>("plan_cell_edit", { source, row, column, value }));
+    if (plan?.error) throw { message: plan.error };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
   async planPropertyEdit(source, edit) {
     let json: string;
     try {

@@ -59,6 +59,12 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     async properties(source) {
       return core.properties(source);
     },
+    async sheet(source) {
+      return core.sheet(source);
+    },
+    async planCellEdit(source, row, column, value) {
+      return core.planCellEdit(source, row, column, value);
+    },
     async planPropertyEdit(source, edit) {
       return core.planPropertyEdit(source, edit);
     },
