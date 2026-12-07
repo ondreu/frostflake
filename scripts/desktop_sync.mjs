@@ -112,7 +112,7 @@ async function openNote(window, path) {
   await window.call("POST", `/element/${input}/clear`, {});
   await window.type(input, path);
   await window.click(await window.button("Open"));
-  await window.until("return document.querySelector('.note-header h2')?.textContent === arguments[0]"
+  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]"
     + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
   // The byte-range tools live in the source view.
   await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
@@ -235,7 +235,7 @@ try {
   assert.deepEqual(await readFile(join(desktop, copy)), desktopVersion);
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
   await window.click(await window.css(".sync-conflicts li button"));
-  await window.until("return document.querySelector('.note-header h2')?.textContent === arguments[0]", copy);
+  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]", copy);
   syncLaptop();
   assert.deepEqual(await files(desktop), await files(laptop));
 

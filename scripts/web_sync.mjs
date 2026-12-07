@@ -36,6 +36,12 @@ const dist = join(root, "apps/web/dist");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/** Fills the sync form field by field, as a user would (no JSON). */
+async function fillSync(page, settings) {
+  const labels = { server: "Server address", vault_id: "Vault ID", device: "Device name", token: "Device token", key: "Vault key" };
+  for (const [name, label] of Object.entries(labels)) await page.getByLabel(label).fill(settings[name]);
+}
+
 async function until(what, check, timeoutMs = 20_000) {
   const end = Date.now() + timeoutMs;
   for (;;) {
@@ -158,9 +164,13 @@ try {
   const storage = await until("the app", () => tab.evaluate(() => window.pkmSpike &&
     { kind: window.pkmSpike.store.kind, reason: window.pkmSpike.fallbackReason }));
   assert.equal(storage.kind, "opfs", `sync needs OPFS; this browser fell back: ${storage.reason}`);
-  await tab.locator(".sync-settings").fill(JSON.stringify({
-    server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key,
-  }));
+  // The form says what is missing or wrong, in words.
+  await tab.getByRole("button", { name: "Start sync" }).click();
+  assert.equal(await tab.getByRole("alert").textContent(), "Enter the server address, vault id, device token, vault key.");
+  await fillSync(tab, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key: "abc" });
+  await tab.getByRole("button", { name: "Start sync" }).click();
+  assert.equal(await tab.getByRole("alert").textContent(), "The vault key is 64 characters, digits and the letters a to f.");
+  await fillSync(tab, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key });
   await tab.getByRole("button", { name: "Start sync" }).click();
   const status = () => tab.evaluate(() => window.pkmSpike.sync?.current() ?? null);
   const browserFiles = () => tab.evaluate(async () => {
@@ -263,9 +273,7 @@ try {
   const second = await context.newPage();
   second.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
   await second.goto(`${origin}/`);
-  await second.locator(".sync-settings").fill(JSON.stringify({
-    server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key,
-  }));
+  await fillSync(second, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key });
   await second.getByRole("button", { name: "Start sync" }).click();
   const secondStatus = () => second.evaluate(() => window.pkmSpike.sync?.current() ?? null);
   await until("the second tab waiting", async () => (await secondStatus())?.other_tab === true);

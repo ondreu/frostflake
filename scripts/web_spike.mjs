@@ -131,7 +131,7 @@ const replacementField = (page) => page.getByLabel("Replacement");
 // Opens a note in the given view: "source" (the byte-range tools) or "preview".
 async function openNote(page, path, view = "source") {
   await page.getByRole("button", { name: path, exact: true }).click();
-  await page.getByRole("heading", { name: path, exact: true }).waitFor();
+  await page.locator(`.note-header[data-path="${path}"]`).waitFor();
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
   const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : "Preview" });
   if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();

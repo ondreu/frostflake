@@ -10,19 +10,45 @@ import { loadCore } from "./core.ts";
 import { OpfsStore, openStore, type NoteStore } from "./storage.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
 
-/** Provisional sync settings and status until the designed UI replaces it. */
+const SYNC_FIELDS: { name: keyof SyncSettings; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
+  { name: "server", label: "Server address", hint: "The address of your sync server.", placeholder: "https://sync.example.com" },
+  { name: "vault_id", label: "Vault ID", hint: "From the server's add-device step." },
+  { name: "device", label: "Device name", hint: "How this browser appears to your other devices.", placeholder: "Browser" },
+  { name: "token", label: "Device token", hint: "From the server's add-device step.", secret: true },
+  { name: "key", label: "Vault key", hint: "The vault's 64-character key from one of your devices.", secret: true },
+];
+
+/** Why the settings cannot start sync, in words; null when they can. */
+function syncProblem(settings: SyncSettings): string | null {
+  const missing = SYNC_FIELDS.filter((field) => !settings[field.name].trim()).map((field) => field.label.toLowerCase());
+  if (missing.length) return `Enter the ${missing.join(", ")}.`;
+  if (!/^https?:\/\/\S+$/i.test(settings.server.trim())) return "The server address starts with https:// (or http:// on this computer).";
+  if (!/^[0-9a-f]{64}$/i.test(settings.key.trim())) return "The vault key is 64 characters, digits and the letters a to f.";
+  return null;
+}
+
+const SYNC_STATES: Record<SyncStatus["state"], string> = {
+  starting: "Starting…", syncing: "Syncing…", idle: "Up to date", retrying: "Offline, retrying", stopped: "Stopped",
+};
+
+/** Sync with a server: a form, then the state in words. */
 function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSync) => void }) {
-  const [settings, setSettings] = useState("");
+  const [settings, setSettings] = useState<SyncSettings>({ server: "", vault_id: "", device: "Browser", token: "", key: "" });
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [message, setMessage] = useState("");
   if (!(store instanceof OpfsStore)) {
-    return <section className="vault-panel"><h2>Sync</h2><p>Sync needs OPFS in this browser.</p></section>;
+    return <section className="vault-panel"><h2>Sync</h2><p>Sync needs this browser's private file storage (OPFS), which it does not offer here.</p></section>;
   }
   async function start() {
+    const trimmed = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.trim()])) as SyncSettings;
+    const problem = syncProblem(trimmed);
+    if (problem) {
+      setMessage(problem);
+      return;
+    }
     try {
-      const parsed = JSON.parse(settings) as SyncSettings;
-      const sync = new WebSync(parsed, workerRunner({
-        vault: (store as OpfsStore).name, state: `vault-${parsed.vault_id}`, maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+      const sync = new WebSync(trimmed, workerRunner({
+        vault: (store as OpfsStore).name, state: `vault-${trimmed.vault_id}`, maxFileBytes: DEFAULT_MAX_FILE_BYTES,
       }));
       sync.subscribe(() => setStatus(sync.current()));
       sync.start();
@@ -37,16 +63,22 @@ function SyncPanel({ store, onStart }: { store: NoteStore; onStart: (sync: WebSy
       <h2 id="sync-heading">Sync</h2>
       {status ? (
         <p className="sync-state" role="status" data-state={status.state} data-pending={status.pending}>
-          {status.other_tab ? "Another tab is syncing this vault" : status.state}
+          {status.other_tab ? "Another tab is syncing this vault" : SYNC_STATES[status.state] ?? status.state}
           {status.last_error ? `: ${status.last_error}` : ""}
         </p>
       ) : (
-        <>
-          <label>Settings (JSON: server, vault_id, device, token, key)
-            <textarea className="sync-settings" value={settings} onChange={(event) => setSettings(event.target.value)} />
-          </label>
-          <button type="button" onClick={() => void start()}>Start sync</button>
-        </>
+        <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
+          {SYNC_FIELDS.map((field) => (
+            <label key={field.name}>
+              {field.label}
+              <input type={field.secret ? "password" : field.name === "server" ? "url" : "text"} name={field.name}
+                autoComplete="off" spellCheck={false} placeholder={field.placeholder} value={settings[field.name]}
+                onChange={(event) => setSettings({ ...settings, [field.name]: event.currentTarget.value })} />
+              <small>{field.hint}</small>
+            </label>
+          ))}
+          <button type="submit">Start sync</button>
+        </form>
       )}
       {message && <p role="alert">{message}</p>}
     </section>

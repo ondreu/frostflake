@@ -178,40 +178,48 @@ export function Editor({ host, subtitle, sidebar, panels }: EditorProps) {
           {sidebar?.(context)}
         </>
       )}
-      docHead={note && (
+      docHead={(
         <>
-          <span className="row" aria-current="true" title={note.path}>
-            <Icon name="file" /><span>{noteName(note.path)}</span>
-          </span>
+          {note && (
+            <span className="row" aria-current="true" title={note.path}>
+              <Icon name="file" /><span>{noteName(note.path)}</span>
+            </span>
+          )}
           <span className="grow" />
-          <div className="seg" role="group" aria-label="View">
-            <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>Preview</button>
-            <button type="button" aria-pressed={view === "source"} onClick={() => setView("source")}>Source</button>
-          </div>
+          <p className="status" role="status">{status}</p>
+          {note && (
+            <>
+              <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
+                onClick={() => void loadNote(note.path)}>
+                <Icon name="refresh" /><span className="visually-hidden">Reload latest version</span>
+              </button>
+              <div className="seg" role="group" aria-label="View">
+                <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>Preview</button>
+                <button type="button" aria-pressed={view === "source"} onClick={() => setView("source")}>Source</button>
+              </div>
+            </>
+          )}
         </>
       )}
       context={panels?.(context)}
     >
-      <p className="status" role="status">{status}</p>
-      {recoveryId && <p><a href="#recovery">Review recovery record</a></p>}
+      {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
       {!note && (
         <p className="instruction">Open a note by its path in the sidebar.</p>
       )}
       {note && (
         <section>
-          <div className="meta">
-            <span className="type-badge">Note</span>
-            <span>{note.path}</span>
-            <span className="mono" title="Revision">rev {note.revision.slice(0, 7)}</span>
-          </div>
-          <div className="note-header">
-            <h2>{note.path}</h2>
-            <button type="button" className="secondary" disabled={busy}
-              onClick={() => void loadNote(note.path)}>
-              <span aria-hidden="true"><Icon name="refresh" /></span>Reload latest version
-            </button>
-          </div>
+          <header className="note-header" data-path={note.path}>
+            {note.path.includes("/") && (
+              <p className="crumbs" aria-label="Folder">
+                {note.path.split("/").slice(0, -1).map((folder, index) => (
+                  <span key={index}>{folder}</span>
+                ))}
+              </p>
+            )}
+            <h1>{noteName(note.path)}</h1>
+          </header>
           {view === "preview" && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} openPath={(next) => void openPath(next)} />
