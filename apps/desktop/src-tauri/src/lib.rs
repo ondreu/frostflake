@@ -729,6 +729,7 @@ fn plan_canvas_edit(
         width,
         height,
         text,
+        color: None,
     };
     pkm_core::canvas::card_edit_json(&source, &id, &edit)
 }

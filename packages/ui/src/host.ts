@@ -160,11 +160,13 @@ export type ConflictComparison = {
 /** Where a link leads: a vault path and, optionally, a heading or block in it. */
 export type LinkTarget = { path: string; heading?: string; block?: string };
 
-/** What to change on one canvas card; leave out what stays. */
-export type CanvasCardEdit = { id: string; x?: number; y?: number; width?: number; height?: number; text?: string };
-
 /** A canvas color: a preset "1" to "6" or a hex color like "#FF0000". */
 export type CanvasColor = string;
+
+/** What to change on one canvas card; leave out what stays. `color: null` removes the color. */
+export type CanvasCardEdit = {
+  id: string; x?: number; y?: number; width?: number; height?: number; text?: string; color?: CanvasColor | null;
+};
 
 /** A node to add to a canvas, in JSON Canvas form; the caller chooses the id. */
 export type CanvasNewNode = {
@@ -190,7 +192,9 @@ export type CanvasChange =
   | { op: "add"; node: CanvasNewNode }
   | { op: "remove"; id: string }
   | { op: "connect"; edge: CanvasNewEdge }
-  | { op: "disconnect"; id: string };
+  | { op: "disconnect"; id: string }
+  /** Sets a label or color; `null` removes it, and a missing field stays as it is. */
+  | { op: "edit_edge"; id: string; label?: string | null; color?: CanvasColor | null };
 
 export function errorMessage(error: unknown): string {
   const result = error as CommandError | null;

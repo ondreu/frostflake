@@ -11,7 +11,7 @@
 
 use std::{collections::BTreeSet, fmt};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::sheet::{Patch, json_string};
 
@@ -95,6 +95,9 @@ pub struct CardEdit {
     pub width: Option<f64>,
     pub height: Option<f64>,
     pub text: Option<String>,
+    /// `Some(Some(c))` sets the color (a preset or hex, as for [`NewNode`]);
+    /// `Some(None)` removes the `color` member.
+    pub color: Option<Option<String>>,
 }
 
 /// A side of a node an edge attaches to.
@@ -217,6 +220,14 @@ pub enum CanvasOp {
     Connect { edge: NewEdge },
     /// Removes an edge.
     Disconnect { id: String },
+    /// Sets or removes the label and color of an edge, as [`CardEdit`]
+    /// does for a card: `Some(Some(_))` sets, `Some(None)` removes, `None`
+    /// leaves it.
+    EdgeEdit {
+        id: String,
+        label: Option<Option<String>>,
+        color: Option<Option<String>>,
+    },
 }
 
 /// A list of canvas changes in the JSON form the apps and MCP send:
@@ -259,6 +270,10 @@ pub enum Change {
         /// New Markdown text of a text card.
         #[serde(default)]
         text: Option<String>,
+        /// A preset "1" to "6" or a hex color like "#FF0000" sets the
+        /// color; `null` removes it; a missing field leaves it.
+        #[serde(default, deserialize_with = "nullable")]
+        color: Option<Option<String>>,
     },
     /// Move nodes by an offset. A listed group also moves every node
     /// entirely inside it (nested groups with their contents); each node
@@ -291,6 +306,29 @@ pub enum Change {
         /// The id of the edge to remove.
         id: String,
     },
+    /// Set or remove the label and color of one edge. A string sets the
+    /// value, `null` removes it, and a missing field leaves it as it is.
+    #[serde(rename = "edit_edge")]
+    EdgeEdit {
+        /// The id of the edge to change.
+        id: String,
+        /// The new label, or `null` to remove it.
+        #[serde(default, deserialize_with = "nullable")]
+        label: Option<Option<String>>,
+        /// A preset "1" to "6" or a hex color; `null` removes it.
+        #[serde(default, deserialize_with = "nullable")]
+        color: Option<Option<String>>,
+    },
+}
+
+/// Reads a field that may be `null`: a JSON `null` is `Some(None)`, a
+/// string is `Some(Some(_))`, and a missing field (with `default`) is
+/// `None`. Plain `Option` would read `null` as missing.
+fn nullable<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 impl Change {
@@ -305,6 +343,7 @@ impl Change {
                 width,
                 height,
                 text,
+                color,
             } => CanvasOp::Edit {
                 id,
                 edit: CardEdit {
@@ -313,6 +352,7 @@ impl Change {
                     width,
                     height,
                     text,
+                    color,
                 },
             },
             Self::Move { ids, dx, dy } => CanvasOp::Move { ids, dx, dy },
@@ -322,6 +362,7 @@ impl Change {
             Self::Remove { id } => CanvasOp::Remove { id },
             Self::Connect { edge } => CanvasOp::Connect { edge },
             Self::Disconnect { id } => CanvasOp::Disconnect { id },
+            Self::EdgeEdit { id, label, color } => CanvasOp::EdgeEdit { id, label, color },
         })
     }
 }
@@ -899,16 +940,17 @@ fn inside(inner: [f64; 4], outer: [f64; 4]) -> bool {
 }
 
 /// The pieces that apply `edit` to `node`: each changed value is replaced
-/// where it stands, a missing field is added after the last member.
+/// where it stands, a missing field is added after the last member, and a
+/// removed color takes its member out.
 fn edit_pieces(
     source: &str,
     node: &Value,
     id: &str,
     edit: &CardEdit,
 ) -> Result<Vec<Piece>, CanvasError> {
-    let Value::Object { members, end, .. } = node else {
+    if !matches!(node, Value::Object { .. }) {
         return Err(CanvasError::NodeNotFound(id.to_owned()));
-    };
+    }
     let mut changes: Vec<(&'static str, String)> = Vec::new();
     for (name, value) in [
         ("x", edit.x),
@@ -930,11 +972,35 @@ fn edit_pieces(
         }
         changes.push(("text", json_string(text)));
     }
+    let mut removes = Vec::new();
+    match &edit.color {
+        Some(Some(color)) => {
+            check_color(Some(color))?;
+            changes.push(("color", json_string(color)));
+        }
+        Some(None) => removes.push("color"),
+        None => {}
+    }
+    Ok(object_pieces(source, node, changes, &removes))
+}
 
+/// The pieces that set the members `changes` (name and JSON value) and
+/// remove the members named in `removes` from the object `object`. A set
+/// member is replaced where it stands (when it differs); a missing one is
+/// added after the last member; a removed one goes with its separator.
+fn object_pieces(
+    source: &str,
+    object: &Value,
+    changes: Vec<(&'static str, String)>,
+    removes: &[&str],
+) -> Vec<Piece> {
+    let Value::Object { members, end, .. } = object else {
+        return Vec::new();
+    };
     let mut pieces = Vec::new();
     let mut added = String::new();
     for (name, replacement) in changes {
-        match node.field(name) {
+        match object.field(name) {
             Some(value) => {
                 let (start, end) = (value.start(), value.end());
                 let same = source[start..end] == replacement
@@ -949,18 +1015,65 @@ fn edit_pieces(
             None => added.push_str(&format!(",{}:{replacement}", json_string(name))),
         }
     }
+    // The last member with each removed name, as `field` reads it.
+    let mut removed: Vec<usize> = removes
+        .iter()
+        .filter_map(|name| members.iter().rposition(|member| member.key == *name))
+        .collect();
+    removed.sort_unstable();
+    removed.dedup();
+    pieces.extend(member_removal(members, &removed));
     if !added.is_empty() {
         // After the last member, before the whitespace and closing brace.
         let mut at = end - 1;
         while matches!(source.as_bytes()[at - 1], b' ' | b'\t' | b'\n' | b'\r') {
             at -= 1;
         }
-        if members.is_empty() {
+        // Without members left, the first one takes no separator.
+        if members.len() == removed.len() {
             added.remove(0);
         }
         pieces.push((at, at, added));
     }
-    Ok(pieces)
+    pieces
+}
+
+/// The pieces that remove the members at `indices` (ascending, distinct)
+/// from an object, as [`removal`] does for list entries: a run of removed
+/// members followed by one goes up to that member's key; a run at the end
+/// goes from the value of the member before it.
+fn member_removal(members: &[Member], indices: &[usize]) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    let mut at = 0;
+    while at < indices.len() {
+        let first = indices[at];
+        let mut last = first;
+        while at + 1 < indices.len() && indices[at + 1] == last + 1 {
+            at += 1;
+            last += 1;
+        }
+        at += 1;
+        if last + 1 < members.len() {
+            pieces.push((
+                members[first].key_start,
+                members[last + 1].key_start,
+                String::new(),
+            ));
+        } else if first > 0 {
+            pieces.push((
+                members[first - 1].value.end(),
+                members[last].value.end(),
+                String::new(),
+            ));
+        } else {
+            pieces.push((
+                members[first].key_start,
+                members[last].value.end(),
+                String::new(),
+            ));
+        }
+    }
+    pieces
 }
 
 fn move_pieces(
@@ -1381,6 +1494,26 @@ fn apply(source: &str, op: &CanvasOp) -> Result<String, CanvasError> {
             let edges = canvas.edges()?.ok_or_else(not_found)?;
             let index = index_of(edges, id).ok_or_else(not_found)?;
             removal(edges, &[index])
+        }
+        CanvasOp::EdgeEdit { id, label, color } => {
+            let not_found = || CanvasError::EdgeNotFound(id.clone());
+            let edges = canvas.edges()?.ok_or_else(not_found)?;
+            let index = index_of(edges, id).ok_or_else(not_found)?;
+            let mut changes: Vec<(&'static str, String)> = Vec::new();
+            let mut removes = Vec::new();
+            for (name, value) in [("label", label), ("color", color)] {
+                match value {
+                    Some(Some(text)) => {
+                        if name == "color" {
+                            check_color(Some(text))?;
+                        }
+                        changes.push((name, json_string(text)));
+                    }
+                    Some(None) => removes.push(name),
+                    None => {}
+                }
+            }
+            object_pieces(source, &edges.items()[index], changes, &removes)
         }
     };
     Ok(splice(source, pieces))
@@ -2016,6 +2149,234 @@ mod tests {
         );
     }
 
+    fn edge_edit(id: &str, label: Option<Option<&str>>, color: Option<Option<&str>>) -> CanvasOp {
+        CanvasOp::EdgeEdit {
+            id: id.into(),
+            label: label.map(|label| label.map(str::to_owned)),
+            color: color.map(|color| color.map(str::to_owned)),
+        }
+    }
+
+    /// `object` with one more member, written last.
+    fn with_member(object: &str, member: &str) -> String {
+        object.replacen('}', &format!(",{member}}}"), 1)
+    }
+
+    #[test]
+    fn a_card_color_is_set_changed_and_removed_in_both_layouts() {
+        let set = |color: Option<Option<&str>>| {
+            edit(
+                "a",
+                CardEdit {
+                    color: color.map(|color| color.map(str::to_owned)),
+                    ..CardEdit::default()
+                },
+            )
+        };
+        for layout in [compact, indented] {
+            let source = layout(&[N_A, N_B], &[E_1]);
+            let colored = |color: &str| {
+                layout(
+                    &[&with_member(N_A, &format!("\"color\":\"{color}\"")), N_B],
+                    &[E_1],
+                )
+            };
+            let one = after(&source, &[set(Some(Some("1")))]);
+            assert_eq!(one, colored("1"));
+            let four = after(&one, &[set(Some(Some("4")))]);
+            assert_eq!(four, colored("4"));
+            assert_eq!(after(&four, &[set(Some(None))]), source);
+            // A color that is not last goes with its own separator.
+            let first = layout(
+                &[
+                    r#"{"color":"2","id":"a","type":"text","text":"A","x":0,"y":0,"width":100,"height":50}"#,
+                    N_B,
+                ],
+                &[E_1],
+            );
+            assert_eq!(
+                after(&first, &[set(Some(None))]),
+                layout(&[N_A, N_B], &[E_1])
+            );
+            // Removing an absent color changes nothing.
+            assert_eq!(plan_changes(&source, &[set(Some(None))]).unwrap(), None);
+        }
+        assert_eq!(
+            failure(&compact(&[N_A], &[]), &[set(Some(Some("9")))]),
+            CanvasError::InvalidValue("color")
+        );
+        assert_eq!(
+            failure(&compact(&[N_A], &[]), &[set(Some(Some("#ABC")))]),
+            CanvasError::InvalidValue("color")
+        );
+        assert_eq!(
+            failure(&compact(&[N_A], &[]), &[set(Some(Some("#GGGGGG")))]),
+            CanvasError::InvalidValue("color")
+        );
+        assert!(plan_changes(&compact(&[N_A], &[]), &[set(Some(Some("#AABBCC")))]).is_ok());
+    }
+
+    #[test]
+    fn a_color_removed_from_a_card_with_tab_layout_keeps_the_other_bytes() {
+        let colored = patched(
+            CANVAS,
+            &edit_card(
+                CANVAS,
+                "a",
+                &CardEdit {
+                    color: Some(Some("2".into())),
+                    ..CardEdit::default()
+                },
+            )
+            .unwrap()
+            .unwrap(),
+        );
+        assert_eq!(
+            colored,
+            CANVAS.replacen(
+                "\"extra\":{\"keep\":[1,2]}}",
+                "\"extra\":{\"keep\":[1,2]},\"color\":\"2\"}",
+                1
+            )
+        );
+        let removed = patched(
+            &colored,
+            &edit_card(
+                &colored,
+                "a",
+                &CardEdit {
+                    color: Some(None),
+                    ..CardEdit::default()
+                },
+            )
+            .unwrap()
+            .unwrap(),
+        );
+        assert_eq!(removed, CANVAS);
+    }
+
+    #[test]
+    fn an_edge_label_and_color_are_set_changed_and_removed_in_both_layouts() {
+        const LABELED: &str = r#"{"id":"e3","label":"mid","fromNode":"a","toNode":"b"}"#;
+        for layout in [compact, indented] {
+            let source = layout(&[N_A, N_B], &[E_1]);
+            let labeled = after(&source, &[edge_edit("e1", Some(Some("check")), None)]);
+            assert_eq!(
+                labeled,
+                layout(&[N_A, N_B], &[&with_member(E_1, "\"label\":\"check\"")])
+            );
+            let colored = after(&labeled, &[edge_edit("e1", None, Some(Some("#AABBCC")))]);
+            assert_eq!(
+                colored,
+                layout(
+                    &[N_A, N_B],
+                    &[&with_member(
+                        E_1,
+                        "\"label\":\"check\",\"color\":\"#AABBCC\""
+                    )]
+                )
+            );
+            let relabeled = after(&colored, &[edge_edit("e1", Some(Some("done")), None)]);
+            assert_eq!(
+                relabeled,
+                layout(
+                    &[N_A, N_B],
+                    &[&with_member(
+                        E_1,
+                        "\"label\":\"done\",\"color\":\"#AABBCC\""
+                    )]
+                )
+            );
+            let uncolored = after(&relabeled, &[edge_edit("e1", None, Some(None))]);
+            assert_eq!(
+                uncolored,
+                layout(&[N_A, N_B], &[&with_member(E_1, "\"label\":\"done\"")])
+            );
+            assert_eq!(
+                after(&uncolored, &[edge_edit("e1", Some(None), None)]),
+                source
+            );
+            // A label that is not last goes with its own separator.
+            let middle = layout(&[N_A, N_B], &[LABELED]);
+            assert_eq!(
+                after(&middle, &[edge_edit("e3", Some(None), None)]),
+                layout(&[N_A, N_B], &[r#"{"id":"e3","fromNode":"a","toNode":"b"}"#])
+            );
+            // Removing what is not there changes nothing.
+            assert_eq!(
+                plan_changes(&source, &[edge_edit("e1", Some(None), Some(None))]).unwrap(),
+                None
+            );
+            assert_eq!(
+                plan_changes(&source, &[edge_edit("e1", None, None)]).unwrap(),
+                None
+            );
+        }
+        assert_eq!(
+            failure(
+                &compact(&[N_A, N_B], &[E_1]),
+                &[edge_edit("e1", None, Some(Some("7")))]
+            ),
+            CanvasError::InvalidValue("color")
+        );
+        assert_eq!(
+            failure(
+                &compact(&[N_A, N_B], &[E_1]),
+                &[edge_edit("zz", Some(Some("x")), None)]
+            ),
+            CanvasError::EdgeNotFound("zz".into())
+        );
+        assert_eq!(
+            failure(
+                &compact(&[N_A, N_B], &[]),
+                &[edge_edit("e1", Some(Some("x")), None)]
+            ),
+            CanvasError::EdgeNotFound("e1".into())
+        );
+    }
+
+    #[test]
+    fn the_json_form_tells_null_from_absent() {
+        let card_color = |json: &str| match serde_json::from_str::<Change>(json)
+            .unwrap()
+            .into_op()
+            .unwrap()
+        {
+            CanvasOp::Edit { edit, .. } => edit.color,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(card_color(r#"{"op":"edit","id":"a","x":1}"#), None);
+        assert_eq!(
+            card_color(r#"{"op":"edit","id":"a","color":null}"#),
+            Some(None)
+        );
+        assert_eq!(
+            card_color(r#"{"op":"edit","id":"a","color":"4"}"#),
+            Some(Some("4".into()))
+        );
+        let edge = |json: &str| match serde_json::from_str::<Change>(json)
+            .unwrap()
+            .into_op()
+            .unwrap()
+        {
+            CanvasOp::EdgeEdit { label, color, .. } => (label, color),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(edge(r#"{"op":"edit_edge","id":"e"}"#), (None, None));
+        assert_eq!(
+            edge(r#"{"op":"edit_edge","id":"e","label":null,"color":"2"}"#),
+            (Some(None), Some(Some("2".into())))
+        );
+        assert_eq!(
+            edge(r#"{"op":"edit_edge","id":"e","label":"check"}"#),
+            (Some(Some("check".into())), None)
+        );
+        // Through the whole request too, as the apps and MCP send it.
+        let source = compact(&[N_A, N_B], &[E_1]);
+        let request = r#"{"ops":[{"op":"edit_edge","id":"e1","label":"check"}]}"#;
+        assert!(canvas_changes_json(&source, request).contains("\"replacement\""));
+    }
+
     #[test]
     fn bytes_outside_the_changes_stay() {
         // BOM, CRLF, unknown fields, unusual key order, escapes.
@@ -2512,6 +2873,12 @@ mod tests {
             }
         }
 
+        /// A color change: a set (some valid, some not), or a removal.
+        fn color_change(rng: &mut Rng) -> Option<String> {
+            const COLORS: [&str; 4] = ["1", "4", "#ABCDEF", "9"];
+            rng.chance(70).then(|| rng.pick(&COLORS).to_string())
+        }
+
         const TEXTS: [&str; 5] = [
             "",
             "Pump",
@@ -2642,9 +3009,9 @@ mod tests {
             let fresh = format!("new{serial}");
             // Mostly operations that can apply: an add when there is no
             // node, a connect when there is no edge.
-            let kind = match rng.below(6) {
+            let kind = match rng.below(7) {
                 0 | 1 | 3 | 4 if nodes.is_empty() => 2,
-                5 if edges.is_empty() => 4,
+                5 | 6 if edges.is_empty() => 4,
                 kind => kind,
             };
             match kind {
@@ -2656,6 +3023,7 @@ mod tests {
                         width: rng.chance(30).then(|| maybe_bad(rng, 40.0, 0.0)),
                         height: rng.chance(30).then(|| maybe_bad(rng, 40.0, f64::NAN)),
                         text: rng.chance(15).then(|| rng.pick(&TEXTS).to_string()),
+                        color: rng.chance(10).then(|| color_change(rng)),
                     },
                 },
                 1 => CanvasOp::Move {
@@ -2742,6 +3110,13 @@ mod tests {
                         },
                     }
                 }
+                6 => CanvasOp::EdgeEdit {
+                    id: an_id(rng, &edges, &fresh),
+                    label: rng
+                        .chance(30)
+                        .then(|| rng.chance(70).then(|| rng.pick(&TEXTS).to_string())),
+                    color: rng.chance(15).then(|| color_change(rng)),
+                },
                 _ => CanvasOp::Disconnect {
                     id: an_id(rng, &edges, &fresh),
                 },
@@ -2797,6 +3172,9 @@ mod tests {
                     if edit.text.is_some() && node.get("type") != Some(&json!("text")) {
                         return Err("not_a_text_card");
                     }
+                    if let Some(Some(color)) = &edit.color {
+                        color_ok(&Some(color.clone()))?;
+                    }
                     for (name, value) in numbers {
                         if let Some(value) = value {
                             node.insert(name.into(), json!(value));
@@ -2804,6 +3182,37 @@ mod tests {
                     }
                     if let Some(text) = &edit.text {
                         node.insert("text".into(), json!(text));
+                    }
+                    match &edit.color {
+                        Some(Some(color)) => {
+                            node.insert("color".into(), json!(color));
+                        }
+                        Some(None) => {
+                            node.remove("color");
+                        }
+                        None => {}
+                    }
+                }
+                CanvasOp::EdgeEdit { id, label, color } => {
+                    let edges = doc
+                        .get_mut("edges")
+                        .and_then(Json::as_array_mut)
+                        .ok_or("edge_not_found")?;
+                    let index = position(edges, id).ok_or("edge_not_found")?;
+                    let edge = edges[index].as_object_mut().unwrap();
+                    if let Some(Some(text)) = color {
+                        color_ok(&Some(text.clone()))?;
+                    }
+                    for (name, value) in [("label", label), ("color", color)] {
+                        match value {
+                            Some(Some(text)) => {
+                                edge.insert(name.into(), json!(text));
+                            }
+                            Some(None) => {
+                                edge.remove(name);
+                            }
+                            None => {}
+                        }
                     }
                 }
                 CanvasOp::Move { ids, dx, dy } => {

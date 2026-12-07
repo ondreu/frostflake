@@ -17,6 +17,37 @@ import { errorMessage, type CanvasChange, type NoteHost, type Snapshot } from ".
 // Delete. The shared core plans each change list as one byte patch that
 // touches only those values.
 
+/** The names of the color presets "1" to "6", in order. */
+const PRESET_NAMES = ["Red", "Orange", "Yellow", "Green", "Cyan", "Purple"];
+
+/** A color select: None (null) or a preset. A hex color shows as None. */
+function ColorField({ color, onChange }: { color: string | undefined; onChange: (color: string | null) => void }) {
+  return (
+    <label className="canvas-field">
+      Color
+      <select aria-label="Color" value={/^[1-6]$/.test(color ?? "") ? color : ""}
+        onChange={(event) => onChange(event.currentTarget.value || null)}>
+        <option value="">None</option>
+        {PRESET_NAMES.map((name, index) => <option key={name} value={String(index + 1)}>{name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+/** A label input that saves on Enter or when it loses focus. */
+function LabelField({ label, onSave }: { label: string; onSave: (label: string) => void }) {
+  const [text, setText] = useState(label);
+  useEffect(() => setText(label), [label]);
+  return (
+    <label className="canvas-field">
+      Label
+      <input aria-label="Label" value={text} onChange={(event) => setText(event.currentTarget.value)}
+        onBlur={() => { if (text !== label) onSave(text); }}
+        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
+    </label>
+  );
+}
+
 type View = { scale: number; x: number; y: number };
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -330,6 +361,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
 
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
   const { edges, problems } = parsed.canvas;
+  const selectedNode = selected?.kind === "node" ? byId.get(selected.id) : undefined;
+  const selectedEdge = selected?.kind === "edge" ? edges.find((edge) => edge.id === selected.id) : undefined;
 
   const finishText = (commit: boolean) => {
     const current = editing;
@@ -425,6 +458,18 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
               onClick={() => setConnecting(connecting ? null : selected?.kind === "node" ? selected.id : null)}>
               Connect
             </button>
+            {selectedNode && (
+              <ColorField color={selectedNode.color}
+                onChange={(color) => save([{ op: "edit", id: selectedNode.id, color }])} />
+            )}
+            {selectedEdge && (
+              <>
+                <ColorField color={selectedEdge.color}
+                  onChange={(color) => save([{ op: "edit_edge", id: selectedEdge.id, color }])} />
+                <LabelField key={selectedEdge.id} label={selectedEdge.label ?? ""}
+                  onSave={(label) => save([{ op: "edit_edge", id: selectedEdge.id, label: label === "" ? null : label }])} />
+              </>
+            )}
             <button type="button" disabled={!selected} onClick={() => selected && remove(selected)}>Delete</button>
           </div>
         )}

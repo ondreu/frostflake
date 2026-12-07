@@ -613,6 +613,21 @@ async function scenario(kind, url, workspace) {
   onCanvas = JSON.parse(await storedCanvas());
   assert.deepEqual(onCanvas.edges.map((edge) => [edge.fromNode, edge.toNode]), [["t", "f"], [added.id, "t"]]);
   assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
+  // A connection gets a label and a card a color from the toolbar; the file
+  // keeps its layout.
+  await board.locator('.canvas-edge[data-id="e"]').focus();
+  await board.getByLabel("Label", { exact: true }).fill("check");
+  await board.getByLabel("Label", { exact: true }).press("Enter");
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
+  onCanvas = JSON.parse(await storedCanvas());
+  assert.equal(onCanvas.edges.find((edge) => edge.id === "e").label, "check");
+  assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
+  await board.locator('.canvas-node[data-id="t"]').focus();
+  await board.getByLabel("Color", { exact: true }).selectOption("4");
+  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
+  onCanvas = JSON.parse(await storedCanvas());
+  assert.equal(onCanvas.nodes.find((node) => node.id === "t").color, "4");
+  assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
   // Delete removes a focused connection, then a focused card with its connections.
   await board.locator('.canvas-edge[data-id="e"]').focus();
   await page.keyboard.press("Delete");

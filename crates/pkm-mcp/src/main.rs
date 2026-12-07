@@ -950,6 +950,7 @@ impl Server {
                 width: input.width,
                 height: input.height,
                 text: input.text,
+                color: None,
             };
             vault
                 .edit_canvas_card(

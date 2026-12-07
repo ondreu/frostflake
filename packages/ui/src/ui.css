@@ -480,6 +480,8 @@ svg.graph { width: 100%; flex: 1; min-height: 420px; max-height: 78vh; backgroun
 
 /* JSON Canvas, read-only: cards placed by the file, panned and zoomed. */
 .canvas-view { display: flex; flex-direction: column; gap: 10px; height: 100%; }
+.canvas-field { display: flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 12px; }
+.canvas-field input { width: 9em; font: inherit; }
 .canvas-frame { position: relative; overflow: hidden; flex: 1; min-height: max(420px, 62vh); max-height: 78vh;
   background: var(--panel-2); border-radius: 16px; cursor: grab; touch-action: none; outline: none;
   background-image: radial-gradient(var(--line-2, var(--line)) 1px, transparent 1px); background-size: 22px 22px; }
