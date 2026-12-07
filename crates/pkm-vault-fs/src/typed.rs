@@ -220,20 +220,70 @@ impl Vault {
 
 /// Where the apps and MCP look for a vault's profile when none is named:
 /// app configuration outside the vault (`PKM_PROFILE_DIR`, else
-/// `$XDG_CONFIG_HOME/rust-pkm/profiles`, `~/.config/rust-pkm/profiles`, or
-/// `%APPDATA%\rust-pkm\profiles`), in a file named by the vault's ID.
+/// `profiles` in [`app_config_dir`]), in a file named by the vault's ID.
 pub fn default_profile_path(vault: &Path) -> Option<PathBuf> {
-    let dir = env_dir("PKM_PROFILE_DIR")
-        .or_else(|| env_dir("XDG_CONFIG_HOME").map(|dir| dir.join("rust-pkm/profiles")))
-        .or_else(|| env_dir("HOME").map(|dir| dir.join(".config/rust-pkm/profiles")))
-        .or_else(|| env_dir("APPDATA").map(|dir| dir.join("rust-pkm").join("profiles")))?;
+    let dir =
+        env_dir("PKM_PROFILE_DIR").or_else(|| app_config_dir().map(|dir| dir.join("profiles")))?;
     Some(dir.join(format!("{}.json", crate::vault_id(vault))))
+}
+
+/// The app's configuration folder, outside every vault, shared by the apps
+/// and MCP: `PKM_CONFIG_DIR` (tests point it at a private folder), else
+/// `$XDG_CONFIG_HOME/rust-pkm`, `~/.config/rust-pkm`, or
+/// `%APPDATA%\rust-pkm`.
+pub fn app_config_dir() -> Option<PathBuf> {
+    config_dir_from(env_dir)
+}
+
+fn config_dir_from(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    var("PKM_CONFIG_DIR")
+        .or_else(|| var("XDG_CONFIG_HOME").map(|dir| dir.join("rust-pkm")))
+        .or_else(|| var("HOME").map(|dir| dir.join(".config/rust-pkm")))
+        .or_else(|| var("APPDATA").map(|dir| dir.join("rust-pkm")))
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod config_dir_tests {
+    use super::*;
+
+    #[test]
+    fn pkm_config_dir_comes_before_the_platform_folders() {
+        let vars = |set: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| PathBuf::from(value))
+            }
+        };
+        const ALL: [(&str, &str); 3] = [
+            ("PKM_CONFIG_DIR", "/tmp/test-config"),
+            ("XDG_CONFIG_HOME", "/home/a/.xdg"),
+            ("HOME", "/home/a"),
+        ];
+        assert_eq!(
+            config_dir_from(vars(&ALL)),
+            Some(PathBuf::from("/tmp/test-config"))
+        );
+        assert_eq!(
+            config_dir_from(vars(&ALL[1..])),
+            Some(PathBuf::from("/home/a/.xdg/rust-pkm"))
+        );
+        assert_eq!(
+            config_dir_from(vars(&ALL[2..])),
+            Some(PathBuf::from("/home/a/.config/rust-pkm"))
+        );
+        assert_eq!(
+            config_dir_from(vars(&[("APPDATA", "C:/Users/a/AppData/Roaming")])),
+            Some(PathBuf::from("C:/Users/a/AppData/Roaming/rust-pkm"))
+        );
+        assert_eq!(config_dir_from(vars(&[])), None);
+    }
 }
 
 /// Reads and checks a profile file (JSON).

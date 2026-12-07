@@ -548,3 +548,26 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .device-contact, .device-added { grid-column: 1; color: var(--ink-2); font-size: 13px; }
 .device-list li[data-active] .device-contact { color: var(--accent-ink); }
 .device-fingerprint { grid-column: 2; grid-row: 1; color: var(--muted); font-family: var(--mono, monospace); font-size: 11px; }
+
+/* The welcome screen: open or create a vault. */
+.welcome { min-height: 100vh; display: grid; align-content: start; justify-items: center; gap: 18px; padding: 56px 20px; background: var(--bg); }
+.welcome-head { text-align: center; }
+.welcome-head h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; }
+.welcome-head p { margin: 4px 0 0; color: var(--muted); }
+.welcome-card { width: min(560px, 100%); display: grid; gap: 14px; padding: 22px; border-radius: var(--r-panel); background: var(--panel); box-shadow: 0 1px 3px rgba(30, 28, 24, .07); }
+.welcome-card h2 { margin: 0; font-size: 16px; }
+.welcome-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.welcome-vaults { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.welcome-vaults li { display: flex; gap: 6px; align-items: stretch; }
+.welcome-vault { flex: 1; height: auto; display: grid; gap: 2px; justify-content: stretch; justify-items: start; padding: 9px 14px; border-radius: var(--r-ctrl); text-align: left; background: var(--panel-2); color: var(--ink); }
+.welcome-vaults li > .ghost { align-self: center; }
+.welcome-vault small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.welcome-vault-name { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.welcome-badge { padding: 1px 7px; border-radius: var(--pill); background: var(--panel-3); color: var(--muted); font-size: 11px; font-weight: 550; }
+.welcome-where { display: grid; gap: 6px; justify-items: start; }
+.welcome-label { font-size: 11.5px; font-weight: 550; color: var(--ink-2); }
+.welcome-where code { overflow-wrap: anywhere; }
+.welcome-profile { margin: 0; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: var(--r-card); display: grid; gap: 12px; }
+.welcome-profile legend { padding: 0 4px; font-size: 12px; font-weight: 600; }
+.welcome-slider input[type="range"] { padding: 0; accent-color: var(--accent); }
+.welcome-slider strong { font-weight: 600; color: var(--ink); }

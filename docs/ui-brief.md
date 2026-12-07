@@ -36,6 +36,12 @@ copy in English and keep it ready for translation (Czech later).
   and structure (plain notes to templates with required metadata). Presets
   only move the sliders. Changing it later in settings never moves files;
   a separate, previewed migration does.
+- Built on the desktop (December 7): the welcome screen when no vault is
+  open (recent vaults with a Read-only badge for folders from other apps,
+  Create a vault with the name, the folder, and the profile step, and Open
+  a folder), shared through a `VaultHost` interface for web and Android.
+  Still to come: switching vaults from inside the app, sync setup, and the
+  recovery kit step.
 
 ### Main layout
 - Sidebar: folder tree (create, rename, move, delete), favorites or recent

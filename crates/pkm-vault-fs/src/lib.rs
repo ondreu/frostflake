@@ -70,8 +70,8 @@ pub use search::{
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
 pub use typed::{
-    NoteTypeInfo, NoteTypes, PropertyDefault, default_profile_path, find_profile, profile_hash,
-    read_profile, resolve_now, time_zone_of,
+    NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir, default_profile_path, find_profile,
+    profile_hash, read_profile, resolve_now, time_zone_of,
 };
 pub use vector_store::default_index_dir;
 
