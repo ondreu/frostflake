@@ -104,7 +104,9 @@ fn reads_stay_inside_the_read_scope() {
         .entries
         .iter()
         .map(|entry| match entry {
-            ListEntry::Folder { path, .. } | ListEntry::Note { path, .. } => path.as_str(),
+            ListEntry::Folder { path, .. }
+            | ListEntry::Note { path, .. }
+            | ListEntry::Base { path, .. } => path.as_str(),
         })
         .collect();
     assert_eq!(names, ["Projects"]);
