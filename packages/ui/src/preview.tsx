@@ -674,7 +674,10 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
   const shown = (list: Unit[]) => list
     .filter((unit) => unit.kind !== "bom" && unit.kind !== "blank")
     .map((unit) => (
-      <div key={`${unit.start}:${unit.hash}`} className={`unit k-${unit.kind}`} data-unit={unit.kind}
+      // A table keeps its key when its cells change: a save of the table must
+      // not remount the cell editor that is open in it and drop its text.
+      <div key={unit.kind === "table" ? String(unit.start) : `${unit.start}:${unit.hash}`}
+        className={`unit k-${unit.kind}`} data-unit={unit.kind}
         data-start={unit.start} tabIndex={editable(unit) ? 0 : undefined}
         title={editable(unit) ? "Click to edit" : undefined}
         onClick={editable(unit) ? (event) => clickUnit(unit, event) : undefined}

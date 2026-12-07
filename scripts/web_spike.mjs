@@ -147,14 +147,18 @@ async function openNote(page, path, view = "source") {
 
 // Waits until the stored note has exactly these bytes.
 async function waitForBytes(page, path, expected) {
-  const wanted = Array.from(expected);
-  await page.waitForFunction(async ([path, wanted]) => {
-    const bytes = Array.from((await window.pkmSpike.store.read(path)).bytes);
-    return bytes.length === wanted.length && bytes.every((byte, i) => byte === wanted[i]);
-  }, [path, wanted], { timeout: 10_000 }).catch(async (error) => {
-    const actual = Buffer.from((await exportStore(page))[path]).toString("utf8");
-    throw new Error(`${path} is ${JSON.stringify(actual)}, expected ${JSON.stringify(Buffer.from(expected).toString("utf8"))}: ${error.message}`);
-  });
+  // page.waitForFunction does not await a Promise returned by its predicate
+  // (a Promise is truthy), so the store is polled from Node instead.
+  const wanted = Buffer.from(expected);
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const actual = Buffer.from(await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.read(path)).bytes), path));
+    if (actual.equals(wanted)) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`${path} is ${JSON.stringify(actual.toString("utf8"))}, expected ${JSON.stringify(wanted.toString("utf8"))}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 // The live preview: click a unit, type, finish with Escape.
@@ -886,6 +890,36 @@ async function scenario(kind, url, workspace) {
   await tableView.getByRole("button", { name: "Close" }).click();
   await tableView.waitFor({ state: "detached" });
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  // A save that lands while the next cell is open redraws the table, and the
+  // text typed in that cell is kept. The store write is held until the text
+  // is typed, so the order does not depend on timing.
+  const GATED = "Data/Table saves.md";
+  const gatedText = "# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n| Valve | 2 |\r\n| Pump | 1 |\r\n";
+  await putExternal(page, GATED, encode(gatedText));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, GATED, "preview");
+  await page.evaluate(() => {
+    const store = window.pkmSpike.store;
+    const edit = store.edit.bind(store);
+    const held = new Promise((resolve) => { window.releaseEdit = resolve; });
+    store.edit = async (request) => { await held; return edit(request); };
+  });
+  await page.locator('.preview [data-cell="1:0"]').click();
+  await page.getByLabel("Row 1, column 1").fill("Valve | big");
+  await page.getByLabel("Row 1, column 1").press("Tab");
+  await page.getByLabel("Row 1, column 2").fill("3");
+  await page.evaluate(() => window.releaseEdit());
+  await page.locator('.preview [data-cell="1:0"]', { hasText: "Valve | big" }).waitFor();
+  assert.equal(await page.getByLabel("Row 1, column 2").inputValue(), "3", "the typed text survives the redraw");
+  await page.getByLabel("Row 1, column 2").press("Enter");
+  await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
+  await page.evaluate(async (path) => {
+    delete window.pkmSpike.store.edit;
+    await window.pkmSpike.store.remove(path);
+  }, GATED);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   // HTML embeds: an artefact fence is a sandboxed frame. Its script does not
