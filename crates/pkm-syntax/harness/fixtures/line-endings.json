@@ -1,0 +1,12 @@
+[
+  {"id": "line-endings-crlf-1", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "# Plan\r\n\r\nBody\r\n", "covers": ["crlf", "line-endings"], "expect": [{"kind": "LineEnding", "text": "\r\n", "mode": "exact"}]},
+  {"id": "line-endings-crlf-2", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "- [x] Task\r\n- Item\r\n", "covers": ["crlf", "line-endings"], "expect": [{"kind": "LineEnding", "text": "\r\n", "mode": "exact"}]},
+  {"id": "line-endings-crlf-3", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "> Quote\r\n", "covers": ["crlf", "line-endings"], "expect": [{"kind": "LineEnding", "text": "\r\n", "mode": "exact"}]},
+  {"id": "line-endings-crlf-4", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "| A | B |\r\n| --- | --- |\r\n| X | Y |\r\n", "covers": ["crlf", "line-endings"], "expect": [{"kind": "LineEnding", "text": "\r\n", "mode": "exact"}]},
+  {"id": "line-endings-crlf-5", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "~~~\r\nBody\r\n~~~\r\n", "covers": ["crlf", "line-endings"], "expect": [{"kind": "LineEnding", "text": "\r\n", "mode": "exact"}]},
+  {"id": "line-endings-bom-1", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "﻿", "covers": ["bom", "line-endings"], "expect": [{"kind": "Bom", "text": "﻿", "mode": "exact"}]},
+  {"id": "line-endings-bom-2", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "﻿# Heading\n", "covers": ["bom", "line-endings"], "expect": [{"kind": "Bom", "text": "﻿", "mode": "exact"}]},
+  {"id": "line-endings-bom-3", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "﻿> Quote\n", "covers": ["bom", "line-endings"], "expect": [{"kind": "Bom", "text": "﻿", "mode": "exact"}]},
+  {"id": "line-endings-bom-4", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "﻿- [ ] Task\r\n", "covers": ["bom", "line-endings"], "expect": [{"kind": "Bom", "text": "﻿", "mode": "exact"}]},
+  {"id": "line-endings-bom-5", "origin": "crates/pkm-core/tests/blocks.rs::a_note_splits_into_units_that_keep_every_byte", "source": "﻿Plain text", "covers": ["bom", "line-endings"], "expect": [{"kind": "Bom", "text": "﻿", "mode": "exact"}]}
+]

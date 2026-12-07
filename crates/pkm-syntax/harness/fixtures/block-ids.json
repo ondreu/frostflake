@@ -1,0 +1,7 @@
+[
+  {"id": "block-ids-1", "origin": "https://help.obsidian.md/links", "source": "Paragraph ^para\n", "covers": ["block-ids"], "expect": [{"kind": "BlockId", "text": "^para", "mode": "exact"}]},
+  {"id": "block-ids-2", "origin": "https://help.obsidian.md/links", "source": "- List item ^item-1\n", "covers": ["block-ids"], "expect": [{"kind": "BlockId", "text": "^item-1", "mode": "exact"}]},
+  {"id": "block-ids-3", "origin": "https://help.obsidian.md/links", "source": "> Quoted line ^quote\n", "covers": ["block-ids"], "expect": [{"kind": "BlockId", "text": "^quote", "mode": "exact"}]},
+  {"id": "block-ids-4", "origin": "https://help.obsidian.md/links", "source": "Second line ^end\n", "covers": ["block-ids"], "expect": [{"kind": "BlockId", "text": "^end", "mode": "exact"}]},
+  {"id": "block-ids-5", "origin": "https://help.obsidian.md/links", "source": "**Bold** ^bold-2\n", "covers": ["block-ids"], "expect": [{"kind": "BlockId", "text": "^bold-2", "mode": "exact"}]}
+]
