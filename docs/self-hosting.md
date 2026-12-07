@@ -1,209 +1,405 @@
 # Self-hosting the sync server
 
-The sync server stores your vault encrypted: it never sees note text, file
-names, or paths, only sealed blobs and the order of changes. You can run it
-on a NAS, a home server, or a small virtual server, with as much disk as
-your vault and its history.
+`pkm-sync-server` is a blind mailbox for your devices. It stores only
+encrypted data: sealed note versions and blobs, and the order in which
+versions arrived. It never sees note text, file names, keys, or pairing
+codes. Your devices hold the keys; the server cannot read your vault.
 
-This guide uses Docker Compose with Caddy, which adds HTTPS in front of the
-server. `scripts/docker_sync_server.py` tests this setup, including the
-backup and restore commands below.
+The server can still refuse service, withhold or replay data, and it sees
+connection times, sizes, and the addresses that connect. Run it on a machine
+you control, behind TLS.
 
-## 1. Build and start
+Status: the source build, first start, setup, device removal, backup, and
+restore steps were run on December 7, 2026 with a release build and synthetic
+data (see "What was checked" below). The Docker and Caddy steps were last run
+on a NAS on December 6, 2026, not in this revision.
 
-On the machine that will run the server, with Docker and Compose installed:
+## 1. Requirements
+
+- A machine that stays on, with disk space for your vault and its history.
+- Rust (to build from source), or Docker with Compose (for the container
+  option).
+- A name your devices use to reach it, and HTTPS in front of it for remote
+  devices (section 4).
+
+## 2. Install
+
+### Build from source
+
+In a clone of this repository:
 
 ```sh
-git clone https://github.com/ondreu/rust-pkm.git
-cd rust-pkm/deploy/sync-server
-cat > .env <<'EOF'
-SYNC_HOST=sync.example.com
-SYNC_TLS=you@example.com
-EOF
+cargo build --release -p pkm-sync-server
+```
+
+The binary is `target/release/pkm-sync-server`. Copy it somewhere on the
+server's path, for example `/usr/local/bin/`.
+
+### Docker (Compose with Caddy)
+
+`deploy/sync-server/` has a Compose file that runs the server with Caddy in
+front of it for HTTPS. In `deploy/sync-server/`, create `.env`:
+
+```sh
+SYNC_HOST=sync.example.home
+SYNC_TLS=internal
+```
+
+`SYNC_HOST` is the name your devices use. `SYNC_TLS` is `internal` (Caddy's
+own certificate authority, for your network) or an email address (a public
+Let's Encrypt certificate; `SYNC_HOST` must then be a public DNS name that
+points here, with ports 80 and 443 open). If other services use ports 80 and
+443, set `SYNC_HTTPS_PORT` and `SYNC_HTTP_PORT` in `.env` and use those
+ports in device settings.
+
+```sh
 docker compose up -d --build
 ```
 
-Run every `docker compose` command in `deploy/sync-server`, where `.env` is.
+Run every `docker compose` command in `deploy/sync-server/`, where `.env` is.
+The Compose project is named `pkm-sync`, so its volumes are
+`pkm-sync_sync-data` and so on. The container's entry point is
+`pkm-sync-server /data`, so admin commands below read
+`docker compose exec -T sync pkm-sync-server /data COMMAND`.
 
-`SYNC_HOST` is the name or address your devices use to reach the server.
-`SYNC_TLS` picks the certificate:
-
-- **A public certificate.** Set `SYNC_TLS` to your email address. Caddy gets
-  a certificate from Let's Encrypt. `SYNC_HOST` must be a public DNS name
-  that points to this machine, with ports 80 and 443 reachable from the
-  internet.
-- **Your own network only.** Set `SYNC_TLS=internal` and `SYNC_HOST` to the
-  machine's LAN name or IP address (such as `192.168.1.20`). Caddy issues
-  the certificate from its own private certificate authority, and your
-  devices need its root certificate (step 3).
-
-Caddy publishes ports 443 (HTTPS) and 80 (a redirect to HTTPS). If other
-services already use them, as is common on a NAS, add for example
-
-```sh
-SYNC_HTTPS_PORT=18443
-SYNC_HTTP_PORT=18080
-```
-
-to `.env`; devices then use `https://SYNC_HOST:18443`. A public certificate
-needs the real ports 80 and 443.
-
-The Compose project is called `pkm-sync`, so its volumes are
-`pkm-sync_sync-data` and so on. To run a second copy on the same machine,
-pass `-p ANOTHER_NAME` to every `docker compose` command and use that name
-in the volume names below.
-
-## 2. Create a vault and devices
-
-Admin commands run inside the server container (`-T` makes them work over
-SSH and in scripts too):
-
-```sh
-docker compose exec -T sync pkm-sync-server /data create-vault
-umask 077
-docker compose exec -T sync pkm-sync-server /data add-device VAULT_ID laptop > laptop.device
-docker compose exec -T sync pkm-sync-server /data add-device VAULT_ID phone > phone.device
-```
-
-`create-vault` prints the vault id. `add-device` prints the device id and its
-token once; `umask 077` keeps the files that hold them private, and the
-token never appears in `docker compose logs`. Copy each token to its device
-(its `token_file`, mode 0600) and delete the `.device` files. To lock out a
-lost device:
-
-```sh
-docker compose exec -T sync pkm-sync-server /data revoke-device DEVICE_ID
-```
-
-The vault key never reaches the server. The first device creates it
-(`pkm-sync-client new-key vault.key`) and every device of the vault needs
-the same key. Keep a copy somewhere safe: without the key, the synced data
-cannot be read by anyone, including you.
-
-## 3. Connect devices
-
-With `SYNC_TLS=internal`, copy Caddy's root certificate to each device:
-
-```sh
-docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./sync-ca.pem
-```
-
-Point a device at the server, for example `pkm-mcp VAULT --allow-write --sync FILE` with a
-settings file (mode 0600) such as
-
-```json
-{"server": "https://sync.example.com", "vault_id": "VAULT_ID",
- "device": "nas", "token_file": "nas.token", "key_file": "vault.key",
- "state": "nas.sync", "ca_file": "sync-ca.pem"}
-```
-
-Add the port to `server` if you changed it (`https://192.168.1.20:18443`).
-Leave out `ca_file` with a public certificate. `max_file_mb` (default 100,
-0 for no limit) keeps larger files on the device; see `docs/sync.md`,
-"Size limit". `pkm-sync-client` takes the same values as flags
-(`--ca-file`, `--max-file-mb`). The desktop app takes the same file as
-`--sync`; Android and pairing by QR code come later.
-
-The web app syncs from the browser, which only talks to servers its own
-address is allowed for. Add the address you open the web app at to `.env`
-(several separated by commas) and run `docker compose up -d` again:
-
-```sh
-SYNC_WEB_ORIGINS=https://notes.example.com
-```
-
-A browser cannot be given `ca_file`: with `SYNC_TLS=internal`, either
-install Caddy's root certificate in the browser's or system's trust store,
-or use a public certificate.
-
-## 4. Backups
-
-Everything is in the `pkm-sync_sync-data` volume: `sync.sqlite3` (with its
-`-wal` file) and `blobs/`. Back it up while the server is stopped, so the
-database and the blobs match. These commands run as the server's own user
-and write a private archive:
-
-```sh
-umask 077
-docker compose stop sync
-docker compose run --rm --no-deps -T --entrypoint tar sync -czf - -C /data . > sync-data.tar.gz
-docker compose start sync
-```
-
-Copy `sync-data.tar.gz` somewhere safe, such as another disk.
-
-## 5. Restore
-
-To restore a backup, stop the server, replace the volume's contents with the
-archive, and start it again:
-
-```sh
-docker compose stop sync
-docker compose run --rm --no-deps -T --entrypoint sh sync \
-  -c 'find /data -mindepth 1 -delete && tar -xzf - -C /data' < sync-data.tar.gz
-docker compose start sync
-```
-
-Restoring an older backup is safe. Each device notices that the server lost
-changes it had seen, sends them back, and keeps any diverged edits as
-conflict copies (see `docs/sync.md`, "Server restored from a backup"). Your
-devices also hold the whole vault, so even a lost server and backup lose
-only the change history, not your notes: set up a new server and connect the
-devices again.
-
-## 6. Updates
-
-Stay on the `main` branch of the clone:
-
-```sh
-git pull
-docker compose up -d --build
-```
-
-The server stops promptly (`docker stop` ends open connections at once), and
-clients retry until it is back.
-
-## Without Compose
-
-The image alone serves plain HTTP on port 8080:
+Without Compose, the image serves plain HTTP on port 8080 and needs your own
+TLS proxy:
 
 ```sh
 docker build -f Dockerfile.sync-server -t rust-pkm-sync-server .
 docker run -d --name pkm-sync -p 127.0.0.1:8080:8080 \
-  -e PKM_SYNC_ALLOWED_HOSTS=sync.example.com -v pkm-sync-data:/data rust-pkm-sync-server
+  -e PKM_SYNC_ALLOWED_HOSTS=sync.example.home -v pkm-sync-data:/data rust-pkm-sync-server
 ```
 
-Put your own reverse proxy with TLS in front of it. It must pass the `Host`
-header through, and `PKM_SYNC_ALLOWED_HOSTS` (comma-separated) must list the
-name clients use; other names are refused. `PKM_SYNC_ALLOWED_ORIGINS`
-lists web app addresses allowed to sync from a browser. Do not buffer responses (the
-server sends `X-Accel-Buffering: no`) and allow requests of at least 30
-seconds, for long polls. A bind mount instead of a volume must be owned by
-user 10001 with mode 700.
+A bind mount instead of a volume must be owned by user 10001 with mode 700.
 
-## Troubleshooting
+## 3. First start
 
+The server keeps everything in one state directory, the data directory. It
+must be private to the server's user (mode 700). The server refuses to start
+if other users can read it:
+
+```
+pkm-sync-server: /dev/shm/pkm-selfhost-test/open must not be accessible to other users (chmod 700)
+```
+
+The directory holds `sync.sqlite3` (the database, with `-wal` and `-shm`
+files while the server runs), `blobs/` (sealed data), and, until the first
+device is set up, a `setup-code` file. Put it on the server's own disk, not
+on a shared folder.
+
+Create the directory and start the server on the loopback address, with the
+name clients will use:
+
+```sh
+mkdir -m 700 -p /var/lib/pkm-sync
+pkm-sync-server /var/lib/pkm-sync serve 127.0.0.1:8080 --allowed-host sync.example.home
+```
+
+The server prints one line to stderr and then waits:
+
+```
+pkm-sync-server: listening on 127.0.0.1:8080
+```
+
+`--allowed-host` is a name without a port that the `Host` header may carry,
+in addition to `localhost` and the loopback addresses. Other names get HTTP
+421 `unknown_host`. The same list can come from `PKM_SYNC_ALLOWED_HOSTS`
+(comma-separated), which containers use. Behind a proxy, list the public
+name.
+
+### Set up the first device
+
+The first device creates the vault. Setup uses a one-time code, which the
+server writes when it has no vault yet:
+
+```sh
+pkm-sync-server /var/lib/pkm-sync setup-code
+```
+
+It prints a 64-character hex code to stdout. Treat it as a password: anyone
+who has it can create the first device while no vault exists. Run the command
+on the server, not in shared logs. The server keeps only a hash of the code
+in its database; the `setup-code` file holds the code until it is used, and
+the server deletes that file at setup.
+
+The code works **once, for the first device only**. Send it with a device
+name:
+
+```sh
+curl -sS -w '\nHTTP %{http_code}\n' -H 'Host: localhost' -H 'Content-Type: application/json' \
+  -d '{"setup_code":"<setup code>","device_name":"laptop"}' \
+  http://127.0.0.1:8080/v1/setup
+```
+
+On success the response is `HTTP 200` with JSON holding `vault_id`,
+`device_id`, and `token`:
+
+```
+{"vault_id":"<vault id>","device_id":"<device id>","token":"<token>"}
+HTTP 200
+```
+
+The token is the device's password to the server. The response is the only
+time it is shown: save it in a file only you can read (mode 0600) on that
+device, and never paste it into a chat or a ticket. The vault key stays on the
+device; the server never receives it.
+
+A second request with the same code, or any unknown code, returns
+`HTTP 404` with `{"error":"not_found"}`. Once a vault exists,
+`setup-code` also reports `pkm-sync-server: not found` and exits with 1.
+
+The app's own setup screen comes in the next release. Until then, run the
+request above from any HTTP client.
+
+## 4. HTTPS
+
+Remote devices must reach the server through TLS. The server itself speaks
+plain HTTP on its listen address, so put a reverse proxy in front of it and
+publish only the proxy's port. Do not bind the server to `0.0.0.0` on a
+network that others can reach.
+
+Caddy example, for a server on your network with Caddy's own certificate
+authority (`tls internal`). The server listens on `127.0.0.1:8080`, as in
+section 3:
+
+```
+{
+	auto_https disable_redirects
+}
+
+sync.example.home:8443 {
+	tls internal
+	reverse_proxy 127.0.0.1:8080 {
+		# Pass events and long polls through at once.
+		flush_interval -1
+	}
+}
+```
+
+It follows the settings Caddy 2.11.9 ran with on a NAS on December 6, 2026.
+Validate the file with `caddy validate --config Caddyfile` before you start
+Caddy; this revision did not run Caddy.
+
+With `tls internal`, devices must trust Caddy's root certificate. Copy
+`root.crt` from Caddy's data directory, under `pki/authorities/local/`, to each
+device and give that copy as the client's CA file. Devices that do not trust it
+fail with `invalid peer certificate: UnknownIssuer`. With a public certificate
+from Let's Encrypt (`tls` followed by an email address and a public name), no
+CA file is needed.
+
+Clients connect to `https://sync.example.home:8443`, or the public address and
+port you chose. Browsers cannot take a CA file: they need the root certificate
+in their trust store, or a public certificate. A web app address must be
+allowed with `--allowed-origin` (or `PKM_SYNC_ALLOWED_ORIGINS`), exact
+scheme, host, and port.
+
+## 5. Adding devices
+
+Adding a device goes through the existing device, as in `docs/sync-pairing.md`:
+
+1. On a device that already syncs, open Settings → Sync and choose Add
+   device (desktop app: coming in the next release). It shows a join link and
+   a 6-digit code, valid for five minutes.
+2. On the new device, open the link (or type the server address, if the
+   server has only that one open invitation) and enter the code.
+3. The existing device shows the new device's name and a fingerprint. Check
+   that they match what the new device shows, then approve.
+4. The new device receives its own token and starts syncing.
+
+The server only relays the exchange. It never sees the 6-digit code or the
+vault key. A wrong code uses up the invitation.
+
+For automation and recovery, the server can still create a device directly.
+This writes the token to a new private file (mode 0600):
+
+```sh
+pkm-sync-server /var/lib/pkm-sync add-device <vault id> phone --token-file phone.token
+```
+
+It prints `device <device id>` and nothing else. The vault id is the one
+returned at setup. The `add-device` command without `--token-file` prints the
+token to stdout, so avoid it except in a terminal you control.
+
+## 6. Removing a device
+
+Removing a device (Settings → Sync → Remove, desktop app: coming in the next
+release) revokes its server access at once. Every later request with its
+token gets `HTTP 404`, the same as an unknown token, and the device leaves the
+device list. The other devices keep syncing.
+
+Revoking is not erasing. The removed device keeps what it already downloaded,
+including the notes and the vault key it holds. A content key that changes
+for the remaining devices, which comes later, is what stops a removed device
+from reading future changes. Until then, treat a stolen device as compromised
+and change what matters.
+
+From the server, a device can be revoked with the admin command. It does not
+report an unknown device id; check the device list afterwards:
+
+```sh
+pkm-sync-server /var/lib/pkm-sync revoke-device <device id>
+```
+
+The API route is `DELETE /v1/vaults/<vault id>/devices/<device id>`, with
+the token of a device that is still active.
+
+## 7. Backups and restore
+
+Back up the whole data directory, but only while the server is stopped. The
+database and the blobs must come from the same moment. A clean stop (Ctrl-C,
+or `kill -TERM` on the server's process) leaves no `-wal` or `-shm` files
+beside `sync.sqlite3`, so the backup holds `sync.sqlite3` and `blobs/`.
+
+```sh
+kill -TERM <server process id>
+umask 077
+(cd /var/lib/pkm-sync && tar -czf /mnt/backup/pkm-sync.tar.gz .)
+pkm-sync-server /var/lib/pkm-sync serve 127.0.0.1:8080 --allowed-host sync.example.home
+```
+
+The last line starts the server again; run it in the background or under your
+service manager. With Compose (not re-run for this revision), stop the
+service with `docker compose stop sync`, run
+`docker compose run --rm --no-deps -T --entrypoint tar sync -czf - -C /data . > sync-data.tar.gz`,
+then `docker compose start sync`.
+
+Keep the archive private and on a separate disk. It holds device names, hashes
+of tokens, and the sealed data. Without the vault key it is unreadable, but
+treat it as private anyway.
+
+### Restore test
+
+Test a backup before you need it. Restore it into a new private directory and
+start a second server on that copy:
+
+```sh
+mkdir -m 700 /var/lib/pkm-restore-test
+tar -xzf /mnt/backup/pkm-sync.tar.gz -C /var/lib/pkm-restore-test
+pkm-sync-server /var/lib/pkm-restore-test serve 127.0.0.1:8081 --allowed-host localhost
+```
+
+In a second terminal, list the devices with a token from the backup's vault
+(the restored server must answer `HTTP 200` with the same devices), and check
+that the setup code is used up (`HTTP 404`):
+
+```sh
+curl -sS -w '\nHTTP %{http_code}\n' -H 'Host: localhost' \
+  -H 'Authorization: Bearer <token>' \
+  http://127.0.0.1:8081/v1/vaults/<vault id>/devices
+```
+
+Stop the test server and delete the test directory. Do not start a restored
+copy alongside the live server: two servers on one vault confuse devices.
+
+To restore for real, stop the server, move the damaged data directory aside,
+extract the archive into a new private directory, and start the server on it
+with the same command as in section 3:
+
+```sh
+kill -TERM <server process id>
+mv /var/lib/pkm-sync /var/lib/pkm-sync.damaged
+mkdir -m 700 /var/lib/pkm-sync
+tar -xzf /mnt/backup/pkm-sync.tar.gz -C /var/lib/pkm-sync
+pkm-sync-server /var/lib/pkm-sync serve 127.0.0.1:8080 --allowed-host sync.example.home
+```
+
+Keep `pkm-sync.damaged` until the restored server has run well. Restoring an
+older backup is safe. Each device notices that the server lost
+changes it had already seen, sends them back, and keeps any diverged edits as
+conflict copies (see `docs/sync.md`, "Server restored from a backup"). Your
+devices also hold the vault, so even a lost server loses only the change
+history if you have no backup; set up a new server and connect the devices
+again.
+
+## 8. Upgrading, logs, and troubleshooting
+
+### Upgrading
+
+Back up first (section 7). Then stop the server, build the new version as in
+section 2, and start it on the same data directory. The server creates
+missing tables when it starts, and this version has no migration step, so an
+upgrade has no data step to run. Keep the backup until the new version has
+run for a while.
+
+With Compose: `git pull` in the clone, then `docker compose up -d --build`.
+Stay on the `main` branch. The server stops promptly, and clients retry until
+it is back.
+
+### Logs
+
+The server writes to stderr: one start line, then errors. It never logs setup
+codes, tokens, or keys. In the test runs for this guide, the log held only the
+start line after every request. With Compose, read the log with
+`docker compose logs sync`. Commands that print secrets, `setup-code` and
+`add-device` without `--token-file`, print them to stdout, not to the log.
+
+### Troubleshooting
+
+Error responses are JSON with an `error` code. The codes and HTTP statuses:
+
+- **`not_found` (HTTP 404)** on setup: the setup code is wrong or already
+  used. Setup is for the first device only; once a vault exists, `setup-code`
+  reports `not found`. On device routes, the token is wrong, revoked, or the
+  vault id is wrong. The server gives the same answer in each case by design.
 - **`unknown_host` (HTTP 421).** The `Host` header is not in
-  `PKM_SYNC_ALLOWED_HOSTS`; check `SYNC_HOST` in `.env`.
-- **`invalid peer certificate: UnknownIssuer`.** The device does not trust
-  the certificate: give it Caddy's root certificate as `ca_file`, or use a
-  public certificate.
-- **`must not be accessible to other users`.** The data folder has group or
-  other permissions; with a bind mount, `chmod 700` it.
-- **`mkdir /home/NAME: operation not permitted` from `docker compose`.** The
-  account has no home folder, common for NAS service accounts; run the
-  commands with `HOME` set to a writable folder, such as
+  `--allowed-host` (or `PKM_SYNC_ALLOWED_HOSTS`). Check the name clients use.
+- **`unknown_origin` (HTTP 403)**, or a CORS error in a browser: the web app's
+  origin is not in the allowed origins. It must match exactly, including
+  `https://` and any port.
+- **`too_many` (HTTP 429).** Too many setup or pairing requests in a minute.
+  The limits count per client address, and behind a proxy the server sees only
+  the proxy's address, so all clients share one limit. Wait a minute.
+- **`pairing_active` (HTTP 409).** A pairing invitation is already open for
+  this vault. Wait for it to expire (five minutes) or cancel it on the device
+  that opened it.
+- **`storage_full` (HTTP 507)** or **`storage` (HTTP 500)**: the disk is full,
+  or the database or blobs could not be written. Free space, check the
+  directory's permissions, and check the log. (Not run in this revision;
+  these codes come from the server source.)
+- **`must not be accessible to other users (chmod 700)`.** The data directory
+  has group or other permissions. Run `chmod 700` on it.
+- **`cannot listen on ...`.** The address is in use or not on this machine.
+  Pick another port, for example in `.env` with Compose.
+- **`invalid peer certificate: UnknownIssuer`** on a device. The device does
+  not trust the server's certificate: give it Caddy's root certificate as its
+  CA file, or use a public certificate.
+- **Compose: `mkdir /home/NAME: operation not permitted`.** The account has no
+  home folder, common for NAS service accounts. Run the commands with `HOME`
+  set to a writable folder, for example
   `HOME=/volume1/docker/pkm-sync docker compose ...`.
-- **`the input device is not a TTY`.** Add `-T` after `exec` or `run`, as
-  in the commands above.
-- **`unknown_origin` (HTTP 403), or a CORS error in the browser.** The web
-  app's address is not in `SYNC_WEB_ORIGINS`; it must match exactly,
-  including `https://` and any port.
-- **Port already in use.** Set `SYNC_HTTPS_PORT` and `SYNC_HTTP_PORT` in
-  `.env` (step 1).
+- **Compose: `the input device is not a TTY`.** Add `-T` after `exec` or `run`.
 
-## Your own relay for serverless sync
+## What was checked
 
+On December 7, 2026, with synthetic data in a private temporary directory:
+
+- a release build (`cargo build --release -p pkm-sync-server`) and a debug
+  build (`cargo build -p pkm-sync-server`);
+- the refusal to start on a directory readable by others (mode 755);
+- `setup-code` on a new directory, before and during `serve`, and its
+  `not found` result once a vault exists;
+- `POST /v1/setup` with the code: HTTP 200 once, HTTP 404 with the same code
+  the second time;
+- the device list with a token (HTTP 200), and with no token, an empty bearer,
+  or a wrong token (HTTP 404); an unknown `Host` (HTTP 421);
+- `add-device --token-file`, then revocation through the API (HTTP 204) and
+  through `revoke-device`: the revoked token got HTTP 404 and the device left
+  the list;
+- a backup with `tar` after a clean stop, a restore into a new mode-700
+  directory, a start on the copy, the device list (HTTP 200), and the used
+  setup code again (HTTP 404);
+- the server logs of every run: only the start line, with no setup code or
+  token.
+
+Not checked in this revision: the Docker and Compose steps (no Docker daemon
+in the test environment; last run on a NAS on December 6, 2026), the Caddy
+example (not run here), and the client settings.
+
+## Appendix: relay for serverless sync
+
+The relay below is not part of the sync server. It is for the serverless mesh
+(`pkm-mesh`, `pkm-mesh-net`), which needs no server at all.
 Serverless sync (`pkm-mesh`, `pkm-mesh-net`) needs no server: devices on one
 network find each other, and devices that can reach each other's address
 connect directly. Between two home or mobile networks, devices usually need
