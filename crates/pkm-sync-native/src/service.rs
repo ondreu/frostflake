@@ -16,13 +16,15 @@ use std::{
 };
 
 use futures_executor::block_on;
-use pkm_sync::KeyRing;
 use pkm_sync::engine::{Engine, Report, StateStore, SyncError};
+use pkm_sync::{KeyEpoch, KeyRing};
 use pkm_vault_fs::Vault;
 use serde::Serialize;
 
 use crate::{
-    FileStateStore, HttpTransport, SyncConfig, VaultReplica, wrapping::keyring_from_epochs,
+    FileStateStore, HttpTransport, SyncConfig, VaultReplica,
+    rotation::{self, RotationReport},
+    wrapping::keyring_from_epochs,
 };
 
 /// Timing of the service; [`Timing::default`] is the production schedule.
@@ -79,6 +81,18 @@ pub struct Conflict {
     at: Instant,
 }
 
+/// Rotation progress for status. No key material is part of this type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RotationProgress {
+    pub epoch: Option<KeyEpoch>,
+    pub rotated: usize,
+    pub skipped: usize,
+    pub done: bool,
+    pub attempts: u64,
+    pub last_error: Option<String>,
+    pub retry_in_seconds: Option<u64>,
+}
+
 /// What the service is doing, for `sync_status`. Holds no secrets.
 #[derive(Debug, Clone, Serialize)]
 pub struct SyncStatus {
@@ -106,6 +120,8 @@ pub struct SyncStatus {
     pub too_large: Vec<String>,
     /// A durable rotation checkpoint is incomplete; no key material is here.
     pub key_rotation_pending: bool,
+    /// The latest rotation attempt and its progress, without key material.
+    pub key_rotation: Option<RotationProgress>,
 }
 
 struct Inner {
@@ -128,6 +144,11 @@ struct Inner {
     conflicts: VecDeque<Conflict>,
     too_large: Vec<String>,
     key_rotation_pending: bool,
+    key_rotation: Option<RotationProgress>,
+    rotation_requested: bool,
+    rotation_force: bool,
+    rotation_retry_at: Option<Instant>,
+    rotation_attempts: u64,
     /// The server reported versions the replica has not pulled.
     remote_changes: bool,
     /// Another round is due at once (the last one did not converge).
@@ -169,6 +190,7 @@ impl Shared {
 pub struct SyncService {
     shared: Arc<Shared>,
     rounds: Mutex<Option<thread::JoinHandle<()>>>,
+    rotation: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 impl SyncService {
@@ -187,6 +209,7 @@ impl SyncService {
     ) -> Self {
         let state = block_on(store.load()).ok().flatten();
         let rotation_pending = store.rotation_pending();
+        let rotation_settings = RotationSettings::from_config(&config);
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
                 phase: Phase::Starting,
@@ -206,6 +229,11 @@ impl SyncService {
                 conflicts: VecDeque::new(),
                 too_large: Vec::new(),
                 key_rotation_pending: rotation_pending,
+                key_rotation: None,
+                rotation_requested: rotation_pending,
+                rotation_force: false,
+                rotation_retry_at: None,
+                rotation_attempts: 0,
                 remote_changes: true,
                 again: false,
                 stop: false,
@@ -226,9 +254,15 @@ impl SyncService {
             .name("pkm-sync-poll".into())
             .spawn(move || run_polls(&polls, &poller))
             .expect("the sync poll thread starts");
+        let rotations = Arc::clone(&shared);
+        let rotation = thread::Builder::new()
+            .name("pkm-sync-rotation".into())
+            .spawn(move || run_rotations(rotations, rotation_settings))
+            .expect("the rotation thread starts");
         Self {
             shared,
             rounds: Mutex::new(Some(rounds)),
+            rotation: Mutex::new(Some(rotation)),
         }
     }
 
@@ -246,10 +280,31 @@ impl SyncService {
         if let Some(rounds) = rounds {
             let _ = rounds.join();
         }
+        let rotation = self
+            .rotation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(rotation) = rotation {
+            let _ = rotation.join();
+        }
     }
 
     /// Reports a local write: a round starts once writes pause for the
     /// debounce time.
+    /// Starts a fresh rotation after a device removal. The worker runs in
+    /// the background; progress appears in `SyncStatus`. A pending checkpoint
+    /// is resumed rather than replaced.
+    pub fn request_rotation(&self) {
+        let mut inner = self.shared.lock();
+        inner.rotation_requested = true;
+        inner.rotation_force = true;
+        inner.key_rotation_pending = true;
+        inner.rotation_retry_at = None;
+        drop(inner);
+        self.shared.changed.notify_all();
+    }
+
     pub fn notify_write(&self) {
         let mut inner = self.shared.lock();
         inner.writes += 1;
@@ -287,6 +342,13 @@ impl SyncService {
                 .collect(),
             too_large: inner.too_large.clone(),
             key_rotation_pending: inner.key_rotation_pending,
+            key_rotation: inner.key_rotation.clone().map(|mut progress| {
+                progress.retry_in_seconds = inner
+                    .rotation_retry_at
+                    .filter(|_| progress.last_error.is_some())
+                    .map(|at| at.saturating_duration_since(now).as_secs_f64().ceil() as u64);
+                progress
+            }),
         }
     }
 }
@@ -504,4 +566,203 @@ fn run_polls(shared: &Shared, transport: &HttpTransport) {
             }
         }
     }
+}
+/// The values the rotation thread needs from `SyncConfig`, copied before the
+/// config moves into the sync thread. No key is printed or serialized.
+struct RotationSettings {
+    server: String,
+    vault_id: pkm_sync::VaultId,
+    token: String,
+    key: pkm_sync::VaultKey,
+    state: std::path::PathBuf,
+    ca_pem: Option<Vec<u8>>,
+}
+
+impl RotationSettings {
+    fn from_config(config: &SyncConfig) -> Self {
+        Self {
+            server: config.server.clone(),
+            vault_id: config.vault_id,
+            token: config.token.clone(),
+            key: config.key.clone(),
+            state: config.state.clone(),
+            ca_pem: config.ca_pem.clone(),
+        }
+    }
+
+    fn transport(&self) -> HttpTransport {
+        crate::http_transport(
+            &self.server,
+            self.vault_id,
+            &self.token,
+            self.ca_pem.as_deref(),
+        )
+        .expect("the CA file was checked when the settings were loaded")
+    }
+}
+
+fn rotation_error(shared: &Shared, message: String) {
+    let mut inner = shared.lock();
+    inner.key_rotation_pending = true;
+    let previous = inner.key_rotation.take();
+    let epoch = previous.as_ref().and_then(|progress| progress.epoch);
+    let rotated = previous.as_ref().map_or(0, |progress| progress.rotated);
+    let skipped = previous.as_ref().map_or(0, |progress| progress.skipped);
+    let attempts = inner.rotation_attempts;
+    inner.key_rotation = Some(RotationProgress {
+        epoch,
+        rotated,
+        skipped,
+        done: false,
+        attempts,
+        last_error: Some(message),
+        retry_in_seconds: None,
+    });
+}
+
+fn rotation_report(shared: &Shared, report: RotationReport) {
+    let mut inner = shared.lock();
+    inner.key_rotation_pending = !report.done;
+    inner.key_rotation = Some(RotationProgress {
+        epoch: Some(report.epoch),
+        rotated: report.rotated,
+        skipped: report.skipped,
+        done: report.done,
+        attempts: inner.rotation_attempts,
+        last_error: None,
+        retry_in_seconds: None,
+    });
+}
+
+/// Waits for a rotation request (including one saved at start), runs the job
+/// in the background, and backs off before retrying a failed run.
+fn run_rotations(shared: Arc<Shared>, settings: RotationSettings) {
+    let store = loop {
+        match FileStateStore::open(&settings.state) {
+            Ok(store) => break store,
+            Err(error) => {
+                rotation_error(shared.as_ref(), format!("rotation state: {error}"));
+                if !wait_rotation_retry(&shared, shared.timing.min_backoff) {
+                    return;
+                }
+            }
+        }
+    };
+    let wrapping = loop {
+        match store.wrapping_key() {
+            Ok(key) => break key,
+            Err(error) => {
+                rotation_error(shared.as_ref(), shared.message(&error));
+                if !wait_rotation_retry(&shared, shared.timing.min_backoff) {
+                    return;
+                }
+            }
+        }
+    };
+    let transport = settings.transport();
+    loop {
+        match block_on(transport.register_wrapping(&wrapping.public_hex())) {
+            Ok(()) => break,
+            Err(error) => {
+                rotation_error(shared.as_ref(), shared.message(&error));
+                if !wait_rotation_retry(&shared, shared.timing.min_backoff) {
+                    return;
+                }
+            }
+        }
+    }
+    let mut backoff = shared.timing.min_backoff;
+    loop {
+        let force = {
+            let mut inner = shared.lock();
+            loop {
+                if inner.stop {
+                    return;
+                }
+                if !inner.rotation_requested {
+                    inner = shared
+                        .changed
+                        .wait(inner)
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    continue;
+                }
+                if let Some(at) = inner.rotation_retry_at {
+                    let now = Instant::now();
+                    if at > now {
+                        inner = shared
+                            .changed
+                            .wait_timeout(inner, at - now)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .0;
+                        continue;
+                    }
+                }
+                inner.rotation_requested = false;
+                inner.rotation_retry_at = None;
+                let force = inner.rotation_force;
+                inner.rotation_force = false;
+                inner.rotation_attempts += 1;
+                break force;
+            }
+        };
+        let result = if force {
+            block_on(rotation::rotate_fresh(
+                &transport,
+                settings.vault_id,
+                &wrapping,
+                settings.key.clone(),
+                &store,
+                None,
+            ))
+        } else {
+            block_on(rotation::rotate(
+                &transport,
+                settings.vault_id,
+                &wrapping,
+                settings.key.clone(),
+                &store,
+                None,
+            ))
+        };
+        let mut inner = shared.lock();
+        match result {
+            Ok(report) => {
+                let done = report.done;
+                backoff = shared.timing.min_backoff;
+                drop(inner);
+                rotation_report(shared.as_ref(), report);
+                if !done {
+                    let mut inner = shared.lock();
+                    inner.rotation_requested = true;
+                    inner.rotation_retry_at = Some(Instant::now() + backoff);
+                    drop(inner);
+                    backoff = (backoff * 2).min(shared.timing.max_backoff);
+                }
+                shared.changed.notify_all();
+            }
+            Err(error) => {
+                let message = shared.message(&error);
+                inner.rotation_requested = true;
+                inner.rotation_retry_at = Some(Instant::now() + backoff);
+                drop(inner);
+                rotation_error(shared.as_ref(), message);
+                shared.changed.notify_all();
+                backoff = (backoff * 2).min(shared.timing.max_backoff);
+            }
+        }
+    }
+}
+
+/// Waits for a retry request, or returns false when the service stops.
+fn wait_rotation_retry(shared: &Shared, delay: Duration) -> bool {
+    let mut inner = shared.lock();
+    let deadline = Instant::now() + delay;
+    while !inner.stop && Instant::now() < deadline {
+        inner = shared
+            .changed
+            .wait_timeout(inner, deadline - Instant::now())
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .0;
+    }
+    !inner.stop
 }

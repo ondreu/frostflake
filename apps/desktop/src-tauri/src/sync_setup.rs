@@ -666,10 +666,14 @@ pub async fn server_remove_device(
         server_setup::revoke(&meta.server, vault, &token, device)
             .map_err(|error| failed("remove_failed", error.to_string()))?;
         let current = device.to_string();
-        if meta.device_id.as_deref() == Some(current.as_str())
-            && let Some(sync) = open.sync()
-        {
-            sync.stop();
+        if meta.device_id.as_deref() == Some(current.as_str()) {
+            if let Some(sync) = open.sync() {
+                sync.stop();
+            }
+        } else if let Some(sync) = open.sync() {
+            // The server has already revoked the device; rotate the vault key
+            // in the background so future blobs cannot be read by it.
+            sync.request_rotation();
         }
         Ok(())
     })

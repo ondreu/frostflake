@@ -308,9 +308,34 @@ pub async fn rotate<H: Http>(
     store: &FileStateStore,
     max_heads: Option<usize>,
 ) -> Result<RotationReport, SyncError> {
+    rotate_with(transport, vault, wrapping, initial, store, max_heads, false).await
+}
+
+/// Starts a new epoch even when the saved checkpoint is complete, as after a
+/// second device removal. An incomplete checkpoint still resumes.
+pub async fn rotate_fresh<H: Http>(
+    transport: &ApiTransport<H>,
+    vault: VaultId,
+    wrapping: &WrappingKey,
+    initial: VaultKey,
+    store: &FileStateStore,
+    max_heads: Option<usize>,
+) -> Result<RotationReport, SyncError> {
+    rotate_with(transport, vault, wrapping, initial, store, max_heads, true).await
+}
+
+async fn rotate_with<H: Http>(
+    transport: &ApiTransport<H>,
+    vault: VaultId,
+    wrapping: &WrappingKey,
+    initial: VaultKey,
+    store: &FileStateStore,
+    max_heads: Option<usize>,
+    force_new: bool,
+) -> Result<RotationReport, SyncError> {
     let mut checkpoint = match load(store)? {
-        Some(checkpoint) => checkpoint,
-        None => {
+        Some(checkpoint) if !(force_new && checkpoint.done) => checkpoint,
+        _ => {
             let epochs = transport.epochs().await?;
             let ring = keyring_from_epochs(wrapping, initial.clone(), &epochs)?;
             let epoch = KeyEpoch::random().map_err(state)?;

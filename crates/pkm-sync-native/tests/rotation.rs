@@ -2,7 +2,11 @@
 //! devices, one removed; old and new blobs; a concurrent race; and a resumed
 //! run with a checkpoint.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use pkm_sync::engine::Transport;
 use pkm_sync::{
@@ -400,6 +404,7 @@ fn reports_and_status_contain_no_key_material() {
         recent_conflicts: Vec::new(),
         too_large: Vec::new(),
         key_rotation_pending: true,
+        key_rotation: None,
     };
     let status_text = serde_json::to_string(&status).unwrap();
     assert!(!status_text.to_lowercase().contains("key_hex"));
@@ -472,4 +477,114 @@ async fn a_rotation_that_loses_the_epoch_race_adopts_the_winner() {
         let bytes = open_content(&ring_b, fixture.vault, &head.version, &sealed).unwrap();
         assert!(bytes.starts_with(b"note "), "{bytes:?}");
     }
+}
+
+fn fast_sync_timing() -> pkm_sync_native::service::Timing {
+    pkm_sync_native::service::Timing {
+        debounce: Duration::from_millis(10),
+        interval: Duration::from_millis(50),
+        min_backoff: Duration::from_millis(10),
+        max_backoff: Duration::from_millis(100),
+        poll_seconds: 1,
+    }
+}
+
+fn test_sync_config(fixture: &Fixture, state: &std::path::Path) -> pkm_sync_native::SyncConfig {
+    pkm_sync_native::SyncConfig {
+        server: fixture.base.clone(),
+        vault_id: fixture.vault,
+        device: "A".into(),
+        token: fixture.a.token.clone(),
+        key: fixture.key.clone(),
+        state: state.to_path_buf(),
+        ca_pem: None,
+        max_file_bytes: None,
+    }
+}
+
+fn wait_for_rotation(service: &pkm_sync_native::SyncService) -> pkm_sync_native::SyncStatus {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = service.status();
+        if status
+            .key_rotation
+            .as_ref()
+            .is_some_and(|progress| progress.done)
+        {
+            return status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "rotation did not finish: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_a_device_starts_the_rotation() {
+    let fixture = Fixture::new(2).await;
+    let state_root = tempfile::tempdir().unwrap();
+    let vault_root = tempfile::tempdir().unwrap();
+    let vault = pkm_vault_fs::Vault::open(vault_root.path()).unwrap();
+    let config = test_sync_config(&fixture, state_root.path());
+    let store = FileStateStore::open_owned(state_root.path()).unwrap();
+    store.save_wrapping_key(&fixture.a.wrapping).unwrap();
+    let service =
+        pkm_sync_native::SyncService::start_with(vault, config, store, fast_sync_timing());
+
+    fixture
+        .server
+        .store()
+        .revoke_device_in_vault(fixture.vault, fixture.c.id)
+        .unwrap();
+    service.request_rotation();
+
+    let status = wait_for_rotation(&service);
+    service.stop();
+    assert!(!status.key_rotation_pending);
+    let progress = status.key_rotation.expect("rotation progress");
+    assert_eq!(progress.rotated, 2);
+    let heads = fixture.server.store().heads(fixture.vault).unwrap();
+    assert!(
+        heads
+            .heads
+            .iter()
+            .all(|head| head.version.key_epoch == progress.epoch.unwrap())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_resumes_a_pending_rotation() {
+    let fixture = Fixture::new(2).await;
+    let state_root = tempfile::tempdir().unwrap();
+    let partial_store = FileStateStore::open(state_root.path()).unwrap();
+    partial_store
+        .save_wrapping_key(&fixture.a.wrapping)
+        .unwrap();
+    let partial = fixture.rotate(&fixture.a, &partial_store, Some(1));
+    assert!(!partial.done);
+    drop(partial_store);
+
+    let vault_root = tempfile::tempdir().unwrap();
+    let vault = pkm_vault_fs::Vault::open(vault_root.path()).unwrap();
+    let config = test_sync_config(&fixture, state_root.path());
+    let store = FileStateStore::open_owned(state_root.path()).unwrap();
+    let service =
+        pkm_sync_native::SyncService::start_with(vault, config, store, fast_sync_timing());
+
+    let status = wait_for_rotation(&service);
+    service.stop();
+    assert!(!status.key_rotation_pending);
+    let progress = status.key_rotation.expect("rotation progress");
+    assert!(progress.done);
+    assert_eq!(progress.epoch, Some(partial.epoch));
+    let heads = fixture.server.store().heads(fixture.vault).unwrap();
+    assert_eq!(heads.heads.len(), 2);
+    assert!(
+        heads
+            .heads
+            .iter()
+            .all(|head| head.version.key_epoch == partial.epoch)
+    );
 }
