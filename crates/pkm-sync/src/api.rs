@@ -4,7 +4,7 @@
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
 use crate::{
-    BlobId, Changes, Heads, Push, PushResult, VaultId, VersionId,
+    BlobId, Changes, Heads, KeyEpoch, Push, PushResult, VaultId, VersionId,
     engine::{SyncError, Transport},
 };
 
@@ -140,22 +140,29 @@ impl<H: Http> Transport for ApiTransport<H> {
         )
     }
 
-    async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError> {
+    async fn missing_blobs(
+        &self,
+        blobs: &[(BlobId, KeyEpoch)],
+    ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError> {
         if blobs.is_empty() {
             return Ok(Vec::new());
         }
+        let body: Vec<_> = blobs
+            .iter()
+            .map(|(blob, epoch)| serde_json::json!({ "blob": blob, "epoch": epoch }))
+            .collect();
         let value: serde_json::Value = json(
             &self
-                .post("/blobs/missing", &serde_json::json!({ "blobs": blobs }))
+                .post("/blobs/missing", &serde_json::json!({ "blobs": body }))
                 .await?,
         )?;
         serde_json::from_value(value["missing"].clone()).map_err(failed)
     }
 
-    async fn put_blob(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+    async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError> {
         self.call(
             "PUT",
-            &format!("/blobs/{blob}"),
+            &format!("/blobs/{blob}?epoch={epoch}"),
             Some("application/octet-stream"),
             Some(bytes),
         )
@@ -163,8 +170,8 @@ impl<H: Http> Transport for ApiTransport<H> {
         .map(|_| ())
     }
 
-    async fn get_blob(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
-        self.get(&format!("/blobs/{blob}")).await
+    async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
+        self.get(&format!("/blobs/{blob}?epoch={epoch}")).await
     }
 
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {

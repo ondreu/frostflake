@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    BlobId, Changes, Content, EnvelopeError, FileId, Heads, Metadata, Push, PushResult, Sequenced,
-    VaultId, VaultKey, Version, VersionId,
+    BlobId, Changes, Content, EnvelopeError, FileId, Heads, KeyEpoch, KeyRing, Metadata, Push,
+    PushResult, Sequenced, VaultId, Version, VersionId,
     naming::{Placed, conflict_copy, free_numbered, path_key, resolve_collisions, syncable},
     protocol::{open_content, open_metadata, seal_content, seal_metadata},
 };
@@ -39,9 +39,12 @@ pub trait Transport {
         after: u64,
         checkpoint: Option<(u64, VersionId)>,
     ) -> Result<Changes, SyncError>;
-    async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError>;
-    async fn put_blob(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError>;
-    async fn get_blob(&self, blob: BlobId) -> Result<Vec<u8>, SyncError>;
+    async fn missing_blobs(
+        &self,
+        blobs: &[(BlobId, KeyEpoch)],
+    ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError>;
+    async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError>;
+    async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError>;
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError>;
 }
 
@@ -186,7 +189,8 @@ pub struct Report {
 
 pub struct Engine<'a, T, R, S> {
     pub vault: VaultId,
-    pub key: &'a VaultKey,
+    /// Every epoch key this device holds; new writes use its current epoch.
+    pub keys: &'a KeyRing,
     /// Shown in conflict copy names and metadata.
     pub device: String,
     /// The device's clock for display only, in milliseconds.
@@ -238,18 +242,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         pending: Pending,
         report: &mut Report,
     ) -> Result<bool, SyncError> {
-        let blobs: Vec<BlobId> = pending
+        let blobs: Vec<(BlobId, KeyEpoch)> = pending
             .push
             .versions
             .iter()
             .flat_map(|version| match &version.content {
-                Content::Chunks { blobs } => blobs.clone(),
+                Content::Chunks { blobs } => blobs
+                    .iter()
+                    .map(|blob| (*blob, version.key_epoch))
+                    .collect::<Vec<_>>(),
                 _ => Vec::new(),
             })
             .collect();
-        for blob in self.transport.missing_blobs(&blobs).await? {
+        for (blob, epoch) in self.transport.missing_blobs(&blobs).await? {
             let bytes = self.store.load_outgoing(blob).await?;
-            self.transport.put_blob(blob, &bytes).await?;
+            self.transport.put_blob(blob, epoch, &bytes).await?;
         }
         let accepted = match self.transport.push(&pending.push).await? {
             PushResult::Accepted { seqs } => {
@@ -331,9 +338,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     async fn chunks(&self, version: &Version, blobs: &[BlobId]) -> Result<Vec<u8>, SyncError> {
         let mut sealed = Vec::with_capacity(blobs.len());
         for blob in blobs {
-            sealed.push(self.transport.get_blob(*blob).await?);
+            sealed.push(self.transport.get_blob(*blob, version.key_epoch).await?);
         }
-        Ok(open_content(self.key, self.vault, version, &sealed)?)
+        Ok(open_content(self.keys, self.vault, version, &sealed)?)
     }
 
     /// The newest version is always a head, so the heads name the version
@@ -371,7 +378,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             if file.version == version.version_id {
                 continue;
             }
-            let metadata = open_metadata(self.key, self.vault, version)?;
+            let metadata = open_metadata(self.keys, self.vault, version)?;
             // A head whose bytes this device has synced before is an older
             // state of the note: the server lost what came after, so the
             // local bytes go back as an edit of it. Anything else is news
@@ -425,7 +432,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             self.apply(state, head, report).await?;
         }
         for head in unknown {
-            let metadata = open_metadata(self.key, self.vault, &head.version)?;
+            let metadata = open_metadata(self.keys, self.vault, &head.version)?;
             if let Some(old) = lost.remove(&path_key(&metadata.path)) {
                 state.files.insert(
                     head.version.file_id,
@@ -458,6 +465,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     })?;
                     let from = Version {
                         version_id: source.version_id,
+                        key_epoch: source.key_epoch,
                         content: Content::Chunks {
                             blobs: source.blobs.clone(),
                         },
@@ -491,7 +499,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         {
             return Ok(()); // Our own push, coming back.
         }
-        let metadata = open_metadata(self.key, self.vault, version)?;
+        let metadata = open_metadata(self.keys, self.vault, version)?;
         if !syncable(&metadata.path) {
             // A hidden path, pushed by an older device that carried them:
             // this device keeps its own hidden files and ignores it.
@@ -845,9 +853,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 Some((Content::Tombstone, revision)),
             ),
         };
+        let key_epoch = self.keys.current_epoch();
         let (content, revision, size) = match (bytes, content) {
             (Some(bytes), _) => {
-                let blobs = seal_content(self.key, self.vault, file, version_id, &bytes)?;
+                let blobs =
+                    seal_content(self.keys, self.vault, file, version_id, key_epoch, &bytes)?;
                 for (blob, sealed) in &blobs {
                     self.store.save_outgoing(*blob, sealed).await?;
                 }
@@ -866,6 +876,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let mut version = Version {
             version_id,
             file_id: file,
+            key_epoch,
             parent,
             group: None,
             content,
@@ -878,11 +889,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             device: self.device.clone(),
             display_time_ms: self.now_ms,
         };
-        version.metadata = seal_metadata(self.key, self.vault, &version, &metadata)?;
+        version.metadata = seal_metadata(self.keys, self.vault, &version, &metadata)?;
         Ok(Pending {
-            push: Push {
-                versions: vec![version],
-            },
+            push: Push::new(vec![version]),
             records: vec![(path, revision)],
         })
     }

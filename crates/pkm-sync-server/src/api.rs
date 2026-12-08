@@ -23,7 +23,10 @@ use axum::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{Stream, stream};
-use pkm_sync::{BlobId, DeviceId, Push, PushResult, VaultId, VersionId, envelope::MAX_BLOB};
+use pkm_sync::{
+    BlobId, DeviceId, EpochPublish, KeyEpoch, Push, PushResult, VaultId, VersionId,
+    envelope::MAX_BLOB,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -238,6 +241,7 @@ pub fn router(server: Arc<Server>) -> Router {
         .route("/pairing", post(create_pairing))
         .route("/devices", get(devices))
         .route("/devices/{device}", delete(revoke_device))
+        .route("/epochs", get(epochs).post(publish_epoch))
         .route(
             "/versions",
             post(push).layer(DefaultBodyLimit::max(JSON_LIMIT)),
@@ -660,6 +664,44 @@ async fn revoke_device(
     }
 }
 
+async fn epochs(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let epochs = blocking(&server, move |store| store.epochs_for(vault, device)).await?;
+        Ok::<_, Response>(Json(epochs).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn publish_epoch(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result = async {
+        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let publish: EpochPublish = serde_json::from_slice(&body)
+            .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
+        let result = blocking(&server, move |store| {
+            store.publish_epoch(vault, device, &publish)
+        })
+        .await?;
+        Ok::<_, Response>(Json(result).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
 /// Refuses requests for other host names (DNS rebinding) and from web
 /// origins that are not allowed, answers CORS preflights for allowed ones,
 /// and marks every response unbuffered for reverse proxies.
@@ -741,6 +783,7 @@ fn failure(failed: StoreError) -> Response {
         StoreError::Gone => error_not_found(),
         StoreError::TooMany => error(StatusCode::TOO_MANY_REQUESTS, "too_many"),
         StoreError::BadBlob => error(StatusCode::BAD_REQUEST, "bad_blob"),
+        StoreError::InvalidEpoch => error(StatusCode::BAD_REQUEST, "invalid_epoch"),
         StoreError::Io(io)
             if matches!(
                 io.kind(),
@@ -975,7 +1018,20 @@ async fn push(
 
 #[derive(Deserialize)]
 struct BlobList {
-    blobs: Vec<BlobId>,
+    blobs: Vec<BlobEntry>,
+}
+
+#[derive(Deserialize)]
+struct BlobEntry {
+    blob: BlobId,
+    #[serde(default)]
+    epoch: KeyEpoch,
+}
+
+#[derive(Deserialize)]
+struct BlobQuery {
+    #[serde(default)]
+    epoch: KeyEpoch,
 }
 
 async fn missing_blobs(
@@ -985,14 +1041,19 @@ async fn missing_blobs(
     body: Bytes,
 ) -> Response {
     let result = async {
-        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let (vault, device) = authorize(&server, &vault, &headers).await?;
         let list: BlobList = serde_json::from_slice(&body)
             .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
         if list.blobs.len() > 1024 {
             return Err(error(StatusCode::BAD_REQUEST, "too_many_blobs"));
         }
+        let pairs: Vec<(BlobId, KeyEpoch)> = list
+            .blobs
+            .into_iter()
+            .map(|entry| (entry.blob, entry.epoch))
+            .collect();
         blocking(&server, move |store| {
-            store.missing_blobs(vault, &list.blobs)
+            store.missing_blobs_for(vault, Some(device), &pairs)
         })
         .await
     };
@@ -1005,15 +1066,19 @@ async fn missing_blobs(
 async fn put_blob(
     State(server): State<Arc<Server>>,
     Path((vault, blob)): Path<(String, String)>,
+    Query(query): Query<BlobQuery>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let result = async {
-        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let (vault, device) = authorize(&server, &vault, &headers).await?;
         let blob: BlobId = blob
             .parse()
             .map_err(|_| error(StatusCode::BAD_REQUEST, "bad_blob"))?;
-        blocking(&server, move |store| store.put_blob(vault, blob, &body)).await
+        blocking(&server, move |store| {
+            store.put_blob_for(vault, Some(device), blob, query.epoch, &body)
+        })
+        .await
     };
     match result.await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -1024,12 +1089,16 @@ async fn put_blob(
 async fn get_blob(
     State(server): State<Arc<Server>>,
     Path((vault, blob)): Path<(String, String)>,
+    Query(query): Query<BlobQuery>,
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let (vault, device) = authorize(&server, &vault, &headers).await?;
         let blob: BlobId = blob.parse().map_err(|_| error_not_found())?;
-        blocking(&server, move |store| store.get_blob(vault, blob)).await
+        blocking(&server, move |store| {
+            store.get_blob_for(vault, Some(device), blob, query.epoch)
+        })
+        .await
     };
     match result.await {
         Ok(bytes) => ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),

@@ -6,8 +6,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    envelope::{self, Binding, CHUNK_SIZE, EnvelopeError, Part, VaultKey},
-    ids::{BlobId, FileId, GroupId, VaultId, VersionId},
+    envelope::{self, Binding, CHUNK_SIZE, EnvelopeError, KeyRing, Part},
+    ids::{BlobId, DeviceId, FileId, GroupId, KeyEpoch, VaultId, VersionId},
 };
 
 /// The most versions in one push (one group).
@@ -41,6 +41,9 @@ impl Content {
 pub struct Version {
     pub version_id: VersionId,
     pub file_id: FileId,
+    /// The encryption key generation of this version and its blobs.
+    #[serde(default)]
+    pub key_epoch: KeyEpoch,
     /// The head this version replaces; none for a new file.
     pub parent: Option<VersionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,6 +87,9 @@ pub struct Sequenced {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub version_id: VersionId,
+    /// The epoch under which the source version's chunks are sealed.
+    #[serde(default)]
+    pub key_epoch: KeyEpoch,
     pub blobs: Vec<BlobId>,
 }
 
@@ -113,6 +119,58 @@ pub struct Changes {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Push {
     pub versions: Vec<Version>,
+}
+
+impl Push {
+    pub fn new(versions: Vec<Version>) -> Self {
+        Self { versions }
+    }
+}
+
+/// One device's wrapped copy of an epoch key. The bytes are opaque to the
+/// server; the recipient is the device whose wrapping key opens them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WrappedKey {
+    pub device: DeviceId,
+    /// Base64 XChaCha20-Poly1305 sealed epoch key.
+    pub sealed: String,
+}
+
+/// `POST /v1/vaults/{vault}/epochs`: publish one candidate epoch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpochPublish {
+    pub epoch: KeyEpoch,
+    /// The canonical epoch this candidate replaces; absent for the root.
+    pub parent: Option<KeyEpoch>,
+    pub wraps: Vec<WrappedKey>,
+}
+
+/// The outcome of a candidate publish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum EpochPublishResult {
+    Accepted {
+        epoch: KeyEpoch,
+    },
+    /// Another candidate for the same parent won the deterministic tie.
+    Lost {
+        canonical: KeyEpoch,
+    },
+}
+
+/// One canonical epoch as returned to a device, with its own wrap if any.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpochInfo {
+    pub epoch: KeyEpoch,
+    pub parent: Option<KeyEpoch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapped: Option<String>,
+}
+
+/// `GET /v1/vaults/{vault}/epochs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Epochs {
+    pub epochs: Vec<EpochInfo>,
 }
 
 /// The outcome of a push, for all its versions together.
@@ -165,12 +223,13 @@ impl Push {
 
 /// Seals a version's metadata.
 pub fn seal_metadata(
-    key: &VaultKey,
+    keys: &KeyRing,
     vault: VaultId,
     version: &Version,
     metadata: &Metadata,
 ) -> Result<String, EnvelopeError> {
     let json = serde_json::to_vec(metadata).map_err(|_| EnvelopeError::Invalid)?;
+    let key = keys.key(version.key_epoch)?;
     let sealed = envelope::seal(key, &metadata_binding(vault, version), &json)?;
     Ok(STANDARD.encode(sealed))
 }
@@ -178,13 +237,14 @@ pub fn seal_metadata(
 /// Opens a version's metadata; fails unless it was sealed for this version
 /// and content mode.
 pub fn open_metadata(
-    key: &VaultKey,
+    keys: &KeyRing,
     vault: VaultId,
     version: &Version,
 ) -> Result<Metadata, EnvelopeError> {
     let sealed = STANDARD
         .decode(&version.metadata)
         .map_err(|_| EnvelopeError::Invalid)?;
+    let key = keys.key(version.key_epoch)?;
     let json = envelope::open(key, &metadata_binding(vault, version), &sealed)?;
     serde_json::from_slice(&json).map_err(|_| EnvelopeError::Invalid)
 }
@@ -194,6 +254,7 @@ fn metadata_binding(vault: VaultId, version: &Version) -> Binding {
         vault,
         file: version.file_id,
         version: version.version_id,
+        epoch: version.key_epoch,
         part: Part::Metadata {
             mode: version.content.code(),
         },
@@ -202,18 +263,24 @@ fn metadata_binding(vault: VaultId, version: &Version) -> Binding {
 
 /// Seals file bytes into chunks, returning each blob with its id.
 pub fn seal_content(
-    key: &VaultKey,
+    keys: &KeyRing,
     vault: VaultId,
     file: FileId,
     version: VersionId,
+    key_epoch: KeyEpoch,
     bytes: &[u8],
 ) -> Result<Vec<(BlobId, Vec<u8>)>, EnvelopeError> {
+    let key = keys.key(key_epoch)?;
     bytes
         .chunks(CHUNK_SIZE)
         .enumerate()
         .map(|(index, chunk)| {
             let index = u32::try_from(index).map_err(|_| EnvelopeError::TooLarge)?;
-            let blob = envelope::seal(key, &chunk_binding(vault, file, version, index), chunk)?;
+            let blob = envelope::seal(
+                key,
+                &chunk_binding(vault, file, version, key_epoch, index),
+                chunk,
+            )?;
             Ok((BlobId::of(&blob), blob))
         })
         .collect()
@@ -222,7 +289,7 @@ pub fn seal_content(
 /// Opens a version's chunks, given in order, and checks that each blob is
 /// the one the version names.
 pub fn open_content(
-    key: &VaultKey,
+    keys: &KeyRing,
     vault: VaultId,
     version: &Version,
     blobs: &[Vec<u8>],
@@ -233,13 +300,20 @@ pub fn open_content(
     if ids.len() != blobs.len() {
         return Err(EnvelopeError::Invalid);
     }
+    let key = keys.key(version.key_epoch)?;
     let mut bytes = Vec::new();
     for (index, (id, blob)) in ids.iter().zip(blobs).enumerate() {
         if BlobId::of(blob) != *id {
             return Err(EnvelopeError::Invalid);
         }
         let index = u32::try_from(index).map_err(|_| EnvelopeError::Invalid)?;
-        let binding = chunk_binding(vault, version.file_id, version.version_id, index);
+        let binding = chunk_binding(
+            vault,
+            version.file_id,
+            version.version_id,
+            version.key_epoch,
+            index,
+        );
         let chunk = envelope::open(key, &binding, blob)?;
         // Every chunk but the last is full, so a file has one chunking.
         if index as usize + 1 < ids.len() && chunk.len() != CHUNK_SIZE {
@@ -250,11 +324,18 @@ pub fn open_content(
     Ok(bytes)
 }
 
-fn chunk_binding(vault: VaultId, file: FileId, version: VersionId, index: u32) -> Binding {
+fn chunk_binding(
+    vault: VaultId,
+    file: FileId,
+    version: VersionId,
+    epoch: KeyEpoch,
+    index: u32,
+) -> Binding {
     Binding {
         vault,
         file,
         version,
+        epoch,
         part: Part::Chunk { index },
     }
 }
@@ -262,10 +343,11 @@ fn chunk_binding(vault: VaultId, file: FileId, version: VersionId, index: u32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::VaultKey;
 
-    fn ids() -> (VaultKey, VaultId, FileId, VersionId) {
+    fn ids() -> (KeyRing, VaultId, FileId, VersionId) {
         (
-            VaultKey::generate().unwrap(),
+            KeyRing::single(VaultKey::generate().unwrap()),
             VaultId::random().unwrap(),
             FileId::random().unwrap(),
             VersionId::random().unwrap(),
@@ -286,12 +368,13 @@ mod tests {
 
     #[test]
     fn seals_and_opens_a_version() {
-        let (key, vault, file, version_id) = ids();
+        let (keys, vault, file, version_id) = ids();
         let bytes = "\u{feff}# Daily\r\n\r\nPlan the pump check.\r\n".as_bytes();
-        let blobs = seal_content(&key, vault, file, version_id, bytes).unwrap();
+        let blobs = seal_content(&keys, vault, file, version_id, KeyEpoch::INITIAL, bytes).unwrap();
         let mut version = Version {
             version_id,
             file_id: file,
+            key_epoch: KeyEpoch::INITIAL,
             parent: None,
             group: None,
             content: Content::Chunks {
@@ -300,7 +383,7 @@ mod tests {
             metadata: String::new(),
         };
         let private = metadata(bytes);
-        version.metadata = seal_metadata(&key, vault, &version, &private).unwrap();
+        version.metadata = seal_metadata(&keys, vault, &version, &private).unwrap();
         Push {
             versions: vec![version.clone()],
         }
@@ -311,30 +394,35 @@ mod tests {
         let wire = serde_json::to_string(&version).unwrap();
         assert!(!wire.contains("Daily") && !wire.contains("pump"), "{wire}");
         let version: Version = serde_json::from_str(&wire).unwrap();
-        assert_eq!(open_metadata(&key, vault, &version).unwrap(), private);
+        assert_eq!(open_metadata(&keys, vault, &version).unwrap(), private);
         let sealed: Vec<_> = blobs.into_iter().map(|(_, blob)| blob).collect();
-        assert_eq!(open_content(&key, vault, &version, &sealed).unwrap(), bytes);
+        assert_eq!(
+            open_content(&keys, vault, &version, &sealed).unwrap(),
+            bytes
+        );
 
         // The server cannot turn the version into a tombstone or a rename.
         let mut changed = version.clone();
         changed.content = Content::Tombstone;
-        assert!(open_metadata(&key, vault, &changed).is_err());
+        assert!(open_metadata(&keys, vault, &changed).is_err());
         changed.content = Content::Inherit;
-        assert!(open_metadata(&key, vault, &changed).is_err());
+        assert!(open_metadata(&keys, vault, &changed).is_err());
         // Nor swap in another blob.
-        let other = seal_content(&key, vault, file, version_id, b"other").unwrap();
-        assert!(open_content(&key, vault, &version, &[other[0].1.clone()]).is_err());
+        let other =
+            seal_content(&keys, vault, file, version_id, KeyEpoch::INITIAL, b"other").unwrap();
+        assert!(open_content(&keys, vault, &version, &[other[0].1.clone()]).is_err());
     }
 
     #[test]
     fn splits_large_files_into_ordered_full_chunks() {
-        let (key, vault, file, version_id) = ids();
+        let (keys, vault, file, version_id) = ids();
         let bytes: Vec<u8> = (0..CHUNK_SIZE * 2 + 10).map(|i| (i % 253) as u8).collect();
-        let blobs = seal_content(&key, vault, file, version_id, &bytes).unwrap();
+        let blobs = seal_content(&keys, vault, file, version_id, KeyEpoch::INITIAL, &bytes).unwrap();
         assert_eq!(blobs.len(), 3);
         let version = Version {
             version_id,
             file_id: file,
+            key_epoch: KeyEpoch::INITIAL,
             parent: None,
             group: None,
             content: Content::Chunks {
@@ -343,12 +431,15 @@ mod tests {
             metadata: String::new(),
         };
         let mut sealed: Vec<_> = blobs.into_iter().map(|(_, blob)| blob).collect();
-        assert_eq!(open_content(&key, vault, &version, &sealed).unwrap(), bytes);
+        assert_eq!(
+            open_content(&keys, vault, &version, &sealed).unwrap(),
+            bytes
+        );
         sealed.swap(0, 1);
-        assert!(open_content(&key, vault, &version, &sealed).is_err());
+        assert!(open_content(&keys, vault, &version, &sealed).is_err());
         // An empty file has no chunks.
         assert!(
-            seal_content(&key, vault, file, version_id, b"")
+            seal_content(&keys, vault, file, version_id, KeyEpoch::INITIAL, b"")
                 .unwrap()
                 .is_empty()
         );
@@ -359,17 +450,16 @@ mod tests {
         let version = |group: Option<GroupId>, parent: bool| Version {
             version_id: VersionId::random().unwrap(),
             file_id: FileId::random().unwrap(),
+            key_epoch: KeyEpoch::INITIAL,
             parent: parent.then(|| VersionId::random().unwrap()),
             group,
             content: Content::Inherit,
             metadata: String::new(),
         };
         let group = Some(GroupId::random().unwrap());
-        let ok = Push {
-            versions: vec![version(group, true), version(group, true)],
-        };
+        let ok = Push::new(vec![version(group, true), version(group, true)]);
         assert!(ok.validate().is_ok());
-        let push = |versions| Push { versions }.validate().is_err();
+        let push = |versions| Push::new(versions).validate().is_err();
         assert!(push(vec![]));
         assert!(push(vec![version(None, true), version(None, true)]));
         assert!(push(vec![

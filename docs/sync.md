@@ -271,9 +271,9 @@ that path. It does not change mesh membership or the mesh's signed log.
 ### Epochs
 
 - A **key epoch** is a 128-bit identifier, written as 32 lowercase hex digits.
-  Epoch `0000…0000` is the legacy epoch used by existing vaults and versions
-  that predate this protocol. A new epoch is a random 128-bit candidate; it is
-  not a counter and no clock is involved in choosing or ordering it.
+  Epoch `0000…0000` is the initial epoch of a vault before its first
+  rotation. A new epoch is a random 128-bit candidate; it is not a counter and
+  no clock is involved in choosing or ordering it.
 - Every `Version` carries `key_epoch`. A version's metadata record and every
   blob it names are sealed under that epoch's key. A blob's associated data
   binds the epoch as well as the vault, file, version, and chunk, so a blob
@@ -281,7 +281,7 @@ that path. It does not change mesh membership or the mesh's signed log.
 - `Source` (the earlier version whose chunks back an inherited rename) carries
   its own `key_epoch`, because a rename can inherit content encrypted under an
   older epoch.
-- A vault has a **current epoch** and a chain of canonical epochs. The legacy
+- A vault has a **current epoch** and a chain of canonical epochs. The initial
   epoch is the root. A client holds a `KeyRing`: all epoch keys it has been
   given, plus the current epoch for new writes. It can open any version whose
   epoch is in the ring.
@@ -431,22 +431,6 @@ roles should do both, and both must finish before the UI says “removed”. An
 epoch never appears in the mesh's signed log, and mesh peers never need the
 server epoch key.
 
-### Protocol version
-
-The key epoch changes the wire format of every version and blob binding, and a
-client that ignores it would write unreadable data. The protocol version is
-bumped from 1 to 2:
-
-- `Push` carries `protocol: 2`; the server rejects a push with an older
-  protocol with `invalid / outdated_client` and never applies it.
-- New versions carry `key_epoch`; an older client would fail closed at the
-  envelope, but the explicit push refusal makes the failure a clear upgrade
-  message instead of a decryption error.
-- The HTTP API may additionally return `426 upgrade_required` for data
-  endpoints when the vault has a non-legacy epoch and the client did not send
-  the v2 protocol header. The part-1 implementation uses the `Push` field and
-  tests the refusal; the header is a deployment hardening step.
-
 ### Part 1 scope
 
 Part 1 adds the epoch and wrapped-key types, the server tables and publish/list
@@ -461,9 +445,7 @@ the UI, or retire keys. Its tests are:
 - two publishes for one parent settle on the lowest epoch id, in either arrival
   order;
 - a server restart between publish and retry returns the same epoch and wraps
-  without duplicating them;
-- a `Push` with protocol 1 is refused with `outdated_client`, while protocol 2
-  is accepted.
+  without duplicating them.
 
 ## Clients by platform
 

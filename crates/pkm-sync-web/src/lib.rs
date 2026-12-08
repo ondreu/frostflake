@@ -12,7 +12,7 @@
 
 use js_sys::{Array, Reflect, Uint8Array};
 use pkm_sync::{
-    BlobId, VaultId, VaultKey,
+    BlobId, KeyRing, VaultId, VaultKey,
     api::{ApiTransport, Http},
     engine::{Engine, Replica, StateStore, SyncError, SyncState},
 };
@@ -245,9 +245,10 @@ pub async fn sync_once(
     let transport = ApiTransport::new(Fetch(&host), &device.server, device.vault, &device.token);
     let replica = HostReplica(&host);
     let store = HostState(&host);
+    let keys = KeyRing::single(device.key.clone());
     let engine = Engine {
         vault: device.vault,
-        key: &device.key,
+        keys: &keys,
         device: device.device.clone(),
         now_ms: now_ms.max(0.0) as u64,
         transport: &transport,

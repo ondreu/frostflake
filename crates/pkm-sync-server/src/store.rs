@@ -11,9 +11,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use base64::Engine as _;
 use pkm_sync::{
-    BlobId, Changes, Content, DeviceId, FileId, Heads, Push, PushResult, Sequenced, Source,
-    VaultId, Version, VersionId, envelope::MAX_BLOB,
+    BlobId, Changes, Content, DeviceId, EpochInfo, EpochPublish, EpochPublishResult, Epochs,
+    FileId, Heads, KeyEpoch, Push, PushResult, Sequenced, Source, VaultId, Version, VersionId,
+    envelope::MAX_BLOB,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
@@ -31,6 +33,8 @@ pub enum StoreError {
     Gone,
     /// A message or a setup attempt exceeded its cap.
     TooMany,
+    /// An epoch publish is malformed or contradicts the current chain.
+    InvalidEpoch,
     /// A blob's bytes do not hash to its id, or it is too large.
     BadBlob,
     Database(rusqlite::Error),
@@ -44,6 +48,7 @@ impl std::fmt::Display for StoreError {
             Self::Conflict => formatter.write_str("conflict"),
             Self::Gone => formatter.write_str("gone"),
             Self::TooMany => formatter.write_str("too many"),
+            Self::InvalidEpoch => formatter.write_str("invalid epoch"),
             Self::BadBlob => formatter.write_str("blob does not match its id"),
             Self::Database(error) => write!(formatter, "database: {error}"),
             Self::Io(error) => write!(formatter, "storage: {error}"),
@@ -139,8 +144,26 @@ CREATE TABLE IF NOT EXISTS blobs (
     vault_id TEXT NOT NULL REFERENCES vaults,
     blob_id TEXT NOT NULL,
     size INTEGER NOT NULL,
+    key_epoch TEXT NOT NULL DEFAULT '00000000000000000000000000000000',
     PRIMARY KEY (vault_id, blob_id)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS epochs (
+    vault_id TEXT NOT NULL REFERENCES vaults,
+    epoch TEXT NOT NULL,
+    parent TEXT,
+    created_by TEXT NOT NULL,
+    canonical INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (vault_id, epoch)
+) STRICT;
+CREATE TABLE IF NOT EXISTS epoch_wraps (
+    vault_id TEXT NOT NULL REFERENCES vaults,
+    epoch TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    sealed TEXT NOT NULL,
+    PRIMARY KEY (vault_id, epoch, device_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS epochs_by_parent ON epochs (vault_id, parent, canonical);
 CREATE TABLE IF NOT EXISTS setup_codes (
     code_sha256 TEXT PRIMARY KEY,
     created_at INTEGER NOT NULL
@@ -656,6 +679,212 @@ impl Store {
         Ok(())
     }
 
+    /// Publishes a candidate epoch and its wrapped keys. Candidates for the
+    /// same parent are ordered by epoch id; the lowest wins. A retry with the
+    /// same id and wraps is idempotent.
+    pub fn publish_epoch(
+        &self,
+        vault: VaultId,
+        device: DeviceId,
+        publish: &EpochPublish,
+    ) -> Result<EpochPublishResult> {
+        if publish.epoch.is_initial() {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for wrap in &publish.wraps {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&wrap.sealed)
+                .map_err(|_| StoreError::InvalidEpoch)?;
+            if bytes.is_empty() || bytes.len() > 8 << 10 || !seen.insert(wrap.device) {
+                return Err(StoreError::InvalidEpoch);
+            }
+        }
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let active: Vec<DeviceId> = {
+            let mut statement = transaction
+                .prepare("SELECT device_id FROM devices WHERE vault_id = ?1 AND revoked = 0")?;
+            let rows = statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
+            let mut devices = Vec::new();
+            for row in rows {
+                let text = row?;
+                if let Ok(id) = text.parse() {
+                    devices.push(id);
+                }
+            }
+            devices
+        };
+        let wrapped: std::collections::BTreeSet<DeviceId> =
+            publish.wraps.iter().map(|wrap| wrap.device).collect();
+        if active.is_empty()
+            || active.len() != wrapped.len()
+            || active.iter().any(|device| !wrapped.contains(device))
+        {
+            return Err(StoreError::InvalidEpoch);
+        }
+        if let Some(parent) = publish.parent {
+            let known: Option<i64> = transaction
+                .query_row(
+                    "SELECT 1 FROM epochs WHERE vault_id = ?1 AND epoch = ?2 AND canonical = 1",
+                    params![vault.to_string(), parent.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if known.is_none() {
+                return Err(StoreError::InvalidEpoch);
+            }
+        }
+        let existing: Option<(Option<String>, i64)> = transaction
+            .query_row(
+                "SELECT parent, canonical FROM epochs WHERE vault_id = ?1 AND epoch = ?2",
+                params![vault.to_string(), publish.epoch.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((parent, _)) = existing {
+            if parent.as_deref() != publish.parent.map(|parent| parent.to_string()).as_deref() {
+                return Err(StoreError::InvalidEpoch);
+            }
+            let stored: Vec<(String, String)> = {
+                let mut statement = transaction.prepare(
+                    "SELECT device_id, sealed FROM epoch_wraps
+                     WHERE vault_id = ?1 AND epoch = ?2 ORDER BY device_id",
+                )?;
+                let rows = statement.query_map(
+                    params![vault.to_string(), publish.epoch.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            let mut expected: Vec<(String, String)> = publish
+                .wraps
+                .iter()
+                .map(|wrap| (wrap.device.to_string(), wrap.sealed.clone()))
+                .collect();
+            expected.sort();
+            if stored != expected {
+                return Err(StoreError::InvalidEpoch);
+            }
+            transaction.commit()?;
+            return Ok(EpochPublishResult::Accepted {
+                epoch: publish.epoch,
+            });
+        }
+        let winner: Option<String> = transaction
+            .query_row(
+                "SELECT epoch FROM epochs
+                 WHERE vault_id = ?1 AND canonical = 1
+                   AND ((parent IS NULL AND ?2 IS NULL) OR parent = ?2)
+                 ORDER BY epoch LIMIT 1",
+                params![
+                    vault.to_string(),
+                    publish.parent.map(|parent| parent.to_string())
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(winner) = winner {
+            let winner: KeyEpoch = winner.parse().map_err(|_| StoreError::InvalidEpoch)?;
+            if publish.epoch > winner {
+                transaction.commit()?;
+                return Ok(EpochPublishResult::Lost { canonical: winner });
+            }
+            let versions: i64 = transaction.query_row(
+                "SELECT COUNT(*) FROM versions WHERE vault_id = ?1 AND json_extract(body, '$.key_epoch') = ?2",
+                params![vault.to_string(), winner.to_string()],
+                |row| row.get(0),
+            )?;
+            if versions > 0 {
+                return Err(StoreError::InvalidEpoch);
+            }
+            transaction.execute(
+                "UPDATE epochs SET canonical = 0 WHERE vault_id = ?1 AND epoch = ?2",
+                params![vault.to_string(), winner.to_string()],
+            )?;
+        }
+        transaction.execute(
+            "INSERT INTO epochs (vault_id, epoch, parent, created_by, canonical, created_at)
+             VALUES (?1, ?2, ?3, ?4, 1, ?5)",
+            params![
+                vault.to_string(),
+                publish.epoch.to_string(),
+                publish.parent.map(|parent| parent.to_string()),
+                device.to_string(),
+                now() as i64
+            ],
+        )?;
+        for wrap in &publish.wraps {
+            transaction.execute(
+                "INSERT INTO epoch_wraps (vault_id, epoch, device_id, sealed)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    vault.to_string(),
+                    publish.epoch.to_string(),
+                    wrap.device.to_string(),
+                    wrap.sealed
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(EpochPublishResult::Accepted {
+            epoch: publish.epoch,
+        })
+    }
+
+    /// Canonical epochs visible to a device, with only its own wrapped key.
+    pub fn epochs_for(&self, vault: VaultId, device: DeviceId) -> Result<Epochs> {
+        let database = self.database();
+        let mut statement = database.prepare(
+            "SELECT e.epoch, e.parent, w.sealed
+             FROM epochs e
+             LEFT JOIN epoch_wraps w
+               ON w.vault_id = e.vault_id AND w.epoch = e.epoch AND w.device_id = ?2
+             WHERE e.vault_id = ?1 AND e.canonical = 1
+             ORDER BY e.created_at, e.epoch",
+        )?;
+        let rows = statement.query_map(params![vault.to_string(), device.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        let mut epochs = Vec::new();
+        for row in rows {
+            let (epoch, parent, wrapped) = row?;
+            epochs.push(EpochInfo {
+                epoch: epoch.parse().map_err(|_| StoreError::InvalidEpoch)?,
+                parent: parent
+                    .map(|parent| parent.parse().map_err(|_| StoreError::InvalidEpoch))
+                    .transpose()?,
+                wrapped,
+            });
+        }
+        Ok(Epochs { epochs })
+    }
+
+    /// Whether this active device has a wrapped key for an epoch.
+    pub fn device_has_epoch(
+        &self,
+        vault: VaultId,
+        device: DeviceId,
+        epoch: KeyEpoch,
+    ) -> Result<bool> {
+        if epoch.is_initial() {
+            return Ok(true);
+        }
+        let found: Option<i64> = self
+            .database()
+            .query_row(
+                "SELECT 1 FROM epoch_wraps WHERE vault_id = ?1 AND epoch = ?2 AND device_id = ?3",
+                params![vault.to_string(), epoch.to_string(), device.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
     /// The device a token belongs to, if it may use `vault`.
     pub fn authenticate(&self, vault: VaultId, token: &str) -> Result<DeviceId> {
         let device: Option<String> = self
@@ -776,10 +1005,29 @@ impl Store {
             .join(name)
     }
 
-    /// Stores a blob durably; storing it again is harmless.
+    /// Stores a legacy-epoch blob durably; storing it again is harmless.
+    /// New code uses [`Store::put_blob_for`].
     pub fn put_blob(&self, vault: VaultId, blob: BlobId, bytes: &[u8]) -> Result<()> {
+        self.put_blob_for(vault, None, blob, KeyEpoch::INITIAL, bytes)
+    }
+
+    /// Stores a blob under an epoch. A device may only upload into an epoch
+    /// it holds a wrapped key for; `None` is for tests and legacy data.
+    pub fn put_blob_for(
+        &self,
+        vault: VaultId,
+        device: Option<DeviceId>,
+        blob: BlobId,
+        epoch: KeyEpoch,
+        bytes: &[u8],
+    ) -> Result<()> {
         if bytes.len() > MAX_BLOB || BlobId::of(bytes) != blob {
             return Err(StoreError::BadBlob);
+        }
+        if let Some(device) = device
+            && !self.device_has_epoch(vault, device, epoch)?
+        {
+            return Err(StoreError::NotFound);
         }
         sequence(&self.database(), vault)?;
         let path = self.blob_path(vault, blob);
@@ -807,39 +1055,122 @@ impl Store {
             }
             result?;
         }
-        self.database().execute(
-            "INSERT OR IGNORE INTO blobs (vault_id, blob_id, size) VALUES (?1, ?2, ?3)",
-            params![vault.to_string(), blob.to_string(), bytes.len() as i64],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_blob(&self, vault: VaultId, blob: BlobId) -> Result<Vec<u8>> {
-        let known: Option<i64> = self
+        let stored: Option<String> = self
             .database()
             .query_row(
-                "SELECT size FROM blobs WHERE vault_id = ?1 AND blob_id = ?2",
+                "SELECT key_epoch FROM blobs WHERE vault_id = ?1 AND blob_id = ?2",
                 params![vault.to_string(), blob.to_string()],
                 |row| row.get(0),
             )
             .optional()?;
-        if known.is_none() {
+        if let Some(stored) = stored {
+            if stored != epoch.to_string() {
+                return Err(StoreError::BadBlob);
+            }
+            return Ok(());
+        }
+        self.database().execute(
+            "INSERT INTO blobs (vault_id, blob_id, size, key_epoch) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                vault.to_string(),
+                blob.to_string(),
+                bytes.len() as i64,
+                epoch.to_string()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Reads a legacy-epoch blob. New code uses [`Store::get_blob_for`].
+    pub fn get_blob(&self, vault: VaultId, blob: BlobId) -> Result<Vec<u8>> {
+        self.get_blob_for(vault, None, blob, KeyEpoch::INITIAL)
+    }
+
+    /// Reads a blob only if the caller holds its epoch (or is the test
+    /// caller with `None` for a legacy blob).
+    pub fn get_blob_for(
+        &self,
+        vault: VaultId,
+        device: Option<DeviceId>,
+        blob: BlobId,
+        epoch: KeyEpoch,
+    ) -> Result<Vec<u8>> {
+        if let Some(device) = device
+            && !self.device_has_epoch(vault, device, epoch)?
+        {
+            return Err(StoreError::NotFound);
+        }
+        let known: Option<(i64, String)> = self
+            .database()
+            .query_row(
+                "SELECT size, key_epoch FROM blobs WHERE vault_id = ?1 AND blob_id = ?2",
+                params![vault.to_string(), blob.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((_, stored_epoch)) = known else {
+            return Err(StoreError::NotFound);
+        };
+        if stored_epoch != epoch.to_string() {
             return Err(StoreError::NotFound);
         }
         Ok(fs::read(self.blob_path(vault, blob))?)
     }
 
-    /// The blobs among `blobs` that the server does not have.
+    /// Legacy helper for tests.
     pub fn missing_blobs(&self, vault: VaultId, blobs: &[BlobId]) -> Result<Vec<BlobId>> {
+        let pairs: Vec<_> = blobs.iter().map(|blob| (*blob, KeyEpoch::INITIAL)).collect();
+        Ok(self
+            .missing_blobs_for(vault, None, &pairs)?
+            .into_iter()
+            .map(|(blob, _)| blob)
+            .collect())
+    }
+
+    /// The blobs among `blobs` that the server does not have, for a caller
+    /// that must hold every named epoch.
+    pub fn missing_blobs_for(
+        &self,
+        vault: VaultId,
+        device: Option<DeviceId>,
+        blobs: &[(BlobId, KeyEpoch)],
+    ) -> Result<Vec<(BlobId, KeyEpoch)>> {
         let database = self.database();
         sequence(&database, vault)?;
-        missing(&database, vault, blobs)
+        if let Some(device) = device {
+            for (_, epoch) in blobs {
+                if !self.device_has_epoch(vault, device, *epoch)? {
+                    return Err(StoreError::NotFound);
+                }
+            }
+        }
+        let mut absent = Vec::new();
+        for (blob, epoch) in blobs {
+            let found: Option<i64> = database
+                .query_row(
+                    "SELECT 1 FROM blobs WHERE vault_id = ?1 AND blob_id = ?2 AND key_epoch = ?3",
+                    params![vault.to_string(), blob.to_string(), epoch.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if found.is_none() && !absent.contains(&(*blob, *epoch)) {
+                absent.push((*blob, *epoch));
+            }
+        }
+        Ok(absent)
     }
 
     /// Applies a push whole, or reports why not; see `PushResult`.
     pub fn push(&self, vault: VaultId, device: DeviceId, push: &Push) -> Result<PushResult> {
         if let Err(reason) = push.validate() {
             return Ok(PushResult::Invalid { reason });
+        }
+        for version in &push.versions {
+            if !self.device_has_epoch(vault, device, version.key_epoch)? {
+                return Ok(PushResult::Invalid {
+                    reason: "epoch_not_available".into(),
+                });
+            }
         }
         let mut database = self.database();
         let transaction = database.transaction()?;
@@ -870,15 +1201,33 @@ impl Store {
             });
         }
 
-        let blobs: Vec<BlobId> = push
+        let blobs: Vec<(BlobId, KeyEpoch)> = push
             .versions
             .iter()
             .flat_map(|version| match &version.content {
-                Content::Chunks { blobs } => blobs.clone(),
+                Content::Chunks { blobs } => blobs
+                    .iter()
+                    .map(|blob| (*blob, version.key_epoch))
+                    .collect::<Vec<_>>(),
                 _ => Vec::new(),
             })
             .collect();
-        let absent = missing(&transaction, vault, &blobs)?;
+        let absent: Vec<BlobId> = {
+            let mut absent = Vec::new();
+            for (blob, epoch) in &blobs {
+                let found: Option<i64> = transaction
+                    .query_row(
+                        "SELECT 1 FROM blobs WHERE vault_id = ?1 AND blob_id = ?2 AND key_epoch = ?3",
+                        params![vault.to_string(), blob.to_string(), epoch.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if found.is_none() && !absent.contains(blob) {
+                    absent.push(*blob);
+                }
+            }
+            absent
+        };
         if !absent.is_empty() {
             return Ok(PushResult::MissingBlobs { blobs: absent });
         }
@@ -1060,20 +1409,6 @@ fn sequence(connection: &Connection, vault: VaultId) -> Result<u64> {
         .ok_or(StoreError::NotFound)
 }
 
-fn missing(connection: &Connection, vault: VaultId, blobs: &[BlobId]) -> Result<Vec<BlobId>> {
-    let mut statement =
-        connection.prepare_cached("SELECT 1 FROM blobs WHERE vault_id = ?1 AND blob_id = ?2")?;
-    let mut absent = Vec::new();
-    for blob in blobs {
-        if !statement.exists(params![vault.to_string(), blob.to_string()])?
-            && !absent.contains(blob)
-        {
-            absent.push(*blob);
-        }
-    }
-    Ok(absent)
-}
-
 fn query_versions(
     connection: &Connection,
     sql: &str,
@@ -1122,6 +1457,7 @@ fn with_sources(connection: &Connection, vault: VaultId, versions: &mut [Sequenc
                 Content::Chunks { blobs } => {
                     sequenced.source = Some(Source {
                         version_id: ancestor.version_id,
+                        key_epoch: ancestor.key_epoch,
                         blobs,
                     });
                     break;
@@ -1145,3 +1481,4 @@ fn head_of(transaction: &Transaction<'_>, vault: VaultId, file: FileId) -> Resul
     .pop()
     .ok_or(StoreError::NotFound)
 }
+

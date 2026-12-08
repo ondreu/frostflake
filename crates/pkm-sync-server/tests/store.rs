@@ -1,6 +1,6 @@
 use pkm_sync::{
-    BlobId, Content, FileId, GroupId, Metadata, Push, PushResult, VaultId, VaultKey, Version,
-    VersionId,
+    BlobId, Content, FileId, GroupId, KeyEpoch, KeyRing, Metadata, Push, PushResult, VaultId,
+    VaultKey, Version, VersionId,
     protocol::{open_content, open_metadata, seal_content, seal_metadata},
 };
 use pkm_sync_server::store::{Store, StoreError};
@@ -8,7 +8,7 @@ use pkm_sync_server::store::{Store, StoreError};
 struct Fixture {
     _root: tempfile::TempDir,
     store: Store,
-    key: VaultKey,
+    key: KeyRing,
     vault: VaultId,
 }
 
@@ -19,7 +19,7 @@ fn fixture() -> Fixture {
     Fixture {
         _root: root,
         store,
-        key: VaultKey::generate().unwrap(),
+        key: KeyRing::single(VaultKey::generate().unwrap()),
         vault,
     }
 }
@@ -38,7 +38,15 @@ impl Fixture {
         let version_id = VersionId::random().unwrap();
         let (content, size) = match bytes {
             Some(bytes) => {
-                let blobs = seal_content(&self.key, self.vault, file, version_id, bytes).unwrap();
+                let blobs = seal_content(
+                    &self.key,
+                    self.vault,
+                    file,
+                    version_id,
+                    KeyEpoch::INITIAL,
+                    bytes,
+                )
+                .unwrap();
                 if upload {
                     for (id, blob) in &blobs {
                         self.store.put_blob(self.vault, *id, blob).unwrap();
@@ -52,6 +60,7 @@ impl Fixture {
         let mut version = Version {
             version_id,
             file_id: file,
+            key_epoch: KeyEpoch::INITIAL,
             parent,
             group: None,
             content,
@@ -71,7 +80,7 @@ impl Fixture {
     fn push(&self, versions: Vec<Version>) -> PushResult {
         let device = self.store.add_device(self.vault, "test").unwrap().0;
         self.store
-            .push(self.vault, device, &Push { versions })
+            .push(self.vault, device, &Push::new(versions))
             .unwrap()
     }
 }

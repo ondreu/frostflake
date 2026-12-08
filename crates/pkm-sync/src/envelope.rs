@@ -7,12 +7,14 @@
 //! exactly one bucket long: a multiple of 4 KiB up to 64 KiB, then a power
 //! of two, at most [`MAX_BLOB`].
 
+use std::collections::BTreeMap;
+
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, Payload},
 };
 
-use crate::ids::{FileId, VaultId, VersionId};
+use crate::ids::{FileId, KeyEpoch, VaultId, VersionId};
 
 /// The largest sealed object, and so the largest blob the server accepts.
 pub const MAX_BLOB: usize = 4 << 20;
@@ -74,6 +76,68 @@ impl Drop for VaultKey {
     }
 }
 
+/// The epoch keys a device holds. New writes use [`KeyRing::current`];
+/// reads select the key named by a version or source.
+#[derive(Clone, Debug)]
+pub struct KeyRing {
+    current: KeyEpoch,
+    keys: BTreeMap<KeyEpoch, VaultKey>,
+}
+
+impl KeyRing {
+    /// A ring for a pre-rotation device: one legacy key.
+    pub fn single(key: VaultKey) -> Self {
+        let mut keys = BTreeMap::new();
+        keys.insert(KeyEpoch::INITIAL, key);
+        Self {
+            current: KeyEpoch::INITIAL,
+            keys,
+        }
+    }
+
+    /// A ring whose current epoch is `epoch`; `key` must belong there.
+    pub fn with_current(epoch: KeyEpoch, key: VaultKey) -> Self {
+        let mut keys = BTreeMap::new();
+        keys.insert(epoch, key);
+        Self {
+            current: epoch,
+            keys,
+        }
+    }
+
+    /// Adds an old or current key. The current epoch is unchanged.
+    pub fn insert(&mut self, epoch: KeyEpoch, key: VaultKey) -> Option<VaultKey> {
+        self.keys.insert(epoch, key)
+    }
+
+    pub fn set_current(&mut self, epoch: KeyEpoch) -> Result<(), EnvelopeError> {
+        if self.keys.contains_key(&epoch) {
+            self.current = epoch;
+            Ok(())
+        } else {
+            Err(EnvelopeError::Invalid)
+        }
+    }
+
+    pub fn current_epoch(&self) -> KeyEpoch {
+        self.current
+    }
+
+    pub fn current(&self) -> &VaultKey {
+        self.keys
+            .get(&self.current)
+            .expect("the current epoch is always in the ring")
+    }
+
+    pub fn get(&self, epoch: KeyEpoch) -> Option<&VaultKey> {
+        self.keys.get(&epoch)
+    }
+
+    pub fn key(&self, epoch: KeyEpoch) -> Result<&VaultKey, EnvelopeError> {
+        self.get(epoch).ok_or(EnvelopeError::Invalid)
+    }
+}
+
 /// What an object is and where it belongs. Decryption fails unless the
 /// binding matches the one used to seal it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +145,7 @@ pub struct Binding {
     pub vault: VaultId,
     pub file: FileId,
     pub version: VersionId,
+    pub epoch: KeyEpoch,
     pub part: Part,
 }
 
@@ -95,7 +160,8 @@ pub enum Part {
 impl Binding {
     fn associated_data(&self) -> Vec<u8> {
         let mut data = Vec::with_capacity(64);
-        data.extend_from_slice(b"pkm-sync/v1\0");
+        data.extend_from_slice(b"pkm-sync/v2\0");
+        data.extend_from_slice(self.epoch.as_bytes());
         data.extend_from_slice(self.vault.as_bytes());
         data.extend_from_slice(self.file.as_bytes());
         data.extend_from_slice(self.version.as_bytes());
@@ -193,13 +259,14 @@ pub fn open(key: &VaultKey, binding: &Binding, sealed: &[u8]) -> Result<Vec<u8>,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::{FileId, VaultId, VersionId};
+    use crate::ids::{FileId, KeyEpoch, VaultId, VersionId};
 
     fn binding(part: Part) -> Binding {
         Binding {
             vault: VaultId::from_bytes([1; 16]),
             file: FileId::from_bytes([2; 16]),
             version: VersionId::from_bytes([3; 16]),
+            epoch: KeyEpoch::INITIAL,
             part,
         }
     }
@@ -264,6 +331,10 @@ mod tests {
             },
             Binding {
                 version: VersionId::from_bytes([9; 16]),
+                ..chunk
+            },
+            Binding {
+                epoch: KeyEpoch::from_bytes([9; 16]),
                 ..chunk
             },
             binding(Part::Chunk { index: 1 }),

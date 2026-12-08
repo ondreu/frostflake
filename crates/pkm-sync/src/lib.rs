@@ -11,8 +11,9 @@ pub mod ids;
 pub mod naming;
 pub mod protocol;
 
-pub use envelope::{EnvelopeError, VaultKey};
-pub use ids::{BlobId, DeviceId, FileId, GroupId, InvalidId, VaultId, VersionId};
+pub use envelope::{EnvelopeError, KeyRing, VaultKey};
+pub use ids::{BlobId, DeviceId, FileId, GroupId, InvalidId, KeyEpoch, VaultId, VersionId};
 pub use protocol::{
-    Changes, Content, Heads, Metadata, Push, PushResult, Sequenced, Source, Version,
+    Changes, Content, EpochInfo, EpochPublish, EpochPublishResult, Epochs, Heads, Metadata,
+    Push, PushResult, Sequenced, Source, Version, WrappedKey,
 };
