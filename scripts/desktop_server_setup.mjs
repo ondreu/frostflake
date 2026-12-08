@@ -206,7 +206,7 @@ try {
     let buffered = "";
     serverProcess.stderr.on("data", (chunk) => {
       buffered += chunk;
-      const line = buffered.split("\n").find((part) => part.includes("listening on "));
+      const line = buffered.split("\n").slice(0, -1).find((part) => part.includes("listening on ")); // whole lines only
       if (line) resolveLine(line);
     });
     serverProcess.once("exit", (code) => reject(new Error(`sync server exited with ${code}`)));
