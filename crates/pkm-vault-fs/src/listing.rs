@@ -6,6 +6,7 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use serde::Serialize;
 
+use pkm_retrieval::metadata::{TagMatch, tags_pass};
 use pkm_retrieval::parse_note;
 
 use crate::{Vault, VaultError, load_note};
@@ -123,17 +124,20 @@ impl Vault {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<ListPage, VaultError> {
-        self.list_notes_tagged(folder, kind, &[], cursor, limit)
+        self.list_notes_tagged(folder, kind, &[], TagMatch::Descendants, cursor, limit)
     }
 
-    /// Like [`Vault::list_notes`], keeping only notes that carry every tag in
-    /// `tags` (normalized); folders stay listed so a tree can still expand.
+    /// Like [`Vault::list_notes`], keeping only notes that match every tag in
+    /// `tags` (normalized) under `tag_match`: with [`TagMatch::Descendants`] a
+    /// filter also matches tags below it (`project` matches `project/alpha`).
+    /// Folders stay listed so a tree can still expand.
     /// The filter applies before pagination.
     pub fn list_notes_tagged(
         &self,
         folder: &str,
         kind: ListKind,
         tags: &[&str],
+        tag_match: TagMatch,
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<ListPage, VaultError> {
@@ -205,7 +209,7 @@ impl Vault {
                     || is_markdown(name)
                         && load_note(&directory, name.as_ref()).is_ok_and(|(note, _)| {
                             let tags = pkm_retrieval::metadata::tags(note.source());
-                            required.iter().all(|tag| tags.contains(tag))
+                            tags_pass(&tags, &required, tag_match)
                         })
             });
         }
@@ -370,7 +374,14 @@ mod tests {
         )
         .unwrap();
         let tagged = vault
-            .list_notes_tagged("Research", ListKind::All, &["#lab", "Safety"], None, 10)
+            .list_notes_tagged(
+                "Research",
+                ListKind::All,
+                &["#lab", "Safety"],
+                TagMatch::Exact,
+                None,
+                10,
+            )
             .unwrap();
         let names: Vec<_> = tagged
             .entries

@@ -6,6 +6,7 @@ use std::{env, io, path::PathBuf, sync::Arc};
 use pkm_core::{EditError, Note, Revision};
 use pkm_mesh_native::{service::MeshService, state::MeshState};
 use pkm_retrieval::PassageEmbedder;
+use pkm_retrieval::metadata::TagMatch;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     Backlink, BatchItem, BatchOperation, BatchRequest, Citation, DenseState, FileAuditLog,
@@ -232,13 +233,32 @@ fn patches_json(patches: &[pkm_core::sheet::Patch]) -> serde_json::Value {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum TagMatchInput {
+    Descendants,
+    Exact,
+}
+
+fn tag_match(input: Option<TagMatchInput>) -> TagMatch {
+    match input {
+        None | Some(TagMatchInput::Descendants) => TagMatch::Descendants,
+        Some(TagMatchInput::Exact) => TagMatch::Exact,
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Search {
     query: String,
     /// Optional vault-relative folder; only notes under it are ranked.
     folder: Option<String>,
     /// Only notes carrying every one of these tags are ranked (frontmatter
-    /// or inline; compared without `#` and case).
+    /// or inline; compared without `#` and case). A filter matches its
+    /// descendants unless tag_match is "exact".
     tags: Option<Vec<String>>,
+    /// How `tags` match: "descendants" (default) also matches tags below each
+    /// filter (`project` matches `project/alpha`, never `projects`); "exact"
+    /// matches the name only.
+    tag_match: Option<TagMatchInput>,
     /// next_cursor from the previous page of the same query.
     cursor: Option<String>,
     /// Hits per page, 1-20 (default 5).
@@ -260,7 +280,12 @@ struct ListNotes {
     /// Which children to return (default all).
     kind: Option<ListKindInput>,
     /// Keep only notes carrying every one of these tags; folders stay listed.
+    /// A filter matches its descendants unless tag_match is "exact".
     tags: Option<Vec<String>>,
+    /// How `tags` match: "descendants" (default) also matches tags below each
+    /// filter (`project` matches `project/alpha`, never `projects`); "exact"
+    /// matches the name only.
+    tag_match: Option<TagMatchInput>,
     /// next_cursor from the previous page of the same folder.
     cursor: Option<String>,
     /// Entries per page, 1-100 (default 50).
@@ -285,8 +310,13 @@ struct ListTasks {
     /// without one.
     due_from: Option<String>,
     due_to: Option<String>,
-    /// Tags required on the task line or its note.
+    /// Tags required on the task line or its note. A filter matches its
+    /// descendants unless tag_match is "exact".
     tags: Option<Vec<String>>,
+    /// How `tags` match: "descendants" (default) also matches tags below each
+    /// filter (`project` matches `project/alpha`, never `projects`); "exact"
+    /// matches the name only.
+    tag_match: Option<TagMatchInput>,
     /// next_cursor from the previous page of the same query.
     cursor: Option<String>,
     /// Tasks per page, 1-100 (default 50).
@@ -641,6 +671,7 @@ impl Server {
                 &input.query,
                 input.folder.as_deref(),
                 &tags,
+                tag_match(input.tag_match),
                 input.cursor.as_deref(),
                 input.limit.unwrap_or(5),
             )
@@ -671,6 +702,7 @@ impl Server {
                 input.folder.as_deref().unwrap_or(""),
                 kind,
                 &tags,
+                tag_match(input.tag_match),
                 input.cursor.as_deref(),
                 input.limit.unwrap_or(50),
             )
@@ -702,6 +734,7 @@ impl Server {
                 due_from: input.due_from.as_deref(),
                 due_to: input.due_to.as_deref(),
                 tags: &tags,
+                tag_match: tag_match(input.tag_match),
             };
             vault.list_tasks(&query, input.cursor.as_deref(), input.limit.unwrap_or(50))
         })
@@ -2346,5 +2379,43 @@ mod tests {
 
     fn fs_write(path: &std::path::Path, text: &str) {
         std::fs::write(path, text).unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_notes_tag_match_defaults_to_descendants_and_exact_is_name_only() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(&root.path().join("Parent.md"), "#project\n");
+        fs_write(&root.path().join("Child.md"), "#project/alpha\n");
+        fs_write(&root.path().join("Sibling.md"), "#projects\n");
+        let server = server(root.path(), false);
+        let names = |value: serde_json::Value| -> Vec<String> {
+            value["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+
+        let default = server
+            .list_notes(Parameters(
+                serde_json::from_value(json!({"tags": ["project"]})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_ne!(default.is_error, Some(true), "{default:?}");
+        assert_eq!(
+            names(default.structured_content.unwrap()),
+            ["Child.md", "Parent.md"]
+        );
+
+        let exact = server
+            .list_notes(Parameters(
+                serde_json::from_value(json!({"tags": ["project"], "tag_match": "exact"})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_ne!(exact.is_error, Some(true), "{exact:?}");
+        assert_eq!(names(exact.structured_content.unwrap()), ["Parent.md"]);
     }
 }
