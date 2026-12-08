@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+// Phone layout in Chromium: one-view navigation, Markdown toolbar, byte-safe
+// edit, search panel and history back. Screenshots go to test-results, not
+// the repository.
+//
+//   npm --prefix apps/web run build
+//   node scripts/web_mobile.mjs [--browser chromium]
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values: options } = parseArgs({ options: { browser: { type: "string", default: "chromium" } } });
+const playwright = createRequire(import.meta.url)("playwright");
+const browserType = playwright[options.browser];
+assert.ok(browserType, `Unknown browser ${options.browser}`);
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = join(root, "apps/web/dist");
+const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
+const outDir = join(root, "test-results", "web-mobile");
+const notePath = "Daily/2026-12-05.md";
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+async function serve() {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+  const server = createServer(async (request, response) => {
+    const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
+    if (!path.startsWith(dist) || !(await stat(path).catch(() => null))?.isFile()) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+    createReadStream(path).pipe(response);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { server, url: `http://127.0.0.1:${server.address().port}/` };
+}
+
+async function openPhone(browser, url, width = 412, height = 915, dark = false) {
+  const context = await browser.newContext({
+    viewport: { width, height }, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
+    colorScheme: dark ? "dark" : "light",
+  });
+  const page = await context.newPage();
+  page.errors = [];
+  page.on("pageerror", (error) => page.errors.push(error));
+  page.on("dialog", (dialog) => { page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`)); void dialog.dismiss(); });
+  await page.goto(`${url}?store=opfs`);
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.locator(".phone-shell").waitFor();
+  return { context, page };
+}
+
+async function bytes(page, path) {
+  return Buffer.from(await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.read(path)).bytes), path));
+}
+
+async function waitForBytes(page, path, wanted) {
+  const expected = Buffer.from(wanted);
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const actual = await bytes(page, path);
+    if (actual.equals(expected)) return actual;
+    if (Date.now() >= deadline) throw new Error(`${path} has ${JSON.stringify(actual.toString("utf8"))}, wanted ${JSON.stringify(expected.toString("utf8"))}`);
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+async function importFixture(page) {
+  await page.getByRole("button", { name: "Import synthetic fixture" }).click();
+  await page.getByText("Imported the synthetic fixture.").waitFor();
+}
+
+async function openNote(page) {
+  const files = page.locator('nav[aria-label="Files"]');
+  const parts = notePath.split("/");
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
+    if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
+  }
+  await files.locator(`button[title="${notePath}"]`).click();
+  await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor();
+}
+
+async function selectText(page, text, replacement) {
+  const markdown = page.getByRole("textbox", { name: "Markdown", exact: true });
+  await markdown.evaluate((field, text) => {
+    const start = field.value.indexOf(text);
+    if (start < 0) throw new Error(`Missing ${text}`);
+    field.focus();
+    field.setSelectionRange(start, start + text.length);
+  }, text);
+  await page.keyboard.press("Shift");
+  await page.getByRole("textbox", { name: "Replacement", exact: true }).fill(replacement);
+}
+
+async function save(page) {
+  await page.getByRole("button", { name: "Save change" }).click();
+  await page.waitForFunction(() => document.querySelector("p.status")?.textContent === "Change saved.", null, { timeout: 10_000 });
+}
+
+const { server, url } = await serve();
+const browser = await browserType.launch();
+const workspace = await mkdtemp(join(tmpdir(), "pkm-web-mobile-"));
+try {
+  await mkdir(outDir, { recursive: true });
+  const { context, page } = await openPhone(browser, url);
+  await importFixture(page);
+  assert.equal(await page.locator(".phone-list").count(), 1, "the phone shell starts on the list");
+  assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
+
+  // List -> note -> list through the back button and history.
+  await openNote(page);
+  assert.equal(await page.locator(".phone-doc .note-header").count(), 1);
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.locator(".phone-list").waitFor();
+  await page.screenshot({ path: join(outDir, "phone-list-light.png") });
+
+  // Settings is reachable from the list and fits the phone.
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.waitFor();
+  const tabHeight = await settings.getByRole("button", { name: "Appearance" }).evaluate((button) => button.getBoundingClientRect().height);
+  assert.ok(tabHeight >= 44, `settings tab is ${tabHeight}px tall`);
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await settings.waitFor({ state: "detached" });
+
+  // List -> note -> search panel -> back to the note.
+  await openNote(page);
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.locator(".mobile-search").waitFor();
+  await page.getByLabel("Search notes").fill("Daily");
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor();
+
+  // Source mode: the toolbar appears with focus and does not overlap the field.
+  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await page.getByRole("textbox", { name: "Markdown", exact: true }).focus();
+  const toolbar = page.locator("[data-markdown-toolbar]");
+  await toolbar.waitFor();
+  const metrics = await page.evaluate(() => {
+    const field = document.querySelector('textarea');
+    const bar = document.querySelector("[data-markdown-toolbar]");
+    return { field: field.getBoundingClientRect().toJSON(), bar: bar.getBoundingClientRect().toJSON() };
+  });
+  assert.ok(metrics.bar.top >= metrics.field.bottom - 1, `toolbar overlaps the textarea: ${JSON.stringify(metrics)}`);
+
+  // Edit and save; every byte outside the replaced range stays identical.
+  const before = await bytes(page, notePath);
+  await selectText(page, "Thursday", "Thursday note");
+  await save(page);
+  const expected = Buffer.from(before);
+  const needle = Buffer.from("Thursday");
+  const at = expected.indexOf(needle);
+  assert.ok(at >= 0, "the note contains the edited text");
+  const wanted = Buffer.concat([expected.subarray(0, at), Buffer.from("Thursday note"), expected.subarray(at + needle.length)]);
+  const after = await waitForBytes(page, notePath, wanted);
+  assert.equal(after.length, expected.length + 5);
+  assert.equal(sha256(after), sha256(wanted));
+  assert.equal(await page.locator(".phone-doc .note-header").count(), 1, "the note stays open after saving");
+
+  // Screenshots at deviceScaleFactor 1.
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.screenshot({ path: join(outDir, "phone-light.png") });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await page.screenshot({ path: join(outDir, "phone-dark.png") });
+  await context.close();
+
+  // No horizontal scroll at 360 px.
+  const narrow = await openPhone(browser, url, 360, 800);
+  await importFixture(narrow.page);
+  const scrollWidth = await narrow.page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth));
+  assert.ok(scrollWidth <= 360, `horizontal scroll at 360 px: ${scrollWidth}`);
+  await narrow.context.close();
+
+  const errors = [...page.errors];
+  assert.deepEqual(errors, [], `page errors: ${errors.map((error) => error.message).join("; ")}`);
+  console.log(JSON.stringify({ passed: true, notePath, bytes: after.length, sha256: sha256(after), screenshots: [join(outDir, "phone-light.png"), join(outDir, "phone-dark.png")] }));
+} finally {
+  await browser.close();
+  server.close();
+  await rm(workspace, { recursive: true, force: true });
+}

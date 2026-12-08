@@ -15,3 +15,4 @@ node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
 node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
 node scripts/web_sync.mjs target/debug "$@"
 node scripts/web_welcome.mjs "$@"
+node scripts/web_mobile.mjs "$@"
