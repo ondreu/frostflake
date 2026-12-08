@@ -59,7 +59,7 @@ not filter by tag.
 |---|---|
 | `#a/` | `a`. The tree stops before a trailing `/`. |
 | `#/a` | `a`. The tree reads `/a`, and normalization drops the empty first segment. A rename rewrites the whole name, so `#/a` renamed to `b` becomes `#b`. |
-| `#a//b` | `a/b`, for the same reason. |
+| `#a//b` | `a/b`, for the same reason. A rename replaces only the matched prefix: renaming `a` to `q` gives `#q//b`. |
 | `tags: [a/]`, `[/b]` | `a`, `b`. |
 | `#Project`, `#PROJECT` | Both are `project`. The tree shows the normalized name. A rename writes the target exactly as typed. |
 | NFC `#café` and NFD `#café` | Frontmatter: both are `café`. Inline NFD: the tree stops before the combining mark and reads `cafe` (see *Blocked*). A rename skips such a note rather than splitting the character. |

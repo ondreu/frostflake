@@ -1129,10 +1129,7 @@ impl Scope<'_> {
                         "hasTag" => texts()?.iter().any(|wanted| {
                             let wanted = metadata::normalize_tag(wanted);
                             row.tags.iter().any(|tag| {
-                                *tag == wanted
-                                    || tag
-                                        .strip_prefix(&wanted)
-                                        .is_some_and(|r| r.starts_with('/'))
+                                metadata::tag_matches(tag, &wanted, metadata::TagMatch::Descendants)
                             })
                         }),
                         // Null (for example `this.file.folder` without a base
