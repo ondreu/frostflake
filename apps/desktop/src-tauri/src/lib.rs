@@ -1,7 +1,7 @@
 mod sync_setup;
 mod vaults;
 
-use std::{env, io, path::PathBuf, sync::Arc};
+use std::{env, io, path::PathBuf, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_mesh_native::{
@@ -11,7 +11,7 @@ use pkm_mesh_native::{
 };
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, ListKind,
+    BatchItem, BatchOperation, BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, ListKind,
     ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage,
     Vault, VaultError,
 };
@@ -321,6 +321,53 @@ async fn resolve_citation(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || vault.resolve_citation(&citation)).await
+}
+
+/// Saves text shared by another Android app as a note at the vault root.
+/// The share target names the note from the current time; the editor opens it
+/// through the `pkm-share` event once the command returns the path.
+#[tauri::command]
+async fn save_shared_text(
+    session: tauri::State<'_, Session>,
+    text: String,
+) -> Result<String, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only".into(),
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(CommandError::Failed {
+            code: "empty_share".into(),
+            message: "There is no text to save.".into(),
+        });
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0);
+    let path = format!("Shared {stamp}.md");
+    let request = BatchRequest {
+        batch_id: format!("share-{stamp}"),
+        items: vec![BatchItem {
+            item_id: "share".into(),
+            path: path.clone(),
+            operation: BatchOperation::Create {
+                source: format!("{text}\n"),
+                create_folders: false,
+            },
+        }],
+        reason: Some("Shared into the app".into()),
+        now: None,
+        time_zone: None,
+    };
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.apply_batch(request)).await?;
+    session.wrote();
+    result.items.first().map(|item| item.path.clone()).ok_or_else(|| CommandError::Failed {
+        code: "share_failed".into(),
+        message: "The shared note was not created.".into(),
+    })
 }
 
 #[tauri::command]
@@ -1182,6 +1229,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         search,
         resolve_citation,
         preview_batch,
+        save_shared_text,
         apply_batch,
         note_types,
         note_blocks,

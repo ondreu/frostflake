@@ -122,6 +122,11 @@ try {
   await page.locator(".phone-list").waitFor();
   await page.screenshot({ path: join(outDir, "phone-list-light.png") });
 
+  // A browser/Android history back reaches the same place as the top-bar button.
+  await openNote(page);
+  await page.goBack();
+  await page.locator(".phone-list").waitFor();
+
   // Settings is reachable from the list and fits the phone.
   await page.getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });

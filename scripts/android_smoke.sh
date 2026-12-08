@@ -58,6 +58,10 @@ if [ "$BUILD" = 1 ]; then
   (
     cd apps/desktop
     npx tauri android init --ci || npx tauri android init
+  )
+  scripts/android_share_intent.sh
+  (
+    cd apps/desktop
     npx tauri android build --debug --target x86_64
   )
 fi

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { errorMessage, type Capabilities, type NoteHost, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
@@ -46,6 +46,8 @@ export type EditorProps = {
   status?: (context: PanelContext) => ReactNode;
   /** Settings sections the app adds, such as Sync. */
   settings?: (context: PanelContext) => SettingsSection[];
+  /** Listen for text shared from another app; the callback opens the saved note. */
+  onShare?: (open: (path: string) => void) => () => void;
 };
 
 /** How many recently opened notes the sidebar lists. */
@@ -55,7 +57,7 @@ function noteName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.(md|csv|canvas)$/i, "");
 }
 
-export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: statusSlot, settings }: EditorProps) {
+export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: statusSlot, settings, onShare }: EditorProps) {
   const [recent, setRecent] = useState<string[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities>({
     write: false, batch: false, recover: false, search: false,
@@ -192,6 +194,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
   const canSave = canWriteSource && selection && !busy && !conflict &&
     (selection.start !== selection.end || replacement.length > 0);
+
+  const openPathRef = useRef(openPath);
+  openPathRef.current = openPath;
+  useEffect(() => onShare?.((path) => void openPathRef.current(path)), [onShare]);
 
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
