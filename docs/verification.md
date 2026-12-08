@@ -661,3 +661,16 @@ and a table (header plus body rows, delimiter row excluded, alignment read
 from the delimiter line); `pkm-core` compiles and the web build passes. The
 preview still uses the old TypeScript path, so nothing visible changes; the
 parity harness, measurements, and the switch follow.
+
+## Sans-IO setup core
+
+`crates/pkm-sync-setup` holds `SetupState`, `build_request`,
+`handle_response`, and `Next` with the same claim, join, host, device-list, and
+remove request shapes as the native client. `PakeJoiner`/`PakeHost` plug in
+directly; randomness is injected and the header Debug output redacts
+`Authorization` and `X-Pairing-Secret`.
+
+Tests: a full claim/join/add/remove transcript against an in-memory responder,
+the 404/409/410/429/401 status mapping, and a marker secret absent from every
+Debug, error, and status string. Four tests pass; the full `scripts/check.sh`
+log on `f91836b` ends with `All checks passed.` The worker is not ported yet.

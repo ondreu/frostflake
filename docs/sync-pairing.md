@@ -282,3 +282,7 @@ Tests: a fake responder drives one full claim/join/add/remove transcript
 through `build_request`/`handle_response`; error-status mapping matches the
 native messages; a marker secret is absent from every `Debug`/error/status
 string; the existing native setup integration tests stay green unchanged.
+
+Implementation status: `crates/pkm-sync-setup` now has the core state machine
+and its transcript tests. The native `ureq` worker and the WASM worker do not
+use it yet; that is the next slice. The core keeps the current request shapes.
