@@ -330,8 +330,9 @@ mod unit_tests {
         let source = "| a | b \\| c |\n| --- | --- |\n| d | e |\n";
         let tree = parse(source);
         let data = unit_data(source, &tree, 0..source.len());
-        assert_eq!(data.cells.len(), 3);
-        eprintln!("CELLS {:?}", data.cells);
+        // The header and the body row; the delimiter row is alignment, not a row.
+        assert_eq!(data.cells.len(), 2);
+        assert_eq!(data.aligns, [None, None]);
         assert!(data.cells[0][1].inline.iter().any(|node| matches!(node, Inline::Text { text } if text.contains("b | c") || text.contains("b \\| c"))));
     }
 }
