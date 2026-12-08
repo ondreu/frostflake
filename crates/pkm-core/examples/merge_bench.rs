@@ -10,7 +10,8 @@ const NOTES: usize = 500;
 
 fn note(index: usize) -> String {
     format!(
-        "# Note {index}\n\nThe pump is noisy and the valve sticks at step {index}.\n\n```\n# not a heading [[not a link]]\n- [ ] not a task\n```\n\n<!-- a comment -->\n\nClosing prose with `code` and more words to index.\n"    )
+        "# Note {index}\n\nThe pump is noisy and the valve sticks at step {index}.\n\n```\n# not a heading [[not a link]]\n- [ ] not a task\n```\n\n<!-- a comment -->\n\nClosing prose with `code` and more words to index.\n"
+    )
 }
 
 fn main() {

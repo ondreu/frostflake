@@ -1010,9 +1010,11 @@ mod tests {
             );
             let ours = base.replacen(&word, &format!("{word}O"), 1);
             let theirs = base.replacen(&tail, &format!("{tail}T"), 1);
-            let expected = base
-                .replacen(&word, &format!("{word}O"), 1)
-                .replacen(&tail, &format!("{tail}T"), 1);
+            let expected = base.replacen(&word, &format!("{word}O"), 1).replacen(
+                &tail,
+                &format!("{tail}T"),
+                1,
+            );
             assert_eq!(clean(&base, &ours, &theirs), expected, "{base:?}");
             assert!(expected.contains(&format!("```\n{word} stays\n```")));
             assert!(expected.contains(&format!("<!-- {word} hidden -->")));
