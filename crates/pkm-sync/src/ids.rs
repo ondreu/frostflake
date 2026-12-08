@@ -41,7 +41,7 @@ fn parse_hex<const N: usize>(text: &str) -> Result<[u8; N], InvalidId> {
 macro_rules! identifier {
     ($(#[$doc:meta])* $name:ident, $size:literal) => {
         $(#[$doc])*
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name([u8; $size]);
 
         impl $name {
@@ -124,6 +124,26 @@ random_identifier!(
     /// A device paired with a vault.
     DeviceId
 );
+identifier!(
+    /// The encryption key generation of a version and its blobs.
+    KeyEpoch,
+    16
+);
+
+impl KeyEpoch {
+    /// The initial epoch of a vault before its first rotation.
+    pub const INITIAL: Self = Self([0; 16]);
+
+    pub fn is_initial(self) -> bool {
+        self == Self::LEGACY
+    }
+
+    pub fn random() -> Result<Self, getrandom::Error> {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes)?;
+        Ok(Self(bytes))
+    }
+}
 identifier!(
     /// The SHA-256 of a blob's ciphertext, which the server can verify.
     BlobId,

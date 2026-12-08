@@ -16,6 +16,7 @@ use std::{
 };
 
 use futures_executor::block_on;
+use pkm_sync::KeyRing;
 use pkm_sync::engine::{Engine, Report, StateStore, SyncError};
 use pkm_vault_fs::Vault;
 use serde::Serialize;
@@ -350,12 +351,13 @@ fn next_round(shared: &Shared, last_round: Option<Instant>) -> Option<u64> {
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {
     let transport = config.transport();
     let replica = VaultReplica::new(vault, config.max_file_bytes);
+    let keys = KeyRing::single(config.key.clone());
     let mut last_round = None;
     let mut backoff = shared.timing.min_backoff;
     while let Some(writes) = next_round(shared, last_round) {
         let engine = Engine {
             vault: config.vault_id,
-            key: &config.key,
+            keys: &keys,
             device: config.device.clone(),
             now_ms: now_ms(),
             transport: &transport,

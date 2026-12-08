@@ -15,7 +15,7 @@ use std::{
 };
 
 use futures_executor::block_on;
-use pkm_sync::{VaultId, VaultKey, engine::Engine};
+use pkm_sync::{KeyRing, VaultId, VaultKey, engine::Engine};
 use pkm_sync_native::{
     FileStateStore, VaultReplica,
     config::{parse_key, read_private},
@@ -153,10 +153,11 @@ fn main() -> ExitCode {
         }
     };
     let replica = VaultReplica::new(&vault, options.max_file_bytes);
+    let keys = KeyRing::single(options.key.clone());
     loop {
         let engine = Engine {
             vault: options.vault_id,
-            key: &options.key,
+            keys: &keys,
             device: options.device.clone(),
             now_ms: SystemTime::now()
                 .duration_since(UNIX_EPOCH)

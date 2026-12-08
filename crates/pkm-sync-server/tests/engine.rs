@@ -7,7 +7,8 @@ use std::{
 
 use futures_executor::block_on;
 use pkm_sync::{
-    BlobId, Changes, DeviceId, Heads, Push, PushResult, VaultId, VaultKey, VersionId,
+    BlobId, Changes, DeviceId, Heads, KeyEpoch, KeyRing, Push, PushResult, VaultId, VaultKey,
+    VersionId,
     engine::{Engine, Replica, Report, StateStore, SyncError, SyncState, Transport, revision_of},
 };
 use pkm_sync_server::store::Store;
@@ -56,18 +57,23 @@ impl Transport for Direct<'_> {
             .changes(self.vault, after, at, 2)
             .map_err(server)
     }
-    async fn missing_blobs(&self, blobs: &[BlobId]) -> Result<Vec<BlobId>, SyncError> {
+    async fn missing_blobs(
+        &self,
+        blobs: &[(BlobId, KeyEpoch)],
+    ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError> {
         self.store()
-            .missing_blobs(self.vault, blobs)
+            .missing_blobs_for(self.vault, Some(self.device), blobs)
             .map_err(server)
     }
-    async fn put_blob(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+    async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError> {
         self.store()
-            .put_blob(self.vault, blob, bytes)
+            .put_blob_for(self.vault, Some(self.device), blob, epoch, bytes)
             .map_err(server)
     }
-    async fn get_blob(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
-        self.store().get_blob(self.vault, blob).map_err(server)
+    async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
+        self.store()
+            .get_blob_for(self.vault, Some(self.device), blob, epoch)
+            .map_err(server)
     }
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
         let result = self
@@ -213,7 +219,7 @@ impl StateStore for MemoryState {
 
 struct Device<'a> {
     name: String,
-    key: &'a VaultKey,
+    key: &'a KeyRing,
     transport: Direct<'a>,
     replica: Memory,
     state: MemoryState,
@@ -223,7 +229,7 @@ impl Device<'_> {
     fn sync(&self) -> Report {
         let engine = Engine {
             vault: self.transport.vault,
-            key: self.key,
+            keys: self.key,
             device: self.name.clone(),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
@@ -244,7 +250,7 @@ struct World {
     _root: tempfile::TempDir,
     store: Store,
     vault: VaultId,
-    key: VaultKey,
+    key: KeyRing,
 }
 
 impl World {
@@ -256,7 +262,7 @@ impl World {
             _root: root,
             store,
             vault,
-            key: VaultKey::generate().unwrap(),
+            key: KeyRing::single(VaultKey::generate().unwrap()),
         }
     }
 
@@ -434,7 +440,7 @@ fn a_lost_reply_is_replayed_without_duplicates() {
     laptop.transport.drop_reply.set(true);
     let engine = Engine {
         vault: world.vault,
-        key: &world.key,
+        keys: &world.key,
         device: "X13".into(),
         now_ms: 0,
         transport: &laptop.transport,
@@ -459,12 +465,12 @@ fn another_key_cannot_read_the_vault() {
     let laptop = world.device("X13");
     laptop.replica.put(DAILY, TEXT);
     laptop.sync();
-    let stranger_key = VaultKey::generate().unwrap();
+    let stranger_key = KeyRing::single(VaultKey::generate().unwrap());
     let mut stranger = world.device("Stranger");
     stranger.key = &stranger_key;
     let engine = Engine {
         vault: world.vault,
-        key: stranger.key,
+        keys: stranger.key,
         device: "Stranger".into(),
         now_ms: 0,
         transport: &stranger.transport,
@@ -576,7 +582,7 @@ fn a_lost_acknowledged_push_is_sent_again() {
     laptop.transport.fail_pull.set(2);
     let engine = Engine {
         vault: world.vault,
-        key: &world.key,
+        keys: &world.key,
         device: "X13".into(),
         now_ms: 0,
         transport: &laptop.transport,

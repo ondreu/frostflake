@@ -78,12 +78,14 @@ class Client:
 
     def put_blob(self, data):
         blob = hashlib.sha256(data).hexdigest()
-        status, _, _ = self.request("PUT", f"/blobs/{blob}", data, raw=True)
+        status, _, _ = self.request(
+            "PUT", f"/blobs/{blob}?epoch={'0' * 32}", data, raw=True)
         assert status == 204, status
         return blob
 
     def push(self, *versions):
-        status, result, _ = self.request("POST", "/versions", {"versions": list(versions)})
+        status, result, _ = self.request(
+            "POST", "/versions", {"versions": list(versions)})
         assert status == 200, (status, result)
         return result
 
@@ -153,11 +155,15 @@ def main(binary):
             result = client.push(ours)
             assert result["status"] == "conflict", result
             assert result["heads"][0]["version"]["version_id"] == theirs["version_id"]
-            status, body, _ = client.request("POST", "/versions", {"versions": []})
+            status, body, _ = client.request(
+                "POST", "/versions", {"versions": []})
             assert body["status"] == "invalid", body
-            status, body, _ = client.request("POST", "/blobs/missing",
-                                             {"blobs": [blob, "1" * 64]})
-            assert body == {"missing": ["1" * 64]}, body
+            status, body, _ = client.request(
+                "POST", "/blobs/missing",
+                {"blobs": [{"blob": blob}, {"blob": "1" * 64}]})
+            assert body == {
+                "missing": [["1" * 64, "0" * 32]]
+            }, body
 
             # A group lands whole, and pages do not split it.
             group = hex_id()
