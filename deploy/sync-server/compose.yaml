@@ -63,6 +63,9 @@ networks:
     ipam:
       config:
         - subnet: 172.30.80.0/24
+          # Docker hands out addresses from here only, so the sync container
+          # (started first) never takes Caddy's fixed 172.30.80.2.
+          ip_range: 172.30.80.128/25
 
 volumes:
   sync-data:
