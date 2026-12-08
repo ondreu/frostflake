@@ -537,3 +537,313 @@ unsafe extern "Rust" fn __getrandom_v03_custom(
     }
     Ok(())
 }
+
+// ---- Server setup, over the shared sans-IO core -------------------------
+//
+// The browser worker owns this session. Secrets (the bearer token and the
+// content key) enter from the worker's wrapped store and never leave it:
+// only `next()` requests carry them, and only the worker sees those.
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use pkm_pairing::SystemRng;
+use pkm_sync_setup::{HttpRequest, Next as CoreNext, SetupResult as CoreSetupResult, SetupState};
+
+#[derive(Serialize)]
+struct RequestView {
+    kind: &'static str,
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+}
+
+fn request_view(request: &HttpRequest) -> RequestView {
+    RequestView {
+        kind: "request",
+        method: request.method.to_owned(),
+        path: request.path.clone(),
+        headers: request.headers.clone(),
+        body: request.body.as_ref().map(|body| STANDARD.encode(body)),
+    }
+}
+
+fn done_view(result: CoreSetupResult) -> serde_json::Value {
+    let credentials = |outcome: &str, credentials: pkm_sync_setup::Credentials| {
+        serde_json::json!({
+            "kind": "done",
+            "outcome": outcome,
+            "server": credentials.server,
+            "vault_id": credentials.vault_id.to_string(),
+            "device_id": credentials.device_id.map(|id| id.to_string()),
+            "key": STANDARD.encode(credentials.key.as_bytes()),
+            "token": credentials.token,
+        })
+    };
+    match result {
+        CoreSetupResult::Claimed(found) => credentials("claimed", found),
+        CoreSetupResult::Joined(found) => credentials("joined", found),
+        CoreSetupResult::Approved { name } => serde_json::json!({
+            "kind": "done", "outcome": "approved", "name": name
+        }),
+        CoreSetupResult::Refused => serde_json::json!({
+            "kind": "done", "outcome": "refused"
+        }),
+        CoreSetupResult::Cancelled => serde_json::json!({
+            "kind": "done", "outcome": "cancelled"
+        }),
+        CoreSetupResult::Devices(devices) => serde_json::json!({
+            "kind": "done",
+            "outcome": "devices",
+            "devices": devices.into_iter().map(|device| serde_json::json!({
+                "device": device.device.to_string(),
+                "name": device.name,
+                "revoked": device.revoked,
+            })).collect::<Vec<_>>(),
+        }),
+        CoreSetupResult::Removed => serde_json::json!({
+            "kind": "done", "outcome": "removed"
+        }),
+    }
+}
+
+fn next_view(next: CoreNext) -> serde_json::Value {
+    match next {
+        CoreNext::Request(request) => {
+            serde_json::to_value(request_view(&request)).unwrap_or_default()
+        }
+        CoreNext::Wait { after, then } => serde_json::json!({
+            "kind": "wait",
+            "after_ms": after.as_millis() as u64,
+            "request": request_view(&then),
+        }),
+        CoreNext::NeedApproval { name, fingerprint } => serde_json::json!({
+            "kind": "approval", "name": name, "fingerprint": fingerprint
+        }),
+        CoreNext::Done(result) => done_view(result),
+        CoreNext::Failed(error) => serde_json::json!({
+            "kind": "failed",
+            "code": format!("{error:?}"),
+            "message": error.to_string(),
+        }),
+    }
+}
+
+/// One server setup operation. Build it in the sync worker, then alternate
+/// `next()` and `handle()` with `fetch`.
+#[wasm_bindgen]
+pub struct SetupSession {
+    state: Option<SetupState>,
+}
+
+#[wasm_bindgen]
+impl SetupSession {
+    #[wasm_bindgen(js_name = claim)]
+    pub fn claim(
+        server: &str,
+        setup_code: &str,
+        name: &str,
+        key: &str,
+    ) -> Result<SetupSession, JsError> {
+        let key = parse_key(key).ok_or_else(|| JsError::new("the key must be 64 hex digits"))?;
+        let state = SetupState::claim(server, setup_code, name, *key.as_bytes())
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        Ok(Self { state: Some(state) })
+    }
+
+    #[wasm_bindgen(js_name = join)]
+    pub fn join(address: &str, code: &str, name: &str) -> Result<SetupSession, JsError> {
+        let state = SetupState::join_with_rng(address, code, name, &mut SystemRng)
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        Ok(Self { state: Some(state) })
+    }
+
+    #[wasm_bindgen(js_name = pairing)]
+    pub fn pairing(
+        server: &str,
+        vault_id: &str,
+        token: &str,
+        key: &str,
+        now: f64,
+    ) -> Result<SetupSession, JsError> {
+        let vault = vault_id
+            .parse()
+            .map_err(|_| JsError::new("invalid vault_id"))?;
+        let key = parse_key(key).ok_or_else(|| JsError::new("the key must be 64 hex digits"))?;
+        let state = SetupState::add(
+            server,
+            vault,
+            token,
+            *key.as_bytes(),
+            now.max(0.0) as u64,
+            &mut SystemRng,
+        )
+        .map_err(|error| JsError::new(&error.to_string()))?;
+        Ok(Self { state: Some(state) })
+    }
+
+    #[wasm_bindgen(js_name = devices)]
+    pub fn devices(server: &str, vault_id: &str, token: &str) -> Result<SetupSession, JsError> {
+        let vault = vault_id
+            .parse()
+            .map_err(|_| JsError::new("invalid vault_id"))?;
+        Ok(Self {
+            state: Some(
+                SetupState::devices(server, vault, token)
+                    .map_err(|error| JsError::new(&error.to_string()))?,
+            ),
+        })
+    }
+
+    #[wasm_bindgen(js_name = remove)]
+    pub fn remove(
+        server: &str,
+        vault_id: &str,
+        token: &str,
+        device: &str,
+    ) -> Result<SetupSession, JsError> {
+        let vault = vault_id
+            .parse()
+            .map_err(|_| JsError::new("invalid vault_id"))?;
+        let device = device
+            .parse()
+            .map_err(|_| JsError::new("invalid device id"))?;
+        Ok(Self {
+            state: Some(
+                SetupState::remove(server, vault, token, device)
+                    .map_err(|error| JsError::new(&error.to_string()))?,
+            ),
+        })
+    }
+
+    /// The next HTTP request, or the wait/approval/done/failure event.
+    pub fn next(&self) -> Result<String, JsError> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| JsError::new("the setup session is finished"))?;
+        let request = state
+            .build_request()
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        serde_json::to_string(&next_view(CoreNext::Request(request)))
+            .map_err(|_| JsError::new("the setup request could not be encoded"))
+    }
+
+    /// Handles one response and returns the next event as JSON.
+    #[wasm_bindgen(js_name = handleResponse)]
+    pub fn handle_response(&mut self, status: u16, body: &[u8]) -> Result<String, JsError> {
+        let state = self
+            .state
+            .as_mut()
+            .ok_or_else(|| JsError::new("the setup session is finished"))?;
+        let next = state.handle_response(status, &[], body);
+        serde_json::to_string(&next_view(next))
+            .map_err(|_| JsError::new("the setup response could not be encoded"))
+    }
+
+    #[wasm_bindgen(js_name = offer)]
+    pub fn offer(&self) -> Result<String, JsError> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| JsError::new("the setup session is finished"))?;
+        serde_json::to_string(&state.offer())
+            .map_err(|_| JsError::new("the offer could not be encoded"))
+    }
+
+    pub fn status(&self) -> Result<String, JsError> {
+        let state = self
+            .state
+            .as_ref()
+            .ok_or_else(|| JsError::new("the setup session is finished"))?;
+        serde_json::to_string(&state.status())
+            .map_err(|_| JsError::new("the status could not be encoded"))
+    }
+
+    pub fn approve(&mut self, approve: bool) -> Result<(), JsError> {
+        let state = self
+            .state
+            .as_mut()
+            .ok_or_else(|| JsError::new("the setup session is finished"))?;
+        state
+            .approve(approve)
+            .map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    pub fn cancel(&mut self) -> Result<(), JsError> {
+        let state = self
+            .state
+            .as_mut()
+            .ok_or_else(|| JsError::new("the setup session is finished"))?;
+        state
+            .cancel()
+            .map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = tick)]
+    pub fn tick(&mut self, now: f64) -> Result<Option<String>, JsError> {
+        let state = self
+            .state
+            .as_mut()
+            .ok_or_else(|| JsError::new("the setup session is finished"))?;
+        match state.tick(now.max(0.0) as u64) {
+            Some(next) => serde_json::to_string(&next_view(next))
+                .map(Some)
+                .map_err(|_| JsError::new("the setup expiry could not be encoded")),
+            None => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+
+    #[test]
+    fn claim_builds_a_json_request_without_debuggable_secrets() {
+        let session = SetupSession::claim(
+            "http://127.0.0.1:1",
+            "123456",
+            "Browser",
+            "1111111111111111111111111111111111111111111111111111111111111111",
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&session.next().unwrap()).unwrap();
+        assert_eq!(value["kind"], "request");
+        assert_eq!(value["method"], "POST");
+        assert_eq!(value["path"], "/v1/setup");
+        assert!(!value.to_string().contains("111111111111"));
+    }
+
+    #[test]
+    fn join_builds_a_mailbox_request() {
+        let session =
+            SetupSession::join("http://127.0.0.1:1/v1/pairing/slot-a", "123456", "Browser")
+                .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&session.next().unwrap()).unwrap();
+        assert_eq!(value["method"], "POST");
+        assert_eq!(value["path"], "/v1/pairing/slot-a/messages");
+        assert!(value["body"].as_str().is_some_and(|body| !body.is_empty()));
+    }
+
+    #[test]
+    fn pairing_response_exposes_the_offer_and_status() {
+        let mut session = SetupSession::pairing(
+            "http://127.0.0.1:1",
+            "11111111111111111111111111111111",
+            "marker-token",
+            "2222222222222222222222222222222222222222222222222222222222222222",
+            0.0,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&session.next().unwrap()).unwrap();
+        assert_eq!(value["method"], "POST");
+        let body = br#"{"slot":"slot-b","join_url":"http://127.0.0.1:1/v1/pairing/slot-b","expires_at":60}"#;
+        let next: serde_json::Value =
+            serde_json::from_str(&session.handle_response(200, body).unwrap()).unwrap();
+        assert_eq!(next["kind"], "wait");
+        let offer: serde_json::Value = serde_json::from_str(&session.offer().unwrap()).unwrap();
+        assert_eq!(offer["slot"], "slot-b");
+        let status: serde_json::Value = serde_json::from_str(&session.status().unwrap()).unwrap();
+        assert_eq!(status["state"], "waiting");
+    }
+}

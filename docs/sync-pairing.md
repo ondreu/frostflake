@@ -285,7 +285,6 @@ string; the existing native setup integration tests stay green unchanged.
 
 Implementation status: `crates/pkm-sync-setup` has the core state machine,
 `PairingOffer`/`MemberStatus`, offer expiry, cancellation, and the native
-`ureq` worker is a thin driver over it. The WASM worker is the remaining
-slice. The worker keeps the 20 s request timeout, 300 s pairing wait, 120 s
-answer wait, 50 ms mailbox polling, 2 MB body limit, and status-as-error
-setting.
+`ureq` worker is a thin driver over it. `pkm-sync-web` exposes a
+`SetupSession` that returns request/response JSON for the worker; the web
+worker flows and the `SyncSetup` host methods are the remaining slice.

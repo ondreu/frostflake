@@ -711,3 +711,16 @@ comparing with the old path: the parenthesised href, the code-span pipe cell
 and alignment, hidden quote markers, a heading, a styled paragraph, and a
 task with a wikilink and tag. `web_checks.sh` still runs it after the core
 ABI check.
+
+
+## WASM setup binding
+
+`pkm-sync-web::SetupSession` wraps the shared setup core for the browser. It
+offers claim, join, pairing, devices, and remove constructors; `next()`
+returns one JSON request; `handleResponse()` returns request, wait, approval,
+done, or failure JSON. Tokens and keys stay in the sync worker's memory; only
+the worker receives the done payload and stores it through the wrapped
+`server-keys.ts` boundary.
+
+Tests: three Rust tests cover a claim request, a join mailbox request, and the
+pairing offer/status response. Full `scripts/check.sh` on the final commit.
