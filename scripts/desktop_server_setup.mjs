@@ -14,7 +14,8 @@ const [desktopBinary, binaries] = process.argv.slice(2).map((path) => resolve(pa
 assert.ok(desktopBinary && binaries, "usage: desktop_server_setup.mjs PKM_DESKTOP BINARIES_DIR");
 const serverBinary = join(binaries, "pkm-sync-server");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
-const secondDriverUrl = process.env.TAURI_DRIVER_URL_SECOND ?? "http://127.0.0.1:4446";
+const secondPort = 4500 + (process.pid % 1000);
+const secondDriverUrl = process.env.TAURI_DRIVER_URL_SECOND ?? `http://127.0.0.1:${secondPort}`;
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 let secondDriverProcess;
 
@@ -84,9 +85,10 @@ let secondSession;
 
 async function startSecondDriver() {
   if (secondDriverProcess) return secondDriverUrl;
-  secondDriverProcess = spawn("tauri-driver", ["--port", "4446", "--native-port", "9516"], {
+  secondDriverProcess = spawn("tauri-driver", ["--port", String(secondPort), "--native-port", String(secondPort + 1000)], {
     stdio: "ignore",
   });
+  process.once("exit", () => secondDriverProcess?.kill());
   for (let attempt = 0; attempt < 100; attempt++) {
     try {
       const response = await fetch(`${secondDriverUrl}/status`);
