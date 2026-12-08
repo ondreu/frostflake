@@ -80,29 +80,92 @@ pub struct Pake {
     binding: [u8; 32],
 }
 
-/// Runs SPAKE2 and returns the shared key; the new device starts.
+/// The joiner's half of SPAKE2, without any I/O. `start` returns the first
+/// message; `step` consumes the member's reply and returns the shared channel.
+/// The state deliberately has no Debug or Display.
+pub struct PakeJoiner {
+    state: Option<Spake2<Ed25519Group>>,
+    binding: [u8; 32],
+}
+
+impl PakeJoiner {
+    /// Starts as the new device; the returned message goes to the member.
+    pub fn start(code: &str, binding: [u8; 32]) -> (Self, Vec<u8>) {
+        let password = Password::new(code.trim().as_bytes());
+        let (ids_a, ids_b) = (Identity::new(JOINER), Identity::new(MEMBER));
+        let (state, message) =
+            Spake2::<Ed25519Group>::start_a_with_rng(&password, &ids_a, &ids_b, SystemRng);
+        (
+            Self {
+                state: Some(state),
+                binding,
+            },
+            message,
+        )
+    }
+
+    /// Consumes the member's SPAKE2 message. A malformed point is a wrong
+    /// code: nothing is learned and no secret is put in the error.
+    pub fn step(mut self, message: &[u8]) -> Result<Pake, PakeError> {
+        let state = self.state.take().ok_or(PakeError::Protocol)?;
+        let shared = state.finish(message).map_err(|_| PakeError::WrongCode)?;
+        Ok(Pake {
+            shared,
+            binding: self.binding,
+        })
+    }
+}
+
+/// The member's half of SPAKE2, without any I/O. `start` returns the reply
+/// the member sends after receiving the joiner's first message; `step`
+/// consumes that message and returns the shared channel.
+pub struct PakeHost {
+    state: Option<Spake2<Ed25519Group>>,
+    binding: [u8; 32],
+}
+
+impl PakeHost {
+    /// Starts as the member; the returned message goes to the new device.
+    pub fn start(code: &str, binding: [u8; 32]) -> (Self, Vec<u8>) {
+        let password = Password::new(code.trim().as_bytes());
+        let (ids_a, ids_b) = (Identity::new(JOINER), Identity::new(MEMBER));
+        let (state, message) =
+            Spake2::<Ed25519Group>::start_b_with_rng(&password, &ids_a, &ids_b, SystemRng);
+        (
+            Self {
+                state: Some(state),
+                binding,
+            },
+            message,
+        )
+    }
+
+    /// Consumes the new device's SPAKE2 message.
+    pub fn step(mut self, message: &[u8]) -> Result<Pake, PakeError> {
+        let state = self.state.take().ok_or(PakeError::Protocol)?;
+        let shared = state.finish(message).map_err(|_| PakeError::WrongCode)?;
+        Ok(Pake {
+            shared,
+            binding: self.binding,
+        })
+    }
+}
+
+/// Runs SPAKE2 and returns the shared key; the new device starts. This is a
+/// thin Conn loop over the explicit machines above, so the wire bytes and
+/// every existing caller stay unchanged.
 pub fn establish(conn: &mut dyn Conn, code: &str, joiner: bool) -> Result<Pake, PakeError> {
-    let password = Password::new(code.trim().as_bytes());
-    let (ids_a, ids_b) = (Identity::new(JOINER), Identity::new(MEMBER));
-    let (state, message) = if joiner {
-        Spake2::<Ed25519Group>::start_a_with_rng(&password, &ids_a, &ids_b, SystemRng)
-    } else {
-        Spake2::<Ed25519Group>::start_b_with_rng(&password, &ids_a, &ids_b, SystemRng)
-    };
-    let theirs = if joiner {
+    if joiner {
+        let (machine, message) = PakeJoiner::start(code, conn.binding());
         conn.send(&message)?;
-        conn.recv()?
+        let theirs = conn.recv()?;
+        machine.step(&theirs)
     } else {
+        let (machine, message) = PakeHost::start(code, conn.binding());
         let theirs = conn.recv()?;
         conn.send(&message)?;
-        theirs
-    };
-    // A malformed point is as good as a wrong code: nothing is learned.
-    let shared = state.finish(&theirs).map_err(|_| PakeError::WrongCode)?;
-    Ok(Pake {
-        shared,
-        binding: conn.binding(),
-    })
+        machine.step(&theirs)
+    }
 }
 
 /// A member's accepted joiner: the PAKE channel and the tagged body the
@@ -200,5 +263,53 @@ impl Pake {
 
     pub(crate) fn shared(&self) -> &[u8] {
         &self.shared
+    }
+}
+
+#[cfg(test)]
+mod transcript_tests {
+    use super::*;
+
+    const BINDING: [u8; 32] = [3u8; 32];
+
+    fn transcript(
+        joiner_code: &str,
+        host_code: &str,
+    ) -> (Result<Pake, PakeError>, Result<Pake, PakeError>) {
+        let (joiner, joiner_message) = PakeJoiner::start(joiner_code, BINDING);
+        let (host, host_message) = PakeHost::start(host_code, BINDING);
+        (joiner.step(&host_message), host.step(&joiner_message))
+    }
+
+    #[test]
+    fn a_step_by_step_transcript_agrees_on_the_channel() {
+        let (joined, hosted) = transcript("123456", "123456");
+        let joined = joined.unwrap();
+        let hosted = hosted.unwrap();
+        assert_eq!(
+            joined.seal(JOINER, b"same body"),
+            hosted.seal(JOINER, b"same body")
+        );
+        assert_eq!(joined.binding(), BINDING);
+    }
+
+    #[test]
+    fn a_wrong_code_fails_at_the_tag_without_leaking_it() {
+        let (joined, hosted) = transcript("123456", "654321");
+        let joined = joined.unwrap();
+        let hosted = hosted.unwrap();
+        let message = joined.seal(JOINER, b"confirmation");
+        let error = hosted.open(JOINER, &message).unwrap_err();
+        assert!(matches!(error, PakeError::WrongCode));
+        assert!(!format!("{error:?}").contains("123456"));
+        assert!(!format!("{error:?}").contains("654321"));
+    }
+
+    #[test]
+    fn truncated_messages_are_an_error_not_a_panic() {
+        let (joiner, _) = PakeJoiner::start("123456", BINDING);
+        assert!(matches!(joiner.step(&[]), Err(PakeError::WrongCode)));
+        let (host, _) = PakeHost::start("123456", BINDING);
+        assert!(matches!(host.step(&[1, 2, 3]), Err(PakeError::WrongCode)));
     }
 }
