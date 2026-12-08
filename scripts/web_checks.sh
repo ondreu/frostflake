@@ -18,3 +18,4 @@ node scripts/web_sync.mjs target/debug --store indexeddb "$@"
 node scripts/web_welcome.mjs "$@"
 node scripts/web_mobile.mjs "$@"
 node scripts/web_headers.mjs
+node scripts/web_server_keys.mjs
