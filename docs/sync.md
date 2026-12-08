@@ -259,8 +259,10 @@ the scan is a safety net there.
 
 ## Vault-key rotation (server path)
 
-Status: design and protocol/storage part 1, December 8, 2026. The rotation
-job that re-encrypts heads and retires an old key is part 2.
+Status: design and protocol/storage part 1, and device wrapping-key
+registration (the first part 2a slice), December 8, 2026. The rotation job
+that re-encrypts heads and retires an old key is not built yet; part 2a is
+handed over below.
 
 The mesh deliberately needs no vault-key rotation (`docs/p2p.md`, **Removal
 without key rotation**). The server path is different: the server stores
@@ -321,6 +323,30 @@ It is never sent to the server in plaintext.
    but no key; it cannot fetch that epoch's blobs.
 
 The server never unwraps a key and never re-encrypts content.
+
+### Device wrapping keys and registration (part 2a slice)
+
+A native replica keeps an X25519 wrapping secret in its private sync state,
+`wrapping.key` (0600, created once; the public half is derived, never stored).
+Its public half is registered at `/v1/vaults/{vault}/devices/self/wrapping-key`
+with `PUT {"public": "<64 hex>"}`. The server stores the public value on the
+active device row (`devices.wrapping_public`); it is not a secret and is
+returned only to server code, not in the device list. Registration is
+idempotent and a revoked device gets the usual 404.
+
+The native sync service and `pkm-sync-client` register this public key before
+their first sync round, and the CLI fails with a plain transport message if the
+server cannot store it. The server also accepts the 32-byte value supplied by a
+pairing approval and stores it in the same column. The native join path still
+advertises a random public value at pairing, not the X25519 public derived from
+a persisted private key. Replacing that value and persisting the private half
+through setup is the first handover item; until then a device is registered
+correctly on its next sync, and pairing registration is not usable for a
+rotation.
+
+The server never sees a wrapping private key and never unwraps an epoch.
+Registering an existing device on its next sync is enough for the current
+no-compatibility rule: devices re-pair if they need a new envelope.
 
 ### Concurrent publishes and the tie-break
 
@@ -675,3 +701,43 @@ private file instead of printing it.
   compression for `text/event-stream`, timeouts above 25 s, reconnect via
   `/changes`).
 
+### Rotation job handover (part 2a remaining)
+
+The endpoint, epoch storage, wrapping-key storage, and per-device wrapping
+registration are in place. The job that uses them is not. A checked slice is
+better than an unverified half-job; the remaining work is:
+
+1. At pairing, generate the X25519 wrapping key before the claim/join/add
+   request, send its public half in the setup or approval body, and persist the
+   private half with the device credentials (the state folder's `wrapping.key`
+   or the OS keyring). Keep re-pairing as the migration path; no compatibility
+   code.
+2. On every sync, fetch the registered wraps and the epoch list, open the
+   device's own wraps, and keep the resulting `KeyRing` in the private sync
+   state. A device with no wrap for the current epoch reads history but cannot
+   write new heads; it must re-pair.
+3. Trigger a rotation from a remaining device after `DELETE device`, or
+   explicitly. The job generates one epoch, wraps it for every active device,
+   publishes `{epoch, parent, wraps}`, and then re-encrypts every head version
+   and its blobs under the new epoch, preserving `parent` and bytes. Persist a
+   checkpoint per head in the device's private state before and after each
+   write, so a crash resumes the same epoch and never creates a duplicate head.
+4. Re-read the server heads after the writes; a file already under the new
+   epoch is skipped, and a file edited concurrently is re-read rather than
+   overwritten. Mark the rotation complete only when no old-epoch head remains.
+5. Show **Key rotation pending** while a removal has no completed rotation and
+   no remaining device is online. The old epoch keeps serving history; do not
+   claim the removal guarantee until the head check passes.
+
+Tests to add on a synthetic vault with A, B, and C and the in-process server:
+A removes C and the rotation completes; B reads old and new notes; C's token is
+refused and old keys decrypt nothing written after rotation; a crash at each
+checkpoint resumes to one epoch with no duplicate heads and no lost notes; every
+note is byte-identical across the rotation; A and B racing converge on one epoch.
+The part 1 epoch tests already cover the lowest-id tie, unwrapped access,
+revocation, and reopen idempotence.
+
+Out of scope for part 2b, not implemented here: old-blob garbage collection, the
+recovery-kit wrap, keyring pruning, rate limiting, and the web client loading
+several epoch keys. The design for those remains in this section; none of them
+may be assumed present by the rotation job.

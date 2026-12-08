@@ -80,6 +80,21 @@ impl<H: Http> ApiTransport<H> {
             .await
     }
 
+    /// Registers this device's X25519 wrapping public key. Repeating it is
+    /// idempotent.
+    pub async fn register_wrapping(&self, public_hex: &str) -> Result<(), SyncError> {
+        let body =
+            serde_json::to_vec(&serde_json::json!({ "public": public_hex })).map_err(failed)?;
+        self.call(
+            "PUT",
+            "/devices/self/wrapping-key",
+            Some("application/json"),
+            Some(&body),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Waits up to `seconds` (the server caps it at 25) for versions after
     /// `after`, and tells whether there are any, or the server's history
     /// was rewound. A cheap way to learn when to sync.

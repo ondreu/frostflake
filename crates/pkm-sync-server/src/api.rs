@@ -240,6 +240,10 @@ pub fn router(server: Arc<Server>) -> Router {
         .route("/events", get(events))
         .route("/pairing", post(create_pairing))
         .route("/devices", get(devices))
+        .route(
+            "/devices/self/wrapping-key",
+            put(set_wrapping_public).layer(DefaultBodyLimit::max(JSON_LIMIT)),
+        )
         .route("/devices/{device}", delete(revoke_device))
         .route("/epochs", get(epochs).post(publish_epoch))
         .route(
@@ -617,6 +621,33 @@ async fn cancel_pairing(
         }
         blocking(&server, move |store| {
             store.cancel_pairing(&slot, slot_info.vault)
+        })
+        .await?;
+        Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+#[derive(Deserialize)]
+struct WrappingKeyBody {
+    public: String,
+}
+
+async fn set_wrapping_public(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result = async {
+        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let body: WrappingKeyBody = serde_json::from_slice(&body)
+            .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
+        blocking(&server, move |store| {
+            store.set_wrapping_public(vault, device, &body.public)
         })
         .await?;
         Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())

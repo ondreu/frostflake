@@ -21,9 +21,11 @@ use pkm_vault_fs::{Vault, VaultError};
 pub mod config;
 pub mod service;
 pub mod setup;
+pub mod wrapping;
 
 pub use config::SyncConfig;
 pub use service::{SyncService, SyncStatus};
+pub use wrapping::WrappingKey;
 
 /// Conflict copies are found by name in the vault, the same for server
 /// sync and the mesh; see [`Vault::conflict_copies`].
@@ -227,6 +229,28 @@ impl FileStateStore {
         }
         store._owner = Some(lock);
         Ok(store)
+    }
+
+    /// The device's X25519 wrapping secret, generated once in the private
+    /// state folder. The public half is registered with the server.
+    pub fn wrapping_key(&self) -> Result<WrappingKey, SyncError> {
+        let path = self.root.join("wrapping.key");
+        if let Some(bytes) = read_optional(&path).map_err(state_error)? {
+            if let Ok(text) = std::str::from_utf8(&bytes)
+                && let Some(key) = WrappingKey::from_hex(text.trim())
+            {
+                return Ok(key);
+            }
+            return Err(SyncError::State("wrapping.key is invalid".into()));
+        }
+        let key = WrappingKey::generate().map_err(state_error)?;
+        write_durably(&self.root, "wrapping.key", key.to_hex().as_bytes()).map_err(state_error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(key)
     }
 }
 

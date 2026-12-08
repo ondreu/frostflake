@@ -146,3 +146,32 @@ async fn epoch_endpoints_publish_and_list_over_http() {
     assert_eq!(listed["epochs"][0]["epoch"], epoch.to_string());
     assert!(listed["epochs"][0]["wrapped"].is_string());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_registers_its_wrapping_public_key_over_http() {
+    let h = Harness::new().await;
+    let public = "cd".repeat(32);
+    let (status, bytes) = call(
+        &agent(),
+        "PUT",
+        &format!("{}/v1/vaults/{}/devices/self/wrapping-key", h.base, h.vault),
+        Some(&h.first_token),
+        Some(json!({ "public": public })),
+    );
+    assert_eq!(status, 204, "{}", String::from_utf8_lossy(&bytes));
+    assert_eq!(
+        h.server
+            .store()
+            .wrapping_public(h.vault, h.first.parse().unwrap())
+            .unwrap(),
+        Some(public)
+    );
+    let (status, _) = call(
+        &agent(),
+        "PUT",
+        &format!("{}/v1/vaults/{}/devices/self/wrapping-key", h.base, h.vault),
+        Some(&h.first_token),
+        Some(json!({ "public": "short" })),
+    );
+    assert_eq!(status, 400);
+}

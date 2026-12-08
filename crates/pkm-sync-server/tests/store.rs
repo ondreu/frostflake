@@ -321,3 +321,42 @@ fn tokens_vaults_and_restart() {
     store.revoke_device(device).unwrap();
     assert!(store.authenticate(vault, &token).is_err());
 }
+
+#[test]
+fn wrapping_public_registers_once_and_is_cleared_on_revoke() {
+    let fixture = fixture();
+    let (device, _) = fixture.store.add_device(fixture.vault, "A").unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .wrapping_public(fixture.vault, device)
+            .unwrap(),
+        None
+    );
+    let public = "ab".repeat(32);
+    fixture
+        .store
+        .set_wrapping_public(fixture.vault, device, &public)
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .wrapping_public(fixture.vault, device)
+            .unwrap(),
+        Some(public)
+    );
+    assert!(matches!(
+        fixture
+            .store
+            .set_wrapping_public(fixture.vault, device, "not-hex"),
+        Err(StoreError::InvalidEpoch)
+    ));
+    fixture.store.revoke_device(device).unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .wrapping_public(fixture.vault, device)
+            .unwrap(),
+        None
+    );
+}

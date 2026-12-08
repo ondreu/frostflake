@@ -120,7 +120,8 @@ CREATE TABLE IF NOT EXISTS devices (
     device_id TEXT NOT NULL,
     vault_id TEXT NOT NULL REFERENCES vaults,
     name TEXT NOT NULL,
-    revoked INTEGER NOT NULL DEFAULT 0
+    revoked INTEGER NOT NULL DEFAULT 0,
+    wrapping_public TEXT
 ) STRICT;
 CREATE TABLE IF NOT EXISTS versions (
     vault_id TEXT NOT NULL REFERENCES vaults,
@@ -327,6 +328,46 @@ impl Store {
             return Err(StoreError::NotFound);
         }
         Ok(())
+    }
+
+    /// Registers the device's X25519 wrapping public key. The public key is
+    /// not a secret and is returned only in the internal device row.
+    pub fn set_wrapping_public(
+        &self,
+        vault: VaultId,
+        device: DeviceId,
+        public: &str,
+    ) -> Result<()> {
+        if public.len() != 64 || !public.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let changed = self.database().execute(
+            "UPDATE devices SET wrapping_public = ?1
+             WHERE vault_id = ?2 AND device_id = ?3 AND revoked = 0",
+            params![
+                public.to_ascii_lowercase(),
+                vault.to_string(),
+                device.to_string()
+            ],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// The wrapping public key of an active device, for a later rotation.
+    pub fn wrapping_public(&self, vault: VaultId, device: DeviceId) -> Result<Option<String>> {
+        let found = self
+            .database()
+            .query_row(
+                "SELECT wrapping_public FROM devices
+                 WHERE vault_id = ?1 AND device_id = ?2 AND revoked = 0",
+                params![vault.to_string(), device.to_string()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(found.flatten())
     }
 
     /// The device list for Settings → Sync, without tokens.
@@ -659,6 +700,15 @@ impl Store {
              SET state = 'approved', approved_device = ?1, device_public = ?2, device_name = ?3
              WHERE slot = ?4",
             params![device.to_string(), device_public, name, slot],
+        )?;
+        transaction.execute(
+            "UPDATE devices SET wrapping_public = ?1
+             WHERE vault_id = ?2 AND device_id = ?3",
+            params![
+                device_public.to_ascii_lowercase(),
+                vault.to_string(),
+                device.to_string()
+            ],
         )?;
         transaction.commit()?;
         Ok((device, token))

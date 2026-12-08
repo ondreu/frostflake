@@ -352,9 +352,22 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
     let transport = config.transport();
     let replica = VaultReplica::new(vault, config.max_file_bytes);
     let keys = KeyRing::single(config.key.clone());
+    let wrapping = match store.wrapping_key() {
+        Ok(key) => key,
+        Err(error) => {
+            let mut inner = shared.lock();
+            inner.phase = Phase::Stopped;
+            inner.last_error = Some(shared.message(&error));
+            return;
+        }
+    };
+    let mut registered = false;
     let mut last_round = None;
     let mut backoff = shared.timing.min_backoff;
     while let Some(writes) = next_round(shared, last_round) {
+        if !registered {
+            registered = block_on(transport.register_wrapping(&wrapping.public_hex())).is_ok();
+        }
         let engine = Engine {
             vault: config.vault_id,
             keys: &keys,
