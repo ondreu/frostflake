@@ -11,6 +11,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pkm_pairing::{JOINER, PairingSecrets, Pake, PakeHost, PakeJoiner, SystemRng, new_code};
 use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
 use rand_core::RngCore;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 pub const MAILBOX_DELAY: Duration = Duration::from_millis(50);
@@ -90,6 +91,45 @@ impl fmt::Debug for HttpRequest {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairingOffer {
+    pub slot: String,
+    pub join_url: String,
+    pub code: String,
+    pub expires_at: u64,
+}
+
+impl PairingOffer {
+    pub fn expired(&self, now: u64) -> bool {
+        self.expires_at != 0 && now >= self.expires_at
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum MemberStatus {
+    Waiting {
+        code: String,
+        join_url: String,
+        expires_at: u64,
+    },
+    Approve {
+        name: String,
+        fingerprint: String,
+    },
+    Syncing {
+        name: String,
+    },
+    Added {
+        name: String,
+    },
+    Ended,
+    Failed {
+        code: &'static str,
+        reason: String,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub device: DeviceId,
@@ -122,6 +162,7 @@ pub enum SetupResult {
     Joined(Credentials),
     Approved { name: String },
     Refused,
+    Cancelled,
     Devices(Vec<DeviceInfo>),
     Removed,
 }
@@ -133,6 +174,7 @@ impl fmt::Debug for SetupResult {
             Self::Joined(_) => f.write_str("Joined([redacted])"),
             Self::Approved { name } => f.debug_struct("Approved").field("name", name).finish(),
             Self::Refused => f.write_str("Refused"),
+            Self::Cancelled => f.write_str("Cancelled"),
             Self::Devices(devices) => f.debug_tuple("Devices").field(devices).finish(),
             Self::Removed => f.write_str("Removed"),
         }
@@ -173,8 +215,8 @@ pub struct SetupState {
 
 enum Inner {
     Claim(Claim),
-    Join(Join),
-    Host(Host),
+    Join(Box<Join>),
+    Host(Box<Host>),
     Devices(Devices),
     Remove(Remove),
 }
@@ -224,6 +266,10 @@ struct Host {
     new_token: Option<String>,
     envelope: Vec<u8>,
     after: u64,
+    now: u64,
+    expires_at: u64,
+    offer: Option<PairingOffer>,
+    status: MemberStatus,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -370,7 +416,7 @@ impl SetupState {
             JoinPhase::Discover
         };
         Ok(Self {
-            inner: Inner::Join(Join {
+            inner: Inner::Join(Box::new(Join {
                 server,
                 code,
                 name: name.to_owned(),
@@ -382,7 +428,7 @@ impl SetupState {
                 start,
                 after: 0,
                 secret: None,
-            }),
+            })),
         })
     }
 
@@ -391,17 +437,19 @@ impl SetupState {
         vault: VaultId,
         token: &str,
         key: [u8; 32],
+        now: u64,
         rng: &mut (impl RngCore + rand_core::CryptoRng),
     ) -> Result<Self, SetupError> {
-        let _server = clean_base(server)?;
+        let _ = clean_base(server)?;
         let _ = rng;
+        let code = new_code();
         Ok(Self {
-            inner: Inner::Host(Host {
+            inner: Inner::Host(Box::new(Host {
                 vault,
                 token: token.to_owned(),
                 key,
                 slot: String::new(),
-                code: new_code(),
+                code: code.clone(),
                 phase: HostPhase::CreateSlot,
                 host: None,
                 host_message: Vec::new(),
@@ -411,7 +459,15 @@ impl SetupState {
                 new_token: None,
                 envelope: Vec::new(),
                 after: 0,
-            }),
+                now,
+                expires_at: 0,
+                offer: None,
+                status: MemberStatus::Waiting {
+                    code,
+                    join_url: String::new(),
+                    expires_at: 0,
+                },
+            })),
         })
     }
 
@@ -441,11 +497,50 @@ impl SetupState {
         })
     }
 
-    pub fn offer(&self) -> Option<(String, String)> {
+    pub fn offer(&self) -> Option<PairingOffer> {
         let Inner::Host(host) = &self.inner else {
             return None;
         };
-        Some((host.slot.clone(), host.code.clone()))
+        host.offer.clone()
+    }
+
+    pub fn status(&self) -> Option<MemberStatus> {
+        let Inner::Host(host) = &self.inner else {
+            return None;
+        };
+        Some(host.status.clone())
+    }
+
+    /// Injects the current time and fails a host offer whose server expiry
+    /// has passed. Drivers call this before each request.
+    pub fn tick(&mut self, now: u64) -> Option<Next> {
+        let Inner::Host(host) = &mut self.inner else {
+            return None;
+        };
+        host.now = now;
+        if host.offer.as_ref().is_some_and(|offer| offer.expired(now)) {
+            host.status = MemberStatus::Failed {
+                code: "pairing_expired",
+                reason: SetupError::PairingExpired.to_string(),
+            };
+            return Some(Next::Failed(SetupError::PairingExpired));
+        }
+        None
+    }
+
+    /// Cancels a host offer. The driver sends the returned DELETE; a success
+    /// becomes `SetupResult::Cancelled`.
+    pub fn cancel(&mut self) -> Result<(), SetupError> {
+        let Inner::Host(host) = &mut self.inner else {
+            return Err(SetupError::Protocol);
+        };
+        if host.slot.is_empty() {
+            host.status = MemberStatus::Ended;
+            return Ok(());
+        }
+        host.phase = HostPhase::Cancel;
+        host.status = MemberStatus::Ended;
+        Ok(())
     }
 
     pub fn approve(&mut self, approve: bool) -> Result<(), SetupError> {
@@ -456,14 +551,25 @@ impl SetupState {
             return Err(SetupError::Protocol);
         }
         host.phase = if approve {
+            host.status = MemberStatus::Syncing {
+                name: host.name.clone().unwrap_or_default(),
+            };
             HostPhase::Approve
         } else {
+            host.status = MemberStatus::Ended;
             HostPhase::Cancel
         };
         Ok(())
     }
 
     pub fn build_request(&self) -> Result<HttpRequest, SetupError> {
+        if let Inner::Host(host) = &self.inner
+            && host.phase != HostPhase::CreateSlot
+            && host.expires_at != 0
+            && host.now >= host.expires_at
+        {
+            return Err(SetupError::PairingExpired);
+        }
         match &self.inner {
             Inner::Claim(claim) => Ok(HttpRequest {
                 method: "POST", path: "/v1/setup".into(), headers: Vec::new(),
@@ -650,6 +756,19 @@ impl SetupState {
             HostPhase::CreateSlot => match json(status, body, SetupError::PairingExpired) {
                 Ok(value) => {
                     host.slot = value["slot"].as_str().unwrap_or_default().to_owned();
+                    host.expires_at = value["expires_at"].as_u64().unwrap_or(0);
+                    let offer = PairingOffer {
+                        slot: host.slot.clone(),
+                        join_url: value["join_url"].as_str().unwrap_or_default().to_owned(),
+                        code: host.code.clone(),
+                        expires_at: host.expires_at,
+                    };
+                    host.status = MemberStatus::Waiting {
+                        code: offer.code.clone(),
+                        join_url: offer.join_url.clone(),
+                        expires_at: offer.expires_at,
+                    };
+                    host.offer = Some(offer);
                     let (machine, message) = PakeHost::start(&host.code, binding(&host.slot));
                     host.host = Some(machine);
                     host.host_message = message;
@@ -718,6 +837,10 @@ impl SetupState {
                         host.public = Some(public.to_owned());
                         host.name = Some(name.to_owned());
                         host.phase = HostPhase::Approval;
+                        host.status = MemberStatus::Approve {
+                            name: name.to_owned(),
+                            fingerprint: public.chars().take(16).collect(),
+                        };
                         Next::NeedApproval {
                             name: name.to_owned(),
                             fingerprint: public.chars().take(16).collect(),
@@ -758,14 +881,17 @@ impl SetupState {
             },
             HostPhase::SendEnvelope => {
                 if (200..300).contains(&status) {
-                    Next::Done(SetupResult::Approved {
-                        name: host.name.clone().unwrap_or_default(),
-                    })
+                    let name = host.name.clone().unwrap_or_default();
+                    host.status = MemberStatus::Added { name: name.clone() };
+                    Next::Done(SetupResult::Approved { name })
                 } else {
                     Next::Failed(SetupError::Failed)
                 }
             }
-            HostPhase::Cancel => Next::Done(SetupResult::Refused),
+            HostPhase::Cancel => {
+                host.status = MemberStatus::Ended;
+                Next::Done(SetupResult::Cancelled)
+            }
             HostPhase::Approval => Next::Failed(SetupError::Protocol),
         }
     }
@@ -959,6 +1085,7 @@ mod tests {
             vault,
             "member-token",
             key,
+            0,
             &mut FixedRng(2),
         )
         .unwrap();
@@ -968,7 +1095,7 @@ mod tests {
             br#"{"slot":"slot-b","join_url":"http://server/v1/pairing/slot-b","expires_at":1}"#,
         );
         assert!(matches!(next, Next::Wait { .. }), "{next:?}");
-        let code = add.offer().unwrap().1;
+        let code = add.offer().unwrap().code;
         let (phone, phone_start) = PakeJoiner::start(&code, binding("slot-b"));
         let next = add.handle_response(200, &[], &mailbox(&phone_start));
         let host_frame = frame(match &next {
@@ -985,7 +1112,20 @@ mod tests {
             Next::NeedApproval { name, .. } => assert_eq!(name, "Laptop"),
             other => panic!("expected approval: {other:?}"),
         }
+        assert_eq!(
+            add.status(),
+            Some(MemberStatus::Approve {
+                name: "Laptop".into(),
+                fingerprint: "aaaaaaaaaaaaaaaa".into()
+            })
+        );
         add.approve(true).unwrap();
+        assert_eq!(
+            add.status(),
+            Some(MemberStatus::Syncing {
+                name: "Laptop".into()
+            })
+        );
         let approve = add.build_request().unwrap();
         assert_eq!(approve.path, "/v1/pairing/slot-b/approve");
         let next = add.handle_response(
@@ -1002,6 +1142,12 @@ mod tests {
         assert_eq!(received.device_token, "new-token");
         let next = add.handle_response(200, &[], br#"{}"#);
         assert!(matches!(next, Next::Done(SetupResult::Approved { .. })));
+        assert_eq!(
+            add.status(),
+            Some(MemberStatus::Added {
+                name: "Laptop".into()
+            })
+        );
 
         let mut remove = SetupState::remove(
             "http://server",
@@ -1014,6 +1160,75 @@ mod tests {
             remove.handle_response(204, &[], b""),
             Next::Done(SetupResult::Removed)
         ));
+    }
+
+    #[test]
+    fn offer_expiry_and_cancellation_are_visible() {
+        let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
+        let mut host = SetupState::add(
+            "http://server",
+            vault,
+            "member-token",
+            [7; 32],
+            100,
+            &mut FixedRng(3),
+        )
+        .unwrap();
+        let next = host.handle_response(
+            200,
+            &[],
+            br#"{"slot":"slot-c","join_url":"http://server/v1/pairing/slot-c","expires_at":160}"#,
+        );
+        assert!(matches!(next, Next::Wait { .. }));
+        let offer = host.offer().unwrap();
+        assert_eq!(offer.slot, "slot-c");
+        assert_eq!(offer.join_url, "http://server/v1/pairing/slot-c");
+        assert_eq!(offer.expires_at, 160);
+        assert_eq!(
+            host.status(),
+            Some(MemberStatus::Waiting {
+                code: offer.code.clone(),
+                join_url: offer.join_url.clone(),
+                expires_at: 160
+            })
+        );
+        assert!(host.tick(159).is_none());
+        assert!(matches!(
+            host.tick(160),
+            Some(Next::Failed(SetupError::PairingExpired))
+        ));
+        assert!(matches!(
+            host.status(),
+            Some(MemberStatus::Failed {
+                code: "pairing_expired",
+                ..
+            })
+        ));
+
+        let mut cancelled = SetupState::add(
+            "http://server",
+            vault,
+            "member-token",
+            [7; 32],
+            0,
+            &mut FixedRng(4),
+        )
+        .unwrap();
+        let next = cancelled.handle_response(
+            200,
+            &[],
+            br#"{"slot":"slot-d","join_url":"http://server/v1/pairing/slot-d","expires_at":0}"#,
+        );
+        assert!(matches!(next, Next::Wait { .. }));
+        cancelled.cancel().unwrap();
+        let request = cancelled.build_request().unwrap();
+        assert_eq!(request.method, "DELETE");
+        assert_eq!(request.path, "/v1/pairing/slot-d");
+        assert!(matches!(
+            cancelled.handle_response(204, &[], b""),
+            Next::Done(SetupResult::Cancelled)
+        ));
+        assert_eq!(cancelled.status(), Some(MemberStatus::Ended));
     }
 
     #[test]
