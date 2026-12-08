@@ -30,6 +30,9 @@ const noCore: Core = {
   properties() {
     throw new Error("the sync worker does not edit notes");
   },
+  search() {
+    throw new Error("the sync worker does not search notes");
+  },
   queryBase() {
     throw new Error("the sync worker does not evaluate bases");
   },

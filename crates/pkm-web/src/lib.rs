@@ -775,6 +775,78 @@ pub unsafe extern "C" fn pkm_frontmatter_edit(
     code
 }
 
+/// One note supplied to the web search: its path, saved UTF-8 source, and
+/// revision. The host gets these from its own storage.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchNote {
+    path: String,
+    source: String,
+    revision: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchRequest {
+    notes: Vec<SearchNote>,
+    query: String,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// Full-text search over notes supplied by the browser host, using the same
+/// `pkm-retrieval` BM25 ranking, excerpt, deduplication and cursor as the
+/// desktop/MCP search. Returns `{"ranking","hits","next_cursor"}`.
+pub fn search(request: &[u8]) -> (i32, String) {
+    let request: SearchRequest = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()}).to_string(),
+            );
+        }
+    };
+    let notes: Vec<pkm_retrieval::search::SearchNote<'_>> = request
+        .notes
+        .iter()
+        .map(|note| pkm_retrieval::search::SearchNote {
+            path: &note.path,
+            source: &note.source,
+            revision: &note.revision,
+        })
+        .collect();
+    match pkm_retrieval::search::search_notes(
+        &notes,
+        &request.query,
+        request.cursor.as_deref(),
+        request.limit.unwrap_or(5),
+    ) {
+        Ok(page) => (status::OK, serde_json::to_string(&page).unwrap_or_default()),
+        Err(error) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": match error {
+                pkm_retrieval::search::SearchError::InvalidCursor => "invalid_cursor",
+                pkm_retrieval::search::SearchError::CursorExpired => "cursor_expired",
+            }})
+            .to_string(),
+        ),
+    }
+}
+
+/// Full-text search over JSON `SearchRequest`; result as JSON.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_search(ptr: *const u8, len: usize) -> i32 {
+    let (code, json) = search(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// A sheet's grid; the input is the CSV text.
 ///
 /// # Safety

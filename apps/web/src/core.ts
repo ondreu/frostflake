@@ -21,6 +21,7 @@ type Exports = {
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_query_base(ptr: number, len: number): number;
+  pkm_search(ptr: number, len: number): number;
   pkm_sheet(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -65,7 +66,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SheetGrid, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
+import type { BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
@@ -91,6 +92,8 @@ export type Core = {
   properties(source: string): Properties;
   /** One byte patch for a property edit, or null when nothing changes; throws `{code}`. */
   planPropertyEdit(source: string, edit: PropertyEdit): Patch | null;
+  /** Full-text search over saved notes, with the native BM25 ranking. */
+  search(notes: { path: string; source: string; revision: string }[], query: string, cursor?: string | null, limit?: number): SearchPage;
   /**
    * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
    * is the local wall-clock time. Throws `{message}` in words.
@@ -216,6 +219,20 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { code: output?.code ?? "invalid_request" };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    search(notes, query, cursor = null, limit = 5) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, query, cursor, limit }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_search(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result())) as {
+        hits?: { citation: { path: string }; title: string; excerpt: string }[];
+        next_cursor?: string | null;
+        code?: string;
+      };
+      if (status !== 0) throw { code: output.code ?? "invalid_request" };
+      return {
+        hits: (output.hits ?? []).map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })),
+        next_cursor: output.next_cursor ?? null,
+      } satisfies SearchPage;
     },
     queryBase(base, view, nowMs, notes, path) {
       // `path` is the saved base's vault path, which `this` refers to; the

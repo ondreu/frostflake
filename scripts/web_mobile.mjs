@@ -140,10 +140,14 @@ try {
   await openNote(page);
   await page.getByRole("button", { name: "Search" }).click();
   await page.locator(".mobile-search").waitFor();
+  await page.getByLabel("Search notes").fill("cafe");
+  const accentHit = page.locator(".mobile-search-hit").first();
+  await accentHit.waitFor();
+  assert.match(await accentHit.textContent(), /café/);
   await page.getByLabel("Search notes").fill("Zoë");
   const bodyHit = page.locator(".mobile-search-hit").first();
   await bodyHit.waitFor();
-  assert.match(await bodyHit.textContent(), /Met Zoë/);
+  assert.match(await bodyHit.textContent(), /2026-12-05/);
   await page.getByRole("button", { name: "Back" }).click();
   await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor();
 
