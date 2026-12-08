@@ -33,7 +33,8 @@ Last updated: December 7, 2026.
 | Canvas | `crates/pkm-core/src/canvas.rs` | Testing | View and edit: cards, groups, connections, colors |
 | Sheets (CSV grid) | `crates/pkm-core` | Testing | Cell edits as byte patches |
 | HTML embeds (```` ```artefact ````) and full-screen views | `packages/ui` | Testing | Sandboxed frame, inline styles allowed, scripts blocked |
-| Markdown table grid editing, table formulas | | Designed | Waits for syntax tree phase B |
+| Markdown table grid editing | | Designed | Waits for syntax tree phase B and the UI redesign |
+| Table formulas (engine, recalculation as patches) | `crates/pkm-formula`, `crates/pkm-core/src/table_recalc.rs` | Testing | Desktop, WASM, and MCP bindings; no formula UI yet ([design](docs/table-formulas.md)) |
 | Visual Mermaid editor | | Not started | Mermaid renders today |
 
 ### Apps
