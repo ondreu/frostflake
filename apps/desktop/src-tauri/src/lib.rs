@@ -861,6 +861,44 @@ fn syntax_json(
 }
 
 #[cfg(test)]
+mod recalc_tests {
+    use super::*;
+
+    #[test]
+    fn recalculation_writes_only_values_through_the_revision_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = "# Parts\r\n\r\n| Item | Qty | Total |\r\n|---|--:|--:|\r\n\
+                    | Valve | 2 | 0 %% =B2*3 %% |\r\n| Sum | | %% =SUM(C2:C2) %% |\r\n\r\nEnd.\r\n";
+        std::fs::write(dir.path().join("Parts.md"), note).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let current = vault.read_note("Parts.md").unwrap();
+        let range = pkm_core::table_recalc::table_ranges(note)[0].clone();
+        let stale = Revision::of(b"other");
+        assert!(matches!(
+            recalculate_in_vault(&vault, "Parts.md".into(), stale, range.clone()),
+            Err(CommandError::Conflict { .. })
+        ));
+        let written =
+            recalculate_in_vault(&vault, "Parts.md".into(), current.revision(), range.clone())
+                .unwrap_or_else(|_| panic!("recalculation failed"));
+        assert_eq!(
+            written.source,
+            note.replace("| 0 %% =B2*3", "| 6 %% =B2*3")
+                .replace("| %% =SUM", "| 6 %% =SUM")
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Parts.md")).unwrap(),
+            written.source
+        );
+        // Current values: nothing is written and the revision stays.
+        let revision = written.revision.parse::<Revision>().unwrap();
+        let again = recalculate_in_vault(&vault, "Parts.md".into(), revision, range)
+            .unwrap_or_else(|_| panic!("recalculation failed"));
+        assert_eq!(again.revision, written.revision);
+    }
+}
+
+#[cfg(test)]
 mod syntax_tests {
     use super::syntax_json;
 
@@ -949,6 +987,85 @@ fn plan_table_cell_edit(
     value: String,
 ) -> String {
     pkm_core::table::table_cell_edit_json(&source, start, end, row, column, &value)
+}
+
+/// Plans the recalculation of the table unit at `start..end`: JSON
+/// `{"patches": [...]}` (empty when every formula value is current) or
+/// `{"error"}`.
+#[tauri::command]
+fn plan_table_recalc(source: String, start: usize, end: usize) -> String {
+    pkm_core::table_recalc::recalculate_table_json(&source, start, end)
+}
+
+/// Recalculates the formula cells of the table at `start..end` in the note
+/// at `revision` and writes the changed values through the vault's
+/// revision-checked edit, as one covering patch. Returns the note as
+/// written, or as it was when nothing changed.
+#[tauri::command]
+async fn recalculate_table(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    start: usize,
+    end: usize,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let revision = revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })?;
+    let vault = Arc::clone(&session.vault);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        recalculate_in_vault(&vault, path, revision, start..end)
+    })
+    .await
+    .map_err(|error| CommandError::Failed {
+        code: "worker_failed",
+        message: error.to_string(),
+    })?;
+    session.wrote();
+    result
+}
+
+fn recalculate_in_vault(
+    vault: &Vault,
+    path: String,
+    revision: Revision,
+    range: std::ops::Range<usize>,
+) -> Result<Snapshot, CommandError> {
+    let note = vault.read_note(&path)?;
+    if note.revision() != revision {
+        return Err(CommandError::Conflict {
+            current_revision: note.revision().to_string(),
+        });
+    }
+    let patches =
+        pkm_core::table_recalc::recalculate_table(note.source(), range).map_err(|error| {
+            CommandError::Failed {
+                code: "not_a_table",
+                message: error.to_string(),
+            }
+        })?;
+    let Some(patch) = pkm_core::table_recalc::covering_patch(note.source(), &patches) else {
+        return Ok(Snapshot::new(path, note));
+    };
+    let receipt = vault.edit_note_with_receipt(
+        &path,
+        revision,
+        patch.start..patch.end,
+        &patch.replacement,
+    )?;
+    let mut snapshot = Snapshot::new(path, receipt.note);
+    snapshot.recovery_id = receipt.recovery_id;
+    Ok(snapshot)
 }
 
 /// Plans one canvas card edit (move, resize, or text) as a byte patch
@@ -1249,6 +1366,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sheet_grid,
         plan_cell_edit,
         plan_table_cell_edit,
+        plan_table_recalc,
+        recalculate_table,
         plan_canvas_edit,
         plan_canvas_changes,
         resolve_link,
