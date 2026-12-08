@@ -146,6 +146,38 @@ first server setup.
   mesh envelope change is versioned so existing pairing tests keep passing.
 - Recovery on a new device: entering the kit derives both keys.
 
+## Web pairing step 3 plan
+
+The web app reuses the shared UI flows in `packages/ui/src/sync-setup.tsx`.
+`pkm-sync-web` exposes the native setup operations to TypeScript: set up the
+first server with a setup code and recovery-kit confirmation, join by link
+and code, add a device, poll approval, list devices, and revoke.
+
+Storage and threat model:
+
+- The server token is a bearer credential, so it is not put in
+  `localStorage` or in the app settings JSON. It is encrypted at rest with
+  AES-GCM under a non-extractable WebCrypto wrapping key kept in IndexedDB.
+  The content key is wrapped the same way. Both are unwrapped only in memory
+  for the duration of a request or sync round.
+- Non-extractable keys stop JavaScript from exporting the wrapping material;
+  they do not stop script running in the app origin from asking the app to
+  use it. The strict CSP and the existing no-HTML-injection rendering remain
+  the XSS boundary. A copied browser profile copies the wrapped values and
+  the wrapping key, exactly like a copied signed-in profile; this is stated
+  in the UI and the guide.
+- The setup code and pairing code live only in screen state. The recovery
+  words are shown once, and the downloaded recovery file is the only copy;
+  no code, token, or content key appears in status text, errors, or logs.
+- IndexedDB is origin-bound. A server origin change or a cleared profile
+  requires joining again; there is no silent key export or recovery.
+
+Tests: fake-IndexedDB unit tests for wrapping and clearing, a browser setup
+and join test against a local `pkm-sync-server`, a v1 peer compatibility
+case, and a check that status, errors, and the page never print the token or
+content key. Android remains on the same shared screens after the web path
+is proven.
+
 ## Build order
 
 1. A shared pairing module (SPAKE2 plus a transport-agnostic PAKE channel,
