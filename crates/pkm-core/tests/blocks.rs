@@ -280,7 +280,6 @@ fn random_notes_always_tile() {
     }
 }
 
-#[test]
 fn preview_free(json: &str) -> serde_json::Value {
     let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
     for unit in value.as_array_mut().unwrap() {
