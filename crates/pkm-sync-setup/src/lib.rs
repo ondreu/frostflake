@@ -547,16 +547,11 @@ impl SetupState {
                     Some(slot) => {
                         join.slot = Some(slot.to_owned());
                         join.phase = JoinPhase::SendStart;
-                        match PakeJoiner::start_with_rng(&join.code, binding(slot), &mut SystemRng)
-                        {
-                            (machine, message) => {
-                                join.joiner = Some(machine);
-                                join.start = message;
-                                Next::Request(
-                                    self.build_request().unwrap_or_else(|_| empty_request()),
-                                )
-                            }
-                        }
+                        let (machine, message) =
+                            PakeJoiner::start_with_rng(&join.code, binding(slot), &mut SystemRng);
+                        join.joiner = Some(machine);
+                        join.start = message;
+                        Next::Request(self.build_request().unwrap_or_else(|_| empty_request()))
                     }
                     None => Next::Failed(SetupError::Protocol),
                 },
