@@ -213,6 +213,7 @@ try {
   const firstVault = join(firstPlaces, "First");
   await writeFile(join(firstVault, "Start.md"), "# Start\r\n\r\nFirst note.\r\n");
   await openSync(first.window);
+  await first.window.until("return [...document.querySelectorAll('button')].some((button) => button.textContent === 'Set up this server')");
   await first.window.click(await first.window.button("Set up this server"));
   await first.window.fill("form[aria-label='Set up this server'] input[placeholder]", proxy.address);
   await first.window.fill("form[aria-label='Set up this server'] input[autocomplete=off]", setupCode.stdout.trim());
