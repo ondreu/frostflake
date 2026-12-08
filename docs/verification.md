@@ -769,4 +769,5 @@ invented here.
 | MCP `recalculate_table` | 5 tests passed; smoke (plain, batch, recovery) passed with dry runs read-only and a write plus a no-change second call |
 | Desktop `recalculate_table` command | 1 test passed (stale revision refused, values written, second run writes nothing) |
 | `scripts/check.sh` | exit 0 on `c2129cd` |
+| `scripts/web_checks.sh` (Chromium) | exit 0 on `c2129cd`: ABI with the recalculation golden case, spike, sync (OPFS and IndexedDB), welcome, mobile, server keys |
 
