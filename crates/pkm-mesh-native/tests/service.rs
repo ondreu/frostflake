@@ -87,6 +87,17 @@ fn a_service_syncs_logs_through_its_callback_and_reports_status() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(synced(), "{:?}", logged.lock().unwrap());
+    // The session logs before it ends, and the cached status is refreshed
+    // when it ends: wait for the snapshot to show the contact too.
+    let has_contact = || {
+        a.status()
+            .devices
+            .iter()
+            .any(|d| d.key == laptop && d.contact.is_some())
+    };
+    while !has_contact() && started.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let status = a.status();
     assert!(status.last_round.is_none());
     let seen = status.devices.iter().find(|d| d.key == laptop).unwrap();
