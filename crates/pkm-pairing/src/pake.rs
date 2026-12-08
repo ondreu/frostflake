@@ -51,7 +51,7 @@ pub fn new_code() -> String {
 }
 
 /// The system random generator for SPAKE2.
-struct SystemRng;
+pub struct SystemRng;
 
 impl rand_core::RngCore for SystemRng {
     fn next_u32(&mut self) -> u32 {
@@ -91,10 +91,19 @@ pub struct PakeJoiner {
 impl PakeJoiner {
     /// Starts as the new device; the returned message goes to the member.
     pub fn start(code: &str, binding: [u8; 32]) -> (Self, Vec<u8>) {
+        Self::start_with_rng(code, binding, &mut SystemRng)
+    }
+
+    /// Starts with an injected random generator, for deterministic transcripts.
+    pub fn start_with_rng(
+        code: &str,
+        binding: [u8; 32],
+        rng: &mut (impl rand_core::RngCore + rand_core::CryptoRng),
+    ) -> (Self, Vec<u8>) {
         let password = Password::new(code.trim().as_bytes());
         let (ids_a, ids_b) = (Identity::new(JOINER), Identity::new(MEMBER));
         let (state, message) =
-            Spake2::<Ed25519Group>::start_a_with_rng(&password, &ids_a, &ids_b, SystemRng);
+            Spake2::<Ed25519Group>::start_a_with_rng(&password, &ids_a, &ids_b, rng);
         (
             Self {
                 state: Some(state),
@@ -127,10 +136,19 @@ pub struct PakeHost {
 impl PakeHost {
     /// Starts as the member; the returned message goes to the new device.
     pub fn start(code: &str, binding: [u8; 32]) -> (Self, Vec<u8>) {
+        Self::start_with_rng(code, binding, &mut SystemRng)
+    }
+
+    /// Starts with an injected random generator, for deterministic transcripts.
+    pub fn start_with_rng(
+        code: &str,
+        binding: [u8; 32],
+        rng: &mut (impl rand_core::RngCore + rand_core::CryptoRng),
+    ) -> (Self, Vec<u8>) {
         let password = Password::new(code.trim().as_bytes());
         let (ids_a, ids_b) = (Identity::new(JOINER), Identity::new(MEMBER));
         let (state, message) =
-            Spake2::<Ed25519Group>::start_b_with_rng(&password, &ids_a, &ids_b, SystemRng);
+            Spake2::<Ed25519Group>::start_b_with_rng(&password, &ids_a, &ids_b, rng);
         (
             Self {
                 state: Some(state),

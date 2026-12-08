@@ -17,6 +17,6 @@ pub use conn::Conn;
 pub use envelope::{EnvelopeError, PairingSecrets};
 pub use keys::derive_server_content_key;
 pub use pake::{
-    AcceptedJoiner, JOINER, MAX_NAME, MEMBER, Pake, PakeError, WRONG_CODE, accept_joiner,
-    acceptable, establish, new_code,
+    AcceptedJoiner, JOINER, MAX_NAME, MEMBER, Pake, PakeError, PakeHost, PakeJoiner, SystemRng,
+    WRONG_CODE, accept_joiner, acceptable, establish, new_code,
 };
