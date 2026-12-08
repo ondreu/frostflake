@@ -11,7 +11,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pkm_pairing::{JOINER, PairingSecrets, Pake, PakeHost, PakeJoiner, SystemRng, new_code};
 use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
 use rand_core::RngCore;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const MAILBOX_DELAY: Duration = Duration::from_millis(50);
@@ -211,7 +210,6 @@ enum JoinPhase {
 }
 
 struct Host {
-    server: String,
     vault: VaultId,
     token: String,
     key: [u8; 32],
@@ -241,13 +239,11 @@ enum HostPhase {
 }
 
 struct Devices {
-    server: String,
     vault: VaultId,
     token: String,
 }
 
 struct Remove {
-    server: String,
     vault: VaultId,
     token: String,
     device: DeviceId,
@@ -397,11 +393,10 @@ impl SetupState {
         key: [u8; 32],
         rng: &mut (impl RngCore + rand_core::CryptoRng),
     ) -> Result<Self, SetupError> {
-        let server = clean_base(server)?;
+        let _server = clean_base(server)?;
         let _ = rng;
         Ok(Self {
             inner: Inner::Host(Host {
-                server,
                 vault,
                 token: token.to_owned(),
                 key,
@@ -421,9 +416,9 @@ impl SetupState {
     }
 
     pub fn devices(server: &str, vault: VaultId, token: &str) -> Result<Self, SetupError> {
+        let _ = clean_base(server)?;
         Ok(Self {
             inner: Inner::Devices(Devices {
-                server: clean_base(server)?,
                 vault,
                 token: token.to_owned(),
             }),
@@ -436,9 +431,9 @@ impl SetupState {
         token: &str,
         device: DeviceId,
     ) -> Result<Self, SetupError> {
+        let _ = clean_base(server)?;
         Ok(Self {
             inner: Inner::Remove(Remove {
-                server: clean_base(server)?,
                 vault,
                 token: token.to_owned(),
                 device,
@@ -519,9 +514,9 @@ impl SetupState {
                 },
                 Err(error) => Next::Failed(error),
             },
-            Inner::Join(join) => self.handle_join(status, body),
-            Inner::Host(host) => self.handle_host(status, body),
-            Inner::Devices(devices) => match json(status, body, SetupError::Revoked) {
+            Inner::Join(_join) => self.handle_join(status, body),
+            Inner::Host(_host) => self.handle_host(status, body),
+            Inner::Devices(_devices) => match json(status, body, SetupError::Revoked) {
                 Ok(value) => match parse_devices(&value) {
                     Ok(list) => Next::Done(SetupResult::Devices(list)),
                     Err(error) => Next::Failed(error),
@@ -842,18 +837,7 @@ fn parse_devices(value: &serde_json::Value) -> Result<Vec<DeviceInfo>, SetupErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand_core::{RngCore, SeedableRng};
-
-    fn status(error: SetupError) -> u16 {
-        match error {
-            SetupError::NoSlot | SetupError::InvalidSetupCode => 404,
-            SetupError::PairingBusy => 409,
-            SetupError::PairingExpired => 410,
-            SetupError::TooMany => 429,
-            SetupError::Revoked => 401,
-            _ => 500,
-        }
-    }
+    use rand_core::RngCore;
 
     #[test]
     fn error_status_mapping_is_plain() {
