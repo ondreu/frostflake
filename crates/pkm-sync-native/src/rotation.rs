@@ -5,8 +5,6 @@
 //! opaque wraps and ciphertext. A checkpoint holds the epoch key in the
 //! private state folder only; it is never returned by status or Debug.
 
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
 
 use pkm_sync::{
@@ -18,6 +16,10 @@ use pkm_sync::{
 };
 
 use crate::{FileStateStore, WrappingKey, wrapping::keyring_from_epochs};
+
+/// Head passes one rotation run makes before it gives up; each extra pass
+/// follows a push that lost to another device's new version.
+const MAX_PASSES: usize = 100;
 
 /// A durable rotation checkpoint. `key_hex` is private state, not status.
 #[derive(Serialize, Deserialize)]
@@ -200,7 +202,7 @@ async fn rotate_head<H: Http>(
     ring: &KeyRing,
     head: &pkm_sync::Sequenced,
     epoch: KeyEpoch,
-) -> Result<(), SyncError> {
+) -> Result<bool, SyncError> {
     let metadata = open_metadata(ring, vault, &head.version)?;
     let bytes = plaintext(transport, vault, ring, head).await?;
     let new_id = VersionId::random().map_err(state)?;
@@ -242,7 +244,7 @@ async fn rotate_head<H: Http>(
     let mut push = Push::new(vec![version]);
     loop {
         match transport.push(&push).await? {
-            PushResult::Accepted { .. } => return Ok(()),
+            PushResult::Accepted { .. } => return Ok(true),
             PushResult::MissingBlobs { blobs: missing } => {
                 for id in missing {
                     let (_, blob) = blobs
@@ -253,25 +255,10 @@ async fn rotate_head<H: Http>(
                 }
                 push = Push::new(push.versions.clone());
             }
-            PushResult::Conflict { .. } => {
-                // A concurrent rotation may have written the same head under
-                // the winning epoch; then there is nothing left to do.
-                // The other rotation may publish its head just after our
-                // compare-and-swap conflicts. Wait briefly for the winner.
-                for _ in 0..250 {
-                    let current = transport.heads().await?;
-                    if current.heads.iter().any(|candidate| {
-                        candidate.version.file_id == head.version.file_id
-                            && candidate.version.key_epoch == epoch
-                    }) {
-                        return Ok(());
-                    }
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                return Err(SyncError::Replica(
-                    "the head changed during rotation; retry".into(),
-                ));
-            }
+            // The head moved: a concurrent rotation or writer published a
+            // new version of this file. The caller reads the heads again and
+            // rotates whatever is current, so no wait is needed here.
+            PushResult::Conflict { .. } => return Ok(false),
             PushResult::Invalid { reason } => return Err(SyncError::Invalid(reason)),
         }
     }
@@ -327,32 +314,47 @@ pub async fn rotate<H: Http>(
     ring.set_current(checkpoint.epoch)
         .map_err(|_| SyncError::Envelope("the rotation epoch is not open".into()))?;
 
-    let heads = transport.heads().await?;
     let mut rotated = 0;
     let mut skipped = 0;
-    for head in heads.heads {
-        if checkpoint.completed.contains(&head.version.version_id) {
-            skipped += 1;
-            continue;
+    // A pass ends early when a push conflicts; the next pass rotates the
+    // heads as they are then. Each conflict means another device published
+    // a version, so passes are bounded only to stop a runaway server.
+    let mut passes = 0;
+    'pass: loop {
+        passes += 1;
+        if passes > MAX_PASSES {
+            return Err(SyncError::Replica(
+                "the heads kept changing during rotation; retry".into(),
+            ));
         }
-        if head.version.key_epoch == checkpoint.epoch {
+        let heads = transport.heads().await?;
+        for head in heads.heads {
+            if checkpoint.completed.contains(&head.version.version_id) {
+                skipped += 1;
+                continue;
+            }
+            if head.version.key_epoch == checkpoint.epoch {
+                checkpoint.completed.push(head.version.version_id);
+                save(store, &checkpoint)?;
+                skipped += 1;
+                continue;
+            }
+            if max_heads.is_some_and(|limit| rotated >= limit) {
+                return Ok(RotationReport {
+                    epoch: checkpoint.epoch,
+                    rotated,
+                    skipped,
+                    done: false,
+                });
+            }
+            if !rotate_head(transport, vault, &ring, &head, checkpoint.epoch).await? {
+                continue 'pass;
+            }
             checkpoint.completed.push(head.version.version_id);
             save(store, &checkpoint)?;
-            skipped += 1;
-            continue;
+            rotated += 1;
         }
-        if max_heads.is_some_and(|limit| rotated >= limit) {
-            return Ok(RotationReport {
-                epoch: checkpoint.epoch,
-                rotated,
-                skipped,
-                done: false,
-            });
-        }
-        rotate_head(transport, vault, &ring, &head, checkpoint.epoch).await?;
-        checkpoint.completed.push(head.version.version_id);
-        save(store, &checkpoint)?;
-        rotated += 1;
+        break;
     }
     // A concurrent writer can add a new head while the loop is running; one
     // more heads read decides completion.

@@ -259,6 +259,121 @@ async fn two_devices_rotating_at_once_settle_on_one_epoch() {
     assert_eq!(heads.heads.len(), 1);
 }
 
+/// Runs `before` once, just before the first push goes out.
+struct WriteBeforePush {
+    inner: pkm_sync_native::UreqHttp,
+    before: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl pkm_sync::api::Http for WriteBeforePush {
+    async fn request(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), pkm_sync::engine::SyncError> {
+        if method == "POST" && url.ends_with("/versions") {
+            let before = self.before.lock().unwrap().take();
+            if let Some(before) = before {
+                before();
+            }
+        }
+        self.inner.request(method, url, headers, body).await
+    }
+}
+
+/// A device that has not seen the new epoch yet writes the same note between
+/// the job's heads read and its push. The job rotates the new head instead of
+/// waiting for a winner that never comes (CI failure on December 8).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_during_rotation_is_rotated_too() {
+    let fixture = Fixture::new(1).await;
+    let state_root = tempfile::tempdir().unwrap();
+    let state = FileStateStore::open(state_root.path()).unwrap();
+    let server = fixture.server.clone();
+    let vault = fixture.vault;
+    let writer = fixture.b.id;
+    let key = fixture.key.clone();
+    let edited = b"note 0, edited on B\n".to_vec();
+    let body = edited.clone();
+    let write = move || {
+        let head = server.store().heads(vault).unwrap().heads.remove(0);
+        let ring = KeyRing::single(key);
+        let version_id = VersionId::random().unwrap();
+        let file = head.version.file_id;
+        let blobs = seal_content(&ring, vault, file, version_id, KeyEpoch::INITIAL, &body).unwrap();
+        for (id, blob) in &blobs {
+            server.store().put_blob(vault, *id, blob).unwrap();
+        }
+        let mut version = Version {
+            version_id,
+            file_id: file,
+            key_epoch: KeyEpoch::INITIAL,
+            parent: Some(head.version.version_id),
+            group: None,
+            content: Content::Chunks {
+                blobs: blobs.iter().map(|(id, _)| *id).collect(),
+            },
+            metadata: String::new(),
+        };
+        version.metadata = seal_metadata(
+            &ring,
+            vault,
+            &version,
+            &pkm_sync::Metadata {
+                path: "Inbox/note-0.md".into(),
+                revision: "1".repeat(64),
+                size: body.len() as u64,
+                device: "B".into(),
+                display_time_ms: 1,
+            },
+        )
+        .unwrap();
+        let result = server
+            .store()
+            .push(vault, writer, &Push::new(vec![version]))
+            .unwrap();
+        assert!(
+            matches!(result, pkm_sync::PushResult::Accepted { .. }),
+            "{result:?}"
+        );
+    };
+    let transport = pkm_sync::api::ApiTransport::new(
+        WriteBeforePush {
+            inner: pkm_sync_native::UreqHttp::new(None),
+            before: std::sync::Mutex::new(Some(Box::new(write))),
+        },
+        &fixture.base,
+        vault,
+        &fixture.a.token,
+    );
+    let report = futures_executor::block_on(rotate(
+        &transport,
+        vault,
+        &fixture.a.wrapping,
+        fixture.key.clone(),
+        &state,
+        None,
+    ))
+    .unwrap();
+    assert!(report.done);
+    let heads = fixture.server.store().heads(vault).unwrap();
+    assert_eq!(heads.heads.len(), 1);
+    let head = &heads.heads[0].version;
+    assert_eq!(head.key_epoch, report.epoch);
+    let ring = fixture.keyring(&fixture.a);
+    let reader = fixture.transport(&fixture.a);
+    let Content::Chunks { blobs } = &head.content else {
+        panic!("not chunks")
+    };
+    let sealed: Vec<_> = blobs
+        .iter()
+        .map(|id| futures_executor::block_on(reader.get_blob(*id, report.epoch)).unwrap())
+        .collect();
+    assert_eq!(open_content(&ring, vault, head, &sealed).unwrap(), edited);
+}
+
 #[test]
 fn reports_and_status_contain_no_key_material() {
     let report = RotationReport {

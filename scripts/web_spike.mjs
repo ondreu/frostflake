@@ -752,7 +752,9 @@ async function scenario(kind, url, workspace) {
   await review(orphan).getByRole("button", { name: "Restore as the note" }).click();
   await dialog.getByText("Restored Gone.md from the copy.").waitFor();
   await waitForBytes(page, "Gone.md", orphanText);
-  assert.equal(await dialog.locator(".sync-conflicts").count(), 0);
+  // The list refreshes after the restore message; wait for it to empty
+  // (a single count raced the refresh in CI on December 8).
+  await dialog.locator(".sync-conflicts").waitFor({ state: "detached", timeout: 10_000 });
   const afterReview = await page.evaluate(() => window.pkmSpike.store.list());
   for (const path of [copyA, copyB, orphan]) assert.ok(!afterReview.includes(path), afterReview.join(", "));
   // The explorer no longer lists the copies.
