@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use pkm_mesh::{
     Device, RecoveryKit,
     membership::{DeviceKey, MemberKey},
-    pairing::{PairError, host, join, new_code},
+    pairing::{PairError, host, host_with_server_key, join, join_with_server_key, new_code},
     session::{Conn, NoSave, run},
 };
 
@@ -226,6 +226,49 @@ fn a_removed_device_cannot_approve_a_new_one() {
     assert!(matches!(hosted, Err(PairError::NotAMember)), "{hosted:?}");
     drop(right);
     assert!(join(&mut left, "444444", "Phone", DeviceKey::generate()).is_err());
+}
+
+#[test]
+fn a_version_one_host_still_pairs_without_a_server_key() {
+    let root = RecoveryKit::generate().root_key("pass");
+    let mut desktop = Device::first(&root, "Desktop");
+    let (mut left, mut right) = pipes(([5; 32], [5; 32]));
+    let (joined, hosted) = std::thread::scope(|scope| {
+        let joiner = scope.spawn(move || {
+            join_with_server_key(&mut left, "654321", "Phone", DeviceKey::generate())
+        });
+        let hosted = host(&mut desktop, &mut right, "654321", &mut |_, _| {
+            Some("Phone".into())
+        });
+        (joiner.join().expect("joiner thread"), hosted)
+    });
+    assert!(hosted.is_ok(), "{hosted:?}");
+    let (_, received) = joined.expect("the phone joins");
+    assert_eq!(received, None);
+}
+
+#[test]
+fn a_version_two_response_carries_the_server_content_key() {
+    let root = RecoveryKit::generate().root_key("pass");
+    let mut desktop = Device::first(&root, "Desktop");
+    let (mut left, mut right) = pipes(([6; 32], [6; 32]));
+    let server_key = [7u8; 32];
+    let (joined, hosted) = std::thread::scope(|scope| {
+        let joiner = scope.spawn(move || {
+            join_with_server_key(&mut left, "123456", "Phone", DeviceKey::generate())
+        });
+        let hosted = host_with_server_key(
+            &mut desktop,
+            &mut right,
+            "123456",
+            Some(server_key),
+            &mut |_, _| Some("Phone".into()),
+        );
+        (joiner.join().expect("joiner thread"), hosted)
+    });
+    assert!(hosted.is_ok(), "{hosted:?}");
+    let (_, received) = joined.expect("the phone joins");
+    assert_eq!(received, Some(server_key));
 }
 
 #[test]

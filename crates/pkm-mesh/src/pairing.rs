@@ -72,6 +72,17 @@ pub fn join(
     name: &str,
     key: DeviceKey,
 ) -> Result<Device, PairError> {
+    join_with_server_key(conn, code, name, key).map(|(device, _)| device)
+}
+
+/// The new device's side, returning the server content key when the member
+/// sent it (pairing response version 2). Version 1 responses still work.
+pub fn join_with_server_key(
+    conn: &mut dyn Conn,
+    code: &str,
+    name: &str,
+    key: DeviceKey,
+) -> Result<(Device, Option<[u8; 32]>), PairError> {
     if !acceptable(name) {
         return Err(PairError::Protocol);
     }
@@ -92,7 +103,23 @@ pub fn join(
             if !reader.0.is_empty() {
                 return Err(PairError::Protocol);
             }
-            Device::joining_with(create, key).map_err(PairError::Roster)
+            Device::joining_with(create, key)
+                .map(|device| (device, None))
+                .map_err(PairError::Roster)
+        }
+        Some(2) => {
+            let create = reader.op().ok_or(PairError::Protocol)?;
+            let server_key: [u8; 32] = reader
+                .take(32)
+                .ok_or(PairError::Protocol)?
+                .try_into()
+                .map_err(|_| PairError::Protocol)?;
+            if !reader.0.is_empty() {
+                return Err(PairError::Protocol);
+            }
+            Device::joining_with(create, key)
+                .map(|device| (device, Some(server_key)))
+                .map_err(PairError::Roster)
         }
         _ => Err(PairError::Protocol),
     }
@@ -107,6 +134,18 @@ pub fn host(
     device: &mut Device,
     conn: &mut dyn Conn,
     code: &str,
+    approve: &mut dyn FnMut(&str, &MemberKey) -> Option<String>,
+) -> Result<MemberKey, PairError> {
+    host_with_server_key(device, conn, code, None, approve)
+}
+
+/// The member side, optionally including the server content key in the
+/// sealed response. The response uses version 2 when a key is present.
+pub fn host_with_server_key(
+    device: &mut Device,
+    conn: &mut dyn Conn,
+    code: &str,
+    server_key: Option<[u8; 32]>,
     approve: &mut dyn FnMut(&str, &MemberKey) -> Option<String>,
 ) -> Result<MemberKey, PairError> {
     device.check_member().map_err(|_| PairError::NotAMember)?;
@@ -135,8 +174,11 @@ pub fn host(
         .approve(joining, &name)
         .map_err(|NotAMember(_)| PairError::NotAMember)?;
     let create: &Op = device.roster.create_op();
-    let mut body = vec![1];
+    let mut body = vec![if server_key.is_some() { 2 } else { 1 }];
     put_op(&mut body, create);
+    if let Some(server_key) = server_key {
+        body.extend_from_slice(&server_key);
+    }
     conn.send(&pake.seal(MEMBER, &body))?;
     Ok(joining)
 }
