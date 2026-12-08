@@ -762,7 +762,7 @@ invented here.
 | Check | Latest result |
 | --- | --- |
 | Engine unit tests (parser, numbers, proptests) | 58 passed |
-| Engine integration (`tests/engine.rs`: operators, functions, references and errors, golden Czech-format invoice, cycles, 20,000-cell chain, order independence, evaluator proptest) | 9 passed |
+| Engine integration (`tests/engine.rs`: operators, functions, references and errors, upstream error propagation, exact LOOKUP in an unsorted column, golden Czech-format invoice, cycles, 20,000-cell chain, order independence, evaluator proptest) | 11 passed |
 | 2,000 × 30 timing (`--release -- --ignored`) | best of 5: 9.8 ms (target < 50 ms) |
 | Core recalculation and byte preservation | 6 passed |
 | WASM export and golden fixture (`crates/pkm-web/tests/table_recalc.rs`) | 4 passed; `web_core_abi.mjs` matched the fixture byte for byte |
