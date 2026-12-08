@@ -5,6 +5,15 @@ resolver = "3"
 
 # Inference is unusably slow without optimization; keep debug builds of the
 # MCP server and tests responsive.
+# The shipped browser modules (pkm_web, pkm_sync_web) are size-capped
+# (crates/pkm-syntax/harness/wasm-size.mjs). Whole-program optimization keeps
+# them under the cap without the slower opt-level "s", and without making
+# every native release build link-time optimized.
+[profile.wasm]
+inherits = "release"
+lto = true
+codegen-units = 1
+
 [profile.dev.package.tract-core]
 opt-level = 3
 [profile.dev.package.tract-linalg]

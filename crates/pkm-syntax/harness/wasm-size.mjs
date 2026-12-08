@@ -9,7 +9,7 @@ import { brotliCompressSync, constants } from "node:zlib";
 // the earlier A0 probe only 134 KB).
 const WEB_BROTLI_CAP = 520_000;
 
-const path = process.argv[2] ?? "target/wasm32-unknown-unknown/release/pkm_web.wasm";
+const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
 const bytes = readFileSync(path);
 const brotli = brotliCompressSync(bytes, {
   params: {
