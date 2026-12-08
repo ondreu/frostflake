@@ -2,6 +2,7 @@
 name = "pkm-pairing"
 version = "0.1.0"
 edition = "2024"
+license = "AGPL-3.0-or-later"
 publish = false
 description = "Short-code pairing: SPAKE2, a transport-neutral channel, and the sealed setup envelope"
 

@@ -62,3 +62,12 @@ Last updated: December 7, 2026.
 checks, and the integration harnesses; CI runs it on every push to `main`.
 Desktop window tests: `scripts/desktop_checks.sh`. Web browser tests:
 `scripts/web_checks.sh`.
+
+## Licence
+
+Rust PKM is free software under the GNU Affero General Public License,
+version 3 or any later version (`AGPL-3.0-or-later`); see `LICENSE`. If you
+run a modified version as a network service (the sync server or the web
+app), you must offer its users the corresponding source. Code under
+`third_party/` keeps its own licence (comrak: BSD-2-Clause, see
+`third_party/comrak/COPYING`).
