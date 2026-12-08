@@ -5,6 +5,8 @@
 //! opaque wraps and ciphertext. A checkpoint holds the epoch key in the
 //! private state folder only; it is never returned by status or Debug.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use pkm_sync::{
@@ -66,7 +68,10 @@ fn key_from_hex(text: &str) -> Result<VaultKey, SyncError> {
 }
 
 fn hex(key: &VaultKey) -> String {
-    key.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
+    key.as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 async fn wraps<H: Http>(
@@ -100,7 +105,11 @@ async fn publish<H: Http>(
 ) -> Result<KeyRing, SyncError> {
     let key = key_from_hex(&checkpoint.key_hex)?;
     let published = transport.epochs().await?;
-    if published.epochs.iter().any(|info| info.epoch == checkpoint.epoch) {
+    if published
+        .epochs
+        .iter()
+        .any(|info| info.epoch == checkpoint.epoch)
+    {
         let mut ring = keyring_from_epochs(wrapping, initial.clone(), &published)?;
         ring.insert(checkpoint.epoch, key);
         ring.set_current(checkpoint.epoch)
@@ -127,10 +136,9 @@ async fn publish<H: Http>(
             .iter()
             .find(|info| info.epoch == canonical)
             .ok_or_else(|| SyncError::Invalid("the winning epoch is missing".into()))?;
-        let sealed = info
-            .wrapped
-            .as_deref()
-            .ok_or_else(|| SyncError::Envelope("the winning epoch has no wrap for this device".into()))?;
+        let sealed = info.wrapped.as_deref().ok_or_else(|| {
+            SyncError::Envelope("the winning epoch has no wrap for this device".into())
+        })?;
         let opened = wrapping
             .unwrap(sealed, canonical)
             .map_err(|error| SyncError::Envelope(error.to_string()))?;
@@ -173,13 +181,17 @@ async fn plaintext<H: Http>(
             .ok_or_else(|| SyncError::Envelope("an inherited head has no source".into()))?,
     };
     let Content::Chunks { blobs } = &version.content else {
-        return Err(SyncError::Envelope("an inherited head has no chunks".into()));
+        return Err(SyncError::Envelope(
+            "an inherited head has no chunks".into(),
+        ));
     };
     let mut sealed = Vec::with_capacity(blobs.len());
     for blob in blobs {
         sealed.push(transport.get_blob(*blob, version.key_epoch).await?);
     }
-    open_content(ring, vault, &version, &sealed).map(Some).map_err(Into::into)
+    open_content(ring, vault, &version, &sealed)
+        .map(Some)
+        .map_err(Into::into)
 }
 
 async fn rotate_head<H: Http>(
@@ -244,12 +256,17 @@ async fn rotate_head<H: Http>(
             PushResult::Conflict { .. } => {
                 // A concurrent rotation may have written the same head under
                 // the winning epoch; then there is nothing left to do.
-                let current = transport.heads().await?;
-                if current.heads.iter().any(|candidate| {
-                    candidate.version.file_id == head.version.file_id
-                        && candidate.version.key_epoch == epoch
-                }) {
-                    return Ok(());
+                // The other rotation may publish its head just after our
+                // compare-and-swap conflicts. Wait briefly for the winner.
+                for _ in 0..250 {
+                    let current = transport.heads().await?;
+                    if current.heads.iter().any(|candidate| {
+                        candidate.version.file_id == head.version.file_id
+                            && candidate.version.key_epoch == epoch
+                    }) {
+                        return Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
                 }
                 return Err(SyncError::Replica(
                     "the head changed during rotation; retry".into(),
@@ -278,9 +295,14 @@ pub async fn rotate<H: Http>(
             let ring = keyring_from_epochs(wrapping, initial.clone(), &epochs)?;
             let epoch = KeyEpoch::random().map_err(state)?;
             let key = VaultKey::generate().map_err(state)?;
+            let parent = if ring.current_epoch().is_initial() {
+                None
+            } else {
+                Some(ring.current_epoch())
+            };
             let checkpoint = RotationCheckpoint {
                 epoch,
-                parent: Some(ring.current_epoch()),
+                parent,
                 key_hex: hex(&key),
                 completed: Vec::new(),
                 done: false,
@@ -335,7 +357,11 @@ pub async fn rotate<H: Http>(
     // A concurrent writer can add a new head while the loop is running; one
     // more heads read decides completion.
     let after = transport.heads().await?;
-    if after.heads.iter().any(|head| head.version.key_epoch != checkpoint.epoch) {
+    if after
+        .heads
+        .iter()
+        .any(|head| head.version.key_epoch != checkpoint.epoch)
+    {
         return Ok(RotationReport {
             epoch: checkpoint.epoch,
             rotated,

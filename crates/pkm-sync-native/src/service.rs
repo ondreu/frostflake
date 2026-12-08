@@ -104,6 +104,8 @@ pub struct SyncStatus {
     /// Files over the size limit at the last round, which stay on this
     /// device.
     pub too_large: Vec<String>,
+    /// A durable rotation checkpoint is incomplete; no key material is here.
+    pub key_rotation_pending: bool,
 }
 
 struct Inner {
@@ -125,6 +127,7 @@ struct Inner {
     pushed: u64,
     conflicts: VecDeque<Conflict>,
     too_large: Vec<String>,
+    key_rotation_pending: bool,
     /// The server reported versions the replica has not pulled.
     remote_changes: bool,
     /// Another round is due at once (the last one did not converge).
@@ -183,6 +186,7 @@ impl SyncService {
         timing: Timing,
     ) -> Self {
         let state = block_on(store.load()).ok().flatten();
+        let rotation_pending = store.rotation_pending();
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
                 phase: Phase::Starting,
@@ -201,6 +205,7 @@ impl SyncService {
                 pushed: 0,
                 conflicts: VecDeque::new(),
                 too_large: Vec::new(),
+                key_rotation_pending: rotation_pending,
                 remote_changes: true,
                 again: false,
                 stop: false,
@@ -281,6 +286,7 @@ impl SyncService {
                 })
                 .collect(),
             too_large: inner.too_large.clone(),
+            key_rotation_pending: inner.key_rotation_pending,
         }
     }
 }
@@ -399,6 +405,7 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             inner.server_sequence = state.applied;
             inner.unfinished_push = state.pending.is_some();
         }
+        inner.key_rotation_pending = store.rotation_pending();
         match result {
             Ok(report) => {
                 backoff = shared.timing.min_backoff;

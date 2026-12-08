@@ -2,18 +2,22 @@
 //! devices, one removed; old and new blobs; a concurrent race; and a resumed
 //! run with a checkpoint.
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc};
 
+use pkm_sync::engine::Transport;
 use pkm_sync::{
-    Content, EpochPublish, FileId, KeyEpoch, KeyRing, Push, VaultId, VaultKey, Version,
-    VersionId, protocol::{open_content, seal_content, seal_metadata},
+    Content, FileId, KeyEpoch, KeyRing, Push, VaultId, VaultKey, Version, VersionId,
+    protocol::{open_content, seal_content, seal_metadata},
 };
 use pkm_sync_native::{
     FileStateStore, WrappingKey,
-    rotation::{rotate, RotationReport},
+    rotation::{RotationReport, rotate},
     wrapping::keyring_from_epochs,
 };
-use pkm_sync_server::{api::{Server, router}, store::Store};
+use pkm_sync_server::{
+    api::{Server, router},
+    store::Store,
+};
 use tempfile::TempDir;
 
 struct Device {
@@ -47,7 +51,11 @@ impl Fixture {
             store
                 .set_wrapping_public(vault, id, &wrapping.public_hex())
                 .unwrap();
-            devices.push(Device { id, token, wrapping });
+            devices.push(Device {
+                id,
+                token,
+                wrapping,
+            });
         }
         let a = devices.remove(0);
         let b = devices.remove(0);
@@ -57,7 +65,8 @@ impl Fixture {
             let file = FileId::random().unwrap();
             let version_id = VersionId::random().unwrap();
             let body = format!("note {index}\n").into_bytes();
-            let blobs = seal_content(&ring, vault, file, version_id, KeyEpoch::INITIAL, &body).unwrap();
+            let blobs =
+                seal_content(&ring, vault, file, version_id, KeyEpoch::INITIAL, &body).unwrap();
             for (id, blob) in &blobs {
                 store.put_blob(vault, *id, blob).unwrap();
             }
@@ -67,7 +76,9 @@ impl Fixture {
                 key_epoch: KeyEpoch::INITIAL,
                 parent: None,
                 group: None,
-                content: Content::Chunks { blobs: blobs.iter().map(|(id, _)| *id).collect() },
+                content: Content::Chunks {
+                    blobs: blobs.iter().map(|(id, _)| *id).collect(),
+                },
                 metadata: String::new(),
             };
             version.metadata = seal_metadata(
@@ -81,7 +92,8 @@ impl Fixture {
                     device: "A".into(),
                     display_time_ms: 0,
                 },
-            ).unwrap();
+            )
+            .unwrap();
             assert!(matches!(
                 store.push(vault, a.id, &Push::new(vec![version])).unwrap(),
                 pkm_sync::PushResult::Accepted { .. }
@@ -115,7 +127,12 @@ impl Fixture {
         keyring_from_epochs(&device.wrapping, self.key.clone(), &epochs).unwrap()
     }
 
-    fn rotate(&self, device: &Device, state: &FileStateStore, max_heads: Option<usize>) -> RotationReport {
+    fn rotate(
+        &self,
+        device: &Device,
+        state: &FileStateStore,
+        max_heads: Option<usize>,
+    ) -> RotationReport {
         let transport = self.transport(device);
         futures_executor::block_on(rotate(
             &transport,
@@ -141,7 +158,11 @@ async fn a_removed_device_cannot_read_new_blobs_but_both_remaining_devices_can()
     let fixture = Fixture::new(2).await;
     let state_root = tempfile::tempdir().unwrap();
     let state = FileStateStore::open(state_root.path()).unwrap();
-    fixture.server.store().revoke_device_in_vault(fixture.vault, fixture.c.id).unwrap();
+    fixture
+        .server
+        .store()
+        .revoke_device_in_vault(fixture.vault, fixture.c.id)
+        .unwrap();
     let report = fixture.rotate(&fixture.a, &state, None);
     assert!(report.done);
     let epoch = report.epoch;
@@ -154,7 +175,9 @@ async fn a_removed_device_cannot_read_new_blobs_but_both_remaining_devices_can()
     let ring_b = fixture.keyring(&fixture.b);
     let transport_b = fixture.transport(&fixture.b);
     for head in &heads.heads {
-        let Content::Chunks { blobs } = &head.version.content else { panic!("not chunks") };
+        let Content::Chunks { blobs } = &head.version.content else {
+            panic!("not chunks")
+        };
         let sealed: Vec<_> = blobs
             .iter()
             .map(|id| futures_executor::block_on(transport_b.get_blob(*id, epoch)).unwrap())
@@ -184,8 +207,17 @@ async fn a_resumed_rotation_keeps_one_epoch_and_all_notes() {
     assert!(done.done);
     assert_eq!(done.epoch, epoch);
     let heads = fixture.server.store().heads(fixture.vault).unwrap();
-    assert!(heads.heads.iter().all(|head| head.version.key_epoch == epoch));
-    let mut ids: Vec<_> = heads.heads.iter().map(|head| head.version.version_id).collect();
+    assert!(
+        heads
+            .heads
+            .iter()
+            .all(|head| head.version.key_epoch == epoch)
+    );
+    let mut ids: Vec<_> = heads
+        .heads
+        .iter()
+        .map(|head| head.version.version_id)
+        .collect();
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), 2);
@@ -218,6 +250,43 @@ async fn two_devices_rotating_at_once_settle_on_one_epoch() {
     assert!(rb.is_ok(), "{rb:?}");
     let heads = server.store().heads(vault).unwrap();
     let epoch = heads.heads[0].version.key_epoch;
-    assert!(heads.heads.iter().all(|head| head.version.key_epoch == epoch));
+    assert!(
+        heads
+            .heads
+            .iter()
+            .all(|head| head.version.key_epoch == epoch)
+    );
     assert_eq!(heads.heads.len(), 1);
+}
+
+#[test]
+fn reports_and_status_contain_no_key_material() {
+    let report = RotationReport {
+        epoch: KeyEpoch::from_bytes([9; 16]),
+        rotated: 1,
+        skipped: 0,
+        done: true,
+    };
+    let report_text = format!("{report:?}") + &serde_json::to_string(&report).unwrap();
+    assert!(!report_text.to_lowercase().contains("key_hex"));
+    let status = pkm_sync_native::SyncStatus {
+        state: pkm_sync_native::service::Phase::Idle,
+        device: "A".into(),
+        server_sequence: 1,
+        pending: false,
+        last_success_seconds_ago: Some(0),
+        last_error: None,
+        removed: false,
+        retry_in_seconds: None,
+        rewound: false,
+        rounds: 1,
+        pulled: 0,
+        pushed: 0,
+        recent_conflicts: Vec::new(),
+        too_large: Vec::new(),
+        key_rotation_pending: true,
+    };
+    let status_text = serde_json::to_string(&status).unwrap();
+    assert!(!status_text.to_lowercase().contains("key_hex"));
+    assert!(!status_text.contains(&"9".repeat(64)));
 }

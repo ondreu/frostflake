@@ -19,8 +19,8 @@ use pkm_sync::{
 use pkm_vault_fs::{Vault, VaultError};
 
 pub mod config;
-pub mod service;
 pub mod rotation;
+pub mod service;
 pub mod setup;
 pub mod wrapping;
 
@@ -260,9 +260,11 @@ impl FileStateStore {
 
     pub fn rotation_pending(&self) -> bool {
         match self.load_rotation() {
-            Ok(Some(bytes)) => serde_json::from_slice::<crate::rotation::RotationCheckpoint>(&bytes)
-                .map(|checkpoint| !checkpoint.done)
-                .unwrap_or(false),
+            Ok(Some(bytes)) => {
+                serde_json::from_slice::<crate::rotation::RotationCheckpoint>(&bytes)
+                    .map(|checkpoint| !checkpoint.done)
+                    .unwrap_or(false)
+            }
             _ => false,
         }
     }

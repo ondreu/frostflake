@@ -379,10 +379,7 @@ impl Store {
              WHERE vault_id = ?1 AND revoked = 0 ORDER BY device_id",
         )?;
         let rows = statement.query_map([vault.to_string()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-            ))
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?;
         let mut devices = Vec::new();
         for row in rows {

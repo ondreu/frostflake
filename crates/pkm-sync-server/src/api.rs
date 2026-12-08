@@ -679,8 +679,7 @@ async fn wrapping_keys(
 ) -> Response {
     let result = async {
         let (vault, _) = authorize(&server, &vault, &headers).await?;
-        let keys: WrappingKeys =
-            blocking(&server, move |store| store.wrapping_keys(vault)).await?;
+        let keys: WrappingKeys = blocking(&server, move |store| store.wrapping_keys(vault)).await?;
         Ok::<_, Response>(Json(keys).into_response())
     };
     match result.await {
