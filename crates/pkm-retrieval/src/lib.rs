@@ -430,7 +430,8 @@ mod tests {
 
     #[test]
     fn headings_inside_comments_and_math_are_not_headings() {
-        let source = "# Real\r\n\r\n%%\r\n# Hidden\r\n%%\r\n\r\n$$\r\n# Formula\r\n$$\r\n\r\nBody.\r\n";
+        let source =
+            "# Real\r\n\r\n%%\r\n# Hidden\r\n%%\r\n\r\n$$\r\n# Formula\r\n$$\r\n\r\nBody.\r\n";
         let note = parse_note("x.md", source);
         assert_eq!(note.meta.title, "Real");
         for passage in &note.passages {

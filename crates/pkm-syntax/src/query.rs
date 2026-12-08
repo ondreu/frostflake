@@ -350,10 +350,13 @@ mod tests {
             assert!(NOTE[tag.range.clone()].starts_with('#'));
         }
         assert_eq!(
-            super::tags("A [[#Top]] link and [[Note#Part]] plus #real.\n", &parse("A [[#Top]] link and [[Note#Part]] plus #real.\n"))
-                .iter()
-                .map(|tag| tag.name.as_str())
-                .collect::<Vec<_>>(),
+            super::tags(
+                "A [[#Top]] link and [[Note#Part]] plus #real.\n",
+                &parse("A [[#Top]] link and [[Note#Part]] plus #real.\n")
+            )
+            .iter()
+            .map(|tag| tag.name.as_str())
+            .collect::<Vec<_>>(),
             ["real"]
         );
         let tasks = tasks(NOTE, &tree);

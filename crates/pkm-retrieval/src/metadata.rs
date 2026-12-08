@@ -10,7 +10,6 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use yaml_rust2::{Yaml, YamlLoader};
 
-
 /// The frontmatter block at the start of a note.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Frontmatter {
@@ -209,7 +208,12 @@ fn prose_lines(source: &str) -> Vec<(usize, String)> {
 pub fn tags(source: &str) -> Vec<String> {
     let mut found = frontmatter_tags(source);
     with_parsed(source, |parsed| {
-        found.extend(parsed.tags().into_iter().map(|tag| normalize_tag(&tag.name)));
+        found.extend(
+            parsed
+                .tags()
+                .into_iter()
+                .map(|tag| normalize_tag(&tag.name)),
+        );
     });
     found.retain(|tag| !tag.is_empty());
     found.sort();
@@ -471,7 +475,11 @@ pub fn tasks(source: &str) -> Vec<Task> {
                     end -= 1;
                 }
                 let text = source[marker.range.end..end].trim().to_owned();
-                let line = source[..start].bytes().filter(|byte| *byte == b'\n').count() + 1;
+                let line = source[..start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count()
+                    + 1;
                 let mut task_tags: Vec<String> = tags
                     .iter()
                     .filter(|tag| tag.range.start >= start && tag.range.end <= end)
@@ -793,7 +801,10 @@ mod tests {
         // The tree also drops a trailing slash, which names no deeper tag.
         assert_eq!(tags("Due #2026-12-07 and #area/path/.\n"), ["area/path"]);
         // A heading link is not a tag.
-        assert_eq!(tags("See [[#Top]] and [[Note#Part]].\n"), Vec::<String>::new());
+        assert_eq!(
+            tags("See [[#Top]] and [[Note#Part]].\n"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
