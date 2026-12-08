@@ -52,7 +52,15 @@ async function webdriver(method, path, body) {
 class Window {
   constructor(id) { this.id = id; }
   call(method, path, body) { return webdriver(method, `/session/${this.id}${path}`, body); }
-  async find(using, value) { return (await this.call("POST", "/element", { using, value }))[ELEMENT]; }
+  async find(using, value) {
+    // Wait up to 10 s for the element: React may not have rendered it yet.
+    for (let attempt = 0; ; attempt++) {
+      try { return (await this.call("POST", "/element", { using, value }))[ELEMENT]; } catch (error) {
+        if (attempt >= 100 || !/no such element|no such frame|before the unload event/.test(String(error))) throw error;
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
   css(selector) { return this.find("css selector", selector); }
   button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
