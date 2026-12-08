@@ -9,6 +9,9 @@ mod frontmatter;
 mod projection;
 mod references;
 
+/// Consumer queries over a parsed tree.
+pub mod query;
+
 pub const SYNTAX_TREE_VERSION: u32 = 1;
 pub const MAX_DEPTH: usize = 128;
 pub const MAX_NODES: usize = 1_000_000;
