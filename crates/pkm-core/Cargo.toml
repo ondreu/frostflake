@@ -10,7 +10,6 @@ publish = false
 schemars = ["dep:schemars"]
 
 [dependencies]
-pkm-retrieval = { path = "../pkm-retrieval" }
 pkm-syntax = { path = "../pkm-syntax" }
 schemars = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }

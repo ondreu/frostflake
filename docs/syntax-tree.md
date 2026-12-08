@@ -819,11 +819,11 @@ code, math blocks, comments, frontmatter, tables, link reference definitions,
 `Unknown`, and depth-limited input have no prose spans and stay untouched.
 Ranges only, never node IDs or arena order.
 
-Frontmatter boundaries come from `pkm_retrieval::metadata::frontmatter`, the
-properties layer that owns YAML meaning; the merge still combines top-level
-entries as opaque text, with the existing per-key and set-valued rules. The
-line scan stays as a fallback for inputs the properties layer does not
-recognize, such as a BOM before `---`.
+Frontmatter boundaries stay the merge's own byte scan: `pkm-retrieval` now
+depends on `pkm-core` for search, so calling its metadata layer from here
+would be a cycle. YAML meaning still belongs to `pkm-retrieval`; merge only
+combines top-level entries as opaque text, with the existing per-key and
+set-valued rules.
 
 `MERGE_ALGORITHM` in `crates/pkm-mesh/src/lib.rs` is 5. A peer on 4 is
 refused during Hello with the existing `MergeAlgorithm` error, as recorded in

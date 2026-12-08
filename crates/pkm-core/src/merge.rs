@@ -327,21 +327,10 @@ fn chunks(base: &[&str], ours: &[&str], theirs: &[&str]) -> Vec<Chunk> {
 
 /// Splits a leading frontmatter block (with its delimiters and any BOM)
 /// from the body.
-/// Splits a leading frontmatter block from the body. The block boundaries
-/// come from the properties layer (`pkm-retrieval`), which owns YAML meaning;
-/// merge only treats the entries as text. Falls back to the line scan for
-/// inputs the properties layer does not recognize, such as a BOM.
+/// Splits a leading frontmatter block from the body by its byte range.
+/// YAML meaning stays in `pkm-retrieval` (which now depends on this crate, so
+/// merge cannot call it); merge treats the entries as opaque text.
 fn split_front(text: &str) -> Option<(&str, &str)> {
-    if let Some(block) = pkm_retrieval::metadata::frontmatter(text)
-        && block.end_byte <= text.len()
-        && text.is_char_boundary(block.end_byte)
-    {
-        return Some(text.split_at(block.end_byte));
-    }
-    split_front_lines(text)
-}
-
-fn split_front_lines(text: &str) -> Option<(&str, &str)> {
     let mut offset = 0;
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let bare = line

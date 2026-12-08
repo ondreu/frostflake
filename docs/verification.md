@@ -631,9 +631,10 @@ desktop (Ryzen 5 5500) graph 4.1 → 2.8 ms and metadata pass 3.7 → 2.4 ms;
 
 ## Phase B step 3: merge on the tree
 
-`pkm_core::merge` builds its prose mask from `pkm_syntax::query::prose_ranges`
-and takes frontmatter boundaries from
-`pkm_retrieval::metadata::frontmatter`; entries stay opaque text. The mask is
+`pkm_core::merge` builds its prose mask from
+`pkm_syntax::query::prose_ranges`; frontmatter stays on merge's own byte scan
+because `pkm-retrieval` now depends on `pkm-core` (calling it would be a
+cycle), and entries stay opaque text. The mask is
 byte-range based: a line merges by words only when prose spans cover it and no
 code span, math, inline HTML, or comment intersects it. `MERGE_ALGORITHM` is
 5, and a peer on 4 is refused with the existing error
