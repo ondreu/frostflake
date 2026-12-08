@@ -2,7 +2,6 @@
 //! with note counts, and the byte edits that rename a tag subtree in one
 //! note. No I/O, so native and WebAssembly callers share it.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use pkm_syntax::front;
@@ -47,88 +46,85 @@ pub fn tag_tree<'a>(
     notes: impl IntoIterator<Item = &'a [String]>,
     prefix: Option<&str>,
 ) -> TagTree {
+    // Sorted vectors only (no maps): the web module has a size cap. Names
+    // are compared segment by segment, so a name's descendants follow it.
     let prefix = prefix
         .map(normalize_tag)
         .filter(|prefix| !prefix.is_empty());
-    // name -> (direct, total)
-    let mut counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let wanted = |name: &str| {
+        prefix
+            .as_deref()
+            .is_none_or(|prefix| tag_matches(name, prefix, TagMatch::Descendants))
+    };
+    let by_segments = |a: &&str, b: &&str| a.split('/').cmp(b.split('/'));
+    let mut direct: Vec<&str> = Vec::new();
+    let mut total: Vec<&str> = Vec::new();
     let mut tagged = 0;
     for tags in notes {
-        let mut seen: BTreeSet<&str> = BTreeSet::new();
-        let mut direct: BTreeSet<&str> = BTreeSet::new();
-        for tag in tags {
-            if tag.is_empty()
-                || prefix
-                    .as_deref()
-                    .is_some_and(|prefix| !tag_matches(tag, prefix, TagMatch::Descendants))
-            {
-                continue;
-            }
-            direct.insert(tag);
-            seen.insert(tag);
-            for (index, _) in tag.match_indices('/') {
-                let ancestor = &tag[..index];
-                if prefix
-                    .as_deref()
-                    .is_none_or(|prefix| tag_matches(ancestor, prefix, TagMatch::Descendants))
-                {
-                    seen.insert(ancestor);
+        let start = total.len();
+        for tag in tags.iter().filter(|tag| !tag.is_empty() && wanted(tag)) {
+            direct.push(tag);
+            total.push(tag);
+            total.extend(
+                tag.match_indices('/')
+                    .map(|(index, _)| &tag[..index])
+                    .filter(|ancestor| wanted(ancestor)),
+            );
+        }
+        if total.len() > start {
+            tagged += 1;
+            let mut names = total.split_off(start);
+            names.sort_unstable_by(by_segments);
+            names.dedup();
+            total.extend(names);
+        }
+    }
+    direct.sort_unstable_by(by_segments);
+    total.sort_unstable_by(by_segments);
+    // (name, direct notes, total notes) in segment order.
+    let mut entries: Vec<(&str, usize, usize)> = Vec::new();
+    let mut next_direct = 0;
+    for name in total {
+        match entries.last_mut() {
+            Some(last) if last.0 == name => last.2 += 1,
+            _ => {
+                let mut count = 0;
+                while direct.get(next_direct) == Some(&name) {
+                    count += 1;
+                    next_direct += 1;
                 }
+                entries.push((name, count, 1));
             }
         }
-        if seen.is_empty() {
-            continue;
-        }
-        tagged += 1;
-        for name in seen {
-            counts.entry(name.to_owned()).or_default().1 += 1;
-        }
-        for name in direct {
-            counts.entry(name.to_owned()).or_default().0 += 1;
-        }
     }
-    let mut children: BTreeMap<Option<&str>, Vec<&str>> = BTreeMap::new();
-    for name in counts.keys() {
-        let parent = name.rfind('/').map(|index| &name[..index]);
-        let parent = match (&prefix, parent) {
-            (Some(prefix), _) if name == prefix => None,
-            (_, parent) => parent,
-        };
-        children.entry(parent).or_default().push(name);
-    }
-    fn build(
-        name: &str,
-        counts: &BTreeMap<String, (usize, usize)>,
-        children: &BTreeMap<Option<&str>, Vec<&str>>,
-    ) -> TagNode {
-        let (direct_notes, total_notes) = counts[name];
-        TagNode {
-            name: name.to_owned(),
-            segment: name.rsplit('/').next().unwrap_or(name).to_owned(),
-            direct_notes,
-            total_notes,
-            children: level(Some(name), counts, children),
+    /// The nodes for `entries`, which hold exactly the names below one
+    /// parent, in segment order.
+    fn level(entries: &[(&str, usize, usize)]) -> Vec<TagNode> {
+        let mut nodes = Vec::new();
+        let mut index = 0;
+        while index < entries.len() {
+            let (name, direct_notes, total_notes) = entries[index];
+            let below = entries[index + 1..]
+                .iter()
+                .take_while(|(other, _, _)| {
+                    other.len() > name.len()
+                        && other.starts_with(name)
+                        && other.as_bytes()[name.len()] == b'/'
+                })
+                .count();
+            nodes.push(TagNode {
+                name: name.to_owned(),
+                segment: name.rsplit('/').next().unwrap_or(name).to_owned(),
+                direct_notes,
+                total_notes,
+                children: level(&entries[index + 1..index + 1 + below]),
+            });
+            index += 1 + below;
         }
-    }
-    fn level(
-        parent: Option<&str>,
-        counts: &BTreeMap<String, (usize, usize)>,
-        children: &BTreeMap<Option<&str>, Vec<&str>>,
-    ) -> Vec<TagNode> {
-        let mut nodes: Vec<TagNode> = children
-            .get(&parent)
-            .map(|names| {
-                names
-                    .iter()
-                    .map(|name| build(name, counts, children))
-                    .collect()
-            })
-            .unwrap_or_default();
-        nodes.sort_by(|a, b| a.segment.cmp(&b.segment).then_with(|| a.name.cmp(&b.name)));
         nodes
     }
     TagTree {
-        tags: level(None, &counts, &children),
+        tags: level(&entries),
         tagged_notes: tagged,
     }
 }
