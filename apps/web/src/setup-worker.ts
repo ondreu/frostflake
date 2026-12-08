@@ -26,6 +26,7 @@ type Current = {
 
 let current: Current | null = null;
 let kit: SetupKit | null = null;
+let last: Record<string, unknown> | null = null;
 let ready: Promise<unknown> | null = null;
 
 function load(): Promise<unknown> {
@@ -70,9 +71,11 @@ function requestJson(session: SetupSession): Record<string, unknown> {
 
 async function perform(session: SetupSession, server: string, request: Record<string, unknown>): Promise<Record<string, unknown>> {
   const body = typeof request.body === "string" ? decode(request.body) : null;
+  const headers: [string, string][] = [...(request.headers as [string, string][])];
+  if (body) headers.push(["Content-Type", "application/json"]);
   const response = await fetch(`${server.replace(/\/$/, "")}${String(request.path)}`, {
     method: String(request.method),
-    headers: request.headers as [string, string][],
+    headers,
     body,
     cache: "no-store",
     credentials: "omit",
@@ -114,6 +117,22 @@ function doneResult(event: Record<string, unknown>): Record<string, unknown> {
 function status(session: SetupSession): Record<string, unknown> | null {
   const value = JSON.parse(session.status()) as Record<string, unknown> | null;
   return value;
+}
+
+/** Maps a terminal setup event to the status shape the shared UI renders. */
+function terminalStatus(event: Record<string, unknown>): Record<string, unknown> | null {
+  if (event.kind === "done") {
+    switch (event.outcome) {
+      case "approved": return { state: "added", name: String(event.name ?? "") };
+      case "refused": return { state: "failed", code: "refused", reason: "The device was refused." };
+      case "cancelled": return { state: "ended" };
+      default: return null;
+    }
+  }
+  if (event.kind === "failed") {
+    return { state: "failed", code: String(event.code ?? "failed"), reason: String(event.message ?? "The pairing failed.") };
+  }
+  return null;
 }
 
 function offer(session: SetupSession): Record<string, unknown> | null {
@@ -162,6 +181,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         const secrets = await loadSecrets(request.stateKey);
         const session = SetupSession.pairing(request.server, request.vault_id, secrets.token, secrets.key, Date.now() / 1000);
         current = { session, server: request.server, stateKey: request.stateKey };
+        last = null;
         await advance(session, request.server);
         value = { status: status(session), offer: offer(session) };
         break;
@@ -176,7 +196,14 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       case "answer": {
         if (!current) throw new Error("No server pairing is open.");
         current.session.approve(request.approve);
-        value = await advance(current.session, current.server);
+        const event = await advance(current.session, current.server);
+        if (event.kind === "done" || event.kind === "failed") {
+          current = null;
+          last = terminalStatus(event);
+          value = { status: last, offer: null };
+        } else {
+          value = event;
+        }
         break;
       }
       case "cancel": {
@@ -187,7 +214,18 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "status":
-        value = current ? { status: status(current.session), offer: offer(current.session) } : null;
+        if (current) {
+          const event = await advance(current.session, current.server);
+          if (event.kind === "done" || event.kind === "failed") {
+            current = null;
+            last = terminalStatus(event);
+            value = { status: last, offer: null };
+          } else {
+            value = { status: status(current.session), offer: offer(current.session) };
+          }
+        } else {
+          value = last ? { status: last, offer: null } : null;
+        }
         break;
       case "kitNeeds":
         value = (await useSecret(request.stateKey, "key", () => true)) === null;

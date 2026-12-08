@@ -575,7 +575,12 @@ fn done_view(result: CoreSetupResult) -> serde_json::Value {
             "server": credentials.server,
             "vault_id": credentials.vault_id.to_string(),
             "device_id": credentials.device_id.map(|id| id.to_string()),
-            "key": STANDARD.encode(credentials.key.as_bytes()),
+            "key": credentials
+                .key
+                .as_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
             "token": credentials.token,
         })
     };

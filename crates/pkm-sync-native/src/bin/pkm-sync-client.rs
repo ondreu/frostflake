@@ -1,6 +1,8 @@
 //! A command-line sync client for testing on synthetic vaults.
 //!
 //!   pkm-sync-client new-key KEY_FILE
+//!   pkm-sync-client kit-key KIT_FILE
+//!   pkm-sync-client join ADDRESS CODE NAME
 //!   pkm-sync-client VAULT --state DIR --server URL --vault-id ID
 //!       --token-file FILE --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]
 //!
@@ -15,6 +17,7 @@ use std::{
 };
 
 use futures_executor::block_on;
+use pkm_mesh::RecoveryKit;
 use pkm_sync::{KeyRing, VaultId, VaultKey, engine::Engine};
 use pkm_sync_native::{
     FileStateStore, VaultReplica,
@@ -26,6 +29,8 @@ use pkm_vault_fs::Vault;
 fn usage() -> ExitCode {
     eprintln!(
         "usage: pkm-sync-client new-key KEY_FILE\n       \
+         pkm-sync-client kit-key KIT_FILE\n       \
+         pkm-sync-client join ADDRESS CODE NAME\n       \
          pkm-sync-client VAULT --state DIR --server URL --vault-id ID --token-file FILE \
          --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]"
     );
@@ -115,6 +120,55 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("pkm-sync-client: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let [command, path] = arguments.as_slice()
+        && command == "kit-key"
+    {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("pkm-sync-client: {path}: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let words = text.lines().nth(1).unwrap_or("").trim();
+        let kit = match RecoveryKit::from_words(words) {
+            Ok(kit) => kit,
+            Err(_) => {
+                eprintln!("pkm-sync-client: invalid recovery kit");
+                return ExitCode::FAILURE;
+            }
+        };
+        let key: String = kit
+            .server_content_key("")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        println!("{key}");
+        return ExitCode::SUCCESS;
+    }
+    if let [command, address, code, name] = arguments.as_slice()
+        && command == "join"
+    {
+        return match pkm_sync_native::setup::join(address, code, name) {
+            Ok(credentials) => {
+                let key: String = credentials
+                    .key
+                    .as_bytes()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                println!("server={}", credentials.server);
+                println!("vault_id={}", credentials.vault_id);
+                println!("token={}", credentials.token);
+                println!("key={key}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("pkm-sync-client: {error}");
                 ExitCode::FAILURE
             }
         };

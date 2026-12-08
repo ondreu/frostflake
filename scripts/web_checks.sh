@@ -21,3 +21,4 @@ node scripts/web_welcome.mjs "$@"
 node scripts/web_mobile.mjs "$@"
 node scripts/web_headers.mjs
 node scripts/web_server_keys.mjs
+node scripts/web_server_setup.mjs target/debug "$@"

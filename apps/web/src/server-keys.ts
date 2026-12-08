@@ -32,6 +32,7 @@ function id(vault: string, name: string): string {
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE, VERSION);
+    let blocked = false;
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) {
@@ -39,7 +40,17 @@ function database(): Promise<IDBDatabase> {
         store.createIndex("vault", "vault", { unique: false });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    // A version change held open by another tab would keep this request
+    // pending forever; reject so the caller can report and retry instead of
+    // waiting with no sync and no message (December 8).
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error("the secret store is blocked by another connection"));
+    };
+    request.onsuccess = () => {
+      if (blocked) request.result.close();
+      else resolve(request.result);
+    };
     request.onerror = () => reject(request.error ?? new Error("the secret store could not be opened"));
   });
 }
