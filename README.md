@@ -52,7 +52,7 @@ Last updated: December 7, 2026.
 | Part | Where | Status | Notes |
 | --- | --- | --- | --- |
 | Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs |
-| Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, desktop | In progress (75%) | Native client, desktop setup, Settings removal, and mesh-to-server key handoff done; web, Android, bridge next |
+| Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, desktop | In progress (78%) | Native and desktop flows done; web key storage done, web setup screens next; Android and bridge later |
 | Device-to-device sync (mesh) | `crates/pkm-mesh*` | Testing | Signed membership, recovery kit, desktop setup |
 | Self-hosting guide | `docs/self-hosting.md` | Testing | Commands verified; image and Compose with Caddy pass in CI since 6e843dd; a run on the NAS as a self-hoster is pending |
 
