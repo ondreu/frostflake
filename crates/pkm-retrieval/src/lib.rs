@@ -14,6 +14,7 @@ pub mod graph;
 pub mod links;
 pub mod metadata;
 pub mod search;
+pub mod tags;
 pub mod vector_codec;
 
 use std::collections::HashMap;

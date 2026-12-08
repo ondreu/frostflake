@@ -27,7 +27,7 @@ const REASON: Option<&str> = Some("sync");
 /// modification time, and on Unix its inode and change time, which no
 /// ordinary tool can set back.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     len: u64,
     modified: Option<std::time::SystemTime>,
     #[cfg(unix)]
@@ -38,7 +38,7 @@ struct Stamp {
 
 impl Stamp {
     /// Matches no file, so the next scan reads it.
-    const NEVER: Self = Self {
+    pub(crate) const NEVER: Self = Self {
         len: u64::MAX,
         modified: None,
         #[cfg(unix)]
@@ -47,7 +47,7 @@ impl Stamp {
         changed: (i64::MIN, i64::MIN),
     };
 
-    fn of(metadata: &cap_std::fs::Metadata) -> Self {
+    pub(crate) fn of(metadata: &cap_std::fs::Metadata) -> Self {
         #[cfg(unix)]
         use cap_std::fs::MetadataExt;
         Self {

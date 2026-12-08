@@ -9,8 +9,9 @@ use std::ops::Range;
 use pkm_syntax::front;
 use pkm_syntax::parsed::with_parsed;
 use pkm_syntax::query::{LinkKind as QueryLinkKind, LinkQuery};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use unicode_normalization::UnicodeNormalization;
 use yaml_rust2::{Yaml, YamlLoader};
 
 /// The frontmatter block at the start of a note.
@@ -105,9 +106,55 @@ pub fn frontmatter(source: &str) -> Option<Frontmatter> {
     })
 }
 
-/// Normalizes a tag for exact filtering: no leading `#`, lowercase, trimmed.
+/// Normalizes a tag name (see `docs/tags.md`): trimmed, no leading `#`,
+/// Unicode NFC, split at `/` into trimmed segments with the empty ones
+/// dropped, each lowercased. The empty string is no tag.
 pub fn normalize_tag(tag: &str) -> String {
-    tag.trim().trim_start_matches('#').to_lowercase()
+    let composed: String = tag.trim().trim_start_matches('#').nfc().collect();
+    let mut name = String::with_capacity(composed.len());
+    for segment in composed.split('/').map(str::trim) {
+        if segment.is_empty() {
+            continue;
+        }
+        if !name.is_empty() {
+            name.push('/');
+        }
+        name.push_str(&segment.to_lowercase());
+    }
+    name
+}
+
+/// How a tag filter matches tag names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagMatch {
+    /// The filter's own name and every name below it: `project` matches
+    /// `project/alpha`, never `projects`.
+    #[default]
+    Descendants,
+    /// The filter's own name only.
+    Exact,
+}
+
+/// Whether the normalized tag name `tag` passes the normalized `filter`.
+/// The one rule for listing, search, tasks, Bases, and the tag tree.
+pub fn tag_matches(tag: &str, filter: &str, mode: TagMatch) -> bool {
+    if filter.is_empty() {
+        return false;
+    }
+    match mode {
+        TagMatch::Exact => tag == filter,
+        TagMatch::Descendants => tag
+            .strip_prefix(filter)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')),
+    }
+}
+
+/// Whether any of the note's normalized `tags` passes every filter.
+pub fn tags_pass(tags: &[String], filters: &[String], mode: TagMatch) -> bool {
+    filters
+        .iter()
+        .all(|filter| tags.iter().any(|tag| tag_matches(tag, filter, mode)))
 }
 
 /// Byte ranges of inline code spans in one line.
@@ -529,7 +576,7 @@ fn yaml_key(key: &str) -> String {
 }
 
 /// The top-level key a frontmatter line starts, if any.
-fn line_key(line: &str) -> Option<String> {
+pub(crate) fn line_key(line: &str) -> Option<String> {
     if line.starts_with([' ', '\t', '#', '-']) || line.is_empty() {
         return None;
     }
@@ -552,7 +599,7 @@ fn line_key(line: &str) -> Option<String> {
 /// and the continuation lines after it (indented or `-` lines, and blank
 /// lines only when an indented line follows). Comments, trailing blank lines,
 /// and lines under neither stay with no key.
-fn key_spans(source: &str, body: &Range<usize>) -> Vec<(String, Range<usize>)> {
+pub(crate) fn key_spans(source: &str, body: &Range<usize>) -> Vec<(String, Range<usize>)> {
     let indented = |text: &str| text.starts_with([' ', '\t', '-']);
     let mut spans = Vec::new();
     for entry in front::entries(source, body.clone()) {

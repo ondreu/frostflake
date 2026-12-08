@@ -23,6 +23,17 @@ RECALCULATED = ("# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n"
                 "| Valve | 2 | 10 | 20 %% =B2*C2 %% |\n| Sum | | | 20 %% =SUM(D2:D2) %% |\n\nEnd.\n")
 
 
+def find_tag(nodes, name):
+    """The node named `name` in a list_tags tree, searching its children too."""
+    for node in nodes:
+        if node["name"] == name:
+            return node
+        found = find_tag(node["children"], name)
+        if found is not None:
+            return found
+    return None
+
+
 class Client:
     def __init__(self, process):
         self.process = process
@@ -101,10 +112,11 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
-            "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table"}, tools
-        # recalculate_table writes when not a dry run, so it is the one exception.
+            "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
+            "list_tags", "rename_tag"}, tools
+        # recalculate_table and rename_tag write when not a dry run, so they are the exceptions.
         assert all(tool["annotations"]["readOnlyHint"] is True
-                   for tool in tools if tool["name"] != "recalculate_table"), tools
+                   for tool in tools if tool["name"] not in ("recalculate_table", "rename_tag")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -165,6 +177,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert untagged["hits"] == [], untagged
         tagged_list = (await client.tool("list_notes", {"tags": ["lab"]}))["structuredContent"]
         assert all(entry["kind"] == "folder" for entry in tagged_list["entries"]), tagged_list
+        exact_list = (await client.tool("list_notes", {"tags": ["lab"], "tag_match": "exact"}))["structuredContent"]
+        assert exact_list == tagged_list, exact_list
         escape = await client.tool("list_notes", {"folder": "../"})
         assert escape["isError"] is True, escape
         formulas = root / "Parts.md"
@@ -181,13 +195,48 @@ async def smoke(command, root, *, batches=False, recovery=False):
             assert formulas.read_bytes() == PARTS.encode()
         finally:
             formulas.unlink()
+        # Nested tags: the tree counts inline and frontmatter tags; a rename dry run
+        # lists its updates and writes nothing; a write without --allow-write is refused.
+        tags_note = root / "Tags.md"
+        tags_source = "---\ntags: [area/home]\n---\n#project/alpha and #project\n"
+        tags_note.write_bytes(tags_source.encode())
+        try:
+            tree = (await client.tool("list_tags", {}))["structuredContent"]
+            assert tree["tagged_notes"] == 1, tree
+            project = find_tag(tree["tags"], "project")
+            assert (project["segment"], project["direct_notes"], project["total_notes"]) == (
+                "project", 1, 1), tree
+            alpha = find_tag(project["children"], "project/alpha")
+            assert alpha["segment"] == "alpha" and alpha["direct_notes"] == 1, project
+            area = find_tag(tree["tags"], "area")
+            assert (area["direct_notes"], area["total_notes"]) == (0, 1), tree
+            assert find_tag(area["children"], "area/home")["total_notes"] == 1, area
+            prefixed = (await client.tool("list_tags", {"prefix": "#Project"}))["structuredContent"]
+            assert [node["name"] for node in prefixed["tags"]] == ["project"], prefixed
+            assert prefixed["tags"][0]["total_notes"] == 1, prefixed
+            missing = (await client.tool("list_tags", {"prefix": "pro"}))["structuredContent"]
+            assert missing["tags"] == [], missing
+            dry = (await client.tool("rename_tag", {
+                "from": "project", "to": "work", "dry_run": True}))["structuredContent"]
+            assert dry["dry_run"] is True and dry["status"] == "would_apply", dry
+            assert [update["path"] for update in dry["tag_updates"]] == ["Tags.md", "Tags.md"], dry
+            # Empty lists are left out of the preview.
+            assert "skipped_notes" not in dry and dry["plan"], dry
+            assert tags_note.read_bytes() == tags_source.encode(), "rename dry run wrote the note"
+            refused = await client.tool("rename_tag", {
+                "from": "project", "to": "work", "batch_id": "read-only", "plan": dry["plan"]})
+            assert refused["structuredContent"]["error"] == "read_only", refused
+            assert tags_note.read_bytes() == tags_source.encode()
+        finally:
+            tags_note.unlink()
     assert note.read_bytes() == source.encode()
 
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
-                    "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table"}
+                    "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table",
+                    "list_tags", "rename_tag"}
         if batches:
             expected.update({"apply_batch", "create_note"})
         if recovery:
@@ -325,7 +374,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         formulas.unlink()
 
 
-async def batch_smoke(command, root):
+async def batch_smoke(command, root, *, recovery=False):
     daily = root / "Today.md"
     source = "\ufeff# Today\r\nOriginal résumé review of a résumé.\r\n"
     daily.write_bytes(source.encode())
@@ -421,6 +470,48 @@ async def batch_smoke(command, root):
         found = (await client.tool("search", {"query": "review", "tags": ["review"]}))["structuredContent"]
         assert {hit["citation"]["path"] for hit in found["hits"]} == {daily.name}, found
         assert (await client.tool("apply_batch", meta))["structuredContent"] == tagged
+
+    # Tag rename: the dry run lists three updates (frontmatter and two inline tags),
+    # the write changes exactly those bytes, a resend changes nothing, and a plan
+    # from before an outside edit is refused with tags_changed.
+    work = root / "Work.md"
+    work_source = ("﻿---\r\ntags: [project, area/home]\r\n---\r\n"
+                   "# Work\r\n\r\nSee #project/alpha and #project today.\r\n")
+    work_renamed = ("﻿---\r\ntags: [work, area/home]\r\n---\r\n"
+                    "# Work\r\n\r\nSee #work/alpha and #work today.\r\n")
+    work.write_bytes(work_source.encode())
+    try:
+        async with connect(command, root, writable=True) as client:
+            dry = (await client.tool("rename_tag", {
+                "from": "project", "to": "work", "dry_run": True}))["structuredContent"]
+            if recovery:
+                # Recovery test mode has no rename: even the dry run is refused.
+                assert dry["status"] == "rejected" and dry["reason"] == "rename_tag_unavailable", dry
+                return
+            assert dry["status"] == "would_apply" and len(dry["tag_updates"]) == 3, dry
+            assert work.read_bytes() == work_source.encode(), "rename dry run wrote the note"
+            write = {"from": "project", "to": "work", "batch_id": "rename-work", "plan": dry["plan"]}
+            applied = (await client.tool("rename_tag", write))["structuredContent"]
+            assert applied["status"] == "applied" and applied["dry_run"] is False, applied
+            assert work.read_bytes() == work_renamed.encode(), work.read_bytes()
+            tree = (await client.tool("list_tags", {}))["structuredContent"]
+            assert find_tag(tree["tags"], "project") is None, tree
+            renamed = find_tag(tree["tags"], "work")
+            assert renamed["direct_notes"] == 1 and find_tag(renamed["children"], "work/alpha"), tree
+            resent = (await client.tool("rename_tag", write))["structuredContent"]
+            assert resent == applied, (resent, applied)
+            assert work.read_bytes() == work_renamed.encode(), "a resend wrote again"
+            stale_dry = (await client.tool("rename_tag", {
+                "from": "work", "to": "reviewed", "dry_run": True}))["structuredContent"]
+            edited = work_renamed + "Edited outside.\r\n"
+            work.write_bytes(edited.encode())
+            stale = (await client.tool("rename_tag", {
+                "from": "work", "to": "reviewed", "batch_id": "rename-stale",
+                "plan": stale_dry["plan"]}))["structuredContent"]
+            assert stale["status"] == "rejected" and stale["reason"] == "tags_changed", stale
+            assert work.read_bytes() == edited.encode(), "a stale plan wrote the note"
+    finally:
+        work.unlink()
 
 
 async def recovery_smoke(command, root):
@@ -724,8 +815,8 @@ async def scope_smoke(command, root, state):
     """Folder scopes and the audit log, with byte checks on every file."""
     files = {
         "Projects/Alpha/Plan.md": "\ufeff# Plan\r\n\r\nShip the valve review.\r\n",
-        "Projects/Beta/Beta.md": "# Beta\n\nBeta valve notes.\n",
-        "Private/Salary.md": "# Salary\n\nConfidential valve budget [[Plan]].\n- [ ] Private task\n",
+        "Projects/Beta/Beta.md": "# Beta\n\nBeta valve notes. #project/beta\n",
+        "Private/Salary.md": "# Salary\n\nConfidential valve budget [[Plan]] #project/budget.\n- [ ] Private task\n",
     }
     for path, text in files.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -746,6 +837,17 @@ async def scope_smoke(command, root, state):
         assert found["hits"] and all(hit["citation"]["path"].startswith("Projects/") for hit in found["hits"]), found
         tasks = (await client.tool("list_tasks", {}))["structuredContent"]
         assert tasks["tasks"] == [], tasks
+        # Tags in unreadable notes are neither counted nor named; a readable note outside
+        # the write scope is listed as skipped by a rename and left alone.
+        tree = (await client.tool("list_tags", {}))["structuredContent"]
+        assert tree["tagged_notes"] == 1 and find_tag(tree["tags"], "project")["total_notes"] == 1, tree
+        assert find_tag(tree["tags"], "project/budget") is None, tree
+        dry = (await client.tool("rename_tag", {
+            "from": "project", "to": "work", "dry_run": True}))["structuredContent"]
+        assert "tag_updates" not in dry, dry
+        assert [(skip["path"], skip["reason"]) for skip in dry["skipped_notes"]] == [
+            ("Projects/Beta/Beta.md", "out_of_write_scope")], dry
+        assert "Private" not in json.dumps(dry), dry
         beta = (await client.tool("read_note", {"path": "Projects/Beta/Beta.md"}))["structuredContent"]
         refused = await client.tool("edit_note", {
             "path": "Projects/Beta/Beta.md", "expected_revision": beta["revision"],
@@ -810,15 +912,16 @@ if __name__ == "__main__":
             asyncio.run(smoke(command, Path(directory), batches=batches, recovery=recovery))
         if batches:
             with TemporaryDirectory(prefix="pkm-mcp-batch-") as directory:
-                asyncio.run(batch_smoke(command, Path(directory)))
-            print("MCP batch smoke passed: partial outcomes, restart and replay, deduplication, cursor and citations")
+                asyncio.run(batch_smoke(command, Path(directory), recovery=recovery))
+            print("MCP batch smoke passed: partial outcomes, restart and replay, deduplication, cursor and citations"
+                  + (", refused tag rename" if recovery else ", tag rename with resend and stale plan"))
             if not recovery:
                 with TemporaryDirectory(prefix="pkm-mcp-move-") as directory:
                     asyncio.run(move_smoke(command, Path(directory)))
                 print("MCP move smoke passed: preview, link updates, stale preview refused, sheet with link and canvas card, base, bytes")
                 with TemporaryDirectory(prefix="pkm-mcp-scope-") as directory:
                     asyncio.run(scope_smoke(command, Path(directory), state))
-                print("MCP scope smoke passed: read and write scopes, hidden notes, audit records, external edit")
+                print("MCP scope smoke passed: read and write scopes, hidden notes, tag tree and rename scope, audit records, external edit")
                 with TemporaryDirectory(prefix="pkm-mcp-typed-") as directory:
                     asyncio.run(typed_smoke(command, Path(directory), state))
                 print("MCP typed note smoke passed: note types, dry run, dated folder, idempotent resend, duplicate name, undeclared property")

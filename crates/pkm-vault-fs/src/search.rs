@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+use pkm_retrieval::metadata::{TagMatch, tags_pass};
 use pkm_retrieval::{
     Bm25, DENSE_SHARE, LEXICAL_VERSION, NoteMeta, Passage, PassageEmbedder, TermCounts,
     duplicate_key, fuse_zscore, parse_note,
@@ -200,12 +201,16 @@ impl Vault {
     }
 
     fn candidates(&self) -> Result<Vec<Candidate>, VaultError> {
-        self.tagged_candidates(&[])
+        self.tagged_candidates(&[], TagMatch::Descendants)
     }
 
     /// All passages; with `required` tags (normalized), `tagged` marks the
-    /// passages of notes that carry every one of them.
-    fn tagged_candidates(&self, required: &[String]) -> Result<Vec<Candidate>, VaultError> {
+    /// passages of notes that match every one of them under `tag_match`.
+    fn tagged_candidates(
+        &self,
+        required: &[String],
+        tag_match: TagMatch,
+    ) -> Result<Vec<Candidate>, VaultError> {
         let mut candidates = Vec::new();
         visit_notes(
             &self.root,
@@ -228,7 +233,7 @@ impl Vault {
                 let parsed = parse_note(path, note.source());
                 let tagged = required.is_empty() || {
                     let tags = pkm_retrieval::metadata::tags(note.source());
-                    required.iter().all(|tag| tags.contains(tag))
+                    tags_pass(&tags, required, tag_match)
                 };
                 let path: Arc<str> = path.into();
                 let revision: Arc<str> = note.revision().to_string().into();
@@ -504,17 +509,20 @@ impl Vault {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<SearchPage, VaultError> {
-        self.search_filtered(query, folder, &[], cursor, limit)
+        self.search_filtered(query, folder, &[], TagMatch::Descendants, cursor, limit)
     }
 
-    /// Like [`Vault::search_in`], ranking only notes that carry every tag in
-    /// `tags` (compared after [`pkm_retrieval::metadata::normalize_tag`]).
-    /// The filter applies before ranking and pagination.
+    /// Like [`Vault::search_in`], ranking only notes that match every tag in
+    /// `tags` under `tag_match` (tags compared after
+    /// [`pkm_retrieval::metadata::normalize_tag`]). With
+    /// [`TagMatch::Descendants`] a filter also matches tags below it. The
+    /// filter applies before ranking and pagination.
     pub fn search_filtered(
         &self,
         query: &str,
         folder: Option<&str>,
         tags: &[&str],
+        tag_match: TagMatch,
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<SearchPage, VaultError> {
@@ -532,7 +540,7 @@ impl Vault {
         let candidates = if query.trim().is_empty() {
             Vec::new()
         } else {
-            self.tagged_candidates(&tags)?
+            self.tagged_candidates(&tags, tag_match)?
         };
         let index = self.bm25(&candidates)?;
         let keyword = index.scores(query);
@@ -607,8 +615,14 @@ impl Vault {
             })
             .collect();
 
-        let snapshot = serde_json::to_string(&(&ranking, query, folder, &tags, &hits))
-            .map_err(io::Error::other)?;
+        // The match mode joins the snapshot only with a tag filter, so an
+        // unfiltered cursor stays identical to the web search's.
+        let snapshot = if tags.is_empty() {
+            serde_json::to_string(&(&ranking, query, folder, &tags, &hits))
+        } else {
+            serde_json::to_string(&(&ranking, query, folder, &tags, tag_match, &hits))
+        }
+        .map_err(io::Error::other)?;
         let revision = pkm_core::Note::from_source(snapshot).revision().to_string();
         let offset = match cursor {
             None => 0,

@@ -39,6 +39,11 @@ mod search;
 mod sheets;
 mod staging;
 mod sync_replica;
+mod tag_rename;
+mod tag_tree;
+pub use pkm_retrieval::metadata::TagMatch;
+pub use pkm_retrieval::tags::{TagNode, TagTree};
+pub use tag_rename::SkippedNote;
 mod typed;
 pub use sync_replica::SyncListing;
 mod tasks;
@@ -96,6 +101,7 @@ pub const CRASH_POINTS: &[&str] = &[
     "recovery_exchanged",
     "move_renamed",
     "move_link_updated",
+    "tag_rename_note",
     "conflict_resolved_saved",
     "conflict_note_written",
 ];
@@ -310,6 +316,8 @@ pub struct Vault {
     audit: Option<audit::Audit>,
     /// File revisions from earlier sync scans, by size and times.
     sync_hashes: Arc<sync_replica::HashCache>,
+    /// Each note's tags by size and times, for the tag tree.
+    tag_cache: Arc<tag_tree::TagCache>,
     /// The vault profile for typed creates; see [`Vault::set_profile`].
     profile: Arc<pkm_profile::Profile>,
     #[cfg(target_os = "linux")]
@@ -334,6 +342,7 @@ impl Vault {
             access: self.access.clone(),
             audit: self.audit.clone(),
             sync_hashes: Arc::clone(&self.sync_hashes),
+            tag_cache: Arc::clone(&self.tag_cache),
             profile: Arc::clone(&self.profile),
             #[cfg(target_os = "linux")]
             recovery: self
@@ -376,6 +385,7 @@ impl Vault {
             access: access::Access::default(),
             audit: None,
             sync_hashes: Arc::default(),
+            tag_cache: Arc::default(),
             profile: Arc::new(typed::default_profile()),
             #[cfg(target_os = "linux")]
             recovery: None,

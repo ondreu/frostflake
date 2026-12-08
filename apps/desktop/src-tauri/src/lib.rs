@@ -13,7 +13,7 @@ use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     BatchItem, BatchOperation, BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, ListKind,
     ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage,
-    Vault, VaultError,
+    TagTree, Vault, VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
@@ -300,6 +300,18 @@ async fn list_paths(session: tauri::State<'_, Session>) -> Result<Vec<String>, C
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || vault.list_paths()).await
+}
+
+/// The tag hierarchy of the notes this session may read, with direct and
+/// descendant note counts; with `prefix`, only that tag's subtree.
+#[tauri::command]
+async fn tag_tree(
+    session: tauri::State<'_, Session>,
+    prefix: Option<String>,
+) -> Result<TagTree, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.tag_tree(prefix.as_deref())).await
 }
 
 #[tauri::command]
@@ -1310,6 +1322,7 @@ fn arguments() -> io::Result<Arguments> {
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
         current_vault,
+        tag_tree,
         platform_info,
         known_vaults,
         pick_folder,

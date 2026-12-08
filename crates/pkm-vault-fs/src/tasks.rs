@@ -4,7 +4,7 @@ use std::io;
 
 use serde::Serialize;
 
-use pkm_retrieval::metadata::{self, Task};
+use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
 
 use crate::search::visit_notes;
 use crate::{Vault, VaultError, load_note};
@@ -34,6 +34,9 @@ pub struct TaskQuery<'a> {
     pub due_to: Option<&'a str>,
     /// Tags required on the task line or on its note (normalized).
     pub tags: &'a [&'a str],
+    /// How `tags` match: with [`TagMatch::Descendants`] a filter also matches
+    /// tags below it.
+    pub tag_match: TagMatch,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,9 +132,12 @@ impl Vault {
                         && query
                             .due_to
                             .is_none_or(|to| due.is_some_and(|due| due <= to));
-                    let tags_ok = required
-                        .iter()
-                        .all(|tag| task.tags.contains(tag) || note_tags.contains(tag));
+                    let tags_ok = required.iter().all(|filter| {
+                        task.tags
+                            .iter()
+                            .chain(&note_tags)
+                            .any(|tag| tag_matches(tag, filter, query.tag_match))
+                    });
                     if !(state_ok && due_ok && tags_ok) {
                         continue;
                     }
@@ -241,5 +247,24 @@ mod tests {
             vault.list_tasks(&TaskQuery::default(), Some("bogus"), 10),
             Err(VaultError::InvalidCursor)
         ));
+    }
+
+    #[test]
+    fn tag_filter_matches_descendants_unless_exact() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("Home.md"), "#area/home\n- [ ] Fix sink\n").unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let by_tags = |tags: &'static [&'static str], tag_match| TaskQuery {
+            tags,
+            tag_match,
+            ..TaskQuery::default()
+        };
+        let found = |query: &TaskQuery<'_>| vault.list_tasks(query, None, 10).unwrap().tasks.len();
+
+        assert_eq!(found(&by_tags(&["area"], TagMatch::Descendants)), 1);
+        assert_eq!(found(&by_tags(&["area"], TagMatch::Exact)), 0);
+        assert_eq!(found(&by_tags(&["area/home"], TagMatch::Exact)), 1);
+        assert_eq!(found(&by_tags(&["area/home"], TagMatch::Descendants)), 1);
+        assert_eq!(found(&by_tags(&["are"], TagMatch::Descendants)), 0);
     }
 }
