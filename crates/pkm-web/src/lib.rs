@@ -805,7 +805,8 @@ pub fn search(request: &[u8]) -> (i32, String) {
         Err(error) => {
             return (
                 status::INVALID_REQUEST,
-                serde_json::json!({"code": "invalid_request", "message": error.to_string()}).to_string(),
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
             );
         }
     };
