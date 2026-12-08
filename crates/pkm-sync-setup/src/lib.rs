@@ -1003,7 +1003,7 @@ mod tests {
         let next = add.handle_response(200, &[], br#"{}"#);
         assert!(matches!(next, Next::Done(SetupResult::Approved { .. })));
 
-        let remove = SetupState::remove(
+        let mut remove = SetupState::remove(
             "http://server",
             vault,
             "member-token",
@@ -1018,7 +1018,7 @@ mod tests {
 
     #[test]
     fn constructors_and_secret_redaction_are_safe() {
-        let mut join =
+        let join =
             SetupState::join("http://127.0.0.1:1/v1/pairing/slot", "123456", "Phone").unwrap();
         let request = join.build_request().unwrap();
         assert!(!format!("{request:?}").contains("123456"));
