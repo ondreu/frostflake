@@ -604,3 +604,24 @@ differences are recorded in `docs/syntax-tree.md` under phase B item 1:
 (a numeric tag and a trailing slash), four tags the old scanner missed,
 13 tree-only external or non-note links, and four old false headings inside
 comments or math. No consumer is switched yet.
+
+## Phase B step 2: consumers on the tree
+
+`pkm-retrieval::metadata` answers tags, links, links_to, and tasks from
+`pkm_syntax::query`, and `parse_note` builds heading paths from
+`headings`. The graph and backlinks, bases, tag list, task list, search and
+listing, note info, moves, the MCP tools, and the web ABI read through those
+functions and keep their outputs. `pkm_syntax::SyntaxCache` keys a parse by
+revision; `metadata` keeps a thread-local instance, so one note revision is
+parsed once per index pass.
+
+Tests: `pkm-retrieval` 19 unit tests (including the two tag quirks, tags
+inside wikilinks, and headings inside comments or math); `pkm-vault-fs` 53
+library tests plus 8 move and 5 move-file tests, including a fenced link that
+a move leaves byte for byte. The old scanners are removed, so the step 1
+parity harness is deleted; its numbers remain in `docs/syntax-tree.md`.
+
+Warm timing of `crates/pkm-retrieval/examples/vault_bench.rs` on the
+synthetic 500-note vault (about 2 KB per note, best of three): Bazzite
+desktop (Ryzen 5 5500) graph 4.1 → 2.8 ms and metadata pass 3.7 → 2.4 ms;
+2-CPU session container 4.9 → 4.5 ms and 4.6 → 4.1 ms.

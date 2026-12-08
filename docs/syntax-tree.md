@@ -760,3 +760,50 @@ the old splitter's comment and math bugs already categorized under item 7.
 - Commit in small steps that each pass `scripts/check.sh`.
 - At the A0 decision, and if any acceptance target cannot be met, stop and
   report with evidence instead of lowering the target.
+
+### Phase B item 2: consumers on the tree (step 2)
+
+`pkm-retrieval::metadata` now answers `tags`, `links`, `links_to`, and
+`tasks` from the tree, and `parse_note` builds its `Title > Heading` paths
+from `headings`. Every consumer that called those functions is on the tree
+without output changes: the note graph and backlinks, bases, the tag list,
+the task list, search and listing, note info, link updates on move, the MCP
+tools that call the vault, and the web ABI that calls retrieval. `pkm-core`
+blocks stay the editor's unit splitter; they migrate with the preview in
+step 4.
+
+Decisions for the recorded differences:
+
+- Tags are the frontmatter `tags`/`tag` values from the properties layer plus
+  inline tags from the tree, normalized, merged, and de-duplicated, so the 52
+  frontmatter tags stay visible. The two old quirks follow the tree:
+  `#2026-12-07` is not a tag (Obsidian wants a non-numeric character) and
+  `area/path/` becomes `area/path` (no deeper tag exists). Both are named in
+  `tags_merge_frontmatter_and_tree_tags_and_follow_the_tree_quirks`.
+- The graph and backlinks keep note links only: wikilinks, embeds, and
+  Markdown links to a known note or movable extension. External URLs,
+  `mailto:`, and anchor links stay out, as before.
+- Headings are the tree's: a heading inside a comment or math is not a
+  heading. `headings_inside_comments_and_math_are_not_headings` covers it.
+
+The migration found one tree bug: `[[#Top]]`, a link to a heading in the same
+note, produced a `#Top` tag. `query::tags` now ignores everything inside a
+wikilink or embed, with tests in both crates.
+
+Byte safety: move and rename planning reads link ranges from the tree, so
+only link bytes change. The preview and apply tests pass unchanged, and
+`a_move_never_rewrites_a_link_inside_code` keeps a fenced `[[Spills]]`
+byte for byte while the real link updates.
+
+One parse per revision: `pkm_syntax::SyntaxCache` maps a revision to an
+`Arc<Parsed>`; `metadata` keeps a thread-local cache, so an index that reads
+tags, links, and tasks of one note parses it once. On the synthetic 500-note
+vault (about 2 KB per note, warm best of three) the graph went from 4.1 to
+2.8 ms and the metadata pass from 3.7 to 2.4 ms on the Bazzite desktop
+(Ryzen 5 5500); on the 2-CPU session container it was 4.9 to 4.5 ms and 4.6
+to 4.1 ms. `crates/pkm-retrieval/examples/vault_bench.rs` reproduces it.
+
+The old scanners are gone rather than kept as a test oracle, so the step 1
+parity harness is deleted; its numbers stay recorded above. `relative_targets`
+stays as the byte-range helper for rewrites, and `pkm-core` blocks stay until
+step 4.
