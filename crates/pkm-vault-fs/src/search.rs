@@ -615,8 +615,14 @@ impl Vault {
             })
             .collect();
 
-        let snapshot = serde_json::to_string(&(&ranking, query, folder, &tags, tag_match, &hits))
-            .map_err(io::Error::other)?;
+        // The match mode joins the snapshot only with a tag filter, so an
+        // unfiltered cursor stays identical to the web search's.
+        let snapshot = if tags.is_empty() {
+            serde_json::to_string(&(&ranking, query, folder, &tags, &hits))
+        } else {
+            serde_json::to_string(&(&ranking, query, folder, &tags, tag_match, &hits))
+        }
+        .map_err(io::Error::other)?;
         let revision = pkm_core::Note::from_source(snapshot).revision().to_string();
         let offset = match cursor {
             None => 0,
