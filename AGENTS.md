@@ -24,7 +24,7 @@ Run native desktop builds and window tests with `scripts/desktop_checks.sh` (CI 
 
 After starting an Iris task, schedule a check on it (for example with a delayed reminder) instead of waiting for the user to report that she is done. Check in at most every 20–30 minutes (user decision, December 7); while an Iris task runs long, keep 2–3 Iris tasks running. Work continues around the clock while the user is away; questions for the user wait for the daily 5:00 CET check-in.
 
-Run `scripts/check.sh` before pushing; CI runs it on every push to `main`. Add a test that fails without the fix for every bug fixed. Record each verification run's result in `docs/verification.md` (latest result per check) and in `plan.md` (dated history).
+Run `scripts/check.sh` before pushing; CI runs it on every push to `main`. After each push, look at the GitHub CI result for every job (check, web, desktop, docker), not only the local check, and fix or delegate a red job right away (CI was red unnoticed from December 7 to 8). Add a test that fails without the fix for every bug fixed. Record each verification run's result in `docs/verification.md` (latest result per check) and in `plan.md` (dated history).
 
 ## Orchestration (user decision, December 7)
 
