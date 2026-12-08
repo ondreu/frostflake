@@ -364,3 +364,38 @@ fn a_bare_name_that_becomes_ambiguous_gets_a_path() {
         "# Procedure spills\n"
     );
 }
+
+#[test]
+fn a_move_never_rewrites_a_link_inside_code() {
+    let fixture = fixture();
+    let source = "# Code\n\n```\n[[Spills]]\n```\n\nSee [[Spills]].\n";
+    fs::write(fixture.root.path().join("Research/Code.md"), source).unwrap();
+    let vault = open(&fixture);
+    let to = "Archive/Spill kit.md";
+
+    let preview =
+        serde_json::to_value(vault.preview_batch(&request("c", to, json!([]))).unwrap()).unwrap();
+    let updates = preview["items"][0]["link_updates"].clone();
+    let code_updates = updates
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|update| update["path"] == "Research/Code.md")
+        .count();
+    assert_eq!(code_updates, 1, "{preview}");
+
+    let applied = serde_json::to_value(
+        vault
+            .apply_batch(request("c1", to, updates.clone()))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
+
+    let text = fs::read_to_string(fixture.root.path().join("Research/Code.md")).unwrap();
+    assert!(
+        text.contains("```\n[[Spills]]\n```"),
+        "the code block changed: {text:?}"
+    );
+    assert!(text.contains("See [[Spill kit]]"), "{text:?}");
+}

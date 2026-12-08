@@ -808,6 +808,8 @@ mod tests {
         // the old scanner's `#2026-12-07`.
         // The tree also drops a trailing slash, which names no deeper tag.
         assert_eq!(tags("Due #2026-12-07 and #area/path/.\n"), ["area/path"]);
+        // A heading link is not a tag.
+        assert_eq!(tags("See [[#Top]] and [[Note#Part]].\n"), Vec::<String>::new());
     }
 
     #[test]

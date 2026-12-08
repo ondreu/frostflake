@@ -155,8 +155,21 @@ fn markdown_label(raw: &str) -> Option<String> {
 /// Inline tags in source order, without frontmatter (YAML values are not
 /// tags in the tree; the metadata consumer reads those separately).
 pub fn tags(source: &str, tree: &Tree) -> Vec<TagQuery> {
+    // `[[#Heading]]` is a link to a heading in the same note, not a tag;
+    // nothing inside a wikilink or embed is a tag.
+    let links: Vec<Range<usize>> = tree
+        .nodes()
+        .filter(|id| matches!(tree.kind(*id), Kind::Wikilink | Kind::Embed))
+        .map(|id| tree.range(id))
+        .collect();
     tree.nodes()
         .filter(|id| tree.kind(*id) == Kind::Tag)
+        .filter(|id| {
+            let range = tree.range(*id);
+            !links
+                .iter()
+                .any(|link| link.start <= range.start && range.end <= link.end)
+        })
         .map(|id| {
             let range = tree.range(id);
             TagQuery {
@@ -336,6 +349,13 @@ mod tests {
         for tag in &tags {
             assert!(NOTE[tag.range.clone()].starts_with('#'));
         }
+        assert_eq!(
+            super::tags("A [[#Top]] link and [[Note#Part]] plus #real.\n", &parse("A [[#Top]] link and [[Note#Part]] plus #real.\n"))
+                .iter()
+                .map(|tag| tag.name.as_str())
+                .collect::<Vec<_>>(),
+            ["real"]
+        );
         let tasks = tasks(NOTE, &tree);
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].state, 'x');
