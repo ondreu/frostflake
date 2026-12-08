@@ -198,3 +198,67 @@ is proven.
 merge. A peer still on 4 is refused during Hello with the existing
 `MergeAlgorithm` error, as designed: both sides must merge with the same
 rules before any note moves.
+
+## Sans-IO setup layer
+
+The current native worker makes these HTTP calls (all JSON unless noted):
+
+- **Claim:** `POST /v1/setup` with `{setup_code, device_name}`; response
+  `{vault_id, device_id, token}`. The content key comes from the recovery kit,
+  not from the server.
+- **Join discovery:** for a bare address, `GET /v1/pairing`; response
+  `{slot}`. The join link carries the slot directly.
+- **Join mailbox:** `POST /v1/pairing/{slot}/messages` with
+  `{data: base64(PAKE frame)}`; the first response may carry
+  `{joiner_secret}`. Poll `GET /v1/pairing/{slot}/messages?after=N` for
+  `{messages:[{seq,data}]}`. Send the tagged confirmation and read the
+  sealed envelope the same way. No token is needed for the joiner; the
+  optional `X-Pairing-Secret` is used after the first response.
+- **Add device:** `POST /v1/vaults/{vault}/pairing` with a bearer token and
+  `{}`; response `{slot, join_url, expires_at}`. Then poll the mailbox,
+  `POST /v1/pairing/{slot}/approve` with
+  `{device_name, device_public}` and a bearer token; response
+  `{device_id, token}`, and send the sealed envelope through the mailbox.
+- **Devices:** `GET /v1/vaults/{vault}/devices` with a bearer token;
+  response `{devices:[{device,name,revoked}]}`.
+- **Remove:** `DELETE /v1/vaults/{vault}/devices/{device}` with a bearer
+  token; success is an empty 2xx response.
+- **Cancel:** `DELETE /v1/pairing/{slot}` with the member token; used on a
+  wrong code, refusal, timeout, or cancel.
+
+The core is `SetupState` with variants for claim, discovery, joiner PAKE
+send/wait, member slot/create/wait/approve/send, devices, and revoke. Each
+variant holds only public state and, where needed, a `PakeJoiner`,
+`PakeHost`, or the opened `Pake` channel. No variant implements `Debug`,
+`Display`, or `Serialize` if it can hold a secret.
+
+```text
+build_request(&SetupState) -> HttpRequest { method, path, headers, body }
+handle_response(&mut SetupState, status: u16, headers, body) -> Next
+enum Next { Request(HttpRequest), Done(SetupResult), Failed(SetupError) }
+```
+
+`HttpRequest` and `SetupError` carry no secret in their Debug output. The
+state machine maps 404/409/410/429/401/403 exactly as today
+(`NoSlot`/`PairingExpired`, `PairingBusy`, `PairingExpired`, `TooMany`,
+`Revoked`). Status text is plain and never includes a code, token, key, or
+response body.
+
+The PAKE machines plug in directly: `PakeJoiner::start/step` and
+`PakeHost::start/step` produce the mailbox frames, and `Pake::seal/open`
+(plus `seal_secrets/open_secrets`) produce the tagged confirmation and
+envelope. The mailbox sequence number is part of the state, not the core's
+I/O.
+
+The native worker keeps a thin loop: send `build_request`, get
+`(status, body)` through ureq, call `handle_response`, repeat until
+`Done` or `Failed`; the existing thread, approval callback, and status
+screen stay around it. The WASM worker does the same with `fetch` through
+`SyncHost.request`; it keeps the token and content key in the wrapped
+store, unwraps only inside the worker, and sends no secret to the main
+thread.
+
+Tests: a fake responder drives one full claim/join/add/remove transcript
+through `build_request`/`handle_response`; error-status mapping matches the
+native messages; a marker secret is absent from every `Debug`/error/status
+string; the existing native setup integration tests stay green unchanged.
