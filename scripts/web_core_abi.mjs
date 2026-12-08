@@ -199,6 +199,12 @@ assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", t
     total: 3,
   }]);
 assert.equal(callRaw("pkm_graph", "{}")[0], 5);
+// The tag tree: the same JSON as the native build for the golden notes, with and without a prefix.
+const tagGolden = JSON.parse(readFileSync(new URL("./fixtures/tag_tree_golden.json", import.meta.url), "utf8"));
+assert.deepEqual(callRaw("pkm_tag_tree", JSON.stringify({ notes: tagGolden.notes })), [0, tagGolden.expected]);
+assert.deepEqual(callRaw("pkm_tag_tree", JSON.stringify({ notes: tagGolden.notes, prefix: "project" })),
+  [0, tagGolden.expected_project]);
+assert.equal(callRaw("pkm_tag_tree", "{}")[0], 5);
 // Bases: the golden requests give the same JSON as the native build.
 const baseRequests = JSON.parse(readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases_requests.json", import.meta.url), "utf8"));
 const baseResults = baseRequests.map((request) => {
@@ -227,5 +233,5 @@ assert.deepEqual(presets.presets.map((choice) => choice.preset), ["kepano", "fol
 assert.equal(presets.max, 3);
 assert.ok(presets.presets.every((choice) => choice.label && choice.nesting <= 3 && choice.structure <= 3));
 
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, the vault presets; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, the tag tree as native (with a prefix too), the vault presets; no imports");
 
