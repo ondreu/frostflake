@@ -708,7 +708,9 @@ The release `pkm_web.wasm` at this point is 2,082,555 raw and 472,741 Brotli
 bytes (quality 11) with zero imports. The compressed size cap is **520,000
 bytes**, about 10% above the measurement; `crates/pkm-syntax/harness/
 wasm-size.mjs` enforces the cap and the zero-import rule in CI and records
-the raw size beside it.
+the raw size beside it. On December 8, 2026 the cap was raised to 530,000
+bytes when nested tags took the module to 521,491 bytes (see
+[docs/tags.md](tags.md#blocked--needs-follow-up-web-module-size-cap)).
 
 ## Phase B: moving consumers onto the tree
 

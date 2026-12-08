@@ -7,7 +7,12 @@ import { brotliCompressSync, constants } from "node:zlib";
 // bytes with zero imports. The cap leaves about 10% for small growth and still
 // catches a new dependency (the full GFM and Obsidian parser cost 472 KB, and
 // the earlier A0 probe only 134 KB).
-const WEB_BROTLI_CAP = 520_000;
+// Raised to 530,000 on December 8, 2026 (coding session, after the nested
+// tags review): the core grew towards the old cap through table formulas
+// and the tag tree (521,491 Brotli bytes with both and the windowed reparse);
+// opt-level "s" would give about 495,000 but is not yet measured against the
+// parser's per-keystroke budget (docs/tags.md, web module size cap).
+const WEB_BROTLI_CAP = 530_000;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
 const bytes = readFileSync(path);

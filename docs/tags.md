@@ -223,3 +223,11 @@ commit, and all passed. Options, in the order recommended:
    and NFC is what users type and what Obsidian stores.
 4. Load the tag tree from a second, lazily fetched module: more ABI and build
    surface for little gain.
+
+**Decision (coding session, December 8, 2026, merging this branch):** option
+1. The cap is 530,000 Brotli bytes. With this branch and the windowed reparse
+merged, the module is 521,491 bytes. A per-crate mix (`opt-level = "s"` for
+the module, 3 for `comrak` and `pkm-syntax`) came out larger, at 524,419
+bytes. Plain `opt-level = "s"` gives 495,319 bytes. It stays open until it is
+measured against the parser's per-keystroke budget (`scripts/syntax_bench.sh`
+in Chromium).
