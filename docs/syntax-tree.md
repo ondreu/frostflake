@@ -829,6 +829,10 @@ set-valued rules.
 refused during Hello with the existing `MergeAlgorithm` error, as recorded in
 `docs/sync-pairing.md`.
 
+Follow-up (accepted): move the frontmatter entry splitting into `pkm-syntax`
+or `pkm-core` so the merge and the metadata layer share one entry model; the
+merge cannot call `pkm-retrieval` because it now depends on `pkm-core`.
+
 Existing merge tests pass unchanged. New tests: a fence inside a list item
 (`- ``` `) whose content the old line mask merged, a multi-line HTML comment
 the old mask treated as prose, inline code in a prose line (a guard: the old
