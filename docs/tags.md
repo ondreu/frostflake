@@ -190,3 +190,36 @@ finishes the remaining notes and changes nothing twice.
   Recommendation: decide with the Obsidian behaviour in mind.
 - Emoji end an inline tag. Obsidian allows some emoji in tags. Needs a
   decision.
+
+### Blocked / needs follow-up (web module size cap)
+
+`scripts/web_checks.sh` stops at its first size step: the release module
+`pkm_web.wasm` is 521,233 Brotli bytes, and the cap in
+`crates/pkm-syntax/harness/wasm-size.mjs` is 520,000. Before this branch it
+was 515,974 bytes, already 99.2% of the cap. The `pkm_tag_tree` export adds
+about 5 KB: the tree builder, its JSON request and response, and NFC
+composition in `normalize_tag`. Measured (Brotli varies by a few hundred bytes
+between identical builds):
+
+| Variant | Brotli bytes |
+| --- | ---: |
+| `main` before this branch | 515,974 |
+| This branch without the `pkm_tag_tree` export | 515,095 |
+| Tree built with hash maps | 524,872 |
+| Tree built from sorted vectors (committed) | 521,233 |
+| Same, with NFD instead of NFC | about 520,200 |
+| Hand-written JSON or `serde_json::Value` instead of derives | no gain |
+
+The cap was not raised here: that would weaken a check owned by the
+pkm-syntax work. Every step after the size step was run separately on the same
+commit, and all passed. Options, in the order recommended:
+
+1. Raise the cap to 530,000 and record why. The core has grown towards it
+   for weeks; a 1.2 KB overshoot from a feature the web needs is not a
+   regression. **Recommended.**
+2. Drop `prefix` from the web export (the web can filter the tree itself):
+   saves only a few hundred bytes, probably not enough alone.
+3. Compose to NFD instead of NFC: saves about 1 KB but still sits at the cap,
+   and NFC is what users type and what Obsidian stores.
+4. Load the tag tree from a second, lazily fetched module: more ABI and build
+   surface for little gain.
