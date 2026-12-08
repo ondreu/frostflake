@@ -252,16 +252,25 @@ fn push_text(out: &mut Vec<Inline>, text: &str) {
 }
 
 fn table_aligns(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Option<String>> {
-    let delimiter = tree.nodes().find(|id| {
-        tree.kind(*id) == Kind::TableDelimiter
-            && tree.range(*id).start >= range.start
-            && tree.range(*id).end <= range.end
-    });
-    let Some(delimiter) = delimiter else {
+    // The delimiter row is not a table row in the tree; it is the line after
+    // the header row, inside the table's range.
+    let header = tree
+        .nodes()
+        .filter(|id| {
+            tree.kind(*id) == Kind::TableRow
+                && tree.range(*id).start >= range.start
+                && tree.range(*id).end <= range.end
+        })
+        .min_by_key(|id| tree.range(*id).start);
+    let Some(header) = header else {
         return Vec::new();
     };
-    let raw = &source[tree.range(delimiter)];
-    raw.trim()
+    let after = &source[tree.range(header).end..range.end];
+    let Some(delimiter) = after.split_once('\n').map(|(_, rest)| rest).and_then(|rest| rest.lines().next()) else {
+        return Vec::new();
+    };
+    delimiter
+        .trim()
         .trim_matches('|')
         .split('|')
         .map(|cell| {
