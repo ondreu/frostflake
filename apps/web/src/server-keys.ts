@@ -21,8 +21,8 @@ type StoredSecret = {
   vault: string;
   name: string;
   key: CryptoKey;
-  iv: Uint8Array;
-  ciphertext: Uint8Array;
+  iv: Uint8Array<ArrayBuffer>;
+  ciphertext: Uint8Array<ArrayBuffer>;
 };
 
 function id(vault: string, name: string): string {
@@ -60,14 +60,16 @@ function completed(transaction: IDBTransaction): Promise<void> {
 }
 
 /** Stores `value` encrypted under a fresh non-extractable AES-GCM key. */
-export async function sealSecret(vault: string, name: string, value: Uint8Array): Promise<void> {
+export async function sealSecret(vault: string, name: string, value: Uint8Array<ArrayBuffer>): Promise<void> {
   const key = await crypto.subtle.generateKey(
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"],
   );
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, value));
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv }, key, value,
+  ));
   const db = await database();
   try {
     const transaction = db.transaction(STORE, "readwrite");
@@ -122,10 +124,19 @@ export async function clearServerSecrets(vault: string): Promise<void> {
   try {
     const transaction = db.transaction(STORE, "readwrite");
     const store = transaction.objectStore(STORE);
-    const cursor = await result(store.index("vault").openCursor(IDBKeyRange.only(vault)));
-    for (let item = cursor; item; item = await result(item.continue())) {
-      await result(store.delete(item.primaryKey));
-    }
+    await new Promise<void>((resolve, reject) => {
+      const request = store.index("vault").openCursor(IDBKeyRange.only(vault));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        store.delete(cursor.primaryKey);
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error ?? new Error("the secret store request failed"));
+    });
     await completed(transaction);
   } finally {
     db.close();
