@@ -220,14 +220,24 @@ export class IndexedDbStore implements NoteStore {
     });
   }
 
-  private transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void) => void) {
+  // A request handler reports a failure through `fail`, never by throwing:
+  // an exception thrown in an IndexedDB event handler escapes the promise
+  // and reaches the page as an uncaught error even when the caller catches.
+  private transaction<T>(
+    mode: IDBTransactionMode,
+    run: (store: IDBObjectStore, done: (value: T) => void, fail: (error: Error) => void) => void,
+  ) {
     return new Promise<T>((resolve, reject) => {
       const transaction = this.db.transaction("notes", mode, { durability: "strict" });
       let value: T;
-      run(transaction.objectStore("notes"), (result) => (value = result));
+      let failure: Error | null = null;
+      run(transaction.objectStore("notes"), (result) => (value = result), (error) => {
+        failure = error;
+        transaction.abort();
+      });
       transaction.oncomplete = () => resolve(value);
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
+      transaction.onerror = () => reject(failure ?? transaction.error);
+      transaction.onabort = () => reject(failure ?? transaction.error);
     });
   }
 
@@ -263,10 +273,10 @@ export class IndexedDbStore implements NoteStore {
 
   read(path: string) {
     segments(path);
-    return this.transaction<StoredNote>("readonly", (store, done) => {
+    return this.transaction<StoredNote>("readonly", (store, done, fail) => {
       const request = store.get(path);
       request.onsuccess = () => {
-        if (!(request.result instanceof ArrayBuffer)) throw new Error(`Note not found: ${path}`);
+        if (!(request.result instanceof ArrayBuffer)) return fail(new Error(`Note not found: ${path}`));
         const bytes = new Uint8Array(request.result);
         done({ path, bytes, revision: this.core.revision(bytes) });
       };
@@ -323,10 +333,10 @@ export class IndexedDbStore implements NoteStore {
 
   edit(request: EditRequest) {
     // The revision check and the write share one readwrite transaction.
-    return this.transaction<EditResult>("readwrite", (store, done) => {
+    return this.transaction<EditResult>("readwrite", (store, done, fail) => {
       const get = store.get(request.path);
       get.onsuccess = () => {
-        if (!(get.result instanceof ArrayBuffer)) throw new Error(`Note not found: ${request.path}`);
+        if (!(get.result instanceof ArrayBuffer)) return fail(new Error(`Note not found: ${request.path}`));
         const result = this.core.applyEdit(
           new Uint8Array(get.result as ArrayBuffer),
           request.expectedRevision, request.startByte, request.endByte, request.replacement,

@@ -1274,6 +1274,21 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(rejected, ["invalid_range", "invalid_revision", "invalid_range"]);
   assert.deepEqual((await exportStore(page))[DAILY], afterRace);
 
+  // A read or edit of a missing note rejects its promise and nothing else:
+  // a failure thrown inside an IndexedDB handler used to also reach the
+  // page as an uncaught error, even though the caller caught it.
+  const missing = await page.evaluate(async () => {
+    const { store } = window.pkmSpike;
+    const outcome = (promise) => promise.then(() => "resolved", () => "rejected");
+    return [
+      await outcome(store.read("Missing.md")),
+      await outcome(store.edit({ path: "Missing.md", expectedRevision: "0".repeat(64), startByte: 0, endByte: 0, replacement: "" })),
+    ];
+  });
+  assert.deepEqual(missing, ["rejected", "rejected"]);
+  await page.waitForTimeout(200);
+  assert.deepEqual(page.errors, []);
+
   assert.deepEqual([...page.errors, ...otherTab.errors], []);
   const final = await exportStore(page);
   await context.close();
