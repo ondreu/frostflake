@@ -5,6 +5,7 @@ pub mod merge;
 pub mod paths;
 pub mod sheet;
 pub mod table;
+pub mod table_recalc;
 
 use std::{fmt, ops::Range, str::FromStr};
 

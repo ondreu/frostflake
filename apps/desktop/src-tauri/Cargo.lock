@@ -3852,6 +3852,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "pkm-core"
 version = "0.1.0"
 dependencies = [
+ "pkm-formula",
  "pkm-syntax",
  "serde",
  "serde_json",
@@ -3892,6 +3893,13 @@ dependencies = [
  "sha2 0.10.9",
  "tokenizers",
  "tract-onnx",
+]
+
+[[package]]
+name = "pkm-formula"
+version = "0.1.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

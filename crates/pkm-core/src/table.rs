@@ -28,15 +28,15 @@ impl std::error::Error for TableError {}
 
 /// A row's cells: each cell's whole segment between pipes, and its content
 /// (the segment without surrounding spaces), as byte ranges of the note.
-struct Row {
-    segments: Vec<Range<usize>>,
-    contents: Vec<Range<usize>>,
+pub(crate) struct Row {
+    pub(crate) segments: Vec<Range<usize>>,
+    pub(crate) contents: Vec<Range<usize>>,
     /// Whether the row ends with a pipe; where new cells go.
     trailing_pipe: bool,
     end: usize,
 }
 
-fn parse_row(source: &str, line: Range<usize>) -> Row {
+pub(crate) fn parse_row(source: &str, line: Range<usize>) -> Row {
     let bytes = source.as_bytes();
     let mut start = line.start;
     while start < line.end && matches!(bytes[start], b' ' | b'\t') {
@@ -90,18 +90,18 @@ fn parse_row(source: &str, line: Range<usize>) -> Row {
 }
 
 /// A cell's text as shown: `\|` is a pipe.
-fn shown(raw: &str) -> String {
+pub(crate) fn shown(raw: &str) -> String {
     raw.replace("\\|", "|")
 }
 
 /// A value as cell text: pipes escaped, line breaks as spaces, outer spaces
 /// dropped.
-fn escaped(value: &str) -> String {
+pub(crate) fn escaped(value: &str) -> String {
     value.replace(['\r', '\n'], " ").trim().replace('|', "\\|")
 }
 
 /// The lines of `range` in `source`, without line endings.
-fn lines(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
+pub(crate) fn lines(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut start = range.start;
     for (offset, byte) in source.as_bytes()[range.clone()].iter().enumerate() {
