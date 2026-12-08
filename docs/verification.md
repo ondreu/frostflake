@@ -282,6 +282,7 @@ requires the full `scripts/check.sh` gate on the published revision.
 | SPAKE2 state machines | 2026-12-08, Bazzite desktop, `f7dcddc`: `scripts/check.sh` passed; three transcript tests cover step-by-step agreement, wrong-code failure at the tag, and truncated messages; the existing nine mesh pairing tests pass unchanged. |
 | Server sync setup, Push B | 2026-12-08, Bazzite desktop (Ryzen 5 5500, 31 GiB): exact-tree `scripts/check.sh` and `scripts/desktop_checks.sh` passed. The desktop server test created a vault through the recovery kit, joined a second window by link and code, synced notes both ways byte for byte, and showed the plain removed state after the first device revoked the second. |
 | Web server-key store | 2026-12-08, Bazzite desktop, `cc93bac`: `scripts/check.sh` passed and `scripts/web_checks.sh` passed with Playwright 1.65.2/Chromium 159. The web store test proves wrapped AES-GCM secrets, non-extractable keys, no plaintext in IndexedDB/localStorage, and clear removing access. Chromium 151 failed the unrelated quota assertion; plain origin/main failed the same way. |
+| Web server setup (browser) | `scripts/check.sh`, `scripts/web_checks.sh` (`web_server_setup.mjs`) | Bazzite desktop (Ryzen 5 5500, 31 GiB), Playwright 1.65.2/Chromium 159, exact `6111657` tree | 2026-12-08: passed. Claim through Settings → Sync with the setup code and recovery kit; the kit downloads as `Frostflake recovery kit.txt` and `kit-key` derives its 32-byte server key; a native `pkm-sync-client join` pairs through the browser's approval; the BOM/CRLF note and the 70 KB attachment match byte for byte on both sides; the saved sync starts again after a reload; Remove revokes the laptop and its next round fails; the strict scan finds no plaintext kit phrase, three-word run, token, content key, derived key, or setup code in localStorage, IndexedDB, the DOM, or console errors; a corrupted wrapped key is reported in Settings instead of leaving sync silently off. Peak browser-run memory 1.59 GiB over the whole process tree (largest process 829 MiB); `scripts/assert_lint.mjs` refuses the byte-array `deepEqual` that once grew Node past 15 GB. |
 | Server command responsiveness | 2026-12-08, Bazzite desktop (Ryzen 5 5500, 31 GiB), `71a9c8c`: `scripts/check.sh` passed and `scripts/desktop_checks.sh` passed three times. The server setup test now closes the second window, clicks Settings → Remove device with a 2 s delay on the server DELETE, and asserts the click returns in under 1 s; the second device reopens and shows the plain removed state. |
 | Mesh pairing server key | 2026-12-08, `55b103a` (Bazzite desktop): mesh pairing response version 2 carries the 32-byte server content key inside the sealed payload; version 1 still pairs and yields no key. Tests: 9 `pkm-mesh` pairing tests and 11 `pkm-mesh-native` setup tests passed, including v1 compatibility and a scan that the key is absent from errors, status, and logs. |
 
@@ -738,9 +739,29 @@ through `server-keys.ts`; the page receives public settings and status only.
 `apps/web/src/setup-host.ts` provides the `SyncSetupHost` server methods, and
 Settings renders the existing `packages/ui/src/sync-setup.tsx` unchanged.
 
-The web bundle builds. Existing web sync and server-key checks pass; the
-dedicated claim/join/Add/Remove browser script is the next slice. Full
-`scripts/check.sh` on the final commit is the gate.
+The browser check `scripts/web_server_setup.mjs` (run by `web_checks.sh`)
+now drives the whole flow against a real `pkm-sync-server`: it claims the
+server through Settings → Sync with the setup code and recovery kit,
+downloads the kit, joins a native `pkm-sync-client`, exchanges exact bytes
+both ways (a BOM/CRLF note and a 70 KB attachment), reloads with the saved
+sync starting again, removes the device, and scans localStorage, IndexedDB,
+the DOM, and console errors for the whole kit phrase, every run of three
+recovery words, the token, content key, derived key, and setup code. A
+corrupted wrapped key must be reported in Settings, not leave the app with
+no sync and no message.
+
+The check found and the slice fixed: a missing `Content-Type` on setup
+requests (the worker now copies the request header array), a pairing status
+that did not advance during polling, an approval that did not report
+`added`, a stale device list, and a base64 content key where the app expects
+hex. Saved sync now starts through one single-flight owner
+(`apps/web/src/sync-start.ts`) with a retry and a visible problem in
+Settings; the old IIFE and Settings effect both lacked a catch, so one
+failed settings load left no engine running. A blocked secret store rejects
+instead of waiting. The rebuilt web module stays under the raised 530,000
+Brotli-byte cap. The browser run passed on `6111657`; peak memory over the
+whole process tree was 1.59 GiB, and `scripts/assert_lint.mjs` guards the
+byte-array comparison that once grew Node past 15 GB.
 
 
 ## Web recovery kit and setup worker
