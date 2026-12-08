@@ -3,3 +3,5 @@
 !Cargo.lock
 !crates/
 !crates/**
+!third_party/
+!third_party/**

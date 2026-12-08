@@ -24,6 +24,22 @@ for manifest in apps/desktop/src-tauri/Cargo.toml crates/pkm-syntax/harness/Carg
   crates/pkm-syntax/harness/fuzz/Cargo.toml crates/pkm-syntax/spike/Cargo.toml; do
   cargo metadata --locked --format-version 1 --manifest-path "$manifest" >/dev/null
 done
+# The sync server image builds from the files .dockerignore lets through
+# (lines starting with "!"); the workspace must resolve from those alone, so a
+# path dependency outside them (such as third_party/comrak) fails here too.
+docker_context=$(mktemp -d)
+while IFS= read -r line; do
+  case "$line" in
+    '!'*'/**') ;;
+    '!'*) entry=${line#!}; entry=${entry%/}
+      mkdir -p "$docker_context/$(dirname "$entry")"
+      git ls-files -z -- "$entry" | while IFS= read -r -d '' file; do
+        mkdir -p "$docker_context/$(dirname "$file")"; cp "$file" "$docker_context/$file"
+      done ;;
+  esac
+done < .dockerignore
+cargo metadata --locked --format-version 1 --manifest-path "$docker_context/Cargo.toml" >/dev/null
+rm -rf "$docker_context"
 step "format"
 cargo fmt --all -- --check
 step "clippy"
