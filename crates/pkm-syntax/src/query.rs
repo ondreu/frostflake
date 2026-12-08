@@ -219,7 +219,7 @@ fn heading_text(raw: &str) -> String {
 /// headings, and list items, excluding code, math, comments, frontmatter,
 /// HTML, tables, and unknown input. The spans are sorted, non-overlapping,
 /// and merged when adjacent.
-pub fn prose_ranges(source: &str, tree: &Tree) -> Vec<Range<usize>> {
+pub fn prose_ranges(_source: &str, tree: &Tree) -> Vec<Range<usize>> {
     let mut spans: Vec<Range<usize>> = Vec::new();
     for token in tree.tokens() {
         if !matches!(
