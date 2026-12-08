@@ -76,24 +76,6 @@ impl ParsedNote {
     }
 }
 
-fn heading(line: &str) -> Option<(usize, &str)> {
-    let level = line.bytes().take_while(|byte| *byte == b'#').count();
-    if !(1..=6).contains(&level) {
-        return None;
-    }
-    let rest = &line[level..];
-    let name = rest.trim_start_matches(' ');
-    if name.len() == rest.len() {
-        return None;
-    }
-    Some((level, name.trim_end_matches([' ', '#'])))
-}
-
-fn is_fence(line: &str) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    line.len() - trimmed.len() <= 3 && (trimmed.starts_with("```") || trimmed.starts_with("~~~"))
-}
-
 fn valid_date(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 10
@@ -140,21 +122,12 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
         first = close + 1;
     }
 
-    let mut fenced = false;
-    meta.title = lines[first..]
+    let parsed = pkm_syntax::Parsed::new(source);
+    let headings = parsed.headings();
+    meta.title = headings
         .iter()
-        .find_map(|(_, line)| {
-            if is_fence(line) {
-                fenced = !fenced;
-                return None;
-            }
-            if fenced {
-                return None;
-            }
-            heading(line)
-                .filter(|(level, _)| *level == 1)
-                .map(|(_, name)| name.to_owned())
-        })
+        .find(|heading| heading.level == 1)
+        .map(|heading| heading.text.clone())
         .unwrap_or_else(|| {
             let name = path.rsplit('/').next().unwrap_or(path);
             name.strip_suffix(".md")
@@ -165,17 +138,27 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
 
     let mut stack: Vec<(usize, String)> = Vec::new();
     let mut passages = Vec::new();
-    let mut fenced = false;
+    let mut next_heading = 0;
     for (index, (start, line)) in lines.iter().enumerate().skip(first) {
-        if is_fence(line) {
-            fenced = !fenced;
+        while next_heading < headings.len() && headings[next_heading].range.end <= *start {
+            next_heading += 1;
+        }
+        if let Some(heading) = headings.get(next_heading)
+            && heading.range.start <= *start
+            && *start < heading.range.end
+        {
+            if *start == heading.range.start {
+                stack.retain(|(depth, _)| *depth < heading.level as usize);
+                if !(heading.level == 1 && heading.text == meta.title) {
+                    stack.push((heading.level as usize, heading.text.clone()));
+                }
+            }
             continue;
         }
-        if !fenced && let Some((level, name)) = heading(line) {
-            stack.retain(|(depth, _)| *depth < level);
-            if !(level == 1 && name == meta.title) {
-                stack.push((level, name.to_owned()));
-            }
+        let trimmed = line.trim_start();
+        if line.len() - trimmed.len() <= 3
+            && (trimmed.starts_with("```") || trimmed.starts_with("~~~"))
+        {
             continue;
         }
         if line.trim().is_empty() {
@@ -445,6 +428,23 @@ pub trait PassageEmbedder: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headings_inside_comments_and_math_are_not_headings() {
+        let source = "# Real\r\n\r\n%%\r\n# Hidden\r\n%%\r\n\r\n$$\r\n# Formula\r\n$$\r\n\r\nBody.\r\n";
+        let note = parse_note("x.md", source);
+        assert_eq!(note.meta.title, "Real");
+        for passage in &note.passages {
+            assert!(
+                passage
+                    .headings
+                    .iter()
+                    .all(|heading| heading != "Hidden" && heading != "Formula"),
+                "{:?}",
+                passage.headings
+            );
+        }
+    }
 
     #[test]
     fn passages_skip_frontmatter_and_headings_and_keep_byte_offsets() {

@@ -4,9 +4,28 @@
 //! is returned raw with the parse error, and the rest of the note is still
 //! read. Byte offsets refer to the original source, including a BOM.
 
+use std::cell::RefCell;
+
+use pkm_syntax::parsed::{Parsed, SyntaxCache};
+use pkm_syntax::query::{LinkKind as QueryLinkKind, LinkQuery};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use yaml_rust2::{Yaml, YamlLoader};
+
+thread_local! {
+    /// One parse per note revision per thread: every metadata call for the
+    /// same source reuses the tree, so an index that reads tags, links, and
+    /// tasks of one note parses it once.
+    static PARSED: RefCell<SyntaxCache> = RefCell::new(SyntaxCache::default());
+}
+
+fn with_parsed<R>(source: &str, query: impl FnOnce(&Parsed) -> R) -> R {
+    let revision = pkm_syntax::parsed::revision(source);
+    PARSED.with(|cache| {
+        let parsed = cache.borrow_mut().get(revision, source);
+        query(&parsed)
+    })
+}
 
 /// The frontmatter block at the start of a note.
 #[derive(Debug, Serialize, PartialEq)]
@@ -138,10 +157,6 @@ pub fn normalize_tag(tag: &str) -> String {
     tag.trim().trim_start_matches('#').to_lowercase()
 }
 
-fn is_tag_character(character: char) -> bool {
-    character.is_alphanumeric() || matches!(character, '_' | '-' | '/')
-}
-
 /// Byte ranges of inline code spans in one line.
 fn code_spans(line: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
@@ -208,6 +223,18 @@ fn prose_lines(source: &str) -> Vec<(usize, String)> {
 /// by commas or spaces) and inline `#tags` in prose, normalized, sorted, and
 /// without duplicates. A heading marker or `#123` is not a tag.
 pub fn tags(source: &str) -> Vec<String> {
+    let mut found = frontmatter_tags(source);
+    with_parsed(source, |parsed| {
+        found.extend(parsed.tags().into_iter().map(|tag| normalize_tag(&tag.name)));
+    });
+    found.retain(|tag| !tag.is_empty());
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// Tags named by the `tags` or `tag` frontmatter keys.
+fn frontmatter_tags(source: &str) -> Vec<String> {
     let mut found = Vec::new();
     if let Some(Frontmatter {
         value: Some(Value::Object(object)),
@@ -228,42 +255,7 @@ pub fn tags(source: &str) -> Vec<String> {
             }
         }
     }
-    for (_, line) in prose_lines(source) {
-        let characters: Vec<(usize, char)> = line.char_indices().collect();
-        for (position, &(index, character)) in characters.iter().enumerate() {
-            if character != '#' {
-                continue;
-            }
-            let after_boundary = position == 0 || characters[position - 1].1.is_whitespace();
-            if !after_boundary {
-                continue;
-            }
-            let rest = &line[index + 1..];
-            let length: usize = rest
-                .chars()
-                .take_while(|character| is_tag_character(*character))
-                .map(char::len_utf8)
-                .sum();
-            let tag = &rest[..length];
-            if !tag.is_empty() && !tag.chars().all(|character| character.is_ascii_digit()) {
-                found.push(normalize_tag(tag));
-            }
-        }
-    }
-    found.retain(|tag| !tag.is_empty());
-    found.sort();
-    found.dedup();
     found
-}
-
-fn split_target(target: &str) -> (String, Option<String>, Option<String>) {
-    match target.split_once('#') {
-        None => (target.trim().to_owned(), None, None),
-        Some((note, rest)) => match rest.strip_prefix('^') {
-            Some(block) => (note.trim().to_owned(), None, Some(block.trim().to_owned())),
-            None => (note.trim().to_owned(), Some(rest.trim().to_owned()), None),
-        },
-    }
 }
 
 fn percent_decode(text: &str) -> String {
@@ -285,6 +277,59 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8(decoded).unwrap_or_else(|_| text.to_owned())
 }
 
+fn known_extension(target: &str, extensions: &[&str]) -> bool {
+    std::path::Path::new(target)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extensions
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
+/// One tree link as the metadata [`Link`] callers already use: the whole
+/// link's byte range, the note part of the target, and the subpath split.
+fn link_from_query(link: LinkQuery, extensions: &[&str]) -> Option<Link> {
+    let (kind, target) = match link.kind {
+        QueryLinkKind::Wiki => (LinkKind::Wikilink, link.target),
+        QueryLinkKind::Embed => (LinkKind::Embed, link.target),
+        QueryLinkKind::Markdown | QueryLinkKind::Image => {
+            let raw = link
+                .target
+                .strip_prefix('<')
+                .and_then(|target| target.strip_suffix('>'))
+                .unwrap_or(&link.target);
+            if raw.is_empty()
+                || raw.contains("://")
+                || raw.starts_with("mailto:")
+                || raw.starts_with('#')
+            {
+                return None;
+            }
+            let decoded = percent_decode(raw);
+            if !known_extension(&decoded, extensions) {
+                return None;
+            }
+            (LinkKind::Markdown, decoded)
+        }
+    };
+    let (heading, block) = match link.subpath {
+        Some(subpath) if subpath.starts_with('^') => (None, Some(subpath[1..].to_owned())),
+        Some(subpath) => (Some(subpath), None),
+        None => (None, None),
+    };
+    Some(Link {
+        kind,
+        target,
+        heading,
+        block,
+        alias: link.alias,
+        start_byte: link.range.start,
+        end_byte: link.range.end,
+    })
+}
+
 /// Wikilinks, embeds, and relative Markdown links in prose, in source order.
 /// Links inside code, comments, and frontmatter are ignored. External URLs
 /// are not note links.
@@ -297,81 +342,13 @@ pub fn links(source: &str) -> Vec<Link> {
 /// links to notes and sheets. Wikilinks and embeds are found whatever
 /// they name.
 pub fn links_to(source: &str, extensions: &[&str]) -> Vec<Link> {
-    let mut found = Vec::new();
-    for (start, line) in prose_lines(source) {
-        let mut index = 0;
-        while index < line.len() {
-            let rest = &line[index..];
-            let embed = rest.starts_with("![[");
-            if (embed || rest.starts_with("[["))
-                && let Some(close) = rest.find("]]")
-            {
-                let open = if embed { 3 } else { 2 };
-                let inner = &rest[open..close];
-                if !inner.is_empty() && !inner.contains("[[") {
-                    let (target, alias) = match inner.split_once('|') {
-                        Some((target, alias)) => (target, Some(alias.trim().to_owned())),
-                        None => (inner, None),
-                    };
-                    let (target, heading, block) = split_target(target);
-                    found.push(Link {
-                        kind: if embed {
-                            LinkKind::Embed
-                        } else {
-                            LinkKind::Wikilink
-                        },
-                        target,
-                        heading,
-                        block,
-                        alias,
-                        start_byte: start + index,
-                        end_byte: start + index + close + 2,
-                    });
-                    index += close + 2;
-                    continue;
-                }
-            }
-            if rest.starts_with('[')
-                && !rest.starts_with("[[")
-                && let Some(text_end) = rest.find("](")
-                && let Some(target_end) = rest[text_end + 2..].find(')')
-            {
-                let text = &rest[1..text_end];
-                let raw_target = rest[text_end + 2..text_end + 2 + target_end].trim();
-                let raw_target = raw_target
-                    .strip_prefix('<')
-                    .and_then(|target| target.strip_suffix('>'))
-                    .unwrap_or(raw_target);
-                let external = raw_target.contains("://")
-                    || raw_target.starts_with("mailto:")
-                    || raw_target.starts_with('#');
-                let (note, heading, block) = split_target(&percent_decode(raw_target));
-                let known = std::path::Path::new(&note)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| {
-                        extensions
-                            .iter()
-                            .any(|known| extension.eq_ignore_ascii_case(known))
-                    });
-                if !text.contains('[') && !external && known {
-                    found.push(Link {
-                        kind: LinkKind::Markdown,
-                        target: note,
-                        heading,
-                        block,
-                        alias: Some(text.to_owned()).filter(|text| !text.is_empty()),
-                        start_byte: start + index,
-                        end_byte: start + index + text_end + 2 + target_end + 1,
-                    });
-                    index += text_end + 2 + target_end + 1;
-                    continue;
-                }
-            }
-            index += rest.chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    found
+    with_parsed(source, |parsed| {
+        parsed
+            .links()
+            .into_iter()
+            .filter_map(|link| link_from_query(link, extensions))
+            .collect()
+    })
 }
 
 /// The target of a relative Markdown link or image to any file, such as an
@@ -491,61 +468,45 @@ fn task_due(text: &str) -> Option<String> {
 }
 
 /// Checkbox tasks (`- [ ]`, `* [x]`, `+ [-]`, `1. [ ]`, indented or not)
-/// outside frontmatter and fenced code.
+/// outside frontmatter, code, comments, and math. The range is the whole
+/// line without its line ending, as before.
 pub fn tasks(source: &str) -> Vec<Task> {
-    let all = lines(source);
-    let first = frontmatter_close(&all).map_or(0, |close| close + 1);
-    let mut fenced = false;
-    let mut found = Vec::new();
-    for (index, (start, line)) in all.iter().enumerate().skip(first) {
-        let trimmed = line.trim_start_matches([' ', '\t']);
-        if line.len() - trimmed.len() <= 3
-            && (trimmed.starts_with("```") || trimmed.starts_with("~~~"))
-        {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        let rest = if let Some(rest) = trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
-            .or_else(|| trimmed.strip_prefix("+ "))
-        {
-            rest
-        } else {
-            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-            match trimmed[digits..]
-                .strip_prefix(". ")
-                .or_else(|| trimmed[digits..].strip_prefix(") "))
-            {
-                Some(rest) if digits > 0 => rest,
-                _ => continue,
-            }
-        };
-        let mut characters = rest.chars();
-        let (Some('['), Some(mark), Some(']')) =
-            (characters.next(), characters.next(), characters.next())
-        else {
-            continue;
-        };
-        let after = characters.as_str();
-        if !(after.is_empty() || after.starts_with(' ')) {
-            continue;
-        }
-        let text = after.trim().to_owned();
-        found.push(Task {
-            line: index + 1,
-            start_byte: *start,
-            end_byte: start + line.len(),
-            state: task_state(mark),
-            due: task_due(&text),
-            tags: tags(&format!("{text}\n")),
-            text,
-        });
-    }
-    found
+    with_parsed(source, |parsed| {
+        let tags = parsed.tags();
+        parsed
+            .tasks()
+            .into_iter()
+            .map(|marker| {
+                let start = source[..marker.range.start]
+                    .rfind('\n')
+                    .map_or(0, |index| index + 1);
+                let mut end = source[marker.range.start..]
+                    .find('\n')
+                    .map_or(source.len(), |index| marker.range.start + index);
+                if end > start && source.as_bytes()[end - 1] == b'\r' {
+                    end -= 1;
+                }
+                let text = source[marker.range.end..end].trim().to_owned();
+                let line = source[..start].bytes().filter(|byte| *byte == b'\n').count() + 1;
+                let mut task_tags: Vec<String> = tags
+                    .iter()
+                    .filter(|tag| tag.range.start >= start && tag.range.end <= end)
+                    .map(|tag| normalize_tag(&tag.name))
+                    .collect();
+                task_tags.sort();
+                task_tags.dedup();
+                Task {
+                    line,
+                    start_byte: start,
+                    end_byte: end,
+                    state: task_state(marker.state),
+                    due: task_due(&text),
+                    tags: task_tags,
+                    text,
+                }
+            })
+            .collect()
+    })
 }
 
 /// A byte-range replacement that applies a frontmatter edit.
@@ -839,6 +800,28 @@ pub fn frontmatter_edit_json(source: &str, request: &str) -> Result<String, &'st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tags_merge_frontmatter_and_tree_tags_and_follow_the_tree_quirks() {
+        let source = "---\ntags: [Draft, area/x]\n---\nBody #inline and `#code`.\n";
+        assert_eq!(tags(source), ["area/x", "draft", "inline"]);
+        // Obsidian wants a non-numeric character in a tag: the tree refuses
+        // the old scanner's `#2026-12-07`.
+        // The tree also drops a trailing slash, which names no deeper tag.
+        assert_eq!(tags("Due #2026-12-07 and #area/path/.\n"), ["area/path"]);
+    }
+
+    #[test]
+    fn links_and_tasks_inside_code_are_not_consumers_input() {
+        let source = "```\n[[Note]] [x](Note.md) - [ ] fake\n```\n\n[[Note]]\n\n- [x] real\n";
+        let links = links(source);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].start_byte, source.rfind("[[Note]]").unwrap());
+        let tasks = tasks(source);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].state, "done");
+        assert_eq!(tasks[0].start_byte, source.find("- [x] real").unwrap());
+    }
+
     use super::*;
 
     const NOTE: &str = "\u{feff}---\r\ntags: [Lab, safety]\r\nupdated: 2026-12-01\r\nowner:\r\n  name: Novak\r\n---\r\n# Spills\r\n\r\nSee [[Waste bins#Yellow|bins]] and ![[diagram.png]] #Chem/acids #42\r\nAlso [protocol](Procedures/Spill%20kit.md#Steps) and [web](https://example.org/a.md).\r\n`[[not a link]] #nottag` <!-- [[hidden]] -->\r\n```\r\n[[fenced]] #fenced\r\n```\r\nBlock ref [[Résumé#^abc123]].\r\n";

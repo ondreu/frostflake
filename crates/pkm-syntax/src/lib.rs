@@ -15,6 +15,8 @@ pub mod query;
 /// A cached parse per note revision.
 pub mod parsed;
 
+pub use parsed::{Parsed, SyntaxCache};
+
 pub const SYNTAX_TREE_VERSION: u32 = 1;
 pub const MAX_DEPTH: usize = 128;
 pub const MAX_NODES: usize = 1_000_000;
