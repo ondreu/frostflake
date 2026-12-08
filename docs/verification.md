@@ -651,3 +651,13 @@ edits.
 
 Warm merge time on the 500-note synthetic vault: 6.0 ms before, 4.8 ms after
 on the Bazzite desktop (Ryzen 5 5500), best of four.
+
+## Phase B step 4 (partial): preview data on the tree
+
+`pkm_syntax::unit::unit_data` returns inline spans, table cells with ranges,
+and column alignment for one unit; `blocks_json` adds them per unit without
+sending the tree. Tests: `pkm-syntax` unit tests cover a paragraph with marks
+and a table (header plus body rows, delimiter row excluded, alignment read
+from the delimiter line); `pkm-core` compiles and the web build passes. The
+preview still uses the old TypeScript path, so nothing visible changes; the
+parity harness, measurements, and the switch follow.

@@ -844,3 +844,24 @@ Warm merge time on the step 2 synthetic vault (500 distinct notes, best of
 four): 6.0 ms before, 4.8 ms after, on the Bazzite desktop (Ryzen 5 5500).
 `crates/pkm-core/examples/merge_bench.rs` reproduces it; the revision cache
 serves the repeated warm passes.
+
+### Phase B item 4: preview data on the tree (in progress)
+
+`pkm_syntax::unit::unit_data(source, tree, range)` returns the inline spans,
+table cells, and column alignment of one unit, with absolute byte ranges:
+`UnitData { inline: Inline[], cells: Cell[][], aligns: Option[] }`. `Cell`
+carries its trimmed range and inline spans. The inline spans cover text,
+code, strong/em/del/mark, links, wikilinks, tags, fields, comments, and hard
+breaks. `blocks_json` parses the note once and adds `inline`, `cells`, and
+`aligns` to each unit, so the existing units call carries preview data
+without a whole-tree payload.
+
+The delimiter row is not a table row: `cells` holds the header and body rows
+only, and `aligns` comes from the delimiter line after the header row, which
+the tree keeps inside the table range. The shared `Unit` type in
+`packages/ui/src/units.ts` declares the three fields.
+
+The preview itself still renders with the old TypeScript `inline` and
+`tableCells` functions; switching it over, the parity harness, the timing
+and payload measurements, and the screenshots are the next part of this
+step. Nothing visible changes yet.
