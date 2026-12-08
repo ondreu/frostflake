@@ -154,6 +154,51 @@ struct ChangeCanvas {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RecalculateTable {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the note being recalculated.
+    expected_revision: String,
+    /// The table's index in the note, from 0, counted in the order of the
+    /// note's tables. Give this, or start_byte and end_byte, not both.
+    table_index: Option<usize>,
+    /// Inclusive UTF-8 byte offset where the table starts, as an edit unit
+    /// of kind table gives it. Use with end_byte instead of table_index.
+    start_byte: Option<usize>,
+    /// Exclusive UTF-8 byte offset where the table ends.
+    end_byte: Option<usize>,
+    /// Report the patches without writing the note (default false). Works
+    /// without --allow-write.
+    dry_run: Option<bool>,
+    /// Why you recalculate, recorded in the audit log: one line of at most
+    /// 200 characters, without note text.
+    reason: Option<String>,
+}
+
+/// The table to recalculate: by index among the note's tables, or by its
+/// byte range.
+enum TableChoice {
+    Index(usize),
+    Range(usize, usize),
+}
+
+/// The patches as the tool reports them.
+fn patches_json(patches: &[pkm_core::sheet::Patch]) -> serde_json::Value {
+    patches
+        .iter()
+        .map(|patch| {
+            json!({
+                "start_byte": patch.start,
+                "end_byte": patch.end,
+                "replacement": patch.replacement,
+            })
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Search {
     query: String,
     /// Optional vault-relative folder; only notes under it are ranked.
@@ -1082,6 +1127,131 @@ impl Server {
         .map_err(|_| ErrorData::internal_error("Sheet edit task failed", None))?;
         self.written(vault_result(result))
     }
+
+    #[tool(
+        description = "Recalculate the formulas of one Markdown table in an existing note. A formula cell holds its value, then the formula in a comment: `value %% =FORMULA %%`. Only the value parts change; the formula, the comment, the padding, and every other byte of the note stay. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte. dry_run returns the patches (start_byte, end_byte, replacement) and writes nothing; it works without --allow-write, a write needs --allow-write. A stale expected_revision returns a conflict with the current revision. Returns changed (false when every value is current, and then nothing is written), the patches, and the revision after the write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn recalculate_table(
+        &self,
+        Parameters(input): Parameters<RecalculateTable>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let choice = match (input.table_index, input.start_byte, input.end_byte) {
+            (Some(index), None, None) => TableChoice::Index(index),
+            (None, Some(start), Some(end)) => TableChoice::Range(start, end),
+            _ => {
+                return Ok(CallToolResult::structured_error(json!({
+                    "error": "invalid_request",
+                    "message": "Give either table_index, or both start_byte and end_byte.",
+                })));
+            }
+        };
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        if pkm_vault_fs::is_sheet_path(&input.path)
+            || pkm_vault_fs::is_not_markdown_path(&input.path)
+        {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "Only Markdown notes have formula tables.",
+            })));
+        }
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let vault = Arc::clone(&self.vault);
+        let path = input.path;
+        let reason = input.reason;
+        let outcome = tokio::task::spawn_blocking(
+            move || -> Result<Result<serde_json::Value, serde_json::Value>, VaultError> {
+                let note = vault.read_note(&path)?;
+                let current = note.revision();
+                if current != revision {
+                    return Ok(Err(
+                        json!({"error": "conflict", "current_revision": current.to_string()}),
+                    ));
+                }
+                let source = note.source();
+                let range = match choice {
+                    TableChoice::Index(index) => {
+                        match pkm_core::table_recalc::table_ranges(source).get(index) {
+                            Some(range) => range.clone(),
+                            None => return Ok(Err(json!({"error": "table_not_found"}))),
+                        }
+                    }
+                    TableChoice::Range(start, end) => start..end,
+                };
+                let patches = match pkm_core::table_recalc::recalculate_table(source, range) {
+                    Ok(patches) => patches,
+                    Err(error) => {
+                        return Ok(Err(
+                            json!({"error": "not_a_table", "message": error.to_string()}),
+                        ));
+                    }
+                };
+                let changed = !patches.is_empty();
+                if dry_run || !changed {
+                    return Ok(Ok(json!({
+                        "path": path,
+                        "dry_run": dry_run,
+                        "changed": changed,
+                        "patches": patches_json(&patches),
+                        "revision": current.to_string(),
+                    })));
+                }
+                // One revision-checked edit, as edit_note writes it.
+                let covering = pkm_core::table_recalc::covering_patch(source, &patches)
+                    .expect("a non-empty patch list has a covering patch");
+                let receipt = vault.edit_note_with_reason(
+                    &path,
+                    current,
+                    covering.start..covering.end,
+                    &covering.replacement,
+                    reason.as_deref(),
+                )?;
+                let mut value = json!({
+                    "path": path,
+                    "dry_run": false,
+                    "changed": true,
+                    "patches": patches_json(&patches),
+                    "revision": receipt.note.revision().to_string(),
+                });
+                if let Some(id) = receipt.recovery_id {
+                    value["recovery_id"] = json!(id);
+                }
+                if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
+                    value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+                }
+                Ok(Ok(value))
+            },
+        )
+        .await
+        .map_err(|_| ErrorData::internal_error("Table recalculation task failed", None))?;
+        let value = match outcome {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return Ok(CallToolResult::structured_error(error)),
+            Err(error) => {
+                return vault_result(Err::<serde_json::Value, VaultError>(error));
+            }
+        };
+        if value["changed"] == true && value["dry_run"] == false {
+            self.written(Ok(CallToolResult::structured(value)))
+        } else {
+            Ok(CallToolResult::structured(value))
+        }
+    }
 }
 
 #[tool_handler(
@@ -1776,6 +1946,229 @@ mod tests {
             }));
             assert!(parsed.is_err());
         }
+    }
+
+    const PARTS: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n";
+    const RECALCULATED: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 20 %% =B2*C2 %% |\n| Sum | | | 20 %% =SUM(D2:D2) %% |\n\nEnd.\n";
+
+    fn recalc_request(value: serde_json::Value) -> Parameters<RecalculateTable> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[test]
+    fn recalculate_table_is_offered_in_both_modes_and_describes_its_writes() {
+        let root = tempfile::tempdir().unwrap();
+        for allow_write in [false, true] {
+            assert!(
+                server(root.path(), allow_write)
+                    .tool_router
+                    .has_route("recalculate_table")
+            );
+        }
+        let tool = server(root.path(), false)
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "recalculate_table")
+            .unwrap();
+        let description = tool.description.unwrap_or_default();
+        for word in ["%% =FORMULA %%", "dry_run", "--allow-write", "conflict"] {
+            assert!(description.contains(word), "{word}");
+        }
+        let annotations = tool.annotations.unwrap();
+        assert_eq!(annotations.read_only_hint, Some(false));
+        assert_eq!(annotations.destructive_hint, Some(false));
+        assert_eq!(annotations.idempotent_hint, Some(true));
+        assert_eq!(annotations.open_world_hint, Some(false));
+    }
+
+    #[tokio::test]
+    async fn recalculate_table_dry_run_returns_patches_and_writes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Parts.md");
+        fs_write(&path, PARTS);
+        let server = server(root.path(), true);
+        let revision = Revision::of(PARTS.as_bytes()).to_string();
+
+        let value = server
+            .recalculate_table(recalc_request(json!({
+                "path": "Parts.md", "expected_revision": revision,
+                "table_index": 0, "dry_run": true,
+            })))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(value["dry_run"], true);
+        assert_eq!(value["changed"], true);
+        assert_eq!(value["revision"], revision);
+        let patches = value["patches"].as_array().unwrap();
+        assert_eq!(patches.len(), 2, "{value}");
+        assert_eq!(patches[0]["replacement"], "20");
+        assert_eq!(patches[1]["replacement"], "20 ");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), PARTS);
+
+        // The patches, applied in reverse, give the recalculated note.
+        let mut applied = PARTS.to_owned();
+        for patch in patches.iter().rev() {
+            let start = patch["start_byte"].as_u64().unwrap() as usize;
+            let end = patch["end_byte"].as_u64().unwrap() as usize;
+            applied.replace_range(start..end, patch["replacement"].as_str().unwrap());
+        }
+        assert_eq!(applied, RECALCULATED);
+    }
+
+    #[tokio::test]
+    async fn recalculate_table_writes_once_and_reports_conflicts() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Parts.md");
+        fs_write(&path, PARTS);
+        let server = server(root.path(), true);
+        let revision = Revision::of(PARTS.as_bytes()).to_string();
+
+        let written = server
+            .recalculate_table(recalc_request(json!({
+                "path": "Parts.md", "expected_revision": revision,
+                "table_index": 0, "reason": "test",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(written.is_error, Some(true), "{written:?}");
+        let value = written.structured_content.unwrap();
+        assert_eq!(value["changed"], true);
+        assert_eq!(value["dry_run"], false);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), RECALCULATED);
+        let current = Revision::of(RECALCULATED.as_bytes()).to_string();
+        assert_eq!(value["revision"], current);
+
+        // Current values again: no patches, no write, the same revision.
+        let again = server
+            .recalculate_table(recalc_request(json!({
+                "path": "Parts.md", "expected_revision": current, "table_index": 0,
+            })))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(again["changed"], false);
+        assert_eq!(again["patches"], json!([]));
+        assert_eq!(again["revision"], current);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), RECALCULATED);
+
+        // A stale revision is a conflict and writes nothing.
+        let stale = server
+            .recalculate_table(recalc_request(json!({
+                "path": "Parts.md", "expected_revision": revision, "table_index": 0,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(stale.is_error, Some(true));
+        assert_eq!(
+            stale.structured_content.unwrap(),
+            json!({"error": "conflict", "current_revision": current})
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), RECALCULATED);
+    }
+
+    #[tokio::test]
+    async fn recalculate_table_read_only_refuses_writes_but_allows_dry_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Parts.md");
+        fs_write(&path, PARTS);
+        let server = server(root.path(), false);
+        let revision = Revision::of(PARTS.as_bytes()).to_string();
+
+        let refused = server
+            .recalculate_table(recalc_request(json!({
+                "path": "Parts.md", "expected_revision": revision, "table_index": 0,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(
+            refused.structured_content.unwrap(),
+            json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })
+        );
+
+        let dry = server
+            .recalculate_table(recalc_request(json!({
+                "path": "Parts.md", "expected_revision": revision,
+                "table_index": 0, "dry_run": true,
+            })))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(dry["changed"], true);
+        assert_eq!(dry["patches"].as_array().unwrap().len(), 2);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), PARTS);
+    }
+
+    #[tokio::test]
+    async fn recalculate_table_reports_bad_requests_by_code() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(&root.path().join("Parts.md"), PARTS);
+        fs_write(&root.path().join("Prices.csv"), "a,b\n1,2\n");
+        let server = server(root.path(), true);
+        let revision = Revision::of(PARTS.as_bytes()).to_string();
+
+        for (extra, code) in [
+            (json!({}), "invalid_request"),
+            (
+                json!({"table_index": 0, "start_byte": 0, "end_byte": 1}),
+                "invalid_request",
+            ),
+            (json!({"start_byte": 0}), "invalid_request"),
+            (json!({"table_index": 3}), "table_not_found"),
+            (json!({"start_byte": 0, "end_byte": 4}), "not_a_table"),
+            (json!({"start_byte": 3, "end_byte": 2}), "not_a_table"),
+        ] {
+            let mut request = json!({
+                "path": "Parts.md", "expected_revision": revision, "dry_run": true,
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                request[key] = value.clone();
+            }
+            let result = server
+                .recalculate_table(recalc_request(request))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(true));
+            assert_eq!(result.structured_content.unwrap()["error"], code);
+        }
+
+        let malformed = server
+            .recalculate_table(recalc_request(json!({
+                "path": "Parts.md", "expected_revision": "not-a-revision",
+                "table_index": 0, "dry_run": true,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(
+            malformed.structured_content.unwrap(),
+            json!({"error": "invalid_revision"})
+        );
+
+        let sheet = server
+            .recalculate_table(recalc_request(json!({
+                "path": "Prices.csv", "expected_revision": revision,
+                "table_index": 0, "dry_run": true,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(sheet.structured_content.unwrap()["error"], "not_a_note");
+
+        // Unknown fields are not a request of this tool.
+        assert!(
+            serde_json::from_value::<RecalculateTable>(json!({
+                "path": "Parts.md", "expected_revision": revision,
+                "table_index": 0, "colour": "1",
+            }))
+            .is_err()
+        );
     }
 
     fn fs_write(path: &std::path::Path, text: &str) {

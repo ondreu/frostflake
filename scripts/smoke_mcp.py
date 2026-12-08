@@ -17,6 +17,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+PARTS = ("# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n"
+         "| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n")
+RECALCULATED = ("# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n"
+                "| Valve | 2 | 10 | 20 %% =B2*C2 %% |\n| Sum | | | 20 %% =SUM(D2:D2) %% |\n\nEnd.\n")
+
 
 class Client:
     def __init__(self, process):
@@ -96,8 +101,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
-            "vault_access", "list_note_types", "query_base", "read_sheet"}, tools
-        assert all(tool["annotations"]["readOnlyHint"] is True for tool in tools)
+            "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table"}, tools
+        # recalculate_table writes when not a dry run, so it is the one exception.
+        assert all(tool["annotations"]["readOnlyHint"] is True
+                   for tool in tools if tool["name"] != "recalculate_table"), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -160,13 +167,27 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert all(entry["kind"] == "folder" for entry in tagged_list["entries"]), tagged_list
         escape = await client.tool("list_notes", {"folder": "../"})
         assert escape["isError"] is True, escape
+        formulas = root / "Parts.md"
+        formulas.write_bytes(PARTS.encode())
+        try:
+            parts = (await client.tool("read_note", {"path": formulas.name}))["structuredContent"]
+            dry = (await client.tool("recalculate_table", {
+                "path": formulas.name, "expected_revision": parts["revision"],
+                "table_index": 0, "dry_run": True}))["structuredContent"]
+            assert dry["dry_run"] is True and dry["changed"] is True and len(dry["patches"]) == 2, dry
+            refused = await client.tool("recalculate_table", {
+                "path": formulas.name, "expected_revision": parts["revision"], "table_index": 0})
+            assert refused["structuredContent"]["error"] == "read_only", refused
+            assert formulas.read_bytes() == PARTS.encode()
+        finally:
+            formulas.unlink()
     assert note.read_bytes() == source.encode()
 
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
-                    "set_cell", "edit_canvas_card", "change_canvas"}
+                    "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table"}
         if batches:
             expected.update({"apply_batch", "create_note"})
         if recovery:
@@ -278,6 +299,30 @@ async def smoke(command, root, *, batches=False, recovery=False):
         refused = await client.tool("change_canvas", changes)
         assert refused["isError"] is True and refused["structuredContent"]["error"] == "node_not_found", refused
         canvas.unlink()
+
+        # Formula tables: a dry run lists the patches and writes nothing; the real run
+        # writes them, keeps the comments, and a second run changes nothing.
+        formulas = root / "Parts.md"
+        formulas.write_bytes(PARTS.encode())
+        parts = (await client.tool("read_note", {"path": formulas.name}))["structuredContent"]
+        preview = (await client.tool("recalculate_table", {
+            "path": formulas.name, "expected_revision": parts["revision"], "table_index": 0,
+            "dry_run": True}))["structuredContent"]
+        assert preview["changed"] is True and preview["dry_run"] is True, preview
+        assert [patch["replacement"] for patch in preview["patches"]] == ["20", "20 "], preview
+        assert formulas.read_bytes() == PARTS.encode(), "dry run wrote the note"
+        recalculated = (await client.tool("recalculate_table", {
+            "path": formulas.name, "expected_revision": parts["revision"], "table_index": 0,
+            "reason": "smoke"}))["structuredContent"]
+        assert recalculated["changed"] is True and recalculated["patches"] == preview["patches"], recalculated
+        assert formulas.read_bytes() == RECALCULATED.encode(), formulas.read_bytes()
+        current = (await client.tool("read_note", {"path": formulas.name}))["structuredContent"]
+        assert current["source"] == RECALCULATED and current["revision"] == recalculated["revision"], current
+        again = (await client.tool("recalculate_table", {
+            "path": formulas.name, "expected_revision": current["revision"], "table_index": 0}))["structuredContent"]
+        assert again["changed"] is False and again["patches"] == [], again
+        assert formulas.read_bytes() == RECALCULATED.encode()
+        formulas.unlink()
 
 
 async def batch_smoke(command, root):
