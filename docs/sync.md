@@ -452,6 +452,43 @@ guide should state that metadata remains visible.
   error rather than writing. Epoch rows and wraps are part of the same backup
   snapshot as versions and blobs.
 
+### Recovery kit after rotation
+
+The kit remains the recovery authority after any number of rotations. A
+separate, domain-separated X25519 wrapping key is derived from the kit seed
+(label `pkm-sync recovery wrap key 1`); only its public half is stored with the
+vault's server metadata at first setup. The private half is never stored.
+
+Every published epoch now carries one additional opaque `recovery` wrap: the
+new epoch key sealed to that recovery public key, bound to the epoch id. The
+server stores the public key and the base64 wrap as opaque bytes, returns the
+wrap with the canonical epoch list to an authenticated device, and never
+learns the epoch key or the kit. The rotating device needs only the stored
+public key, so a device that does not have the words can still complete a
+rotation.
+
+A fresh device with the 24 words derives the recovery private key, unwraps the
+recovery wrap for every canonical epoch, and builds the same `KeyRing` as a
+normal member. It still needs an authenticated server token to fetch the
+wraps and blobs; the kit recovers the data key, not server authentication. The
+restore test starts with the words, a fresh token, and an empty state folder.
+
+Threat notes:
+
+- The kit is the user's ultimate authority. A removed device that kept the
+  words can derive the recovery key and read future epochs; revoking a device
+  cannot revoke the owner's kit. This is intentional, and the existing warning
+  to keep the kit private still applies. If the kit itself may have leaked,
+  create a new kit and re-key the vault; that is a separate operation.
+- A lost kit means the remaining devices still hold their current epoch keys,
+  but recovery of the vault after every device is lost is impossible.
+- The server sees the recovery public key, the number and sizes of recovery
+  wraps, and when epochs were published. It sees no key material, note text,
+  or paths.
+- Old epochs stay readable through the kit as long as their wraps remain on
+  the server. Old-blob collection and wrap pruning are separate 2b work and
+  must not remove a recovery wrap while any epoch it protects is still needed.
+
 ### Mesh vaults that also use the server
 
 Mesh membership and server epochs are independent. A mesh-only vault has no
