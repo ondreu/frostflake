@@ -122,3 +122,24 @@ impl Note {
         Ok(Self::from_source(source))
     }
 }
+
+/// The JSON shape shared by WASM and the desktop: a request is
+/// `{"utf16": n}` or `{"byte": n}`, the answer `{"offset": n}` or
+/// `{"error": "invalid_offset" | "out_of_bounds"}`.
+pub fn offset_json(source: &str, request: &str) -> String {
+    let request: serde_json::Value = match serde_json::from_str(request) {
+        Ok(value) => value,
+        Err(_) => return "{\"error\":\"invalid_request\"}".to_owned(),
+    };
+    let result = if let Some(utf16) = request.get("utf16").and_then(serde_json::Value::as_u64) {
+        pkm_syntax::offset::byte_at(source, utf16 as usize)
+    } else if let Some(byte) = request.get("byte").and_then(serde_json::Value::as_u64) {
+        pkm_syntax::offset::utf16_at(source, byte as usize)
+    } else {
+        return "{\"error\":\"invalid_request\"}".to_owned();
+    };
+    match result {
+        Ok(offset) => format!("{{\"offset\":{offset}}}"),
+        Err(error) => format!("{{\"error\":\"{}\"}}", error.as_str()),
+    }
+}

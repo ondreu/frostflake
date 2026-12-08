@@ -12,18 +12,68 @@ use crate::{Kind, NodeId, Tree};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Inline {
-    Text { text: String },
-    Code { text: String },
-    Strong { children: Vec<Inline> },
-    Em { children: Vec<Inline> },
-    Del { children: Vec<Inline> },
-    Mark { children: Vec<Inline> },
-    Link { href: String, children: Vec<Inline> },
-    Wikilink { target: String, label: String },
-    Tag { tag: String },
-    Field { key: String, value: String },
-    Comment { text: String },
-    Br,
+    Text {
+        text: String,
+        start: usize,
+        end: usize,
+    },
+    Code {
+        text: String,
+        start: usize,
+        end: usize,
+    },
+    Strong {
+        children: Vec<Inline>,
+        start: usize,
+        end: usize,
+    },
+    Em {
+        children: Vec<Inline>,
+        start: usize,
+        end: usize,
+    },
+    Del {
+        children: Vec<Inline>,
+        start: usize,
+        end: usize,
+    },
+    Mark {
+        children: Vec<Inline>,
+        start: usize,
+        end: usize,
+    },
+    Link {
+        href: String,
+        children: Vec<Inline>,
+        start: usize,
+        end: usize,
+    },
+    Wikilink {
+        target: String,
+        label: String,
+        start: usize,
+        end: usize,
+    },
+    Tag {
+        tag: String,
+        start: usize,
+        end: usize,
+    },
+    Field {
+        key: String,
+        value: String,
+        start: usize,
+        end: usize,
+    },
+    Comment {
+        text: String,
+        start: usize,
+        end: usize,
+    },
+    Br {
+        start: usize,
+        end: usize,
+    },
 }
 
 /// The preview data for one unit: its inline spans and, for a table, its
@@ -82,13 +132,13 @@ fn render(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Inline> {
     let mut at = range.start;
     for (start, end, id) in top {
         if start > at {
-            push_text(&mut out, &source[at..start]);
+            push_text(&mut out, &source[at..start], at, start);
         }
         render_node(source, tree, id, &mut out);
         at = end;
     }
     if at < range.end {
-        push_text(&mut out, &source[at..range.end]);
+        push_text(&mut out, &source[at..range.end], at, range.end);
     }
     out
 }
@@ -120,38 +170,51 @@ fn is_token(kind: Kind) -> bool {
 fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
     let range = tree.range(id);
     let raw = &source[range.clone()];
+    let (start, end) = (range.start, range.end);
     match tree.kind(id) {
-        Kind::Text => push_text(out, raw),
-        Kind::Escape => push_text(out, raw.strip_prefix('\\').unwrap_or(raw)),
-        Kind::Entity => push_text(out, raw),
-        Kind::SoftBreak => push_text(out, " "),
-        Kind::HardBreak => out.push(Inline::Br),
+        Kind::Text => push_text(out, raw, start, end),
+        Kind::Escape => push_text(out, raw.strip_prefix('\\').unwrap_or(raw), start, end),
+        Kind::Entity => push_text(out, raw, start, end),
+        Kind::SoftBreak => push_text(out, " ", start, end),
+        Kind::HardBreak => out.push(Inline::Br { start, end }),
         Kind::CodeSpan => {
             let ticks = raw.chars().take_while(|c| *c == '`').count();
             let text = &raw[ticks..raw.len().saturating_sub(ticks)];
             out.push(Inline::Code {
                 text: text.replace('\n', " "),
+                start,
+                end,
             });
         }
         Kind::Emphasis => out.push(Inline::Em {
             children: children(source, tree, id),
+            start,
+            end,
         }),
         Kind::Strong => out.push(Inline::Strong {
             children: children(source, tree, id),
+            start,
+            end,
         }),
         Kind::Strikethrough => out.push(Inline::Del {
             children: children(source, tree, id),
+            start,
+            end,
         }),
         Kind::Highlight => out.push(Inline::Mark {
             children: children(source, tree, id),
+            start,
+            end,
         }),
         Kind::Link => out.push(Inline::Link {
             href: tree.detail(id).unwrap_or_default().to_owned(),
             children: children(source, tree, id),
+            start,
+            end,
         }),
         Kind::Wikilink | Kind::Embed => {
             if tree.kind(id) == Kind::Embed {
-                push_text(out, "!");
+                push_text(out, "!", start, start + 1);
             }
             let inner = raw
                 .strip_prefix("![[")
@@ -165,10 +228,14 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
             out.push(Inline::Wikilink {
                 target: target.to_owned(),
                 label: label.to_owned(),
+                start,
+                end,
             });
         }
         Kind::Tag => out.push(Inline::Tag {
             tag: raw.trim_start_matches('#').to_owned(),
+            start,
+            end,
         }),
         Kind::InlineField => {
             let inner = raw
@@ -178,6 +245,8 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
             out.push(Inline::Field {
                 key: key.trim().to_owned(),
                 value: value.trim().to_owned(),
+                start,
+                end,
             });
         }
         Kind::Comment => out.push(Inline::Comment {
@@ -187,9 +256,11 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
                 .unwrap_or(raw)
                 .trim()
                 .to_owned(),
+            start,
+            end,
         }),
-        Kind::InlineMath | Kind::HtmlInline => push_text(out, raw),
-        _ => push_text(out, raw),
+        Kind::InlineMath | Kind::HtmlInline => push_text(out, raw, start, end),
+        _ => push_text(out, raw, start, end),
     }
 }
 
@@ -221,18 +292,18 @@ fn render_children(source: &str, tree: &Tree, id: NodeId, range: Range<usize>) -
             continue;
         }
         if start > at {
-            push_text(&mut out, &source[at..start]);
+            push_text(&mut out, &source[at..start], at, start);
         }
         render_node(source, tree, child, &mut out);
         at = end;
     }
     if at < range.end {
-        push_text(&mut out, &source[at..range.end]);
+        push_text(&mut out, &source[at..range.end], at, range.end);
     }
     out
 }
 
-fn push_text(out: &mut Vec<Inline>, text: &str) {
+fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
     let mut cleaned = String::new();
     for (index, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
         let line = line.trim_end_matches('\r');
@@ -250,13 +321,23 @@ fn push_text(out: &mut Vec<Inline>, text: &str) {
             cleaned.push_str(line);
         }
     }
-    let text = cleaned;
-    if text.is_empty() {
+    if cleaned.is_empty() {
         return;
     }
     match out.last_mut() {
-        Some(Inline::Text { text: last }) => last.push_str(&text),
-        _ => out.push(Inline::Text { text }),
+        Some(Inline::Text {
+            text: last,
+            end: last_end,
+            ..
+        }) if *last_end == start => {
+            last.push_str(&cleaned);
+            *last_end = end;
+        }
+        _ => out.push(Inline::Text {
+            text: cleaned,
+            start,
+            end,
+        }),
     }
 }
 
@@ -360,6 +441,53 @@ mod unit_tests {
     }
 
     #[test]
+    fn every_inline_node_slices_its_source() {
+        let source = "A **bold *and* nested** and `code` with [[Note|label]] and [link](x.md).\n\n| a | `b|c` |\n| --- | --- |\n| d | e |\n";
+        let tree = parse(source);
+        let data = unit_data(source, &tree, 0..source.len());
+        fn walk(source: &str, nodes: &[Inline]) {
+            for node in nodes {
+                let (start, end) = match node {
+                    Inline::Text { start, end, .. }
+                    | Inline::Code { start, end, .. }
+                    | Inline::Strong { start, end, .. }
+                    | Inline::Em { start, end, .. }
+                    | Inline::Del { start, end, .. }
+                    | Inline::Mark { start, end, .. }
+                    | Inline::Link { start, end, .. }
+                    | Inline::Wikilink { start, end, .. }
+                    | Inline::Tag { start, end, .. }
+                    | Inline::Field { start, end, .. }
+                    | Inline::Comment { start, end, .. }
+                    | Inline::Br { start, end } => (*start, *end),
+                };
+                assert!(start < end && end <= source.len(), "{node:?}");
+                assert!(source.is_char_boundary(start) && source.is_char_boundary(end));
+                match node {
+                    Inline::Strong { children, .. } => {
+                        assert!(source[start..end].starts_with("**"));
+                        walk(source, children);
+                    }
+                    Inline::Em { children, .. } => {
+                        assert!(source[start..end].starts_with('*'));
+                        walk(source, children);
+                    }
+                    Inline::Link { children, .. } => walk(source, children),
+                    Inline::Code { .. } => assert!(source[start..end].starts_with('`')),
+                    Inline::Wikilink { .. } => assert!(source[start..end].starts_with("[[")),
+                    _ => {}
+                }
+            }
+        }
+        walk(source, &data.inline);
+        for row in &data.cells {
+            for cell in row {
+                walk(source, &cell.inline);
+            }
+        }
+    }
+
+    #[test]
     fn table_cells_are_sliced_per_row() {
         let source = "| a | b \\| c |\n| --- | --- |\n| d | e |\n";
         let tree = parse(source);
@@ -367,6 +495,6 @@ mod unit_tests {
         // The header and the body row; the delimiter row is alignment, not a row.
         assert_eq!(data.cells.len(), 2);
         assert_eq!(data.aligns, [None, None]);
-        assert!(data.cells[0][1].inline.iter().any(|node| matches!(node, Inline::Text { text } if text.contains("b | c") || text.contains("b \\| c"))));
+        assert!(data.cells[0][1].inline.iter().any(|node| matches!(node, Inline::Text { text, .. } if text.contains("b | c") || text.contains("b \\| c"))));
     }
 }

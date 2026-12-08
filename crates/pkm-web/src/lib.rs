@@ -185,6 +185,17 @@ pub fn note_types(profile: &[u8]) -> (i32, String) {
     )
 }
 
+/// Maps a UTF-16 editor offset to a byte offset or back; the request is
+/// `{"utf16": n}` or `{"byte": n}`, the answer `{"offset": n}` or
+/// `{"error": "invalid_offset" | "out_of_bounds" | "invalid_request"}`.
+pub fn offset(source: &[u8], request: &[u8]) -> (i32, String) {
+    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
+    else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (status::OK, pkm_core::offset_json(source, request))
+}
+
 /// The note's edit units as JSON (see [`pkm_core::blocks::blocks_json`]).
 pub fn blocks(source: &[u8]) -> (i32, String) {
     match std::str::from_utf8(source) {
@@ -650,6 +661,25 @@ pub unsafe extern "C" fn pkm_note_types(ptr: *const u8, len: usize) -> i32 {
 pub extern "C" fn pkm_profile_presets() -> i32 {
     set_result(profile_presets().into_bytes());
     status::OK
+}
+
+/// UTF-16 editor offsets and byte offsets as JSON.
+///
+/// # Safety
+/// Both pointers must point to their lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_offset(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = offset(unsafe { input(source_ptr, source_len) }, unsafe {
+        input(request_ptr, request_len)
+    });
+    set_result(json.into_bytes());
+    code
 }
 
 /// The note's edit units as JSON; the input is the note's UTF-8 source.

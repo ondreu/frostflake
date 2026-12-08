@@ -18,6 +18,9 @@ pub mod parsed;
 /// Range-scoped preview data: inline spans and table cells of one unit.
 pub mod unit;
 
+/// UTF-16 editor offsets and UTF-8 byte offsets.
+pub mod offset;
+
 pub use parsed::{Parsed, SyntaxCache};
 
 pub const SYNTAX_TREE_VERSION: u32 = 1;

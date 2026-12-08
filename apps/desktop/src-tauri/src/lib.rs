@@ -819,6 +819,12 @@ fn note_blocks(source: String) -> String {
     pkm_core::blocks::blocks_json(&source)
 }
 
+/// Maps UTF-16 editor offsets and byte offsets, with the web build's JSON.
+#[tauri::command]
+fn offset(source: String, request: String) -> String {
+    pkm_core::offset_json(&source, &request)
+}
+
 /// The note's lossless syntax tree as versioned JSON for the byte range
 /// `start..end` (the whole note by default), at most `maxBytes`. Parsing runs
 /// on a blocking thread, so the webview's UI thread stays free while a large
@@ -1233,6 +1239,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         apply_batch,
         note_types,
         note_blocks,
+        offset,
         syntax_tree,
         list_folder,
         list_paths,

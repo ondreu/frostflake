@@ -225,15 +225,15 @@ export function findUnit(units: Unit[], hash: string, oldStart: number): Unit | 
 // Display-only inline Markdown. It never feeds a write.
 
 export type Inline =
-  | { t: "text"; text: string }
-  | { t: "code"; text: string }
-  | { t: "strong" | "em" | "del" | "mark"; children: Inline[] }
-  | { t: "link"; href: string; children: Inline[] }
-  | { t: "wikilink"; target: string; label: string }
-  | { t: "tag"; tag: string }
-  | { t: "field"; key: string; value: string }
-  | { t: "comment"; text: string }
-  | { t: "br" };
+  | { t: "text"; text: string; start: number; end: number }
+  | { t: "code"; text: string; start: number; end: number }
+  | { t: "strong" | "em" | "del" | "mark"; children: Inline[]; start: number; end: number }
+  | { t: "link"; href: string; children: Inline[]; start: number; end: number }
+  | { t: "wikilink"; target: string; label: string; start: number; end: number }
+  | { t: "tag"; tag: string; start: number; end: number }
+  | { t: "field"; key: string; value: string; start: number; end: number }
+  | { t: "comment"; text: string; start: number; end: number }
+  | { t: "br"; start: number; end: number };
 
 export type Cell = { start: number; end: number; inline: Inline[] };
 
