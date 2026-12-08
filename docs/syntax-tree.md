@@ -807,3 +807,36 @@ The old scanners are gone rather than kept as a test oracle, so the step 1
 parity harness is deleted; its numbers stay recorded above. `relative_targets`
 stays as the byte-range helper for rewrites, and `pkm-core` blocks stay until
 step 4.
+
+### Phase B item 3: merge on the tree (step 3)
+
+`pkm_core::merge` no longer scans lines for prose. `prose_mask` asks
+`pkm_syntax::query::prose_ranges` through the shared `SyntaxCache`, so the
+merge parses each of base, ours, and theirs once per revision. A line may
+merge by words only when a prose span covers part of its content and no code
+span, inline math, inline HTML, or comment intersects it; fenced and indented
+code, math blocks, comments, frontmatter, tables, link reference definitions,
+`Unknown`, and depth-limited input have no prose spans and stay untouched.
+Ranges only, never node IDs or arena order.
+
+Frontmatter boundaries come from `pkm_retrieval::metadata::frontmatter`, the
+properties layer that owns YAML meaning; the merge still combines top-level
+entries as opaque text, with the existing per-key and set-valued rules. The
+line scan stays as a fallback for inputs the properties layer does not
+recognize, such as a BOM before `---`.
+
+`MERGE_ALGORITHM` in `crates/pkm-mesh/src/lib.rs` is 5. A peer on 4 is
+refused during Hello with the existing `MergeAlgorithm` error, as recorded in
+`docs/sync-pairing.md`.
+
+Existing merge tests pass unchanged. New tests: a fence inside a list item
+(`- ``` `) whose content the old line mask merged, a multi-line HTML comment
+the old mask treated as prose, inline code in a prose line (a guard: the old
+mask already refused it), two edits in one paragraph, and a generated
+200-case check that merged output keeps the fenced and commented bytes and
+equals base with both word edits. The first two fail with the old mask.
+
+Warm merge time on the step 2 synthetic vault (500 distinct notes, best of
+four): 6.0 ms before, 4.8 ms after, on the Bazzite desktop (Ryzen 5 5500).
+`crates/pkm-core/examples/merge_bench.rs` reproduces it; the revision cache
+serves the repeated warm passes.

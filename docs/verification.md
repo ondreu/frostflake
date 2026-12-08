@@ -628,3 +628,23 @@ Warm timing of `crates/pkm-retrieval/examples/vault_bench.rs` on the
 synthetic 500-note vault (about 2 KB per note, best of three): Bazzite
 desktop (Ryzen 5 5500) graph 4.1 → 2.8 ms and metadata pass 3.7 → 2.4 ms;
 2-CPU session container 4.9 → 4.5 ms and 4.6 → 4.1 ms.
+
+## Phase B step 3: merge on the tree
+
+`pkm_core::merge` builds its prose mask from `pkm_syntax::query::prose_ranges`
+and takes frontmatter boundaries from
+`pkm_retrieval::metadata::frontmatter`; entries stay opaque text. The mask is
+byte-range based: a line merges by words only when prose spans cover it and no
+code span, math, inline HTML, or comment intersects it. `MERGE_ALGORITHM` is
+5, and a peer on 4 is refused with the existing error
+(`session::tests::an_older_merge_algorithm_is_refused`).
+
+All existing merge tests pass unchanged (21 in `pkm-core`). New tests: a fence
+inside a list item and a multi-line HTML comment fail with the old line mask
+and pass now; inline code in a prose line stays a conflict (a guard); two
+edits in one paragraph merge; a 200-case generated check proves the bytes of a
+fenced block and a comment survive and the result equals base with both word
+edits.
+
+Warm merge time on the 500-note synthetic vault: 6.0 ms before, 4.8 ms after
+on the Bazzite desktop (Ryzen 5 5500), best of four.
