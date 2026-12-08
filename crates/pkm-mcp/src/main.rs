@@ -2418,4 +2418,146 @@ mod tests {
         assert_ne!(exact.is_error, Some(true), "{exact:?}");
         assert_eq!(names(exact.structured_content.unwrap()), ["Parent.md"]);
     }
+
+    fn tags_request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Parameters<T> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[test]
+    fn rename_tag_is_offered_read_only_and_list_tags_always() {
+        let root = tempfile::tempdir().unwrap();
+        for allow_write in [false, true] {
+            let server = server(root.path(), allow_write);
+            let tools: Vec<String> = server
+                .tool_router
+                .list_all()
+                .into_iter()
+                .map(|tool| tool.name.to_string())
+                .collect();
+            assert!(tools.contains(&"list_tags".to_owned()));
+            assert!(tools.contains(&"rename_tag".to_owned()));
+        }
+    }
+
+    #[tokio::test]
+    async fn list_tags_returns_the_tree_and_honours_the_prefix() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(
+            &root.path().join("A.md"),
+            "---\ntags: [project/alpha]\n---\n#project #area/home\n",
+        );
+        fs_write(&root.path().join("B.md"), "#project/alpha/design\n");
+        let server = server(root.path(), false);
+        let tree = server
+            .list_tags(tags_request(json!({})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(tree["tagged_notes"], 2);
+        let project = &tree["tags"][1];
+        assert_eq!(project["name"], "project");
+        assert_eq!(
+            (
+                project["direct_notes"].clone(),
+                project["total_notes"].clone()
+            ),
+            (json!(1), json!(2))
+        );
+        assert_eq!(project["children"][0]["name"], "project/alpha");
+        let scoped = server
+            .list_tags(tags_request(json!({"prefix": "#Project/Alpha"})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(scoped["tags"].as_array().unwrap().len(), 1);
+        assert_eq!(scoped["tags"][0]["total_notes"], 2);
+    }
+
+    #[tokio::test]
+    async fn rename_tag_dry_runs_read_only_and_writes_once_with_the_plan() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let note = root.path().join("A.md");
+        let source = "\u{feff}---\r\ntags: [project]\r\n---\r\nŽluťoučký #project/x `#project`\r\n";
+        fs_write(&note, source);
+
+        let read_only = server(root.path(), false);
+        let preview = read_only
+            .rename_tag(tags_request(
+                json!({"from": "project", "to": "work", "dry_run": true}),
+            ))
+            .await
+            .unwrap();
+        assert_ne!(preview.is_error, Some(true), "{preview:?}");
+        let preview = preview.structured_content.unwrap();
+        assert_eq!(preview["status"], "would_apply");
+        assert_eq!(preview["dry_run"], true);
+        assert_eq!(preview["tag_updates"].as_array().unwrap().len(), 2);
+        let plan = preview["plan"].as_str().unwrap().to_owned();
+        let refused = read_only
+            .rename_tag(tags_request(json!({
+                "from": "project", "to": "work", "plan": plan, "batch_id": "r1"})))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "read_only");
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), source);
+
+        // Writable but without batch state: refused, nothing written.
+        let no_batch = server(root.path(), true);
+        let refused = no_batch
+            .rename_tag(tags_request(json!({
+                "from": "project", "to": "work", "plan": plan, "batch_id": "r1"})))
+            .await
+            .unwrap();
+        assert_eq!(
+            refused.structured_content.unwrap()["error"],
+            "batch_unavailable"
+        );
+
+        let writer = Server::new(
+            Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
+            true,
+            None,
+        );
+        let missing_plan = writer
+            .rename_tag(tags_request(
+                json!({"from": "project", "to": "work", "batch_id": "r1"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            missing_plan.structured_content.unwrap()["error"],
+            "invalid_request"
+        );
+        let call = json!({"from": "project", "to": "work", "plan": plan, "batch_id": "r1"});
+        let applied = writer
+            .rename_tag(tags_request(call.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(applied["status"], "applied", "{applied}");
+        assert_eq!(
+            std::fs::read_to_string(&note).unwrap(),
+            "\u{feff}---\r\ntags: [work]\r\n---\r\nŽluťoučký #work/x `#project`\r\n"
+        );
+        let resent = writer
+            .rename_tag(tags_request(call))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(resent, applied);
+        let stale = writer
+            .rename_tag(tags_request(json!({
+                "from": "work", "to": "x", "plan": plan, "batch_id": "r2"})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(stale["reason"], "tags_changed");
+    }
 }
