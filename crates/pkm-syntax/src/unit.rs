@@ -49,7 +49,7 @@ pub struct UnitData {
 pub fn unit_data(source: &str, tree: &Tree, range: Range<usize>) -> UnitData {
     let inline = render(source, tree, range.clone());
     let cells = table_cells(source, tree, range.clone());
-    let aligns = table_aligns(tree, range);
+    let aligns = table_aligns(source, tree, range);
     UnitData {
         inline,
         cells,
@@ -251,25 +251,29 @@ fn push_text(out: &mut Vec<Inline>, text: &str) {
     }
 }
 
-fn table_aligns(tree: &Tree, range: Range<usize>) -> Vec<Option<String>> {
-    let table = tree.nodes().find(|id| {
-        tree.kind(*id) == Kind::Table
-            && tree.range(*id).start <= range.start
-            && tree.range(*id).end >= range.end
+fn table_aligns(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Option<String>> {
+    let delimiter = tree.nodes().find(|id| {
+        tree.kind(*id) == Kind::TableDelimiter
+            && tree.range(*id).start >= range.start
+            && tree.range(*id).end <= range.end
     });
-    let Some(table) = table else {
+    let Some(delimiter) = delimiter else {
         return Vec::new();
     };
-    tree.detail(table)
-        .map(|detail| {
-            detail
-                .split(',')
-                .map(|alignment| {
-                    (!alignment.is_empty()).then(|| alignment.to_owned())
-                })
-                .collect()
+    let raw = &source[tree.range(delimiter)];
+    raw.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(|cell| {
+            let cell = cell.trim();
+            match (cell.starts_with(':'), cell.ends_with(':')) {
+                (true, true) => Some("center".to_owned()),
+                (true, false) => Some("left".to_owned()),
+                (false, true) => Some("right".to_owned()),
+                _ => None,
+            }
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 fn table_cells(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Vec<Cell>> {

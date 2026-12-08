@@ -478,22 +478,7 @@ fn classify(value: &NodeValue, raw: &str) -> (Kind, Option<String>) {
         N::BlockQuote => (Kind::Quote, None),
         N::Callout(callout) => (Kind::Callout, Some(callout.callout_type.clone())),
         N::CalloutTitle => (Kind::CalloutTitle, None),
-        N::Table(table) => (
-            Kind::Table,
-            Some(
-                table
-                    .alignments
-                    .iter()
-                    .map(|alignment| match alignment {
-                        comrak::nodes::TableAlignment::None => "",
-                        comrak::nodes::TableAlignment::Left => "left",
-                        comrak::nodes::TableAlignment::Center => "center",
-                        comrak::nodes::TableAlignment::Right => "right",
-                    })
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ),
-        ),
+        N::Table(_) => (Kind::Table, None),
         N::TableRow(_) => (Kind::TableRow, None),
         N::TableCell => (Kind::TableCell, None),
         N::CodeBlock(code) if code.fenced && code.closed => (Kind::Fence, Some(code.info.clone())),
