@@ -861,7 +861,20 @@ only, and `aligns` comes from the delimiter line after the header row, which
 the tree keeps inside the table range. The shared `Unit` type in
 `packages/ui/src/units.ts` declares the three fields.
 
-The preview itself still renders with the old TypeScript `inline` and
-`tableCells` functions; switching it over, the parity harness, the timing
-and payload measurements, and the screenshots are the next part of this
-step. Nothing visible changes yet.
+The preview now renders from `unit.inline`, `unit.cells`, and `unit.aligns`;
+the old TypeScript `inline` and `tableCells` remain only for the parity
+harness (`scripts/preview_parity.mjs`, run by `web_checks.sh`). It compares
+1604 units from the web fixtures and a 200-note synthetic corpus and records
+every difference in `preview-parity.json`. The 401 differences are two
+classes, both where the old path is wrong: a pipe inside a code span in a
+table cell (the old splitter invents an extra cell; the tree row matches the
+header) and a link target with parentheses (`[x](a(b).md)`; the old path
+truncates the href to `a(b`). The tree once kept `> ` markers as quote text;
+that was a tree bug, now fixed and guarded by a parity assertion. The
+remaining one-off difference is a fixture paragraph whose raw control bytes
+the old path normalised; the tree keeps them.
+
+No screenshots: the desktop-check container is gone and the CI desktop job
+is the visual gate. Payload: each unit carries only its own spans and cells;
+the units call stays one request per note. Render timing and payload sizes
+are measured next.

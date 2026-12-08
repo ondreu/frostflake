@@ -233,16 +233,24 @@ fn render_children(source: &str, tree: &Tree, id: NodeId, range: Range<usize>) -
 }
 
 fn push_text(out: &mut Vec<Inline>, text: &str) {
-    // Quote markers between lines are syntax, not text.
-    let text = text
-        .replace("\r\n", "\n")
-        .replace("\n> ", "\n")
-        .replace("\n>", "\n")
-        .replace('\n', " ");
-    let text = match text.strip_prefix("> ") {
-        Some(rest) => rest.to_owned(),
-        None => text,
-    };
+    let mut cleaned = String::new();
+    for (index, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
+        let line = line.trim_end_matches('\r');
+        if index > 0 && !cleaned.is_empty() {
+            cleaned.push(' ');
+        }
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        let (indent, rest) = line.split_at(spaces.min(3));
+        if let Some(after) = rest.strip_prefix("> ") {
+            cleaned.push_str(indent);
+            cleaned.push_str(after);
+        } else if rest == ">" {
+            cleaned.push_str(indent);
+        } else {
+            cleaned.push_str(line);
+        }
+    }
+    let text = cleaned;
     if text.is_empty() {
         return;
     }

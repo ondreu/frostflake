@@ -12,6 +12,7 @@ cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
 [[ -d apps/web/node_modules ]] || npm --prefix apps/web ci --no-audit --no-fund
 npm --prefix apps/web run build
 node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
+node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
 node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
 node scripts/web_sync.mjs target/debug "$@"
 node scripts/web_sync.mjs target/debug --store indexeddb "$@"

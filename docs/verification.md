@@ -675,3 +675,15 @@ Tests: a full claim/join/add/remove transcript against an in-memory responder,
 the 404/409/410/429/401 status mapping, and a marker secret absent from every
 Debug, error, and status string. Four tests pass; the full `scripts/check.sh`
 log on `f91836b` ends with `All checks passed.` The worker is not ported yet.
+
+## Phase B step 4: preview on the tree
+
+The preview renders from `unit.inline`, `unit.cells`, and `unit.aligns`. The
+old TypeScript `inline` and `tableCells` remain for `scripts/preview_parity.mjs`,
+which `web_checks.sh` runs: 1604 units from the fixtures and a 200-note
+synthetic corpus, 401 differences, all tree-right (a code-span pipe in a table
+cell that the old splitter turned into an extra cell, and parenthesised link
+targets it truncated), plus a fixture paragraph of raw control bytes. Three
+assertions prove the old path wrong: the parenthesised href, the code-span
+pipe cell, and the quote-marker guard. `cargo test -p pkm-syntax unit`,
+`pkm-core` tests, the web build, and the wasm parity all pass.

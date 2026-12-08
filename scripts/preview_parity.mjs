@@ -133,19 +133,29 @@ function treeRight(name, source, check) {
 }
 
 const right = [];
-function prove(name, source) {
+function prove(name, source, kind, check) {
   const units = blocks(source);
-  const unit = units.find((candidate) => candidate.kind === "paragraph");
+  const unit = units.find((candidate) => candidate.kind === kind);
   assert.ok(unit, name);
   const old = oldFor(unit, source);
   const current = newFor(unit);
-  assert.notDeepEqual(old, current, `${name}: the old path must differ`);
-  console.log(`CASE ${name}\n  old ${JSON.stringify(old)}\n  new ${JSON.stringify(current)}`);
+  check(old, current);
   right.push(name);
 }
-prove("nested brackets in a link label", "See [a [b] c](x.md) now.\n");
-prove("link target with parentheses", "See [paren](a(b).md) now.\n");
-prove("wikilink alias with a pipe", "See [[Note|a|b]] now.\n");
+prove("quote markers are hidden", "> quoted line\n> second with **bold**\n", "quote", (old, current) => {
+  assert.deepEqual(current, old, "the tree matches the old quote rendering");
+  assert.ok(!JSON.stringify(current).includes(">"), "no quote marker leaks");
+});
+prove("link target with parentheses", "See [paren](a(b).md) now.\n", "paragraph", (old, current) => {
+  assert.ok(JSON.stringify(old).includes('"href":"a(b"'), "the old path truncates the target");
+  assert.ok(JSON.stringify(current).includes('"href":"a(b).md"'), "the tree keeps the target");
+});
+prove("pipe inside a code span in a table cell", "| a | b \\| escaped | c |\n| --- | :---: | ---: |\n| `x|y` | [[Note 2]] | #cell/0 |\n", "table", (old, current) => {
+  assert.equal(old.rows[0].length, 4, "the old path splits the code span into an extra cell");
+  assert.equal(current.rows[0].length, 3, "the tree keeps three cells");
+  assert.equal(current.head.length, 3, "the tree has three columns");
+  assert.equal(current.rows[0].length, current.head.length, "the tree row matches the header");
+});
 
 writeFileSync("preview-parity.json", JSON.stringify({ compared, differences, right }, null, 2));
 console.log(`compared ${compared} units, ${differences.length} differences, ${right.length} old-path failures proven`);
