@@ -235,14 +235,34 @@ variant holds only public state and, where needed, a `PakeJoiner`,
 ```text
 build_request(&SetupState) -> HttpRequest { method, path, headers, body }
 handle_response(&mut SetupState, status: u16, headers, body) -> Next
-enum Next { Request(HttpRequest), Done(SetupResult), Failed(SetupError) }
+enum Next {
+    Request(HttpRequest),
+    Wait { after: Duration, then: HttpRequest },
+    NeedApproval { name: String, fingerprint: String },
+    Done(SetupResult),
+    Failed(SetupError),
+}
 ```
 
-`HttpRequest` and `SetupError` carry no secret in their Debug output. The
+`HttpRequest` and `SetupError` carry no secret in their Debug output. In
+particular, `Authorization: Bearer …` and `X-Pairing-Secret: …` header values
+are redacted, and no request, error, status, or state Debug string contains a
+token, key, code, or envelope secret. The
 state machine maps 404/409/410/429/401/403 exactly as today
 (`NoSlot`/`PairingExpired`, `PairingBusy`, `PairingExpired`, `TooMany`,
 `Revoked`). Status text is plain and never includes a code, token, key, or
 response body.
+
+Waiting is part of the core: mailbox polling returns `Next::Wait` with the
+same native cadence and backoff, so both drivers only sleep (native
+`thread::sleep`, WASM `setTimeout`). After the joiner's key arrives the member
+returns `NeedApproval { name, fingerprint }`; `state.approve()` or
+`state.refuse()` is the explicit UI event, and refusing cancels the slot as it
+does today.
+
+Randomness and time are injected: the core takes `&mut impl CryptoRngCore`
+for PAKE and code creation, and `now` wherever expiry matters, so the
+transcript test is deterministic.
 
 The PAKE machines plug in directly: `PakeJoiner::start/step` and
 `PakeHost::start/step` produce the mailbox frames, and `Pake::seal/open`
