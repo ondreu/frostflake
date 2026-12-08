@@ -713,11 +713,8 @@ pub fn blocks_json(source: &str) -> String {
             ),
             None => "null".into(),
         };
-        let data = pkm_syntax::unit::unit_data(
-            source,
-            &tree,
-            block.content_start..block.content_end,
-        );
+        let data =
+            pkm_syntax::unit::unit_data(source, &tree, block.content_start..block.content_end);
         let inline = serde_json::to_string(&data.inline).unwrap_or_else(|_| "[]".into());
         let cells = serde_json::to_string(&data.cells).unwrap_or_else(|_| "[]".into());
         let aligns = serde_json::to_string(&data.aligns).unwrap_or_else(|_| "[]".into());

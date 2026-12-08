@@ -73,10 +73,7 @@ fn render(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Inline> {
     // Keep the outermost tokens; nested ones render through their parent.
     let mut top: Vec<(usize, usize, NodeId)> = Vec::new();
     for (start, end, id) in spans {
-        if top
-            .last()
-            .is_some_and(|(_, last_end, _)| start < *last_end)
-        {
+        if top.last().is_some_and(|(_, last_end, _)| start < *last_end) {
             continue;
         }
         top.push((start, end, id));
@@ -266,7 +263,11 @@ fn table_aligns(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Option<St
         return Vec::new();
     };
     let after = &source[tree.range(header).end..range.end];
-    let Some(delimiter) = after.split_once('\n').map(|(_, rest)| rest).and_then(|rest| rest.lines().next()) else {
+    let Some(delimiter) = after
+        .split_once('\n')
+        .map(|(_, rest)| rest)
+        .and_then(|rest| rest.lines().next())
+    else {
         return Vec::new();
     };
     delimiter
@@ -293,7 +294,10 @@ fn table_cells(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Vec<Cell>>
             continue;
         }
         let mut cells = Vec::new();
-        for cell in tree.children(id).filter(|cell| tree.kind(*cell) == Kind::TableCell) {
+        for cell in tree
+            .children(id)
+            .filter(|cell| tree.kind(*cell) == Kind::TableCell)
+        {
             let cell = tree.range(cell);
             let begin = source[cell.clone()]
                 .find(|character: char| !character.is_whitespace())
@@ -335,7 +339,12 @@ mod unit_tests {
                 _ => "other",
             })
             .collect();
-        assert_eq!(kinds, ["text", "strong", "text", "code", "text", "wikilink", "text", "tag", "text"]);
+        assert_eq!(
+            kinds,
+            [
+                "text", "strong", "text", "code", "text", "wikilink", "text", "tag", "text"
+            ]
+        );
     }
 
     #[test]
