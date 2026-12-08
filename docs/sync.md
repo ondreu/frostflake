@@ -257,6 +257,214 @@ the scan is a safety net there.
 - Unencrypted vaults (explicit opt-out) use the same protocol with a null
   cipher, so the server can later offer web access without a key.
 
+## Vault-key rotation (server path)
+
+Status: design and protocol/storage part 1, December 8, 2026. The rotation
+job that re-encrypts heads and retires an old key is part 2.
+
+The mesh deliberately needs no vault-key rotation (`docs/p2p.md`, **Removal
+without key rotation**). The server path is different: the server stores
+ciphertext for devices that may no longer be members, so removing a device must
+make future ciphertext unreadable to it. This section defines key epochs for
+that path. It does not change mesh membership or the mesh's signed log.
+
+### Epochs
+
+- A **key epoch** is a 128-bit identifier, written as 32 lowercase hex digits.
+  Epoch `0000…0000` is the legacy epoch used by existing vaults and versions
+  that predate this protocol. A new epoch is a random 128-bit candidate; it is
+  not a counter and no clock is involved in choosing or ordering it.
+- Every `Version` carries `key_epoch`. A version's metadata record and every
+  blob it names are sealed under that epoch's key. A blob's associated data
+  binds the epoch as well as the vault, file, version, and chunk, so a blob
+  cannot be moved between epochs.
+- `Source` (the earlier version whose chunks back an inherited rename) carries
+  its own `key_epoch`, because a rename can inherit content encrypted under an
+  older epoch.
+- A vault has a **current epoch** and a chain of canonical epochs. The legacy
+  epoch is the root. A client holds a `KeyRing`: all epoch keys it has been
+  given, plus the current epoch for new writes. It can open any version whose
+  epoch is in the ring.
+- A new device receives the whole keyring in its pairing envelope (the
+  existing per-device sealed envelope becomes version 2). It can read history
+  under old epochs and the current epoch, but it cannot read an epoch that did
+  not wrap a key to it. This is also how a device that joins after a rotation
+  can read history without receiving a key it was not approved for.
+
+### Publishing an epoch
+
+The new key is generated on a remaining device that holds the current epoch.
+It is never sent to the server in plaintext.
+
+1. The rotating device generates a random 32-byte epoch key and a random
+   128-bit candidate epoch id.
+2. For every remaining device, it wraps the epoch key to that device's
+   long-term wrapping public key. The wrapping is an X25519
+   ephemeral-static exchange, HKDF-SHA-256 with a distinct info label, and
+   XChaCha20-Poly1305; the server stores only the opaque sealed bytes. The
+   existing pairing exchange registers the device public key and delivers the
+   initial keyring. A device that predates wrapping keys must re-pair before it
+   can receive a rotated epoch.
+3. The rotating device also wraps the epoch key to the recovery public key, so
+   the recovery kit can read a vault after all ordinary devices are lost. The
+   recovery public key is derived from the kit seed and stored with the vault's
+   public metadata; the private half never leaves the kit. This design keeps the
+   recovery kit useful after rotation instead of tying it to the legacy key.
+4. It calls `POST /v1/vaults/{vault}/epochs` with
+   `{epoch, parent, wraps}`. The server validates that the caller is a member,
+   that `parent` is canonical (or the legacy root), and that `wraps` contains
+   exactly one device wrap for every active device, plus at most one recovery
+   wrap. The transaction writes the epoch and all wraps together; a retry of
+   the same epoch id is idempotent and must carry the same wraps.
+5. `GET /v1/vaults/{vault}/epochs` returns canonical epochs and, for the calling
+   device, its own wrap. A device with no wrap for an epoch sees the epoch id
+   but no key; it cannot fetch that epoch's blobs.
+
+The server never unwraps a key and never re-encrypts content.
+
+### Concurrent publishes and the tie-break
+
+Two remaining devices can start at the same time. Both generate different epoch
+ids and both may publish under the same parent. The server settles this inside
+one transaction:
+
+- candidates for one parent are ordered by their 128-bit epoch id,
+  lexicographically; the lowest id is canonical;
+- a lower late candidate replaces a higher canonical candidate if no version
+  has yet been written under the higher one; an epoch is published before any
+  head is written, so the normal rotation order makes this safe;
+- a higher late candidate receives `lost` with the canonical id and must not
+  write under its key; its generated key and any uploaded ciphertext are
+  discarded and garbage-collected;
+- the same epoch id with different wraps is invalid, never silently merged.
+
+No clock, device name, arrival order, or server time decides the winner. A
+crash after the publish leaves the epoch canonical; restarting the same client
+retries the same id and resumes. A crash after a head was written under the
+winner is resumed by part 2, which compares the head's epoch and parent rather
+than guessing. Tests in part 1 cover the tie, a reverse-order publish, and a
+reopen-and-retry.
+
+### Head re-encryption and retirement
+
+Part 2 performs the actual move:
+
+1. For each file, read the current head under its old epoch. Write a new head
+   version with the same path, parent, and bytes, sealed under the new epoch.
+   `parent` is the old head, so history is preserved and compare-and-swap still
+   rejects a concurrent edit. A concurrent edit wins normally and is re-read by
+   the rotation job.
+2. Keep old blobs and old versions until every new head is durable. A crash
+   after some heads is harmless: on resume, a head already under the new epoch
+   is skipped; a head still under the old epoch is retried from its current
+   parent. The job is idempotent by `(file_id, head_version, epoch)`.
+3. Re-encrypt only heads. Historical versions stay under their original epochs
+   and remain readable by any member whose keyring contains those epochs. The
+   recovery kit can read them if it has the old epoch wraps.
+4. Once every new head is durable and the server's head set has no old-epoch
+   head, the old epoch key may be retired from new pairing envelopes. Old
+   blobs can be garbage-collected only under the existing retention rules for
+   history and rewinds; the old versions must remain readable while history
+   keeps them. An epoch is never deleted while any version referencing it is
+   retained.
+5. The server records the completed epoch but learns no key. The client UI
+   shows “key rotation complete” only after the head check passes; until then
+   it shows “rotation pending” and continues to serve the old epoch.
+
+### Rotation pending and availability
+
+If no remaining device is online, no one can generate and wrap a new epoch.
+The removed device's token is still revoked immediately, so it cannot fetch
+new ciphertext; however, the old key remains valid for old blobs it already
+holds, and future head replication cannot be protected until a remaining device
+completes rotation. The vault therefore shows **rotation pending** and does not
+claim the removal guarantee yet. A web session ended while the phone is offline
+has the same state. The server must never claim an epoch was retired just
+because it accepted a publish; only the head check above does.
+
+Daily web sessions and frequent device changes are batched: a vault allows at
+most one epoch publish per five minutes and a small daily cap (for example five
+per day). If several removals or session ends arrive together, one rotation
+covers all of them. A rate-limited request stays pending and is retried; it does
+not silently skip rotation. The cap is a denial-of-service guard, not an
+excuse to rotate per tab.
+
+### What the server learns
+
+The server already sees file counts, bucketed sizes, version counts, device
+ids, and request timing. Rotation adds: the number of epochs, which device
+published each, how many wrapped keys, wrap sizes (padded to a coarse bucket),
+when a device fetched its wraps, and when heads were re-encrypted. It does not
+learn epoch keys, note text, paths, or the recovery seed. The number and timing
+of rotations can correlate with device removals and work sessions; the UI and
+guide should state that metadata remains visible.
+
+### Recovery kit and history
+
+- The kit's legacy derived server key remains the epoch-root key for vaults
+  created before this design. New epochs also wrap to the kit's recovery public
+  key, so a future recovery can read every retained epoch.
+- A fresh recovery file is not required for every rotation; the same kit wraps
+  each new epoch. If the kit is lost, the remaining devices still hold their
+  current epoch keys, but recovery of an old epoch after all devices are lost
+  is impossible. The UI keeps the existing warning.
+- History and rewinds expose old versions under old epochs. A member can read
+  them only with the old epoch key; a newly paired device receives old epoch
+  wraps in its v2 pairing envelope (or fetches them before reading history). A
+  removed device that already copied old blobs can still read those copies; no
+  rotation can erase that. It cannot fetch them again, and it cannot read any
+  epoch wrapped without it.
+- A server restored from an older backup may have a different epoch chain. The
+  existing rewind path rebuilds from heads; the client must verify that each
+  head's epoch is in its keyring and stop with a clear “missing epoch key”
+  error rather than writing. Epoch rows and wraps are part of the same backup
+  snapshot as versions and blobs.
+
+### Mesh vaults that also use the server
+
+Mesh membership and server epochs are independent. A mesh-only vault has no
+server content key and no rotation. A bridge that runs both uses the mesh's
+existing membership rules for mesh peers and the epoch rules here for the
+server replica. Removing a device from the mesh alone does not rotate the
+server key; removing its server token does. Removing a device that has both
+roles should do both, and both must finish before the UI says “removed”. An
+epoch never appears in the mesh's signed log, and mesh peers never need the
+server epoch key.
+
+### Protocol version
+
+The key epoch changes the wire format of every version and blob binding, and a
+client that ignores it would write unreadable data. The protocol version is
+bumped from 1 to 2:
+
+- `Push` carries `protocol: 2`; the server rejects a push with an older
+  protocol with `invalid / outdated_client` and never applies it.
+- New versions carry `key_epoch`; an older client would fail closed at the
+  envelope, but the explicit push refusal makes the failure a clear upgrade
+  message instead of a decryption error.
+- The HTTP API may additionally return `426 upgrade_required` for data
+  endpoints when the vault has a non-legacy epoch and the client did not send
+  the v2 protocol header. The part-1 implementation uses the `Push` field and
+  tests the refusal; the header is a deployment hardening step.
+
+### Part 1 scope
+
+Part 1 adds the epoch and wrapped-key types, the server tables and publish/list
+endpoints, epoch-aware blob access, and client keyrings with version/blob
+opening under any held epoch. It does not re-encrypt heads, generate wraps in
+the UI, or retire keys. Its tests are:
+
+- a member with a two-epoch keyring opens an old-epoch and a new-epoch version
+  byte for byte; a member with only the old key cannot open the new one;
+- an active-but-unwrapped device receives no new-epoch wrap and cannot fetch a
+  new-epoch blob; a revoked token cannot authenticate at all;
+- two publishes for one parent settle on the lowest epoch id, in either arrival
+  order;
+- a server restart between publish and retry returns the same epoch and wraps
+  without duplicating them;
+- a `Push` with protocol 1 is refused with `outdated_client`, while protocol 2
+  is accepted.
+
 ## Clients by platform
 
 - **Linux and Windows desktop.** The sync client runs in the Tauri process.
