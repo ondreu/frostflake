@@ -209,3 +209,57 @@ fn a_higher_candidate_after_the_winner_is_lost() {
     assert_eq!(epochs.epochs.len(), 1);
     assert_eq!(epochs.epochs[0].epoch, low);
 }
+
+fn tombstone(epoch: KeyEpoch) -> Push {
+    Push::new(vec![Version {
+        version_id: VersionId::random().unwrap(),
+        file_id: FileId::random().unwrap(),
+        key_epoch: epoch,
+        parent: None,
+        group: None,
+        content: Content::Tombstone,
+        metadata: String::new(),
+    }])
+}
+
+/// The race two concurrent rotations ran into in CI on December 8: a lower
+/// epoch displaces an accepted one before any version uses it. The displaced
+/// rotation's pushes must be refused, and its retry must learn the winner.
+#[test]
+fn a_displaced_epoch_takes_no_versions_and_reports_the_winner() {
+    let world = World::new();
+    let (a, _) = world.device("Laptop");
+    let (b, _) = world.device("Phone");
+    let low = KeyEpoch::from_bytes([2; 16]);
+    let high = KeyEpoch::from_bytes([3; 16]);
+    let both = wraps(&[a, b]);
+    assert_eq!(
+        publish(&world, a, high, both.clone()),
+        EpochPublishResult::Accepted { epoch: high }
+    );
+    assert_eq!(
+        publish(&world, b, low, both.clone()),
+        EpochPublishResult::Accepted { epoch: low }
+    );
+    // A still holds the displaced epoch: its push is refused.
+    assert!(matches!(
+        world.store.push(world.vault, a, &tombstone(high)).unwrap(),
+        PushResult::Invalid { ref reason } if reason == "epoch_not_current"
+    ));
+    // A's retried publish reports the winner instead of accepting again.
+    assert_eq!(
+        publish(&world, a, high, both.clone()),
+        EpochPublishResult::Lost { canonical: low }
+    );
+    assert!(matches!(
+        world.store.push(world.vault, a, &tombstone(low)).unwrap(),
+        PushResult::Accepted { .. }
+    ));
+    // Once the winner holds a version, an even lower late candidate loses
+    // instead of failing.
+    let lower = KeyEpoch::from_bytes([1; 16]);
+    assert_eq!(
+        publish(&world, b, lower, both),
+        EpochPublishResult::Lost { canonical: low }
+    );
+}

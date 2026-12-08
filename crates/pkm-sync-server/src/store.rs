@@ -812,9 +812,28 @@ impl Store {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        if let Some((parent, _)) = existing {
+        if let Some((parent, canonical)) = existing {
             if parent.as_deref() != publish.parent.map(|parent| parent.to_string()).as_deref() {
                 return Err(StoreError::InvalidEpoch);
+            }
+            if canonical != 1 {
+                // A lower epoch displaced this one; report the winner.
+                let winner: Option<String> = transaction
+                    .query_row(
+                        "SELECT epoch FROM epochs
+                         WHERE vault_id = ?1 AND canonical = 1
+                           AND ((parent IS NULL AND ?2 IS NULL) OR parent = ?2)
+                         ORDER BY epoch LIMIT 1",
+                        params![vault.to_string(), parent],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let winner: KeyEpoch = winner
+                    .ok_or(StoreError::InvalidEpoch)?
+                    .parse()
+                    .map_err(|_| StoreError::InvalidEpoch)?;
+                transaction.commit()?;
+                return Ok(EpochPublishResult::Lost { canonical: winner });
             }
             let stored: Vec<(String, String)> = {
                 let mut statement = transaction.prepare(
@@ -866,7 +885,9 @@ impl Store {
                 |row| row.get(0),
             )?;
             if versions > 0 {
-                return Err(StoreError::InvalidEpoch);
+                // The winner is already in use, so it stays canonical.
+                transaction.commit()?;
+                return Ok(EpochPublishResult::Lost { canonical: winner });
             }
             transaction.execute(
                 "UPDATE epochs SET canonical = 0 WHERE vault_id = ?1 AND epoch = ?2",
@@ -1247,6 +1268,27 @@ impl Store {
         }
         let mut database = self.database();
         let transaction = database.transaction()?;
+        // A version goes in only under the initial epoch or a canonical one,
+        // checked in the push's own transaction: a rotation that lost the
+        // epoch race to a lower epoch must not write heads nobody else can
+        // open (the winner's publish clears `canonical` in its transaction).
+        for version in &push.versions {
+            if version.key_epoch.is_initial() {
+                continue;
+            }
+            let canonical: Option<i64> = transaction
+                .query_row(
+                    "SELECT canonical FROM epochs WHERE vault_id = ?1 AND epoch = ?2",
+                    params![vault.to_string(), version.key_epoch.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if canonical != Some(1) {
+                return Ok(PushResult::Invalid {
+                    reason: "epoch_not_current".into(),
+                });
+            }
+        }
         let mut sequence = sequence(&transaction, vault)?;
 
         // A repeated push returns its earlier result.

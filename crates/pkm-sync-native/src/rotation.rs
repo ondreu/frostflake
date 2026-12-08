@@ -196,13 +196,22 @@ async fn plaintext<H: Http>(
         .map_err(Into::into)
 }
 
+/// How one head's push ended.
+enum Pushed {
+    Done,
+    /// Another device published a newer version of the file.
+    HeadMoved,
+    /// Another device's rotation won the epoch; adopt it and go on.
+    EpochLost,
+}
+
 async fn rotate_head<H: Http>(
     transport: &ApiTransport<H>,
     vault: VaultId,
     ring: &KeyRing,
     head: &pkm_sync::Sequenced,
     epoch: KeyEpoch,
-) -> Result<bool, SyncError> {
+) -> Result<Pushed, SyncError> {
     let metadata = open_metadata(ring, vault, &head.version)?;
     let bytes = plaintext(transport, vault, ring, head).await?;
     let new_id = VersionId::random().map_err(state)?;
@@ -244,7 +253,7 @@ async fn rotate_head<H: Http>(
     let mut push = Push::new(vec![version]);
     loop {
         match transport.push(&push).await? {
-            PushResult::Accepted { .. } => return Ok(true),
+            PushResult::Accepted { .. } => return Ok(Pushed::Done),
             PushResult::MissingBlobs { blobs: missing } => {
                 for id in missing {
                     let (_, blob) = blobs
@@ -258,10 +267,34 @@ async fn rotate_head<H: Http>(
             // The head moved: a concurrent rotation or writer published a
             // new version of this file. The caller reads the heads again and
             // rotates whatever is current, so no wait is needed here.
-            PushResult::Conflict { .. } => return Ok(false),
+            PushResult::Conflict { .. } => return Ok(Pushed::HeadMoved),
+            // A lower epoch from another device's concurrent rotation
+            // displaced ours before any version used it.
+            PushResult::Invalid { reason } if reason == "epoch_not_current" => {
+                return Ok(Pushed::EpochLost);
+            }
             PushResult::Invalid { reason } => return Err(SyncError::Invalid(reason)),
         }
     }
+}
+
+/// Publishes the checkpoint's epoch (or adopts the winner) and returns a
+/// ring whose current epoch is the checkpoint's.
+async fn open_ring<H: Http>(
+    transport: &ApiTransport<H>,
+    wrapping: &WrappingKey,
+    initial: &VaultKey,
+    store: &FileStateStore,
+    checkpoint: &mut RotationCheckpoint,
+) -> Result<KeyRing, SyncError> {
+    let mut ring = publish(transport, wrapping, initial, store, checkpoint).await?;
+    save(store, checkpoint)?;
+    // The key belongs in the ring even if `publish` had to recover it.
+    let key = key_from_hex(&checkpoint.key_hex)?;
+    ring.insert(checkpoint.epoch, key);
+    ring.set_current(checkpoint.epoch)
+        .map_err(|_| SyncError::Envelope("the rotation epoch is not open".into()))?;
+    Ok(ring)
 }
 
 /// Publishes one new epoch and re-encrypts up to `max_heads` heads. Passing
@@ -306,13 +339,7 @@ pub async fn rotate<H: Http>(
             done: true,
         });
     }
-    let mut ring = publish(transport, wrapping, &initial, store, &mut checkpoint).await?;
-    save(store, &checkpoint)?;
-    // The key belongs in the ring even if `publish` had to recover it.
-    let key = key_from_hex(&checkpoint.key_hex)?;
-    ring.insert(checkpoint.epoch, key);
-    ring.set_current(checkpoint.epoch)
-        .map_err(|_| SyncError::Envelope("the rotation epoch is not open".into()))?;
+    let mut ring = open_ring(transport, wrapping, &initial, store, &mut checkpoint).await?;
 
     let mut rotated = 0;
     let mut skipped = 0;
@@ -347,8 +374,15 @@ pub async fn rotate<H: Http>(
                     done: false,
                 });
             }
-            if !rotate_head(transport, vault, &ring, &head, checkpoint.epoch).await? {
-                continue 'pass;
+            match rotate_head(transport, vault, &ring, &head, checkpoint.epoch).await? {
+                Pushed::Done => {}
+                Pushed::HeadMoved => continue 'pass,
+                Pushed::EpochLost => {
+                    // Publishing again reports the winner, whose key this
+                    // device holds a wrap for; later passes use it.
+                    ring = open_ring(transport, wrapping, &initial, store, &mut checkpoint).await?;
+                    continue 'pass;
+                }
             }
             checkpoint.completed.push(head.version.version_id);
             save(store, &checkpoint)?;

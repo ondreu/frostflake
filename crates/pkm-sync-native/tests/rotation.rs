@@ -405,3 +405,71 @@ fn reports_and_status_contain_no_key_material() {
     assert!(!status_text.to_lowercase().contains("key_hex"));
     assert!(!status_text.contains(&"9".repeat(64)));
 }
+
+/// A rotation whose epoch is displaced by another device's lower epoch
+/// before any version uses it adopts the winner instead of writing heads
+/// under an epoch no other device can open (CI, December 8).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rotation_that_loses_the_epoch_race_adopts_the_winner() {
+    let fixture = Fixture::new(2).await;
+    let root_a = tempfile::tempdir().unwrap();
+    let state_a = FileStateStore::open(root_a.path()).unwrap();
+    // A publishes its random epoch and stops before the first head.
+    let first = fixture.rotate(&fixture.a, &state_a, Some(0));
+    assert!(!first.done);
+    // B publishes the lowest possible epoch with real wraps for every device.
+    let mut low = [0u8; 16];
+    low[15] = 1;
+    let low = KeyEpoch::from_bytes(low);
+    assert!(low < first.epoch);
+    let key = VaultKey::generate().unwrap();
+    let wraps = [&fixture.a, &fixture.b, &fixture.c]
+        .iter()
+        .map(|device| pkm_sync::WrappedKey {
+            device: device.id,
+            sealed: fixture
+                .b
+                .wrapping
+                .wrap_for(&device.wrapping.public_hex(), low, key.as_bytes())
+                .unwrap(),
+        })
+        .collect();
+    let published = fixture
+        .server
+        .store()
+        .publish_epoch(
+            fixture.vault,
+            fixture.b.id,
+            &pkm_sync::EpochPublish {
+                epoch: low,
+                parent: None,
+                wraps,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        published,
+        pkm_sync::EpochPublishResult::Accepted { epoch: low }
+    );
+    // A resumes: its push under the displaced epoch is refused, it adopts
+    // B's epoch, and every head ends under it, readable by B.
+    let report = fixture.rotate(&fixture.a, &state_a, None);
+    assert!(report.done);
+    assert_eq!(report.epoch, low);
+    let heads = fixture.server.store().heads(fixture.vault).unwrap();
+    assert_eq!(heads.heads.len(), 2);
+    let ring_b = fixture.keyring(&fixture.b);
+    let transport_b = fixture.transport(&fixture.b);
+    for head in &heads.heads {
+        assert_eq!(head.version.key_epoch, low);
+        let Content::Chunks { blobs } = &head.version.content else {
+            panic!("not chunks")
+        };
+        let sealed: Vec<_> = blobs
+            .iter()
+            .map(|id| futures_executor::block_on(transport_b.get_blob(*id, low)).unwrap())
+            .collect();
+        let bytes = open_content(&ring_b, fixture.vault, &head.version, &sealed).unwrap();
+        assert!(bytes.starts_with(b"note "), "{bytes:?}");
+    }
+}
