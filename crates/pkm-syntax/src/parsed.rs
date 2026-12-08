@@ -22,6 +22,10 @@ impl Parsed {
         }
     }
 
+    pub(crate) fn from_parts(source: String, tree: Tree) -> Self {
+        Self { source, tree }
+    }
+
     pub fn source(&self) -> &str {
         &self.source
     }
