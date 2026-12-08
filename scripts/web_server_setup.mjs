@@ -166,6 +166,13 @@ const server = await (async () => {
 const browser = await playwright.chromium.launchPersistentContext(join(workspace, "profile"));
 const page = await browser.newPage();
 const consoleErrors = [];
+// Device-list reads from the browser (worker fetches included). An approval
+// once triggered a render loop that read the list about 34,000 times in one
+// run and starved the settings read after a reload (December 8).
+let deviceReads = 0;
+browser.on("request", (request) => {
+  if (request.method() === "GET" && /\/v1\/vaults\/[^/]+\/devices$/.test(new URL(request.url()).pathname)) deviceReads += 1;
+});
 page.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
 let joined;
 
@@ -237,6 +244,11 @@ try {
   }
   await page.getByRole("button", { name: "Add Laptop" }).click();
   await page.waitForTimeout(3000);
+  const readsAfterApproval = deviceReads;
+  await page.waitForTimeout(3000);
+  assert.ok(deviceReads - readsAfterApproval <= 3,
+    `the device list was read ${deviceReads - readsAfterApproval} times in 3 s after the approval (a render loop)`);
+  assert.ok(readsAfterApproval <= 10, `the device list was read ${readsAfterApproval} times by the approval`);
   const names = await page.locator(".server-devices .device-name").allTextContents();
   assert.ok(names.includes("Laptop"), `device list after approval: ${JSON.stringify(names)}`);
   if (joinProcess.exitCode !== null) {

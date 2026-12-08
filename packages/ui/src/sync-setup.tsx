@@ -446,9 +446,17 @@ export function ServerAddDevice({ host, onAdded }: { host: SyncSetupHost; onAdde
   const [status, setStatus] = useState<ServerPairingStatus | null>(null);
   const [message, setMessage] = useState("");
   const [, tick] = useState(0);
+  // Call onAdded once per approval. With `onAdded` in the dependencies, a
+  // parent passing a new closure each render re-ran this effect for as long
+  // as the state stayed "added": the parent's refresh re-rendered it, which
+  // made a new closure, and so on, flooding the setup worker with device
+  // reads (about 34,000 per check run) until a reload's settings read
+  // starved (December 8).
+  const onAddedRef = useRef(onAdded);
+  onAddedRef.current = onAdded;
   useEffect(() => {
-    if (status?.state === "added") onAdded?.();
-  }, [status?.state, onAdded]);
+    if (status?.state === "added") onAddedRef.current?.();
+  }, [status?.state]);
   useEffect(() => {
     let live = true;
     const poll = () => host.serverPairing().then((next) => live && setStatus(next), () => {});
