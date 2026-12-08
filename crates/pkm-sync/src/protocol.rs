@@ -417,7 +417,8 @@ mod tests {
     fn splits_large_files_into_ordered_full_chunks() {
         let (keys, vault, file, version_id) = ids();
         let bytes: Vec<u8> = (0..CHUNK_SIZE * 2 + 10).map(|i| (i % 253) as u8).collect();
-        let blobs = seal_content(&keys, vault, file, version_id, KeyEpoch::INITIAL, &bytes).unwrap();
+        let blobs =
+            seal_content(&keys, vault, file, version_id, KeyEpoch::INITIAL, &bytes).unwrap();
         assert_eq!(blobs.len(), 3);
         let version = Version {
             version_id,

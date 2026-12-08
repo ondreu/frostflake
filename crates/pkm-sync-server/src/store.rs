@@ -1119,7 +1119,10 @@ impl Store {
 
     /// Legacy helper for tests.
     pub fn missing_blobs(&self, vault: VaultId, blobs: &[BlobId]) -> Result<Vec<BlobId>> {
-        let pairs: Vec<_> = blobs.iter().map(|blob| (*blob, KeyEpoch::INITIAL)).collect();
+        let pairs: Vec<_> = blobs
+            .iter()
+            .map(|blob| (*blob, KeyEpoch::INITIAL))
+            .collect();
         Ok(self
             .missing_blobs_for(vault, None, &pairs)?
             .into_iter()
@@ -1481,4 +1484,3 @@ fn head_of(transaction: &Transaction<'_>, vault: VaultId, file: FileId) -> Resul
     .pop()
     .ok_or(StoreError::NotFound)
 }
-

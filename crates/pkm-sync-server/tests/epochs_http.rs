@@ -3,9 +3,7 @@
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-use pkm_sync::{
-    EpochPublish, EpochPublishResult, KeyEpoch, VaultId, WrappedKey,
-};
+use pkm_sync::{EpochPublish, EpochPublishResult, KeyEpoch, VaultId, WrappedKey};
 use pkm_sync_server::{
     api::{Server, router},
     store::Store,
@@ -147,5 +145,4 @@ async fn epoch_endpoints_publish_and_list_over_http() {
     assert_eq!(listed["epochs"].as_array().unwrap().len(), 1);
     assert_eq!(listed["epochs"][0]["epoch"], epoch.to_string());
     assert!(listed["epochs"][0]["wrapped"].is_string());
-
 }

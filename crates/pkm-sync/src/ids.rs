@@ -135,7 +135,7 @@ impl KeyEpoch {
     pub const INITIAL: Self = Self([0; 16]);
 
     pub fn is_initial(self) -> bool {
-        self == Self::LEGACY
+        self == Self::INITIAL
     }
 
     pub fn random() -> Result<Self, getrandom::Error> {
