@@ -16,7 +16,7 @@ Include the full current contents of `plan.md` and `AGENTS.md` in the first mess
 
 The design draft provides a starting point. See `plan.md` for current decisions and open questions. The core is written in Rust. Desktop and MCP cover the same scenario. Consider how architectural changes affect mobile and web.
 
-Desktop and MCP both write through the shared core. Open and index external vaults read-only. Verify edits on a synthetic vault, including byte preservation outside the edited range and changes made externally. State which verification scenarios ran before marking a change complete.
+Desktop and MCP both write through the shared core. Open and index external vaults read-only. Until the user starts real use, write no migrations or backward-compatibility code for formats and protocols (user decision, December 8; see `plan.md`). Verify edits on a synthetic vault, including byte preservation outside the edited range and changes made externally. State which verification scenarios ran before marking a change complete.
 
 For Linux recovery verification, launch both clients with `--allow-write` against the same synthetic vault and point `PKM_TEST_RECOVERY_STATE` to the same private directory on the vault's filesystem. This variable enables batching and recovery together. Use the recovery ID to review the saved versions. Acknowledge only the versions that were inspected and retain the recovery files.
 
