@@ -44,12 +44,7 @@ if "pkm-share" not in source:
     override fun onWebViewCreate(webView: WebView) {
         shareWebView = webView
         super.onWebViewCreate(webView)
-        pendingShare?.let(::deliverShare)
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        readShare(intent)
+        pendingShare?.let { deliverShare(it) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -62,7 +57,7 @@ if "pkm-share" not in source:
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         if (text.isBlank()) return
         pendingShare = text
-        shareWebView?.let(::deliverShare)
+        deliverShare(text)
     }
 
     private fun deliverShare(text: String) {
@@ -79,6 +74,21 @@ if "pkm-share" not in source:
     source = source.rstrip()
     if not source.endswith("}"):
         raise SystemExit("MainActivity.kt does not end with a class brace")
+    # Tauri's template already has onCreate; call readShare from it rather
+    # than declaring a second overload.
+    if re.search(r"override fun onCreate\s*\(", source):
+        source = re.sub(
+            r"(override fun onCreate\([^)]*\)\s*\{[\s\S]*?super\.onCreate\([^)]*\))",
+            r"\1\n        readShare(intent)",
+            source,
+            count=1,
+        )
+    else:
+        methods += """\n    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        readShare(intent)
+    }
+"""
     source = source[:-1] + methods + "}\n"
     activity.write_text(source)
 print(f"share target ready: {manifest} and {activity}")

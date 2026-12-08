@@ -98,15 +98,29 @@ fi
 "$ADB" shell am start -W -n "$ACTIVITY" >/dev/null
 
 say "wait for the WebView devtools socket"
-PID=
-for _ in $(seq 1 120); do
-  PID=$("$ADB" shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r')
-  [ -n "$PID" ] && "$ADB" shell cat /proc/net/unix 2>/dev/null | grep -q "webview_devtools_remote_$PID" && break
-  sleep 1
-done
-[ -n "$PID" ] || die "the app process did not start"
-"$ADB" forward --remove "tcp:$PORT" >/dev/null 2>&1 || true
-"$ADB" forward "tcp:$PORT" "localabstract:webview_devtools_remote_$PID" >/dev/null
+wait_devtools() {
+  PID=
+  for _ in $(seq 1 120); do
+    PID=$("$ADB" shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r')
+    [ -n "$PID" ] && "$ADB" shell cat /proc/net/unix 2>/dev/null | grep -q "webview_devtools_remote_$PID" && break
+    sleep 1
+  done
+  [ -n "$PID" ] || die "the app process did not start"
+  "$ADB" forward --remove "tcp:$PORT" >/dev/null 2>&1 || true
+  "$ADB" forward "tcp:$PORT" "localabstract:webview_devtools_remote_$PID" >/dev/null
+}
+wait_devtools
+
+restart_app() {
+  "$ADB" shell am force-stop "$PACKAGE" >/dev/null
+  "$ADB" shell am start -W -n "$ACTIVITY" >/dev/null
+  wait_devtools
+}
+write_note() {
+  "$ADB" push "$1" /data/local/tmp/pkm-smoke-external.md >/dev/null
+  "$ADB" shell "run-as $PACKAGE cp /data/local/tmp/pkm-smoke-external.md '$NOTE'"
+  "$ADB" shell rm /data/local/tmp/pkm-smoke-external.md >/dev/null
+}
 
 say "create a vault through the welcome screen"
 node scripts/android_smoke_cdp.mjs "$PORT" create-vault "$VAULT"
@@ -143,5 +157,26 @@ assert marker.encode() not in after, "the marker is still in the note"
 assert replacement.encode() in after, "the replacement is missing"
 print(f"byte check passed: {len(after)} bytes, sha256 {hashlib.sha256(after).hexdigest()}")
 PY
+
+say "conflict: save refused while a draft is unsaved"
+printf '\xEF\xBB\xBF# Smoke\r\n\r\nExternal change\r\n\r\nSecond line\r\n' > "$TMP/external.md"
+node scripts/android_smoke_cdp.mjs "$PORT" prepare-edit "Android smoke edit" "Conflict draft"
+write_note "$TMP/external.md"
+node scripts/android_smoke_cdp.mjs "$PORT" save-change conflict
+"$ADB" exec-out run-as "$PACKAGE" cat "$NOTE" > "$TMP/conflict.md"
+cmp "$TMP/external.md" "$TMP/conflict.md" || die "a conflicted save changed the external bytes"
+printf 'conflict passed: external bytes kept, draft refused\n'
+
+say "reload: the note shows the external change"
+node scripts/android_smoke_cdp.mjs "$PORT" reload-note "External change"
+"$ADB" exec-out run-as "$PACKAGE" cat "$NOTE" > "$TMP/reloaded.md"
+cmp "$TMP/external.md" "$TMP/reloaded.md" || die "reload changed the external bytes"
+printf 'reload passed: external bytes still match\n'
+
+say "draft: the unsaved draft survives an app restart"
+node scripts/android_smoke_cdp.mjs "$PORT" prepare-edit "External change" "Restart draft"
+restart_app
+node scripts/android_smoke_cdp.mjs "$PORT" check-draft "External change" "Restart draft"
+printf 'draft passed: unsaved replacement survived the restart\n'
 
 say "smoke passed"
