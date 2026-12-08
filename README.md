@@ -40,7 +40,7 @@ Last updated: December 7, 2026.
 
 | Part | Where | Status | Notes |
 | --- | --- | --- | --- |
-| Shared UI and design system | `packages/ui` | In progress (70%) | Welcome, editor, preview, settings, explorer, graph; phone shell below 820 px (list, note, search/sync panels, Markdown toolbar) |
+| Shared UI and design system | `packages/ui` | In progress (50%) | User review December 8: far from the design draft, editor, canvas, and graph poor; refinement with the user from December 9. Welcome, editor, preview, settings, explorer, graph; phone shell below 820 px (list, note, search/sync panels, Markdown toolbar) |
 | Desktop, Linux | `apps/desktop` (Tauri) | Testing | Window tests in `scripts/desktop_checks.sh` |
 | Desktop, Windows | `apps/desktop` | In progress (20%) | Cross-builds; not yet run on Windows |
 | Web | `apps/web` | Testing | OPFS and IndexedDB stores; Chromium, Firefox, WebKit runs |
