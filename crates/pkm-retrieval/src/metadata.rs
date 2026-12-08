@@ -4,28 +4,12 @@
 //! is returned raw with the parse error, and the rest of the note is still
 //! read. Byte offsets refer to the original source, including a BOM.
 
-use std::cell::RefCell;
-
-use pkm_syntax::parsed::{Parsed, SyntaxCache};
+use pkm_syntax::parsed::with_parsed;
 use pkm_syntax::query::{LinkKind as QueryLinkKind, LinkQuery};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use yaml_rust2::{Yaml, YamlLoader};
 
-thread_local! {
-    /// One parse per note revision per thread: every metadata call for the
-    /// same source reuses the tree, so an index that reads tags, links, and
-    /// tasks of one note parses it once.
-    static PARSED: RefCell<SyntaxCache> = RefCell::new(SyntaxCache::default());
-}
-
-fn with_parsed<R>(source: &str, query: impl FnOnce(&Parsed) -> R) -> R {
-    let revision = pkm_syntax::parsed::revision(source);
-    PARSED.with(|cache| {
-        let parsed = cache.borrow_mut().get(revision, source);
-        query(&parsed)
-    })
-}
 
 /// The frontmatter block at the start of a note.
 #[derive(Debug, Serialize, PartialEq)]

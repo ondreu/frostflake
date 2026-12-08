@@ -122,8 +122,7 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
         first = close + 1;
     }
 
-    let parsed = pkm_syntax::Parsed::new(source);
-    let headings = parsed.headings();
+    let headings = pkm_syntax::parsed::with_parsed(source, |parsed| parsed.headings());
     meta.title = headings
         .iter()
         .find(|heading| heading.level == 1)

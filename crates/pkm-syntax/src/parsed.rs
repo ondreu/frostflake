@@ -2,6 +2,7 @@
 //! tree for every query; indexes key the cache by the note's revision so a
 //! changed note is parsed again and an unchanged one is not.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -48,6 +49,22 @@ impl Parsed {
     pub fn prose_ranges(&self) -> Vec<std::ops::Range<usize>> {
         query::prose_ranges(&self.source, &self.tree)
     }
+}
+
+thread_local! {
+    /// The process-wide cache for callers that do not keep one: every query
+    /// for the same revision in one thread reuses the parse.
+    static SHARED: RefCell<SyntaxCache> = RefCell::new(SyntaxCache::default());
+}
+
+/// Runs `query` on the parsed note for `source`, reusing the thread's parse
+/// when the revision has not changed.
+pub fn with_parsed<R>(source: &str, query: impl FnOnce(&Parsed) -> R) -> R {
+    let revision = revision(source);
+    SHARED.with(|cache| {
+        let parsed = cache.borrow_mut().get(revision, source);
+        query(&parsed)
+    })
 }
 
 /// A revision fingerprint for callers that have the note bytes but no
