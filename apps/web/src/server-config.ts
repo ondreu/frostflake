@@ -1,0 +1,54 @@
+// The non-secret part of server sync settings lives in localStorage; the
+// bearer token and content key live only in the wrapped IndexedDB store.
+// There is deliberately no plaintext fallback: a missing or cleared wrapped
+// value means the user must claim or join again.
+
+import { clearServerSecrets, sealSecret, useSecret } from "./server-keys.ts";
+
+export type StoredSyncConfig = {
+  server: string;
+  vault_id: string;
+  device: string;
+  token: string;
+  key: string;
+};
+
+type PublicConfig = Pick<StoredSyncConfig, "server" | "vault_id" | "device">;
+
+function publicKey(key: string): string {
+  return `rust-pkm-sync-config:${key}`;
+}
+
+/** Saves the public fields and wraps both secrets; call only after validation. */
+export async function saveSyncConfig(key: string, settings: StoredSyncConfig): Promise<void> {
+  const publicPart: PublicConfig = {
+    server: settings.server.trim(),
+    vault_id: settings.vault_id.trim(),
+    device: settings.device.trim(),
+  };
+  await sealSecret(key, "token", new TextEncoder().encode(settings.token.trim()));
+  await sealSecret(key, "key", new TextEncoder().encode(settings.key.trim()));
+  localStorage.setItem(publicKey(key), JSON.stringify(publicPart));
+}
+
+/** Loads a saved config, unwrapping both secrets only in memory. */
+export async function loadSyncConfig(key: string): Promise<StoredSyncConfig | null> {
+  let publicPart: PublicConfig;
+  try {
+    const raw = localStorage.getItem(publicKey(key));
+    if (!raw) return null;
+    publicPart = JSON.parse(raw) as PublicConfig;
+  } catch {
+    return null;
+  }
+  const token = await useSecret(key, "token", (value) => new TextDecoder().decode(value));
+  const contentKey = await useSecret(key, "key", (value) => new TextDecoder().decode(value));
+  if (token === null || contentKey === null) return null;
+  return { ...publicPart, token, key: contentKey };
+}
+
+/** Removes the public settings and both wrapped secrets. */
+export async function clearSyncConfig(key: string): Promise<void> {
+  localStorage.removeItem(publicKey(key));
+  await clearServerSecrets(key);
+}

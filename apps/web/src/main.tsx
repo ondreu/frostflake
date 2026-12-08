@@ -15,6 +15,7 @@ import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
+import { loadSyncConfig, saveSyncConfig } from "./server-config.ts";
 
 const SYNC_FIELDS: { name: keyof SyncSettings; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
   { name: "server", label: "Server address", hint: "The address of your sync server.", placeholder: "https://sync.example.com" },
@@ -120,6 +121,13 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
   const { close } = useSettings();
   const [settings, setSettings] = useState<SyncSettings>({ server: "", vault_id: "", device: "Browser", token: "", key: "" });
   const status = useWebSync();
+  useEffect(() => {
+    let live = true;
+    void loadSyncConfig(statePrefix).then((saved) => {
+      if (live && saved) setSettings(saved);
+    });
+    return () => { live = false; };
+  }, [statePrefix]);
   const [message, setMessage] = useState("");
   async function start() {
     const trimmed = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.trim()])) as SyncSettings;
@@ -129,6 +137,7 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
       return;
     }
     try {
+      await saveSyncConfig(statePrefix, trimmed);
       const sync = new WebSync(trimmed, workerRunner({
         kind: store.kind, vault: store.name, state: `${statePrefix}${trimmed.vault_id}`,
         maxFileBytes: DEFAULT_MAX_FILE_BYTES,
