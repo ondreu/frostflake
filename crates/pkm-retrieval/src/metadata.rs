@@ -4,6 +4,9 @@
 //! is returned raw with the parse error, and the rest of the note is still
 //! read. Byte offsets refer to the original source, including a BOM.
 
+use std::ops::Range;
+
+use pkm_syntax::front;
 use pkm_syntax::parsed::with_parsed;
 use pkm_syntax::query::{LinkKind as QueryLinkKind, LinkQuery};
 use serde::Serialize;
@@ -51,33 +54,6 @@ pub struct Link {
     pub end_byte: usize,
 }
 
-/// The note's lines as (byte offset, content without line ending).
-fn lines(source: &str) -> Vec<(usize, &str)> {
-    let bom = if source.starts_with('\u{feff}') { 3 } else { 0 };
-    let mut offset = bom;
-    source[bom..]
-        .split_inclusive('\n')
-        .map(|raw| {
-            let start = offset;
-            offset += raw.len();
-            let content = raw.strip_suffix('\n').unwrap_or(raw);
-            (start, content.strip_suffix('\r').unwrap_or(content))
-        })
-        .collect()
-}
-
-/// Index of the closing `---` line, when the note starts with frontmatter.
-fn frontmatter_close(lines: &[(usize, &str)]) -> Option<usize> {
-    if lines.first()?.1 != "---" {
-        return None;
-    }
-    lines
-        .iter()
-        .skip(1)
-        .position(|(_, line)| *line == "---" || *line == "...")
-        .map(|index| index + 1)
-}
-
 fn yaml_to_json(yaml: &Yaml) -> Value {
     match yaml {
         Yaml::Real(text) => text
@@ -109,14 +85,8 @@ fn yaml_to_json(yaml: &Yaml) -> Value {
 
 /// Reads the frontmatter block, if the note starts with one.
 pub fn frontmatter(source: &str) -> Option<Frontmatter> {
-    let lines = lines(source);
-    let close = frontmatter_close(&lines)?;
-    let body_start = lines[1].0;
-    let body_end = lines[close].0;
-    let end_byte = lines
-        .get(close + 1)
-        .map_or(source.len(), |(start, _)| *start);
-    let raw = source[body_start..body_end].to_owned();
+    let found = front::block(source)?;
+    let raw = source[found.body.clone()].to_owned();
     let (value, error) = match YamlLoader::load_from_str(&raw) {
         Ok(documents) => match documents.first() {
             None => (Some(Value::Object(Map::new())), None),
@@ -127,8 +97,8 @@ pub fn frontmatter(source: &str) -> Option<Frontmatter> {
         Err(error) => (None, Some(error.to_string())),
     };
     Some(Frontmatter {
-        start_byte: lines[0].0,
-        end_byte,
+        start_byte: found.start,
+        end_byte: found.end(),
         raw,
         value,
         error,
@@ -170,11 +140,14 @@ fn code_spans(line: &str) -> Vec<(usize, usize)> {
 /// Body lines outside frontmatter and fenced code, with inline code removed
 /// (replaced by spaces so byte offsets stay valid).
 fn prose_lines(source: &str) -> Vec<(usize, String)> {
-    let lines = lines(source);
-    let first = frontmatter_close(&lines).map_or(0, |close| close + 1);
+    let from = front::block(source).map_or(
+        if source.starts_with('\u{feff}') { 3 } else { 0 },
+        |found| found.end(),
+    );
     let mut fenced = false;
     let mut result = Vec::new();
-    for (start, line) in lines.into_iter().skip(first) {
+    for range in front::line_ranges(source, from..source.len()) {
+        let (start, line) = (range.start, front::content(source, &range));
         let trimmed = line.trim_start_matches(' ');
         if line.len() - trimmed.len() <= 3
             && (trimmed.starts_with("```") || trimmed.starts_with("~~~"))
@@ -575,6 +548,40 @@ fn line_key(line: &str) -> Option<String> {
     (after.is_empty() || after.starts_with([' ', '\t'])).then_some(key)
 }
 
+/// The top-level keys of a block body with the bytes each owns: the key line
+/// and the continuation lines after it (indented or `-` lines, and blank
+/// lines only when an indented line follows). Comments, trailing blank lines,
+/// and lines under neither stay with no key.
+fn key_spans(source: &str, body: &Range<usize>) -> Vec<(String, Range<usize>)> {
+    let indented = |text: &str| text.starts_with([' ', '\t', '-']);
+    let mut spans = Vec::new();
+    for entry in front::entries(source, body.clone()) {
+        let Some(key) = (entry.kind == front::EntryKind::Key)
+            .then(|| line_key(&source[entry.head.clone()]))
+            .flatten()
+        else {
+            continue;
+        };
+        let mut lines = front::line_ranges(source, entry.range.clone());
+        let mut end = lines.next().map_or(entry.range.start, |line| line.end);
+        for line in lines {
+            let text = front::content(source, &line);
+            let continues = indented(text)
+                || (text.trim().is_empty()
+                    && front::line_ranges(source, line.end..body.end)
+                        .map(|next| front::content(source, &next))
+                        .find(|next| !next.trim().is_empty())
+                        .is_some_and(indented));
+            if !continues {
+                break;
+            }
+            end = line.end;
+        }
+        spans.push((key, entry.range.start..end));
+    }
+    spans
+}
+
 /// Sets and removes top-level frontmatter keys while keeping every other
 /// byte, including comments and the formatting of untouched keys. A note
 /// without frontmatter gets a new block at its start. Returns `Ok(None)` when
@@ -599,8 +606,7 @@ pub fn edit_frontmatter(
         .find('\n')
         .filter(|offset| source[..*offset].ends_with('\r'))
         .map_or("\n", |_| "\r\n");
-    let all = lines(source);
-    let edit = match frontmatter_close(&all) {
+    let edit = match front::block(source) {
         None => {
             if set.is_empty() {
                 return Ok(None);
@@ -621,74 +627,48 @@ pub fn edit_frontmatter(
                 replacement: block,
             }
         }
-        Some(close) => {
+        Some(found) => {
             let current = frontmatter(source).ok_or("invalid_frontmatter")?;
             if current.value.is_none() {
                 return Err("invalid_frontmatter");
             }
-            let body = &all[1..close];
-            // Spans of top-level keys: the key line and its continuation lines.
-            let mut spans: Vec<(String, usize, usize)> = Vec::new();
-            for (index, (_, line)) in body.iter().enumerate() {
-                if let Some(key) = line_key(line) {
-                    spans.push((key, index, index + 1));
-                } else if let Some(last) = spans.last_mut()
-                    && last.2 == index
-                    && (line.starts_with([' ', '\t', '-'])
-                        || (line.trim().is_empty()
-                            && body[index + 1..]
-                                .iter()
-                                .find(|(_, next)| !next.trim().is_empty())
-                                .is_some_and(|(_, next)| next.starts_with([' ', '\t', '-']))))
-                {
-                    last.2 = index + 1;
-                }
-            }
+            let body = found.body;
+            let spans = key_spans(source, &body);
             for key in set.keys().chain(remove) {
-                if spans.iter().filter(|(name, _, _)| name == key).count() > 1 {
+                if spans.iter().filter(|(name, _)| name == key).count() > 1 {
                     return Err("duplicate_key");
                 }
             }
-            let mut replaced: Vec<Option<String>> = vec![None; body.len()];
-            let mut dropped = vec![false; body.len()];
-            let mut appended = String::new();
-            for (key, value) in set {
-                let text = format!("{}: {}{newline}", yaml_key(key), yaml_inline(value));
-                match spans.iter().find(|(name, _, _)| name == key) {
-                    Some((_, from, to)) => {
-                        replaced[*from] = Some(text);
-                        for slot in &mut dropped[from + 1..*to] {
-                            *slot = true;
-                        }
-                    }
-                    None => appended.push_str(&text),
+            // Removals first: a key both set and removed is set.
+            let mut changes: Vec<(&Range<usize>, Option<String>)> = Vec::new();
+            for (name, range) in &spans {
+                if let Some(value) = set.get(name) {
+                    let text = format!("{}: {}{newline}", yaml_key(name), yaml_inline(value));
+                    changes.push((range, Some(text)));
+                } else if remove.contains(name) {
+                    changes.push((range, None));
                 }
             }
-            for key in remove {
-                if let Some((_, from, to)) = spans.iter().find(|(name, _, _)| name == key) {
-                    for slot in &mut dropped[*from..*to] {
-                        *slot = true;
-                    }
-                }
-            }
-            let start = all[1].0;
-            let end = all[close].0;
+            let appended: String = set
+                .iter()
+                .filter(|(key, _)| !spans.iter().any(|(name, _)| name == *key))
+                .map(|(key, value)| format!("{}: {}{newline}", yaml_key(key), yaml_inline(value)))
+                .collect();
             let mut replacement = String::new();
-            for (index, (offset, _)) in body.iter().enumerate() {
-                let next = body.get(index + 1).map_or(end, |(next, _)| *next);
-                if let Some(text) = &replaced[index] {
-                    replacement.push_str(text);
-                } else if !dropped[index] {
-                    replacement.push_str(&source[*offset..next]);
-                }
+            let mut cursor = body.start;
+            for (range, text) in changes {
+                replacement.push_str(&source[cursor..range.start]);
+                replacement.extend(text);
+                cursor = range.end;
             }
+            replacement.push_str(&source[cursor..body.end]);
             if !appended.is_empty() && !replacement.is_empty() && !replacement.ends_with('\n') {
                 replacement.push_str(newline);
             }
             replacement.push_str(&appended);
             FrontmatterEdit {
-                start_byte: start,
-                end_byte: end,
+                start_byte: body.start,
+                end_byte: body.end,
                 replacement,
             }
         }
@@ -821,6 +801,199 @@ mod tests {
 
     use super::*;
 
+    /// The scanners `frontmatter` and `edit_frontmatter` used before
+    /// frontmatter splitting moved to `pkm_syntax::front`, kept as the
+    /// reference for the agreement test.
+    mod legacy {
+        use serde_json::{Map, Value};
+
+        use super::super::{
+            Frontmatter, FrontmatterEdit, frontmatter, line_key, yaml_inline, yaml_key,
+        };
+
+        /// The note's lines as (byte offset, content without line ending).
+        pub fn lines(source: &str) -> Vec<(usize, &str)> {
+            let bom = if source.starts_with('\u{feff}') { 3 } else { 0 };
+            let mut offset = bom;
+            source[bom..]
+                .split_inclusive('\n')
+                .map(|raw| {
+                    let start = offset;
+                    offset += raw.len();
+                    let content = raw.strip_suffix('\n').unwrap_or(raw);
+                    (start, content.strip_suffix('\r').unwrap_or(content))
+                })
+                .collect()
+        }
+
+        /// Index of the closing `---` line, when the note starts with frontmatter.
+        pub fn frontmatter_close(lines: &[(usize, &str)]) -> Option<usize> {
+            if lines.first()?.1 != "---" {
+                return None;
+            }
+            lines
+                .iter()
+                .skip(1)
+                .position(|(_, line)| *line == "---" || *line == "...")
+                .map(|index| index + 1)
+        }
+
+        /// The old block range: `(start_byte, end_byte, raw)`.
+        pub fn block(source: &str) -> Option<(usize, usize, String)> {
+            let lines = lines(source);
+            let close = frontmatter_close(&lines)?;
+            let body_start = lines[1].0;
+            let body_end = lines[close].0;
+            let end_byte = lines
+                .get(close + 1)
+                .map_or(source.len(), |(start, _)| *start);
+            Some((
+                lines[0].0,
+                end_byte,
+                source[body_start..body_end].to_owned(),
+            ))
+        }
+
+        pub fn edit(
+            source: &str,
+            set: &Map<String, Value>,
+            remove: &[String],
+        ) -> Result<Option<FrontmatterEdit>, &'static str> {
+            if set
+                .keys()
+                .chain(remove)
+                .any(|key| key.trim().is_empty() || key.contains(['\r', '\n']) || key != key.trim())
+            {
+                return Err("invalid_key");
+            }
+            let newline = source
+                .find('\n')
+                .filter(|offset| source[..*offset].ends_with('\r'))
+                .map_or("\n", |_| "\r\n");
+            let all = lines(source);
+            let edit = match frontmatter_close(&all) {
+                None => {
+                    if set.is_empty() {
+                        return Ok(None);
+                    }
+                    let bom = if source.starts_with('\u{feff}') { 3 } else { 0 };
+                    let mut block = format!("---{newline}");
+                    for (key, value) in set {
+                        block.push_str(&format!(
+                            "{}: {}{newline}",
+                            yaml_key(key),
+                            yaml_inline(value)
+                        ));
+                    }
+                    block.push_str(&format!("---{newline}"));
+                    FrontmatterEdit {
+                        start_byte: bom,
+                        end_byte: bom,
+                        replacement: block,
+                    }
+                }
+                Some(close) => {
+                    let current = frontmatter(source).ok_or("invalid_frontmatter")?;
+                    if current.value.is_none() {
+                        return Err("invalid_frontmatter");
+                    }
+                    let body = &all[1..close];
+                    // Spans of top-level keys: the key line and its continuation lines.
+                    let mut spans: Vec<(String, usize, usize)> = Vec::new();
+                    for (index, (_, line)) in body.iter().enumerate() {
+                        if let Some(key) = line_key(line) {
+                            spans.push((key, index, index + 1));
+                        } else if let Some(last) = spans.last_mut()
+                            && last.2 == index
+                            && (line.starts_with([' ', '\t', '-'])
+                                || (line.trim().is_empty()
+                                    && body[index + 1..]
+                                        .iter()
+                                        .find(|(_, next)| !next.trim().is_empty())
+                                        .is_some_and(|(_, next)| {
+                                            next.starts_with([' ', '\t', '-'])
+                                        })))
+                        {
+                            last.2 = index + 1;
+                        }
+                    }
+                    for key in set.keys().chain(remove) {
+                        if spans.iter().filter(|(name, _, _)| name == key).count() > 1 {
+                            return Err("duplicate_key");
+                        }
+                    }
+                    let mut replaced: Vec<Option<String>> = vec![None; body.len()];
+                    let mut dropped = vec![false; body.len()];
+                    let mut appended = String::new();
+                    for (key, value) in set {
+                        let text = format!("{}: {}{newline}", yaml_key(key), yaml_inline(value));
+                        match spans.iter().find(|(name, _, _)| name == key) {
+                            Some((_, from, to)) => {
+                                replaced[*from] = Some(text);
+                                for slot in &mut dropped[from + 1..*to] {
+                                    *slot = true;
+                                }
+                            }
+                            None => appended.push_str(&text),
+                        }
+                    }
+                    for key in remove {
+                        if let Some((_, from, to)) = spans.iter().find(|(name, _, _)| name == key) {
+                            for slot in &mut dropped[*from..*to] {
+                                *slot = true;
+                            }
+                        }
+                    }
+                    let start = all[1].0;
+                    let end = all[close].0;
+                    let mut replacement = String::new();
+                    for (index, (offset, _)) in body.iter().enumerate() {
+                        let next = body.get(index + 1).map_or(end, |(next, _)| *next);
+                        if let Some(text) = &replaced[index] {
+                            replacement.push_str(text);
+                        } else if !dropped[index] {
+                            replacement.push_str(&source[*offset..next]);
+                        }
+                    }
+                    if !appended.is_empty()
+                        && !replacement.is_empty()
+                        && !replacement.ends_with('\n')
+                    {
+                        replacement.push_str(newline);
+                    }
+                    replacement.push_str(&appended);
+                    FrontmatterEdit {
+                        start_byte: start,
+                        end_byte: end,
+                        replacement,
+                    }
+                }
+            };
+            if source[edit.start_byte..edit.end_byte] == edit.replacement {
+                return Ok(None);
+            }
+            let mut result = source.to_owned();
+            result.replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
+            let Some(Frontmatter {
+                value: Some(Value::Object(object)),
+                ..
+            }) = frontmatter(&result)
+            else {
+                return Err("unrepresentable");
+            };
+            let set_ok = set
+                .iter()
+                .all(|(key, value)| object.get(key) == Some(value));
+            let removed_ok = remove
+                .iter()
+                .all(|key| set.contains_key(key) || !object.contains_key(key));
+            if !set_ok || !removed_ok {
+                return Err("unrepresentable");
+            }
+            Ok(Some(edit))
+        }
+    }
+
     const NOTE: &str = "\u{feff}---\r\ntags: [Lab, safety]\r\nupdated: 2026-12-01\r\nowner:\r\n  name: Novak\r\n---\r\n# Spills\r\n\r\nSee [[Waste bins#Yellow|bins]] and ![[diagram.png]] #Chem/acids #42\r\nAlso [protocol](Procedures/Spill%20kit.md#Steps) and [web](https://example.org/a.md).\r\n`[[not a link]] #nottag` <!-- [[hidden]] -->\r\n```\r\n[[fenced]] #fenced\r\n```\r\nBlock ref [[Résumé#^abc123]].\r\n";
 
     #[test]
@@ -907,6 +1080,113 @@ mod tests {
         assert_eq!(
             &NOTE[found[0].start_byte..found[0].end_byte],
             "[[Waste bins#Yellow|bins]]"
+        );
+    }
+
+    /// The shared `pkm_syntax::front` splitting gives the metadata layer the
+    /// same block range, raw text, and property-edit patches as its former
+    /// line scanner, on generated notes with comments, blank lines, nested
+    /// values, block scalars, quoted and duplicate keys, CRLF, a BOM, and
+    /// unterminated fences.
+    #[test]
+    fn shared_splitting_agrees_with_the_former_scanner() {
+        const LINES: &[&str] = &[
+            "title: Pump",
+            "count: 3",
+            "tags: [a, b]",
+            "tags:",
+            "  - a",
+            "  - b",
+            "- stray",
+            "'quoted': 1",
+            "\"a:b\": 2",
+            "plain words",
+            "# comment",
+            "  # indented comment",
+            "",
+            "",
+            "   ",
+            "nested:",
+            "  inner: 1",
+            "  list:",
+            "    - x",
+            "summary: |",
+            "  text: here",
+            "",
+            "  more",
+            "folded: >-",
+            "  fold",
+            "title: Again",
+            "---x",
+            "key:",
+            "other: [x,",
+            "  y]",
+        ];
+        const KEYS: &[&str] = &[
+            "title", "count", "tags", "quoted", "summary", "new", "nested",
+        ];
+        let mut state: u64 = 0xbadc0de;
+        let mut next = |limit: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize % limit
+        };
+        let (mut blocks, mut edits, mut refused) = (0, 0, 0);
+        for _ in 0..6000 {
+            let eol = if next(3) == 0 { "\r\n" } else { "\n" };
+            let mut source = String::new();
+            if next(8) == 0 {
+                source.push('\u{feff}');
+            }
+            if next(12) != 0 {
+                source.push_str("---");
+                source.push_str(eol);
+                for _ in 0..next(9) {
+                    source.push_str(LINES[next(LINES.len())]);
+                    source.push_str(eol);
+                }
+                match next(10) {
+                    0 => source.push_str("---"),
+                    1 => source.push_str(&format!("...{eol}")),
+                    2 => source.push_str("--- \n"),
+                    _ => source.push_str(&format!("---{eol}")),
+                }
+            }
+            source.push_str("Body\n");
+
+            let old = legacy::block(&source);
+            let new = frontmatter(&source);
+            assert_eq!(
+                old,
+                new.map(|found| (found.start_byte, found.end_byte, found.raw)),
+                "{source:?}"
+            );
+            blocks += usize::from(old.is_some());
+
+            let mut set = Map::new();
+            for _ in 0..next(3) {
+                let key = KEYS[next(KEYS.len())];
+                set.insert(key.to_owned(), serde_json::json!([next(100), "x y"]));
+            }
+            let remove: Vec<String> = (0..next(3))
+                .map(|_| KEYS[next(KEYS.len())].to_owned())
+                .collect();
+            let (old, new) = (
+                legacy::edit(&source, &set, &remove),
+                edit_frontmatter(&source, &set, &remove),
+            );
+            assert_eq!(old, new, "{source:?} set {set:?} remove {remove:?}");
+            match old {
+                Ok(Some(_)) => edits += 1,
+                Err(_) => refused += 1,
+                Ok(None) => {}
+            }
+        }
+        // The corpus reaches blocks, real patches, and refusals.
+        assert!(
+            blocks > 3000 && edits > 1500 && refused > 100,
+            "{blocks} {edits} {refused}"
         );
     }
 

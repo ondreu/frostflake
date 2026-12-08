@@ -10,8 +10,8 @@ each with its own idea of where code, frontmatter, and prose are:
 | Parser | Where | Used for |
 | --- | --- | --- |
 | Block splitter | `pkm-core/src/blocks.rs` | Editor units (byte ranges, headings, list items, tasks) for desktop, web, and Android |
-| Prose mask, frontmatter keys | `pkm-core/src/merge.rs` (`prose_mask`, `merge_frontmatter`) | Where the three-way merge may merge word by word |
-| Metadata | `pkm-retrieval/src/metadata.rs` (`prose_lines`, `code_spans`, `frontmatter`, `tags`, `links`, `tasks`, `edit_frontmatter`) | Search, tags, tasks, bases, graph, backlinks, link updates on move, property edits |
+| Prose mask, frontmatter merge | `pkm-core/src/merge.rs` (`prose_mask`, `merge_frontmatter`; entries from `pkm_syntax::front`) | Where the three-way merge may merge word by word |
+| Metadata | `pkm-retrieval/src/metadata.rs` (`prose_lines`, `code_spans`, `frontmatter`, `tags`, `links`, `tasks`, `edit_frontmatter`; block and entries from `pkm_syntax::front`) | Search, tags, tasks, bases, graph, backlinks, link updates on move, property edits |
 | Inline renderer and properties | `packages/ui/src/units.ts` (`inline`, `properties`, `tableCells`) | The live preview (TypeScript, a separate implementation) |
 
 They disagree. For example, `metadata::prose_lines` switches fenced code on
@@ -530,6 +530,37 @@ simulated by splitting a value node. Tests: nested mapping, nested sequence,
 block scalar, flow collection, duplicate top-level keys, `...` close, BOM
 with frontmatter, CRLF frontmatter, and a value containing `---`.
 
+Two consumers need a coarser view than the tree's entry nodes, so
+`pkm_syntax::front` (`front.rs`, no tree, no YAML) gives them one shared
+byte-based model: `block(source)` finds the block (after an optional BOM; an
+opening `---` line, a closing `---` or `...` line, `\n` or `\r\n` line
+ends; a block never closed is not frontmatter) and `entries(source, body)`
+splits the body into top-level entries. An entry is its first line plus every
+line up to the next entry: a `Key` entry starts at a column-0 line, a
+`Comment` entry at a column-0 `#` line, and a `Leading` entry holds
+continuation lines before either. Continuation lines (a space, tab, `-`, or a
+line ending first), nested maps and lists, block scalars, and trailing blank
+lines belong to the entry before them, so the entry ranges are contiguous and
+cover the body exactly. Nothing is parsed or re-serialised. The merge keeps
+entries as opaque text and names them with its own key rule (the text before
+the first colon, trimmed and unquoted, or the comment text); `pkm-retrieval`
+keeps YAML meaning (`yaml-rust2`, value types) and its own key rule
+(`line_key`, quote-aware, a colon followed by a space or the line end) and
+narrows an entry to the bytes a key owns (the key line, its indented or `-`
+lines, and blank lines only when an indented line follows) before a property
+edit. Each consumer's agreement with its former line scanner is a generated
+test over 4,000 and 6,000 blocks (comments, blank lines, quoted and duplicate
+keys, nested values, block scalars, CRLF, BOM, unterminated fences); the old
+scanners stay in those test modules as the reference.
+
+Not shared: the tree's own `FrontmatterEntry` projection (`frontmatter.rs`
+here) still has its own fence rule (trailing blanks allowed on a fence, bare
+CR line ends) and key, value, and comment ranges; it builds nodes, not
+byte-patch inputs. Known differences from the former scanners, all on inputs
+that are not frontmatter in practice: the former merge scanner also closed a
+block on a fence line that began with another BOM or ended in `\r\r\n`; the
+shared rule (the one `pkm-retrieval` always had) does not.
+
 ### Determinism
 
 The merge needs every device to see the same tree:
@@ -819,19 +850,21 @@ code, math blocks, comments, frontmatter, tables, link reference definitions,
 `Unknown`, and depth-limited input have no prose spans and stay untouched.
 Ranges only, never node IDs or arena order.
 
-Frontmatter boundaries stay the merge's own byte scan: `pkm-retrieval` now
-depends on `pkm-core` for search, so calling its metadata layer from here
-would be a cycle. YAML meaning still belongs to `pkm-retrieval`; merge only
-combines top-level entries as opaque text, with the existing per-key and
+Frontmatter boundaries and top-level entries come from `pkm_syntax::front`
+(see **Frontmatter**), the same model `pkm-retrieval` uses; calling
+`pkm-retrieval` from the merge would be a cycle because it depends on
+`pkm-core` for search. YAML meaning still belongs to `pkm-retrieval`; merge
+only combines top-level entries as opaque text, with the existing per-key and
 set-valued rules.
 
 `MERGE_ALGORITHM` in `crates/pkm-mesh/src/lib.rs` is 5. A peer on 4 is
 refused during Hello with the existing `MergeAlgorithm` error, as recorded in
 `docs/sync-pairing.md`.
 
-Follow-up (accepted): move the frontmatter entry splitting into `pkm-syntax`
-or `pkm-core` so the merge and the metadata layer share one entry model; the
-merge cannot call `pkm-retrieval` because it now depends on `pkm-core`.
+Follow-up (done, December 8): the frontmatter entry splitting moved into
+`pkm_syntax::front` so the merge and the metadata layer share one entry
+model. Merge output is unchanged for every input the generated agreement test
+covers, so `MERGE_ALGORITHM` stays 5.
 
 Existing merge tests pass unchanged. New tests: a fence inside a list item
 (`- ``` `) whose content the old line mask merged, a multi-line HTML comment

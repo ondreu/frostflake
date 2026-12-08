@@ -25,6 +25,7 @@
 //! nothing is guessed. No rule looks at clocks: the result depends only on
 //! the three texts and which side is `theirs`.
 
+use pkm_syntax::front;
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 
 /// The outcome of a three-way merge.
@@ -325,29 +326,6 @@ fn chunks(base: &[&str], ours: &[&str], theirs: &[&str]) -> Vec<Chunk> {
     }
 }
 
-/// Splits a leading frontmatter block (with its delimiters and any BOM)
-/// from the body.
-/// Splits a leading frontmatter block from the body by its byte range.
-/// YAML meaning stays in `pkm-retrieval` (which now depends on this crate, so
-/// merge cannot call it); merge treats the entries as opaque text.
-fn split_front(text: &str) -> Option<(&str, &str)> {
-    let mut offset = 0;
-    for (index, line) in text.split_inclusive('\n').enumerate() {
-        let bare = line
-            .trim_start_matches('\u{feff}')
-            .trim_end_matches(['\r', '\n']);
-        offset += line.len();
-        if index == 0 {
-            if bare != "---" || !line.ends_with('\n') {
-                return None;
-            }
-        } else if (bare == "---" || bare == "...") && line.ends_with('\n') {
-            return Some(text.split_at(offset));
-        }
-    }
-    None
-}
-
 /// A frontmatter block as its opening line, its top-level entries (comments
 /// before the first key under the key ""), and its closing line.
 struct Front<'a> {
@@ -356,38 +334,48 @@ struct Front<'a> {
     close: &'a str,
 }
 
+/// The frontmatter block and its body, split by `pkm_syntax::front`. A block
+/// whose closing line has no newline is not split (the merge needs a line
+/// ending to put the next line after).
+fn split_front(text: &str) -> Option<(&str, &str)> {
+    let block = front::block(text)?;
+    text[block.close.clone()]
+        .ends_with('\n')
+        .then(|| text.split_at(block.end()))
+}
+
 fn parse_front(block: &str) -> Option<Front<'_>> {
-    let all = lines(block);
-    let (open, close) = (*all.first()?, *all.last()?);
+    let found = front::block(block)?;
     let mut entries: Vec<(String, String)> = Vec::new();
-    for line in &all[1..all.len() - 1] {
-        if line.starts_with('#') {
-            // A top-level comment is its own entry, named by its text.
-            let mut key = line.trim_end().to_owned();
-            while entries.iter().any(|(k, _)| *k == key) {
-                key.push('#');
+    for entry in front::entries(block, found.body.clone()) {
+        let text = block[entry.range.clone()].to_owned();
+        let key = match entry.kind {
+            front::EntryKind::Comment => {
+                // A top-level comment is its own entry, named by its text.
+                let mut key = block[entry.head.clone()].trim_end().to_owned();
+                while entries.iter().any(|(k, _)| *k == key) {
+                    key.push('#');
+                }
+                key
             }
-            entries.push((key, (*line).to_owned()));
-            continue;
-        }
-        let starts_key = !line.starts_with([' ', '\t', '-', '\r', '\n']);
-        if starts_key {
-            let (key, _) = line.split_once(':')?;
-            let key = key.trim().trim_matches(['"', '\'']).to_owned();
-            if key.is_empty() || entries.iter().any(|(k, _)| *k == key) {
-                return None;
+            front::EntryKind::Key => {
+                let key = block[entry.key?]
+                    .trim()
+                    .trim_matches(['"', '\''])
+                    .to_owned();
+                if key.is_empty() || entries.iter().any(|(k, _)| *k == key) {
+                    return None;
+                }
+                key
             }
-            entries.push((key, (*line).to_owned()));
-        } else if let Some(last) = entries.last_mut() {
-            last.1.push_str(line);
-        } else {
-            entries.push((String::new(), (*line).to_owned()));
-        }
+            front::EntryKind::Leading => String::new(),
+        };
+        entries.push((key, text));
     }
     Some(Front {
-        open,
+        open: &block[..found.body.start],
         entries,
-        close,
+        close: &block[found.close],
     })
 }
 
@@ -560,6 +548,65 @@ fn render_list(template: &str, items: &[String]) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// The line scanner the merge used before frontmatter splitting moved to
+    /// `pkm_syntax::front`, kept as the reference for the agreement test.
+    mod legacy {
+        use super::super::{Front, lines};
+
+        pub fn split_front(text: &str) -> Option<(&str, &str)> {
+            let mut offset = 0;
+            for (index, line) in text.split_inclusive('\n').enumerate() {
+                let bare = line
+                    .trim_start_matches('\u{feff}')
+                    .trim_end_matches(['\r', '\n']);
+                offset += line.len();
+                if index == 0 {
+                    if bare != "---" || !line.ends_with('\n') {
+                        return None;
+                    }
+                } else if (bare == "---" || bare == "...") && line.ends_with('\n') {
+                    return Some(text.split_at(offset));
+                }
+            }
+            None
+        }
+
+        pub fn parse_front(block: &str) -> Option<Front<'_>> {
+            let all = lines(block);
+            let (open, close) = (*all.first()?, *all.last()?);
+            let mut entries: Vec<(String, String)> = Vec::new();
+            for line in &all[1..all.len() - 1] {
+                if line.starts_with('#') {
+                    // A top-level comment is its own entry, named by its text.
+                    let mut key = line.trim_end().to_owned();
+                    while entries.iter().any(|(k, _)| *k == key) {
+                        key.push('#');
+                    }
+                    entries.push((key, (*line).to_owned()));
+                    continue;
+                }
+                let starts_key = !line.starts_with([' ', '\t', '-', '\r', '\n']);
+                if starts_key {
+                    let (key, _) = line.split_once(':')?;
+                    let key = key.trim().trim_matches(['"', '\'']).to_owned();
+                    if key.is_empty() || entries.iter().any(|(k, _)| *k == key) {
+                        return None;
+                    }
+                    entries.push((key, (*line).to_owned()));
+                } else if let Some(last) = entries.last_mut() {
+                    last.1.push_str(line);
+                } else {
+                    entries.push((String::new(), (*line).to_owned()));
+                }
+            }
+            Some(Front {
+                open,
+                entries,
+                close,
+            })
+        }
+    }
+
     fn clean(base: &str, ours: &str, theirs: &str) -> String {
         match merge3(base, ours, theirs) {
             Merge::Clean(text) => text,
@@ -692,6 +739,99 @@ mod tests {
             assert_eq!(clean(&base, &ours, &theirs), both, "{base:?}");
             assert_eq!(clean(&base, &theirs, &ours), both, "{base:?}");
         }
+    }
+
+    /// The shared `pkm_syntax::front` splitting gives the merge the same
+    /// blocks, entries, and keys as its former line scanner, on generated
+    /// frontmatter with comments, blank lines, quoted and duplicate keys,
+    /// nested values, block scalars, CRLF, a BOM, and unterminated fences.
+    #[test]
+    fn shared_splitting_agrees_with_the_former_scanner() {
+        const LINES: &[&str] = &[
+            "title: Pump",
+            "tags: [a, b]",
+            "tags:",
+            "  - a",
+            "  - b",
+            "- stray",
+            "'quoted key': 1",
+            "\"a:b\": 2",
+            "url:http://x",
+            "a:b: c",
+            "plain words",
+            "# comment",
+            "#",
+            "  # indented comment",
+            "",
+            "   ",
+            "\t",
+            "nested:",
+            "  inner: 1",
+            "  list:",
+            "    - x",
+            "summary: |",
+            "  text: here",
+            "folded: >-",
+            "  more",
+            "title: Again",
+            "---x",
+            "a --- b",
+            ": empty",
+            "key:",
+            "\"\": 3",
+        ];
+        let mut state: u64 = 0xf40717;
+        let mut next = |limit: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize % limit
+        };
+        let (mut blocks, mut parsed, mut refused) = (0, 0, 0);
+        for _ in 0..4000 {
+            let eol = if next(3) == 0 { "\r\n" } else { "\n" };
+            let mut text = String::new();
+            if next(8) == 0 {
+                text.push('\u{feff}');
+            }
+            text.push_str("---");
+            text.push_str(eol);
+            for _ in 0..next(9) {
+                text.push_str(LINES[next(LINES.len())]);
+                text.push_str(eol);
+            }
+            match next(10) {
+                0 => {}
+                1 => text.push_str("---"),
+                2 => text.push_str("..."),
+                3 => text.push_str("--- \n"),
+                4 => text.push_str(&format!("...{eol}")),
+                _ => text.push_str(&format!("---{eol}")),
+            }
+            text.push_str("Body\n");
+
+            let old = legacy::split_front(&text);
+            let new = split_front(&text);
+            assert_eq!(old, new, "{text:?}");
+            let Some((block, _)) = old else {
+                refused += 1;
+                continue;
+            };
+            blocks += 1;
+            let (old, new) = (legacy::parse_front(block), parse_front(block));
+            assert_eq!(old.is_some(), new.is_some(), "{block:?}");
+            if let (Some(old), Some(new)) = (old, new) {
+                parsed += 1;
+                assert_eq!(old.open, new.open, "{block:?}");
+                assert_eq!(old.close, new.close, "{block:?}");
+                assert_eq!(old.entries, new.entries, "{block:?}");
+            }
+        }
+        // The corpus reaches every outcome, so the comparison is not vacuous.
+        assert!(
+            blocks > 1500 && parsed > 300 && refused > 300,
+            "{blocks} {parsed} {refused}"
+        );
     }
 
     #[test]

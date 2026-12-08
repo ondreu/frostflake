@@ -21,6 +21,9 @@ pub mod unit;
 /// UTF-16 editor offsets and UTF-8 byte offsets.
 pub mod offset;
 
+/// Frontmatter block and top-level entry splitting by byte range.
+pub mod front;
+
 pub use parsed::{Parsed, SyntaxCache};
 
 pub const SYNTAX_TREE_VERSION: u32 = 1;
