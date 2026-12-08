@@ -260,9 +260,9 @@ the scan is a safety net there.
 ## Vault-key rotation (server path)
 
 Status: design, protocol/storage part 1, device wrapping-key registration,
-and the server-path rotation job (slice B), December 8, 2026. The job is in
-`pkm-sync-native::rotation`; old-blob GC, the recovery wrap, pruning, rate
-limiting, and web multi-epoch loading remain part 2b.
+the server-path rotation job, and its desktop trigger, December 8, 2026. The
+job is in `pkm-sync-native::rotation`; old-blob GC, the recovery wrap, pruning,
+rate limiting, and web multi-epoch loading remain part 2b.
 
 The mesh deliberately needs no vault-key rotation (`docs/p2p.md`, **Removal
 without key rotation**). The server path is different: the server stores
@@ -716,9 +716,11 @@ epoch, wraps it for every active device, publishes `{epoch, parent, wraps}`,
 and re-encrypts every head and its blobs under the new epoch. It persists a
 checkpoint in `rotation.json` before and after each head, skips heads already
 under the new epoch on resume, and marks the rotation complete only when a
-re-read of the heads finds none on an old epoch. `SyncStatus` exposes
-`key_rotation_pending` without key material. The remaining trigger wiring is
-to invoke the job after `DELETE device` and expose it in the desktop UI.
+re-read of the heads finds none on an old epoch. The desktop Remove command
+calls the job in the background; `SyncService::start_with` resumes a pending
+checkpoint, and failed runs retry with backoff. `SyncStatus` exposes
+`key_rotation_pending` plus a `key_rotation` progress record without key
+material. Rendering that progress is left to the UI pass.
 
 Tests cover a removed device with no new-blob access, both remaining devices
 reading old and new blobs, a resumed rotation with one epoch and all notes, a

@@ -108,9 +108,13 @@ epoch, one head at a time, with a durable checkpoint in `rotation.json` before
 and after each write. Old blobs stay read-through the `KeyRing`; garbage
 collection, the recovery-kit wrap, pruning, rate limiting, and web multi-epoch
 loading remain part 2b. A removed device has no wrap for the new epoch and is
-refused its blobs. The job is callable after removal or explicitly; the
-desktop/UI trigger is not wired yet. Status exposes `key_rotation_pending`
-without any key material.
+refused its blobs. The desktop Remove command now calls
+`SyncService::request_rotation` after the server revokes the device; the service
+runs the job on a background thread and resumes a saved checkpoint when it
+starts again. Failed runs retry with exponential backoff. `SyncStatus` exposes
+`key_rotation_pending` and a `key_rotation` progress record (epoch, rotated and
+skipped counts, attempts, error, retry delay) with no key material. The UI
+rendering of this progress belongs to the UI pass.
 
 ## Decisions on the open questions (December 7)
 
@@ -131,9 +135,9 @@ without any key material.
 5. **One recovery kit** covers both mesh and server, through derived keys.
    A lost kit means a new server key; existing devices keep syncing.
 6. **Removal** in the prototype is token revocation with honest wording.
-   The rotation job makes the content-key epoch available; the UI trigger and
-   the 2b cleanup work are still required before calling every removal path
-   secure.
+   The rotation job and its desktop trigger make the content-key epoch
+   available; the 2b cleanup work is still required before calling every
+   removal path secure.
 
 ## Recovery kit decision (December 7)
 
