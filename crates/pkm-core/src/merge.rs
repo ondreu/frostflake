@@ -61,11 +61,7 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
         return Some(theirs.to_owned());
     }
     let (base_lines, our_lines, their_lines) = (lines(base), lines(ours), lines(theirs));
-    let masks = (
-        prose_mask(&base_lines),
-        prose_mask(&our_lines),
-        prose_mask(&their_lines),
-    );
+    let masks = (prose_mask(base), prose_mask(ours), prose_mask(theirs));
     let mut merged = String::with_capacity(ours.len().max(theirs.len()));
     for chunk in chunks(&base_lines, &our_lines, &their_lines) {
         match chunk {
@@ -179,78 +175,25 @@ fn lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
-/// For each line, whether it is prose that may merge word by word: not in
-/// or around fenced code or a leading frontmatter block, and not a table,
-/// raw HTML, math, a link reference definition, indented code, or a rule.
-fn prose_mask(lines: &[&str]) -> Vec<bool> {
-    let mut mask = Vec::with_capacity(lines.len());
-    let mut fence: Option<(char, usize)> = None;
-    let mut math = false;
-    let mut front = lines
-        .first()
-        .is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---");
-    for (index, line) in lines.iter().enumerate() {
-        let text = line
-            .trim_start_matches('\u{feff}')
-            .trim_end_matches(['\r', '\n']);
-        if front {
-            mask.push(false);
-            if index > 0 && (text == "---" || text == "...") {
-                front = false;
-            }
-            continue;
-        }
-        // Blocks inside quotes and lists count too: look past the markers.
-        let mut inner = text.trim_start();
-        while let Some(rest) = inner.strip_prefix('>') {
-            inner = rest.trim_start();
-        }
-        let trimmed = inner;
-        let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
-        let run = marker.map_or(0, |c| trimmed.chars().take_while(|x| *x == c).count());
-        if let Some((c, len)) = fence {
-            mask.push(false);
-            if marker == Some(c) && run >= len && trimmed[run..].trim().is_empty() {
-                fence = None;
-            }
-            continue;
-        }
-        if run >= 3 {
-            fence = Some((marker.unwrap_or('`'), run));
-            mask.push(false);
-            continue;
-        }
-        if math || trimmed.starts_with("$$") {
-            mask.push(false);
-            let delimiters = trimmed.matches("$$").count();
-            if delimiters % 2 == 1 {
-                math = !math;
-            }
-            continue;
-        }
-        let list = trimmed.starts_with("- ")
-            || trimmed.starts_with("* ")
-            || trimmed.starts_with("+ ")
-            || trimmed
-                .split_once(". ")
-                .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-        let indented = (text.starts_with("    ") || text.starts_with('\t')) && !list;
-        let rule = trimmed.len() >= 3
-            && ["-", "*", "_", "="].iter().any(|c| {
-                trimmed
-                    .replace(' ', "")
-                    .chars()
-                    .all(|x| x.to_string() == *c)
-            });
-        let table = trimmed.starts_with('|') || text.contains(" | ");
-        let html = trimmed.starts_with('<');
-        // Code spans and inline math hide their words from the syntax check.
-        let inline = trimmed.contains('`') || trimmed.matches('$').count() >= 2;
-        let reference = trimmed.starts_with('[')
-            && trimmed
-                .find("]:")
-                .is_some_and(|end| !trimmed[1..end].contains(']'));
-        mask.push(!(indented || rule || table || html || inline || reference));
+/// For each line, whether it is prose that may merge word by word. The tree
+/// decides: a line is prose only when a `prose_ranges` span covers all of its
+/// content, so code (fenced, indented, or inline), math, comments, raw HTML,
+/// tables, link reference definitions, frontmatter, `Unknown`, and
+/// depth-limited input are never prose. Byte ranges only.
+fn prose_mask(text: &str) -> Vec<bool> {
+    let spans = pkm_syntax::parsed::with_parsed(text, |parsed| parsed.prose_ranges());
+    let mut mask = Vec::with_capacity(lines(text).len());
+    let mut start = 0;
+    for line in lines(text) {
+        let content = line.trim_end_matches(['\r', '\n']);
+        let content_end = start + content.len();
+        mask.push(
+            content_end > start
+                && spans
+                    .iter()
+                    .any(|span| span.start <= start && content_end <= span.end),
+        );
+        start += line.len();
     }
     mask
 }
@@ -364,7 +307,21 @@ fn chunks(base: &[&str], ours: &[&str], theirs: &[&str]) -> Vec<Chunk> {
 
 /// Splits a leading frontmatter block (with its delimiters and any BOM)
 /// from the body.
+/// Splits a leading frontmatter block from the body. The block boundaries
+/// come from the properties layer (`pkm-retrieval`), which owns YAML meaning;
+/// merge only treats the entries as text. Falls back to the line scan for
+/// inputs the properties layer does not recognize, such as a BOM.
 fn split_front(text: &str) -> Option<(&str, &str)> {
+    if let Some(block) = pkm_retrieval::metadata::frontmatter(text)
+        && block.end_byte <= text.len()
+        && text.is_char_boundary(block.end_byte)
+    {
+        return Some(text.split_at(block.end_byte));
+    }
+    split_front_lines(text)
+}
+
+fn split_front_lines(text: &str) -> Option<(&str, &str)> {
     let mut offset = 0;
     for (index, line) in text.split_inclusive('\n').enumerate() {
         let bare = line
@@ -972,5 +929,72 @@ mod tests {
             clean(base, &ours, &theirs),
             base.replace("\"b, c\"]", "\"b, c\", 'e', \"d\"]")
         );
+    }
+
+    #[test]
+    fn a_fence_inside_a_list_is_not_prose() {
+        let base = "- ```\n  alpha beta gamma\n  ```\n";
+        let ours = base.replace("alpha", "ALPHA");
+        let theirs = base.replace("gamma", "GAMMA");
+        // The old line mask missed the fence after a list marker and merged
+        // both words inside code; the tree keeps the block opaque.
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+    }
+
+    #[test]
+    fn a_multiline_html_comment_is_not_prose() {
+        let base = "Before\n<!--\nalpha beta gamma\n-->\nAfter\n";
+        let ours = base.replace("alpha", "ALPHA");
+        let theirs = base.replace("gamma", "GAMMA");
+        // The old mask only looked at the first `<` line and merged words
+        // inside the comment.
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+    }
+
+    #[test]
+    fn inline_code_in_a_prose_line_is_not_prose() {
+        let base = "Run the `pump check` now.\n";
+        let ours = base.replace("Run", "Start");
+        let theirs = base.replace("now", "today");
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+    }
+
+    #[test]
+    fn both_sides_editing_one_paragraph_merge_word_by_word() {
+        let base = "The pump is noisy and the valve sticks.\n";
+        let ours = base.replace("noisy", "loud");
+        let theirs = base.replace("sticks", "seizes");
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            "The pump is loud and the valve seizes.\n"
+        );
+    }
+
+    /// Two disjoint word edits on one prose line merge to both, and fenced
+    /// code and a comment keep their bytes, on generated notes.
+    #[test]
+    fn merged_edits_preserve_bytes_outside_the_edits() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for case in 0..200 {
+            let word = format!("w{}", next() % 1000);
+            let tail = format!("t{}", next() % 1000);
+            let base = format!(
+                "# Note {case}\n\nThe {word} sits here at {tail}.\n\n```\n{word} stays\n```\n\n<!-- {word} hidden -->\n\nEnd.\n"
+            );
+            let ours = base.replacen(&word, &format!("{word}O"), 1);
+            let theirs = base.replacen(&tail, &format!("{tail}T"), 1);
+            let expected = base
+                .replacen(&word, &format!("{word}O"), 1)
+                .replacen(&tail, &format!("{tail}T"), 1);
+            assert_eq!(clean(&base, &ours, &theirs), expected, "{base:?}");
+            assert!(expected.contains(&format!("```\n{word} stays\n```")));
+            assert!(expected.contains(&format!("<!-- {word} hidden -->")));
+        }
     }
 }
