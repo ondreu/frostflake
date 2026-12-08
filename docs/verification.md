@@ -771,3 +771,15 @@ invented here.
 | `scripts/check.sh` | exit 0 on `c2129cd` |
 | `scripts/web_checks.sh` (Chromium) | exit 0 on `c2129cd`: ABI with the recalculation golden case, spike, sync (OPFS and IndexedDB), welcome, mobile, server keys |
 
+## Nested tags
+
+Design and decisions: [docs/tags.md](tags.md). Branch `claude/nested-tags`, December 8, 2026, on a synthetic vault only.
+
+| Check | Command | Latest result |
+| --- | --- | --- |
+| Shared matching, normalization, tree, rename planner | `cargo test -p pkm-retrieval tags::` | 11 tests passed: hierarchy and sibling prefixes, exact mode, case and NFC/NFD, empty segments, invalid targets, inline bytes only (code, comments, links, URLs untouched), frontmatter flow, block, and string forms with quotes and comments, merge, fallback, combining marks |
+| Filters in listing, search, tasks | `cargo test -p pkm-vault-fs --test vault`, `tasks` unit test | Passed: descendants by default, exact on request, NFD filter, cursor expires when the mode changes |
+| Tag tree and subtree renames on a vault | `cargo test -p pkm-vault-fs --test tags`, batch unit tests | 8 + 2 tests passed: counts once per note, scopes, cache refresh after an external edit, BOM/CRLF/Czech/emoji byte preservation, dry run writes nothing, stale plan (`tags_changed`), write-scope skips, unreadable notes never reported, replay after an interruption, external change during the rename (`tag_conflicts`), round trip |
+| Native and WASM agree | `tests/tags.rs` golden test, `node scripts/web_core_abi.mjs` | Native tree = web JSON = `scripts/fixtures/tag_tree_golden.json`; the built module matches |
+| MCP | `pkm-mcp` unit tests, `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Passed: `list_tags`, `tag_match`, `rename_tag` dry run read-only, write with plan, resend, stale plan, scope skips, refused in recovery mode |
+| Tag tree latency, 2,000 notes | `python3 scripts/tag_tree_latency.py target/release/pkm-mcp --notes 2000` | Cold 94.9 ms (first call, reads every note), warm median 6.4 ms (max 7.5), prefix median 6.0 ms; 2,000 tagged notes |
