@@ -86,7 +86,11 @@ class Window {
   }
   async until(script, ...args) {
     for (let attempt = 0; attempt < 100; attempt++) {
-      const value = await this.run(script, ...args);
+      // A click can reload the page while we poll; those errors mean "not yet".
+      let value;
+      try { value = await this.run(script, ...args); } catch (error) {
+        if (!/no such frame|before the unload event|stale element/.test(String(error))) throw error;
+      }
       if (value) return value;
       await new Promise((done) => setTimeout(done, 100));
     }
