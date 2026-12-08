@@ -24,6 +24,8 @@ pub mod offset;
 /// Frontmatter block and top-level entry splitting by byte range.
 pub mod front;
 
+pub mod reparse;
+
 pub use parsed::{Parsed, SyntaxCache};
 
 pub const SYNTAX_TREE_VERSION: u32 = 1;
@@ -98,7 +100,7 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct NodeId(pub u32);
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 struct Node {
     kind: Kind,
     start: u32,
@@ -138,6 +140,107 @@ impl Tree {
 
     pub fn detail(&self, id: NodeId) -> Option<&str> {
         self.nodes[id.0 as usize].detail.as_deref()
+    }
+
+    /// Replaces the top-level blocks covering `window` with the fragment's
+    /// blocks, remapping their parent ids. Node ids outside the window are
+    /// preserved; ids inside it are new.
+    pub(crate) fn splice(&self, fragment: &Tree, window: &Range<usize>, tail_shift: isize) -> Tree {
+        let mut first = None;
+        let mut after = self.nodes.len();
+        for id in self.children(self.root()) {
+            let range = self.range(id);
+            if range.start >= window.start && range.end <= window.end {
+                first.get_or_insert(id.0 as usize);
+            } else if range.end > window.end {
+                after = id.0 as usize;
+                break;
+            }
+        }
+        let start = first.expect("the window must start at a top-level block");
+        let fragment_start = fragment
+            .children(fragment.root())
+            .next()
+            .map_or(fragment.nodes.len(), |id| id.0 as usize);
+        let fragment_end = fragment.nodes.len();
+        let count = fragment_end - fragment_start;
+        let delta = count as isize - (after - start) as isize;
+        let new_len = self.nodes.len() - (after - start) + count;
+
+        let mut nodes = self.nodes[..start].to_vec();
+        for node in &mut nodes {
+            if node.kind == Kind::Document {
+                node.subtree_end = new_len as u32;
+            }
+        }
+        for node in &fragment.nodes[fragment_start..fragment_end] {
+            let mut node = node.clone();
+            node.parent = node.parent.map(|parent| {
+                if parent.0 == 0 {
+                    NodeId(0)
+                } else {
+                    NodeId((start + (parent.0 as usize - fragment_start)) as u32)
+                }
+            });
+            node.subtree_end = if node.subtree_end as usize == fragment_end {
+                (start + count) as u32
+            } else {
+                (start + (node.subtree_end as usize - fragment_start)) as u32
+            };
+            nodes.push(node);
+        }
+        for node in &self.nodes[after..] {
+            let mut node = node.clone();
+            node.start = (node.start as isize + tail_shift) as u32;
+            node.end = (node.end as isize + tail_shift) as u32;
+            node.subtree_end = (node.subtree_end as isize + delta) as u32;
+            node.parent = node.parent.map(|parent| {
+                let parent = parent.0 as usize;
+                if parent < start {
+                    NodeId(parent as u32)
+                } else {
+                    NodeId((parent as isize + delta) as u32)
+                }
+            });
+            nodes.push(node);
+        }
+        Tree { nodes }
+    }
+
+    /// A copy with every node's range moved through an edit. Nodes before
+    /// the edit are kept, nodes after it move by `shift`, and a node that
+    /// spans the edit keeps its start and moves its end. Nodes wholly inside
+    /// the edit are replaced by the window's fragment.
+    pub(crate) fn with_edit(&self, edit: Range<usize>, shift: isize) -> Tree {
+        let mut nodes = self.nodes.clone();
+        if shift != 0 {
+            for node in &mut nodes {
+                let start = node.start as usize;
+                let end = node.end as usize;
+                if end <= edit.start {
+                    continue;
+                }
+                if start >= edit.end {
+                    node.start = (start as isize + shift) as u32;
+                    node.end = (end as isize + shift) as u32;
+                } else if end > edit.end {
+                    node.end = (end as isize + shift) as u32;
+                }
+            }
+        }
+        Tree { nodes }
+    }
+
+    /// Adds `offset` to every node's byte range; used when a fragment parsed
+    /// from a slice is placed back into the whole document.
+    pub(crate) fn shift_ranges(&mut self, offset: usize) {
+        if offset == 0 {
+            return;
+        }
+        for node in &mut self.nodes {
+            node.start += offset as u32;
+            node.end += offset as u32;
+        }
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
@@ -230,6 +333,27 @@ pub fn parse(source: &str) -> Tree {
     parse_with(source, Dialect::Note)
 }
 
+/// Parses only `range` of `source`, with absolute byte ranges. The range
+/// must lie on UTF-8 boundaries and start at a block boundary; the caller
+/// (the windowed reparse) guarantees both.
+pub fn parse_range(source: &str, range: Range<usize>) -> Tree {
+    assert!(
+        source.is_char_boundary(range.start) && source.is_char_boundary(range.end),
+        "parse_range needs UTF-8 boundaries"
+    );
+    assert!(range.start <= range.end && range.end <= source.len());
+    let mut tree = build(
+        &source[range.clone()],
+        Dialect::Note,
+        MAX_DEPTH,
+        MAX_NODES,
+        |_, _| (),
+    )
+    .0;
+    tree.shift_ranges(range.start);
+    tree
+}
+
 pub fn parse_with(source: &str, dialect: Dialect) -> Tree {
     build(source, dialect, MAX_DEPTH, MAX_NODES, |_, _| ()).0
 }
@@ -305,4 +429,19 @@ fn build<T>(
         max_nodes,
     );
     (tree, visit(root, &options))
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn parse_range_whole_document_matches_parse() {
+        let source = "| a | b |\n| --- | :-: |\n| 1 | `x|y` |\n\n# Heading\n\n";
+        let whole = parse(source).to_json(0..source.len(), usize::MAX).unwrap();
+        let ranged = parse_range(source, 0..source.len())
+            .to_json(0..source.len(), usize::MAX)
+            .unwrap();
+        assert_eq!(ranged, whole);
+    }
 }

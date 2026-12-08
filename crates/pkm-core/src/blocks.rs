@@ -700,7 +700,12 @@ pub fn unit_hash(source: &str, block: &Block) -> String {
 /// "ordered", "task": {"offset", "checked"} | null, "hash"}]`, offsets in
 /// UTF-8 bytes.
 pub fn blocks_json(source: &str) -> String {
-    let tree = pkm_syntax::parse(source);
+    blocks_json_with(source, &pkm_syntax::parse(source))
+}
+
+/// The same JSON for an already parsed tree, so a reparsed tree can be
+/// compared with a fresh parse byte for byte.
+pub fn blocks_json_with(source: &str, tree: &pkm_syntax::Tree) -> String {
     let mut out = String::from("[");
     for (index, block) in blocks(source).iter().enumerate() {
         if index > 0 {
@@ -714,7 +719,7 @@ pub fn blocks_json(source: &str) -> String {
             None => "null".into(),
         };
         let data =
-            pkm_syntax::unit::unit_data(source, &tree, block.content_start..block.content_end);
+            pkm_syntax::unit::unit_data(source, tree, block.content_start..block.content_end);
         let inline = serde_json::to_string(&data.inline).unwrap_or_else(|_| "[]".into());
         let cells = serde_json::to_string(&data.cells).unwrap_or_else(|_| "[]".into());
         let aligns = serde_json::to_string(&data.aligns).unwrap_or_else(|_| "[]".into());

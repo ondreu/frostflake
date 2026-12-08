@@ -21,4 +21,5 @@ similar = { version = "2", default-features = false }
 unicode-normalization = "0.1"
 
 [dev-dependencies]
+proptest = "1"
 sha2 = "0.10"

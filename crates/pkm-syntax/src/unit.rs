@@ -396,8 +396,12 @@ fn table_cells(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Vec<Cell>>
                 .find(|character: char| !character.is_whitespace())
                 .map_or(cell.start, |index| cell.start + index);
             let end = source[cell.clone()]
-                .rfind(|character: char| !character.is_whitespace())
-                .map_or(cell.start, |index| cell.start + index + 1);
+                .char_indices()
+                .rev()
+                .find(|(_, character)| !character.is_whitespace())
+                .map_or(cell.start, |(index, character)| {
+                    cell.start + index + character.len_utf8()
+                });
             cells.push(Cell {
                 start: begin,
                 end: end.max(begin),
