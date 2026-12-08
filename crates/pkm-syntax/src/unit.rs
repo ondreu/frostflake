@@ -239,6 +239,10 @@ fn push_text(out: &mut Vec<Inline>, text: &str) {
         .replace("\n> ", "\n")
         .replace("\n>", "\n")
         .replace('\n', " ");
+    let text = match text.strip_prefix("> ") {
+        Some(rest) => rest.to_owned(),
+        None => text,
+    };
     if text.is_empty() {
         return;
     }
