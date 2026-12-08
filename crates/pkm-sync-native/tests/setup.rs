@@ -263,3 +263,135 @@ async fn a_revoked_device_is_gone_from_the_list_and_its_token_fails() {
         Err(SetupError::Revoked)
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
+    use pkm_sync::{
+        Content, EpochPublish, FileId, KeyEpoch, KeyRing, VaultKey, Version, VersionId, WrappedKey,
+        protocol::{open_content, seal_content},
+    };
+    use pkm_sync_native::wrapping::keyring_from_epochs;
+
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate();
+    let first = claim(&h, &kit);
+    let second = add_device(&h, first.vault_id, &first.token, &first.key, "Phone", true);
+    let store = h.server.store();
+    store
+        .set_wrapping_public(
+            first.vault_id,
+            first.device_id.unwrap(),
+            &first.wrapping_key.public_hex(),
+        )
+        .unwrap();
+    let devices = store.devices(first.vault_id).unwrap();
+    let phone = devices
+        .iter()
+        .find(|device| device.name == "Phone")
+        .unwrap()
+        .device;
+    assert_eq!(
+        store.wrapping_public(first.vault_id, phone).unwrap(),
+        Some(second.wrapping_key.public_hex())
+    );
+
+    let epoch = KeyEpoch::random().unwrap();
+    let epoch_key = VaultKey::generate().unwrap();
+    let first_public = first.wrapping_key.public_hex();
+    let second_public = second.wrapping_key.public_hex();
+    let wraps = devices
+        .iter()
+        .map(|device| WrappedKey {
+            device: device.device,
+            sealed: first
+                .wrapping_key
+                .wrap_for(
+                    if device.device == first.device_id.unwrap() {
+                        &first_public
+                    } else {
+                        &second_public
+                    },
+                    epoch,
+                    epoch_key.as_bytes(),
+                )
+                .unwrap(),
+        })
+        .collect();
+    store
+        .publish_epoch(
+            first.vault_id,
+            first.device_id.unwrap(),
+            &EpochPublish {
+                epoch,
+                parent: None,
+                wraps,
+            },
+        )
+        .unwrap();
+
+    let transport =
+        pkm_sync_native::http_transport(&h.base, first.vault_id, &second.token, None).unwrap();
+    let epochs = futures_executor::block_on(transport.epochs()).unwrap();
+    let ring: KeyRing =
+        keyring_from_epochs(&second.wrapping_key, second.key.clone(), &epochs).unwrap();
+    assert_eq!(ring.current_epoch(), epoch);
+    assert_eq!(ring.key(epoch).unwrap().as_bytes(), epoch_key.as_bytes());
+
+    let file = FileId::random().unwrap();
+    let version = VersionId::random().unwrap();
+    let blobs = seal_content(
+        &ring,
+        first.vault_id,
+        file,
+        version,
+        epoch,
+        b"after joining",
+    )
+    .unwrap();
+    let version_record = Version {
+        version_id: version,
+        file_id: file,
+        key_epoch: epoch,
+        parent: None,
+        group: None,
+        content: Content::Chunks {
+            blobs: blobs.iter().map(|(id, _)| *id).collect(),
+        },
+        metadata: String::new(),
+    };
+    assert_eq!(
+        open_content(
+            &ring,
+            first.vault_id,
+            &version_record,
+            &blobs
+                .iter()
+                .map(|(_, blob)| blob.clone())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap(),
+        b"after joining"
+    );
+
+    let bad_epoch = KeyEpoch::random().unwrap();
+    let bad_wraps = devices
+        .iter()
+        .map(|device| WrappedKey {
+            device: device.device,
+            sealed: "AAAA".into(),
+        })
+        .collect();
+    store
+        .publish_epoch(
+            first.vault_id,
+            first.device_id.unwrap(),
+            &EpochPublish {
+                epoch: bad_epoch,
+                parent: Some(epoch),
+                wraps: bad_wraps,
+            },
+        )
+        .unwrap();
+    let epochs = futures_executor::block_on(transport.epochs()).unwrap();
+    assert!(keyring_from_epochs(&second.wrapping_key, second.key.clone(), &epochs).is_err());
+}

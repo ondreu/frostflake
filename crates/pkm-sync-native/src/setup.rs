@@ -27,6 +27,8 @@ pub use pkm_sync_setup::{MemberStatus, PairingOffer};
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
+use crate::WrappingKey;
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const PAIRING_WAIT: Duration = Duration::from_secs(300);
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
@@ -106,6 +108,9 @@ pub struct ServerCredentials {
     pub device_id: Option<DeviceId>,
     pub key: VaultKey,
     pub token: String,
+    /// The private half of the public key advertised at pairing. The caller
+    /// saves it beside the other device secrets; it is never sent anywhere.
+    pub wrapping_key: WrappingKey,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,13 +218,18 @@ fn drive(mut state: SetupState, client: &Client) -> Result<SetupResult, SetupErr
     }
 }
 
-fn credentials(server: String, credentials: CoreCredentials) -> ServerCredentials {
+fn credentials(
+    server: String,
+    credentials: CoreCredentials,
+    wrapping_key: WrappingKey,
+) -> ServerCredentials {
     ServerCredentials {
         server,
         vault_id: credentials.vault_id,
         device_id: credentials.device_id,
         key: credentials.key,
         token: credentials.token,
+        wrapping_key,
     }
 }
 
@@ -241,9 +251,10 @@ pub fn first_device_with_key(
     key: [u8; 32],
 ) -> Result<ServerCredentials, SetupError> {
     let client = Client::new(server)?;
+    let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
     let state = SetupState::claim(server, setup_code, device_name, key).map_err(core_error)?;
     match drive(state, &client)? {
-        SetupResult::Claimed(found) => Ok(credentials(client.base, found)),
+        SetupResult::Claimed(found) => Ok(credentials(client.base, found, wrapping_key)),
         _ => Err(SetupError::Protocol),
     }
 }
@@ -531,10 +542,11 @@ fn failure(error: pkm_sync_setup::SetupError) -> (&'static str, String) {
 pub fn join(input: &str, code: &str, device_name: &str) -> Result<ServerCredentials, SetupError> {
     let (base, _) = split_address(input)?;
     let client = Client::new(&base)?;
-    let state =
-        SetupState::join_with_rng(input, code, device_name, &mut SystemRng).map_err(core_error)?;
+    let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
+    let state = SetupState::join_with_public(input, code, device_name, wrapping_key.public_hex())
+        .map_err(core_error)?;
     match drive(state, &client)? {
-        SetupResult::Joined(found) => Ok(credentials(client.base, found)),
+        SetupResult::Joined(found) => Ok(credentials(client.base, found, wrapping_key)),
         _ => Err(SetupError::Protocol),
     }
 }

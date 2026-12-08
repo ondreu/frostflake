@@ -383,6 +383,22 @@ fn store_server_secrets(credentials: &ServerCredentials) -> Result<(), CommandEr
     Ok(())
 }
 
+
+fn store_wrapping_key(
+    files: &SyncFiles,
+    meta: &ServerMeta,
+    key: &pkm_sync_native::WrappingKey,
+) -> Result<(), CommandError> {
+    let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The sync state could not be opened: {error}"),
+        )
+    })?;
+    store
+        .save_wrapping_key(key)
+        .map_err(|error| failed("sync_state", format!("The wrapping key could not be saved: {error}")))
+}
 /// Claims a server as its first device, derives the server content key from
 /// the recovery kit, and starts syncing.
 #[tauri::command]
@@ -438,6 +454,7 @@ pub async fn server_setup(
         // gains its http:// scheme there); keep that form in the config.
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
+        store_wrapping_key(files, &meta, &credentials.wrapping_key)?;
         files
             .save_server(&meta)
             .map_err(|error| failed("config_failed", format!("The server settings could not be saved: {error}")))?;
@@ -525,6 +542,7 @@ pub async fn server_join(
             .map_err(|error| failed("join_failed", error.to_string()))?;
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
+        store_wrapping_key(files, &meta, &credentials.wrapping_key)?;
         files
             .save_server(&meta)
             .map_err(|error| failed("config_failed", format!("The server settings could not be saved: {error}")))?;

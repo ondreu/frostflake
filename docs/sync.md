@@ -334,15 +334,21 @@ active device row (`devices.wrapping_public`); it is not a secret and is
 returned only to server code, not in the device list. Registration is
 idempotent and a revoked device gets the usual 404.
 
-The native sync service and `pkm-sync-client` register this public key before
-their first sync round, and the CLI fails with a plain transport message if the
-server cannot store it. The server also accepts the 32-byte value supplied by a
-pairing approval and stores it in the same column. The native join path still
-advertises a random public value at pairing, not the X25519 public derived from
-a persisted private key. Replacing that value and persisting the private half
-through setup is the first handover item; until then a device is registered
-correctly on its next sync, and pairing registration is not usable for a
-rotation.
+The native join path generates this X25519 key before the join request and
+advertises its public half in the pairing body. The member stores that value
+with the approval, so the server has the new device's wrapping public key from
+the moment the device exists. `ServerCredentials` carries the private half back
+to the app; the desktop saves it to `server/wrapping.key` before starting the
+sync service. The sync service and `pkm-sync-client` register the same public
+key before their first round, which is idempotent.
+
+On every sync the client fetches `GET /v1/vaults/{vault}/epochs` and opens each
+epoch that has a wrap for this device. It starts with the server content key at
+the initial epoch, inserts every opened epoch key, and makes the last one the
+current epoch for new writes. A device with no wrap for a later epoch keeps the
+keys it had and can read history under them; it cannot read the new epoch. A
+wrap that is not for the device, the wrong epoch, or damaged bytes is an
+envelope error, not a silent skip.
 
 The server never sees a wrapping private key and never unwraps an epoch.
 Registering an existing device on its next sync is enough for the current
@@ -703,29 +709,21 @@ private file instead of printing it.
 
 ### Rotation job handover (part 2a remaining)
 
-The endpoint, epoch storage, wrapping-key storage, and per-device wrapping
-registration are in place. The job that uses them is not. A checked slice is
-better than an unverified half-job; the remaining work is:
+The endpoint, epoch storage, wrapping-key storage, per-device wrapping
+registration, native pairing public keys, and client keyring acquisition are in
+place. The head-rotation job is not. A checked slice is better than an
+unverified half-job; the remaining work is:
 
-1. At pairing, generate the X25519 wrapping key before the claim/join/add
-   request, send its public half in the setup or approval body, and persist the
-   private half with the device credentials (the state folder's `wrapping.key`
-   or the OS keyring). Keep re-pairing as the migration path; no compatibility
-   code.
-2. On every sync, fetch the registered wraps and the epoch list, open the
-   device's own wraps, and keep the resulting `KeyRing` in the private sync
-   state. A device with no wrap for the current epoch reads history but cannot
-   write new heads; it must re-pair.
-3. Trigger a rotation from a remaining device after `DELETE device`, or
+1. Trigger a rotation from a remaining device after `DELETE device`, or
    explicitly. The job generates one epoch, wraps it for every active device,
    publishes `{epoch, parent, wraps}`, and then re-encrypts every head version
    and its blobs under the new epoch, preserving `parent` and bytes. Persist a
    checkpoint per head in the device's private state before and after each
    write, so a crash resumes the same epoch and never creates a duplicate head.
-4. Re-read the server heads after the writes; a file already under the new
+2. Re-read the server heads after the writes; a file already under the new
    epoch is skipped, and a file edited concurrently is re-read rather than
    overwritten. Mark the rotation complete only when no old-epoch head remains.
-5. Show **Key rotation pending** while a removal has no completed rotation and
+3. Show **Key rotation pending** while a removal has no completed rotation and
    no remaining device is online. The old epoch keeps serving history; do not
    claim the removal guarantee until the head check passes.
 

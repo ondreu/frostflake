@@ -244,13 +244,23 @@ impl FileStateStore {
             return Err(SyncError::State("wrapping.key is invalid".into()));
         }
         let key = WrappingKey::generate().map_err(state_error)?;
+        self.save_wrapping_key(&key)?;
+        Ok(key)
+    }
+
+    /// Saves the private half from pairing. The state folder is private; the
+    /// file is made 0600 as well.
+    pub fn save_wrapping_key(&self, key: &WrappingKey) -> Result<(), SyncError> {
         write_durably(&self.root, "wrapping.key", key.to_hex().as_bytes()).map_err(state_error)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            let _ = fs::set_permissions(
+                self.root.join("wrapping.key"),
+                fs::Permissions::from_mode(0o600),
+            );
         }
-        Ok(key)
+        Ok(())
     }
 }
 

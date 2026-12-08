@@ -4,7 +4,7 @@
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
 use crate::{
-    BlobId, Changes, Heads, KeyEpoch, Push, PushResult, VaultId, VersionId,
+    BlobId, Changes, Epochs, Heads, KeyEpoch, Push, PushResult, VaultId, VersionId,
     engine::{SyncError, Transport},
 };
 
@@ -78,6 +78,13 @@ impl<H: Http> ApiTransport<H> {
         let body = serde_json::to_vec(body).map_err(failed)?;
         self.call("POST", path, Some("application/json"), Some(&body))
             .await
+    }
+
+    /// The canonical epochs visible to this device, each with this device's
+    /// own wrapped key when one exists.
+    pub async fn epochs(&self) -> Result<Epochs, SyncError> {
+        let body = self.get("/epochs").await?;
+        serde_json::from_slice(&body).map_err(failed)
     }
 
     /// Registers this device's X25519 wrapping public key. Repeating it is

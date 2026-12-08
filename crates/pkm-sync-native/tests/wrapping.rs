@@ -32,3 +32,18 @@ fn wrapping_key_is_generated_once_and_kept_private() {
         assert_eq!(mode & 0o077, 0);
     }
 }
+
+#[test]
+fn a_wrap_opens_only_for_its_device_and_epoch() {
+    use pkm_sync::KeyEpoch;
+    let alice = pkm_sync_native::WrappingKey::generate().unwrap();
+    let bob = pkm_sync_native::WrappingKey::generate().unwrap();
+    let epoch = KeyEpoch::random().unwrap();
+    let key = [7u8; 32];
+    let sealed = alice.wrap_for(&bob.public_hex(), epoch, &key).unwrap();
+    let opened = bob.unwrap(&sealed, epoch).unwrap();
+    assert_eq!(opened.as_bytes(), &key);
+    assert!(alice.unwrap(&sealed, epoch).is_err());
+    assert!(bob.unwrap(&sealed, KeyEpoch::random().unwrap()).is_err());
+    assert!(bob.unwrap("not base64", epoch).is_err());
+}

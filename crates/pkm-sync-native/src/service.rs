@@ -21,7 +21,9 @@ use pkm_sync::engine::{Engine, Report, StateStore, SyncError};
 use pkm_vault_fs::Vault;
 use serde::Serialize;
 
-use crate::{FileStateStore, HttpTransport, SyncConfig, VaultReplica};
+use crate::{
+    FileStateStore, HttpTransport, SyncConfig, VaultReplica, wrapping::keyring_from_epochs,
+};
 
 /// Timing of the service; [`Timing::default`] is the production schedule.
 #[derive(Debug, Clone, Copy)]
@@ -351,7 +353,7 @@ fn next_round(shared: &Shared, last_round: Option<Instant>) -> Option<u64> {
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {
     let transport = config.transport();
     let replica = VaultReplica::new(vault, config.max_file_bytes);
-    let keys = KeyRing::single(config.key.clone());
+    let mut keys = KeyRing::single(config.key.clone());
     let wrapping = match store.wrapping_key() {
         Ok(key) => key,
         Err(error) => {
@@ -367,6 +369,17 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
     while let Some(writes) = next_round(shared, last_round) {
         if !registered {
             registered = block_on(transport.register_wrapping(&wrapping.public_hex())).is_ok();
+        }
+        if let Ok(epochs) = block_on(transport.epochs()) {
+            match keyring_from_epochs(&wrapping, config.key.clone(), &epochs) {
+                Ok(next) => keys = next,
+                Err(error) => {
+                    let mut inner = shared.lock();
+                    inner.phase = Phase::Stopped;
+                    inner.last_error = Some(shared.message(&error));
+                    return;
+                }
+            }
         }
         let engine = Engine {
             vault: config.vault_id,

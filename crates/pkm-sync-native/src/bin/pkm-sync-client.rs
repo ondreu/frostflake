@@ -153,7 +153,7 @@ fn main() -> ExitCode {
         }
     };
     let replica = VaultReplica::new(&vault, options.max_file_bytes);
-    let keys = KeyRing::single(options.key.clone());
+    let mut keys = KeyRing::single(options.key.clone());
     let wrapping = match state.wrapping_key() {
         Ok(key) => key,
         Err(error) => {
@@ -165,6 +165,16 @@ fn main() -> ExitCode {
         // Registration is retried next round; a certificate or connection
         // error must still reach the sync result where callers expect it.
         eprintln!("pkm-sync-client: wrapping key registration: {error}");
+    }
+    if let Ok(epochs) = block_on(transport.epochs()) {
+        match pkm_sync_native::wrapping::keyring_from_epochs(
+            &wrapping,
+            options.key.clone(),
+            &epochs,
+        ) {
+            Ok(next) => keys = next,
+            Err(error) => eprintln!("pkm-sync-client: keyring: {error}"),
+        }
     }
     loop {
         let engine = Engine {

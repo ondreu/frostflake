@@ -51,7 +51,7 @@ Last updated: December 7, 2026.
 
 | Part | Where | Status | Notes |
 | --- | --- | --- | --- |
-| Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs; key epochs and wrapped keys; X25519 device wrapping-key registration (rotation job next) |
+| Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs; key epochs and wrapped keys; X25519 wrapping registration and client keyring acquisition (rotation job next) |
 | Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, `pkm-sync-setup`, desktop | In progress (85%) | Native and desktop flows done on the shared core; web key storage and WASM setup binding done; web worker flows next; Android and bridge later |
 | Device-to-device sync (mesh) | `crates/pkm-mesh*` | Testing | Signed membership, recovery kit, desktop setup |
 | Self-hosting guide | `docs/self-hosting.md` | Testing | Commands verified; image and Compose with Caddy pass in CI since 6e843dd; a run on the NAS as a self-hoster is pending |

@@ -400,6 +400,31 @@ impl SetupState {
         name: &str,
         rng: &mut (impl RngCore + rand_core::CryptoRng),
     ) -> Result<Self, SetupError> {
+        let public = random_public(rng);
+        Self::join_with_public_rng(input, code, name, public, rng)
+    }
+
+    /// Joins with the caller's advertised 32-byte public value, such as an
+    /// X25519 wrapping public key. The caller keeps the private half.
+    pub fn join_with_public(
+        input: &str,
+        code: &str,
+        name: &str,
+        public: String,
+    ) -> Result<Self, SetupError> {
+        Self::join_with_public_rng(input, code, name, public, &mut SystemRng)
+    }
+
+    pub fn join_with_public_rng(
+        input: &str,
+        code: &str,
+        name: &str,
+        public: String,
+        rng: &mut (impl RngCore + rand_core::CryptoRng),
+    ) -> Result<Self, SetupError> {
+        if public.len() != 64 || !public.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(SetupError::Protocol);
+        }
         let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
         if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
             return Err(SetupError::WrongCode);
@@ -413,7 +438,6 @@ impl SetupState {
             }
             None => (None, Vec::new()),
         };
-        let public = random_public(rng);
         let phase = if slot.is_some() {
             JoinPhase::SendStart
         } else {
