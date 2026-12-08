@@ -687,3 +687,17 @@ targets it truncated), plus a fixture paragraph of raw control bytes. Three
 assertions prove the old path wrong: the parenthesised href, the code-span
 pipe cell, and the quote-marker guard. `cargo test -p pkm-syntax unit`,
 `pkm-core` tests, the web build, and the wasm parity all pass.
+
+## Native setup worker on the sans-IO core
+
+`crates/pkm-sync-native/src/setup.rs` now sends one `HttpRequest` through
+ureq, passes the status and body to `handle_response`, and maps `Next` to the
+existing `PairingHost`/`MemberStatus` surfaces. `pkm-sync-setup` gained offer
+expiry, cancellation, `PairingOffer`, and `MemberStatus`; it also advances the
+mailbox sequence and handles the wrong-code frame in both joiner phases.
+
+Tests: all six existing native setup integration tests pass unchanged,
+including wrong code, expiry, revoke, join by link, and join by bare address.
+Five core tests pass. Full `scripts/check.sh` on `22038ec` ends with
+`All checks passed.` The host has no WebKitGTK development packages, so the
+desktop gate is the CI desktop job.

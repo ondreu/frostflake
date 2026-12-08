@@ -283,29 +283,9 @@ through `build_request`/`handle_response`; error-status mapping matches the
 native messages; a marker secret is absent from every `Debug`/error/status
 string; the existing native setup integration tests stay green unchanged.
 
-Implementation status: `crates/pkm-sync-setup` now has the core state machine
-and its transcript tests. The native `ureq` worker and the WASM worker do not
-use it yet; that is the next slice. The core keeps the current request shapes.
-
-
-## Slice 2 handoff: native worker
-
-The worker port is deliberately not in the core slice. `crates/pkm-sync-setup`
-now passes the protocol transcript, but its host states do not yet expose the
-desktop worker's `PairingOffer` expiry, cancellation, or the
-`Waiting`/`Approve`/`Syncing`/`Added`/`Ended` statuses. A thin loop needs those
-surfaces first; adding them in the same pass would change desktop behaviour.
-
-Next slice:
-1. Add the offer expiry and cancel/approve events to `SetupState`, keeping
-   `build_request` / `handle_response` the only I/O boundary.
-2. Adapt `crates/pkm-sync-native/src/setup.rs`: one ureq request per
-   `HttpRequest`, one `handle_response` per response, preserving the 20 s
-   request timeout, 300 s pairing wait, 120 s answer wait, 50 ms mailbox
-   polling, 2 MB body limit, and status-as-error setting.
-3. Map `Next` to the existing `MemberStatus` variants; keep `PairingHost`
-   threads and approval callbacks unchanged.
-4. Keep the native setup tests unchanged; add a fake-transport thin-loop test
-   and a cancellation test.
-5. Gate: full `scripts/check.sh` and `desktop_checks.sh` on the exact commit;
-   use CI desktop if no owned WebKitGTK container is available.
+Implementation status: `crates/pkm-sync-setup` has the core state machine,
+`PairingOffer`/`MemberStatus`, offer expiry, cancellation, and the native
+`ureq` worker is a thin driver over it. The WASM worker is the remaining
+slice. The worker keeps the 20 s request timeout, 300 s pairing wait, 120 s
+answer wait, 50 ms mailbox polling, 2 MB body limit, and status-as-error
+setting.
