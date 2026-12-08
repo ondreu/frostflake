@@ -211,10 +211,15 @@ try {
   // keyed by size and modification time. The engine runs in a worker.
   const idle = await tab.evaluate(async () => {
     const { sync } = window.pkmSpike;
+    const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+    // No round may be in flight when the counter is captured: otherwise an
+    // earlier round could finish first and its file reads would be counted
+    // as this idle round's.
+    while (sync.current().state !== "idle") await sleep(25);
     const rounds = sync.current().rounds;
     sync.notifyWrite();
     while (sync.current().rounds === rounds || sync.current().state !== "idle") {
-      await new Promise((done) => setTimeout(done, 50));
+      await sleep(25);
     }
     return sync.current();
   });
