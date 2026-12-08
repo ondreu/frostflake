@@ -452,50 +452,63 @@ pub async fn server_setup(
     .map_err(|error| failed("worker_failed", error.to_string()))?
 }
 
+/// Runs blocking work (keyring, sockets, HTTP) off Tauri's main thread.
+async fn run_blocking<T>(work: impl FnOnce() -> Result<T, CommandError> + Send + 'static) -> Result<T, CommandError>
+where
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| failed("worker_failed", error.to_string()))?
+}
+
 /// Creates the recovery kit for a first server setup, including a legacy
 /// mesh group that has no server key yet. The same screen and confirmation
 /// as mesh setup are used.
 #[tauri::command]
-pub fn server_new_kit(session: tauri::State<'_, Session>) -> Result<KitView, CommandError> {
+pub async fn server_new_kit(session: tauri::State<'_, Session>) -> Result<KitView, CommandError> {
     let open = session.current()?;
-    let files = open
-        .sync_files
-        .as_ref()
-        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
-    if open.sync().is_some() || files.has_server() {
-        return Err(failed("sync_exists", "This vault already has a server setup."));
-    }
-    if !open.allow_write {
-        return Err(failed("sync_unavailable", "Sync needs a vault this app can edit."));
-    }
-    if stored_server_key(&files.id)?.is_some() {
-        return Err(failed(
-            "kit_not_needed",
-            "This vault already has a server key from its recovery kit.",
-        ));
-    }
-    let kit = KitDraft::new();
-    let view = KitView {
-        words: kit.words(),
-        challenge: kit.challenge().map(|position| position + 1),
-    };
-    let mut setup = lock(&open.setup);
-    setup.kit = Some(kit);
-    setup.saved = false;
-    Ok(view)
+    run_blocking(move || {
+        let files = open
+            .sync_files
+            .as_ref()
+            .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+        if open.sync().is_some() || files.has_server() {
+            return Err(failed("sync_exists", "This vault already has a server setup."));
+        }
+        if !open.allow_write {
+            return Err(failed("sync_unavailable", "Sync needs a vault this app can edit."));
+        }
+        if stored_server_key(&files.id)?.is_some() {
+            return Err(failed(
+                "kit_not_needed",
+                "This vault already has a server key from its recovery kit.",
+            ));
+        }
+        let kit = KitDraft::new();
+        let view = KitView {
+            words: kit.words(),
+            challenge: kit.challenge().map(|position| position + 1),
+        };
+        let mut setup = lock(&open.setup);
+        setup.kit = Some(kit);
+        setup.saved = false;
+        Ok(view)
+    })
+    .await
 }
-
-/// Whether first server setup still needs the recovery-kit screen.
 #[tauri::command]
-pub fn server_needs_kit(session: tauri::State<'_, Session>) -> Result<bool, CommandError> {
+pub async fn server_needs_kit(session: tauri::State<'_, Session>) -> Result<bool, CommandError> {
     let open = session.current()?;
-    let files = open
-        .sync_files
-        .as_ref()
-        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
-    Ok(stored_server_key(&files.id)?.is_none())
+    run_blocking(move || {
+        let files = open
+            .sync_files
+            .as_ref()
+            .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+        Ok(stored_server_key(&files.id)?.is_none())
+    })
+    .await
 }
-
 #[tauri::command]
 pub async fn server_join(
     session: tauri::State<'_, Session>,
@@ -534,31 +547,33 @@ pub fn server_is_configured(session: tauri::State<'_, Session>) -> bool {
 /// Opens a pairing window for a new server device and returns its join
 /// link and code.
 #[tauri::command]
-pub fn server_add_device(session: tauri::State<'_, Session>) -> Result<MemberStatus, CommandError> {
+pub async fn server_add_device(session: tauri::State<'_, Session>) -> Result<MemberStatus, CommandError> {
     let open = session.current()?;
-    let files = open
-        .sync_files
-        .as_ref()
-        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
-    if !files.has_server() {
-        return Err(failed("sync_off", "Set up the sync server first."));
-    }
-    let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
-    let vault: VaultId = meta
-        .vault_id
-        .parse()
-        .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
-    let (key, token) = credentials_from_keyring(&meta.vault_id)?;
-    if let Some(previous) = lock(&open.setup).server_pairing.take() {
-        previous.cancel();
-    }
-    let (host, _) = server_setup::open_pairing(&meta.server, vault, &token, &key)
-        .map_err(|error| failed("pairing_failed", error.to_string()))?;
-    let status = host.status();
-    lock(&open.setup).server_pairing = Some(host);
-    Ok(status)
+    run_blocking(move || {
+        let files = open
+            .sync_files
+            .as_ref()
+            .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+        if !files.has_server() {
+            return Err(failed("sync_off", "Set up the sync server first."));
+        }
+        let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+        let vault: VaultId = meta
+            .vault_id
+            .parse()
+            .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
+        let (key, token) = credentials_from_keyring(&meta.vault_id)?;
+        if let Some(previous) = lock(&open.setup).server_pairing.take() {
+            previous.cancel();
+        }
+        let (host, _) = server_setup::open_pairing(&meta.server, vault, &token, &key)
+            .map_err(|error| failed("pairing_failed", error.to_string()))?;
+        let status = host.status();
+        lock(&open.setup).server_pairing = Some(host);
+        Ok(status)
+    })
+    .await
 }
-
 #[tauri::command]
 pub fn server_pairing(session: tauri::State<'_, Session>) -> Option<MemberStatus> {
     let open = session.get()?;
@@ -566,17 +581,19 @@ pub fn server_pairing(session: tauri::State<'_, Session>) -> Option<MemberStatus
 }
 
 #[tauri::command]
-pub fn server_pairing_answer(
+pub async fn server_pairing_answer(
     session: tauri::State<'_, Session>,
     approve: bool,
 ) -> Result<(), CommandError> {
     let open = session.current()?;
-    if let Some(host) = lock(&open.setup).server_pairing.as_ref() {
-        host.answer(approve);
-    }
-    Ok(())
+    run_blocking(move || {
+        if let Some(host) = lock(&open.setup).server_pairing.as_ref() {
+            host.answer(approve);
+        }
+        Ok(())
+    })
+    .await
 }
-
 #[tauri::command]
 pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
     let Some(open) = session.get() else { return Ok(()) };
@@ -590,53 +607,56 @@ pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result
 }
 
 #[tauri::command]
-pub fn server_devices(session: tauri::State<'_, Session>) -> Result<Vec<ServerDeviceInfo>, CommandError> {
+pub async fn server_devices(session: tauri::State<'_, Session>) -> Result<Vec<ServerDeviceInfo>, CommandError> {
     let open = session.current()?;
-    let files = open
-        .sync_files
-        .as_ref()
-        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
-    let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
-    let vault: VaultId = meta
-        .vault_id
-        .parse()
-        .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
-    let (_, token) = credentials_from_keyring(&meta.vault_id)?;
-    server_setup::devices(&meta.server, vault, &token)
-        .map_err(|error| failed("devices_failed", error.to_string()))
+    run_blocking(move || {
+        let files = open
+            .sync_files
+            .as_ref()
+            .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+        let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+        let vault: VaultId = meta
+            .vault_id
+            .parse()
+            .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
+        let (_, token) = credentials_from_keyring(&meta.vault_id)?;
+        server_setup::devices(&meta.server, vault, &token)
+            .map_err(|error| failed("devices_failed", error.to_string()))
+    })
+    .await
 }
-
 #[tauri::command]
-pub fn server_remove_device(
+pub async fn server_remove_device(
     session: tauri::State<'_, Session>,
     device: String,
 ) -> Result<(), CommandError> {
     let open = session.current()?;
-    let files = open
-        .sync_files
-        .as_ref()
-        .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
-    let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
-    let vault: VaultId = meta
-        .vault_id
-        .parse()
-        .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
-    let device: DeviceId = device
-        .parse()
-        .map_err(|_| failed("invalid_device", "That device id is not valid."))?;
-    let (_, token) = credentials_from_keyring(&meta.vault_id)?;
-    server_setup::revoke(&meta.server, vault, &token, device)
-        .map_err(|error| failed("remove_failed", error.to_string()))?;
-    let current = device.to_string();
-    if meta.device_id.as_deref() == Some(current.as_str())
-        && let Some(sync) = open.sync()
-    {
-        sync.stop();
-    }
-    Ok(())
+    run_blocking(move || {
+        let files = open
+            .sync_files
+            .as_ref()
+            .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
+        let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+        let vault: VaultId = meta
+            .vault_id
+            .parse()
+            .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
+        let device: DeviceId = device
+            .parse()
+            .map_err(|_| failed("invalid_device", "That device id is not valid."))?;
+        let (_, token) = credentials_from_keyring(&meta.vault_id)?;
+        server_setup::revoke(&meta.server, vault, &token, device)
+            .map_err(|error| failed("remove_failed", error.to_string()))?;
+        let current = device.to_string();
+        if meta.device_id.as_deref() == Some(current.as_str())
+            && let Some(sync) = open.sync()
+        {
+            sync.stop();
+        }
+        Ok(())
+    })
+    .await
 }
-
-/// The settings the app writes for a vault. Tests narrow them:
 /// `PKM_TEST_MESH_HOST` (listen host, for example `127.0.0.1`) and
 /// `PKM_TEST_MESH_DISCOVERY` (a UDP port, with announcements to that port
 /// on the same host, or `off`).
@@ -840,23 +860,22 @@ pub struct KitView {
 /// Makes a new recovery kit for a group to be created (replacing one not
 /// yet used).
 #[tauri::command]
-pub fn mesh_new_kit(session: tauri::State<'_, Session>) -> Result<KitView, CommandError> {
+pub async fn mesh_new_kit(session: tauri::State<'_, Session>) -> Result<KitView, CommandError> {
     let open = session.current()?;
-    refuse_setup(&open)?;
-    let kit = KitDraft::new();
-    let view = KitView {
-        words: kit.words(),
-        challenge: kit.challenge().map(|position| position + 1),
-    };
-    let mut setup = lock(&open.setup);
-    setup.kit = Some(kit);
-    setup.saved = false;
-    Ok(view)
+    run_blocking(move || {
+        refuse_setup(&open)?;
+        let kit = KitDraft::new();
+        let view = KitView {
+            words: kit.words(),
+            challenge: kit.challenge().map(|position| position + 1),
+        };
+        let mut setup = lock(&open.setup);
+        setup.kit = Some(kit);
+        setup.saved = false;
+        Ok(view)
+    })
+    .await
 }
-
-/// Saves the recovery kit to a new file the user picks (private to the
-/// user); `false` when the picker was cancelled. Tests answer the picker
-/// through `PKM_TEST_SAVE_FILE`.
 #[tauri::command]
 pub async fn mesh_save_kit(
     app: tauri::AppHandle,
@@ -992,14 +1011,16 @@ fn start_now(open: &Open, config: &MeshConfig, state: MeshState) -> Result<(), C
 
 /// Forgets a recovery kit not used (the user went back).
 #[tauri::command]
-pub fn mesh_discard_kit(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
+pub async fn mesh_discard_kit(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
     let open = session.current()?;
-    let mut setup = lock(&open.setup);
-    setup.kit = None;
-    setup.saved = false;
-    Ok(())
+    run_blocking(move || {
+        let mut setup = lock(&open.setup);
+        setup.kit = None;
+        setup.saved = false;
+        Ok(())
+    })
+    .await
 }
-
 fn checked_name(name: &str) -> Result<String, CommandError> {
     let name = name.trim();
     if name.is_empty()
@@ -1024,31 +1045,32 @@ fn running(open: &Open) -> Result<Arc<MeshRun>, CommandError> {
 
 /// Opens a pairing window (ending one still open) and returns its code.
 #[tauri::command]
-pub fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<PairingStatus, CommandError> {
+pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<PairingStatus, CommandError> {
     let open = session.current()?;
-    let run = running(&open)?;
-    let mut pairing = lock(&run.pairing);
-    if let Some(previous) = pairing.take() {
-        previous.cancel();
-    }
-    let host = PairingHost::open(
-        Arc::clone(&run.service),
-        &run.listen_host,
-        run.announce,
-        PAIRING_LIFETIME,
-    )
-    .map_err(|error| {
-        failed(
-            "pairing_failed",
-            format!("This device could not wait for the new one: {error}"),
+    run_blocking(move || {
+        let run = running(&open)?;
+        let mut pairing = lock(&run.pairing);
+        if let Some(previous) = pairing.take() {
+            previous.cancel();
+        }
+        let host = PairingHost::open(
+            Arc::clone(&run.service),
+            &run.listen_host,
+            run.announce,
+            PAIRING_LIFETIME,
         )
-    })?;
-    let status = host.status();
-    *pairing = Some(host);
-    Ok(status)
+        .map_err(|error| {
+            failed(
+                "pairing_failed",
+                format!("This device could not wait for the new one: {error}"),
+            )
+        })?;
+        let status = host.status();
+        *pairing = Some(host);
+        Ok(status)
+    })
+    .await
 }
-
-/// The pairing window's status, or `None` when none was opened.
 #[tauri::command]
 pub fn mesh_pairing(session: tauri::State<'_, Session>) -> Option<PairingStatus> {
     let run = session.get()?.mesh()?;
@@ -1057,19 +1079,20 @@ pub fn mesh_pairing(session: tauri::State<'_, Session>) -> Option<PairingStatus>
 }
 
 #[tauri::command]
-pub fn mesh_pairing_answer(
+pub async fn mesh_pairing_answer(
     session: tauri::State<'_, Session>,
     approve: bool,
 ) -> Result<(), CommandError> {
     let open = session.current()?;
-    let run = running(&open)?;
-    if let Some(host) = lock(&run.pairing).as_ref() {
-        host.answer(approve);
-    }
-    Ok(())
+    run_blocking(move || {
+        let run = running(&open)?;
+        if let Some(host) = lock(&run.pairing).as_ref() {
+            host.answer(approve);
+        }
+        Ok(())
+    })
+    .await
 }
-
-/// Ends the pairing window, if open.
 #[tauri::command]
 pub async fn mesh_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
     let Some(run) = session.get().and_then(|open| open.mesh()) else {

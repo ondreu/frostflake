@@ -6,6 +6,7 @@
 // the first removes the second and the second shows the plain removed state.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import http from "node:http";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -70,6 +71,38 @@ async function files(directory) {
   return result;
 }
 
+/** A loopback proxy that delays device revocations, so the window can be
+ * checked for main-thread blocking while the server is slow. */
+async function delayedDevicesProxy(target) {
+  const url = new URL(target);
+  const server = http.createServer((request, response) => {
+    const forward = () => {
+      const upstream = http.request({
+        hostname: url.hostname,
+        port: url.port,
+        path: request.url,
+        method: request.method,
+        headers: { ...request.headers, host: url.host },
+      }, (answer) => {
+        response.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.pipe(response);
+      });
+      upstream.on("error", (error) => {
+        if (!response.headersSent) response.writeHead(502);
+        response.end(error.message);
+      });
+      request.pipe(upstream);
+    };
+    if (request.method === "DELETE" && request.url?.includes("/devices/")) {
+      setTimeout(forward, 2000);
+    } else {
+      forward();
+    }
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { server, address: `http://127.0.0.1:${server.address().port}` };
+}
+
 async function waitFor(check, what, tries = 100) {
   for (let attempt = 0; attempt < tries; attempt++) {
     if (await check()) return;
@@ -82,6 +115,7 @@ const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-server-setup-"));
 const children = [];
 let firstSession;
 let secondSession;
+let proxy;
 
 async function startSecondDriver() {
   if (secondDriverProcess) return secondDriverUrl;
@@ -167,6 +201,7 @@ try {
   });
   const address = serverLine.match(/listening on (\S+)/)[1];
   assert.match(address, /^127\.0\.0\.1:\d+$/);
+  proxy = await delayedDevicesProxy(`http://${address}`);
 
   // 1. First window: a vault, a recovery kit, then the server.
   const firstConfig = join(workspace, "first-config");
@@ -179,7 +214,7 @@ try {
   await writeFile(join(firstVault, "Start.md"), "# Start\r\n\r\nFirst note.\r\n");
   await openSync(first.window);
   await first.window.click(await first.window.button("Set up this server"));
-  await first.window.fill("form[aria-label='Set up this server'] input[placeholder]", address);
+  await first.window.fill("form[aria-label='Set up this server'] input[placeholder]", proxy.address);
   await first.window.fill("form[aria-label='Set up this server'] input[autocomplete=off]", setupCode.stdout.trim());
   await first.window.fill("form[aria-label='Set up this server'] label:last-of-type input", "Desktop");
   await first.window.click(await first.window.button("Set up"));
@@ -240,25 +275,35 @@ try {
   }, "the laptop's exact note bytes on the desktop", 500);
   console.log("server setup: notes crossed both ways");
 
-  // 5. Remove the second device with the first device's server token, then
-  // check the plain removed state in the still-open second window. This uses
-  // the same server endpoint as the Settings button but avoids a WebDriver
-  // command race between the two window sessions while the removal is in flight.
-  const known = JSON.parse(await readFile(join(firstConfig, "vaults.json"), "utf8"));
-  const meta = JSON.parse(await readFile(join(firstConfig, "vaults", known[0].id, "server.json"), "utf8"));
-  const token = (await readFile(join(firstConfig, "keyring", `${meta.vault_id}:token`), "utf8")).trim();
-  const headers = { authorization: `Bearer ${token}` };
-  const devices = await fetch(`${meta.server}/v1/vaults/${meta.vault_id}/devices`, { headers })
-    .then((response) => response.json());
-  const laptop = devices.devices.find((device) => device.name === "Laptop");
-  assert.ok(laptop, "the server device list has the laptop");
-  const removedResponse = await fetch(
-    `${meta.server}/v1/vaults/${meta.vault_id}/devices/${laptop.device}`,
-    { method: "DELETE", headers },
-  );
-  assert.equal(removedResponse.status, 204);
-  console.log("server setup: laptop removed with the first device's token");
-  await second.window.until("return document.querySelector('dialog.settings[open]')?.innerText.includes('removed from the vault')");
+  // 5. Close the second window so only the first session is active, then use
+  // the Settings Remove button. Reopen the same configuration afterwards and
+  // check that the laptop receives the plain removed state on its next sync.
+  console.log("server setup: closing the second window");
+  await second.window.run("window.close(); return true");
+  await webdriver("DELETE", `/session/${second.sessionId}`, null, secondDriverUrl).catch(() => {});
+  secondSession = undefined;
+  await new Promise((done) => setTimeout(done, 1000));
+  console.log("server setup: clicking Remove for the laptop in the first window");
+  await first.window.run(`(() => {
+    const row = [...document.querySelectorAll('.server-devices li')]
+      .find((item) => item.querySelector('.device-name')?.textContent === 'Laptop');
+    if (!row) throw new Error('the laptop row is missing');
+    row.querySelector('button').click();
+    return true;
+  })()`);
+  await first.window.until("return [...document.querySelectorAll('button')].some((button) => button.textContent === 'Remove device')");
+  const removeStarted = Date.now();
+  await first.window.click(await first.window.button("Remove device"));
+  const removeElapsed = Date.now() - removeStarted;
+  assert.ok(removeElapsed < 1000, `the window blocked for ${removeElapsed} ms while the server was slow`);
+  await first.window.until("return ![...document.querySelectorAll('.server-devices .device-name')].some((name) => name.textContent === 'Laptop')");
+  console.log("server setup: laptop removed from the first window's Settings");
+
+  const secondAgain = await launch(secondConfig, secondPlaces, secondDriverUrl);
+  secondSession = secondAgain.sessionId;
+  await openRecent(secondAgain.window, "Second");
+  await openSync(secondAgain.window);
+  await secondAgain.window.until("return document.querySelector('dialog.settings[open]')?.innerText.includes('removed from the vault')");
 
   console.log("Desktop server setup checks passed: the first window claimed the server through the recovery-kit "
     + "screen, the second joined by link and code, notes crossed both ways byte for byte, and the second showed "
@@ -268,5 +313,6 @@ try {
   if (secondSession) await webdriver("DELETE", `/session/${secondSession}`).catch(() => {});
   for (const child of children) child.kill("SIGKILL");
   secondDriverProcess?.kill("SIGKILL");
+  proxy?.server.close();
   await rm(workspace, { recursive: true, force: true });
 }
