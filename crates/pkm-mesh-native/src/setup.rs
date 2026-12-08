@@ -173,6 +173,7 @@ pub struct PairingHost {
 
 struct HostShared {
     service: Arc<MeshService>,
+    server_key: Option<[u8; 32]>,
     status: Mutex<PairingStatus>,
     answer: Mutex<Option<bool>>,
     approved_name: Mutex<Option<String>>,
@@ -188,6 +189,7 @@ impl PairingHost {
         listen_host: &str,
         announce: Option<SocketAddr>,
         lifetime: Duration,
+        server_key: Option<[u8; 32]>,
     ) -> io::Result<Arc<Self>> {
         let listener = TcpListener::bind((listen_host, 0))?;
         listener.set_nonblocking(true)?;
@@ -196,6 +198,7 @@ impl PairingHost {
         let expires_at = contacts::now().saturating_add(lifetime.as_secs());
         let shared = Arc::new(HostShared {
             service,
+            server_key,
             status: Mutex::new(PairingStatus::Waiting {
                 code: code.clone(),
                 addresses: addresses_for(listen_host, port),
@@ -334,7 +337,10 @@ fn serve_member(shared: &HostShared, stream: TcpStream, code: &str) -> Result<St
         .set_write_timeout(Some(Duration::from_secs(30)))
         .map_err(|error| error.to_string())?;
     let mut approve = |name: &str, key: &MemberKey| shared.approve(name, key);
-    match shared.service.host_pairing(&mut conn, code, &mut approve) {
+    match shared
+        .service
+        .host_pairing(&mut conn, code, shared.server_key, &mut approve)
+    {
         Ok(_) => shared
             .approved_name
             .lock()
@@ -444,6 +450,18 @@ pub fn join_group(
     code: &str,
     name: &str,
 ) -> Result<MeshState, JoinError> {
+    join_group_with_server_key(state_dir, vault, address, code, name).map(|(state, _)| state)
+}
+
+/// Joins a group and returns the server content key when the member sent
+/// it in the version 2 pairing payload.
+pub fn join_group_with_server_key(
+    state_dir: &Path,
+    vault: &Vault,
+    address: &str,
+    code: &str,
+    name: &str,
+) -> Result<(MeshState, Option<[u8; 32]>), JoinError> {
     if MeshState::exists(state_dir) {
         return Err(JoinError::Exists);
     }
@@ -465,8 +483,9 @@ pub fn join_group(
     control
         .set_write_timeout(Some(Duration::from_secs(30)))
         .map_err(|error| JoinError::Unreachable(error.to_string()))?;
-    let device = pairing::join(&mut conn, code, name, pkm_mesh::DeviceKey::generate())
-        .map_err(join_error)?;
+    let (device, server_key) =
+        pairing::join_with_server_key(&mut conn, code, name, pkm_mesh::DeviceKey::generate())
+            .map_err(join_error)?;
     let mut state = MeshState::create_paired(state_dir, device).map_err(|error| match error {
         StateError::Exists => JoinError::Exists,
         other => JoinError::Failed(other.to_string()),
@@ -484,7 +503,7 @@ pub fn join_group(
                 "The device was added but its contact was not saved: {error}"
             ))
         })?;
-    Ok(state)
+    Ok((state, server_key))
 }
 
 fn join_error(error: PairError) -> JoinError {

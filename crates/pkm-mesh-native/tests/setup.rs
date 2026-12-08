@@ -14,7 +14,7 @@ use pkm_mesh_native::{
     service::{LanSettings, MeshService},
     setup::{
         JoinError, KitDraft, PairingHost, PairingStatus, find_pairing, join_group,
-        suggested_device_name,
+        join_group_with_server_key, suggested_device_name,
     },
     state::MeshState,
 };
@@ -47,6 +47,7 @@ struct Member {
     host: Arc<PairingHost>,
     kit: KitDraft,
     logs: Arc<Mutex<Vec<String>>>,
+    server_key: [u8; 32],
     address: SocketAddr,
     code: String,
     baseline: usize,
@@ -83,11 +84,13 @@ impl Member {
         .unwrap();
         let port = free_udp_port();
         let baseline = Arc::strong_count(&service);
+        let server_key = [9u8; 32];
         let host = PairingHost::open(
             Arc::clone(&service),
             "127.0.0.1",
             Some(SocketAddr::from(([127, 0, 0, 1], port))),
             lifetime,
+            Some(server_key),
         )
         .unwrap();
         let addresses = find_pairing(port, find_wait).unwrap();
@@ -107,6 +110,7 @@ impl Member {
             host,
             kit,
             logs,
+            server_key,
             address,
             code,
             baseline,
@@ -206,6 +210,27 @@ fn a_new_device_pairs_and_receives_the_vault() {
 }
 
 #[test]
+fn a_native_join_receives_the_server_content_key() {
+    let member = Member::new(Duration::from_secs(30));
+    let root = TempDir::new().unwrap();
+    let new_state = root.path().join("state");
+    let new_vault = root.path().join("vault");
+    fs::create_dir_all(&new_vault).unwrap();
+    let address = member.address;
+    let code = member.code.clone();
+    let joiner = thread::spawn(move || {
+        let vault = Vault::open(new_vault).unwrap();
+        join_group_with_server_key(&new_state, &vault, &address.to_string(), &code, "Laptop")
+    });
+    wait_until(|| matches!(member.host.status(), PairingStatus::Approve { .. }));
+    member.host.answer(true);
+    let (state, key) = joiner.join().unwrap().unwrap();
+    assert_eq!(key, Some(member.server_key));
+    drop(state);
+    member.stop();
+}
+
+#[test]
 fn a_wrong_code_uses_the_window_up_and_creates_nothing() {
     let member = Member::new(Duration::from_secs(30));
     let root = TempDir::new().unwrap();
@@ -221,6 +246,22 @@ fn a_wrong_code_uses_the_window_up_and_creates_nothing() {
         "Laptop",
     ));
     assert!(matches!(error, JoinError::WrongCode), "{error}");
+    let key_hex: String = member
+        .server_key
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert!(!error.to_string().contains(&key_hex));
+    assert!(!format!("{error:?}").contains(&key_hex));
+    assert!(!format!("{:?}", member.host.status()).contains(&key_hex));
+    assert!(
+        !member
+            .logs
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains(&key_hex))
+    );
     wait_until(|| matches!(member.host.status(), PairingStatus::Failed { .. }));
     assert!(!MeshState::exists(&new_state));
     assert!(

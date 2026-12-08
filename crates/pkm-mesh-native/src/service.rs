@@ -394,6 +394,7 @@ impl MeshService {
         &self,
         conn: &mut dyn pkm_mesh::session::Conn,
         code: &str,
+        server_key: Option<[u8; 32]>,
         approve: &mut dyn FnMut(&str, &MemberKey) -> Option<String>,
     ) -> Result<MemberKey, pkm_mesh::pairing::PairError> {
         use pkm_mesh::pairing::{self, PairError};
@@ -402,7 +403,8 @@ impl MeshService {
         let before = running::report(&mut state, &self.vault, "before pairing", &log)
             .map_err(|message| PairError::Io(std::io::Error::other(message)))?;
         self.wrote(std::slice::from_ref(&before));
-        let approved = pairing::host(&mut state.device, conn, code, approve)?;
+        let approved =
+            pairing::host_with_server_key(&mut state.device, conn, code, server_key, approve)?;
         state.flush()?;
         self.log(&format!("approved {}", approved.hex()));
         self.refresh(&state);
