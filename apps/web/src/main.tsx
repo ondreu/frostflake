@@ -121,11 +121,17 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
   const { close } = useSettings();
   const [settings, setSettings] = useState<SyncSettings>({ server: "", vault_id: "", device: "Browser", token: "", key: "" });
   const status = useWebSync();
+  // The form waits for the saved settings: filling it in while they load
+  // would put the saved value under the caret and double what was typed.
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     let live = true;
+    setLoaded(false);
     void loadSyncConfig(statePrefix).then((saved) => {
-      if (live && saved) setSettings(saved);
-    });
+      if (!live) return;
+      if (saved) setSettings(saved);
+      setLoaded(true);
+    }, () => { if (live) setLoaded(true); });
     return () => { live = false; };
   }, [statePrefix]);
   const [message, setMessage] = useState("");
@@ -166,6 +172,8 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
             </dl>
           )}
         </>
+      ) : !loaded ? (
+        <p className="sync-summary" role="status">Loading sync settings…</p>
       ) : (
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (

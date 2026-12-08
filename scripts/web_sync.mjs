@@ -302,7 +302,19 @@ try {
   second.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
   await second.goto(`${origin}/?store=${storeKind}`);
   await until("the second tab", () => second.evaluate(() => Boolean(window.pkmSpike)));
+  // The form must not appear before the saved settings load: typing into it
+  // while they arrive doubled the device name ("browserbrowser").
+  await second.evaluate(() => {
+    window.firstDeviceName = null;
+    new MutationObserver((_, observer) => {
+      const input = document.querySelector("input[name=device]");
+      if (input) { window.firstDeviceName = input.value; observer.disconnect(); }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   await openSyncSettings(second);
+  await until("the sync form", () => second.evaluate(() => window.firstDeviceName));
+  assert.equal(await second.evaluate(() => window.firstDeviceName), "browser",
+    "the sync form appeared before the saved settings loaded");
   await fillSync(second, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key });
   await second.getByRole("button", { name: "Start sync" }).click();
   const secondStatus = () => second.evaluate(() => window.pkmSpike.sync?.current() ?? null);
