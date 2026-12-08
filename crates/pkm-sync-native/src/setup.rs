@@ -1,28 +1,30 @@
 //! Setting up server sync from an app: claiming a server, the member side
 //! of pairing, joining with a link or bare address, and the device list.
 //!
-//! The server is only a blind mailbox for the PAKE exchange. This module
+//! The server is only a blind mailbox for the PAKE exchange. The protocol
+//! itself is `pkm-sync-setup`; this module is the ureq driver around it. It
 //! never logs a code, token, or key, and its errors carry only plain codes.
 
 use std::{
-    cell::Cell,
     fmt,
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pkm_mesh::RecoveryKit;
-use pkm_pairing::{
-    Conn, JOINER, PairingSecrets, PakeError, WRONG_CODE, accept_joiner, establish, new_code,
-};
+use pkm_pairing::{SystemRng, WRONG_CODE};
 use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
+use pkm_sync_setup::{
+    Credentials as CoreCredentials, DeviceInfo as CoreDeviceInfo, HttpRequest, Next, SetupResult,
+    SetupState,
+};
+pub use pkm_sync_setup::{MemberStatus, PairingOffer};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use ureq::Agent;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -74,18 +76,24 @@ impl fmt::Display for SetupError {
 
 impl std::error::Error for SetupError {}
 
-impl From<std::io::Error> for SetupError {
-    fn from(_: std::io::Error) -> Self {
-        Self::Unreachable
-    }
-}
-
-impl From<PakeError> for SetupError {
-    fn from(error: PakeError) -> Self {
+impl From<pkm_sync_setup::SetupError> for SetupError {
+    fn from(error: pkm_sync_setup::SetupError) -> Self {
         match error {
-            PakeError::Io(_) => Self::Unreachable,
-            PakeError::Protocol => Self::Protocol,
-            PakeError::WrongCode => Self::WrongCode,
+            pkm_sync_setup::SetupError::InvalidAddress => Self::InvalidAddress,
+            pkm_sync_setup::SetupError::Unreachable => Self::Unreachable,
+            pkm_sync_setup::SetupError::InvalidSetupCode => Self::InvalidSetupCode,
+            pkm_sync_setup::SetupError::SetupUsed => Self::SetupUsed,
+            pkm_sync_setup::SetupError::PairingBusy => Self::PairingBusy,
+            pkm_sync_setup::SetupError::PairingExpired => Self::PairingExpired,
+            pkm_sync_setup::SetupError::NoSlot => Self::NoSlot,
+            pkm_sync_setup::SetupError::WrongCode => Self::WrongCode,
+            pkm_sync_setup::SetupError::Declined => Self::Declined,
+            pkm_sync_setup::SetupError::TooMany => Self::TooMany,
+            pkm_sync_setup::SetupError::Revoked => Self::Revoked,
+            pkm_sync_setup::SetupError::Protocol => Self::Protocol,
+            pkm_sync_setup::SetupError::DeviceList => Self::DeviceList,
+            pkm_sync_setup::SetupError::DeviceRemove => Self::DeviceRemove,
+            pkm_sync_setup::SetupError::Failed => Self::Failed,
         }
     }
 }
@@ -107,41 +115,6 @@ pub struct DeviceInfo {
     pub revoked: bool,
 }
 
-/// What the member screen shows while a pairing window is open.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum MemberStatus {
-    Waiting {
-        code: String,
-        join_url: String,
-        expires_at: u64,
-    },
-    Approve {
-        name: String,
-        fingerprint: String,
-    },
-    Syncing {
-        name: String,
-    },
-    Added {
-        name: String,
-    },
-    Ended,
-    Failed {
-        code: &'static str,
-        reason: String,
-    },
-}
-
-/// A slot the server created, with the code only this device knows.
-#[derive(Clone, Debug)]
-pub struct PairingOffer {
-    pub slot: String,
-    pub join_url: String,
-    pub code: String,
-    pub expires_at: u64,
-}
-
 #[derive(Clone)]
 struct Client {
     base: String,
@@ -161,32 +134,18 @@ impl Client {
         })
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base)
-    }
-
-    fn request(
-        &self,
-        method: &str,
-        path: &str,
-        token: Option<&str>,
-        secret: Option<&str>,
-        body: Option<&[u8]>,
-    ) -> Result<(u16, Vec<u8>), SetupError> {
-        let mut request = ureq::http::Request::builder()
-            .method(method)
-            .uri(self.url(path));
-        if let Some(token) = token {
-            request = request.header("Authorization", format!("Bearer {token}"));
+    fn send(&self, request: &HttpRequest) -> Result<(u16, Vec<u8>), SetupError> {
+        let mut builder = ureq::http::Request::builder()
+            .method(request.method)
+            .uri(format!("{}{}", self.base, request.path));
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
         }
-        if let Some(secret) = secret {
-            request = request.header("X-Pairing-Secret", secret);
+        if request.body.is_some() {
+            builder = builder.header("Content-Type", "application/json");
         }
-        if body.is_some() {
-            request = request.header("Content-Type", "application/json");
-        }
-        let request = request
-            .body(body.unwrap_or_default().to_vec())
+        let request = builder
+            .body(request.body.clone().unwrap_or_default())
             .map_err(|_| SetupError::InvalidAddress)?;
         let mut response = self
             .agent
@@ -201,118 +160,6 @@ impl Client {
             .map_err(|_| SetupError::Unreachable)?;
         Ok((status, bytes))
     }
-
-    fn json(
-        &self,
-        status: u16,
-        bytes: &[u8],
-        not_found: SetupError,
-    ) -> Result<serde_json::Value, SetupError> {
-        match status {
-            200..=299 => serde_json::from_slice(bytes).map_err(|_| SetupError::Protocol),
-            404 => Err(not_found),
-            409 => Err(SetupError::PairingBusy),
-            410 => Err(SetupError::PairingExpired),
-            429 => Err(SetupError::TooMany),
-            401 | 403 => Err(SetupError::Revoked),
-            _ => Err(SetupError::Failed),
-        }
-    }
-
-    fn post_json(
-        &self,
-        path: &str,
-        token: Option<&str>,
-        body: &serde_json::Value,
-        not_found: SetupError,
-    ) -> Result<serde_json::Value, SetupError> {
-        let bytes = serde_json::to_vec(body).map_err(|_| SetupError::Protocol)?;
-        let (status, body) = self.request("POST", path, token, None, Some(&bytes))?;
-        self.json(status, &body, not_found)
-    }
-
-    fn get_json(
-        &self,
-        path: &str,
-        token: Option<&str>,
-        not_found: SetupError,
-    ) -> Result<serde_json::Value, SetupError> {
-        let (status, body) = self.request("GET", path, token, None, None)?;
-        self.json(status, &body, not_found)
-    }
-
-    fn delete(
-        &self,
-        path: &str,
-        token: Option<&str>,
-        not_found: SetupError,
-    ) -> Result<(), SetupError> {
-        let (status, _) = self.request("DELETE", path, token, None, None)?;
-        if (200..300).contains(&status) {
-            Ok(())
-        } else if status == 404 {
-            Err(not_found)
-        } else {
-            Err(SetupError::DeviceRemove)
-        }
-    }
-
-    fn create_pairing(
-        &self,
-        vault: VaultId,
-        token: &str,
-    ) -> Result<(String, String, u64), SetupError> {
-        let value = self.post_json(
-            &format!("/v1/vaults/{vault}/pairing"),
-            Some(token),
-            &serde_json::json!({}),
-            SetupError::PairingExpired,
-        )?;
-        Ok((
-            value["slot"]
-                .as_str()
-                .ok_or(SetupError::Protocol)?
-                .to_owned(),
-            value["join_url"]
-                .as_str()
-                .ok_or(SetupError::Protocol)?
-                .to_owned(),
-            value["expires_at"].as_u64().ok_or(SetupError::Protocol)?,
-        ))
-    }
-
-    fn approve(
-        &self,
-        slot: &str,
-        token: &str,
-        name: &str,
-        public: &str,
-    ) -> Result<(DeviceId, String), SetupError> {
-        let value = self.post_json(
-            &format!("/v1/pairing/{slot}/approve"),
-            Some(token),
-            &serde_json::json!({"device_name": name, "device_public": public}),
-            SetupError::PairingExpired,
-        )?;
-        let device = value["device_id"]
-            .as_str()
-            .ok_or(SetupError::Protocol)?
-            .parse()
-            .map_err(|_| SetupError::Protocol)?;
-        let token = value["token"]
-            .as_str()
-            .ok_or(SetupError::Protocol)?
-            .to_owned();
-        Ok((device, token))
-    }
-
-    fn cancel(&self, slot: &str, token: Option<&str>) {
-        let _ = self.delete(
-            &format!("/v1/pairing/{slot}"),
-            token,
-            SetupError::PairingExpired,
-        );
-    }
 }
 
 fn clean_base(input: &str) -> Result<String, SetupError> {
@@ -321,12 +168,11 @@ fn clean_base(input: &str) -> Result<String, SetupError> {
         || input.contains(' ')
         || input.contains('\n')
         || input.contains('\r')
-        || input.contains("://") && !(input.starts_with("http://") || input.starts_with("https://"))
+        || (input.contains("://")
+            && !(input.starts_with("http://") || input.starts_with("https://")))
     {
         return Err(SetupError::InvalidAddress);
     }
-    // A typed bare address, such as `192.168.1.10:8787`, means the same
-    // self-hosted server without TLS that the join link carries explicitly.
     Ok(
         if input.starts_with("http://") || input.starts_with("https://") {
             input.to_owned()
@@ -336,7 +182,6 @@ fn clean_base(input: &str) -> Result<String, SetupError> {
     )
 }
 
-/// Splits a join link from a member into the server base and its slot.
 fn split_address(input: &str) -> Result<(String, Option<String>), SetupError> {
     let input = input.trim();
     if let Some((base, rest)) = input.split_once("/v1/pairing/") {
@@ -349,9 +194,35 @@ fn split_address(input: &str) -> Result<(String, Option<String>), SetupError> {
     Ok((clean_base(input)?, None))
 }
 
-/// Claims a server with the one-time setup code and derives the server
-/// content key from the recovery kit. The caller stores the token in the OS
-/// keyring and the key beside it; neither belongs in plain config.
+fn core_error(error: pkm_sync_setup::SetupError) -> SetupError {
+    error.into()
+}
+
+/// Drives the stateless request/response steps that have no approval event.
+fn drive(mut state: SetupState, client: &Client) -> Result<SetupResult, SetupError> {
+    loop {
+        let request = state.build_request().map_err(core_error)?;
+        let (status, body) = client.send(&request)?;
+        match state.handle_response(status, &[], &body) {
+            Next::Request(_) => {}
+            Next::Wait { after, .. } => thread::sleep(after),
+            Next::Done(result) => return Ok(result),
+            Next::Failed(error) => return Err(core_error(error)),
+            Next::NeedApproval { .. } => return Err(SetupError::Protocol),
+        }
+    }
+}
+
+fn credentials(server: String, credentials: CoreCredentials) -> ServerCredentials {
+    ServerCredentials {
+        server,
+        vault_id: credentials.vault_id,
+        device_id: credentials.device_id,
+        key: credentials.key,
+        token: credentials.token,
+    }
+}
+
 pub fn first_device(
     server: &str,
     setup_code: &str,
@@ -369,37 +240,12 @@ pub fn first_device_with_key(
     device_name: &str,
     key: [u8; 32],
 ) -> Result<ServerCredentials, SetupError> {
-    let code = setup_code.trim();
-    if code.is_empty() {
-        return Err(SetupError::InvalidSetupCode);
-    }
     let client = Client::new(server)?;
-    let value = client.post_json(
-        "/v1/setup",
-        None,
-        &serde_json::json!({"setup_code": code, "device_name": device_name}),
-        SetupError::InvalidSetupCode,
-    )?;
-    Ok(ServerCredentials {
-        server: client.base,
-        vault_id: value["vault_id"]
-            .as_str()
-            .ok_or(SetupError::Protocol)?
-            .parse()
-            .map_err(|_| SetupError::Protocol)?,
-        device_id: Some(
-            value["device_id"]
-                .as_str()
-                .ok_or(SetupError::Protocol)?
-                .parse()
-                .map_err(|_| SetupError::Protocol)?,
-        ),
-        key: VaultKey::from_bytes(key),
-        token: value["token"]
-            .as_str()
-            .ok_or(SetupError::Protocol)?
-            .to_owned(),
-    })
+    let state = SetupState::claim(server, setup_code, device_name, key).map_err(core_error)?;
+    match drive(state, &client)? {
+        SetupResult::Claimed(found) => Ok(credentials(client.base, found)),
+        _ => Err(SetupError::Protocol),
+    }
 }
 
 /// Opens a pairing slot and starts the member worker. The returned offer is
@@ -411,16 +257,26 @@ pub fn open_pairing(
     key: &VaultKey,
 ) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
     let client = Client::new(server)?;
-    let (slot, join_url, expires_at) = client.create_pairing(vault, token)?;
-    let code = new_code();
-    let offer = PairingOffer {
-        slot: slot.clone(),
-        join_url,
-        code: code.clone(),
-        expires_at,
-    };
-    let host = PairingHost::start(client, slot, vault, token.to_owned(), key, code, expires_at)?;
-    Ok((host, offer))
+    let mut state = SetupState::add(
+        server,
+        vault,
+        token,
+        key.as_bytes().to_owned(),
+        now_seconds(),
+        &mut SystemRng,
+    )
+    .map_err(core_error)?;
+    let request = state.build_request().map_err(core_error)?;
+    let (status, body) = client.send(&request)?;
+    match state.handle_response(status, &[], &body) {
+        Next::Wait { .. } => {
+            let offer = state.offer().ok_or(SetupError::Protocol)?;
+            let host = PairingHost::start(client, state, offer.clone());
+            Ok((host, offer))
+        }
+        Next::Failed(error) => Err(core_error(error)),
+        _ => Err(SetupError::Protocol),
+    }
 }
 
 /// The member side of one pairing window.
@@ -430,48 +286,32 @@ pub struct PairingHost {
 }
 
 struct HostShared {
-    client: Client,
-    slot: String,
-    token: String,
     status: Mutex<MemberStatus>,
+    offer: Option<PairingOffer>,
     answer: Mutex<Option<bool>>,
     changed: Condvar,
     cancelled: Arc<AtomicBool>,
 }
 
 impl PairingHost {
-    fn start(
-        client: Client,
-        slot: String,
-        vault: VaultId,
-        token: String,
-        key: &VaultKey,
-        code: String,
-        expires_at: u64,
-    ) -> Result<Arc<Self>, SetupError> {
+    fn start(client: Client, state: SetupState, offer: PairingOffer) -> Arc<Self> {
+        let status = state.status().unwrap_or(MemberStatus::Ended);
         let shared = Arc::new(HostShared {
-            client: client.clone(),
-            slot: slot.clone(),
-            token: token.clone(),
-            status: Mutex::new(MemberStatus::Waiting {
-                code: code.clone(),
-                join_url: client.url(&format!("/v1/pairing/{slot}")),
-                expires_at,
-            }),
+            status: Mutex::new(status),
+            offer: Some(offer),
             answer: Mutex::new(None),
             changed: Condvar::new(),
             cancelled: Arc::new(AtomicBool::new(false)),
         });
         let worker_shared = Arc::clone(&shared);
-        let key = key.as_bytes().to_owned();
         let worker = thread::Builder::new()
             .name("pkm-sync-pairing".into())
-            .spawn(move || run_member(worker_shared, client, slot, vault, token, key, code))
-            .map_err(|_| SetupError::Failed)?;
-        Ok(Arc::new(Self {
+            .spawn(move || run_member(worker_shared, state, client))
+            .expect("a pairing worker thread");
+        Arc::new(Self {
             shared,
             worker: Mutex::new(Some(worker)),
-        }))
+        })
     }
 
     pub fn status(&self) -> MemberStatus {
@@ -479,19 +319,7 @@ impl PairingHost {
     }
 
     pub fn offer(&self) -> Option<PairingOffer> {
-        match self.status() {
-            MemberStatus::Waiting {
-                code,
-                join_url,
-                expires_at,
-            } => Some(PairingOffer {
-                slot: self.shared.slot.clone(),
-                join_url,
-                code,
-                expires_at,
-            }),
-            _ => None,
-        }
+        self.shared.offer.clone()
     }
 
     /// Approves (`true`) or declines (`false`) the name shown by the worker.
@@ -504,9 +332,6 @@ impl PairingHost {
     }
 
     pub fn cancel(&self) {
-        self.shared
-            .client
-            .cancel(&self.shared.slot, Some(&self.shared.token));
         self.shared.cancelled.store(true, Ordering::SeqCst);
         self.shared.changed.notify_all();
         let worker = lock(&self.worker).take();
@@ -531,228 +356,198 @@ fn set_status(shared: &HostShared, status: MemberStatus) {
     *lock(&shared.status) = status;
 }
 
-fn run_member(
-    shared: Arc<HostShared>,
-    client: Client,
-    slot: String,
-    vault: VaultId,
-    token: String,
-    key: [u8; 32],
-    code: String,
-) {
-    let mut mailbox = Mailbox::new(
-        client.clone(),
-        &slot,
-        Some(token.clone()),
-        shared.cancelled.clone(),
-    );
-    let accepted = match accept_joiner(&mut mailbox, &code, &mut || {}) {
-        Ok(accepted) => accepted,
-        Err(error) => {
-            if matches!(error, PakeError::WrongCode) {
-                let _ = mail_send(&mut mailbox, WRONG_CODE);
-            }
-            let code = match error {
-                PakeError::WrongCode => "wrong_code",
-                PakeError::Protocol => "protocol",
-                PakeError::Io(_) => "unreachable",
-            };
-            set_status(
-                &shared,
-                MemberStatus::Failed {
-                    code,
-                    reason: SetupError::from(error).to_string(),
-                },
-            );
-            return;
-        }
-    };
-    let (name, public) = match std::str::from_utf8(&accepted.body)
-        .ok()
-        .and_then(|text| text.split_once('\n'))
-    {
-        Some((public, name)) => (name.to_owned(), public.to_owned()),
-        None => {
-            client.cancel(&slot, Some(&token));
-            set_status(
-                &shared,
-                MemberStatus::Failed {
-                    code: "protocol",
-                    reason: SetupError::Protocol.to_string(),
-                },
-            );
-            return;
-        }
-    };
-    let fingerprint: String = public.chars().take(16).collect();
-    set_status(
-        &shared,
-        MemberStatus::Approve {
-            name: name.clone(),
-            fingerprint,
-        },
-    );
-    let deadline = Instant::now() + ANSWER_WAIT;
-    let approved = loop {
+fn run_member(shared: Arc<HostShared>, mut state: SetupState, client: Client) {
+    run_member_with(shared, &mut state, &client);
+}
+
+fn run_member_with(shared: Arc<HostShared>, state: &mut SetupState, client: &Client) {
+    let deadline = Instant::now() + PAIRING_WAIT;
+    loop {
         if shared.cancelled.load(Ordering::SeqCst) {
+            let _ = state.cancel();
+            let _ = state.build_request().map(|request| client.send(&request));
+            set_status(&shared, MemberStatus::Ended);
             return;
         }
-        if let Some(answer) = *lock(&shared.answer) {
-            break answer;
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            break false;
-        }
-        let wait = (deadline - now).min(Duration::from_millis(200));
-        let guard = lock(&shared.answer);
-        let _ = shared.changed.wait_timeout(guard, wait);
-    };
-    if !approved {
-        client.cancel(&slot, Some(&token));
-        set_status(&shared, MemberStatus::Ended);
-        return;
-    }
-    set_status(&shared, MemberStatus::Syncing { name: name.clone() });
-    let (_, new_token) = match client.approve(&slot, &token, &name, &public) {
-        Ok(found) => found,
-        Err(error) => {
-            client.cancel(&slot, Some(&token));
+        if Instant::now() >= deadline {
             set_status(
                 &shared,
                 MemberStatus::Failed {
-                    code: "approve_failed",
+                    code: "unreachable",
+                    reason: "The pairing timed out.".into(),
+                },
+            );
+            return;
+        }
+        if let Some(Next::Failed(error)) = state.tick(now_seconds()) {
+            set_status(
+                &shared,
+                MemberStatus::Failed {
+                    code: "pairing_expired",
                     reason: error.to_string(),
                 },
             );
             return;
         }
-    };
-    let secrets = PairingSecrets {
-        vault_id: vault.to_string(),
-        server_content_key: key,
-        device_token: new_token,
-    };
-    match accepted.pake.seal_secrets(&secrets) {
-        Ok(sealed) => {
-            if mail_send(&mut mailbox, &sealed).is_err() {
-                client.cancel(&slot, Some(&token));
+        let request = match state.build_request() {
+            Ok(request) => request,
+            Err(error) => {
                 set_status(
                     &shared,
                     MemberStatus::Failed {
-                        code: "send_failed",
-                        reason: "The new device did not receive the setup data.".into(),
+                        code: "pairing_expired",
+                        reason: error.to_string(),
                     },
                 );
                 return;
             }
-            set_status(&shared, MemberStatus::Added { name });
-        }
-        Err(_) => {
-            client.cancel(&slot, Some(&token));
-            set_status(
-                &shared,
-                MemberStatus::Failed {
-                    code: "envelope_failed",
-                    reason: "The setup data could not be sealed.".into(),
-                },
-            );
+        };
+        let (status, body) = match client.send(&request) {
+            Ok(response) => response,
+            Err(error) => {
+                set_status(
+                    &shared,
+                    MemberStatus::Failed {
+                        code: "unreachable",
+                        reason: error.to_string(),
+                    },
+                );
+                return;
+            }
+        };
+        match state.handle_response(status, &[], &body) {
+            Next::Request(_) => {}
+            Next::Wait { after, .. } => thread::sleep(after),
+            Next::NeedApproval { name, fingerprint } => {
+                set_status(&shared, MemberStatus::Approve { name, fingerprint });
+                let approved = match answer(&shared) {
+                    Some(answer) => answer,
+                    None => {
+                        set_status(&shared, MemberStatus::Ended);
+                        return;
+                    }
+                };
+                if state.approve(approved).is_err() {
+                    set_status(&shared, MemberStatus::Ended);
+                    return;
+                }
+            }
+            Next::Done(SetupResult::Approved { name }) => {
+                set_status(&shared, MemberStatus::Added { name });
+                return;
+            }
+            Next::Done(SetupResult::Cancelled | SetupResult::Refused) => {
+                set_status(&shared, MemberStatus::Ended);
+                return;
+            }
+            Next::Done(_) => {
+                set_status(
+                    &shared,
+                    MemberStatus::Failed {
+                        code: "protocol",
+                        reason: SetupError::Protocol.to_string(),
+                    },
+                );
+                return;
+            }
+            Next::Failed(error) => {
+                if error == pkm_sync_setup::SetupError::WrongCode {
+                    send_wrong_code(client, &request);
+                    let _ = state.cancel();
+                    let _ = state.build_request().map(|request| client.send(&request));
+                }
+                let (code, reason) = failure(error);
+                set_status(&shared, MemberStatus::Failed { code, reason });
+                return;
+            }
         }
     }
+}
+
+fn send_wrong_code(client: &Client, request: &HttpRequest) {
+    let Some(slot) = request.path.split("/v1/pairing/").nth(1) else {
+        return;
+    };
+    let Some(slot) = slot.split('/').next() else {
+        return;
+    };
+    let body = serde_json::to_vec(&serde_json::json!({"data": STANDARD.encode(WRONG_CODE)}))
+        .unwrap_or_default();
+    let wrong = HttpRequest {
+        method: "POST",
+        path: format!("/v1/pairing/{slot}/messages"),
+        headers: request.headers.clone(),
+        body: Some(body),
+    };
+    let _ = client.send(&wrong);
+}
+
+fn answer(shared: &HostShared) -> Option<bool> {
+    let deadline = Instant::now() + ANSWER_WAIT;
+    loop {
+        if shared.cancelled.load(Ordering::SeqCst) {
+            return None;
+        }
+        if let Some(answer) = *lock(&shared.answer) {
+            return Some(answer);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Some(false);
+        }
+        let wait = (deadline - now).min(Duration::from_millis(200));
+        let guard = lock(&shared.answer);
+        let _ = shared.changed.wait_timeout(guard, wait);
+    }
+}
+
+fn failure(error: pkm_sync_setup::SetupError) -> (&'static str, String) {
+    let code = match error {
+        pkm_sync_setup::SetupError::WrongCode => "wrong_code",
+        pkm_sync_setup::SetupError::PairingExpired => "pairing_expired",
+        pkm_sync_setup::SetupError::Unreachable => "unreachable",
+        _ => "protocol",
+    };
+    (code, error.to_string())
 }
 
 /// Joins a server vault from a link, or from a bare server address while
 /// exactly one slot is active. The code is typed by the user; it is never
 /// logged or put in an error.
 pub fn join(input: &str, code: &str, device_name: &str) -> Result<ServerCredentials, SetupError> {
-    let code: String = code
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect();
-    if code.len() != 6 || !code.chars().all(|character| character.is_ascii_digit()) {
-        return Err(SetupError::WrongCode);
-    }
-    let (base, slot) = split_address(input)?;
+    let (base, _) = split_address(input)?;
     let client = Client::new(&base)?;
-    let slot = match slot {
-        Some(slot) => slot,
-        None => discover_slot(&client)?,
-    };
-    let mut mailbox = Mailbox::new(
-        client.clone(),
-        &slot,
-        None,
-        Arc::new(AtomicBool::new(false)),
-    );
-    let pake = match establish(&mut mailbox, &code, true) {
-        Ok(pake) => pake,
-        Err(PakeError::Io(_)) => return Err(mailbox.failure_error()),
-        Err(error) => return Err(error.into()),
-    };
-    let mut public = [0u8; 32];
-    getrandom::fill(&mut public).map_err(|_| SetupError::Failed)?;
-    let public: String = public.iter().map(|byte| format!("{byte:02x}")).collect();
-    let body = format!("{public}\n{}", device_name.trim());
-    let sealed = pake.seal(JOINER, body.as_bytes());
-    mailbox.send(&sealed)?;
-    let answer = match mailbox.recv() {
-        Ok(answer) => answer,
-        Err(_) => return Err(mailbox.failure_error()),
-    };
-    if answer == WRONG_CODE {
-        return Err(SetupError::WrongCode);
+    let state =
+        SetupState::join_with_rng(input, code, device_name, &mut SystemRng).map_err(core_error)?;
+    match drive(state, &client)? {
+        SetupResult::Joined(found) => Ok(credentials(client.base, found)),
+        _ => Err(SetupError::Protocol),
     }
-    let secrets = pake
-        .open_secrets(&answer)
-        .map_err(|_| SetupError::Protocol)?;
-    let vault_id = secrets.vault_id.parse().map_err(|_| SetupError::Protocol)?;
-    Ok(ServerCredentials {
-        server: base,
-        vault_id,
-        device_id: None,
-        key: VaultKey::from_bytes(secrets.server_content_key),
-        token: secrets.device_token,
-    })
 }
 
-fn discover_slot(client: &Client) -> Result<String, SetupError> {
-    let value = client.get_json("/v1/pairing", None, SetupError::NoSlot)?;
-    value["slot"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or(SetupError::Protocol)
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 /// The server's device list for Settings → Sync.
 pub fn devices(server: &str, vault: VaultId, token: &str) -> Result<Vec<DeviceInfo>, SetupError> {
     let client = Client::new(server)?;
-    let value = client
-        .get_json(
-            &format!("/v1/vaults/{vault}/devices"),
-            Some(token),
-            SetupError::Revoked,
-        )
-        .map_err(|error| match error {
-            SetupError::Revoked => SetupError::Revoked,
-            _ => SetupError::DeviceList,
-        })?;
-    let list = value["devices"].as_array().ok_or(SetupError::DeviceList)?;
-    list.iter()
-        .map(|item| {
-            Ok(DeviceInfo {
-                device: item["device"]
-                    .as_str()
-                    .ok_or(SetupError::DeviceList)?
-                    .parse()
-                    .map_err(|_| SetupError::DeviceList)?,
-                name: item["name"]
-                    .as_str()
-                    .ok_or(SetupError::DeviceList)?
-                    .to_owned(),
-                revoked: item["revoked"].as_bool().unwrap_or(false),
-            })
-        })
-        .collect()
+    let state = SetupState::devices(server, vault, token).map_err(core_error)?;
+    match drive(state, &client)? {
+        SetupResult::Devices(list) => Ok(list.into_iter().map(device_info).collect()),
+        _ => Err(SetupError::DeviceList),
+    }
+}
+
+fn device_info(info: CoreDeviceInfo) -> DeviceInfo {
+    DeviceInfo {
+        device: info.device,
+        name: info.name,
+        revoked: info.revoked,
+    }
 }
 
 pub fn revoke(
@@ -762,143 +557,10 @@ pub fn revoke(
     device: DeviceId,
 ) -> Result<(), SetupError> {
     let client = Client::new(server)?;
-    client
-        .delete(
-            &format!("/v1/vaults/{vault}/devices/{device}"),
-            Some(token),
-            SetupError::Revoked,
-        )
-        .map_err(|_| SetupError::DeviceRemove)
-}
-
-fn mail_send(mailbox: &mut Mailbox, message: &[u8]) -> std::io::Result<()> {
-    Conn::send(mailbox, message)
-}
-
-struct Mailbox {
-    client: Client,
-    slot: String,
-    token: Option<String>,
-    secret: Option<String>,
-    after: Cell<u64>,
-    cancelled: Arc<AtomicBool>,
-    failure: Arc<Mutex<Option<u16>>>,
-}
-
-impl Mailbox {
-    fn new(client: Client, slot: &str, token: Option<String>, cancelled: Arc<AtomicBool>) -> Self {
-        Self {
-            client,
-            slot: slot.to_owned(),
-            token,
-            secret: None,
-            after: Cell::new(0),
-            cancelled,
-            failure: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    fn auth(&self) -> Option<&str> {
-        self.token.as_deref()
-    }
-
-    fn secret(&self) -> Option<&str> {
-        self.secret.as_deref()
-    }
-
-    fn failure(&self) -> Option<u16> {
-        *lock(&self.failure)
-    }
-
-    fn failure_error(&self) -> SetupError {
-        match self.failure() {
-            Some(404 | 410) => SetupError::PairingExpired,
-            _ => SetupError::Unreachable,
-        }
-    }
-}
-
-impl Conn for Mailbox {
-    fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
-        let body = serde_json::json!({"data": STANDARD.encode(message)});
-        let bytes = serde_json::to_vec(&body).map_err(std::io::Error::other)?;
-        let (status, response) = self
-            .client
-            .request(
-                "POST",
-                &format!("/v1/pairing/{}/messages", self.slot),
-                self.auth(),
-                self.secret(),
-                Some(&bytes),
-            )
-            .map_err(std::io::Error::other)?;
-        if !(200..300).contains(&status) {
-            *lock(&self.failure) = Some(status);
-            return Err(std::io::Error::other("pairing message was not accepted"));
-        }
-        let value: serde_json::Value =
-            serde_json::from_slice(&response).map_err(std::io::Error::other)?;
-        if let Some(secret) = value["joiner_secret"].as_str() {
-            self.secret = Some(secret.to_owned());
-        }
-        Ok(())
-    }
-
-    fn recv(&mut self) -> std::io::Result<Vec<u8>> {
-        let deadline = Instant::now() + PAIRING_WAIT;
-        loop {
-            if self.cancelled.load(Ordering::SeqCst) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "pairing cancelled",
-                ));
-            }
-            if Instant::now() >= deadline {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "pairing timed out",
-                ));
-            }
-            let (status, body) = self
-                .client
-                .request(
-                    "GET",
-                    &format!(
-                        "/v1/pairing/{}/messages?after={}",
-                        self.slot,
-                        self.after.get()
-                    ),
-                    self.auth(),
-                    self.secret(),
-                    None,
-                )
-                .map_err(std::io::Error::other)?;
-            if !(200..300).contains(&status) {
-                *lock(&self.failure) = Some(status);
-                return Err(std::io::Error::other("pairing message was not accepted"));
-            }
-            let value: serde_json::Value =
-                serde_json::from_slice(&body).map_err(std::io::Error::other)?;
-            if let Some(frame) = value["messages"]
-                .as_array()
-                .and_then(|frames| frames.first())
-            {
-                self.after.set(frame["seq"].as_u64().unwrap_or(0));
-                return STANDARD
-                    .decode(frame["data"].as_str().unwrap_or_default())
-                    .map_err(|_| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "invalid pairing frame",
-                        )
-                    });
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    fn binding(&self) -> [u8; 32] {
-        Sha256::digest(format!("pkm-sync pairing slot {}", self.slot).as_bytes()).into()
+    let state = SetupState::remove(server, vault, token, device).map_err(core_error)?;
+    match drive(state, &client)? {
+        SetupResult::Removed => Ok(()),
+        _ => Err(SetupError::DeviceRemove),
     }
 }
 

@@ -8,7 +8,9 @@
 use std::{fmt, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use pkm_pairing::{JOINER, PairingSecrets, Pake, PakeHost, PakeJoiner, SystemRng, new_code};
+use pkm_pairing::{
+    JOINER, PairingSecrets, Pake, PakeHost, PakeJoiner, SystemRng, WRONG_CODE, new_code,
+};
 use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
 use rand_core::RngCore;
 use serde::Serialize;
@@ -356,13 +358,15 @@ fn mailbox_message(frame: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({"data": STANDARD.encode(frame)})).unwrap_or_default()
 }
 
-fn parse_message(value: &serde_json::Value) -> Result<Vec<u8>, SetupError> {
-    let data = value["messages"]
+fn parse_message(value: &serde_json::Value) -> Result<(u64, Vec<u8>), SetupError> {
+    let frame = value["messages"]
         .as_array()
         .and_then(|messages| messages.first())
-        .and_then(|frame| frame["data"].as_str())
         .ok_or(SetupError::Protocol)?;
-    STANDARD.decode(data).map_err(|_| SetupError::Protocol)
+    let data = frame["data"].as_str().ok_or(SetupError::Protocol)?;
+    let seq = frame["seq"].as_u64().unwrap_or(0);
+    let frame = STANDARD.decode(data).map_err(|_| SetupError::Protocol)?;
+    Ok((seq, frame))
 }
 
 impl SetupState {
@@ -677,7 +681,11 @@ impl SetupState {
             },
             JoinPhase::WaitHost => match json(status, body, SetupError::PairingExpired) {
                 Ok(value) => match parse_message(&value) {
-                    Ok(frame) => {
+                    Ok((seq, frame)) => {
+                        join.after = seq;
+                        if frame == WRONG_CODE {
+                            return Next::Failed(SetupError::WrongCode);
+                        }
                         let Some(machine) = join.joiner.take() else {
                             return Next::Failed(SetupError::Protocol);
                         };
@@ -715,7 +723,11 @@ impl SetupState {
             },
             JoinPhase::WaitEnvelope => match json(status, body, SetupError::PairingExpired) {
                 Ok(value) => match parse_message(&value) {
-                    Ok(sealed) => {
+                    Ok((seq, sealed)) => {
+                        join.after = seq;
+                        if sealed == WRONG_CODE {
+                            return Next::Failed(SetupError::WrongCode);
+                        }
                         let Some(pake) = join.pake.as_ref() else {
                             return Next::Failed(SetupError::Protocol);
                         };
@@ -783,7 +795,8 @@ impl SetupState {
             },
             HostPhase::WaitJoiner => match json(status, body, SetupError::PairingExpired) {
                 Ok(value) => match parse_message(&value) {
-                    Ok(frame) => {
+                    Ok((seq, frame)) => {
+                        host.after = seq;
                         let Some(machine) = host.host.take() else {
                             return Next::Failed(SetupError::Protocol);
                         };
@@ -822,7 +835,8 @@ impl SetupState {
             }
             HostPhase::WaitConfirm => match json(status, body, SetupError::PairingExpired) {
                 Ok(value) => match parse_message(&value) {
-                    Ok(frame) => {
+                    Ok((seq, frame)) => {
+                        host.after = seq;
                         let Some(pake) = host.pake.as_ref() else {
                             return Next::Failed(SetupError::Protocol);
                         };

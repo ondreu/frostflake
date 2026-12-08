@@ -3801,6 +3801,7 @@ dependencies = [
  "pkm-pairing",
  "pkm-sync",
  "pkm-sync-server",
+ "pkm-sync-setup",
  "pkm-vault-fs",
  "serde",
  "serde_json",
