@@ -702,3 +702,12 @@ including wrong code, expiry, revoke, join by link, and join by bare address.
 Five core tests pass. Full `scripts/check.sh` on `22038ec` ends with
 `All checks passed.` The host has no WebKitGTK development packages, so the
 desktop gate is the CI desktop job.
+## Phase B step 5: old preview parsers removed
+
+`inline`, `tableCells`, `properties`, `PAIRS`, and `PropertyValue` are gone
+from `packages/ui/src/units.ts`; grep shows no remaining callers. The parity
+harness now pins six fixed expectations from the tree payload instead of
+comparing with the old path: the parenthesised href, the code-span pipe cell
+and alignment, hidden quote markers, a heading, a styled paragraph, and a
+task with a wikilink and tag. `web_checks.sh` still runs it after the core
+ABI check.

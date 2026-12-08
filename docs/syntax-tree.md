@@ -878,3 +878,17 @@ No screenshots: the desktop-check container is gone and the CI desktop job
 is the visual gate. Payload: each unit carries only its own spans and cells;
 the units call stays one request per note. Render timing and payload sizes
 are measured next.
+
+### Phase B item 5: the old preview parsers removed
+
+`packages/ui/src/units.ts` no longer has `inline`, `tableCells`, `properties`,
+their `PAIRS` table, or `PropertyValue`; nothing called them after the preview
+moved to the unit payload, and the property card already used the host.
+`Inline`, `Cell`, and the `Unit` fields remain as the shared schema.
+
+`scripts/preview_parity.mjs`, still run by `web_checks.sh`, no longer imports
+the old path. It pins fixed expectations for the corrections and for
+representative units: the parenthesised link target, a pipe inside a code
+span in a table cell (three cells, matching the header), hidden quote
+markers, a heading, a paragraph with strong, emphasis and code, and a task
+with a wikilink and a tag. No compatibility shims remain.

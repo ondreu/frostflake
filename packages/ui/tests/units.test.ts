@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  applyPatch, dateLink, diff, findUnit, hunks, relativeDate, inline, lineEnding, properties, sessionPatch, sliceBytes, tableCells, taskToggle,
+  applyPatch, dateLink, diff, findUnit, hunks, relativeDate, lineEnding, sessionPatch, sliceBytes, taskToggle,
   utf8Length, visible, type Unit,
 } from "../src/units.ts";
 
@@ -77,43 +77,6 @@ test("a task toggle is one byte, and a unit is found again by its hash", () => {
   const units = [unit(0, "a"), unit(10, "b"), unit(40, "b")];
   assert.equal(findUnit(units, "b", 35)?.start, 40);
   assert.equal(findUnit(units, "c", 0), null);
-});
-
-test("inline Markdown renders for display only", () => {
-  assert.deepEqual(inline("a **b** `c*` [[Note|n]] #tag [l](https://x.y) ==m=="), [
-    { t: "text", text: "a " },
-    { t: "strong", children: [{ t: "text", text: "b" }] },
-    { t: "text", text: " " },
-    { t: "code", text: "c*" },
-    { t: "text", text: " " },
-    { t: "wikilink", target: "Note", label: "n" },
-    { t: "text", text: " " },
-    { t: "tag", tag: "tag" },
-    { t: "text", text: " " },
-    { t: "link", href: "https://x.y", children: [{ t: "text", text: "l" }] },
-    { t: "text", text: " " },
-    { t: "mark", children: [{ t: "text", text: "m" }] },
-  ]);
-  // Not markup: snake_case words, a lone star, a heading-like number.
-  assert.deepEqual(inline("snake_case_word 2 * 3 #1"), [{ t: "text", text: "snake_case_word 2 * 3 #1" }]);
-  assert.deepEqual(inline("a  \nb"), [{ t: "text", text: "a" }, { t: "br" }, { t: "text", text: "b" }]);
-});
-
-test("comments and inline fields", () => {
-  assert.deepEqual(inline("Review [due:: 2026-12-06] %% private %% (prio:: high)"), [
-    { t: "text", text: "Review " },
-    { t: "field", key: "due", value: "2026-12-06" },
-    { t: "text", text: " " },
-    { t: "comment", text: "private" },
-    { t: "text", text: " " },
-    { t: "field", key: "prio", value: "high" },
-  ]);
-});
-
-test("table cells and properties", () => {
-  assert.deepEqual(tableCells("| a | b \\| c |"), ["a", "b | c"]);
-  assert.deepEqual(properties("title: Plan\r\ntags:\r\n  - a\r\n  - b\r\n"), [["title", "Plan"], ["tags", ["a", "b"]]]);
-  assert.deepEqual(properties("tags: [daily, \"journal\"]\nname: 'Zoë'\n"), [["tags", ["daily", "journal"]], ["name", "Zoë"]]);
 });
 
 test("random edits: the patched note reads as typed, and kept lines keep their endings", () => {

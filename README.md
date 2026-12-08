@@ -27,7 +27,7 @@ Last updated: December 7, 2026.
 | Editing core (units, revisions, byte patches) | `crates/pkm-core` | Operational | Shared by every client, also as WASM |
 | Vault files (durable writes, batches, recovery, moves) | `crates/pkm-vault-fs` | Operational | Moves update links; Linux recovery verified |
 | Syntax tree, phase A (lossless parser) | `crates/pkm-syntax`, `third_party/comrak` | Testing | Comrak 1.3.0 with a narrow patch; A2 done: fuzzed, benchmarked, background parsing; not yet consumed |
-| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | In progress (70%) | Preview on the tree; measurements and cleanup next; 9–15 builder days |
+| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | In progress (85%) | Old preview parsers removed; incremental reparse and the Tiptap contract next; 9–15 builder days |
 | Search and retrieval (BM25 + dense hybrid) | `crates/pkm-retrieval` | Operational | Desktop and MCP; RAG evaluation set kept separate |
 | Bases (views over note properties) | `crates/pkm-retrieval/src/bases.rs` | Testing | Table, list, cards; formulas and functions |
 | Canvas | `crates/pkm-core/src/canvas.rs` | Testing | View and edit: cards, groups, connections, colors |
