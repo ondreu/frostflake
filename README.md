@@ -52,7 +52,7 @@ Last updated: December 7, 2026.
 | Part | Where | Status | Notes |
 | --- | --- | --- | --- |
 | Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs |
-| Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, desktop | In progress (70%) | Native client, desktop setup, and Settings device removal done; web, Android, bridge next |
+| Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, desktop | In progress (75%) | Native client, desktop setup, Settings removal, and mesh-to-server key handoff done; web, Android, bridge next |
 | Device-to-device sync (mesh) | `crates/pkm-mesh*` | Testing | Signed membership, recovery kit, desktop setup |
 | Self-hosting guide | `docs/self-hosting.md` | Testing | Commands verified; Docker and Caddy run pending |
 
