@@ -181,14 +181,34 @@ fn lines(text: &str) -> Vec<&str> {
 /// tables, link reference definitions, frontmatter, `Unknown`, and
 /// depth-limited input are never prose. Byte ranges only.
 fn prose_mask(text: &str) -> Vec<bool> {
-    let spans = pkm_syntax::parsed::with_parsed(text, |parsed| parsed.prose_ranges());
+    let (spans, blocked) = pkm_syntax::parsed::with_parsed(text, |parsed| {
+        let tree = parsed.tree();
+        let blocked = tree
+            .nodes()
+            .filter(|id| {
+                matches!(
+                    tree.kind(*id),
+                    pkm_syntax::Kind::CodeSpan
+                        | pkm_syntax::Kind::InlineMath
+                        | pkm_syntax::Kind::HtmlInline
+                        | pkm_syntax::Kind::Comment
+                )
+            })
+            .map(|id| tree.range(id))
+            .collect::<Vec<_>>();
+        (parsed.prose_ranges(), blocked)
+    });
     let mut mask = Vec::with_capacity(lines(text).len());
     let mut start = 0;
     for line in lines(text) {
         let content = line.trim_end_matches(['\r', '\n']);
         let content_end = start + content.len();
+        let in_block = blocked
+            .iter()
+            .any(|range| range.start < content_end && range.end > start);
         mask.push(
             content_end > start
+                && !in_block
                 && spans
                     .iter()
                     .any(|span| span.start < content_end && span.end > start),
@@ -956,13 +976,8 @@ mod tests {
         let base = "Run the `pump check` now.\n";
         let ours = base.replace("Run", "Start");
         let theirs = base.replace("now", "today");
-        // The paragraph is prose, so the words around the code span merge,
-        // and the code span itself is never touched. The old line mask
-        // refused the whole line and conflicted.
-        assert_eq!(
-            clean(base, &ours, &theirs),
-            "Start the `pump check` today.\n"
-        );
+        // A line with a code span never merges by words, as before.
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
     }
 
     #[test]
