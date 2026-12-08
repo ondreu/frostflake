@@ -350,3 +350,42 @@ fn renaming_into_a_descendant_and_back_round_trips() {
     );
     assert_eq!(snapshot(fixture.root.path()), before);
 }
+
+/// The native tree of a vault on disk equals the tree the WebAssembly
+/// export builds from the same notes, and both equal the golden JSON that
+/// `scripts/web_core_abi.mjs` checks against the built module.
+#[test]
+fn the_native_tree_matches_the_web_tree_and_the_golden_file() {
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fixtures/tag_tree_golden.json");
+    let mut golden: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    // PKM_UPDATE_GOLDEN=1 rewrites the expected trees after a deliberate change.
+    let update = std::env::var_os("PKM_UPDATE_GOLDEN").is_some();
+    let root = tempfile::tempdir().unwrap();
+    for note in golden["notes"].as_array().unwrap() {
+        let path = root.path().join(note["path"].as_str().unwrap());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, note["source"].as_str().unwrap()).unwrap();
+    }
+    let vault = Vault::open(root.path()).unwrap();
+    for (prefix, key) in [(None, "expected"), (Some("project"), "expected_project")] {
+        let native = serde_json::to_value(vault.tag_tree(prefix).unwrap()).unwrap();
+        let mut request = json!({"notes": golden["notes"]});
+        if let Some(prefix) = prefix {
+            request["prefix"] = json!(prefix);
+        }
+        let web: Value = serde_json::from_str(
+            &pkm_retrieval::tags::tag_tree_json(&request.to_string()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(native, web, "{key}");
+        if update {
+            golden[key] = native;
+        } else {
+            assert_eq!(native, golden[key], "{key}: {native}");
+        }
+    }
+    if update {
+        fs::write(&file, serde_json::to_string_pretty(&golden).unwrap() + "\n").unwrap();
+    }
+}

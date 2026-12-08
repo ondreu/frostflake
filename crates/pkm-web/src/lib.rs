@@ -417,6 +417,23 @@ pub fn graph(request: &[u8]) -> (i32, String) {
     }
 }
 
+/// The tag tree of the notes the host passes:
+/// `{"notes": [{"path", "source"}], "prefix"?}`, answered with the JSON shape
+/// of the native `Vault::tag_tree` ([`pkm_retrieval::tags::tag_tree_json`]);
+/// errors are `{"message"}`.
+pub fn tag_tree(request: &[u8]) -> (i32, String) {
+    let Ok(request) = std::str::from_utf8(request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_retrieval::tags::tag_tree_json(request) {
+        Ok(json) => (status::OK, json),
+        Err(message) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "message": message }).to_string(),
+        ),
+    }
+}
+
 /// The request [`resolve_link`] reads: the vault's paths, the note the
 /// link is in, and the link target as written.
 #[derive(serde::Deserialize)]
@@ -1048,6 +1065,18 @@ pub unsafe extern "C" fn pkm_query_base(ptr: *const u8, len: usize) -> i32 {
 pub unsafe extern "C" fn pkm_resolve_link(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = resolve_link(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The tag tree; the input is the JSON request of [`tag_tree`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_tag_tree(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = tag_tree(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
