@@ -104,6 +104,18 @@ pub enum BatchOperation {
         #[serde(default)]
         link_updates: Vec<crate::moves::LinkUpdate>,
     },
+    /// Renames the tag `from` and every tag below it to `to` in the notes
+    /// this client may read: inline `#tags` and `tags`/`tag` frontmatter
+    /// items, byte for byte, merging into an existing `to` (see
+    /// `docs/tags.md`). The item's `path` stays empty, and it must be the only
+    /// item of its batch. `plan` must equal the plan `preview_batch` returns
+    /// for the same rename; it is rejected with `tags_changed` otherwise.
+    RenameTag {
+        from: String,
+        to: String,
+        #[serde(default)]
+        plan: String,
+    },
     /// Sets and removes top-level frontmatter keys; every other byte stays.
     SetFrontmatter {
         expected_revision: String,
@@ -125,6 +137,13 @@ pub enum BatchOutcome {
         /// after the move was planned; fix their links by hand.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         link_conflicts: Vec<String>,
+        /// Notes a tag rename did not change because they changed after the
+        /// plan was checked; rename their tags by hand.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tag_conflicts: Vec<String>,
+        /// Notes carrying the tag that a tag rename left alone, with reasons.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skipped_notes: Vec<crate::tag_rename::SkippedNote>,
     },
     Skipped {
         reason: String,
@@ -178,6 +197,15 @@ pub enum PreviewOutcome {
         /// The link updates a move needs; copy them into `apply_batch`.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         link_updates: Vec<crate::moves::LinkUpdate>,
+        /// The byte updates of a tag rename, by note.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        tag_updates: Vec<crate::moves::LinkUpdate>,
+        /// Notes carrying the tag that a tag rename leaves alone.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        skipped_notes: Vec<crate::tag_rename::SkippedNote>,
+        /// The plan of a tag rename; copy it into `apply_batch`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        plan: Option<String>,
     },
     WouldSkip {
         reason: String,
@@ -253,6 +281,7 @@ impl BatchStore {
                         after_revision,
                         recovery_id,
                         link_revisions,
+                        ..
                     }) => check
                         .pending_batch_items
                         .push(crate::check::PendingBatchItem {
@@ -371,9 +400,13 @@ enum Entry {
         after_revision: String,
         #[serde(default)]
         recovery_id: Option<String>,
-        /// For a move: each linking note's planned revision after its updates.
+        /// For a move: each linking note's planned revision after its updates;
+        /// for a tag rename, each changed note's.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         link_revisions: Vec<(String, String)>,
+        /// For a tag rename: the updates still to apply on a replay.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tag_updates: Vec<crate::moves::LinkUpdate>,
     },
     Done(BatchOutcome),
 }
@@ -389,15 +422,19 @@ enum Prepared {
         replacement: String,
     },
     Move(crate::moves::PlannedMove),
+    RenameTag(crate::tag_rename::PlannedTagRename),
 }
 
-/// A batch that holds a move holds nothing else, because a move plans its
-/// link updates against the vault on disk.
+/// A batch that holds a move or a tag rename holds nothing else, because
+/// both plan their updates against the vault on disk.
 fn alone_rule(items: &[BatchItem]) -> bool {
     items.len() > 1
-        && items
-            .iter()
-            .any(|item| matches!(item.operation, BatchOperation::Move { .. }))
+        && items.iter().any(|item| {
+            matches!(
+                item.operation,
+                BatchOperation::Move { .. } | BatchOperation::RenameTag { .. }
+            )
+        })
 }
 
 impl BatchItem {
@@ -415,6 +452,7 @@ impl Prepared {
         match self {
             Self::Create(note, _) | Self::Edit { note, .. } => note.revision().to_string(),
             Self::Move(planned) => planned.note.revision().to_string(),
+            Self::RenameTag(planned) => planned.plan.clone(),
         }
     }
 
@@ -430,6 +468,7 @@ impl Prepared {
             BatchOperation::AppendTask { .. } => "append_task",
             BatchOperation::SetFrontmatter { .. } => "set_frontmatter",
             BatchOperation::Move { .. } => "move",
+            BatchOperation::RenameTag { .. } => "tag_rename",
         };
         let (base, planned, start, end, inserted) = match self {
             Self::Create(note, _) => (None, note.revision(), 0, 0, note.source().len()),
@@ -447,6 +486,7 @@ impl Prepared {
                 replacement.len(),
             ),
             Self::Move(planned) => (Some(planned.base), planned.base, 0, 0, 0),
+            Self::RenameTag(_) => unreachable!("tag renames apply through apply_tag_rename"),
         };
         crate::audit::PlannedWrite {
             kind,
@@ -561,6 +601,22 @@ impl Vault {
                     inserted: String::new(),
                     new_path: Some(planned.to),
                     link_updates: planned.updates,
+                    tag_updates: Vec::new(),
+                    skipped_notes: Vec::new(),
+                    plan: None,
+                },
+                Ok(Prepared::RenameTag(planned)) => PreviewOutcome::WouldApply {
+                    current_revision: None,
+                    planned_revision: planned.plan.clone(),
+                    start_byte: 0,
+                    end_byte: 0,
+                    removed: String::new(),
+                    inserted: String::new(),
+                    new_path: None,
+                    link_updates: Vec::new(),
+                    tag_updates: planned.updates,
+                    skipped_notes: planned.skipped,
+                    plan: Some(planned.plan),
                 },
                 Ok(Prepared::Create(note, _)) => {
                     let outcome = PreviewOutcome::WouldApply {
@@ -572,6 +628,9 @@ impl Vault {
                         inserted: note.source().to_owned(),
                         new_path: None,
                         link_updates: Vec::new(),
+                        tag_updates: Vec::new(),
+                        skipped_notes: Vec::new(),
+                        plan: None,
                     };
                     planned.borrow_mut().insert(item.path.clone(), note);
                     outcome
@@ -597,6 +656,9 @@ impl Vault {
                         inserted: replacement,
                         new_path: None,
                         link_updates: Vec::new(),
+                        tag_updates: Vec::new(),
+                        skipped_notes: Vec::new(),
+                        plan: None,
                     };
                     planned.borrow_mut().insert(item.path.clone(), note);
                     outcome
@@ -700,6 +762,7 @@ impl Vault {
                     after_revision,
                     recovery_id: None,
                     link_revisions,
+                    ..
                 }) if link_revisions.is_empty()
                     && self
                         .read_movable(item.written_path())
@@ -709,6 +772,8 @@ impl Vault {
                         revision: after_revision.clone(),
                         recovery_id: None,
                         link_conflicts: Vec::new(),
+                        tag_conflicts: Vec::new(),
+                        skipped_notes: Vec::new(),
                     })
                 }
                 Some(Entry::Pending { link_revisions, .. })
@@ -732,8 +797,32 @@ impl Vault {
                             revision,
                             recovery_id: None,
                             link_conflicts,
+                            tag_conflicts: Vec::new(),
+                            skipped_notes: Vec::new(),
                         },
                         Err(error) => item.failure(error),
+                    })
+                }
+                // A tag rename finishes the notes still due.
+                Some(Entry::Pending {
+                    after_revision,
+                    link_revisions,
+                    tag_updates,
+                    ..
+                }) if matches!(item.operation, BatchOperation::RenameTag { .. }) => {
+                    let tag_conflicts = self.resume_updates(
+                        tag_updates,
+                        link_revisions,
+                        (&request.batch_id, &item.item_id),
+                        reason,
+                        "tag_rename",
+                    );
+                    Some(BatchOutcome::Applied {
+                        revision: after_revision.clone(),
+                        recovery_id: None,
+                        link_conflicts: Vec::new(),
+                        tag_conflicts,
+                        skipped_notes: Vec::new(),
                     })
                 }
                 _ => None,
@@ -744,6 +833,38 @@ impl Vault {
                 item.rejected("move_not_alone", None, None)
             } else {
                 match self.prepare(&item) {
+                    Ok(Prepared::RenameTag(planned)) => {
+                        let BatchOperation::RenameTag { plan, .. } = &item.operation else {
+                            unreachable!("only a tag rename plans one");
+                        };
+                        if *plan != planned.plan {
+                            item.rejected("tags_changed", None, None)
+                        } else {
+                            journal.entries[index] = Some(Entry::Pending {
+                                after_revision: planned.plan.clone(),
+                                recovery_id: None,
+                                link_revisions: planned.revisions.clone(),
+                                tag_updates: planned.updates.clone(),
+                            });
+                            store.save(&name, &journal)?;
+                            crate::crash_point("batch_pending");
+                            match self.apply_tag_rename(
+                                &planned.updates,
+                                (&request.batch_id, &item.item_id),
+                                reason,
+                            ) {
+                                Ok(tag_conflicts) => BatchOutcome::Applied {
+                                    revision: planned.plan.clone(),
+                                    recovery_id: None,
+                                    link_conflicts: Vec::new(),
+                                    tag_conflicts,
+                                    skipped_notes: planned.skipped,
+                                },
+                                Err(error) if error.is_sync_failed() => return Err(error),
+                                Err(error) => item.failure(error),
+                            }
+                        }
+                    }
                     Ok(Prepared::Move(planned)) => {
                         let BatchOperation::Move { link_updates, .. } = &item.operation else {
                             unreachable!("only a move plans a move");
@@ -757,6 +878,7 @@ impl Vault {
                                 after_revision: planned.note.revision().to_string(),
                                 recovery_id: None,
                                 link_revisions: planned.link_revisions.clone(),
+                                tag_updates: Vec::new(),
                             });
                             store.save(&name, &journal)?;
                             crate::crash_point("batch_pending");
@@ -769,6 +891,8 @@ impl Vault {
                                     revision: planned.note.revision().to_string(),
                                     recovery_id: None,
                                     link_conflicts,
+                                    tag_conflicts: Vec::new(),
+                                    skipped_notes: Vec::new(),
                                 },
                                 // Visible but maybe not durable: keep the item
                                 // pending, so the same request reports it.
@@ -785,6 +909,7 @@ impl Vault {
                             after_revision: after_revision.clone(),
                             recovery_id: recovery_id.clone(),
                             link_revisions: Vec::new(),
+                            tag_updates: Vec::new(),
                         });
                         store.save(&name, &journal)?;
                         crate::crash_point("batch_pending");
@@ -799,6 +924,8 @@ impl Vault {
                                 revision: after_revision,
                                 recovery_id,
                                 link_conflicts: Vec::new(),
+                                tag_conflicts: Vec::new(),
+                                skipped_notes: Vec::new(),
                             },
                             Err(error) if error.is_sync_failed() => return Err(error),
                             Err(error) => item.failure(error),
@@ -858,6 +985,8 @@ impl Vault {
                         revision: _revision.into(),
                         recovery_id: Some(_id.into()),
                         link_conflicts: Vec::new(),
+                        tag_conflicts: Vec::new(),
+                        skipped_notes: Vec::new(),
                     }
                 } else {
                     _item.failure(VaultError::RecoveryRequired { id: _id.into() })
@@ -879,6 +1008,13 @@ impl Vault {
         read: &dyn Fn(&Path) -> Result<Note, VaultError>,
         planned_exists: &dyn Fn(&str) -> bool,
     ) -> Result<Prepared, BatchOutcome> {
+        // A tag rename reads every note this client may read; its path is
+        // empty.
+        if let BatchOperation::RenameTag { from, to, .. } = &item.operation {
+            return self
+                .plan_tag_rename(item, from, to)
+                .map(Prepared::RenameTag);
+        }
         let path = Path::new(&item.path);
         self.check_write(path)
             .map_err(|error| item.failure(error))?;
@@ -923,7 +1059,9 @@ impl Vault {
             }
         };
         let (expected, start, end, replacement) = match &item.operation {
-            BatchOperation::Move { .. } => unreachable!("moves are planned above"),
+            BatchOperation::Move { .. } | BatchOperation::RenameTag { .. } => {
+                unreachable!("moves and tag renames are planned above")
+            }
             BatchOperation::Create {
                 source,
                 create_folders,
@@ -1112,6 +1250,9 @@ impl Vault {
                     .recovery_id);
             }
             Prepared::Move(_) => unreachable!("moves apply through apply_move"),
+            Prepared::RenameTag(_) => {
+                unreachable!("tag renames apply through apply_tag_rename")
+            }
         }
         Ok(None)
     }
@@ -1209,7 +1350,9 @@ impl BatchItem {
         related_path: Option<String>,
     ) -> BatchOutcome {
         let expected_revision = match &self.operation {
-            BatchOperation::Create { .. } | BatchOperation::CreateNote { .. } => None,
+            BatchOperation::Create { .. }
+            | BatchOperation::CreateNote { .. }
+            | BatchOperation::RenameTag { .. } => None,
             BatchOperation::Edit {
                 expected_revision, ..
             }
@@ -1466,6 +1609,7 @@ mod tests {
                     after_revision: planned.note.revision().to_string(),
                     recovery_id: None,
                     link_revisions: planned.link_revisions.clone(),
+                    tag_updates: Vec::new(),
                 })],
             },
         )?;
@@ -1497,6 +1641,117 @@ mod tests {
             spills
         );
         assert!(!root.path().join("Research/Spills.md").exists());
+        Ok(())
+    }
+
+    fn rename_tag_request(batch_id: &str, plan: &str) -> BatchRequest {
+        BatchRequest {
+            now: None,
+            time_zone: None,
+            batch_id: batch_id.into(),
+            reason: None,
+            items: vec![BatchItem {
+                item_id: "rename".into(),
+                path: String::new(),
+                operation: BatchOperation::RenameTag {
+                    from: "project".into(),
+                    to: "work".into(),
+                    plan: plan.into(),
+                },
+            }],
+        }
+    }
+
+    #[test]
+    fn a_replay_finishes_an_interrupted_tag_rename_and_skips_changed_notes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        let notes = [
+            ("A.md", "#project/a\n", "#work/a\n"),
+            (
+                "B.md",
+                "---\ntags: [project]\n---\n",
+                "---\ntags: [work]\n---\n",
+            ),
+            ("C.md", "x #project\n", "x #work\n"),
+        ];
+        for (path, source, _) in notes {
+            fs::write(root.path().join(path), source)?;
+        }
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let Ok(Prepared::RenameTag(planned)) =
+            vault.prepare(&rename_tag_request("probe", "").items[0])
+        else {
+            panic!("the rename prepares");
+        };
+        let request = rename_tag_request("interrupted-rename", &planned.plan);
+        // The process stopped after A was written; then C changed outside.
+        let store = vault.batch_store.as_ref().unwrap();
+        let name = format!(
+            "{}-{}.json",
+            store.namespace,
+            Note::from_source(request.batch_id.clone()).revision()
+        );
+        store.save(
+            &name,
+            &Journal {
+                now: None,
+                request_hash: Note::from_source(serde_json::to_string(&request)?)
+                    .revision()
+                    .to_string(),
+                entries: vec![Some(Entry::Pending {
+                    after_revision: planned.plan.clone(),
+                    recovery_id: None,
+                    link_revisions: planned.revisions.clone(),
+                    tag_updates: planned.updates.clone(),
+                })],
+            },
+        )?;
+        fs::write(root.path().join("A.md"), notes[0].2)?;
+        let external = "x #project changed\n";
+        fs::write(root.path().join("C.md"), external)?;
+        drop(vault);
+
+        let reopened = Vault::open_with_batch_state(root.path(), state.path())?;
+        let replay = serde_json::to_value(reopened.apply_batch(request.clone())?)?;
+        assert_eq!(replay["items"][0]["status"], "applied", "{replay}");
+        assert_eq!(
+            replay["items"][0]["tag_conflicts"],
+            serde_json::json!(["C.md"])
+        );
+        assert_eq!(fs::read_to_string(root.path().join("A.md"))?, notes[0].2);
+        assert_eq!(fs::read_to_string(root.path().join("B.md"))?, notes[1].2);
+        assert_eq!(fs::read_to_string(root.path().join("C.md"))?, external);
+        // A second resend changes nothing and reports the same outcome.
+        assert_eq!(
+            serde_json::to_value(reopened.apply_batch(request)?)?,
+            replay
+        );
+        assert_eq!(fs::read_to_string(root.path().join("A.md"))?, notes[0].2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_note_changed_during_a_tag_rename_is_reported_not_written()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        fs::write(root.path().join("A.md"), "#project\n")?;
+        fs::write(root.path().join("B.md"), "#project/b\n")?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let Ok(Prepared::RenameTag(planned)) =
+            vault.prepare(&rename_tag_request("probe", "").items[0])
+        else {
+            panic!("the rename prepares");
+        };
+        // B changes between the plan check and its write.
+        let external = "#project/b edited elsewhere\n";
+        fs::write(root.path().join("B.md"), external)?;
+        let conflicts = vault.apply_tag_rename(&planned.updates, ("during", "rename"), None)?;
+        assert_eq!(conflicts, ["B.md"]);
+        assert_eq!(fs::read_to_string(root.path().join("A.md"))?, "#work\n");
+        assert_eq!(fs::read_to_string(root.path().join("B.md"))?, external);
         Ok(())
     }
 
@@ -1549,6 +1804,7 @@ mod tests {
                     after_revision: planned.note.revision().to_string(),
                     recovery_id: None,
                     link_revisions: planned.link_revisions.clone(),
+                    tag_updates: Vec::new(),
                 })],
             },
         )?;
@@ -1672,6 +1928,7 @@ mod tests {
                         after_revision,
                         recovery_id: None,
                         link_revisions: Vec::new(),
+                        tag_updates: Vec::new(),
                     }),
                     None,
                 ],
@@ -1749,6 +2006,7 @@ mod tests {
                     after_revision: prepared.revision(),
                     recovery_id: Some(id.clone()),
                     link_revisions: Vec::new(),
+                    tag_updates: Vec::new(),
                 })],
             },
         )?;

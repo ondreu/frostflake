@@ -249,7 +249,7 @@ impl Vault {
         }
         let mut conflicts = Vec::new();
         for (path, updates) in grouped {
-            match self.apply_link_updates(path, &updates, batch, reason) {
+            match self.apply_link_updates(path, &updates, batch, reason, "link_update") {
                 Ok(()) => {}
                 Err(error) if error.is_sync_failed() => return Err(error),
                 Err(_) => conflicts.push(path.to_owned()),
@@ -270,6 +270,22 @@ impl Vault {
         batch: (&str, &str),
         reason: Option<&str>,
     ) -> Result<(String, Vec<String>), VaultError> {
+        let conflicts = self.resume_updates(updates, link_revisions, batch, reason, "link_update");
+        let revision = self.read_movable(to)?.revision().to_string();
+        Ok((revision, conflicts))
+    }
+
+    /// Applies each note's updates that are still due after an interruption,
+    /// skips notes already at their planned revision, and returns the notes
+    /// that changed meanwhile.
+    pub(crate) fn resume_updates(
+        &self,
+        updates: &[LinkUpdate],
+        planned_revisions: &[(String, String)],
+        batch: (&str, &str),
+        reason: Option<&str>,
+        kind: &'static str,
+    ) -> Vec<String> {
         let mut grouped: BTreeMap<&str, Vec<&LinkUpdate>> = BTreeMap::new();
         for update in updates {
             grouped.entry(&update.path).or_default().push(update);
@@ -277,7 +293,7 @@ impl Vault {
         let mut conflicts = Vec::new();
         for (path, updates) in grouped {
             let current = self.read_note(path).map(|note| note.revision().to_string());
-            let planned = link_revisions
+            let planned = planned_revisions
                 .iter()
                 .find(|(planned, _)| planned == path)
                 .map(|(_, revision)| revision);
@@ -285,7 +301,7 @@ impl Vault {
                 Ok(revision) if planned == Some(&revision) => {}
                 Ok(revision) if revision == updates[0].expected_revision => {
                     if self
-                        .apply_link_updates(path, &updates, batch, reason)
+                        .apply_link_updates(path, &updates, batch, reason, kind)
                         .is_err()
                     {
                         conflicts.push(path.to_owned());
@@ -294,18 +310,18 @@ impl Vault {
                 _ => conflicts.push(path.to_owned()),
             }
         }
-        let revision = self.read_movable(to)?.revision().to_string();
-        Ok((revision, conflicts))
+        conflicts
     }
 
-    /// Applies the link updates of one note as one revision-checked edit
-    /// spanning the first to the last update.
-    fn apply_link_updates(
+    /// Applies the updates of one note as one revision-checked edit spanning
+    /// the first to the last update, audited as `kind`.
+    pub(crate) fn apply_link_updates(
         &self,
         path: &str,
         updates: &[&LinkUpdate],
         batch: (&str, &str),
         reason: Option<&str>,
+        kind: &'static str,
     ) -> Result<(), VaultError> {
         let base: Revision = updates[0]
             .expected_revision
@@ -336,7 +352,7 @@ impl Vault {
         let planned = current.apply_edit(base, start..end, replacement)?;
         self.audited(
             PlannedWrite {
-                kind: "link_update",
+                kind,
                 batch: Some(batch),
                 path,
                 new_path: None,
