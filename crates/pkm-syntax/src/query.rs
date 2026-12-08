@@ -97,8 +97,12 @@ pub fn links(source: &str, tree: &Tree) -> Vec<LinkQuery> {
                 });
             }
             Kind::Link | Kind::Image => {
-                let Some(target) = tree.detail(id).map(str::to_owned) else {
+                let Some(raw_target) = tree.detail(id).map(str::to_owned) else {
                     continue;
+                };
+                let (target, subpath) = match raw_target.split_once('#') {
+                    Some((note, rest)) => (note.to_owned(), Some(rest.to_owned())),
+                    None => (raw_target, None),
                 };
                 found.push(LinkQuery {
                     kind: if tree.kind(id) == Kind::Image {
@@ -108,7 +112,7 @@ pub fn links(source: &str, tree: &Tree) -> Vec<LinkQuery> {
                     },
                     target,
                     alias: markdown_label(&source[range.clone()]),
-                    subpath: None,
+                    subpath,
                     range,
                 });
             }
@@ -312,7 +316,13 @@ mod tests {
         assert_eq!(found[2].alias.as_deref(), Some("img"));
         assert_eq!(found[3].kind, LinkKind::Markdown);
         assert_eq!(found[3].target, "target.md");
+        assert_eq!(found[3].subpath, None);
         assert_eq!(found[3].alias.as_deref(), Some("link"));
+        let with_fragment = "See [steps](Procedures/Spill%20kit.md#Steps).\n";
+        let tree = parse(with_fragment);
+        let found = links(with_fragment, &tree);
+        assert_eq!(found[0].target, "Procedures/Spill%20kit.md");
+        assert_eq!(found[0].subpath.as_deref(), Some("Steps"));
     }
 
     #[test]

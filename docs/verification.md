@@ -582,3 +582,22 @@ Full `scripts/check.sh` passed on the final A2 tree after rebasing onto
 `b26db42`, including the workspace tests, the WASM checks, the rootless
 integration harnesses, the frontend type checks, and the shared UI tests; the
 log ends with `All checks passed.`
+
+## Phase B step 1: consumer queries
+
+`pkm_syntax::query` adds `links`, `tags`, `tasks`, `headings`, and
+`prose_ranges` over `(source, &Tree)`, with ten unit tests in the crate and
+two proptest properties over arbitrary Unicode input: every returned range is
+a valid slice of the source (so on UTF-8 boundaries and inside it), and the
+prose spans are sorted, disjoint, and merged.
+
+The comparison test `crates/pkm-syntax/harness/tests/consumer_parity.rs`
+runs the old extractors (`pkm_retrieval::metadata` and `pkm_core::blocks`)
+and the queries over all 245 harness cases (135 fixtures plus 110 agreement)
+and fails if the tree misses an old link, task, or heading. Results:
+0 missed links, tasks agree 47/47, 0 missed headings. The remaining
+differences are recorded in `docs/syntax-tree.md` under phase B item 1:
+52 frontmatter tags (out of scope for the inline query), two old tag quirks
+(a numeric tag and a trailing slash), four tags the old scanner missed,
+13 tree-only external or non-note links, and four old false headings inside
+comments or math. No consumer is switched yet.

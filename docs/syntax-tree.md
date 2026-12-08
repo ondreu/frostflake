@@ -705,6 +705,45 @@ as expected answers:
    Markdown-table grid, table formulas, `artefact` embeds, and the visual
    Mermaid editor.
 
+### Phase B item 1: consumer queries (step 1)
+
+`pkm_syntax::query` exposes five functions over `(source, &Tree)`; no
+existing consumer uses them yet:
+
+| function | returns |
+| --- | --- |
+| `links` | `LinkQuery { kind: Wiki|Embed|Markdown|Image, target, alias, subpath, range }` in source order |
+| `tags` | `TagQuery { name, range }` for inline `#tags`; `range` includes the `#`, `name` excludes it |
+| `tasks` | `TaskQuery { state: char, range }` for `[x]` markers; `range` covers the brackets |
+| `headings` | `HeadingQuery { level, text, range }`; ATX closing hashes stripped, setext `range` includes the underline |
+| `prose_ranges` | sorted, merged `Range<usize>` spans a word merge may touch |
+
+The link `target` is exactly as written: Markdown targets keep percent
+escapes and `<…>`; the fragment is split into `subpath` for both wikilinks
+and Markdown links. `alias` is the raw label between brackets, or the text
+after `|` in a wikilink. Tags come from the body only; YAML tags remain
+`pkm-retrieval`'s (phase B step 2 rewires them). Prose spans are the
+`Text`/`Whitespace`/`LineEnding` tokens inside a paragraph, heading, or
+callout title, minus everything under code, math, comments, frontmatter,
+HTML, tables, and `Unknown` (so unclosed and depth-limited input is never
+prose).
+
+The comparison test (`harness/tests/consumer_parity.rs`) runs the old
+extractors and the queries over all 245 harness cases (135 fixtures plus 110
+agreement) and fails when the tree misses something the old extractor
+found. Differences today:
+
+| query | old | tree | differences |
+| --- | --- | --- | --- |
+| links | 31 | 44 | 0 missed; 13 tree-only (7 external URLs, 6 non-note targets such as reference-style links and `/plan`); 1 raw-target difference (`[[Square\[brackets\]]]`: the old scan drops the final backslash); aliases and kinds agree |
+| tags | 77 | 27 | 52 old tags are frontmatter values, out of scope for the inline query; 2 old-only inline (`#2026-12-07` numeric, `area/path/` trailing slash); 4 tree-only (`#paren`, `#bold`, `#highlight`, `area/path`) |
+| tasks | 47 | 47 | states and lines agree |
+| headings | 50 | 56 | 0 missed; 4 old false headings inside `%%` comments or math; 10 headings the old splitter missed after comments |
+
+No old finding is lost. The differences are either intentional scope
+(frontmatter tags, every link rather than note links only, raw targets) or
+the old splitter's comment and math bugs already categorized under item 7.
+
 ## Working rules for the builder
 
 - Read `AGENTS.md` first: English everywhere; run `scripts/check.sh` before
