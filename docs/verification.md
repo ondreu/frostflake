@@ -770,4 +770,36 @@ invented here.
 | Desktop `recalculate_table` command | 1 test passed (stale revision refused, values written, second run writes nothing) |
 | `scripts/check.sh` | exit 0 on `c2129cd` |
 | `scripts/web_checks.sh` (Chromium) | exit 0 on `c2129cd`: ABI with the recalculation golden case, spike, sync (OPFS and IndexedDB), welcome, mobile, server keys |
+## Editor windowed reparse
 
+December 8, 2026. `pkm_syntax::reparse` now applies an edit to the previous
+tree and reparses only a safe byte window. The window is the top-level
+block(s) the edit touches, grown over list and quote continuations within two
+lines; a fragment is parsed with absolute byte ranges and spliced back, so
+nodes outside the window keep their ids and ranges. The windowed path is used
+only for an insertion or deletion in one paragraph, heading, or list item with
+an ordinary replacement character. Everything else falls back to a full
+parse: BOM edits, fences and fence info, frontmatter, table delimiter rows,
+tables, reference and footnote definitions, unknown blocks, block-starting
+characters (`\n`, `\r`, `|`, backtick, `#`, `-`, `>`, `*`, `[`, `]`, `:`, `~`,
+`<`), documents without blocks, and boundary failures. The fallback result is
+the same `Reparsed` shape with `full: true`.
+
+Tests: `crates/pkm-core/tests/reparse_equivalence.rs`: 2,000 generated
+document/edit cases compare every unit and the complete blocks JSON with a
+fresh parse, plus document-edge cases and explicit tests that a plain
+paragraph takes the window and a table or block-starting replacement takes the
+full parse. Six tests passed and the 50,000-case long run stayed ignored; the
+saved proptest regressions are checked in. The astral test exposed a real
+existing bug in `pkm_syntax::unit`: a table cell's trimmed end used `+ 1`
+instead of the final character's UTF-8 length, so an emoji in a cell sliced
+inside it. The fix uses `char_indices().rev()` and the equivalence test fails
+without it.
+
+Release benchmark on the Bazzite desktop (Ryzen 5 5500, 31 GiB), 5,000-line
+synthetic note (317,780 bytes), 6,621 insertion positions: windowed path
+6,545 of 6,621, p50 2.525 ms and p95 2.678 ms; windows p50/p95 63 bytes. The
+full-parse fallback (block-starting `|` at the same positions) had p50
+5.738 ms and p95 5.827 ms. Across a mixed character set 82.0% of edits took
+the fallback. Full `scripts/check.sh` passed on the code commit; this section
+is the docs-only record.
