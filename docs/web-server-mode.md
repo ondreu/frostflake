@@ -656,6 +656,35 @@ Action: **Retry now**
     that the product will say “sync this vault through the server to use web
     server mode” rather than offering a broken choice.
 
+## Decisions on the open questions (December 8)
+
+Decided by the coding session after Iris's review, following the user's
+request that the mode be seamless (every feature, a slower start is
+acceptable). The user may revisit any of them.
+
+1. **Rotation first.** Server-path vault-key rotation is built before server
+   mode ships; it also closes the same gap for an ordinary removed device on
+   the server path (a stolen laptop). No "token-only" release.
+2. **Dedicated origin: required**, not a setting.
+3. **Semantic search:** full-text is ready first and semantic search warms up
+   in the background; the encrypted semantic index on the server follows as a
+   speed-up. No server-held key.
+4. **Size limits:** as proposed (1.5 GiB estimated peak or 50% of device
+   memory, 2 GiB hard stop, refuse before downloading bodies).
+5. **Downloads, print, clipboard:** allowed, each with a clear one-line
+   warning that the file or text leaves the browser; never automatic.
+6. **Extension:** a fresh approval from the phone extends the same tab and
+   keeps unsent edits.
+7. **Settings and profiles:** the vault profile and the user's appearance
+   settings travel in the encrypted session bootstrap, so typed notes, bases,
+   and the theme work as at home; nothing is written locally.
+8. **Multiple and read-only sessions:** several concurrent sessions may be
+   approved; read-only is an option on the approval screen, off by default.
+9. **Browsers:** Chromium, Firefox, and Safari are each verified; where one
+   cannot meet a promise, the login screen says so for that browser.
+10. **Mesh-only vaults:** the app says "sync this vault through your server to
+    use it from other computers" instead of offering the mode.
+
 ## Validation before implementation is called complete
 
 No code is changed by this design. The checks that must exist when it is built:
