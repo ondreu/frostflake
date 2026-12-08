@@ -33,9 +33,16 @@ while IFS= read -r line; do
     '!'*'/**') ;;
     '!'*) entry=${line#!}; entry=${entry%/}
       mkdir -p "$docker_context/$(dirname "$entry")"
-      git ls-files -z -- "$entry" | while IFS= read -r -d '' file; do
-        mkdir -p "$docker_context/$(dirname "$file")"; cp "$file" "$docker_context/$file"
-      done ;;
+      if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        git ls-files -z -- "$entry" | while IFS= read -r -d '' file; do
+          mkdir -p "$docker_context/$(dirname "$file")"; cp "$file" "$docker_context/$file"
+        done
+      else
+        # A tarball checkout has no index; copy the whitelisted paths as they are.
+        find "$entry" -type f -print0 | while IFS= read -r -d '' file; do
+          mkdir -p "$docker_context/$(dirname "$file")"; cp "$file" "$docker_context/$file"
+        done
+      fi ;;
   esac
 done < .dockerignore
 cargo metadata --locked --format-version 1 --manifest-path "$docker_context/Cargo.toml" >/dev/null
