@@ -93,6 +93,17 @@ fn hello(hello: &Hello) -> Vec<u8> {
     out
 }
 
+/// Refuses a peer that does not speak this build's merge algorithm.
+fn check_merge(theirs: u16) -> Result<(), SessionError> {
+    if theirs != MERGE_ALGORITHM {
+        return Err(SessionError::MergeAlgorithm {
+            ours: MERGE_ALGORITHM,
+            theirs,
+        });
+    }
+    Ok(())
+}
+
 fn parse_hello(bytes: &[u8]) -> Option<Hello> {
     let mut reader = Reader(bytes);
     (reader.u8()? == HELLO).then_some(())?;
@@ -278,12 +289,7 @@ pub fn run(
     if theirs.create != mine.create {
         return Err(SessionError::OtherVault);
     }
-    if theirs.merge != MERGE_ALGORITHM {
-        return Err(SessionError::MergeAlgorithm {
-            ours: MERGE_ALGORITHM,
-            theirs: theirs.merge,
-        });
-    }
+    check_merge(theirs.merge)?;
     let peer = theirs.key;
 
     // 2. Proofs of the device keys, bound to this connection.
@@ -393,5 +399,22 @@ fn exchange(conn: &mut dyn Conn, initiator: bool, mine: Vec<u8>) -> Result<Vec<u
         let theirs = conn.recv()?;
         conn.send(&mine)?;
         Ok(theirs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_merge_algorithm_is_refused() {
+        match check_merge(4) {
+            Err(SessionError::MergeAlgorithm { ours, theirs }) => {
+                assert_eq!(ours, MERGE_ALGORITHM);
+                assert_eq!(theirs, 4);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(check_merge(MERGE_ALGORITHM).is_ok());
     }
 }
