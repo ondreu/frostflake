@@ -3860,6 +3860,7 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.3.4",
  "js-sys",
+ "pkm-mesh",
  "pkm-pairing",
  "pkm-sync",
  "pkm-sync-setup",

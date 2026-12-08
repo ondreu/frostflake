@@ -738,3 +738,17 @@ Settings renders the existing `packages/ui/src/sync-setup.tsx` unchanged.
 The web bundle builds. Existing web sync and server-key checks pass; the
 dedicated claim/join/Add/Remove browser script is the next slice. Full
 `scripts/check.sh` on the final commit is the gate.
+
+
+## Web recovery kit and setup worker
+
+`pkm-sync-web::SetupKit` wraps the same `pkm_mesh::RecoveryKit` as desktop:
+24 words, the challenge, confirmation, and the server content key. The fixed
+vector test matches the desktop key
+`748407e9…11d6`. The worker keeps the draft key; the page receives the words
+only for the kit step and saves them as `Frostflake recovery kit.txt` through
+a Blob download. No words are written to localStorage or IndexedDB.
+
+The web bundle builds. The shared `ServerCreate` screen has no “enter an
+existing kit” path, so that accepted requirement is reported as a UI gap, not
+invented here.

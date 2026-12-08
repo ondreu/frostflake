@@ -1,17 +1,20 @@
 // Server setup in a dedicated worker: the WASM setup session and the wrapped
 // token/key never reach the page. The worker performs every fetch itself.
 
-import init, { SetupSession } from "./generated/pkm_sync_web.js";
+import init, { SetupKit, SetupSession } from "./generated/pkm_sync_web.js";
 import { sealSecret, useSecret } from "./server-keys.ts";
 
 type Request =
-  | { id: number; op: "claim"; stateKey: string; server: string; code: string; name: string }
+  | { id: number; op: "claim"; stateKey: string; server: string; code: string; name: string; answers: string[] | null }
   | { id: number; op: "join"; stateKey: string; address: string; code: string; name: string }
   | { id: number; op: "pairing"; stateKey: string; server: string; vault_id: string }
   | { id: number; op: "step" }
   | { id: number; op: "answer"; approve: boolean }
   | { id: number; op: "cancel" }
   | { id: number; op: "status" }
+  | { id: number; op: "kitNeeds"; stateKey: string }
+  | { id: number; op: "kitNew" }
+  | { id: number; op: "kitDiscard" }
   | { id: number; op: "devices"; stateKey: string; server: string; vault_id: string }
   | { id: number; op: "remove"; stateKey: string; server: string; vault_id: string; device: string };
 
@@ -22,6 +25,7 @@ type Current = {
 };
 
 let current: Current | null = null;
+let kit: SetupKit | null = null;
 let ready: Promise<unknown> | null = null;
 
 function load(): Promise<unknown> {
@@ -123,12 +127,14 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     let value: unknown;
     switch (request.op) {
       case "claim": {
-        const key = new Uint8Array(32);
-        crypto.getRandomValues(key);
-        const hex = [...key].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-        const session = SetupSession.claim(request.server, request.code, request.name, hex);
+        if (!kit) throw new Error("Create the recovery kit before setting up the server.");
+        if (request.answers && !kit.confirms(request.answers)) {
+          throw new Error("Those words do not match the recovery kit. Check them and try again.");
+        }
+        const session = SetupSession.claim(request.server, request.code, request.name, kit.serverKey());
         const done = doneResult(await finish(session, request.server));
         await storeSecrets(request.stateKey, String(done.token), String(done.key));
+        kit = null;
         value = {
           server: done.server,
           vault_id: done.vault_id,
@@ -182,6 +188,18 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       }
       case "status":
         value = current ? { status: status(current.session), offer: offer(current.session) } : null;
+        break;
+      case "kitNeeds":
+        value = (await useSecret(request.stateKey, "key", () => true)) === null;
+        break;
+      case "kitNew": {
+        kit = new SetupKit();
+        value = { words: kit.words(), challenge: kit.challenge() };
+        break;
+      }
+      case "kitDiscard":
+        kit = null;
+        value = null;
         break;
       case "devices": {
         const secrets = await loadSecrets(request.stateKey);

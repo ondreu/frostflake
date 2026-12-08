@@ -38,10 +38,11 @@ class SetupWorker {
  */
 export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetupHost {
   const worker = new SetupWorker();
+  let kit: KitView | null = null;
   const save = async (server: string, vaultId: string, device: string) => {
     saveSyncPublicConfig(stateKey, { server, vault_id: vaultId, device });
   };
-  const unsupported = async (): Promise<never> => {
+  const unsupported = async <T,>(): Promise<T> => {
     throw new Error("Direct device sync is not available in the browser yet.");
   };
   return {
@@ -56,8 +57,6 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
       };
     },
     newKit: unsupported,
-    saveKit: unsupported,
-    discardKit: unsupported,
     createGroup: unsupported,
     addDevice: unsupported,
     pairing: async (): Promise<PairingStatus | null> => null,
@@ -66,15 +65,35 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
     findDevices: async () => [],
     join: unsupported,
     async serverNeedsKit() {
-      return false;
+      return worker.call<boolean>({ op: "kitNeeds", stateKey });
     },
     async serverNewKit(): Promise<KitView> {
-      throw new Error("A recovery kit for the browser is not implemented yet.");
+      kit = await worker.call<KitView>({ op: "kitNew" });
+      return kit;
     },
-    async serverSetup(address: string, setupCode: string, name: string, _answers: string[] | null) {
+    async saveKit() {
+      if (!kit) throw new Error("Start again: there is no recovery kit to save.");
+      const text = `Frostflake device group recovery kit. Keep this file private and safe; it can restore access if devices are lost.\n${kit.words.join(" ")}\n`;
+      const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "Frostflake recovery kit.txt";
+        link.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      return true;
+    },
+    async discardKit() {
+      kit = null;
+      await worker.call({ op: "kitDiscard" });
+    },
+    async serverSetup(address: string, setupCode: string, name: string, answers: string[] | null) {
       const result = await worker.call<{ server: string; vault_id: string; device: string }>({
-        op: "claim", stateKey, server: address, code: setupCode, name,
+        op: "claim", stateKey, server: address, code: setupCode, name, answers,
       });
+      kit = null;
       await save(result.server, result.vault_id, result.device);
       onStarted();
     },

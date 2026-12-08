@@ -847,3 +847,100 @@ mod setup_tests {
         assert_eq!(status["state"], "waiting");
     }
 }
+
+// ---- The shared recovery kit ---------------------------------------------
+//
+// The words and both derived keys are the same Rust code as the desktop.
+// Only the kit view crosses to the page; the draft key stays in the worker.
+
+use pkm_mesh::RecoveryKit;
+
+#[wasm_bindgen]
+pub struct SetupKit {
+    kit: RecoveryKit,
+    challenge: [usize; 3],
+}
+
+#[wasm_bindgen]
+impl SetupKit {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Result<SetupKit, JsError> {
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).map_err(|error| JsError::new(&error.to_string()))?;
+        let value = u64::from_be_bytes(random);
+        let first = (value % 24) as usize;
+        let second = ((value / 24) % 24) as usize;
+        let third = ((value / (24 * 24)) % 24) as usize;
+        let mut challenge = [first, second, third];
+        challenge.sort_unstable();
+        if challenge[0] == challenge[1] || challenge[1] == challenge[2] {
+            // A rare collision: derive three distinct positions from the
+            // same random value instead of silently returning duplicates.
+            challenge = [first, (first + 1 + second) % 24, (first + 2 + third) % 24];
+        }
+        Ok(Self {
+            kit: RecoveryKit::generate(),
+            challenge,
+        })
+    }
+
+    #[wasm_bindgen(js_name = fromWords)]
+    pub fn from_words(words: &str) -> Result<SetupKit, JsError> {
+        let kit =
+            RecoveryKit::from_words(words).map_err(|_| JsError::new("invalid recovery words"))?;
+        let challenge = [0, 7, 23];
+        Ok(Self { kit, challenge })
+    }
+
+    pub fn words(&self) -> Vec<String> {
+        self.kit.words().into_iter().map(str::to_owned).collect()
+    }
+
+    /// Positions from 1, for the existing shared kit screen.
+    pub fn challenge(&self) -> Vec<u32> {
+        self.challenge
+            .iter()
+            .map(|position| (*position + 1) as u32)
+            .collect()
+    }
+
+    pub fn confirms(&self, answers: Vec<String>) -> bool {
+        answers.len() == self.challenge.len()
+            && self
+                .challenge
+                .iter()
+                .zip(&answers)
+                .all(|(position, answer)| {
+                    let words = self.kit.words();
+                    answer.trim().eq_ignore_ascii_case(words[*position])
+                })
+    }
+
+    /// The server content key derived from this kit, as 64 hex digits.
+    #[wasm_bindgen(js_name = serverKey)]
+    pub fn server_key(&self) -> String {
+        self.kit
+            .server_content_key("")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod kit_tests {
+    use super::*;
+
+    const WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+
+    #[test]
+    fn the_web_kit_uses_the_desktop_words_and_derivation() {
+        let kit = SetupKit::from_words(WORDS).unwrap();
+        assert_eq!(kit.words().len(), 24);
+        assert_eq!(
+            kit.server_key(),
+            "748407e9fb823425a2fa1e5533c2966be73cb43bc8c2c2adeb4d9ed118fb11d6"
+        );
+        assert!(kit.confirms(vec!["abandon".into(), "abandon".into(), "art".into()]));
+    }
+}

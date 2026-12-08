@@ -285,7 +285,9 @@ string; the existing native setup integration tests stay green unchanged.
 
 Implementation status: `crates/pkm-sync-setup` has the core state machine,
 `PairingOffer`/`MemberStatus`, offer expiry, cancellation, and the native
-`ureq` worker is a thin driver over it. `pkm-sync-web` exposes a
-`SetupSession`; `apps/web/src/setup-worker.ts` performs every fetch and keeps
-the token/content key in the wrapped store, and `server-setup.ts` implements
-the `SyncSetupHost` methods rendered by the shared `sync-setup.tsx`.
+`ureq` worker is a thin driver over it. `pkm-sync-web` exposes `SetupSession`
+and `SetupKit` over `pkm_mesh::RecoveryKit`; `apps/web/src/setup-worker.ts`
+performs every fetch and keeps the token/content key in the wrapped store,
+and `setup-host.ts` implements the `SyncSetupHost` methods rendered by the
+shared `sync-setup.tsx`. A web screen for entering an existing kit is still
+missing from the shared UI.
