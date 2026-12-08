@@ -892,3 +892,163 @@ representative units: the parenthesised link target, a pipe inside a code
 span in a table cell (three cells, matching the header), hidden quote
 markers, a heading, a paragraph with strong, emphasis and code, and a task
 with a wikilink and a tag. No compatibility shims remain.
+
+## Editor contract
+
+This is the core-side contract for a rich editor (Tiptap/ProseMirror) on the
+tree. The editor owns the DOM, selection, and history; Rust owns parsing,
+byte ranges, validation, and patches. The same JSON crosses WASM and Tauri.
+
+### Incremental reparsing
+
+After an edit `(start, end, replacement)` the new source has a new
+`Revision` (SHA-256 of the bytes). `pkm_syntax` reparse is windowed:
+
+- Expand `start..end` to the smallest set of blocks whose ranges contain it,
+  plus blocks whose start is within two lines before `start`.
+- Grow the window while a construct can continue across the boundary: a
+  list item continuing after a blank line, a table row after the header, an
+  unclosed emphasis or code span. If the edit touches a fence marker, a
+  frontmatter delimiter, a table delimiter row, or a block of kind
+  `Unknown`, the window becomes the whole document.
+- Parse the window as a fragment with `parse_range(source, window)`; nodes
+  keep absolute byte ranges (offset by `window.start`). Splice the window's
+  nodes into the previous arena, replacing nodes fully inside the window;
+  nodes outside it keep their ids and ranges. Consumers must never persist
+  ids: the contract is byte ranges and kinds only, so a splice is invisible
+  to them.
+- Key `SyntaxCache` by `Revision`, not by path. `pkm_syntax::parsed`
+  keeps `Arc<Parsed>` per revision; a new revision evicts the old one for
+  that path. If the windowed parse and a full parse disagree (a
+  debug-only equivalence check), the full parse wins.
+
+API:
+
+```rust
+pub struct Edit<'a> {
+    pub source: &'a str,
+    pub previous: &'a Parsed,
+    pub start: usize,
+    pub end: usize,
+    pub replacement: &'a str,
+}
+pub struct Reparsed {
+    pub parsed: Parsed,
+    pub window: Range<usize>,
+    pub full: bool,
+}
+pub fn reparse(edit: Edit<'_>) -> Reparsed;
+pub fn parse_range(source: &str, range: Range<usize>) -> Tree;
+```
+
+Target: p95 ≤ 4 ms per keystroke on a 5,000-line synthetic note (~200 KB)
+natively (Ryzen 5 5500) and ≤ 10 ms in Chromium WASM, with the reparse
+window under 64 KB in the common case. A full 1 MB parse stays under the
+A2 gates; the editor never calls it per keystroke.
+
+### Editor positions and byte offsets
+
+Editor positions are UTF-16 offsets in the visible text (`\n` line endings);
+the core speaks UTF-8 byte ranges in the raw source (`\r\n` and a BOM
+included). Two pure helpers cross the boundary; both are in Rust and
+exposed over WASM/Tauri:
+
+```rust
+pub fn byte_at(source: &str, utf16: usize) -> Option<usize>;
+pub fn utf16_at(source: &str, byte: usize) -> Option<usize>;
+```
+
+They never split a surrogate pair or a UTF-8 sequence and account for CRLF
+(one visible character, two bytes). The editor converts a transaction's
+positions with these before planning patches.
+
+### Transactions as patches
+
+The editor plans one patch per changed unit; a transaction that spans units
+becomes a sorted, non-overlapping patch list applied atomically:
+
+```rust
+pub struct Patch { pub start_byte: usize, pub end_byte: usize, pub replacement: String }
+pub fn plan_unit_edit(source: &str, unit_hash: &str, start_utf16: usize,
+                      end_utf16: usize, text: &str) -> Result<Patch, EditError>;
+pub fn plan_transaction(source: &str, steps: &[Step]) -> Result<Vec<Patch>, EditError>;
+```
+
+`unit_hash` is the unit's `hash` from the units payload. A mismatch means
+the text changed elsewhere; the plan is refused with
+`stale_unit` and the editor reloads. `plan_unit_edit` refuses to leave the
+unit (`outside_unit`), split a surrogate (`invalid_offset`), or touch a
+read-only unit kind (`read_only`). Applying the patches locally uses the
+existing `applyPatch`; persistence sends them to the host:
+
+```ts
+editNote({ path, expectedRevision, patches: Patch[] }): Promise<Snapshot>;
+```
+
+`Snapshot { path, revision, source }` is the same shape as today; the
+revision check refuses stale writes. Bytes outside every patch stay as they
+were; a patch never re-serializes Markdown.
+
+### Undo, IME, selections
+
+- Undo/redo lives entirely in the editor: a stack of transactions with the
+  patches they produced. Core keeps no history; an undo is a new edit with
+  the inverse patches and a fresh revision.
+- IME and composition are editor state. Nothing is planned or written until
+  `compositionend`; the core only sees the final text. Parsing intermediate
+  composition text is forbidden.
+- A selection spanning units becomes one `plan_transaction` with one step
+  per unit, applied atomically by `editNote`. A failure leaves every note
+  unchanged.
+- Multi-note selections are not supported in the first slice; the editor
+  refuses them with `one_note`.
+
+### Node views
+
+The units payload is enough to render without parsing:
+
+```ts
+type Unit = { kind, start, end, content_start, content_end, level, ordered,
+              task, hash, inline: Inline[], cells: Cell[][], aligns };
+type Inline = { t: "text" | "code" | "strong" | "em" | "del" | "mark" |
+                    "link" | "wikilink" | "tag" | "field" | "comment" | "br",
+                text?, children?, href?, target?, label?, tag?, key?, value?,
+                start: number, end: number };   // ranges added in step 6
+type Cell = { start, end, inline: Inline[] };
+```
+
+- Paragraphs, headings, lists, and quotes are node views over `inline`.
+  Every inline node carries `start`/`end` (an extension to the payload) so
+  a node view can map a click or a nested edit back to bytes.
+- Tables are a grid node view: cells come from `cells`, column alignment
+  from `aligns`, and a cell edit is `plan_unit_edit` over that cell's
+  range. Structural changes (add/remove a row or column) replace the whole
+  table unit's range; GFM has no incremental cell API.
+- Embeds and images are read-only node views keyed by the inline node's
+  range; the editor never re-parses the target.
+- Frontmatter is a property form, not a text node: the host returns typed
+  `Properties` and `planPropertyEdit` returns the byte patch. The editor
+  never parses YAML.
+
+### What lives where
+
+Rust (shared by desktop, web, mobile): parsing and reparsing, byte/UTF-16
+mapping, unit hashes, patch planning and validation, frontmatter meaning,
+merge. WASM exports the same JSON as the Tauri commands; no platform
+re-implements Markdown.
+
+The editor: DOM and node views, selection, composition, undo/redo, local
+optimistic application of patches, and reload on `stale_unit`. It never
+parses Markdown and never edits a string other than through patches.
+
+### Build plan (checked slices)
+
+1. Add `start`/`end` to `Inline` and the UTF-16↔byte helpers, with surrogate
+   and CRLF tests.
+2. Implement `reparse` windowing and splice, with a fuzz equivalence test
+   against a full parse and the 5,000-line latency measurement.
+3. Add `plan_unit_edit`/`plan_transaction` and the atomic patch-list
+   `editNote`, with `stale_unit` and `outside_unit` tests.
+4. Build the Tiptap node views on the units payload and the property form.
+5. Wire undo/redo, IME, and cross-unit selections at the editor layer, then
+   measure p95 keystroke latency end to end.
