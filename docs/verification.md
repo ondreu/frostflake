@@ -25,6 +25,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | MCP with sync | `scripts/sync_mcp.py` | `pkm-mcp --sync` with a server behind HTTPS with a private CA (a client without the CA refuses it) and a second device; tokens written by `add-device --token-file`, never printed; one owner per replica, background pull, edits both ways within seconds (long poll), server outage with warnings and retries, conflict copy in `sync_status` and `list_sync_conflicts`, scopes, no secrets in output, `sync` audit entries |
 | Power cut (kills) | `scripts/power_cut.py --cut kill` | The power-cut harness itself, with process kills |
 | Self-hosting image | `scripts/docker_sync_server.py` (CI job `docker`, not in `check.sh`) | The image: non-root private `/data`, admin through `docker exec`, no tokens in logs, allowed hosts, sync, prompt `docker stop`, restart; the Compose file with Caddy internal TLS for an IP address (no SNI), ports from `.env`, CA required, long poll through Caddy, the guide's backup and restore commands (private archive; devices send back what a restored server lost) |
+| Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
 ## Checks that need root, a display, or other machines
@@ -752,3 +753,20 @@ a Blob download. No words are written to localStorage or IndexedDB.
 The web bundle builds. The shared `ServerCreate` screen has no “enter an
 existing kit” path, so that accepted requirement is reported as a UI gap, not
 invented here.
+
+## Table formulas
+
+`crates/pkm-formula` and `pkm_core::table_recalc` (design:
+`docs/table-formulas.md`), checked on rustc 1.100.1.
+
+| Check | Latest result |
+| --- | --- |
+| Engine unit tests (parser, numbers, proptests) | 58 passed |
+| Engine integration (`tests/engine.rs`: operators, functions, references and errors, golden Czech-format invoice, cycles, 20,000-cell chain, order independence, evaluator proptest) | 9 passed |
+| 2,000 × 30 timing (`--release -- --ignored`) | best of 5: 9.8 ms (target < 50 ms) |
+| Core recalculation and byte preservation | 6 passed |
+| WASM export and golden fixture (`crates/pkm-web/tests/table_recalc.rs`) | 4 passed; `web_core_abi.mjs` matched the fixture byte for byte |
+| MCP `recalculate_table` | 5 tests passed; smoke (plain, batch, recovery) passed with dry runs read-only and a write plus a no-change second call |
+| Desktop `recalculate_table` command | 1 test passed (stale revision refused, values written, second run writes nothing) |
+| `scripts/check.sh` | exit 0 on `c2129cd` |
+
