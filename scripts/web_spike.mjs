@@ -1222,6 +1222,11 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   // The quick switcher (Ctrl+K): accents are ignored, Enter opens the match.
+  // Wait for the app to be interactive, or the keybinding can land before the
+  // listener is attached after a reload.
+  const quickOpen = page.getByRole("button", { name: /Go to file/ });
+  await quickOpen.waitFor();
+  await quickOpen.focus();
   await page.keyboard.press("Control+K");
   const switcher = page.getByRole("dialog", { name: "Go to file" });
   await switcher.getByRole("combobox", { name: "File name" }).fill("cafe sou");
