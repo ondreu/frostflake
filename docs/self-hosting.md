@@ -478,3 +478,17 @@ Without `--relay`, give addresses instead with
 two devices on the same network (the configuration above worked as written,
 with a self-made CA; a key not on the allowlist and a device without the CA
 could not use the relay). Not yet verified across two networks.
+
+## Hosting the web app
+
+The built app is static: `npm --prefix apps/web run build` writes
+`apps/web/dist`. A minimal Caddy site is in `deploy/web/Caddyfile`; set
+`WEB_HOST` to its DNS name and `WEB_ROOT` to the folder, then validate it with
+`caddy validate --config deploy/web/Caddyfile` and start Caddy.
+
+The site sends `Content-Security-Policy: frame-ancestors 'none'` as a header.
+The policy also exists as a meta tag in the built page, but browsers ignore
+`frame-ancestors` there, so the header is required. `vite dev` and
+`vite preview` send the same header; the automated header check is
+`scripts/web_headers.mjs` from `scripts/web_checks.sh`. If the app must be
+embedded in a trusted shell later, replace `'none'` with that one origin.

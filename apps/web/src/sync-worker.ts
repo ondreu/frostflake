@@ -1,8 +1,8 @@
 // The sync engine in a dedicated worker; see `workerRunner` in sync.ts.
 
 import type { Core } from "./core.ts";
-import { OpfsStore } from "./storage.ts";
-import { OpfsSyncState, localRunner, syncHost, type SyncLocation, type SyncRunner } from "./sync.ts";
+import { IndexedDbStore, OpfsStore } from "./storage.ts";
+import { IndexedDbSyncState, OpfsSyncState, localRunner, syncHost, type SyncLocation, type SyncRunner } from "./sync.ts";
 
 // Sync reads and writes exact bytes; it never edits through the core.
 const noCore: Core = {
@@ -78,8 +78,12 @@ let runner: Promise<SyncRunner> | null = null;
 
 function open(location: SyncLocation): Promise<SyncRunner> {
   runner ??= (async () => {
-    const vault = await OpfsStore.open(noCore, location.vault);
-    const state = await OpfsSyncState.open(location.state);
+    const vault = location.kind === "opfs"
+      ? await OpfsStore.open(noCore, location.vault)
+      : await IndexedDbStore.open(noCore, location.vault);
+    const state = location.kind === "opfs"
+      ? await OpfsSyncState.open(location.state)
+      : await IndexedDbSyncState.open(location.state);
     return localRunner(syncHost(vault, state, location.maxFileBytes));
   })();
   return runner;

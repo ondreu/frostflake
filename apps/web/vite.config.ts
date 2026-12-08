@@ -41,5 +41,9 @@ export default defineConfig({
   plugins: [contentSecurityPolicy()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
   resolve: { dedupe: ["react", "react-dom", "pele"] },
-  server: { fs: { allow: ["../.."] } },
+  server: {
+    headers: { "Content-Security-Policy": "frame-ancestors 'none'" },
+    fs: { allow: ["../.."] },
+  },
+  preview: { headers: { "Content-Security-Policy": "frame-ancestors 'none'" } },
 });

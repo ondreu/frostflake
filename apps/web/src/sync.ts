@@ -4,7 +4,7 @@
 // pull, push, merge, and keep as conflict copies, as on native devices.
 
 import init, { syncOnce, waitForChanges, type SyncHost } from "./generated/pkm_sync_web.js";
-import { OpfsStore, sha256 } from "./storage.ts";
+import { IndexedDbStore, type NoteStore, sha256 } from "./storage.ts";
 
 /** One device's settings. The token and the vault key stay in this browser's storage. */
 export type SyncSettings = {
@@ -61,8 +61,16 @@ export function loadSyncModule() {
   return loaded;
 }
 
-/** The sync state of one vault in OPFS: `state.json`, `bases/`, `outgoing/`. */
-export class OpfsSyncState {
+/** The sync state of one vault: `state.json`, `bases/`, `outgoing/`. */
+export interface SyncState {
+  read(folder: string | null, name: string): Promise<Uint8Array | null>;
+  write(folder: string | null, name: string, bytes: Uint8Array): Promise<void>;
+  clear(folder: string): Promise<void>;
+  reset(): Promise<void>;
+}
+
+/** The sync state of one vault in OPFS. */
+export class OpfsSyncState implements SyncState {
   private constructor(private root: FileSystemDirectoryHandle) {}
 
   static async open(name: string): Promise<OpfsSyncState> {
@@ -110,6 +118,64 @@ export class OpfsSyncState {
   }
 }
 
+/** The same sync state in IndexedDB, for browsers without OPFS. */
+export class IndexedDbSyncState implements SyncState {
+  private constructor(private db: IDBDatabase, readonly name: string) {}
+
+  static open(name: string): Promise<IndexedDbSyncState> {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(`rust-pkm-sync:${name}`, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("state");
+      request.onsuccess = () => resolve(new IndexedDbSyncState(request.result, name));
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  private key(folder: string | null, name: string) {
+    return folder === null ? name : `${folder}/${name}`;
+  }
+
+  private transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void) => void) {
+    return new Promise<T>((resolve, reject) => {
+      const transaction = this.db.transaction("state", mode, { durability: "strict" });
+      let value: T;
+      run(transaction.objectStore("state"), (result) => (value = result));
+      transaction.oncomplete = () => resolve(value);
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
+  read(folder: string | null, name: string) {
+    return this.transaction<Uint8Array | null>("readonly", (store, done) => {
+      const request = store.get(this.key(folder, name));
+      request.onsuccess = () => done(request.result instanceof ArrayBuffer ? new Uint8Array(request.result) : null);
+    });
+  }
+
+  write(folder: string | null, name: string, bytes: Uint8Array) {
+    return this.transaction<void>("readwrite", (store, done) => {
+      store.put(bytes.slice().buffer, this.key(folder, name)).onsuccess = () => done();
+    });
+  }
+
+  clear(folder: string) {
+    return this.transaction<void>("readwrite", (store, done) => {
+      const keys = store.getAllKeys();
+      keys.onsuccess = () => {
+        for (const key of keys.result as string[]) if (key.startsWith(`${folder}/`)) store.delete(key);
+        done();
+      };
+    });
+  }
+
+  reset() {
+    return this.transaction<void>("readwrite", (store, done) => {
+      store.clear().onsuccess = () => done();
+    });
+  }
+}
+
 function checkName(name: string) {
   if (!/^[0-9a-f]{64}$/.test(name)) throw new Error("invalid revision or blob id");
   return name;
@@ -117,7 +183,7 @@ function checkName(name: string) {
 
 /** The engine's view of this browser: the vault, the state folder, and fetch. */
 export function syncHost(
-  vault: OpfsStore, state: OpfsSyncState, maxFileBytes: number | null,
+  vault: NoteStore, state: SyncState, maxFileBytes: number | null,
 ): SyncHost & { takeReads(): number } {
   let reads = 0;
   let oversized: string[] = [];
@@ -139,7 +205,7 @@ export function syncHost(
       for (const file of allowed) {
         seen.add(file.path);
         const cached = known.get(file.path);
-        if (cached && cached.size === file.size && cached.modified === file.modified) {
+        if (file.modified !== null && cached && cached.size === file.size && cached.modified === file.modified) {
           pairs.push([file.path, cached.revision]);
           continue;
         }
@@ -149,7 +215,9 @@ export function syncHost(
         if (bytes === null) continue;
         const revision = await sha256(bytes);
         // Cache only bytes that match the listing, not a write in between.
-        if (bytes.length === file.size && file.modified < listed - 5) known.set(file.path, { size: file.size, modified: file.modified, revision });
+        if (bytes.length === file.size && file.modified !== null && file.modified < listed - 5) {
+          known.set(file.path, { size: file.size, modified: file.modified, revision });
+        }
         pairs.push([file.path, revision]);
       }
       for (const path of known.keys()) if (!seen.has(path)) known.delete(path);
@@ -224,7 +292,7 @@ export function localRunner(host: SyncHost & { takeReads(): number }): SyncRunne
 }
 
 /** Where the vault and its sync state live in OPFS. */
-export type SyncLocation = { vault: string; state: string; maxFileBytes: number | null };
+export type SyncLocation = { kind: "opfs" | "indexeddb"; vault: string; state: string; maxFileBytes: number | null };
 
 /**
  * Runs the engine in a dedicated worker (`sync-worker.ts`), so hashing,
@@ -301,6 +369,17 @@ export class WebSync {
    * polls. Other tabs send their writes to it and take over when it closes.
    */
   start() {
+    if (!("locks" in navigator)) {
+      // IndexedDB-only browsers may not have Web Locks; one tab syncs and
+      // there is no cross-tab handover.
+      this.leading = true;
+      this.status.other_tab = false;
+      this.changed();
+      this.schedule(0);
+      void this.poll();
+      this.release = () => {};
+      return;
+    }
     const name = `rust-pkm-sync:${this.settings.vault_id}`;
     this.channel = new BroadcastChannel(name);
     this.channel.onmessage = (event) => {

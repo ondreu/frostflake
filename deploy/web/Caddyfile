@@ -1,0 +1,13 @@
+# Static hosting for the built web app. Point the DNS name at this host and
+# copy apps/web/dist here (or set WEB_ROOT to that folder). The page holds the
+# vault, a device token, and the vault key, so it must not be framed.
+{$WEB_HOST} {
+	root * {$WEB_ROOT:/srv/rust-pkm-web}
+	encode gzip
+	file_server
+
+	header {
+		Content-Security-Policy "frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+	}
+}

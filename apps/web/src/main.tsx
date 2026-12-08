@@ -11,7 +11,7 @@ import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import { browserHost } from "./browser-host.ts";
 import { loadCore } from "./core.ts";
-import { OpfsStore, openStore, type NoteStore } from "./storage.ts";
+import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
@@ -130,7 +130,8 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
     }
     try {
       const sync = new WebSync(trimmed, workerRunner({
-        vault: (store as OpfsStore).name, state: `${statePrefix}${trimmed.vault_id}`, maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+        kind: store.kind, vault: store.name, state: `${statePrefix}${trimmed.vault_id}`,
+        maxFileBytes: DEFAULT_MAX_FILE_BYTES,
       }));
       syncStore.set(sync);
       sync.start();
@@ -156,8 +157,6 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
             </dl>
           )}
         </>
-      ) : !(store instanceof OpfsStore) ? (
-        <p className="instruction">Sync needs this browser's private file storage (OPFS), which it does not offer here.</p>
       ) : (
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (

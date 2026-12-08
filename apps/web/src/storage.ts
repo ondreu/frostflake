@@ -15,6 +15,7 @@ export type EditRequest = {
 
 export interface NoteStore {
   readonly kind: "opfs" | "indexeddb";
+  readonly name: string;
   list(): Promise<string[]>;
   read(path: string): Promise<StoredNote>;
   /** Unconditional import of exact bytes, used for fixtures and external changes. */
@@ -31,6 +32,10 @@ export interface NoteStore {
   removeIf(path: string, expected: string): Promise<void>;
   /** Reads, checks the revision, and writes as one critical section. */
   edit(request: EditRequest): Promise<EditResult>;
+  /** Every file with its size; `modified` is null when the store has no timestamp. */
+  files(): Promise<{ path: string; size: number; modified: number | null }[]>;
+  /** Exact bytes of any file, or null when it is gone; attachments may not be UTF-8. */
+  readBytes(path: string): Promise<Uint8Array | null>;
 }
 
 /** SHA-256 in hex, the revision of exact bytes. */
@@ -204,13 +209,13 @@ export class OpfsStore implements NoteStore {
 
 export class IndexedDbStore implements NoteStore {
   readonly kind = "indexeddb";
-  constructor(private db: IDBDatabase, private core: Core) {}
+  constructor(private db: IDBDatabase, private core: Core, readonly name: string) {}
 
   static open(core: Core, name = "rust-pkm-spike"): Promise<IndexedDbStore> {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore("notes");
-      request.onsuccess = () => resolve(new IndexedDbStore(request.result, core));
+      request.onsuccess = () => resolve(new IndexedDbStore(request.result, core, name));
       request.onerror = () => reject(request.error);
     });
   }
@@ -230,6 +235,29 @@ export class IndexedDbStore implements NoteStore {
     return this.transaction<string[]>("readonly", (store, done) => {
       const request = store.getAllKeys();
       request.onsuccess = () => done((request.result as string[]).sort());
+    });
+  }
+
+  files() {
+    return this.transaction<{ path: string; size: number; modified: number | null }[]>("readonly", (store, done) => {
+      const keys = store.getAllKeys();
+      keys.onsuccess = () => {
+        const paths = (keys.result as string[]).sort();
+        const values = store.getAll();
+        values.onsuccess = () => done(paths.map((path, index) => ({
+          path,
+          size: values.result[index] instanceof ArrayBuffer ? (values.result[index] as ArrayBuffer).byteLength : 0,
+          modified: null,
+        })));
+      };
+    });
+  }
+
+  readBytes(path: string) {
+    segments(path);
+    return this.transaction<Uint8Array | null>("readonly", (store, done) => {
+      const request = store.get(path);
+      request.onsuccess = () => done(request.result instanceof ArrayBuffer ? new Uint8Array(request.result) : null);
     });
   }
 
@@ -258,48 +286,39 @@ export class IndexedDbStore implements NoteStore {
     });
   }
 
-  writeIf(path: string, bytes: Uint8Array, expected: string | null) {
-    segments(path);
-    return this.transaction<void>("readwrite", (store, done) => {
-      const get = store.get(path);
-      get.onsuccess = () => {
-        const current = get.result instanceof ArrayBuffer ? this.core.revision(new Uint8Array(get.result)) : null;
-        if (current !== expected) throw new Error(`${path} changed`);
-        store.put(bytes.slice().buffer, path).onsuccess = () => done();
-      };
+  /** Runs one read-check-write under a path Web Lock, like the OPFS store. */
+  private async locked<T>(path: string, run: () => Promise<T>): Promise<T> {
+    if (!("locks" in navigator)) return run();
+    return navigator.locks.request(`rust-pkm-note:${path}`, run) as Promise<T>;
+  }
+
+  async writeIf(path: string, bytes: Uint8Array, expected: string | null) {
+    expected ??= null;
+    return this.locked(path, async () => {
+      const current = await this.readBytes(path);
+      const revision = current === null ? null : await sha256(current);
+      if (revision !== expected) throw new Error(`${path} changed`);
+      await this.put(path, bytes);
     });
   }
 
-  removeIf(path: string, expected: string) {
-    segments(path);
-    return this.transaction<void>("readwrite", (store, done) => {
-      const get = store.get(path);
-      get.onsuccess = () => {
-        if (!(get.result instanceof ArrayBuffer) || this.core.revision(new Uint8Array(get.result)) !== expected) {
-          throw new Error(`${path} changed`);
-        }
-        store.delete(path).onsuccess = () => done();
-      };
+  async removeIf(path: string, expected: string) {
+    return this.locked(path, async () => {
+      const current = await this.readBytes(path);
+      if (current === null || (await sha256(current)) !== expected) throw new Error(`${path} changed`);
+      await this.remove(path);
     });
   }
 
-  renameIf(from: string, to: string, expected: string) {
-    segments(from);
-    segments(to);
-    // The checks and the move share one readwrite transaction.
-    return this.transaction<void>("readwrite", (store, done) => {
-      const get = store.get(from);
-      get.onsuccess = () => {
-        if (!(get.result instanceof ArrayBuffer)) throw new Error(`${from} does not exist`);
-        if (this.core.revision(new Uint8Array(get.result)) !== expected) throw new Error(`${from} changed`);
-        const target = store.getKey(to);
-        target.onsuccess = () => {
-          if (target.result !== undefined) throw new Error(`${to} exists`);
-          store.put(get.result, to);
-          store.delete(from).onsuccess = () => done();
-        };
-      };
-    });
+  async renameIf(from: string, to: string, expected: string) {
+    const [first, second] = [from, to].sort();
+    return this.locked(first, () => this.locked(second, async () => {
+      const current = await this.readBytes(from);
+      if (current === null || (await sha256(current)) !== expected) throw new Error(`${from} changed`);
+      if ((await this.readBytes(to)) !== null) throw new Error(`${to} exists`);
+      await this.put(to, current);
+      await this.remove(from);
+    }));
   }
 
   edit(request: EditRequest) {

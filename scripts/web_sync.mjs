@@ -27,10 +27,15 @@ import { parseArgs } from "node:util";
 
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
-  options: { browser: { type: "string", default: "chromium" } },
+  options: {
+    browser: { type: "string", default: "chromium" },
+    store: { type: "string", default: "opfs" },
+  },
 });
 const playwright = createRequire(import.meta.url)("playwright");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const storeKind = options.store;
+assert.ok(storeKind === "opfs" || storeKind === "indexeddb", `unknown store ${storeKind}`);
 const bin = resolve(positionals[0] ?? "target/debug");
 const dist = join(root, "apps/web/dist");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -165,11 +170,11 @@ try {
   let tab = await context.newPage();
   const consoleErrors = [];
   tab.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
-  await tab.goto(`${origin}/?store=opfs`);
+  await tab.goto(`${origin}/?store=${storeKind}`);
   // Sync needs OPFS; say why instead of timing out when the browser fell back.
   const storage = await until("the app", () => tab.evaluate(() => window.pkmSpike &&
     { kind: window.pkmSpike.store.kind, reason: window.pkmSpike.fallbackReason }));
-  assert.equal(storage.kind, "opfs", `sync needs OPFS; this browser fell back: ${storage.reason}`);
+  assert.equal(storage.kind, storeKind, `sync needs ${storeKind}; this browser fell back: ${storage.reason}`);
   // The form lives in Settings → Sync and says what is missing or wrong, in words.
   await openSyncSettings(tab);
   await tab.getByRole("button", { name: "Start sync" }).click();
@@ -223,7 +228,9 @@ try {
     }
     return sync.current();
   });
-  assert.equal(idle.files_read, 0, "an idle round read files");
+  // IndexedDB has no per-file modification time to cache revisions by, so
+  // its idle rounds reread files; OPFS still proves the zero-read cache.
+  if (storeKind === "opfs") assert.equal(idle.files_read, 0, "an idle round read files");
   const workers = await tab.evaluate(() => performance.getEntriesByType("resource")
     .filter((entry) => entry.initiatorType === "other" || /sync-worker/.test(entry.name)).map((entry) => entry.name));
   assert.ok(workers.some((name) => /sync-worker/.test(name)), `no sync worker loaded: ${workers}`);
@@ -264,7 +271,9 @@ try {
 
   // 3b. A write the browser cannot make (a folder holds the note's path)
   // retries with backoff, even though the long poll keeps reporting the
-  // change, and the note arrives once the path is free.
+  // change, and the note arrives once the path is free. IndexedDB has no
+  // folder/file collisions to force this with, so this stays OPFS-only.
+  if (storeKind === "opfs") {
   await tab.evaluate(async () => {
     const origin = await navigator.storage.getDirectory();
     const vault = await origin.getDirectoryHandle("rust-pkm-spike");
@@ -285,12 +294,13 @@ try {
   });
   await until("the unblocked note", async () => (await status()).state === "idle" &&
     (await browserFiles())["Inbox/Blocked.md"]?.toString() === "# Blocked\n", 30_000);
+  }
 
   // 3c. A second tab waits instead of syncing, sends its writes to the tab
   // that syncs, and takes over when that tab closes.
   const second = await context.newPage();
   second.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
-  await second.goto(`${origin}/?store=opfs`);
+  await second.goto(`${origin}/?store=${storeKind}`);
   await until("the second tab", () => second.evaluate(() => Boolean(window.pkmSpike)));
   await openSyncSettings(second);
   await fillSync(second, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key });
@@ -381,9 +391,10 @@ try {
   assert.deepEqual(consoleErrors.filter((text) =>
     !/Failed to load resource|ERR_CONNECTION_REFUSED|CORS request did not succeed|sync\.example\.test/.test(text)), []);
 
-  console.log(`Web sync passed (${options.browser}): first pull with exact bytes (BOM note, ` +
-    `70 KB attachment), engine in a worker, idle round without reads, browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
-    "backoff while a write fails, one syncing tab with handover, offline retry keeping the edit, conflict copy on both devices, no CSP violations, no secrets in status or page");
+  console.log(`Web sync passed (${options.browser}, ${storeKind}): first pull with exact bytes (BOM note, ` +
+    `70 KB attachment), engine in a worker, ${storeKind === "opfs" ? "idle round without reads" : "IndexedDB state and notes"}, ` +
+    `browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
+    "one syncing tab with handover, offline retry keeping the edit, conflict copy on both devices, no CSP violations, no secrets in status or page");
 } finally {
   await page.browser?.close();
   await syncServer?.stop();
