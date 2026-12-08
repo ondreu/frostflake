@@ -43,7 +43,7 @@ pub const DISCOVERY_PORT: u16 = 7421;
 
 /// The first header line of a saved recovery kit. It says what the file is,
 /// not what is in it.
-const KIT_HEADER: &str = "Rust PKM device group recovery kit. Keep this file private and safe; it can restore access if devices are lost.";
+const KIT_HEADER: &str = "Frostflake device group recovery kit. Keep this file private and safe; it can restore access if devices are lost.";
 
 /// A recovery kit made for a new device group, kept in memory until the
 /// group exists. It deliberately has no Debug, Display, or Serialize.

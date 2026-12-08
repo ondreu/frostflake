@@ -75,7 +75,7 @@ export function MobileShell({ title, docPath, sidebar, docHead, children, topRig
 
   const active = panels.find((item) => item.id === panel);
   const inNote = view === "note";
-  const heading = inNote ? title : view === "panel" ? (panel === "__menu" ? "Panels" : active?.label ?? "Rust PKM") : "Rust PKM";
+  const heading = inNote ? title : view === "panel" ? (panel === "__menu" ? "Panels" : active?.label ?? "Frostflake") : "Frostflake";
   const back = () => history.back();
 
   return (

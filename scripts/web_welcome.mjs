@@ -63,7 +63,7 @@ try {
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.getByRole("button", { name: "Vault", exact: true }).click();
     await settings.getByRole("button", { name: "Switch vault…" }).click();
-    await page.getByRole("heading", { name: "Rust PKM" }).waitFor();
+    await page.getByRole("heading", { name: "Frostflake" }).waitFor();
   }
 
   // 1. A fresh browser shows the welcome screen, without "Open a folder…".
@@ -79,7 +79,7 @@ try {
   const first = openedId();
   assert.match(first, /^[0-9a-f]{32}$/);
   assert.equal(await page.evaluate(() => window.pkmSpike.store.name), `notes-${first}`);
-  assert.equal(await page.title(), "Field notes – Rust PKM");
+  assert.equal(await page.title(), "Field notes – Frostflake");
   const [entry] = await vaultList();
   assert.deepEqual(
     { name: entry.name, kind: entry.kind, writable: entry.writable, location: entry.location, preset: entry.profile.preset },

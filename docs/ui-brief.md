@@ -1,6 +1,6 @@
 # UI brief
 
-A checklist for drafting the unified UI of Rust PKM. Desktop (Windows,
+A checklist for drafting the unified UI of Frostflake. Desktop (Windows,
 Linux), web, and Android share one design system and one set of screens,
 adapted to screen size and input. Draft with synthetic notes only. Write all
 copy in English and keep it ready for translation (Czech later).

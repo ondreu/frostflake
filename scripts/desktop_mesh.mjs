@@ -213,7 +213,7 @@ try {
   await window.until("return document.querySelector('.vault-settings-view h3')?.textContent === 'desktop'");
   await window.run(`[...document.querySelectorAll('.vault-settings-view button')]
     .find((button) => button.textContent === 'Switch vault…').click()`);
-  await window.until("return document.querySelector('.welcome-head h1')?.textContent === 'Rust PKM'");
+  await window.until("return document.querySelector('.welcome-head h1')?.textContent === 'Frostflake'");
   const devices = run("devices", "--state", desktop.state);
   assert.match(devices, /Laptop/);
 

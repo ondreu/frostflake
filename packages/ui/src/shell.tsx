@@ -57,7 +57,7 @@ export function Shell(props: ShellProps) {
   return (
     <SettingsProvider sections={props.settingsSections}>
       {mobile ? (
-        <MobileShell title={props.mobileTitle ?? "Rust PKM"} docPath={props.mobileDocPath}
+        <MobileShell title={props.mobileTitle ?? "Frostflake"} docPath={props.mobileDocPath}
           sidebar={props.sidebar} docHead={props.docHead} topRight={props.topRight}
           panels={props.mobilePanels ?? []}>
           {props.children}

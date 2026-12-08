@@ -193,7 +193,7 @@ function SettingsDialog({ initial, extra, onClose }: {
             </button>
           ))}
           <span className="grow" />
-          <div className="set-foot"><span>Rust PKM</span><span>Settings stay on this device</span></div>
+          <div className="set-foot"><span>Frostflake</span><span>Settings stay on this device</span></div>
         </nav>
         <section className="set-body">
           <div className="set-head">

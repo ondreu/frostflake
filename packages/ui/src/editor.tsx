@@ -218,14 +218,14 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   ];
   return (
     <Shell
-      mobileTitle={note && !base && !graphOn ? noteName(note.path) : "Rust PKM"}
+      mobileTitle={note && !base && !graphOn ? noteName(note.path) : "Frostflake"}
       mobileDocPath={note?.path ?? base?.base ?? (graphOn ? "graph" : null)}
       mobilePanels={phonePanels}
       top={(
         <>
           <div className="brand">
             <div className="who">
-              <b>Rust PKM</b>
+              <b>Frostflake</b>
               <p>{canWrite ? "Test writes enabled" : "Read-only"}</p>
             </div>
           </div>

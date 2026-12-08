@@ -256,7 +256,7 @@ The MCP `search` tool now uses this code: the hybrid when the model is in `PKM_M
 
 ## Persistent vectors and latency
 
-Passage vectors persist outside the vault in `PKM_INDEX_CACHE`, `$XDG_CACHE_HOME/rust-pkm/index`, or `~/.cache/rust-pkm/index`, in a folder named by the SHA-256 of the canonical vault path, with one append-only file per model version (`PKM_INDEX_CACHE=off` keeps vectors in memory). Records are keyed by the SHA-256 of the chunk text, so a restart, a rename, or an edit embeds only passages whose chunk changed. A torn record, a foreign header, or a damaged file only costs re-embedding. The file is compacted when it holds more than twice the live passages.
+Passage vectors persist outside the vault in `PKM_INDEX_CACHE`, `$XDG_CACHE_HOME/frostflake/index`, or `~/.cache/frostflake/index`, in a folder named by the SHA-256 of the canonical vault path, with one append-only file per model version (`PKM_INDEX_CACHE=off` keeps vectors in memory). Records are keyed by the SHA-256 of the chunk text, so a restart, a rename, or an edit embeds only passages whose chunk changed. A torn record, a foreign header, or a damaged file only costs re-embedding. The file is compacted when it holds more than twice the live passages.
 
 On December 6, `scripts/search_latency.py` measured the release `pkm-mcp` in the 4-CPU cloud container on a generated English vault, with tract on one thread and 20 queries per start:
 

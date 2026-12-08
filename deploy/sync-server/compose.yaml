@@ -1,4 +1,4 @@
-# Rust PKM sync server behind Caddy. See docs/self-hosting.md.
+# Frostflake sync server behind Caddy. See docs/self-hosting.md.
 #
 #   1. In .env next to this file, set SYNC_HOST to the name clients use,
 #      such as sync.example.com (public, with a DNS record pointing here) or

@@ -179,7 +179,7 @@ async function launch(config, pick, saveFile = join(workspace, "unused-kit.txt")
 
 /** On the welcome screen: creates a vault named `name` in the picked folder. */
 async function createVault(window, name) {
-  await window.until("return document.querySelector('.welcome h1')?.textContent === 'Rust PKM'");
+  await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   await window.click(await window.button("Create a vault"));
   await window.fill("form.welcome-card input:not([type])", name);
   await window.click(await window.button("Choose a folder…"));

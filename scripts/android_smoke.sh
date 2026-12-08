@@ -21,7 +21,7 @@ export ANDROID_HOME ANDROID_SDK_ROOT
 ADB=${ADB:-$ANDROID_HOME/platform-tools/adb}
 EMULATOR=${EMULATOR:-$ANDROID_HOME/emulator/emulator}
 AVD=${ANDROID_AVD:-pkm_test}
-PACKAGE=cz.rustpkm.desktop
+PACKAGE=cz.frostflake.desktop
 ACTIVITY=$PACKAGE/.MainActivity
 VAULT=${ANDROID_SMOKE_VAULT:-Smoke}
 NOTE="vaults/$VAULT/Inbox/Smoke note.md"

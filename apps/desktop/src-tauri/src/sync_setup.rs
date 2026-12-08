@@ -190,7 +190,7 @@ struct ServerMeta {
     device_id: Option<String>,
 }
 
-const KEYRING_SERVICE: &str = "rust-pkm";
+const KEYRING_SERVICE: &str = "frostflake";
 
 fn keyring_test_dir() -> Option<PathBuf> {
     env::var_os("PKM_TEST_KEYRING_DIR").map(PathBuf::from)
@@ -906,7 +906,7 @@ pub async fn mesh_save_kit(
             app.dialog()
                 .file()
                 .set_title("Save the recovery kit")
-                .set_file_name("Rust PKM recovery kit.txt")
+                .set_file_name("Frostflake recovery kit.txt")
                 .save_file(move |file| {
                     let _ = sender.send(file.and_then(|file| file.into_path().ok()));
                 });

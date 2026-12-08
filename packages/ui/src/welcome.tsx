@@ -194,7 +194,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
   return (
     <main className="welcome">
       <header className="welcome-head">
-        <h1>Rust PKM</h1>
+        <h1>Frostflake</h1>
         <p>Your notes, in plain files you own.</p>
       </header>
       {creating ? (

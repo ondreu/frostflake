@@ -110,7 +110,7 @@ try {
 
   // 1. Create a vault: its name, where, and how notes are organized.
   let window = await launch(places);
-  await window.until("return document.querySelector('.welcome h1')?.textContent === 'Rust PKM'");
+  await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   await window.click(await window.button("Create a vault"));
   const name = await window.css("form.welcome-card input:not([type])");
   await window.clear(name);

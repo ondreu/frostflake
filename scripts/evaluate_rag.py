@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Rust PKM search with BM25 and experimental embeddings on a synthetic English vault.
+"""Compare Frostflake search with BM25 and experimental embeddings on a synthetic English vault.
 
 Rankings: the current MCP `search` tool, a BM25 comparator, and for each embedding
 source a dense ranking plus hybrids that fuse BM25 and dense. Embeddings come from

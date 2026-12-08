@@ -229,17 +229,17 @@ pub fn default_profile_path(vault: &Path) -> Option<PathBuf> {
 
 /// The app's configuration folder, outside every vault, shared by the apps
 /// and MCP: `PKM_CONFIG_DIR` (tests point it at a private folder), else
-/// `$XDG_CONFIG_HOME/rust-pkm`, `~/.config/rust-pkm`, or
-/// `%APPDATA%\rust-pkm`.
+/// `$XDG_CONFIG_HOME/frostflake`, `~/.config/frostflake`, or
+/// `%APPDATA%\frostflake`.
 pub fn app_config_dir() -> Option<PathBuf> {
     config_dir_from(env_dir)
 }
 
 fn config_dir_from(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     var("PKM_CONFIG_DIR")
-        .or_else(|| var("XDG_CONFIG_HOME").map(|dir| dir.join("rust-pkm")))
-        .or_else(|| var("HOME").map(|dir| dir.join(".config/rust-pkm")))
-        .or_else(|| var("APPDATA").map(|dir| dir.join("rust-pkm")))
+        .or_else(|| var("XDG_CONFIG_HOME").map(|dir| dir.join("frostflake")))
+        .or_else(|| var("HOME").map(|dir| dir.join(".config/frostflake")))
+        .or_else(|| var("APPDATA").map(|dir| dir.join("frostflake")))
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -272,15 +272,15 @@ mod config_dir_tests {
         );
         assert_eq!(
             config_dir_from(vars(&ALL[1..])),
-            Some(PathBuf::from("/home/a/.xdg/rust-pkm"))
+            Some(PathBuf::from("/home/a/.xdg/frostflake"))
         );
         assert_eq!(
             config_dir_from(vars(&ALL[2..])),
-            Some(PathBuf::from("/home/a/.config/rust-pkm"))
+            Some(PathBuf::from("/home/a/.config/frostflake"))
         );
         assert_eq!(
             config_dir_from(vars(&[("APPDATA", "C:/Users/a/AppData/Roaming")])),
-            Some(PathBuf::from("C:/Users/a/AppData/Roaming/rust-pkm"))
+            Some(PathBuf::from("C:/Users/a/AppData/Roaming/frostflake"))
         );
         assert_eq!(config_dir_from(vars(&[])), None);
     }

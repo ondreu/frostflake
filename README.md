@@ -1,4 +1,4 @@
-# Rust PKM
+# Frostflake
 
 A local-first notes app for Markdown vaults (Obsidian-compatible), with a Rust
 core shared by desktop (Linux, Windows), web, Android, and an MCP server for
@@ -65,7 +65,7 @@ Desktop window tests: `scripts/desktop_checks.sh`. Web browser tests:
 
 ## Licence
 
-Rust PKM is free software under the GNU Affero General Public License,
+Frostflake is free software under the GNU Affero General Public License,
 version 3 or any later version (`AGPL-3.0-or-later`); see `LICENSE`. If you
 run a modified version as a network service (the sync server or the web
 app), you must offer its users the corresponding source. Code under

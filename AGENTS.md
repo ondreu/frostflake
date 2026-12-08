@@ -1,4 +1,4 @@
-# Working on Rust PKM
+# Working on Frostflake
 
 Write all repository material in English, including UI copy, notes, documentation, examples, code comments, commit messages, and PR titles, descriptions, and comments. The prototype ships with English copy. Iris will add i18n keys in a later pass. Route any additional UI language through i18n.
 

@@ -239,7 +239,7 @@ async function start() {
   const { store, fallbackReason } = vault
     ? await openStore(core, vault.store, vault.location)
     : await openStore(core, legacy);
-  if (vault) document.title = `${vault.name} – Rust PKM`;
+  if (vault) document.title = `${vault.name} – Frostflake`;
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
   const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
   const subtitle = `Storage: ${name}${fallbackReason ? ` (fallback: ${fallbackReason})` : ""}. ` +
@@ -277,7 +277,7 @@ try {
 } catch (error) {
   root.render(
     <main>
-      <h1>Rust PKM</h1>
+      <h1>Frostflake</h1>
       <p role="alert">This browser does not allow local note storage here. {String(error)}</p>
     </main>,
   );

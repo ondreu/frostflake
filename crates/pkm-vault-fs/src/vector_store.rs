@@ -33,7 +33,7 @@ const LOCK_PAUSE: Duration = Duration::from_millis(10);
 const HEADER_PROBE: usize = 4096;
 
 /// Where vectors for `vault` are cached: `PKM_INDEX_CACHE`, else
-/// `$XDG_CACHE_HOME/rust-pkm/index`, else `~/.cache/rust-pkm/index`, followed
+/// `$XDG_CACHE_HOME/frostflake/index`, else `~/.cache/frostflake/index`, followed
 /// by the SHA-256 of the canonical vault path. Returns `None` when no cache
 /// directory is known or `PKM_INDEX_CACHE=off` keeps vectors in memory only.
 /// Services such as an agent container should point `PKM_INDEX_CACHE` at
@@ -48,10 +48,10 @@ pub fn default_index_dir(vault: &Path) -> Option<PathBuf> {
         .or_else(|| {
             std::env::var_os("XDG_CACHE_HOME")
                 .filter(|value| !value.is_empty())
-                .map(|cache| PathBuf::from(cache).join("rust-pkm/index"))
+                .map(|cache| PathBuf::from(cache).join("frostflake/index"))
         })
         .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache/rust-pkm/index"))
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache/frostflake/index"))
         })?;
     let canonical = fs::canonicalize(vault).unwrap_or_else(|_| vault.to_path_buf());
     let name = pkm_core::Note::from_source(canonical.to_string_lossy().into_owned())

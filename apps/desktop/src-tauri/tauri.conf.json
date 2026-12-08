@@ -1,14 +1,14 @@
 {
-  "productName": "Rust PKM",
+  "productName": "Frostflake",
   "version": "0.1.0",
-  "identifier": "cz.rustpkm.desktop",
+  "identifier": "cz.frostflake.desktop",
   "build": {
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [{
-      "title": "Rust PKM",
+      "title": "Frostflake",
       "width": 960,
       "height": 700,
       "minWidth": 550,
