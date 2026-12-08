@@ -24,7 +24,7 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{Stream, stream};
 use pkm_sync::{
-    BlobId, DeviceId, EpochPublish, KeyEpoch, Push, PushResult, VaultId, VersionId,
+    BlobId, DeviceId, EpochPublish, KeyEpoch, Push, PushResult, VaultId, VersionId, WrappingKeys,
     envelope::MAX_BLOB,
 };
 use serde::{Deserialize, Serialize};
@@ -244,6 +244,7 @@ pub fn router(server: Arc<Server>) -> Router {
             "/devices/self/wrapping-key",
             put(set_wrapping_public).layer(DefaultBodyLimit::max(JSON_LIMIT)),
         )
+        .route("/devices/wrapping-keys", get(wrapping_keys))
         .route("/devices/{device}", delete(revoke_device))
         .route("/epochs", get(epochs).post(publish_epoch))
         .route(
@@ -664,6 +665,23 @@ async fn set_wrapping_public(
         })
         .await?;
         Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn wrapping_keys(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let keys: WrappingKeys =
+            blocking(&server, move |store| store.wrapping_keys(vault)).await?;
+        Ok::<_, Response>(Json(keys).into_response())
     };
     match result.await {
         Ok(response) => response,

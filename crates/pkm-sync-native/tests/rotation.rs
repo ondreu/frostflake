@@ -1,0 +1,223 @@
+//! The server-path rotation job against a real in-process server: three
+//! devices, one removed; old and new blobs; a concurrent race; and a resumed
+//! run with a checkpoint.
+
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use pkm_sync::{
+    Content, EpochPublish, FileId, KeyEpoch, KeyRing, Push, VaultId, VaultKey, Version,
+    VersionId, protocol::{open_content, seal_content, seal_metadata},
+};
+use pkm_sync_native::{
+    FileStateStore, WrappingKey,
+    rotation::{rotate, RotationReport},
+    wrapping::keyring_from_epochs,
+};
+use pkm_sync_server::{api::{Server, router}, store::Store};
+use tempfile::TempDir;
+
+struct Device {
+    id: pkm_sync::DeviceId,
+    token: String,
+    wrapping: WrappingKey,
+}
+
+struct Fixture {
+    _root: TempDir,
+    server: Arc<Server>,
+    task: tokio::task::JoinHandle<()>,
+    base: String,
+    vault: VaultId,
+    key: VaultKey,
+    a: Device,
+    b: Device,
+    c: Device,
+}
+
+impl Fixture {
+    async fn new(notes: usize) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let vault = store.create_vault().unwrap();
+        let key = VaultKey::generate().unwrap();
+        let mut devices = Vec::new();
+        for name in ["A", "B", "C"] {
+            let (id, token) = store.add_device(vault, name).unwrap();
+            let wrapping = WrappingKey::generate().unwrap();
+            store
+                .set_wrapping_public(vault, id, &wrapping.public_hex())
+                .unwrap();
+            devices.push(Device { id, token, wrapping });
+        }
+        let a = devices.remove(0);
+        let b = devices.remove(0);
+        let c = devices.remove(0);
+        let ring = KeyRing::single(key.clone());
+        for index in 0..notes {
+            let file = FileId::random().unwrap();
+            let version_id = VersionId::random().unwrap();
+            let body = format!("note {index}\n").into_bytes();
+            let blobs = seal_content(&ring, vault, file, version_id, KeyEpoch::INITIAL, &body).unwrap();
+            for (id, blob) in &blobs {
+                store.put_blob(vault, *id, blob).unwrap();
+            }
+            let mut version = Version {
+                version_id,
+                file_id: file,
+                key_epoch: KeyEpoch::INITIAL,
+                parent: None,
+                group: None,
+                content: Content::Chunks { blobs: blobs.iter().map(|(id, _)| *id).collect() },
+                metadata: String::new(),
+            };
+            version.metadata = seal_metadata(
+                &ring,
+                vault,
+                &version,
+                &pkm_sync::Metadata {
+                    path: format!("Inbox/note-{index}.md"),
+                    revision: "0".repeat(64),
+                    size: body.len() as u64,
+                    device: "A".into(),
+                    display_time_ms: 0,
+                },
+            ).unwrap();
+            assert!(matches!(
+                store.push(vault, a.id, &Push::new(vec![version])).unwrap(),
+                pkm_sync::PushResult::Accepted { .. }
+            ));
+        }
+        let server = Server::new(store, Vec::new());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = router(server.clone()).into_make_service_with_connect_info::<SocketAddr>();
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self {
+            _root: root,
+            server,
+            task,
+            base: format!("http://{addr}"),
+            vault,
+            key,
+            a,
+            b,
+            c,
+        }
+    }
+
+    fn transport(&self, device: &Device) -> pkm_sync_native::HttpTransport {
+        pkm_sync_native::http_transport(&self.base, self.vault, &device.token, None).unwrap()
+    }
+
+    fn keyring(&self, device: &Device) -> KeyRing {
+        let transport = self.transport(device);
+        let epochs = futures_executor::block_on(transport.epochs()).unwrap();
+        keyring_from_epochs(&device.wrapping, self.key.clone(), &epochs).unwrap()
+    }
+
+    fn rotate(&self, device: &Device, state: &FileStateStore, max_heads: Option<usize>) -> RotationReport {
+        let transport = self.transport(device);
+        futures_executor::block_on(rotate(
+            &transport,
+            self.vault,
+            &device.wrapping,
+            self.key.clone(),
+            state,
+            max_heads,
+        ))
+        .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.stop_waiting();
+        self.task.abort();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removed_device_cannot_read_new_blobs_but_both_remaining_devices_can() {
+    let fixture = Fixture::new(2).await;
+    let state_root = tempfile::tempdir().unwrap();
+    let state = FileStateStore::open(state_root.path()).unwrap();
+    fixture.server.store().revoke_device_in_vault(fixture.vault, fixture.c.id).unwrap();
+    let report = fixture.rotate(&fixture.a, &state, None);
+    assert!(report.done);
+    let epoch = report.epoch;
+
+    let heads = fixture.server.store().heads(fixture.vault).unwrap();
+    assert_eq!(heads.heads.len(), 2);
+    for head in &heads.heads {
+        assert_eq!(head.version.key_epoch, epoch);
+    }
+    let ring_b = fixture.keyring(&fixture.b);
+    let transport_b = fixture.transport(&fixture.b);
+    for head in &heads.heads {
+        let Content::Chunks { blobs } = &head.version.content else { panic!("not chunks") };
+        let sealed: Vec<_> = blobs
+            .iter()
+            .map(|id| futures_executor::block_on(transport_b.get_blob(*id, epoch)).unwrap())
+            .collect();
+        let bytes = open_content(&ring_b, fixture.vault, &head.version, &sealed).unwrap();
+        assert!(bytes.starts_with(b"note "), "{bytes:?}");
+    }
+
+    let c_transport = fixture.transport(&fixture.c);
+    assert!(futures_executor::block_on(c_transport.epochs()).is_err());
+    let new_blob = match &heads.heads[0].version.content {
+        Content::Chunks { blobs } => blobs[0],
+        _ => unreachable!(),
+    };
+    assert!(futures_executor::block_on(c_transport.get_blob(new_blob, epoch)).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resumed_rotation_keeps_one_epoch_and_all_notes() {
+    let fixture = Fixture::new(2).await;
+    let state_root = tempfile::tempdir().unwrap();
+    let first = FileStateStore::open(state_root.path()).unwrap();
+    let part = fixture.rotate(&fixture.a, &first, Some(1));
+    assert!(!part.done);
+    let epoch = part.epoch;
+    let done = fixture.rotate(&fixture.a, &first, None);
+    assert!(done.done);
+    assert_eq!(done.epoch, epoch);
+    let heads = fixture.server.store().heads(fixture.vault).unwrap();
+    assert!(heads.heads.iter().all(|head| head.version.key_epoch == epoch));
+    let mut ids: Vec<_> = heads.heads.iter().map(|head| head.version.version_id).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_devices_rotating_at_once_settle_on_one_epoch() {
+    let fixture = Fixture::new(1).await;
+    let root_a = tempfile::tempdir().unwrap();
+    let root_b = tempfile::tempdir().unwrap();
+    let state_a = FileStateStore::open(root_a.path()).unwrap();
+    let state_b = FileStateStore::open(root_b.path()).unwrap();
+    let server = fixture.server.clone();
+    let vault = fixture.vault;
+    let key_a = fixture.key.clone();
+    let key_b = fixture.key.clone();
+    let a = fixture.transport(&fixture.a);
+    let b = fixture.transport(&fixture.b);
+    let wrapping_a = fixture.a.wrapping.clone();
+    let wrapping_b = fixture.b.wrapping.clone();
+    let ta = std::thread::spawn(move || {
+        futures_executor::block_on(rotate(&a, vault, &wrapping_a, key_a, &state_a, None))
+    });
+    let tb = std::thread::spawn(move || {
+        futures_executor::block_on(rotate(&b, vault, &wrapping_b, key_b, &state_b, None))
+    });
+    let ra = ta.join().unwrap();
+    let rb = tb.join().unwrap();
+    assert!(ra.is_ok(), "{ra:?}");
+    assert!(rb.is_ok(), "{rb:?}");
+    let heads = server.store().heads(vault).unwrap();
+    let epoch = heads.heads[0].version.key_epoch;
+    assert!(heads.heads.iter().all(|head| head.version.key_epoch == epoch));
+    assert_eq!(heads.heads.len(), 1);
+}

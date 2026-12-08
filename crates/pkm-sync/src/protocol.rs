@@ -167,6 +167,21 @@ pub struct EpochInfo {
     pub wrapped: Option<String>,
 }
 
+/// One active device's X25519 wrapping public key, as the rotation job sees
+/// it. `public` is absent until the device registers one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceWrapping {
+    pub device: DeviceId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<String>,
+}
+
+/// `GET /v1/vaults/{vault}/devices/wrapping-keys`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WrappingKeys {
+    pub devices: Vec<DeviceWrapping>,
+}
+
 /// `GET /v1/vaults/{vault}/epochs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Epochs {

@@ -13,9 +13,9 @@ use std::{
 
 use base64::Engine as _;
 use pkm_sync::{
-    BlobId, Changes, Content, DeviceId, EpochInfo, EpochPublish, EpochPublishResult, Epochs,
-    FileId, Heads, KeyEpoch, Push, PushResult, Sequenced, Source, VaultId, Version, VersionId,
-    envelope::MAX_BLOB,
+    BlobId, Changes, Content, DeviceId, DeviceWrapping, EpochInfo, EpochPublish,
+    EpochPublishResult, Epochs, FileId, Heads, KeyEpoch, Push, PushResult, Sequenced, Source,
+    VaultId, Version, VersionId, WrappingKeys, envelope::MAX_BLOB,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
@@ -368,6 +368,29 @@ impl Store {
             )
             .optional()?;
         Ok(found.flatten())
+    }
+
+    /// The active devices and their registered wrapping public keys, for a
+    /// rotation. A device without one has `public: None`.
+    pub fn wrapping_keys(&self, vault: VaultId) -> Result<WrappingKeys> {
+        let database = self.database();
+        let mut statement = database.prepare(
+            "SELECT device_id, wrapping_public FROM devices
+             WHERE vault_id = ?1 AND revoked = 0 ORDER BY device_id",
+        )?;
+        let rows = statement.query_map([vault.to_string()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+            ))
+        })?;
+        let mut devices = Vec::new();
+        for row in rows {
+            let (device, public) = row?;
+            let Ok(device) = device.parse() else { continue };
+            devices.push(DeviceWrapping { device, public });
+        }
+        Ok(WrappingKeys { devices })
     }
 
     /// The device list for Settings → Sync, without tokens.

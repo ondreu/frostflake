@@ -20,6 +20,7 @@ use pkm_vault_fs::{Vault, VaultError};
 
 pub mod config;
 pub mod service;
+pub mod rotation;
 pub mod setup;
 pub mod wrapping;
 
@@ -246,6 +247,24 @@ impl FileStateStore {
         let key = WrappingKey::generate().map_err(state_error)?;
         self.save_wrapping_key(&key)?;
         Ok(key)
+    }
+
+    /// The rotation checkpoint, if a rotation is in progress or complete.
+    pub fn load_rotation(&self) -> Result<Option<Vec<u8>>, SyncError> {
+        read_optional(&self.root.join("rotation.json")).map_err(state_error)
+    }
+
+    pub fn save_rotation(&self, bytes: &[u8]) -> Result<(), SyncError> {
+        write_durably(&self.root, "rotation.json", bytes).map_err(state_error)
+    }
+
+    pub fn rotation_pending(&self) -> bool {
+        match self.load_rotation() {
+            Ok(Some(bytes)) => serde_json::from_slice::<crate::rotation::RotationCheckpoint>(&bytes)
+                .map(|checkpoint| !checkpoint.done)
+                .unwrap_or(false),
+            _ => false,
+        }
     }
 
     /// Saves the private half from pairing. The state folder is private; the
