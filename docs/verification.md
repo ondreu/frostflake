@@ -270,6 +270,7 @@ which were unavailable on the session container. Final publication
 requires the full `scripts/check.sh` gate on the published revision.
 | Server sync setup, Push A | 2026-12-07, Bazzite desktop (Ryzen 5 5500, 31 GiB): `scripts/check.sh` passed; 5 native setup tests, 20 server pairing tests, and 7 mesh pairing tests passed. The desktop Cargo.lock includes the new `pkm-sync` dependency. |
 | Server sync setup, Push B | 2026-12-08, Bazzite desktop (Ryzen 5 5500, 31 GiB): exact-tree `scripts/check.sh` and `scripts/desktop_checks.sh` passed. The desktop server test created a vault through the recovery kit, joined a second window by link and code, synced notes both ways byte for byte, and showed the plain removed state after the first device revoked the second. |
+| Server command responsiveness | 2026-12-08, Bazzite desktop (Ryzen 5 5500, 31 GiB), `71a9c8c`: `scripts/check.sh` passed and `scripts/desktop_checks.sh` passed three times. The server setup test now closes the second window, clicks Settings → Remove device with a 2 s delay on the server DELETE, and asserts the click returns in under 1 s; the second device reopens and shows the plain removed state. |
 
 ## Syntax tree A2 performance checkpoint
 
