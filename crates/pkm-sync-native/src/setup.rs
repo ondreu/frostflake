@@ -271,7 +271,7 @@ pub fn open_pairing(
     match state.handle_response(status, &[], &body) {
         Next::Wait { .. } => {
             let offer = state.offer().ok_or(SetupError::Protocol)?;
-            let host = PairingHost::start(client, state, offer.clone());
+            let host = PairingHost::start(client, state, offer.clone(), token.to_owned());
             Ok((host, offer))
         }
         Next::Failed(error) => Err(core_error(error)),
@@ -286,6 +286,8 @@ pub struct PairingHost {
 }
 
 struct HostShared {
+    client: Client,
+    token: String,
     status: Mutex<MemberStatus>,
     offer: Option<PairingOffer>,
     answer: Mutex<Option<bool>>,
@@ -294,9 +296,11 @@ struct HostShared {
 }
 
 impl PairingHost {
-    fn start(client: Client, state: SetupState, offer: PairingOffer) -> Arc<Self> {
+    fn start(client: Client, state: SetupState, offer: PairingOffer, token: String) -> Arc<Self> {
         let status = state.status().unwrap_or(MemberStatus::Ended);
         let shared = Arc::new(HostShared {
+            client: client.clone(),
+            token,
             status: Mutex::new(status),
             offer: Some(offer),
             answer: Mutex::new(None),
@@ -337,6 +341,18 @@ impl PairingHost {
         let worker = lock(&self.worker).take();
         if let Some(worker) = worker {
             let _ = worker.join();
+        }
+        if let Some(offer) = self.shared.offer.as_ref() {
+            let request = HttpRequest {
+                method: "DELETE",
+                path: format!("/v1/pairing/{}", offer.slot),
+                headers: vec![(
+                    "Authorization".into(),
+                    format!("Bearer {}", self.shared.token),
+                )],
+                body: None,
+            };
+            let _ = self.shared.client.send(&request);
         }
         *lock(&self.shared.status) = MemberStatus::Ended;
     }
@@ -453,8 +469,6 @@ fn run_member_with(shared: Arc<HostShared>, state: &mut SetupState, client: &Cli
             Next::Failed(error) => {
                 if error == pkm_sync_setup::SetupError::WrongCode {
                     send_wrong_code(client, &request);
-                    let _ = state.cancel();
-                    let _ = state.build_request().map(|request| client.send(&request));
                 }
                 let (code, reason) = failure(error);
                 set_status(&shared, MemberStatus::Failed { code, reason });
