@@ -261,6 +261,7 @@ pub fn router(server: Arc<Server>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_BLOB)),
         );
     Router::new()
+        .route("/v1/about", get(about))
         .route("/v1/setup", post(setup))
         .route("/v1/pairing", get(find_pairing))
         .route(
@@ -272,6 +273,18 @@ pub fn router(server: Arc<Server>) -> Router {
         .nest("/v1/vaults/{vault}", vault)
         .layer(middleware::from_fn_with_state(server.clone(), check_host))
         .with_state(server)
+}
+
+/// `GET /v1/about`: the source offer that AGPL-3.0-or-later section 13 asks of
+/// a network service. It needs no auth, reads no server state, and so works
+/// before the server is claimed and reveals nothing about this server.
+async fn about() -> Json<serde_json::Value> {
+    Json(json!({
+        "name": "Frostflake sync server",
+        "version": env!("CARGO_PKG_VERSION"),
+        "license": "AGPL-3.0-or-later",
+        "source": "https://github.com/ondreu/frostflake",
+    }))
 }
 
 #[derive(Deserialize)]

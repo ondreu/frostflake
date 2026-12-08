@@ -114,6 +114,10 @@ in addition to `localhost` and the loopback addresses. Other names get HTTP
 (comma-separated), which containers use. Behind a proxy, list the public
 name.
 
+`GET /v1/about` needs no auth and returns the server's name, version,
+license, and source URL, so users of a network service can get its source
+(AGPL-3.0-or-later, section 13).
+
 ### Set up the first device
 
 The first device creates the vault. Setup uses a one-time code, which the
