@@ -99,9 +99,18 @@ This is token revocation, not cryptographic revocation: the device keeps
 what it already downloaded and the content key it holds. The UI says so
 plainly.
 
-A content-key epoch for stolen devices comes later: new writes use a new
-key, sent only to the remaining devices by PAKE, and old blobs stay on the
-old key.
+Server key rotation is implemented in `pkm-sync-native::rotation` (December 8,
+2026). A remaining device creates a new `KeyEpoch`, wraps its key for every
+active device from the registered X25519 wrapping keys, and publishes it with
+`POST /v1/vaults/{vault}/epochs`; concurrent candidates settle on the lowest
+epoch ID. The device then re-encrypts every head and its blobs under the new
+epoch, one head at a time, with a durable checkpoint in `rotation.json` before
+and after each write. Old blobs stay read-through the `KeyRing`; garbage
+collection, the recovery-kit wrap, pruning, rate limiting, and web multi-epoch
+loading remain part 2b. A removed device has no wrap for the new epoch and is
+refused its blobs. The job is callable after removal or explicitly; the
+desktop/UI trigger is not wired yet. Status exposes `key_rotation_pending`
+without any key material.
 
 ## Decisions on the open questions (December 7)
 
@@ -122,7 +131,9 @@ old key.
 5. **One recovery kit** covers both mesh and server, through derived keys.
    A lost kit means a new server key; existing devices keep syncing.
 6. **Removal** in the prototype is token revocation with honest wording.
-   The content-key epoch is required before calling removal secure.
+   The rotation job makes the content-key epoch available; the UI trigger and
+   the 2b cleanup work are still required before calling every removal path
+   secure.
 
 ## Recovery kit decision (December 7)
 

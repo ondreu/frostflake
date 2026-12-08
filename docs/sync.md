@@ -259,10 +259,10 @@ the scan is a safety net there.
 
 ## Vault-key rotation (server path)
 
-Status: design and protocol/storage part 1, and device wrapping-key
-registration (the first part 2a slice), December 8, 2026. The rotation job
-that re-encrypts heads and retires an old key is not built yet; part 2a is
-handed over below.
+Status: design, protocol/storage part 1, device wrapping-key registration,
+and the server-path rotation job (slice B), December 8, 2026. The job is in
+`pkm-sync-native::rotation`; old-blob GC, the recovery wrap, pruning, rate
+limiting, and web multi-epoch loading remain part 2b.
 
 The mesh deliberately needs no vault-key rotation (`docs/p2p.md`, **Removal
 without key rotation**). The server path is different: the server stores
@@ -710,22 +710,21 @@ private file instead of printing it.
 ### Rotation job handover (part 2a remaining)
 
 The endpoint, epoch storage, wrapping-key storage, per-device wrapping
-registration, native pairing public keys, and client keyring acquisition are in
-place. The head-rotation job is not. A checked slice is better than an
-unverified half-job; the remaining work is:
+registration, native pairing public keys, client keyring acquisition, and the
+rotation job are in place (`pkm-sync-native::rotation`). The job generates one
+epoch, wraps it for every active device, publishes `{epoch, parent, wraps}`,
+and re-encrypts every head and its blobs under the new epoch. It persists a
+checkpoint in `rotation.json` before and after each head, skips heads already
+under the new epoch on resume, and marks the rotation complete only when a
+re-read of the heads finds none on an old epoch. `SyncStatus` exposes
+`key_rotation_pending` without key material. The remaining trigger wiring is
+to invoke the job after `DELETE device` and expose it in the desktop UI.
 
-1. Trigger a rotation from a remaining device after `DELETE device`, or
-   explicitly. The job generates one epoch, wraps it for every active device,
-   publishes `{epoch, parent, wraps}`, and then re-encrypts every head version
-   and its blobs under the new epoch, preserving `parent` and bytes. Persist a
-   checkpoint per head in the device's private state before and after each
-   write, so a crash resumes the same epoch and never creates a duplicate head.
-2. Re-read the server heads after the writes; a file already under the new
-   epoch is skipped, and a file edited concurrently is re-read rather than
-   overwritten. Mark the rotation complete only when no old-epoch head remains.
-3. Show **Key rotation pending** while a removal has no completed rotation and
-   no remaining device is online. The old epoch keeps serving history; do not
-   claim the removal guarantee until the head check passes.
+Tests cover a removed device with no new-blob access, both remaining devices
+reading old and new blobs, a resumed rotation with one epoch and all notes, a
+concurrent A/B rotation settling on one epoch, and status/report text without
+key material. The part 1 epoch tests cover the lowest-id tie, unwrapped access,
+revocation, and reopen idempotence.
 
 Tests to add on a synthetic vault with A, B, and C and the in-process server:
 A removes C and the rotation completes; B reads old and new notes; C's token is
