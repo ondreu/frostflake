@@ -1053,11 +1053,16 @@ pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<Pairi
         if let Some(previous) = pairing.take() {
             previous.cancel();
         }
+        let server_key = match open.sync_files.as_ref() {
+            Some(files) => stored_server_key(&files.id)?,
+            None => None,
+        };
         let host = PairingHost::open(
             Arc::clone(&run.service),
             &run.listen_host,
             run.announce,
             PAIRING_LIFETIME,
+            server_key,
         )
         .map_err(|error| {
             failed(
@@ -1163,8 +1168,14 @@ pub async fn mesh_join(
         if let Some(log) = &open.audit {
             replica.set_audit(log.clone(), "mesh", &pkm_vault_fs::vault_id(&open.path));
         }
-        let state = setup::join_group(&files.state(), &replica, &address, &code, &name).map_err(
-            |error| {
+        let (state, server_key) = setup::join_group_with_server_key(
+            &files.state(),
+            &replica,
+            &address,
+            &code,
+            &name,
+        )
+        .map_err(|error| {
                 let code = match error {
                     JoinError::Unreachable(_) => "unreachable",
                     JoinError::WrongCode => "wrong_code",
@@ -1175,6 +1186,9 @@ pub async fn mesh_join(
                 failed(code, error.to_string())
             },
         )?;
+        if let (Some(id), Some(key)) = (&open.info.id, server_key) {
+            save_server_key(id, key)?;
+        }
         // The device exists now; its settings follow (and are written
         // again on the next open should this fail).
         config.save(&files.settings()).map_err(|error| {
