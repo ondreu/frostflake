@@ -725,3 +725,16 @@ the worker receives the done payload and stores it through the wrapped
 
 Tests: three Rust tests cover a claim request, a join mailbox request, and the
 pairing offer/status response. Full `scripts/check.sh` on the final commit.
+
+
+## Web server setup worker and host
+
+`apps/web/src/setup-worker.ts` runs `SetupSession` in a dedicated worker and
+performs each fetch there. It loads and stores the token and content key only
+through `server-keys.ts`; the page receives public settings and status only.
+`apps/web/src/setup-host.ts` provides the `SyncSetupHost` server methods, and
+Settings renders the existing `packages/ui/src/sync-setup.tsx` unchanged.
+
+The web bundle builds. Existing web sync and server-key checks pass; the
+dedicated claim/join/Add/Remove browser script is the next slice. Full
+`scripts/check.sh` on the final commit is the gate.

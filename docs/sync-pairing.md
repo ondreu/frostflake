@@ -286,5 +286,6 @@ string; the existing native setup integration tests stay green unchanged.
 Implementation status: `crates/pkm-sync-setup` has the core state machine,
 `PairingOffer`/`MemberStatus`, offer expiry, cancellation, and the native
 `ureq` worker is a thin driver over it. `pkm-sync-web` exposes a
-`SetupSession` that returns request/response JSON for the worker; the web
-worker flows and the `SyncSetup` host methods are the remaining slice.
+`SetupSession`; `apps/web/src/setup-worker.ts` performs every fetch and keeps
+the token/content key in the wrapped store, and `server-setup.ts` implements
+the `SyncSetupHost` methods rendered by the shared `sync-setup.tsx`.

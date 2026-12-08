@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import fixture from "../../../scripts/fixtures/web_fixture.json";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings.tsx";
+import { SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import { Welcome } from "../../../packages/ui/src/welcome.tsx";
 import "../../../packages/ui/src/tokens.css";
@@ -15,7 +16,8 @@ import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
-import { loadSyncConfig, saveSyncConfig } from "./server-config.ts";
+import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
+import { webSetupHost } from "./setup-host.ts";
 
 const SYNC_FIELDS: { name: keyof SyncSettings; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
   { name: "server", label: "Server address", hint: "The address of your sync server.", placeholder: "https://sync.example.com" },
@@ -135,6 +137,23 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
     return () => { live = false; };
   }, [statePrefix]);
   const [message, setMessage] = useState("");
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  useEffect(() => {
+    setConfigured(loadSyncPublicConfig(statePrefix) !== null);
+  }, [statePrefix]);
+  async function startSaved() {
+    const saved = await loadSyncConfig(statePrefix);
+    if (!saved) return;
+    const sync = new WebSync(saved, workerRunner({
+      kind: store.kind, vault: store.name, state: `${statePrefix}${saved.vault_id}`,
+      maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+    }));
+    syncStore.set(sync);
+    sync.start();
+    setConfigured(true);
+    setMessage("");
+  }
+  const setupHost = useMemo(() => webSetupHost(statePrefix, () => { void startSaved(); }), [statePrefix]);
   async function start() {
     const trimmed = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.trim()])) as SyncSettings;
     const problem = syncProblem(trimmed);
@@ -175,6 +194,8 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
       ) : !loaded ? (
         <p className="sync-summary" role="status">Loading sync settings…</p>
       ) : (
+        <>
+        <SyncSetup host={setupHost} onStarted={() => { void startSaved(); }} />
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
             <label key={field.name}>
@@ -187,6 +208,7 @@ function SyncSettingsView({ store, host, conflicts, open, busy, refreshFiles, st
           ))}
           <button type="submit">Start sync</button>
         </form>
+        </>
       )}
       {message && <p role="alert">{message}</p>}
       <ConflictReview host={host} store={conflicts} canWrite busy={busy}

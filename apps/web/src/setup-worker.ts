@@ -1,0 +1,205 @@
+// Server setup in a dedicated worker: the WASM setup session and the wrapped
+// token/key never reach the page. The worker performs every fetch itself.
+
+import init, { SetupSession } from "./generated/pkm_sync_web.js";
+import { sealSecret, useSecret } from "./server-keys.ts";
+
+type Request =
+  | { id: number; op: "claim"; stateKey: string; server: string; code: string; name: string }
+  | { id: number; op: "join"; stateKey: string; address: string; code: string; name: string }
+  | { id: number; op: "pairing"; stateKey: string; server: string; vault_id: string }
+  | { id: number; op: "step" }
+  | { id: number; op: "answer"; approve: boolean }
+  | { id: number; op: "cancel" }
+  | { id: number; op: "status" }
+  | { id: number; op: "devices"; stateKey: string; server: string; vault_id: string }
+  | { id: number; op: "remove"; stateKey: string; server: string; vault_id: string; device: string };
+
+type Current = {
+  session: SetupSession;
+  server: string;
+  stateKey: string;
+};
+
+let current: Current | null = null;
+let ready: Promise<unknown> | null = null;
+
+function load(): Promise<unknown> {
+  ready ??= init();
+  return ready;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function decode(value: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function encode(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+async function loadSecrets(stateKey: string): Promise<{ token: string; key: string }> {
+  const token = await useSecret(stateKey, "token", (value) => new TextDecoder().decode(value));
+  const key = await useSecret(stateKey, "key", (value) => new TextDecoder().decode(value));
+  if (token === null || key === null) throw new Error("This browser has no saved server credentials.");
+  return { token, key };
+}
+
+async function storeSecrets(stateKey: string, token: string, key: string): Promise<void> {
+  await sealSecret(stateKey, "token", new TextEncoder().encode(token) as Uint8Array<ArrayBuffer>);
+  await sealSecret(stateKey, "key", new TextEncoder().encode(key) as Uint8Array<ArrayBuffer>);
+}
+
+function requestJson(session: SetupSession): Record<string, unknown> {
+  const value = JSON.parse(session.next()) as Record<string, unknown>;
+  if (value.kind !== "request") throw new Error("The setup session returned no request.");
+  return value;
+}
+
+async function perform(session: SetupSession, server: string, request: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const body = typeof request.body === "string" ? decode(request.body) : null;
+  const response = await fetch(`${server.replace(/\/$/, "")}${String(request.path)}`, {
+    method: String(request.method),
+    headers: request.headers as [string, string][],
+    body,
+    cache: "no-store",
+    credentials: "omit",
+    redirect: "error",
+  });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return JSON.parse(session.handleResponse(response.status, bytes)) as Record<string, unknown>;
+}
+
+/** One request/response step. Returns a wait, approval, done, or failure. */
+async function advance(session: SetupSession, server: string): Promise<Record<string, unknown>> {
+  for (let step = 0; step < 8; step += 1) {
+    const event = await perform(session, server, requestJson(session));
+    if (event.kind === "request") continue;
+    return event;
+  }
+  throw new Error("The setup server did not settle.");
+}
+
+async function finish(session: SetupSession, server: string): Promise<Record<string, unknown>> {
+  for (;;) {
+    const event = await advance(session, server);
+    if (event.kind === "wait") {
+      await new Promise((done) => setTimeout(done, Number(event.after_ms) || 50));
+      continue;
+    }
+    return event;
+  }
+}
+
+function doneResult(event: Record<string, unknown>): Record<string, unknown> {
+  if (event.kind !== "done") {
+    if (event.kind === "failed") throw new Error(String(event.message));
+    throw new Error("The setup did not finish.");
+  }
+  return event;
+}
+
+function status(session: SetupSession): Record<string, unknown> | null {
+  const value = JSON.parse(session.status()) as Record<string, unknown> | null;
+  return value;
+}
+
+function offer(session: SetupSession): Record<string, unknown> | null {
+  return JSON.parse(session.offer()) as Record<string, unknown> | null;
+}
+
+self.onmessage = async (event: MessageEvent<Request>) => {
+  const request = event.data;
+  try {
+    await load();
+    let value: unknown;
+    switch (request.op) {
+      case "claim": {
+        const key = new Uint8Array(32);
+        crypto.getRandomValues(key);
+        const hex = [...key].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+        const session = SetupSession.claim(request.server, request.code, request.name, hex);
+        const done = doneResult(await finish(session, request.server));
+        await storeSecrets(request.stateKey, String(done.token), String(done.key));
+        value = {
+          server: done.server,
+          vault_id: done.vault_id,
+          device_id: done.device_id,
+          device: request.name,
+        };
+        break;
+      }
+      case "join": {
+        const session = SetupSession.join(request.address, request.code, request.name);
+        const base = request.address.includes("/v1/pairing/")
+          ? request.address.slice(0, request.address.indexOf("/v1/pairing/"))
+          : request.address;
+        const done = doneResult(await finish(session, base));
+        await storeSecrets(request.stateKey, String(done.token), String(done.key));
+        value = {
+          server: done.server,
+          vault_id: done.vault_id,
+          device_id: done.device_id,
+          device: request.name,
+        };
+        break;
+      }
+      case "pairing": {
+        const secrets = await loadSecrets(request.stateKey);
+        const session = SetupSession.pairing(request.server, request.vault_id, secrets.token, secrets.key, Date.now() / 1000);
+        current = { session, server: request.server, stateKey: request.stateKey };
+        await advance(session, request.server);
+        value = { status: status(session), offer: offer(session) };
+        break;
+      }
+      case "step": {
+        if (!current) throw new Error("No server pairing is open.");
+        const event = await advance(current.session, current.server);
+        value = event;
+        if (event.kind === "done" || event.kind === "failed") current = null;
+        break;
+      }
+      case "answer": {
+        if (!current) throw new Error("No server pairing is open.");
+        current.session.approve(request.approve);
+        value = await advance(current.session, current.server);
+        break;
+      }
+      case "cancel": {
+        if (!current) throw new Error("No server pairing is open.");
+        current.session.cancel();
+        value = await advance(current.session, current.server);
+        current = null;
+        break;
+      }
+      case "status":
+        value = current ? { status: status(current.session), offer: offer(current.session) } : null;
+        break;
+      case "devices": {
+        const secrets = await loadSecrets(request.stateKey);
+        const session = SetupSession.devices(request.server, request.vault_id, secrets.token);
+        const done = doneResult(await finish(session, request.server));
+        value = done.devices;
+        break;
+      }
+      case "remove": {
+        const secrets = await loadSecrets(request.stateKey);
+        const session = SetupSession.remove(request.server, request.vault_id, secrets.token, request.device);
+        doneResult(await finish(session, request.server));
+        value = null;
+        break;
+      }
+    }
+    self.postMessage({ id: request.id, value });
+  } catch (error) {
+    self.postMessage({ id: request.id, error: errorMessage(error) });
+  }
+};

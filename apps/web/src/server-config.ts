@@ -52,3 +52,27 @@ export async function clearSyncConfig(key: string): Promise<void> {
   localStorage.removeItem(publicKey(key));
   await clearServerSecrets(key);
 }
+
+
+/** Saves only the public fields; the setup worker owns the secrets. */
+export function saveSyncPublicConfig(
+  key: string,
+  settings: Pick<StoredSyncConfig, "server" | "vault_id" | "device">,
+): void {
+  const publicPart: PublicConfig = {
+    server: settings.server.trim(),
+    vault_id: settings.vault_id.trim(),
+    device: settings.device.trim(),
+  };
+  localStorage.setItem(publicKey(key), JSON.stringify(publicPart));
+}
+
+/** Reads the public fields without touching the wrapped secrets. */
+export function loadSyncPublicConfig(key: string): PublicConfig | null {
+  try {
+    const raw = localStorage.getItem(publicKey(key));
+    return raw ? JSON.parse(raw) as PublicConfig : null;
+  } catch {
+    return null;
+  }
+}
