@@ -700,6 +700,7 @@ pub fn unit_hash(source: &str, block: &Block) -> String {
 /// "ordered", "task": {"offset", "checked"} | null, "hash"}]`, offsets in
 /// UTF-8 bytes.
 pub fn blocks_json(source: &str) -> String {
+    let tree = pkm_syntax::parse(source);
     let mut out = String::from("[");
     for (index, block) in blocks(source).iter().enumerate() {
         if index > 0 {
@@ -712,8 +713,16 @@ pub fn blocks_json(source: &str) -> String {
             ),
             None => "null".into(),
         };
+        let data = pkm_syntax::unit::unit_data(
+            source,
+            &tree,
+            block.content_start..block.content_end,
+        );
+        let inline = serde_json::to_string(&data.inline).unwrap_or_else(|_| "[]".into());
+        let cells = serde_json::to_string(&data.cells).unwrap_or_else(|_| "[]".into());
+        let aligns = serde_json::to_string(&data.aligns).unwrap_or_else(|_| "[]".into());
         out.push_str(&format!(
-            "{{\"kind\":\"{}\",\"start\":{},\"end\":{},\"content_start\":{},\"content_end\":{},\"level\":{},\"ordered\":{},\"task\":{},\"hash\":\"{}\"}}",
+            "{{\"kind\":\"{}\",\"start\":{},\"end\":{},\"content_start\":{},\"content_end\":{},\"level\":{},\"ordered\":{},\"task\":{},\"hash\":\"{}\",\"inline\":{},\"cells\":{},\"aligns\":{}}}",
             block.kind.name(),
             block.start,
             block.end,
@@ -723,6 +732,9 @@ pub fn blocks_json(source: &str) -> String {
             block.ordered,
             task,
             unit_hash(source, block),
+            inline,
+            cells,
+            aligns,
         ));
     }
     out.push(']');

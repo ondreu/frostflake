@@ -19,6 +19,12 @@ export type Unit = {
   ordered: boolean;
   task: { offset: number; checked: boolean } | null;
   hash: string;
+  /** Inline spans from the tree, byte ranges into the note. */
+  inline: Inline[];
+  /** Table rows (header and body, no delimiter row), each cell with its range. */
+  cells: Cell[][];
+  /** Column alignment for a table; empty for other units. */
+  aligns: ("left" | "center" | "right" | null)[];
 };
 
 const encoder = new TextEncoder();
@@ -228,6 +234,8 @@ export type Inline =
   | { t: "field"; key: string; value: string }
   | { t: "comment"; text: string }
   | { t: "br" };
+
+export type Cell = { start: number; end: number; inline: Inline[] };
 
 const PAIRS: [string, "strong" | "em" | "del" | "mark"][] = [
   ["**", "strong"], ["__", "strong"], ["~~", "del"], ["==", "mark"], ["*", "em"], ["_", "em"],

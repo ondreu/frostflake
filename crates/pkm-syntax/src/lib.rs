@@ -15,6 +15,9 @@ pub mod query;
 /// A cached parse per note revision.
 pub mod parsed;
 
+/// Range-scoped preview data: inline spans and table cells of one unit.
+pub mod unit;
+
 pub use parsed::{Parsed, SyntaxCache};
 
 pub const SYNTAX_TREE_VERSION: u32 = 1;

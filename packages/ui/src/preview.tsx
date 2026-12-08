@@ -5,8 +5,8 @@ import { FullScreen } from "./fullscreen";
 import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
 import { PropertiesCard } from "./properties";
 import {
-  applyPatch, dateLink, inline, relativeDate, lineEnding, safeHref, sessionPatch, tableCells, taskToggle, utf8Length, visible,
-  type Inline, type Patch, type Unit,
+  applyPatch, dateLink, relativeDate, lineEnding, safeHref, sessionPatch, taskToggle, utf8Length, visible,
+  type Cell, type Inline, type Patch, type Unit,
 } from "./units";
 import { useSettings } from "./settings";
 
@@ -90,10 +90,10 @@ function locate(source: string, base: string, near: number): number | null {
  * cell's exact range for a cell patch.
  */
 function FullScreenTable({ head, rows, align, render }: {
-  head: string[];
-  rows: string[][];
+  head: Cell[];
+  rows: Cell[][];
   align: ("center" | "right" | undefined)[];
-  render: (raw: string) => ReactNode;
+  render: (cell: Cell) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -106,7 +106,7 @@ function FullScreenTable({ head, rows, align, render }: {
           <div className="base-scroll fullscreen-table">
             <table className="base-grid" role="grid" aria-label="Table" aria-readonly="true">
               <thead>
-                <tr>{head.map((raw, i) => <th key={i} scope="col" style={{ textAlign: align[i] }}>{render(raw)}</th>)}</tr>
+                <tr>{head.map((cell, i) => <th key={i} scope="col" style={{ textAlign: align[i] }}>{render(cell)}</th>)}</tr>
               </thead>
               <tbody>
                 {rows.map((row, r) => (
@@ -483,7 +483,8 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
   }
 
   /** A table cell: shown formatted, edited in place on click, Enter, or F2. */
-  function tableCell(unit: Unit, row: number, column: number, raw: string, width: number, align?: "center" | "right") {
+  function tableCell(unit: Unit, row: number, column: number, cellData: Cell, width: number, align?: "center" | "right") {
+    const raw = text(cellData.start, cellData.end);
     const Tag = row === 0 ? "th" : "td";
     const editing = cell?.start === unit.start && cell.row === row && cell.column === column;
     const editableCell = canWrite && column < width;
@@ -524,7 +525,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}>
-        {renderInline(inline(raw))}
+        {renderInline(cellData.inline)}
       </Tag>
     );
   }
@@ -589,11 +590,11 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
       case "heading": {
         const level = Math.min(6, Math.max(1, unit.level));
         const Tag = `h${level}` as "h1";
-        return <Tag className="u-heading">{renderInline(inline(content.trim()))}</Tag>;
+        return <Tag className="u-heading">{renderInline(unit.inline)}</Tag>;
       }
       case "paragraph":
       case "list_paragraph":
-        return <p>{renderInline(inline(content))}</p>;
+        return <p>{renderInline(unit.inline)}</p>;
       case "list_item": {
         const marker = /^\s*(\d+[.)]|[-*+])/.exec(visible(text(unit.start, unit.content_start)))?.[1] ?? "-";
         return (
@@ -603,33 +604,32 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
                   aria-label={unit.task.checked ? "Done; reopen the task" : "Mark the task done"}
                   onChange={() => void toggle(unit)} />
               : <span className="u-marker" aria-hidden="true">{unit.ordered ? marker : "•"}</span>}
-            <span className={unit.task?.checked ? "u-text done" : "u-text"}>{renderInline(inline(content))}</span>
+            <span className={unit.task?.checked ? "u-text done" : "u-text"}>{renderInline(unit.inline)}</span>
           </div>
         );
       }
       case "quote": {
-        const lines = content.split("\n").map((line) => line.replace(/^\s{0,3}> ?/, ""));
-        return <blockquote>{renderInline(inline(lines.join("\n")))}</blockquote>;
+        return <blockquote>{renderInline(unit.inline)}</blockquote>;
       }
       case "table": {
-        const rows = content.split("\n");
-        const head = tableCells(rows[0] ?? "");
-        const align = tableCells(rows[1] ?? "").map((cell) =>
-          cell.startsWith(":") && cell.endsWith(":") ? "center" : cell.endsWith(":") ? "right" : undefined);
+        const rows = unit.cells;
+        const head = rows[0] ?? [];
+        const align = unit.aligns.map((value) =>
+          value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
         return (
           <>
             <div className="u-table">
               <table>
-                <thead><tr>{head.map((raw, i) => tableCell(unit, 0, i, raw, head.length, align[i]))}</tr></thead>
+                <thead><tr>{head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i]))}</tr></thead>
                 <tbody>
-                  {rows.slice(2).map((row, r) => (
-                    <tr key={r}>{tableCells(row).map((raw, i) => tableCell(unit, r + 1, i, raw, head.length, align[i]))}</tr>
+                  {rows.slice(1).map((row, r) => (
+                    <tr key={r}>{row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i]))}</tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <FullScreenTable head={head} rows={rows.slice(2).map(tableCells)} align={align}
-              render={(raw) => renderInline(inline(raw))} />
+            <FullScreenTable head={head} rows={rows.slice(1)} align={align}
+              render={(cell) => renderInline(cell.inline)} />
           </>
         );
       }
