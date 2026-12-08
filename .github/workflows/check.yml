@@ -7,9 +7,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A running check finishes even when a newer push lands; GitHub keeps one
+# pending run per group and replaces it with the newest push. Cancelling in
+# progress meant the slow desktop job rarely completed on main.
 concurrency:
   group: check-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   check:
