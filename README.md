@@ -40,11 +40,11 @@ Last updated: December 7, 2026.
 
 | Part | Where | Status | Notes |
 | --- | --- | --- | --- |
-| Shared UI and design system | `packages/ui` | In progress (50%) | User review December 8: far from the design draft, editor, canvas, and graph poor; refinement with the user from December 9. Welcome, editor, preview, settings, explorer, graph; phone shell below 820 px (list, note, search/sync panels, Markdown toolbar) |
+| Shared UI and design system | `packages/ui` | In progress (50%) | User review December 8: far from the design draft, editor, canvas, and graph poor; refinement with the user from December 9. Welcome, editor, preview, settings, explorer, graph; phone shell below 820 px (list, note, search/sync panels, Markdown toolbar); phone search uses the shared pkm-retrieval BM25 in WASM |
 | Desktop, Linux | `apps/desktop` (Tauri) | Testing | Window tests in `scripts/desktop_checks.sh` |
 | Desktop, Windows | `apps/desktop` | In progress (20%) | Cross-builds; not yet run on Windows |
-| Web | `apps/web` | Testing | OPFS and IndexedDB stores; Chromium, Firefox, WebKit runs |
-| Android | `apps/desktop` (Tauri mobile) | In progress (35%) | Welcome screen and app-storage vaults in an APK; phone shell; emulator smoke blocked on KVM/SVM |
+| Web | `apps/web` | Testing | OPFS and IndexedDB stores; native pkm-retrieval search through the WASM ABI; Chromium, Firefox, WebKit runs |
+| Android | `apps/desktop` (Tauri mobile) | In progress (35%) | Welcome screen and app-storage vaults in an APK; phone shell with full-text search; emulator smoke blocked on KVM/SVM |
 | MCP server for agents | `crates/pkm-mcp` | Operational | Read, search, batch writes with preview, audit |
 
 ### Sync
