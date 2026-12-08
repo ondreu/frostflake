@@ -428,3 +428,92 @@ fn two_thousand_rows_by_thirty_columns() {
     );
     assert!(best.as_millis() < 50, "took {best:?}");
 }
+
+/// A cell that reads an error cell shows the upstream error, never a new
+/// one: operands are checked for errors before they are coerced, so even
+/// text on the left of `+` does not turn an upstream `#REF!` into
+/// `#VALUE!`.
+#[test]
+fn downstream_cells_show_the_upstream_error() {
+    let point = NumberFormat::default();
+    let upstream = [
+        ("=1+", "#ERROR!"),
+        ("=NOPE()", "#NAME?"),
+        ("=Z9", "#REF!"),
+        ("=\"a\"*2", "#VALUE!"),
+        ("=1/0", "#DIV/0!"),
+        ("=LOOKUP(\"none\", D2:D2, D2:D2)", "#N/A"),
+    ];
+    let downstream = [
+        "=A2+1",
+        "=\"text\"+A2",
+        "=-A2",
+        "=A2^2",
+        "=A2&\"!\"",
+        "=A2=1",
+        "=SUM(A2:A2, 5)",
+        "=AVERAGE(A2)",
+        "=MAX(A2, 1)",
+        "=ROUND(A2, 1)",
+        "=ROUND(1.5, A2)",
+        "=ABS(A2)",
+        "=IF(A2, 1, 2)",
+        "=IF(TRUE, A2, 2)",
+        "=AND(TRUE, A2)",
+        "=NOT(A2)",
+        "=CONCAT(\"x\", A2)",
+        "=LEN(A2)",
+        "=LOOKUP(A2, D2:D2, D2:D2)",
+        "=LOOKUP(\"k\", D2:D2, A2:A2)",
+        "=B2+1",
+    ];
+    for (formula, error) in upstream {
+        for reader in downstream {
+            // A2: the upstream error; B2: reads A2 (a chain of two); D2: k.
+            let rows: &[&[&str]] = &[&["A", "B", "C", "D"], &[formula, "=A2", reader, "k"]];
+            let value = recalculate(&table(rows, point))[0][2].clone().unwrap();
+            assert_eq!(render(&value, &point), error, "{formula} then {reader}");
+        }
+    }
+    // A cycle propagates the same way.
+    let rows: &[&[&str]] = &[&["A", "B"], &["=A2", "=A2*2"]];
+    let value = recalculate(&table(rows, point))[0][1].clone().unwrap();
+    assert_eq!(value, Value::Error(ErrorKind::Cycle));
+    // The documented exceptions: COUNT skips errors, COUNTA counts them,
+    // and IF never evaluates the branch it does not take.
+    for (reader, expected) in [
+        ("=COUNT(A2, 1)", "1"),
+        ("=COUNTA(A2, 1)", "2"),
+        ("=IF(FALSE, A2, 3)", "3"),
+    ] {
+        let rows: &[&[&str]] = &[&["A", "B"], &["=Z9", reader]];
+        let value = recalculate(&table(rows, point))[0][1].clone().unwrap();
+        assert_eq!(render(&value, &point), expected, "{reader}");
+    }
+}
+
+/// LOOKUP is an exact match: it does not need, or assume, a sorted search
+/// column. A classic approximate lookup would return the row of the
+/// largest value not above the one wanted; this one returns `#N/A`.
+#[test]
+fn lookup_matches_exactly_in_an_unsorted_column() {
+    let point = NumberFormat::default();
+    let rows: &[&[&str]] = &[
+        &["Code", "Part", "Out"],
+        &["30", "Gear", "=LOOKUP(10, A2:A6, B2:B6)"],
+        &["10", "Valve", "=LOOKUP(20, [Code], [Part])"],
+        &["50", "Pump", "=LOOKUP(15, A2:A6, B2:B6)"],
+        &["20", "Hose", "=LOOKUP(60, A2:A6, B2:B6)"],
+        &["10", "Seal", "=LOOKUP(\"20\", A2:A6, B2:B6)"],
+    ];
+    let results: Vec<String> = recalculate(&table(rows, point))
+        .iter()
+        .map(|row| render(row[2].as_ref().unwrap(), &point))
+        .collect();
+    // In order: the first of two exact matches, not the last; a match
+    // below a larger value, since no sorted order is assumed; 15 lies
+    // between 10 and 20, so no exact match (an approximate lookup would
+    // give Valve); 60 is above every value (an approximate lookup would
+    // give the last row); the text "20" is not the number 20.
+    assert_eq!(results, ["Valve", "Hose", "#N/A", "#N/A", "#N/A"]);
+}

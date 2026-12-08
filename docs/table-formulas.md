@@ -235,9 +235,17 @@ range are skipped. A scalar argument is coerced as for arithmetic.
 | `LEN(x)` | Unicode scalar values in the rendered text |
 | `LOOKUP(value, search, result)` | exact match (`=` rules) of `value` in `search`, a single row or column; returns the cell at the same position in `result`, which must have the same number of cells (else `#VALUE!`); no match: `#N/A` |
 
-`LOOKUP` is an exact match, unlike the approximate sorted lookup of
-classic spreadsheets. An unknown function is `#NAME?`; a wrong number of
-arguments is `#VALUE!`.
+**`LOOKUP` differs from classic spreadsheets.** There, `LOOKUP` assumes
+the search range is sorted ascending and returns the row of the largest
+value not above the one wanted, so a missing or unsorted value silently
+gives a wrong row. Here `LOOKUP` is an exact match: the search range may be
+in any order, the first equal cell wins, and no equal cell is `#N/A`. With
+codes `30, 10, 50, 20` in that order, `LOOKUP(20, …)` finds the fourth row
+and `LOOKUP(15, …)` is `#N/A`, where a classic lookup would return the row
+of `10`. Error cells in the search range are skipped. An approximate
+variant may come later under its own name; `LOOKUP` keeps this meaning.
+
+An unknown function is `#NAME?`; a wrong number of arguments is `#VALUE!`.
 
 ## Errors
 
@@ -251,12 +259,29 @@ arguments is `#VALUE!`.
 | `#N/A` | `LOOKUP` found nothing |
 | `#CYCLE!` | the cell is on a reference cycle |
 
-Errors are values. An operator or function given an error returns it; with
-several, the first in evaluation order (left operand before right,
-arguments left to right, ranges row by row) wins, except where the table
-above says errors are counted (`COUNTA`) or skipped (`COUNT`), and `IF`,
-which never looks at the branch it does not take. The parser never panics:
-anything it cannot read is `#ERROR!` in that cell only.
+Errors are values, and they propagate unchanged: **a cell that depends on
+an error cell shows the upstream error, not a new one.** If `A2` is
+`#REF!`, then `=A2+1`, `=SUM(A2:A5)`, `=CONCAT("x", A2)`, and a cell
+that reads such a cell are all `#REF!`. Operands are checked for errors
+before they are converted, so `="text"+A2` is also `#REF!`, not
+`#VALUE!`. This holds for all seven errors, `#ERROR!` and `#N/A`
+included, and for `#CYCLE!`: a cell that reads a cycle is `#CYCLE!`.
+
+The rules in detail:
+
+- With several errors, the first in evaluation order wins: left operand
+  before right, arguments left to right, ranges row by row.
+- The formula's own mistakes come before its inputs: an unknown function
+  is `#NAME?` and a wrong argument count `#VALUE!`, whatever the arguments
+  hold. A range of several cells used as one value is `#VALUE!`, whatever
+  its cells hold.
+- Exceptions: `COUNT` skips errors, `COUNTA` counts them as non-empty
+  cells, `IF` never evaluates the branch it does not take, and `LOOKUP`
+  skips error cells in its search range (an error in the found result
+  cell propagates).
+
+The parser never panics: anything it cannot read is `#ERROR!` in that cell
+only.
 
 ## Dependencies, cycles, and order
 
