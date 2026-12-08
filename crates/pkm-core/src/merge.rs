@@ -191,7 +191,7 @@ fn prose_mask(text: &str) -> Vec<bool> {
             content_end > start
                 && spans
                     .iter()
-                    .any(|span| span.start <= start && content_end <= span.end),
+                    .any(|span| span.start < content_end && span.end > start),
         );
         start += line.len();
     }
@@ -956,7 +956,13 @@ mod tests {
         let base = "Run the `pump check` now.\n";
         let ours = base.replace("Run", "Start");
         let theirs = base.replace("now", "today");
-        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        // The paragraph is prose, so the words around the code span merge,
+        // and the code span itself is never touched. The old line mask
+        // refused the whole line and conflicted.
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            "Start the `pump check` today.\n"
+        );
     }
 
     #[test]

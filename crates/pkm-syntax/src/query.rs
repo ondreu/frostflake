@@ -264,7 +264,9 @@ fn is_prose(tree: &Tree, token: NodeId) -> bool {
     let mut current = tree.parent(token);
     while let Some(id) = current {
         match tree.kind(id) {
-            Kind::Paragraph | Kind::Heading | Kind::CalloutTitle => in_prose_block = true,
+            Kind::Paragraph | Kind::Heading | Kind::CalloutTitle | Kind::ListItem => {
+                in_prose_block = true;
+            }
             Kind::Fence
             | Kind::IndentedCode
             | Kind::CodeSpan
@@ -390,6 +392,12 @@ mod tests {
         let text: String = spans.iter().map(|range| &NOTE[range.clone()]).collect();
         assert!(text.contains("A "), "{text:?}");
         assert!(text.contains("Done"), "{text:?}");
+        // List item text (including a task line's text) is prose too.
+        let list = "A list:\n\n- [ ] Order filters\n";
+        assert!(
+            !super::prose_ranges(list, &parse(list)).is_empty(),
+            "list text must be prose"
+        );
         for excluded in ["title:", "```", "#code", "#math", "#hidden", "[x]"] {
             assert!(!text.contains(excluded), "{excluded} leaked into {text:?}");
         }
