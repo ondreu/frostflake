@@ -64,6 +64,19 @@ function callRaw(name, ...inputs) {
   const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
   return [code, JSON.parse(new TextDecoder().decode(out))];
 }
+// The same call, with the result as the raw text (for byte-identity checks).
+function callText(name, ...inputs) {
+  const allocations = inputs.map((text) => {
+    const bytes = new TextEncoder().encode(text);
+    const at = wasm.pkm_alloc(bytes.length);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    return [at, bytes.length];
+  });
+  const code = wasm[name](...allocations.flat());
+  for (const [at, length] of allocations) wasm.pkm_free(at, length);
+  const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
+  return [code, new TextDecoder().decode(out)];
+}
 const syntaxSource = "\ufeff# Café\r\n\r\nOpen [[Plan]] and #review.\r\n";
 const [syntaxStatus, syntax] = callRaw("pkm_syntax", syntaxSource);
 assert.equal(syntaxStatus, 0);
@@ -104,6 +117,20 @@ const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,
 assert.deepEqual([tableCode, tablePlan], [0, { start_byte: 25, end_byte: 27, replacement: " c\\|d " }]);
 assert.deepEqual(callRaw("pkm_table_cell_edit", md, JSON.stringify({ start: 0, end: md.length, row: 5, column: 0, value: "x" })),
   [0, { error: "That cell is outside the table." }]);
+// Table formulas: the golden fixture gives the native patches byte for byte.
+const recalcGolden = JSON.parse(readFileSync(new URL("../crates/pkm-core/tests/fixtures/table_recalc.json", import.meta.url), "utf8"));
+const recalcNote = readFileSync(new URL("../crates/pkm-core/tests/fixtures/table_recalc.md", import.meta.url), "utf8");
+const recalcRequest = JSON.stringify({ start: recalcGolden.start, end: recalcGolden.end });
+assert.deepEqual(callText("pkm_table_recalculate", recalcNote, recalcRequest), [0, recalcGolden.result],
+  "WASM table recalculation differs from the native golden JSON");
+// An inline LF table: one stale formula cell, one patch on its value only.
+const inlineTable = "| A | B |\n|---|---|\n| 2 | 0 %% =A2*2 %% |\n";
+assert.deepEqual(callRaw("pkm_table_recalculate", inlineTable, JSON.stringify({ start: 0, end: inlineTable.length })),
+  [0, { patches: [{ start_byte: 26, end_byte: 27, replacement: "4" }] }]);
+const [recalcErrorCode, recalcError] = callRaw("pkm_table_recalculate", "just text\n", JSON.stringify({ start: 0, end: 10 }));
+assert.equal(recalcErrorCode, 0);
+assert.equal(typeof recalcError.error, "string");
+assert.deepEqual(callRaw("pkm_table_recalculate", recalcNote, "{}"), [5, { code: "invalid_request" }]);
 // Canvas card edits: only the changed values, errors by code.
 const board = '{"nodes":[{"id":"a","type":"text","text":"t","x":0,"y":5,"width":9,"height":9}]}';
 assert.deepEqual(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", x: 40, y: -2 })),
@@ -200,5 +227,5 @@ assert.deepEqual(presets.presets.map((choice) => choice.preset), ["kepano", "fol
 assert.equal(presets.max, 3);
 assert.ok(presets.presets.every((choice) => choice.label && choice.nesting <= 3 && choice.structure <= 3));
 
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, the note graph, the vault presets; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, the vault presets; no imports");
 
