@@ -10,6 +10,7 @@ import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { DrawingView } from "./excalidraw-view";
 import { Icon } from "./icons";
+import { MobileSearch, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
 import { Shell } from "./shell";
 import { SheetView } from "./sheet";
@@ -39,6 +40,8 @@ export type EditorProps = {
   sidebar?: (context: PanelContext) => ReactNode;
   /** The context panel's sections: search, batch, recovery, ... */
   panels?: (context: PanelContext) => ReactNode;
+  /** More full-screen context views for the phone shell (desktop context panels stay as they are). */
+  mobilePanels?: (context: PanelContext) => MobilePanel[];
   /** In the top bar, at the right: sync at a glance. */
   status?: (context: PanelContext) => ReactNode;
   /** Settings sections the app adds, such as Sync. */
@@ -52,7 +55,7 @@ function noteName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.(md|csv|canvas)$/i, "");
 }
 
-export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, settings }: EditorProps) {
+export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: statusSlot, settings }: EditorProps) {
   const [recent, setRecent] = useState<string[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities>({
     write: false, batch: false, recover: false, search: false,
@@ -194,8 +197,24 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
     capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
     refreshFiles: () => setFilesVersion((version) => version + 1),
   };
+  const phonePanels: MobilePanel[] = [
+    { id: "search", label: "Search", render: () => <MobileSearch host={host} open={(path) => void openPath(path)} /> },
+    ...(statusSlot ? [{
+      id: "sync", label: "Sync",
+      render: () => (
+        <div className="mobile-sync">
+          {statusSlot(context)}
+          <p className="instruction">Sync setup and details are in Settings.</p>
+        </div>
+      ),
+    }] : []),
+    ...(mobilePanels?.(context) ?? []),
+  ];
   return (
     <Shell
+      mobileTitle={note && !base && !graphOn ? noteName(note.path) : "Rust PKM"}
+      mobileDocPath={note?.path ?? base?.base ?? (graphOn ? "graph" : null)}
+      mobilePanels={phonePanels}
       top={(
         <>
           <div className="brand">
@@ -333,7 +352,7 @@ export function Editor({ host, subtitle, sidebar, panels, status: statusSlot, se
                 <label>
                   Replacement
                   <textarea value={replacement} onChange={(event) => setReplacement(event.currentTarget.value)}
-                    disabled={busy} spellCheck={false} />
+                    disabled={busy} spellCheck={false} data-markdown-replacement />
                 </label>
                 <div className="actions">
                   <button disabled={!canSave}>Save change</button>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Icon } from "./icons";
+import { MobileShell, useIsMobile, type MobilePanel } from "./mobile";
 import { SettingsProvider, useSettings, type SettingsSection } from "./settings";
 
 const LAYOUT_KEY = "pkm-layout";
@@ -30,6 +31,12 @@ export type ShellProps = {
   /** The context panel; none hides it. */
   context?: ReactNode;
   contextTitle?: string;
+  /** The phone shell's title; the desktop shell uses `top` instead. */
+  mobileTitle?: string;
+  /** What the phone shell shows in the note view; null keeps the list. */
+  mobileDocPath?: string | null;
+  /** Full-screen context views in the phone shell. */
+  mobilePanels?: MobilePanel[];
   /** Settings sections the app adds (Sync, ...). */
   settingsSections?: SettingsSection[];
 };
@@ -40,9 +47,24 @@ export type ShellProps = {
  * or arrow keys), the sidebar collapses to a rail, and the context panel
  * closes and reopens. The layout is kept on this device; the theme and
  * other settings live in the settings dialog (see settings.tsx).
+ *
+ * Below 820 px the phone shell replaces it: one main view at a time with a
+ * compact top bar and history-backed navigation, while this desktop layout
+ * stays exactly as it was above that width.
  */
 export function Shell(props: ShellProps) {
-  return <SettingsProvider sections={props.settingsSections}><Frame {...props} /></SettingsProvider>;
+  const mobile = useIsMobile();
+  return (
+    <SettingsProvider sections={props.settingsSections}>
+      {mobile ? (
+        <MobileShell title={props.mobileTitle ?? "Rust PKM"} docPath={props.mobileDocPath}
+          sidebar={props.sidebar} docHead={props.docHead} topRight={props.topRight}
+          panels={props.mobilePanels ?? []}>
+          {props.children}
+        </MobileShell>
+      ) : <Frame {...props} />}
+    </SettingsProvider>
+  );
 }
 
 function Frame({ top, topRight, sidebar, docHead, children, context, contextTitle = "Context" }: ShellProps) {
