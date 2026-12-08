@@ -237,7 +237,14 @@ fn listings_show_saved_bases_only_with_all_kinds() {
     );
     assert!(
         vault
-            .list_notes_tagged("Bases", ListKind::All, &["work"], None, 10)
+            .list_notes_tagged(
+                "Bases",
+                ListKind::All,
+                &["work"],
+                pkm_retrieval::metadata::TagMatch::Descendants,
+                None,
+                10,
+            )
             .unwrap()
             .entries
             .is_empty()

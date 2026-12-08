@@ -165,6 +165,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert untagged["hits"] == [], untagged
         tagged_list = (await client.tool("list_notes", {"tags": ["lab"]}))["structuredContent"]
         assert all(entry["kind"] == "folder" for entry in tagged_list["entries"]), tagged_list
+        exact_list = (await client.tool("list_notes", {"tags": ["lab"], "tag_match": "exact"}))["structuredContent"]
+        assert exact_list == tagged_list, exact_list
         escape = await client.tool("list_notes", {"folder": "../"})
         assert escape["isError"] is True, escape
         formulas = root / "Parts.md"

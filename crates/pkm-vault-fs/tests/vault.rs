@@ -6,7 +6,8 @@ use std::{
 };
 
 use pkm_core::EditError;
-use pkm_vault_fs::{Vault, VaultError};
+use pkm_retrieval::metadata::TagMatch;
+use pkm_vault_fs::{ListKind, Vault, VaultError};
 
 const DAILY: &str = "\u{feff}---\r\ntags: [daily]\r\n---\r\n\r\nRésumé text.\r\n- [ ] Read [[Research]] [x-import:: preserve]\r\n";
 const RESEARCH: &str = "# Research\nSupporting material %% comment %%.\n";
@@ -210,14 +211,23 @@ fn search_tag_filter_applies_before_ranking_and_pagination() {
     )
     .unwrap();
     let vault = pkm_vault_fs::Vault::open(root.path()).unwrap();
-    let all = vault.search_filtered("pump", None, &[], None, 20).unwrap();
+    let all = vault
+        .search_filtered("pump", None, &[], TagMatch::Descendants, None, 20)
+        .unwrap();
     assert_eq!(all.hits.len(), 4);
     let lab = vault
-        .search_filtered("pump", None, &["#LAB"], None, 1)
+        .search_filtered("pump", None, &["#LAB"], TagMatch::Descendants, None, 1)
         .unwrap();
     assert_eq!(lab.hits.len(), 1);
     let next = vault
-        .search_filtered("pump", None, &["lab"], lab.next_cursor.as_deref(), 20)
+        .search_filtered(
+            "pump",
+            None,
+            &["lab"],
+            TagMatch::Descendants,
+            lab.next_cursor.as_deref(),
+            20,
+        )
         .unwrap();
     let mut paths: Vec<_> = lab
         .hits
@@ -228,14 +238,148 @@ fn search_tag_filter_applies_before_ranking_and_pagination() {
     paths.sort();
     assert_eq!(paths, ["a.md", "a.md", "b.md"]);
     let both = vault
-        .search_filtered("pump", None, &["lab", "ops"], None, 20)
+        .search_filtered(
+            "pump",
+            None,
+            &["lab", "ops"],
+            TagMatch::Descendants,
+            None,
+            20,
+        )
         .unwrap();
     assert_eq!(both.hits.len(), 1);
     assert_eq!(both.hits[0].citation.path, "b.md");
     // A cursor from another tag filter is refused.
     assert!(
         vault
-            .search_filtered("pump", None, &["ops"], lab.next_cursor.as_deref(), 20)
+            .search_filtered(
+                "pump",
+                None,
+                &["ops"],
+                TagMatch::Descendants,
+                lab.next_cursor.as_deref(),
+                20
+            )
             .is_err()
     );
+}
+
+/// Tag fixture: every note holds the word `zeta`, so each one is a search
+/// candidate.
+fn nested_tag_vault() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let notes = [
+        ("parent.md", "zeta parent\n#project\n"),
+        ("design.md", "zeta design\n#project/alpha/design\n"),
+        ("beta.md", "---\ntags: [Project/Beta]\n---\nzeta beta\n"),
+        ("projects.md", "zeta projects\n#projects\n"),
+        ("pro.md", "zeta pro\n#pro\n"),
+        // NFD: `e` followed by a combining acute accent.
+        ("cafe.md", "---\ntags: [\"cafe\u{301}\"]\n---\nzeta cafe\n"),
+    ];
+    for (name, text) in notes {
+        fs::write(root.path().join(name), text).unwrap();
+    }
+    root
+}
+
+/// Sorted note names listed under `tags`.
+fn listed_names(vault: &Vault, tags: &[&str], tag_match: TagMatch) -> Vec<String> {
+    let page = vault
+        .list_notes_tagged("", ListKind::Notes, tags, tag_match, None, 50)
+        .unwrap();
+    let value = serde_json::to_value(&page).unwrap();
+    let mut names: Vec<String> = value["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Sorted note stems ranked under `tags`.
+fn searched_names(vault: &Vault, tags: &[&str], tag_match: TagMatch) -> Vec<String> {
+    let page = vault
+        .search_filtered("zeta", None, tags, tag_match, None, 20)
+        .unwrap();
+    let mut names: Vec<String> = page
+        .hits
+        .iter()
+        .map(|hit| hit.citation.path.trim_end_matches(".md").to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn tag_filters_match_descendants_by_default_and_exact_on_request() {
+    let root = nested_tag_vault();
+    let vault = Vault::open(root.path()).unwrap();
+    let descendants = TagMatch::Descendants;
+    let exact = TagMatch::Exact;
+
+    // A parent filter matches itself and its descendants, never a name prefix.
+    assert_eq!(
+        listed_names(&vault, &["project"], descendants),
+        ["beta.md", "design.md", "parent.md"]
+    );
+    assert_eq!(
+        searched_names(&vault, &["project"], descendants),
+        ["beta", "design", "parent"]
+    );
+    // Exact matches the name only.
+    assert_eq!(listed_names(&vault, &["project"], exact), ["parent.md"]);
+    assert_eq!(searched_names(&vault, &["project"], exact), ["parent"]);
+    // A child filter never matches the parent note.
+    assert_eq!(
+        listed_names(&vault, &["project/alpha"], descendants),
+        ["design.md"]
+    );
+    assert_eq!(
+        searched_names(&vault, &["project/alpha"], descendants),
+        ["design"]
+    );
+    assert_eq!(
+        listed_names(&vault, &["project/alpha/design"], descendants),
+        ["design.md"]
+    );
+    assert_eq!(
+        searched_names(&vault, &["project/alpha/design"], descendants),
+        ["design"]
+    );
+    // Filters are normalized: case and a leading `#`.
+    assert_eq!(
+        listed_names(&vault, &["#PROJECT/ALPHA"], descendants),
+        ["design.md"]
+    );
+    assert_eq!(
+        searched_names(&vault, &["#PROJECT/ALPHA"], descendants),
+        ["design"]
+    );
+    // An NFC filter finds the NFD tag.
+    assert_eq!(listed_names(&vault, &["café"], descendants), ["cafe.md"]);
+    assert_eq!(searched_names(&vault, &["café"], descendants), ["cafe"]);
+}
+
+#[test]
+fn search_cursor_expires_when_tag_match_changes() {
+    let root = nested_tag_vault();
+    let vault = Vault::open(root.path()).unwrap();
+    let first = vault
+        .search_filtered("zeta", None, &["project"], TagMatch::Descendants, None, 1)
+        .unwrap();
+    let cursor = first.next_cursor.expect("a second page");
+    assert!(matches!(
+        vault.search_filtered(
+            "zeta",
+            None,
+            &["project"],
+            TagMatch::Exact,
+            Some(&cursor),
+            1
+        ),
+        Err(VaultError::CursorExpired)
+    ));
 }
