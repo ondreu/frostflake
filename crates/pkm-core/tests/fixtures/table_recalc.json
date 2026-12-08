@@ -1,0 +1,5 @@
+{
+  "start": 48,
+  "end": 410,
+  "result": "{\"patches\":[{\"end_byte\":200,\"replacement\":\"2 501\",\"start_byte\":199},{\"end_byte\":216,\"replacement\":\"Valve \\\\| seal-2 \",\"start_byte\":216},{\"end_byte\":236,\"replacement\":\"12\",\"start_byte\":235},{\"end_byte\":288,\"replacement\":\"19 638\",\"start_byte\":287},{\"end_byte\":319,\"replacement\":\"10\",\"start_byte\":318},{\"end_byte\":350,\"replacement\":\"22 139 \",\"start_byte\":350}]}"
+}

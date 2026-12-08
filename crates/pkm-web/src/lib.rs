@@ -360,6 +360,31 @@ pub fn table_cell_edit(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
+/// The request [`table_recalculate`] reads: the table unit's byte range.
+#[derive(serde::Deserialize)]
+struct TableRecalculate {
+    start: usize,
+    end: usize,
+}
+
+/// Plans the formula recalculation of one Markdown table: the patches as
+/// JSON `{"patches"}`, or `{"error"}` ([`pkm_core::table_recalc::recalculate_table_json`]).
+pub fn table_recalculate(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match serde_json::from_slice::<TableRecalculate>(request) {
+        Ok(request) => (
+            status::OK,
+            pkm_core::table_recalc::recalculate_table_json(source, request.start, request.end),
+        ),
+        Err(_) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
 /// Evaluates a base from a JSON request (`pkm_retrieval::bases::QueryRequest`:
 /// the `.base` text or none for the automatic base, the view, the local
 /// wall-clock time, and the notes with their text): the result as JSON, or
@@ -927,6 +952,29 @@ pub unsafe extern "C" fn pkm_table_cell_edit(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         table_cell_edit(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans the formula recalculation of a Markdown table; inputs are the note
+/// and the JSON request `{"start", "end"}`.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_table_recalculate(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        table_recalculate(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )
