@@ -1,4 +1,4 @@
-import { folderPage, type CommandError, type NoteHost, type Snapshot } from "../../../packages/ui/src/host.ts";
+import { folderPage, type CommandError, type NoteHost, type SearchHit, type Snapshot } from "../../../packages/ui/src/host.ts";
 import type { Core } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -52,7 +52,7 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
   };
   return {
     async capabilities() {
-      return { write: true, batch: false, recover: false, search: false };
+      return { write: true, batch: false, recover: false, search: true };
     },
     async readNote(path) {
       try {
@@ -87,6 +87,27 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
       return (await store.list())
         .filter((path) => /\.(md|base|csv|canvas)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
         .sort();
+    },
+    async search(query) {
+      const wanted = query.trim().toLocaleLowerCase();
+      if (!wanted) return { hits: [], next_cursor: null };
+      const hits: SearchHit[] = [];
+      for (const path of await this.listPaths()) {
+        if (!path.toLowerCase().endsWith(".md")) continue;
+        let source: string;
+        try {
+          source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode((await store.read(path)).bytes);
+        } catch { continue; }
+        const at = source.toLocaleLowerCase().indexOf(wanted);
+        if (at < 0) continue;
+        const lineStart = source.lastIndexOf("\n", at) + 1;
+        const lineEnd = source.indexOf("\n", at);
+        const excerpt = source.slice(lineStart, lineEnd < 0 ? source.length : lineEnd).trim().slice(0, 180);
+        const title = path.split("/").pop()?.replace(/\.md$/i, "") ?? path;
+        hits.push({ path, title, excerpt });
+        if (hits.length >= 40) break;
+      }
+      return { hits, next_cursor: null };
     },
     async listFolder(folder) {
       return folderPage(await store.list(), folder);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { errorMessage, type NoteHost } from "./host";
+import { errorMessage, type NoteHost, type SearchHit } from "./host";
 import { Icon } from "./icons";
 import { useSettings } from "./settings";
 
@@ -143,38 +143,71 @@ export function MobileShell({ title, docPath, sidebar, docHead, children, topRig
   );
 }
 
-/** Lists note names for the phone's search panel; the full search stays in the desktop context panel. */
+/** Full-text search in the phone panel; paths filter instantly while results load. */
 export function MobileSearch({ host, open }: { host: NoteHost; open: (path: string) => void | Promise<void> }) {
   const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [paths, setPaths] = useState<string[] | null>(null);
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    void host.listPaths().then(setPaths, (reason) => setError(errorMessage(reason)));
+    void host.listPaths().then(setPaths, () => setPaths([]));
   }, [host]);
+  useEffect(() => {
+    const term = query.trim();
+    if (!term) { setHits([]); setPending(false); return; }
+    setPending(true);
+    setError("");
+    const timer = window.setTimeout(() => {
+      void host.search(term).then((page) => setHits(page.hits), (reason) => {
+        setHits([]);
+        setError(errorMessage(reason));
+      }).finally(() => setPending(false));
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [host, query]);
   const wanted = query.trim().toLowerCase();
-  const hits = (paths ?? []).filter((path) => path.toLowerCase().includes(wanted)).slice(0, 40);
+  const fallback = pending && wanted
+    ? (paths ?? []).filter((path) => path.toLowerCase().includes(wanted)).slice(0, 20)
+    : [];
   return (
     <div className="mobile-search">
       <h2>Search</h2>
       <label>
         Search notes
         <input autoFocus value={query} onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder="Name or folder" spellCheck={false} />
+          placeholder="Text or note name" spellCheck={false} />
       </label>
       {error && <p role="alert">{error}</p>}
-      {paths === null && <p className="instruction">Loading notes…</p>}
-      <ul className="mobile-search-hits">
-        {hits.map((path) => (
-          <li key={path}>
-            <button type="button" className="row" onClick={() => void open(path)}>
-              <Icon name="file" />
-              <span>{path.split("/").pop()?.replace(/\.(md|csv|canvas)$/i, "") ?? path}</span>
-              <small>{path.split("/").slice(0, -1).join("/")}</small>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {paths !== null && query && hits.length === 0 && <p className="instruction">No notes match.</p>}
+      {pending && <p className="instruction">Searching notes…</p>}
+      {fallback.length > 0 && (
+        <ul className="mobile-search-hits mobile-search-fallback">
+          {fallback.map((path) => (
+            <li key={path}>
+              <button type="button" className="row" onClick={() => void open(path)}>
+                <Icon name="file" />
+                <span>{path.split("/").pop()?.replace(/\.(md|csv|canvas)$/i, "") ?? path}</span>
+                <small>{path.split("/").slice(0, -1).join("/")}</small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {hits !== null && hits.length > 0 && (
+        <ul className="mobile-search-hits">
+          {hits.map((hit) => (
+            <li key={`${hit.path}:${hit.excerpt}`}>
+              <button type="button" className="row mobile-search-hit" onClick={() => void open(hit.path)}>
+                <Icon name="file" />
+                <span className="mobile-search-title">{hit.title}</span>
+                <small>{hit.path}</small>
+                <span className="mobile-search-excerpt">{hit.excerpt}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!pending && query.trim() && hits !== null && hits.length === 0 && !error && <p className="instruction">No notes match.</p>}
     </div>
   );
 }

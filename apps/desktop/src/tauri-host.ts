@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BaseResult, ConflictCopy, ConflictComparison, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
+import type { BaseResult, ConflictCopy, ConflictComparison, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -23,6 +23,11 @@ export const tauriHost: NoteHost = {
     }
   },
   listPaths: () => invoke<string[]>("list_paths"),
+  async search(query, cursor) {
+    const page = await invoke<{ hits: { citation: { path: string }; title: string; excerpt: string }[]; next_cursor?: string | null }>(
+      "search", { query, cursor: cursor ?? null });
+    return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null } satisfies SearchPage;
+  },
   graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   queryBase: (base, view) => invoke<BaseResult>("query_base", {

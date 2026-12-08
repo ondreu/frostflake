@@ -135,7 +135,10 @@ try {
   await openNote(page);
   await page.getByRole("button", { name: "Search" }).click();
   await page.locator(".mobile-search").waitFor();
-  await page.getByLabel("Search notes").fill("Daily");
+  await page.getByLabel("Search notes").fill("Zoë");
+  const bodyHit = page.locator(".mobile-search-hit").first();
+  await bodyHit.waitFor();
+  assert.match(await bodyHit.textContent(), /Met Zoë/);
   await page.getByRole("button", { name: "Back" }).click();
   await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor();
 

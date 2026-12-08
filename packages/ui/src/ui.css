@@ -142,6 +142,9 @@ body.col-resize, body.col-resize * { cursor: col-resize !important; user-select:
   .mobile-search-hits { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
   .mobile-search-hits .row { height: auto; min-height: 44px; padding-block: 8px; }
   .mobile-search-hits small { margin-left: auto; color: var(--faint); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
+  .mobile-search-hit { flex-wrap: wrap; align-items: baseline; }
+  .mobile-search-title { font-weight: 600; }
+  .mobile-search-excerpt { flex-basis: 100%; margin: 3px 0 0 26px; color: var(--muted); font-size: 12px; line-height: 1.4; }
   .markdown-toolbar {
     position: fixed; left: 8px; right: 8px; z-index: 60;
     bottom: calc(8px + var(--keyboard-inset, 0px));

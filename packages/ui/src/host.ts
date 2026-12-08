@@ -30,6 +30,10 @@ export type EditRequest = {
 
 export type Capabilities = { write: boolean; batch: boolean; recover: boolean; search: boolean };
 
+/** One full-text search result: the note, its title, and the matching line. */
+export type SearchHit = { path: string; title: string; excerpt: string };
+export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
+
 /** Errors are thrown with the same shape on every host. */
 export type CommandError =
   | { kind: "conflict"; current_revision: string }
@@ -91,6 +95,8 @@ export interface NoteHost {
   listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
   listPaths(): Promise<string[]>;
+  /** Full-text search, by note title and body, like the desktop's search panel. */
+  search(query: string, cursor?: string | null): Promise<SearchPage>;
   /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
   graph(center: string | null, depth: number): Promise<GraphData>;
   /**
