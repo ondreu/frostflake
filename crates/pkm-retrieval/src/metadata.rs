@@ -1085,6 +1085,15 @@ mod tests {
     }
 
     #[test]
+    fn tags_accept_numeric_nested_and_combining_forms() {
+        assert_eq!(
+            tags("#2026/12 #2026 #12/a #a/2026\n"),
+            ["12/a", "2026/12", "a/2026"]
+        );
+        assert_eq!(tags("#cafe\u{301} #café\n"), ["café"]);
+    }
+
+    #[test]
     fn links_cover_wikilinks_embeds_and_relative_markdown() {
         let found = links(NOTE);
         let summary: Vec<_> = found

@@ -9,7 +9,6 @@ use pkm_syntax::parsed::with_parsed;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::is_combining_mark;
 
 use crate::metadata::{
     self, Frontmatter, TagMatch, edit_frontmatter, key_spans, normalize_tag, tag_matches,
@@ -255,10 +254,8 @@ impl TagRename {
 /// The inline `#` tag occurrences and frontmatter items `rename` rewrites in
 /// `source`, as non-overlapping edits sorted by offset. `Ok(empty)` means
 /// nothing changes. `Err` names why the note must be left alone:
-/// `combining_mark` (an inline tag the parser cut before a combining mark),
-/// `frontmatter_unsupported` (no checked way to edit the tags key), or
 /// `unexpected_result` (the edited note would not carry exactly the renamed
-/// tags).
+/// tags), or `frontmatter_unsupported` (no checked way to edit the tags key).
 pub fn plan_rename(source: &str, rename: &TagRename) -> Result<Vec<TagEdit>, &'static str> {
     let mut edits = Vec::new();
     let inline = with_parsed(source, |parsed| parsed.tags());
@@ -267,13 +264,6 @@ pub fn plan_rename(source: &str, rename: &TagRename) -> Result<Vec<TagEdit>, &'s
         let Some(span) = rename.span(&tag.name) else {
             continue;
         };
-        if source[tag.range.end..]
-            .chars()
-            .next()
-            .is_some_and(is_combining_mark)
-        {
-            return Err("combining_mark");
-        }
         let range = name_start + span.start..name_start + span.end;
         if source[range.clone()] != *rename.to {
             edits.push(TagEdit {
@@ -804,12 +794,10 @@ mod tests {
     }
 
     #[test]
-    fn a_combining_mark_after_a_tag_leaves_the_note_alone() {
-        let rename = TagRename::new("cafe", "tea").unwrap();
-        assert_eq!(
-            plan_rename("#cafe\u{301} and #cafe\n", &rename),
-            Err("combining_mark")
-        );
+    fn nfd_bytes_outside_a_renamed_tag_stay_untouched() {
+        let source = "Before cafe\u{301} and #cafe\u{301} after cafe\u{301}.\n";
+        let renamed = rename(source, "café", "tea").unwrap();
+        assert_eq!(renamed, "Before cafe\u{301} and #tea after cafe\u{301}.\n");
     }
 
     #[test]

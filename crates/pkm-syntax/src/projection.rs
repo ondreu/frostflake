@@ -1,4 +1,5 @@
 use super::*;
+use unicode_normalization::char::is_combining_mark;
 
 pub(crate) struct Lines {
     starts: Vec<usize>,
@@ -404,12 +405,21 @@ impl Projection<'_> {
                     let previous = self.source[..start].chars().next_back();
                     let tag = &rest[1..];
                     let width = tag
-                        .find(|ch: char| !(ch.is_alphanumeric() || matches!(ch, '/' | '_' | '-')))
+                        .find(|ch: char| {
+                            !(ch.is_alphanumeric()
+                                || is_combining_mark(ch)
+                                || matches!(ch, '/' | '_' | '-'))
+                        })
                         .unwrap_or(tag.len());
                     let tag = tag[..width].trim_end_matches('/');
+                    // A slash makes a numeric nested tag such as 2026/12
+                    // valid, as Obsidian does; a bare number, including a
+                    // hyphenated date, is not a tag.
                     (previous.is_none_or(|ch| {
                         !ch.is_alphanumeric() && !matches!(ch, '_' | '#' | '\\' | '/')
-                    }) && tag.chars().any(|ch| ch.is_alphabetic() || ch == '_'))
+                    }) && tag
+                        .chars()
+                        .any(|ch| ch.is_alphabetic() || matches!(ch, '_' | '/')))
                     .then_some((Kind::Tag, tag.len() + 1))
                 }
                 '$' if self.dialect == Dialect::Note => {
