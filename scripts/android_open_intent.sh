@@ -37,10 +37,17 @@ from pathlib import Path
 manifest, activity, activity_dir = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 
 text = Path(manifest).read_text()
-if 'android:authorities="${applicationId}.open"' not in text:
-    provider = '''
+# Android collapses provider declarations that share a class name; this one
+# must be a distinct class so its .open authority is actually installed.
+text = re.sub(
+    r"\n\s*<provider\b(?:(?!</provider>).)*?\$\{applicationId\}\.open(?:(?!</provider>).)*?</provider>\s*",
+    "\n",
+    text,
+    flags=re.S,
+)
+provider = '''
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name=".FrostflakeOpenProvider"
             android:authorities="${applicationId}.open"
             android:exported="false"
             android:grantUriPermissions="true">
@@ -49,9 +56,9 @@ if 'android:authorities="${applicationId}.open"' not in text:
                 android:resource="@xml/frostflake_paths" />
         </provider>
 '''
-    if "</application>" not in text:
-        raise SystemExit("</application> not found in AndroidManifest.xml")
-    text = text.replace("</application>", provider + "    </application>", 1)
+if "</application>" not in text:
+    raise SystemExit("</application> not found in AndroidManifest.xml")
+text = text.replace("</application>", provider + "    </application>", 1)
 if 'android.intent.action.VIEW' not in text:
     # Android 11+ hides other apps from queryIntentActivities unless declared.
     queries = '''    <queries>
@@ -71,6 +78,16 @@ package = re.search(r"^package\s+([\w.]+)", source, re.MULTILINE)
 if not package:
     raise SystemExit("MainActivity.kt has no package line")
 package = package.group(1)
+
+provider_file = activity_dir / "FrostflakeOpenProvider.kt"
+provider_file.write_text(f'''package {package}
+
+import androidx.core.content.FileProvider
+
+/** The only provider that serves the cache copy of an attachment. A distinct
+ * class is needed because Android collapses providers with the same class. */
+class FrostflakeOpenProvider : FileProvider()
+''')
 
 bridge = activity_dir / "FrostflakeOpener.kt"
 bridge.write_text(f'''package {package}

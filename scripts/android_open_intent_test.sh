@@ -35,6 +35,9 @@ grep -q 'android:authorities="${applicationId}.open"' "$root/app/src/main/Androi
 grep -q 'android.support.FILE_PROVIDER_PATHS' "$root/app/src/main/AndroidManifest.xml"
 grep -q 'getUriForFile(activity, activity.packageName + ".open", copy)' \
   "$root/app/src/main/java/cz/frostflake/desktop/FrostflakeOpener.kt"
+grep -q 'android:name=".FrostflakeOpenProvider"' "$root/app/src/main/AndroidManifest.xml"
+grep -q 'class FrostflakeOpenProvider : FileProvider()' \
+  "$root/app/src/main/java/cz/frostflake/desktop/FrostflakeOpenProvider.kt"
 grep -q 'override fun onWebViewCreate' \
   "$root/app/src/main/java/cz/frostflake/desktop/MainActivity.kt"
 # The bridge must be idempotent.
