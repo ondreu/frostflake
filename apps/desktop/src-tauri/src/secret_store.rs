@@ -11,6 +11,16 @@ pub const KEYRING_SERVICE: &str = "frostflake";
 /// A safe message for the UI when the platform backend cannot be used.
 pub const UNAVAILABLE: &str = "The secret store is unavailable.";
 
+/// The Android helper class, as a JNI name. Keep this in sync with the package
+/// the helper script derives from `MainActivity.kt` and the app identifier.
+const CLASS: &str = "cz/frostflake/desktop/FrostflakeSecretStore";
+
+/// The name the app's class loader takes: the JNI name with dots.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn android_helper_class_name() -> String {
+    CLASS.replace('/', ".")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretError {
     Unavailable,
@@ -162,54 +172,101 @@ impl SecretStore for KeyringStore {
 
 #[cfg(target_os = "android")]
 mod android {
-    use super::{SecretError, SecretStore};
+    use std::sync::OnceLock;
+
     use jni::{
+        objects::{GlobalRef, JClass, JObject, JString, JValue, JValueOwned},
         JNIEnv, JavaVM,
-        objects::{JObject, JString, JValue, JValueOwned},
     };
 
-    /// Keep this in sync with the package the Android helper script derives
-    /// from `MainActivity.kt` and the app identifier `tauri.conf.json`.
-    const CLASS: &str = "cz/frostflake/desktop/FrostflakeSecretStore";
+    use super::{android_helper_class_name, SecretError, SecretStore};
+
+    /// The helper class, resolved once through the app's own class loader.
+    static HELPER: OnceLock<GlobalRef> = OnceLock::new();
 
     pub(super) struct AndroidSecretStore;
 
-    fn with_env<T>(
-        work: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T, SecretError>,
-    ) -> Result<T, SecretError> {
-        let raw = ndk_context::android_context();
-        let vm =
-            unsafe { JavaVM::from_raw(raw.vm().cast()) }.map_err(|_| SecretError::Unavailable)?;
-        let mut env = vm
-            .attach_current_thread()
-            .map_err(|_| SecretError::Unavailable)?;
-        let context = unsafe { JObject::from_raw(raw.context().cast()) };
-        let result = work(&mut env, &context);
-        if env.exception_check().unwrap_or(true) {
-            let _ = env.exception_clear();
-            Err(SecretError::Unavailable)
-        } else {
-            result
-        }
+    fn unavailable(step: &str) -> SecretError {
+        eprintln!("secret store: {step} failed");
+        SecretError::Unavailable
     }
 
-    fn check(env: &mut JNIEnv<'_>) -> Result<(), SecretError> {
+    fn check(env: &mut JNIEnv<'_>, step: &str) -> Result<(), SecretError> {
         if env.exception_check().unwrap_or(true) {
             let _ = env.exception_clear();
-            Err(SecretError::Unavailable)
+            Err(unavailable(step))
         } else {
             Ok(())
         }
     }
 
+    /// Loads the helper through the app's class loader. `FindClass` on a thread
+    /// attached from native code resolves through the system class loader,
+    /// which cannot see the app's own classes.
+    fn load_helper(env: &mut JNIEnv<'_>, context: &JObject<'_>) -> Result<GlobalRef, SecretError> {
+        let loader = env
+            .call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+            .map_err(|_| unavailable("getClassLoader"))?;
+        check(env, "getClassLoader")?;
+        let loader = match loader {
+            JValueOwned::Object(object) if !object.is_null() => object,
+            _ => return Err(unavailable("getClassLoader returned null")),
+        };
+        let name = android_helper_class_name();
+        let name = env
+            .new_string(name.as_str())
+            .map_err(|_| unavailable("class name"))?;
+        let loaded = env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&name)],
+            )
+            .map_err(|_| unavailable("loadClass"))?;
+        check(env, "loadClass")?;
+        let loaded = match loaded {
+            JValueOwned::Object(object) if !object.is_null() => object,
+            _ => return Err(unavailable("loadClass returned null")),
+        };
+        env.new_global_ref(&loaded)
+            .map_err(|_| unavailable("class reference"))
+    }
+
     fn class<'local>(
         env: &mut JNIEnv<'local>,
-    ) -> Result<jni::objects::JClass<'local>, SecretError> {
-        let class = env
-            .find_class(CLASS)
-            .map_err(|_| SecretError::Unavailable)?;
-        check(env)?;
-        Ok(class)
+        context: &JObject<'_>,
+    ) -> Result<JClass<'local>, SecretError> {
+        let global = match HELPER.get() {
+            Some(global) => global,
+            None => {
+                let loaded = load_helper(env, context)?;
+                let _ = HELPER.set(loaded);
+                HELPER.get().ok_or_else(|| unavailable("class cache"))?
+            }
+        };
+        let local = env
+            .new_local_ref(global.as_obj())
+            .map_err(|_| unavailable("class reference"))?;
+        Ok(JClass::from(local))
+    }
+
+    fn with_env<T>(
+        work: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T, SecretError>,
+    ) -> Result<T, SecretError> {
+        let raw = ndk_context::android_context();
+        let vm = unsafe { JavaVM::from_raw(raw.vm().cast()) }.map_err(|_| unavailable("JavaVM"))?;
+        let mut env = vm
+            .attach_current_thread()
+            .map_err(|_| unavailable("attach_current_thread"))?;
+        let context = unsafe { JObject::from_raw(raw.context().cast()) };
+        let result = work(&mut env, &context);
+        if env.exception_check().unwrap_or(true) {
+            let _ = env.exception_clear();
+            Err(unavailable("pending exception"))
+        } else {
+            result
+        }
     }
 
     impl SecretStore for AndroidSecretStore {
@@ -217,8 +274,8 @@ mod android {
             with_env(|env, context| {
                 let key = env
                     .new_string(format!("{vault}:{name}"))
-                    .map_err(|_| SecretError::Unavailable)?;
-                let class = class(env)?;
+                    .map_err(|_| unavailable("account name"))?;
+                let class = class(env, context)?;
                 let value = env
                     .call_static_method(
                         class,
@@ -226,14 +283,14 @@ mod android {
                         "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
                         &[JValue::Object(context), JValue::Object(&key)],
                     )
-                    .map_err(|_| SecretError::Unavailable)?;
-                check(env)?;
+                    .map_err(|_| unavailable("get"))?;
+                check(env, "get")?;
                 match value {
                     JValueOwned::Object(object) if !object.is_null() => {
                         let string = JString::from(object);
                         let value = env
                             .get_string(&string)
-                            .map_err(|_| SecretError::Unavailable)?;
+                            .map_err(|_| unavailable("secret text"))?;
                         Ok(Some(value.into()))
                     }
                     _ => Ok(None),
@@ -245,11 +302,11 @@ mod android {
             with_env(|env, context| {
                 let key = env
                     .new_string(format!("{vault}:{name}"))
-                    .map_err(|_| SecretError::Unavailable)?;
-                let value = env
+                    .map_err(|_| unavailable("account name"))?;
+                let secret = env
                     .new_string(value)
-                    .map_err(|_| SecretError::Unavailable)?;
-                let class = class(env)?;
+                    .map_err(|_| unavailable("secret text"))?;
+                let class = class(env, context)?;
                 env.call_static_method(
                     class,
                     "set",
@@ -257,11 +314,11 @@ mod android {
                     &[
                         JValue::Object(context),
                         JValue::Object(&key),
-                        JValue::Object(&value),
+                        JValue::Object(&secret),
                     ],
                 )
-                .map_err(|_| SecretError::Unavailable)?;
-                check(env)
+                .map_err(|_| unavailable("set"))?;
+                check(env, "set")
             })
         }
 
@@ -269,21 +326,20 @@ mod android {
             with_env(|env, context| {
                 let key = env
                     .new_string(format!("{vault}:{name}"))
-                    .map_err(|_| SecretError::Unavailable)?;
-                let class = class(env)?;
+                    .map_err(|_| unavailable("account name"))?;
+                let class = class(env, context)?;
                 env.call_static_method(
                     class,
                     "delete",
                     "(Landroid/content/Context;Ljava/lang/String;)V",
                     &[JValue::Object(context), JValue::Object(&key)],
                 )
-                .map_err(|_| SecretError::Unavailable)?;
-                check(env)
+                .map_err(|_| unavailable("delete"))?;
+                check(env, "delete")
             })
         }
     }
 }
-
 #[cfg(target_os = "android")]
 use android::AndroidSecretStore;
 
@@ -292,7 +348,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use super::{SecretError, SecretStore};
+    use super::{android_helper_class_name, SecretError, SecretStore};
 
     #[derive(Default)]
     struct MemoryStore {
@@ -342,6 +398,14 @@ mod tests {
         );
         store.delete("vault", "token").unwrap();
         assert_eq!(store.get("vault", "token").unwrap(), None);
+    }
+
+    #[test]
+    fn the_helper_class_is_named_for_the_class_loader() {
+        assert_eq!(
+            android_helper_class_name(),
+            "cz.frostflake.desktop.FrostflakeSecretStore"
+        );
     }
 
     #[test]
