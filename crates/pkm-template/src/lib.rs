@@ -109,7 +109,9 @@ impl<'a> Vars<'a> {
 
     /// The local date as `YYYY-MM-DD`.
     pub fn date(&self) -> String {
-        let LocalTime { year, month, day, .. } = self.now;
+        let LocalTime {
+            year, month, day, ..
+        } = self.now;
         format!("{year:04}-{month:02}-{day:02}")
     }
 
