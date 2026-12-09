@@ -998,3 +998,18 @@ garbage is rejected rather than accepted as a trust root.
 `scripts/check.sh` on `9e34e56` (the last code commit before this record)
 ended with `All checks passed.`, exit 0; `client_ca` 2/2 and the invalid-PEM
 unit 1/1 passed. The docs-only follow-up is checked again on its exact commit.
+
+## Attachments (open by type)
+
+Branch `claude/attachments-open`; design in [attachments.md](attachments.md).
+Runs in the session container (4 cores, Ubuntu 24.04, WebKitGTK 2.52 installed
+per AGENTS.md, tauri-driver 2.2.0).
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | `553404a` (code complete; later commits change Markdown and the desktop window scripts only): `All checks passed.`, exit 0. The final commit is rerun before the push. |
+| `scripts/web_checks.sh` (Chromium, `NODE_OPTIONS=--max-old-space-size=4096`) | `b1b5c8b`: exit 0. `pkm_web.wasm` 536,532 Brotli bytes (cap 540,000; 0 imports). `web_attachments.mjs` passed: PNG, BMP, GIF, WebP, JPEG and SVG embeds with nonzero natural size, `\|40` width, the SVG's script and `onload` not run, no request to the remote image's host, image view and full screen, JSON as text, CSV grid, docx download with exact bytes, every embed URL revoked after leaving the note. `web_server_mode.mjs` passed with the embed through the session's object URL; storage guard green. |
+| `scripts/desktop_checks.sh` | `b1b5c8b`: exit 0, every step. `desktop_attachments.mjs` passed: PNG embeds, a TIFF embed rendered through `decode_image` after the webview refused it (blob URL, 4×3, width 40), remote image as a link, explorer TIFF view, JSON text view, docx external action shown (not clicked), no page errors. |
+| Unit tests | In `check.sh`: `pkm-core` file kinds, `pkm-syntax` embed and image spans, `pkm-vault-fs` attachment reads, listing and `external_path` refusals (`..`, absolute, hidden, scope, directory, symlinks in and out), `pkm-image` conversions and budgets, desktop resolution and attachment link targets. |
+| Android APK with `scripts/android_open_intent.sh` | Not run: no Android SDK in the container. Commands for Iris in [attachments.md](attachments.md#not-verified). |
+| Windows open with default app | Not run (`\\?\` paths from `canonicalize` unchecked with the opener). |
