@@ -356,7 +356,7 @@ impl RecoveryStore {
     #[cfg(windows)]
     fn abandon(&self, prepared: Prepared, error: io::Error) -> VaultError {
         let id = prepared.id.clone();
-        match prepared.directory.remove_file(EXCHANGE) {
+        match remove_link(&prepared.directory) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => return VaultError::RecoveryRequired { id },
@@ -1109,6 +1109,28 @@ fn link_original(original: &File, identity: FileId, directory: &Dir) -> io::Resu
         ));
     }
     Ok(())
+}
+
+// Test seam: makes `remove_link` fail, for the calling thread only. Wine
+// refuses to delete the link while another handle holds the note without
+// delete sharing, but real NTFS allows it, so a held note cannot make the
+// removal fail on every platform.
+#[cfg(all(windows, test))]
+thread_local! {
+    static LINK_REMOVAL_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Removes the record's link to the note (`exchange.md`).
+#[cfg(windows)]
+fn remove_link(directory: &Dir) -> io::Result<()> {
+    #[cfg(test)]
+    if LINK_REMOVAL_REFUSED.with(std::cell::Cell::get) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "link removal refused by the test seam",
+        ));
+    }
+    directory.remove_file(EXCHANGE)
 }
 
 /// A file still held after the busy retries is reported as a refused save,
@@ -2181,8 +2203,6 @@ mod tests {
     #[test]
     fn windows_failed_move_with_a_held_link_leaves_a_reviewable_record()
     -> Result<(), Box<dyn std::error::Error>> {
-        // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE.
-        const SHARE_READ_WRITE: u32 = 1 | 2;
         let fixture = Fixture::new()?;
         let vault = fixture.open()?;
         let prepared = fixture.prepared(&vault)?;
@@ -2193,19 +2213,15 @@ mod tests {
         let (_, live) = read_entry(&directory, name)?;
         windows::hard_link(&live, &prepared.directory, OsStr::new(EXCHANGE))?;
         drop(live);
-        // Another process holds the note, so the link cannot be removed.
-        let holder = {
-            use std::os::windows::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new()
-                .read(true)
-                .share_mode(SHARE_READ_WRITE)
-                .open(fixture.vault.join(NAME))?
-        };
-
+        // The link cannot be removed. Wine refuses while another handle holds
+        // the note without delete sharing, but real NTFS (the CI windows job)
+        // allows it, so the seam stands in for the refusal.
         let busy = io::Error::from_raw_os_error(
             windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32,
         );
+        LINK_REMOVAL_REFUSED.with(|refused| refused.set(true));
         let error = vault.recovery.as_ref().unwrap().abandon(prepared, busy);
+        LINK_REMOVAL_REFUSED.with(|refused| refused.set(false));
         assert!(
             matches!(&error, VaultError::RecoveryRequired { id: reported } if *reported == id),
             "{error:?}"
@@ -2217,7 +2233,6 @@ mod tests {
         assert_eq!(report.status, RecoveryStatus::Prepared);
         assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, BASE);
         drop(vault);
-        drop(holder);
 
         let vault = fixture.open()?;
         vault.acknowledge_recovery(&report.id, &report.review_revision)?;
