@@ -85,8 +85,16 @@ impl Registry {
     /// the app made it). An existing entry keeps its ID, kind, and
     /// permission, so an app vault stays writable.
     pub fn remember(&self, path: &Path, name: &str, kind: VaultKind) -> io::Result<KnownVault> {
+        // One folder is one vault whichever spelling of its path reaches it:
+        // on Android /data/user/0/... and /data/data/... are the same folder.
+        // Resolve links before comparing and before saving the location, so
+        // an older entry is found instead of being added again.
+        let path = canonical(path);
         let mut vaults = self.list();
-        let entry = match vaults.iter_mut().find(|vault| vault.location == path) {
+        let entry = match vaults
+            .iter_mut()
+            .find(|vault| canonical(&vault.location) == path)
+        {
             Some(known) => {
                 known.last_opened = now();
                 known.clone()
@@ -98,7 +106,7 @@ impl Registry {
                     kind,
                     writable: kind == VaultKind::App,
                     last_opened: now(),
-                    location: path.to_path_buf(),
+                    location: path.clone(),
                 };
                 vaults.push(known.clone());
                 known
@@ -110,10 +118,11 @@ impl Registry {
 
     /// Forgets `path` (the folder itself is not touched).
     pub fn forget(&self, path: &Path) -> io::Result<()> {
+        let path = canonical(path);
         let vaults: Vec<KnownVault> = self
             .list()
             .into_iter()
-            .filter(|v| v.location != path)
+            .filter(|v| canonical(&v.location) != path)
             .collect();
         self.save(&vaults)
     }
@@ -131,6 +140,12 @@ impl Registry {
             .sync_all()?;
         fs::rename(&staged, self.dir.join(FILE))
     }
+}
+
+/// The path with every symlink resolved; a path that no longer exists stays
+/// as given, so a stale entry still matches its own spelling.
+fn canonical(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Makes `folder` ready to be a new vault: created when missing, refused
@@ -193,6 +208,30 @@ mod tests {
         // A damaged file reads as no vaults and is replaced on the next save.
         fs::write(dir.path().join("config").join(FILE), "{").unwrap();
         assert!(registry.list().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_folder_through_two_path_spellings_keeps_one_entry() {
+        use std::os::unix::fs::symlink;
+
+        // Android reaches the app's folder as /data/user/0/... and as
+        // /data/data/..., one a symlink to the other. One folder must stay
+        // one vault with one ID whichever spelling opens it.
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real/vaults/Verify");
+        fs::create_dir_all(&real).unwrap();
+        symlink(dir.path().join("real"), dir.path().join("linked")).unwrap();
+
+        let registry = Registry::new(dir.path().join("config"));
+        let created = registry
+            .remember(&dir.path().join("real/vaults/Verify"), "Verify", VaultKind::App)
+            .unwrap();
+        let opened = registry
+            .remember(&dir.path().join("linked/vaults/Verify"), "Verify", VaultKind::App)
+            .unwrap();
+        assert_eq!(created.id, opened.id);
+        assert_eq!(registry.list().len(), 1);
     }
 
     #[test]
