@@ -127,7 +127,10 @@ try {
   // The dock: Home, Tasks (the web host lists tasks), and Agent; Inbox and
   // Daily are not in the phone dock yet.
   const dock = page.getByRole("navigation", { name: "Main" });
-  assert.deepEqual(await dock.getByRole("button").allTextContents(), ["Home", "Tasks", "Agent"]);
+  // The Tasks item gains its open-task count once the tasks load, so the
+  // labels are compared without it.
+  assert.deepEqual((await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, "")),
+    ["Home", "Tasks", "Agent"]);
   await dock.getByRole("button", { name: "Agent" }).click();
   await page.getByText("Agents connect over MCP (coming)").waitFor();
   assert.equal(await dock.getByRole("button", { name: "Agent" }).getAttribute("aria-current"), "page");
