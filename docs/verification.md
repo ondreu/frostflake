@@ -1245,3 +1245,11 @@ and a UI note link for `doc.docx`: the exact text `[[doc.docx]]` in
 `Smoke.md` showed "No file named “doc.docx” yet." even though the explorer
 opened the file. That link-resolution observation is left for the coding
 session.
+
+## Capture, object types, Android vault id (December 9, 2026)
+
+| Change | Commit | Result |
+| --- | --- | --- |
+| MCP `capture` | `f1ef93d` | `check.sh` and `web_checks.sh` exit 0 on that commit; `pkm-mcp` tests 30 passed; MCP smoke (plain, batch, recovery) passed |
+| Object types core | `b90b8a7` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on the pre-rebase commit (rebased only over the SVG banner) |
+| Android vault id | `0e379bc` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; emulator: create, pair, restart, reopen from Recent vaults with one entry (Iris) |
