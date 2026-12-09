@@ -154,7 +154,10 @@ function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>
 }
 
 function sessionHost(coreModule: Core, readOnly: boolean): NoteHost {
-  const host = browserHost(coreModule, session.store);
+  const host = browserHost(coreModule, session.store, () => {}, {
+    objectUrl: (path, type) => session.objectUrl(path, type),
+    releaseUrl: (url) => session.releaseUrl(url),
+  });
   return {
     ...host,
     async capabilities() {

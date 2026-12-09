@@ -431,6 +431,11 @@ export class ServerSession {
     return url;
   }
 
+  /** Revokes one URL from `objectUrl` now, rather than when the session ends. */
+  releaseUrl(url: string) {
+    if (this.urls.delete(url)) URL.revokeObjectURL(url);
+  }
+
   /**
    * Ends the session from this tab. With unsent edits it refuses unless
    * `force` is set, so the host can ask first (design section 5).

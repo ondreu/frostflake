@@ -1,4 +1,4 @@
-import { folderPage, type CommandError, type NoteHost, type Snapshot } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type FileKind, type NoteHost, type Snapshot } from "../../../packages/ui/src/host.ts";
 import type { Core } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -26,8 +26,46 @@ function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
   return { path, source, revision };
 }
 
+/**
+ * Blob URLs for attachments in server mode, where the session's store is
+ * in memory and its URLs are revoked when the session ends.
+ */
+export type AttachmentSource = {
+  objectUrl?: (path: string, type: string) => Promise<string | null>;
+  releaseUrl?: (url: string) => void;
+};
+
+/** Largest attachment the browser loads into a blob URL, as the desktop does. */
+const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+/** Largest text file shown read-only, as the desktop does. */
+const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+/** How long a download's or a tab's blob URL lives: long enough for the browser to start it. */
+const RELEASE_AFTER_MS = 60_000;
+
 /** A note host backed by browser storage and the shared core compiled to WebAssembly. */
-export function browserHost(core: Core, store: NoteStore, onWrite: () => void = () => {}): NoteHost {
+export function browserHost(
+  core: Core, store: NoteStore, onWrite: () => void = () => {}, attachments: AttachmentSource = {},
+): NoteHost {
+  /** Download URLs not yet released; all are revoked when the page goes away. */
+  const downloads = new Set<string>();
+  let listening = false;
+  const releaseDownload = (url: string) => {
+    if (downloads.delete(url)) (attachments.releaseUrl ?? URL.revokeObjectURL)(url);
+  };
+  /** A blob URL and its release: idempotent, so a second release is a no-op. */
+  const holdUrl = (url: string, release: (url: string) => void): AttachmentUrl => {
+    let released = false;
+    return {
+      url,
+      release() {
+        if (released) return;
+        released = true;
+        release(url);
+      },
+    };
+  };
+  const revokeUrl = (url: string) => URL.revokeObjectURL(url);
+  const notFound = (path: string) => failed("not_found", `${path} is not in this vault.`);
   /**
    * The file an orphan copy's note was probably renamed or moved to. Files
    * with the copy's extension outside hidden folders are read (at most
@@ -105,6 +143,72 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
     async listFolder(folder) {
       return folderPage(await store.list(), folder);
     },
+    async fileKind(path) {
+      const bytes = await store.readBytes(path);
+      if (!bytes) throw notFound(path);
+      return core.fileKind(path, bytes.subarray(0, 512));
+    },
+    async attachmentUrl(path, mime) {
+      if (attachments.objectUrl) {
+        const url = await attachments.objectUrl(path, mime);
+        if (!url) throw notFound(path);
+        return holdUrl(url, attachments.releaseUrl ?? revokeUrl);
+      }
+      const bytes = await store.readBytes(path);
+      if (!bytes) throw notFound(path);
+      if (bytes.length > MAX_ATTACHMENT_BYTES) {
+        throw failed("too_large", "This file is larger than 64 MiB, so it is not shown.");
+      }
+      const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime }));
+      return holdUrl(url, revokeUrl);
+    },
+    // Browsers show only the images they decode natively.
+    async convertImage() {
+      return null;
+    },
+    async readText(path) {
+      const bytes = await store.readBytes(path);
+      if (!bytes) throw notFound(path);
+      if (bytes.length > MAX_TEXT_BYTES) throw failed("too_large", "This file is larger than 2 MiB, so it is not shown.");
+      if (bytes.includes(0)) throw failed("not_text", "This file is not text.");
+      try {
+        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      } catch {
+        throw failed("not_text", "This file is not UTF-8 text.");
+      }
+    },
+    async openExternal(path) {
+      const bytes = await store.readBytes(path);
+      if (!bytes) throw notFound(path);
+      const kind: FileKind = core.fileKind(path, bytes.subarray(0, 512));
+      // Only images, PDFs, and media keep their type; everything else downloads as bytes.
+      const type = kind.kind === "pdf" ? "application/pdf"
+        : kind.kind === "image" || kind.kind === "media" ? kind.mime : "application/octet-stream";
+      // In server mode the session makes the URL, so a wipe revokes it too.
+      const url = attachments.objectUrl
+        ? await attachments.objectUrl(path, type)
+        : URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
+      if (!url) throw notFound(path);
+      if (!listening) {
+        listening = true;
+        window.addEventListener("pagehide", () => {
+          for (const pending of downloads) (attachments.releaseUrl ?? URL.revokeObjectURL)(pending);
+          downloads.clear();
+        });
+      }
+      downloads.add(url);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = path.split("/").pop() ?? "download";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => releaseDownload(url), RELEASE_AFTER_MS);
+      return "downloaded";
+    },
+    openExternalLabel: "Download",
+    canOpenInTab: true,
+    revealInFolder: null,
     async properties(source) {
       return core.properties(source);
     },
@@ -115,7 +219,13 @@ export function browserHost(core: Core, store: NoteStore, onWrite: () => void = 
       return core.planCellEdit(source, row, column, value);
     },
     async resolveLink(source, target) {
-      return core.resolveLink(await this.listPaths(), source, target);
+      // Attachments (images, PDFs, media, text) are link targets too.
+      const name = target.split("#")[0];
+      const attachment = ["image", "pdf", "media", "text"].includes(kindFromName(name).kind);
+      const paths = attachment
+        ? (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")))
+        : await this.listPaths();
+      return core.resolveLink(paths, source, target);
     },
     async listConflicts() {
       const paths = await store.list();

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { MermaidDiagram } from "./mermaid-view";
 import { ArtefactFrame } from "./artefact-view";
 import { FullScreen } from "./fullscreen";
-import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { AttachmentImage } from "./attachments";
+import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
+import { errorMessage, type FileKind, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
 import { PropertiesCard } from "./properties";
 import {
   applyPatch, dateLink, relativeDate, lineEnding, safeHref, sessionPatch, taskToggle, utf8Length, visible,
@@ -81,6 +83,96 @@ function locate(source: string, base: string, near: number): number | null {
     if (best === null || Math.abs(at - near) < Math.abs(best - near)) best = at;
   }
   return best;
+}
+
+/** A vault image's file, confirmed by the core: its MIME type, or "missing" when it is not an image. */
+function useImageFile(host: NoteHost, path: string | null): { mime: string } | "missing" | null {
+  const [state, setState] = useState<{ mime: string } | "missing" | null>(null);
+  useEffect(() => {
+    let live = true;
+    setState(null);
+    if (!path) {
+      setState("missing");
+      return;
+    }
+    host.fileKind(path).then((kind: FileKind) => {
+      if (live) setState(kind.kind === "image" ? { mime: kind.mime } : "missing");
+    }, () => {
+      if (live) setState("missing");
+    });
+    return () => { live = false; };
+  }, [host, path]);
+  return state;
+}
+
+/** A Markdown image: a vault image shown inline, a web image named but not loaded, or alt text. */
+function MarkdownImage({ host, from, src, alt, open }: {
+  host: NoteHost;
+  /** The note's path; relative image paths start here. */
+  from: string;
+  src: string;
+  alt: string;
+  open: (path: string) => void;
+}) {
+  const path = isRemoteSource(src) || hasScheme(src) ? null : imageSrcToVaultPath(from, src);
+  const image = useImageFile(host, path);
+  if (isRemoteSource(src)) {
+    // Remote images are never fetched: the link opens the address in a new tab.
+    const href = safeHref(src);
+    return (
+      <span className="att-remote">
+        {alt}
+        {href && <>{" "}<a href={href} target="_blank" rel="noreferrer noopener">{alt || href}</a></>}
+      </span>
+    );
+  }
+  if (hasScheme(src)) return <span className="link-local">{alt}</span>;
+  if (!path) return <span className="att-missing">{alt || src}</span>;
+  if (image === null) return <span className="att-pending">{alt}</span>;
+  if (image === "missing") return <span className="att-missing">{alt || path}</span>;
+  return <AttachmentImage host={host} path={path} mime={image.mime} alt={alt}
+    className="att-markdown" onActivate={() => open(path)} />;
+}
+
+/** An embed (`![[target]]`): an image shown inline; anything else as the link it was before. */
+function EmbedSpan({ host, from, target, label, width, height, follow, open }: {
+  host: NoteHost;
+  from: string;
+  target: string;
+  label: string;
+  width?: number;
+  height?: number;
+  follow: (target: string) => void;
+  open: (path: string) => void;
+}) {
+  const [found, setFound] = useState<{ path: string; mime: string } | "missing" | "other" | null>(null);
+  useEffect(() => {
+    let live = true;
+    setFound(null);
+    host.resolveLink(from, target).then(async (link) => {
+      if (!live) return;
+      if (!link) {
+        setFound("missing");
+        return;
+      }
+      if (!isImageName(link.path)) {
+        setFound("other");
+        return;
+      }
+      const kind = await host.fileKind(link.path).catch(() => null);
+      if (live) setFound(kind?.kind === "image" ? { path: link.path, mime: kind.mime } : "other");
+    }, () => {
+      if (live) setFound("missing");
+    });
+    return () => { live = false; };
+  }, [host, from, target]);
+  if (found === null) return <span className="att-pending">{label}</span>;
+  if (found === "missing") return <span className="att-missing">{target}</span>;
+  if (found === "other") {
+    return <>!<button type="button" className="wikilink" title={target} onClick={() => follow(target)}>{label}</button></>;
+  }
+  return <AttachmentImage host={host} path={found.path} mime={found.mime} alt={label} width={width} height={height}
+    className="att-embed" onActivate={() => open(found.path)} />;
 }
 
 /**
@@ -574,9 +666,15 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
             </button>
           );
         }
-        // Temporary: minimal rendering until the embed and image views land.
-        case "embed": return <span key={index} className="wikilink">!{node.label}</span>;
-        case "image": return <span key={index} className="link-local" title={node.src}>{node.alt}</span>;
+        case "embed": return (
+          <EmbedSpan key={index} host={host} from={note.path} target={node.target} label={node.label}
+            width={node.width} height={node.height} follow={(target) => void follow(target)}
+            open={(path) => openPath(path)} />
+        );
+        case "image": return (
+          <MarkdownImage key={index} host={host} from={note.path} src={node.src} alt={node.alt}
+            open={(path) => openPath(path)} />
+        );
         case "link": {
           const href = safeHref(node.href);
           return href

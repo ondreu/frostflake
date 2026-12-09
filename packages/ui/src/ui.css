@@ -689,3 +689,7 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .server-devices .device-name { font-weight: 600; }
 .sync-server-setup { margin-top: 18px; border-top: 1px solid var(--line-2); padding-top: 12px; }
 .sync-server-setup summary { cursor: pointer; font-weight: 600; }
+
+/* Attachments: keep images inside their column; text blocks scroll sideways. */
+.att-image { max-width: 100%; height: auto; }
+.att-text { overflow: auto; margin: 0; }

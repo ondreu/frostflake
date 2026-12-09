@@ -1,5 +1,29 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BaseResult, ConflictCopy, ConflictComparison, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
+import { appPlatform } from "./tauri-vaults";
+
+/** Whether the running build is Android; known once the platform is read (at start, before the editor). */
+let mobile = false;
+void appPlatform().then((platform) => { mobile = platform.mobile; }, () => {});
+
+/** A blob URL for bytes the native side read, released once (idempotent). */
+function blobUrl(bytes: ArrayBuffer, type: string): AttachmentUrl {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  let released = false;
+  return {
+    url,
+    release() {
+      if (released) return;
+      released = true;
+      URL.revokeObjectURL(url);
+    },
+  };
+}
+
+/** The "command missing" failure from Tauri, as opposed to the command's own errors. */
+function isMissingCommand(error: unknown): boolean {
+  return /not found|unknown command/i.test(String(error));
+}
 
 export const tauriHost: NoteHost = {
   async capabilities() {
@@ -77,6 +101,38 @@ export const tauriHost: NoteHost = {
     const plan = JSON.parse(await invoke<string>("plan_cell_edit", { source, row, column, value }));
     if (plan?.error) throw { message: plan.error };
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+  fileKind: (path) => invoke<FileKind>("file_kind", { path }),
+  async attachmentUrl(path, mime) {
+    const bytes = await invoke<ArrayBuffer>("read_attachment", { path });
+    return blobUrl(bytes, mime);
+  },
+  async convertImage(path) {
+    try {
+      return blobUrl(await invoke<ArrayBuffer>("decode_image", { path }), "image/png");
+    } catch (error) {
+      if (isMissingCommand(error)) return null;
+      throw error;
+    }
+  },
+  readText: (path) => invoke<string>("read_text", { path }),
+  async openExternal(path) {
+    const result = await invoke<{ how: "opened" } | { how: "android"; path: string; mime: string }>("open_external", { path });
+    if (result.how !== "android") return "opened";
+    // Android has no default app to open here: the app's bridge starts an ACTION_VIEW intent.
+    const bridge = (window as unknown as { FrostflakeOpener?: { open: (path: string, mime: string) => boolean } }).FrostflakeOpener;
+    if (!bridge) throw { kind: "failed", code: "no_opener", message: "This device cannot open files from Frostflake." };
+    if (bridge.open(result.path, result.mime) === false) {
+      throw { kind: "failed", code: "no_app", message: "No app on this device opens this file type." };
+    }
+    return "opened";
+  },
+  get openExternalLabel() {
+    return mobile ? "Open with another app" : "Open with default app";
+  },
+  canOpenInTab: false,
+  get revealInFolder() {
+    return mobile ? null : (path: string) => invoke<null>("reveal_in_folder", { path }).then(() => undefined);
   },
   async planPropertyEdit(source, edit) {
     let json: string;
