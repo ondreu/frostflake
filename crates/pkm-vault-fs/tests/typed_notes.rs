@@ -208,6 +208,7 @@ fn a_folder_named_like_a_missing_one_is_not_duplicated() {
     assert_eq!(snapshot(fixture.root.path()), before);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_typed_create_does_not_follow_a_symlinked_folder() {
     let fixture = fixture();

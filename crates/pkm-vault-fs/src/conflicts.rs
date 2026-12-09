@@ -407,6 +407,8 @@ fn replace_checked(
     staged
         .as_file()
         .set_permissions(original.metadata()?.permissions())?;
+    // Windows cannot rename over a file this process holds open.
+    drop(original);
     durable::sync_file(staged.as_file(), "staged_file")?;
     current(directory)?;
     staged.replace(name)?;

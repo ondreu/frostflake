@@ -24,8 +24,8 @@ use crate::{
 const REASON: Option<&str> = Some("sync");
 
 /// What identifies a file's bytes without reading them: its size and
-/// modification time, and on Unix its inode and change time, which no
-/// ordinary tool can set back.
+/// modification time, and on Unix its inode and change time, on Windows its
+/// file ID and NTFS change time, which no ordinary tool can set back.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp {
     len: u64,
@@ -34,6 +34,8 @@ pub(crate) struct Stamp {
     inode: u64,
     #[cfg(unix)]
     changed: (i64, i64),
+    #[cfg(windows)]
+    identity: Option<(crate::windows::FileId, i64)>,
 }
 
 impl Stamp {
@@ -45,9 +47,43 @@ impl Stamp {
         inode: u64::MAX,
         #[cfg(unix)]
         changed: (i64::MIN, i64::MIN),
+        #[cfg(windows)]
+        identity: None,
     };
 
-    pub(crate) fn of(metadata: &cap_std::fs::Metadata) -> Self {
+    /// The stamp of the file `name` in `directory`, without following a
+    /// link. Windows metadata from a path has no change time, so there the
+    /// file is opened (as `symlink_metadata` does there anyway).
+    pub(crate) fn read(directory: &Dir, name: &str) -> io::Result<Self> {
+        #[cfg(windows)]
+        {
+            let file = directory.open_with(
+                name,
+                OpenOptions::new().read(true).follow(FollowSymlinks::No),
+            )?;
+            Self::of_file(&file)
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(Self::of(&directory.symlink_metadata(name)?))
+        }
+    }
+
+    /// The stamp of an open file.
+    pub(crate) fn of_file(file: &File) -> io::Result<Self> {
+        #[cfg(windows)]
+        {
+            let mut stamp = Self::of(&file.metadata()?);
+            stamp.identity = Some(crate::windows::identity(file)?);
+            Ok(stamp)
+        }
+        #[cfg(not(windows))]
+        {
+            Ok(Self::of(&file.metadata()?))
+        }
+    }
+
+    fn of(metadata: &cap_std::fs::Metadata) -> Self {
         #[cfg(unix)]
         use cap_std::fs::MetadataExt;
         Self {
@@ -57,6 +93,8 @@ impl Stamp {
             inode: metadata.ino(),
             #[cfg(unix)]
             changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(windows)]
+            identity: None,
         }
     }
 }
@@ -142,7 +180,7 @@ impl Vault {
                     self.sync_walk(&entry.open_dir()?, &path, previous, seen, limit, oversized)?;
                 }
             } else if kind.is_file() && self.access.can_read(&path) {
-                let stamp = Stamp::of(&directory.symlink_metadata(name)?);
+                let stamp = Stamp::read(directory, name)?;
                 if stamp.len > limit {
                     oversized.push((path, stamp.len));
                     continue;
@@ -154,7 +192,7 @@ impl Vault {
                         let revision = Revision::of(&bytes);
                         // A file that changed while it was read is read
                         // again next time: its revision is not kept.
-                        let after = Stamp::of(&file.metadata()?);
+                        let after = Stamp::of_file(&file)?;
                         let kept = if after == stamp { stamp } else { Stamp::NEVER };
                         seen.insert(path, (kept, revision));
                         continue;
@@ -252,6 +290,8 @@ impl Vault {
                 staged
                     .as_file()
                     .set_permissions(original.metadata()?.permissions())?;
+                // Windows cannot rename over a file this process holds open.
+                drop(original);
                 durable::sync_file(staged.as_file(), "staged_file")?;
                 check(&directory)?;
                 staged.replace(name)?;

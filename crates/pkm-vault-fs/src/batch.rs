@@ -14,6 +14,7 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
 };
+#[cfg(not(windows))]
 use cap_tempfile::TempDir;
 use pkm_core::{EditError, Note, Revision};
 use schemars::JsonSchema;
@@ -1230,12 +1231,25 @@ impl Vault {
                     });
                 }
                 let (directory, name) = self.note_location(Path::new(path))?;
-                let temp = TempDir::new_in(&directory)?;
-                let mut file = temp.create("note")?;
-                file.write_all(note.source().as_bytes())?;
-                crate::durable::sync_file(&file, "created_file")?;
-                drop(file);
-                temp.hard_link("note", &directory, name)?;
+                // Windows (and FAT-family volumes) may have no hard links:
+                // there the note is staged under a hidden name and given
+                // its name with a rename that never replaces.
+                #[cfg(windows)]
+                {
+                    let mut staged = crate::staging::StagedFile::new_named(&directory)?;
+                    staged.write_all(note.source().as_bytes())?;
+                    crate::durable::sync_file(staged.as_file(), "created_file")?;
+                    staged.commit_new(name)?;
+                }
+                #[cfg(not(windows))]
+                {
+                    let temp = TempDir::new_in(&directory)?;
+                    let mut file = temp.create("note")?;
+                    file.write_all(note.source().as_bytes())?;
+                    crate::durable::sync_file(&file, "created_file")?;
+                    drop(file);
+                    temp.hard_link("note", &directory, name)?;
+                }
                 crate::durable::sync_directory_after(&directory, "created_directory")?;
             }
             Prepared::Edit {

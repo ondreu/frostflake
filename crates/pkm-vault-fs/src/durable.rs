@@ -63,8 +63,17 @@ pub(crate) fn sync_file(file: &File, point: &'static str) -> io::Result<()> {
 }
 
 /// Syncs a directory after a rename or link that is already visible.
+///
+/// Windows cannot flush a directory handle opened for reading; there every
+/// rename that makes a change visible is a write-through `MoveFileExW`
+/// (see `windows.rs`), so only the test injection point remains.
 pub(crate) fn sync_directory_after(directory: &Dir, point: &'static str) -> io::Result<()> {
-    injected(point)
-        .and_then(|()| directory.open(".")?.sync_all())
-        .map_err(|error| io::Error::new(error.kind(), SyncFailed(error.to_string())))
+    #[cfg(windows)]
+    let synced = {
+        let _ = directory;
+        injected(point)
+    };
+    #[cfg(not(windows))]
+    let synced = injected(point).and_then(|()| directory.open(".")?.sync_all());
+    synced.map_err(|error| io::Error::new(error.kind(), SyncFailed(error.to_string())))
 }

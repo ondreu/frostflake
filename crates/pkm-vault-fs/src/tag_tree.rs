@@ -37,7 +37,7 @@ impl Vault {
             "",
             &self.access,
             &mut |directory, name, path| {
-                let stamp = Stamp::of(&directory.symlink_metadata(name)?);
+                let stamp = Stamp::read(directory, name)?;
                 if let Some((known, tags)) = cache.get(path)
                     && *known == stamp
                 {
@@ -61,7 +61,7 @@ impl Vault {
                 };
                 let tags: Arc<[String]> = pkm_retrieval::metadata::tags(note.source()).into();
                 // A note that changed while it was read is read again next time.
-                let after = Stamp::of(&file.metadata()?);
+                let after = Stamp::of_file(&file)?;
                 let kept = if after == stamp { stamp } else { Stamp::NEVER };
                 cache.insert(path.to_owned(), (kept, Arc::clone(&tags)));
                 visited.push(tags);

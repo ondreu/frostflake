@@ -314,6 +314,11 @@ impl AuditSink for FileAuditLog {
 
 /// Reads every whole record of a log; a torn last line is ignored.
 pub fn read_audit_log(path: &Path) -> io::Result<Vec<AuditRecord>> {
+    // On Windows the writer's `LockFileEx` lock is mandatory: a read during
+    // an append fails with a lock violation until the append is done.
+    #[cfg(windows)]
+    let text = crate::windows::retry_busy(|| fs::read_to_string(path))?;
+    #[cfg(not(windows))]
     let text = fs::read_to_string(path)?;
     Ok(text
         .lines()

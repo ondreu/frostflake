@@ -21,6 +21,8 @@ mod attachments;
 mod audit;
 mod bases;
 mod batch;
+#[cfg(any(windows, test))]
+mod busy;
 mod canvases;
 mod check;
 mod conflicts;
@@ -49,6 +51,8 @@ mod typed;
 pub use sync_replica::SyncListing;
 mod tasks;
 mod vector_store;
+#[cfg(windows)]
+mod windows;
 pub use access::FolderScope;
 pub use app_vaults::{remove_vault, vault_location, vault_name, vault_path, vaults_root};
 pub use audit::{
@@ -549,6 +553,8 @@ impl Vault {
         let edited = note.apply_edit(expected_revision, range, replacement)?;
         if edited != note {
             let staged = stage_note(&directory, &edited, &original)?;
+            // Windows cannot rename over a file this process holds open.
+            drop(original);
             crash_point("staged");
             commit_note(staged, &directory, name, expected_revision)?;
         }
@@ -646,6 +652,8 @@ fn stage_note<'dir>(
     linux_metadata::copy(original, staged.as_file(), permissions)?;
     #[cfg(not(target_os = "linux"))]
     staged.as_file().set_permissions(permissions)?;
+    #[cfg(windows)]
+    windows::copy_metadata(original, staged.as_file())?;
     durable::sync_file(staged.as_file(), "staged_file")?;
     Ok(staged)
 }
@@ -672,6 +680,10 @@ fn commit_note(
     }
     #[cfg(target_os = "linux")]
     linux_metadata::verify(&current_file, staged.as_file())?;
+    #[cfg(windows)]
+    windows::verify(&current_file, staged.as_file())?;
+    // Windows cannot rename over a file this process holds open.
+    drop(current_file);
     staged.replace(name)?;
     durable::sync_directory_after(directory, "note_directory")?;
     Ok(())
@@ -722,6 +734,8 @@ mod tests {
         let (original, file) = load_note(&directory, name)?;
         let revised = original.apply_edit(original.revision(), 0..0, "proposed ")?;
         let staged = stage_note(&directory, &revised, &file)?;
+        // Windows refuses a rename over a file still open here.
+        drop(file);
 
         let outside_save = fixture.path().join("outside-save.tmp");
         fs::write(&outside_save, "edited externally")?;
