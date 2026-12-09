@@ -1,0 +1,346 @@
+//! Reads of attachments: vault files that are not notes (images, PDFs, media,
+//! office files, and other text or binary files). Every read is validated the
+//! same way, and nothing here writes.
+
+use std::{
+    io::Read,
+    path::{Component, Path, PathBuf},
+};
+
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, File, OpenOptions};
+use pkm_core::file_kind::{FileKind, SNIFF_LEN, classify};
+
+use crate::{Vault, VaultError};
+
+/// The segments of a vault-relative path that names a file: relative, made of
+/// normal components only, with no empty, `.`, `..`, or hidden segment, and
+/// no backslash or NUL.
+fn segments(path: &str) -> Result<Vec<&str>, VaultError> {
+    if path.is_empty() || path.contains(['\\', '\0']) {
+        return Err(VaultError::InvalidNotePath);
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    for segment in &segments {
+        if segment.is_empty() || *segment == "." || *segment == ".." || segment.starts_with('.') {
+            return Err(VaultError::InvalidNotePath);
+        }
+    }
+    if !Path::new(path)
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(VaultError::InvalidNotePath);
+    }
+    Ok(segments)
+}
+
+/// Opens a folder of the vault without following a symbolic link. A link, or
+/// anything else that is not a folder, is `InvalidNotePath`.
+fn open_folder(directory: &Dir, name: &str) -> Result<Dir, VaultError> {
+    if !directory.symlink_metadata(name)?.is_dir() {
+        return Err(VaultError::InvalidNotePath);
+    }
+    Ok(directory.open_dir_nofollow(name)?)
+}
+
+impl Vault {
+    /// Opens the attachment at `path` for reading: the path is validated, the
+    /// folder scope is checked before any file is touched, and the file must
+    /// be a regular file reached without following a symbolic link.
+    fn open_attachment(&self, path: &str) -> Result<File, VaultError> {
+        let segments = segments(path)?;
+        self.check_read(Path::new(path))?;
+        let Some((name, folders)) = segments.split_last() else {
+            return Err(VaultError::InvalidNotePath);
+        };
+        let mut directory = self.root.try_clone()?;
+        for folder in folders {
+            directory = open_folder(&directory, folder)?;
+        }
+        if !directory.symlink_metadata(name)?.is_file() {
+            return Err(VaultError::NotRegularFile);
+        }
+        let file = directory.open_with(
+            name,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        )?;
+        if !file.metadata()?.is_file() {
+            return Err(VaultError::NotRegularFile);
+        }
+        Ok(file)
+    }
+
+    /// The kind of an attachment, from its name and its first bytes (at most
+    /// [`SNIFF_LEN`] are read).
+    pub fn file_kind(&self, path: &str) -> Result<FileKind, VaultError> {
+        let file = self.open_attachment(path)?;
+        let mut head = Vec::with_capacity(SNIFF_LEN);
+        file.take(SNIFF_LEN as u64).read_to_end(&mut head)?;
+        Ok(classify(path, &head))
+    }
+
+    /// The exact bytes of an attachment. A file larger than `max_bytes` is
+    /// `TooLarge` and nothing is returned.
+    pub fn read_attachment(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, VaultError> {
+        let mut file = self.open_attachment(path)?;
+        let size = file.metadata()?.len();
+        if size > max_bytes {
+            return Err(VaultError::TooLarge {
+                size,
+                limit: max_bytes,
+            });
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+        // Read one byte past the limit: a file that grew since the metadata
+        // call is still refused.
+        file.by_ref()
+            .take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        let read = bytes.len() as u64;
+        if read > max_bytes {
+            return Err(VaultError::TooLarge {
+                size: read,
+                limit: max_bytes,
+            });
+        }
+        Ok(bytes)
+    }
+
+    /// The text of an attachment, with a byte order mark kept. Bytes that are
+    /// not UTF-8 are `NotText`; a file over `max_bytes` is `TooLarge`.
+    pub fn read_text(&self, path: &str, max_bytes: u64) -> Result<String, VaultError> {
+        let bytes = self.read_attachment(path, max_bytes)?;
+        String::from_utf8(bytes).map_err(|_| VaultError::NotText)
+    }
+
+    /// Every visible regular file this client may read, as vault-relative
+    /// paths sorted by path: the candidates for an attachment link. Hidden
+    /// entries are skipped; nothing is opened.
+    pub fn list_files(&self) -> Result<Vec<String>, VaultError> {
+        let mut paths = Vec::new();
+        crate::search::visit_files(&self.root, "", &self.access, false, &mut |_, _, path| {
+            paths.push(path.to_owned());
+            Ok(())
+        })?;
+        paths.sort();
+        Ok(paths)
+    }
+
+    /// The absolute path of an attachment, for the operating system to open
+    /// with its default application. The file must lie inside the vault and
+    /// inside this client's read scope, and its canonical path must stay inside
+    /// the canonical vault root, so a link out of the vault never resolves.
+    pub fn external_path(&self, path: &str) -> Result<PathBuf, VaultError> {
+        // Validates the path, the scope, and that the file is a regular file
+        // reached without links.
+        drop(self.open_attachment(path)?);
+        let file = std::fs::canonicalize(self.root_path.join(path))?;
+        let root = std::fs::canonicalize(&self.root_path)?;
+        if !file.starts_with(&root) {
+            return Err(VaultError::InvalidNotePath);
+        }
+        Ok(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::FolderScope;
+
+    fn fixture() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("Attachments")).unwrap();
+        fs::create_dir_all(root.path().join(".app")).unwrap();
+        fs::create_dir_all(root.path().join("Projects")).unwrap();
+        fs::write(root.path().join("Attachments/a b.pdf"), b"%PDF-1.7\n").unwrap();
+        fs::write(root.path().join("Attachments/raw.bin"), [0xFF, 0x00, 0xFE]).unwrap();
+        fs::write(root.path().join("Attachments/text.txt"), "Ca\u{e9}\n").unwrap();
+        fs::write(root.path().join("Attachments/bom.txt"), "\u{feff}hi").unwrap();
+        fs::write(root.path().join("Attachments/bad.txt"), [b'a', 0xC3, b'(']).unwrap();
+        fs::write(root.path().join(".app/x"), "hidden").unwrap();
+        fs::write(root.path().join("Projects/p.pdf"), "in scope").unwrap();
+        fs::write(root.path().join("Secret.pdf"), "outside").unwrap();
+        fs::write(root.path().join("Note.md"), "# Note\n").unwrap();
+        root
+    }
+
+    fn outside() -> tempfile::TempDir {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("passwd"), "outside the vault").unwrap();
+        outside
+    }
+
+    #[test]
+    fn reads_bytes_exactly_and_refuses_a_too_large_file() {
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        assert_eq!(
+            vault.read_attachment("Attachments/raw.bin", 64).unwrap(),
+            [0xFF, 0x00, 0xFE]
+        );
+        match vault.read_attachment("Attachments/raw.bin", 2) {
+            Err(VaultError::TooLarge { size: 3, limit: 2 }) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(
+            VaultError::TooLarge { size: 3, limit: 2 }.code(),
+            "too_large"
+        );
+        assert_eq!(
+            vault
+                .read_attachment("Attachments/raw.bin", 3)
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn read_text_keeps_the_bom_and_refuses_invalid_utf8() {
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        assert_eq!(
+            vault.read_text("Attachments/text.txt", 1024).unwrap(),
+            "Ca\u{e9}\n"
+        );
+        assert_eq!(
+            vault.read_text("Attachments/bom.txt", 1024).unwrap(),
+            "\u{feff}hi"
+        );
+        match vault.read_text("Attachments/bad.txt", 1024) {
+            Err(error @ VaultError::NotText) => assert_eq!(error.code(), "not_text"),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn file_kind_reads_the_head_and_the_name() {
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        assert_eq!(
+            vault.file_kind("Attachments/a b.pdf").unwrap(),
+            FileKind::Pdf
+        );
+        assert_eq!(
+            vault.file_kind("Attachments/raw.bin").unwrap(),
+            FileKind::Other {
+                mime: "application/octet-stream".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn external_path_accepts_a_file_inside_the_vault() {
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        let path = vault.external_path("Attachments/a b.pdf").unwrap();
+        assert!(path.is_absolute());
+        assert!(path.starts_with(fs::canonicalize(root.path()).unwrap()));
+        assert!(path.ends_with("Attachments/a b.pdf"));
+    }
+
+    #[test]
+    fn external_path_refuses_unsafe_or_unknown_paths() {
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        for path in [
+            "../x",
+            "/etc/passwd",
+            "a/../b",
+            ".app/x",
+            "a//b",
+            "C:\\x",
+            "Attachments\\a b.pdf",
+            "Attachments/./a b.pdf",
+            "Attachments/",
+            "",
+            "Attachments",
+            "Attachments/missing.pdf",
+            "Attachments/nul\0.pdf",
+        ] {
+            assert!(vault.external_path(path).is_err(), "{path:?} accepted");
+        }
+        assert!(matches!(
+            vault.external_path("../x"),
+            Err(VaultError::InvalidNotePath)
+        ));
+        assert!(matches!(
+            vault.external_path("Attachments"),
+            Err(VaultError::NotRegularFile)
+        ));
+        assert!(matches!(
+            vault.external_path("Attachments/missing.pdf"),
+            Err(VaultError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_never_resolve_out_of_or_inside_the_vault() {
+        use std::os::unix::fs::symlink;
+
+        let root = fixture();
+        let outside = outside();
+        symlink(
+            outside.path().join("passwd"),
+            root.path().join("Attachments/link.pdf"),
+        )
+        .unwrap();
+        symlink(outside.path(), root.path().join("Linked")).unwrap();
+        symlink(
+            root.path().join("Attachments/a b.pdf"),
+            root.path().join("Attachments/inside.pdf"),
+        )
+        .unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+
+        for path in [
+            "Attachments/link.pdf",
+            "Linked/passwd",
+            "Attachments/inside.pdf",
+        ] {
+            assert!(vault.external_path(path).is_err(), "{path} accepted");
+            assert!(vault.read_attachment(path, 1024).is_err(), "{path} read");
+            assert!(vault.file_kind(path).is_err(), "{path} kind");
+        }
+        assert!(matches!(
+            vault.external_path("Attachments/link.pdf"),
+            Err(VaultError::NotRegularFile)
+        ));
+        assert!(matches!(
+            vault.external_path("Linked/passwd"),
+            Err(VaultError::InvalidNotePath)
+        ));
+        assert!(vault.external_path("Attachments/a b.pdf").is_ok());
+    }
+
+    #[test]
+    fn readers_refuse_paths_outside_the_read_scope() {
+        let root = fixture();
+        let mut vault = Vault::open(root.path()).unwrap();
+        vault
+            .set_scopes(Some(FolderScope::new(&["Projects"]).unwrap()), None)
+            .unwrap();
+        assert!(vault.external_path("Projects/p.pdf").is_ok());
+        assert_eq!(
+            vault.read_attachment("Projects/p.pdf", 64).unwrap(),
+            b"in scope"
+        );
+        assert!(matches!(
+            vault.external_path("Secret.pdf"),
+            Err(VaultError::OutOfScope)
+        ));
+        assert!(matches!(
+            vault.read_attachment("Attachments/a b.pdf", 64),
+            Err(VaultError::OutOfScope)
+        ));
+        assert!(matches!(
+            vault.file_kind("Attachments/a b.pdf"),
+            Err(VaultError::OutOfScope)
+        ));
+    }
+}

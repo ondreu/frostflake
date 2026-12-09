@@ -3,7 +3,7 @@ use std::{
     fmt,
     io::{self, Read, Write},
     ops::Range,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -17,6 +17,7 @@ use staging::StagedFile;
 
 mod access;
 mod app_vaults;
+mod attachments;
 mod audit;
 mod bases;
 mod batch;
@@ -153,6 +154,14 @@ pub enum VaultError {
     InvalidSheet(String),
     /// A canvas card edit that cannot be planned.
     Canvas(pkm_core::canvas::CanvasError),
+    /// An attachment larger than the caller's limit (`size` is the file's
+    /// size, or the bytes seen when it grew while being read).
+    TooLarge {
+        size: u64,
+        limit: u64,
+    },
+    /// An attachment read as text whose bytes are not UTF-8.
+    NotText,
     /// The file is not a conflict copy that sync or the mesh made.
     NotAConflictCopy,
     /// The note of a conflict copy is gone, and a file that looks like it
@@ -221,6 +230,11 @@ impl fmt::Display for VaultError {
             Self::InvalidBase(message) | Self::InvalidSheet(message) => {
                 formatter.write_str(message)
             }
+            Self::TooLarge { size, limit } => write!(
+                formatter,
+                "the file is {size} bytes, more than the {limit}-byte limit"
+            ),
+            Self::NotText => formatter.write_str("the file is not UTF-8 text"),
             Self::InvalidReason => write!(
                 formatter,
                 "expected a single-line reason of at most {MAX_REASON_CHARS} characters"
@@ -271,6 +285,8 @@ impl VaultError {
             Self::NoteType { code, .. } => code,
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",
+            Self::TooLarge { .. } => "too_large",
+            Self::NotText => "not_text",
             Self::Canvas(error) => error.code(),
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
@@ -308,6 +324,8 @@ pub struct EditReceipt {
 
 pub struct Vault {
     root: Dir,
+    /// The vault's ambient path, for handing a file to the operating system.
+    root_path: PathBuf,
     batch_store: Option<batch::BatchStore>,
     /// Shared with views of this vault, so each client ranks from one cache.
     dense: Option<Arc<search::DenseIndex>>,
@@ -332,6 +350,7 @@ impl Vault {
     pub fn view(&self) -> Result<Self, VaultError> {
         Ok(Self {
             root: self.root.try_clone()?,
+            root_path: self.root_path.clone(),
             batch_store: self
                 .batch_store
                 .as_ref()
@@ -377,8 +396,10 @@ impl Vault {
 
     /// Opens an existing vault directory without writing to it.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, VaultError> {
+        let root = root.as_ref();
         Ok(Self {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
+            root_path: root.to_path_buf(),
             batch_store: None,
             dense: None,
             terms: Arc::default(),

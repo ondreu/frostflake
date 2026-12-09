@@ -6,6 +6,7 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use serde::Serialize;
 
+use pkm_core::file_kind::{FileKind, classify_name};
 use pkm_retrieval::metadata::{TagMatch, tags_pass};
 use pkm_retrieval::parse_note;
 
@@ -47,6 +48,13 @@ pub enum ListEntry {
         path: String,
         name: String,
     },
+    /// Any other regular file (an image, PDF, media file, or other
+    /// attachment), classified by its name alone; listing reads no bytes.
+    File {
+        path: String,
+        name: String,
+        file_kind: FileKind,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -62,6 +70,7 @@ pub struct ListPage {
 /// Which children to list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ListKind {
+    /// Folders, notes, bases, sheets, canvases, and other files.
     #[default]
     All,
     Folders,
@@ -92,7 +101,8 @@ pub(crate) fn is_sheet(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
 }
 
-/// Sort key: folders before notes, then by name.
+/// Sort key: folders before notes, then by name. Other files sort with the
+/// notes.
 fn key(is_folder: bool, name: &str) -> String {
     format!("{}/{name}", if is_folder { "folder" } else { "note" })
 }
@@ -114,8 +124,9 @@ impl Vault {
     }
 
     /// Lists the visible direct children of `folder` (vault-relative, `""` for
-    /// the root): folders first, then Markdown notes and saved bases (`.base`
-    /// files, only with [`ListKind::All`]), each sorted by name.
+    /// the root): folders first, then Markdown notes, saved bases (`.base`
+    /// files), sheets, canvases, and other files (only with
+    /// [`ListKind::All`]), each sorted by name.
     /// Hidden entries and symbolic links are skipped. Opening never writes.
     pub fn list_notes(
         &self,
@@ -175,14 +186,7 @@ impl Vault {
             let file_type = entry.file_type()?;
             let is_folder = file_type.is_dir();
             let wanted = match kind {
-                ListKind::All => {
-                    is_folder
-                        || (file_type.is_file()
-                            && (is_markdown(name)
-                                || is_base(name)
-                                || is_sheet(name)
-                                || is_canvas(name)))
-                }
+                ListKind::All => is_folder || file_type.is_file(),
                 ListKind::Folders => is_folder,
                 ListKind::Notes => file_type.is_file() && is_markdown(name),
             };
@@ -253,6 +257,14 @@ impl Vault {
                 });
                 continue;
             }
+            if !is_markdown(name) {
+                entries.push(ListEntry::File {
+                    file_kind: classify_name(&path),
+                    path,
+                    name: name.clone(),
+                });
+                continue;
+            }
             let (note, file) = match load_note(&directory, name.as_ref()) {
                 Ok(loaded) => loaded,
                 // Removed meanwhile, not UTF-8, or not a regular file: skip it.
@@ -308,6 +320,7 @@ mod tests {
         )
         .unwrap();
         fs::write(root.path().join("Research/c.txt"), "skip").unwrap();
+        // Other files are listed too, after the notes (see the test below).
         fs::write(root.path().join("Research/.hidden.md"), "skip").unwrap();
         fs::write(root.path().join("Research/Deep/d.md"), "deep").unwrap();
         fs::write(root.path().join("top.md"), "Résumé\n").unwrap();
@@ -322,7 +335,8 @@ mod tests {
                 | ListEntry::Note { path, .. }
                 | ListEntry::Base { path, .. }
                 | ListEntry::Sheet { path, .. }
-                | ListEntry::Canvas { path, .. } => path.as_str(),
+                | ListEntry::Canvas { path, .. }
+                | ListEntry::File { path, .. } => path.as_str(),
             })
             .collect();
         assert_eq!(paths, ["Archive", "Research", "top.md"]);
@@ -350,6 +364,11 @@ mod tests {
                     size,
                     ..
                 },
+                ListEntry::File {
+                    path: file_path,
+                    file_kind,
+                    ..
+                },
             ] => {
                 assert_eq!(path, "Research/b.MD");
                 assert_eq!(title, "b");
@@ -357,6 +376,13 @@ mod tests {
                 assert!(*archived);
                 assert_eq!(revision.len(), 64);
                 assert_eq!(*size, 57);
+                assert_eq!(file_path, "Research/c.txt");
+                assert_eq!(
+                    *file_kind,
+                    FileKind::Text {
+                        language: "plain".to_owned(),
+                    }
+                );
             }
             other => panic!("unexpected page {other:?}"),
         }
@@ -391,7 +417,8 @@ mod tests {
                 | ListEntry::Note { name, .. }
                 | ListEntry::Base { name, .. }
                 | ListEntry::Sheet { name, .. }
-                | ListEntry::Canvas { name, .. } => name.as_str(),
+                | ListEntry::Canvas { name, .. }
+                | ListEntry::File { name, .. } => name.as_str(),
             })
             .collect();
         assert_eq!(names, ["Deep", "tagged.md"]);
@@ -403,5 +430,58 @@ mod tests {
             vault.list_notes("", ListKind::All, Some("bogus"), 10),
             Err(VaultError::InvalidCursor)
         ));
+    }
+
+    #[test]
+    fn lists_other_files_with_their_kinds_by_name() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("photo.PNG"), [0x89, b'P', b'N', b'G']).unwrap();
+        fs::write(root.path().join("data.json"), "{}").unwrap();
+        fs::write(root.path().join("report.docx"), [0x00, 0xFF]).unwrap();
+        fs::write(root.path().join("a.md"), "# A\n").unwrap();
+        fs::write(root.path().join(".secret.pdf"), "hidden").unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+
+        let page = vault.list_notes("", ListKind::All, None, 10).unwrap();
+        let files: Vec<_> = page
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                ListEntry::File {
+                    name, file_kind, ..
+                } => (name.as_str(), file_kind.clone()),
+                ListEntry::Note { name, .. } => (name.as_str(), FileKind::Note),
+                other => panic!("unexpected entry {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("a.md", FileKind::Note),
+                (
+                    "data.json",
+                    FileKind::Text {
+                        language: "json".to_owned(),
+                    }
+                ),
+                (
+                    "photo.PNG",
+                    FileKind::Image {
+                        mime: "image/png".to_owned(),
+                    }
+                ),
+                (
+                    "report.docx",
+                    FileKind::Other {
+                        mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                            .to_owned(),
+                    }
+                ),
+            ]
+        );
+        // Notes-only listings and the quick switcher keep the old set.
+        let notes = vault.list_notes("", ListKind::Notes, None, 10).unwrap();
+        assert_eq!(notes.entries.len(), 1);
+        assert_eq!(vault.list_paths().unwrap(), ["a.md"]);
     }
 }
