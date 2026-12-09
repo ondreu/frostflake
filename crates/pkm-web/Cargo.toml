@@ -8,6 +8,9 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+bench = []
+
 [dependencies]
 pkm-core = { path = "../pkm-core" }
 pkm-profile = { path = "../pkm-profile" }

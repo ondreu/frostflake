@@ -11,6 +11,10 @@ use std::cell::RefCell;
 use pkm_core::transaction::Patch;
 use pkm_core::{EditError, Note, Revision};
 use pkm_retrieval::search::{SearchError, SearchIndex, SearchPage};
+#[cfg(feature = "bench")]
+use pkm_syntax::parsed::Parsed;
+#[cfg(feature = "bench")]
+use pkm_syntax::reparse::{Edit, reparse};
 
 /// Status codes returned by the exported operations.
 pub mod status {
@@ -706,6 +710,85 @@ pub unsafe extern "C" fn pkm_plan_transaction(
         plan_transaction(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Runs the windowed reparse for one edit on the supplied note, for the
+/// feature-gated WASM latency harness. The first call for a source parses it;
+/// later calls reuse that parsed note so the measured time is the reparse, as
+/// in `crates/pkm-core/tests/transaction_bench.rs`. The result is a small
+/// JSON object with the node count and reparsed window.
+#[cfg(feature = "bench")]
+pub fn reparse_bench(source: &[u8], start: usize, end: usize, replacement: &[u8]) -> (i32, String) {
+    let (Ok(source), Ok(replacement)) = (
+        std::str::from_utf8(source),
+        std::str::from_utf8(replacement),
+    ) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    if start > end
+        || end > source.len()
+        || !source.is_char_boundary(start)
+        || !source.is_char_boundary(end)
+    {
+        return (status::INVALID_RANGE, String::new());
+    }
+    let reparsed = REPARSE_BENCH.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.as_ref().is_none_or(|(cached, _)| cached != source) {
+            *cache = Some((source.to_owned(), Parsed::new(source)));
+        }
+        let parsed = &cache.as_ref().expect("the bench parse was just stored").1;
+        reparse(
+            parsed,
+            Edit {
+                start,
+                end,
+                replacement,
+            },
+        )
+    });
+    (
+        status::OK,
+        serde_json::json!({
+            "nodes": reparsed.parsed.tree().nodes().count(),
+            "window": [reparsed.window.start, reparsed.window.end],
+            "full": reparsed.full,
+        })
+        .to_string(),
+    )
+}
+
+#[cfg(feature = "bench")]
+thread_local! {
+    /// The original parsed note, kept outside the timed reparse calls.
+    static REPARSE_BENCH: RefCell<Option<(String, Parsed)>> = const { RefCell::new(None) };
+}
+
+/// Runs [`reparse_bench`] across the C ABI.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[cfg(feature = "bench")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_reparse_bench(
+    source_ptr: *const u8,
+    source_len: usize,
+    start: usize,
+    end: usize,
+    replacement_ptr: *const u8,
+    replacement_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        reparse_bench(
+            input(source_ptr, source_len),
+            start,
+            end,
+            input(replacement_ptr, replacement_len),
         )
     };
     set_result(json.into_bytes());

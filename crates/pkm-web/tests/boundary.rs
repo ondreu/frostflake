@@ -174,3 +174,16 @@ fn rejects_invalid_input() {
     );
     assert_eq!(revision(b"\xc3"), None);
 }
+
+#[cfg(feature = "bench")]
+#[test]
+fn reparse_bench_accepts_a_small_edit_and_refuses_an_out_of_range_one() {
+    let source = "# Note\n\nA short paragraph.\n";
+    let (status, json) = pkm_web::reparse_bench(source.as_bytes(), 0, 0, b"# ");
+    assert_eq!(status, pkm_web::status::OK);
+    let answer: Value = serde_json::from_str(&json).unwrap();
+    assert!(answer["nodes"].as_u64().unwrap() > 0, "{answer}");
+
+    let (status, _) = pkm_web::reparse_bench(source.as_bytes(), 0, source.len() + 1, b"x");
+    assert_eq!(status, pkm_web::status::INVALID_RANGE);
+}
