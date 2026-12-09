@@ -493,6 +493,7 @@ The tree follows Obsidian for these, each with fixtures:
 | `^id` at a block's end | text | block ID |
 | `[key:: value]`, `(key:: value)` | text | inline field (ecosystem) |
 | `$...$`, `$$...$$` | text | math |
+| `text $$` on a paragraph line, closed by a later `$$` fence | text, including the later fence | paragraph ends before the opener, then a math block; the earlier lines stay in the paragraph and text after `$$` is the block's first content line. No closer means plain text (Obsidian forum: [bug 116081](https://forum.obsidian.md/t/inline-same-line-math-block-breaks-all-subsequent-wikilinks-in-the-note/116081), [thread 90234](https://forum.obsidian.md/t/internal-links-will-not-be-analyzed-show-to-graph-view-if-it-in-the-same-line-as/90234)) |
 | `[^1]` | text (GFM: footnote) | footnote |
 | `- [-]`, `- [/]` | text (GFM: only `[ ]` and `[x]`) | task with a custom state |
 | frontmatter | thematic break and text | frontmatter |

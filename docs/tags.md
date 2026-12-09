@@ -221,10 +221,26 @@ finishes the remaining notes and changes nothing twice.
   normalization leaves them intact. A rename may use an emoji target and
   changes only the tag bytes.
 
-### Blocked / needs follow-up (pkm-syntax, not edited here)
+### Follow-ups (pkm-syntax)
 
-- `$$` that opens mid-line and spans lines is not math in the tree.
-  Recommendation: decide with the Obsidian behaviour in mind.
+- **Mid-line display math — resolved.** A `$$` that follows prose on the same
+  line opens a display math block only when a later `$$` fence line closes it.
+  The prose before the opener stays in its paragraph (a continuation line ends
+  that paragraph), the text after the opener is the block's first content line,
+  and no tag inside the block becomes an inline tag. With no closing fence the
+  dollars stay prose, so an unclosed block cannot swallow later tags or links.
+  Obsidian's forum shows the same-line form rendering as a math block even
+  though it breaks later wikilinks
+  ([bug 116081](https://forum.obsidian.md/t/inline-same-line-math-block-breaks-all-subsequent-wikilinks-in-the-note/116081)),
+  and a Help thread lists the supported display-math shapes as
+  `text` / `$$math$$` / `text` and `text` / `$$` / `math` / `$$` / `text`
+  ([thread 90234](https://forum.obsidian.md/t/internal-links-will-not-be-analyzed-show-to-graph-view-if-it-in-the-same-line-as/90234)).
+  That is documentation and forum evidence, not a fresh render test.
+  Fixtures: `math.json` (mid-line opener, paragraph continuation, list item,
+  unclosed stays prose, same-line pair); range tests in `pkm-syntax`; tag tests
+  in `pkm-retrieval`. The continuation case is detected where comrak decides
+  paragraph continuation, because `handle_table` claims every open-paragraph
+  line before the block openers run.
 
 ### Blocked / needs follow-up (web module size cap)
 
