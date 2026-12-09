@@ -38,6 +38,8 @@ sleep 2
 
 step "desktop window"
 node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
+step "desktop attachments"
+node scripts/desktop_attachments.mjs "$desktop"
 step "desktop sync"
 node scripts/desktop_sync.mjs "$desktop" target/debug
 step "desktop welcome"
