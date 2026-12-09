@@ -885,3 +885,16 @@ message. On the old code both handshakes fail with `WouldBlock`; with the fix
 the test passes. The existing process test is unchanged. Full
 `scripts/check.sh` passed on the code commit `c0a4fc7`; this section is the
 documentation record.
+
+## Rotation 2b slice 3 cleanup
+
+December 9, 2026. Server-side cleanup after a completed rotation.
+
+| Check | Command | Latest result |
+| --- | --- | --- |
+| Old-blob retention and deletion | `cargo test -p pkm-sync-server --test epochs` | 7 passed: the referenced old blob survives, an unreferenced old blob is removed, and a GC/push race never accepts a visible version with a missing blob |
+| Epoch publish rate limit | `cargo test -p pkm-sync-server --test epochs_http` | 3 passed: a second publish while the first epoch is in flight returns HTTP 429 `epoch_rate_limited` with `Retry-After` |
+| Offline recipient | `cargo test -p pkm-sync-native --test rotation` | 10 passed, including a device offline across the rotation that fetches the new epoch and opens every head |
+| Full checks | `scripts/check.sh` | exit 0 on `96ceece`; the check includes formatting, Clippy, 41 UI checks and the workspace tests |
+
+The retention decision is in [docs/sync.md](sync.md#retention-and-garbage-collection-after-rotation): every version row is retained, so old head blobs remain protected by their retained versions. Collection is limited to unreferenced non-current-epoch blobs older than the one-hour grace period, after the canonical epoch has taken every head. Keyring pruning is deliberately not implemented while those versions exist. The server also rejects a second publish while the canonical epoch has no version yet or while an old head remains, and enforces a five-minute quiet interval; the client treats `epoch_rate_limited` as a retryable transport error and uses its existing backoff.
