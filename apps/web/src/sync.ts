@@ -3,8 +3,9 @@
 // and fetch. This file only schedules rounds; the engine decides what to
 // pull, push, merge, and keep as conflict copies, as on native devices.
 
-import init, { syncOnce, waitForChanges, type SyncHost } from "./generated/pkm_sync_web.js";
+import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, type SyncHost } from "./generated/pkm_sync_web.js";
 import { IndexedDbStore, type NoteStore, sha256 } from "./storage.ts";
+import { nextBackoffMs, parseRetryAfter, planRotation, retryDelayMs } from "./rotation-plan.ts";
 
 /** One device's settings. The token and the vault key stay in this browser's storage. */
 export type SyncSettings = {
@@ -38,7 +39,24 @@ export type SyncStatus = {
   other_tab: boolean;
   /** Web only: files the last round read to learn their revision. */
   files_read: number;
+  /** A key rotation is owed: a saved checkpoint is unfinished, or an attempt failed. */
+  key_rotation_pending: boolean;
+  /** The last rotation attempt, or null before the first one. */
+  key_rotation: {
+    epoch: string | null;
+    rotated: number;
+    skipped: number;
+    done: boolean;
+    attempts: number;
+    last_error: string | null;
+    retry_in_seconds: number | null;
+  } | null;
 };
+
+/** One rotation attempt's answer from `rotateKeys` (no key material). */
+type RotationOutcome =
+  | { ok: { epoch: string; rotated: number; skipped: number; done: boolean } }
+  | { error: { kind: string; message: string; retry_after: number | null } };
 
 type Round = {
   pulled: number;
@@ -51,10 +69,17 @@ type Round = {
   skipped: string[];
   server_sequence: number;
   pending: boolean;
+  /** The server says an ended device still holds the current key. */
+  rotation_due: boolean;
+  /** A rotation checkpoint is saved and not finished. */
+  rotation_pending: boolean;
 };
 type Outcome = { ok: Round } | { error: { kind: string; message: string } };
 
 export const DEFAULT_MAX_FILE_BYTES = 100 * 1024 * 1024;
+/** The spacing between fresh rotations and their daily cap, shared with native devices. */
+export const ROTATION_SPACING_MS = 5 * 60_000;
+export const ROTATION_PER_DAY = 5;
 
 let loaded: Promise<unknown> | null = null;
 /** Loads the sync module once. */
@@ -247,6 +272,9 @@ export function syncHost(
       return bytes === null ? null : text.decode(bytes);
     },
     saveState: (json) => state.write(null, "state.json", new TextEncoder().encode(json)),
+    // The rotation checkpoint holds an epoch key: it stays in the state folder, never in logs.
+    loadRotation: () => state.read(null, "rotation.json"),
+    saveRotation: (bytes) => state.write(null, "rotation.json", bytes),
     saveBase: (revision, bytes) => state.write("bases", checkName(revision), bytes),
     loadBase: (revision) => state.read("bases", checkName(revision)),
     saveOutgoing: (blob, bytes) => state.write("outgoing", checkName(blob), bytes),
@@ -265,7 +293,11 @@ export function syncHost(
         credentials: "omit",
         redirect: "error",
       });
-      return { status: response.status, body: new Uint8Array(await response.arrayBuffer()) };
+      return {
+        status: response.status,
+        body: new Uint8Array(await response.arrayBuffer()),
+        retryAfter: parseRetryAfter(response.headers.get("Retry-After")),
+      };
     },
   };
 }
@@ -275,6 +307,11 @@ export interface SyncRunner {
   /** One round; `reads` counts files read for their revision. */
   round(settingsJson: string, nowMs: number): Promise<{ outcome: string; reads: number }>;
   wait(settingsJson: string, after: number, seconds: number): Promise<boolean>;
+  /**
+   * One key rotation attempt (`fresh` starts a new epoch; otherwise the saved
+   * checkpoint resumes). Only runners for durable devices have it.
+   */
+  rotate?(settingsJson: string, fresh: boolean): Promise<string>;
 }
 
 /** Runs the engine on this thread, over `host`. */
@@ -289,6 +326,10 @@ export function localRunner(host: SyncHost & { takeReads(): number }): SyncRunne
     async wait(settingsJson, after, seconds) {
       await loadSyncModule();
       return waitForChanges(settingsJson, host, after, seconds);
+    },
+    async rotate(settingsJson, fresh) {
+      await loadSyncModule();
+      return rotateKeys(settingsJson, host, fresh);
     },
   };
 }
@@ -324,11 +365,29 @@ export function workerRunner(location: SyncLocation): SyncRunner {
   return {
     round: (settingsJson, nowMs) => call({ op: "round", settingsJson, nowMs }),
     wait: (settingsJson, after, seconds) => call({ op: "wait", settingsJson, after, seconds }),
+    rotate: (settingsJson, fresh) => call<string>({ op: "rotate", settingsJson, fresh }),
   };
 }
 
-export type Timing = { debounceMs: number; intervalMs: number; minBackoffMs: number; maxBackoffMs: number; pollSeconds: number };
+export type Timing = {
+  debounceMs: number; intervalMs: number; minBackoffMs: number; maxBackoffMs: number; pollSeconds: number;
+  /** Spacing between fresh rotations; the default is ROTATION_SPACING_MS. */
+  rotationSpacingMs?: number;
+  rotationPerDay?: number;
+};
 export const TIMING: Timing = { debounceMs: 500, intervalMs: 30_000, minBackoffMs: 1000, maxBackoffMs: 60_000, pollSeconds: 25 };
+
+/**
+ * Test hook: `?rotationSpacingMs=N` shortens the spacing between fresh
+ * rotations, so a browser test can reach the server's 429 answer. Only a
+ * value below the default is accepted; anything else keeps the default.
+ */
+export function rotationTiming(search: string, base: Timing = TIMING): Timing {
+  const raw = new URLSearchParams(search).get("rotationSpacingMs");
+  if (raw === null || !/^[0-9]+$/.test(raw)) return base;
+  const spacing = Number(raw);
+  return spacing < ROTATION_SPACING_MS ? { ...base, rotationSpacingMs: spacing } : base;
+}
 
 /**
  * Runs sync in the background of the page, like the native `SyncService`:
@@ -350,14 +409,27 @@ export class WebSync {
   private conflicts: { copy: string; note: string; at: number }[] = [];
   private listeners = new Set<() => void>();
   private settingsJson: string;
+  // Key rotation, between rounds (see rotation-plan.ts for the decisions).
+  private roundDue = false;
+  private roundRotationPending = false;
+  /** An attempt is owed: a fresh start that did not finish, an unfinished run, or a failure. */
+  private rotationOwed = false;
+  private rotating = false;
+  private rotationRetryAt: number | null = null;
+  private rotationBackoff: number;
+  private rotationAttempts = 0;
+  private rotation: Omit<NonNullable<SyncStatus["key_rotation"]>, "retry_in_seconds"> | null = null;
+  private policy: RotationPolicy | null = null;
 
   constructor(private settings: SyncSettings, private runner: SyncRunner, private timing: Timing = TIMING) {
     this.settingsJson = JSON.stringify(settings);
     this.backoff = timing.minBackoffMs;
+    this.rotationBackoff = timing.minBackoffMs;
     this.status = {
       state: "starting", device: settings.device, server_sequence: 0, pending: false,
       last_success_seconds_ago: null, last_error: null, retry_in_seconds: null, rewound: false,
       rounds: 0, pulled: 0, pushed: 0, recent_conflicts: [], too_large: [], other_tab: false, files_read: 0,
+      key_rotation_pending: false, key_rotation: null,
     };
   }
 
@@ -407,6 +479,8 @@ export class WebSync {
 
   stop() {
     this.stopped = true;
+    // A rotation already running finishes (the engine cannot be interrupted); none starts.
+    this.rotationRetryAt = null;
     window.clearTimeout(this.timer);
     this.channel?.close();
     this.release?.();
@@ -437,6 +511,11 @@ export class WebSync {
       pending: this.writes > this.syncedWrites || this.unfinishedPush,
       last_success_seconds_ago: this.lastSuccess === null ? null : Math.floor((now - this.lastSuccess) / 1000),
       recent_conflicts: this.conflicts.map(({ copy, note, at }) => ({ copy, note, seconds_ago: Math.floor((now - at) / 1000) })),
+      key_rotation_pending: this.rotationOwed || this.roundRotationPending,
+      key_rotation: this.rotation === null ? null : {
+        ...this.rotation,
+        retry_in_seconds: this.rotationRetryAt === null ? null : Math.max(0, Math.ceil((this.rotationRetryAt - now) / 1000)),
+      },
     };
   }
 
@@ -487,6 +566,11 @@ export class WebSync {
         // An unfinished push is not a reason to wait for the next 30 s tick:
         // retry now, and keep the error path visible if the server refuses it.
         if (!round.converged || round.pending) next = 0;
+        this.roundDue = round.rotation_due;
+        this.roundRotationPending = round.rotation_pending;
+        // Rotation runs here, between rounds, so it never overlaps a round.
+        const retry = await this.rotate();
+        if (retry !== null) next = Math.min(next, retry);
       } else if (outcome.error.kind === "transport" || outcome.error.kind === "replica") {
         this.status.state = "retrying";
         this.status.last_error = outcome.error.message;
@@ -513,6 +597,89 @@ export class WebSync {
       next = Math.min(next, this.timing.debounceMs);
     }
     this.schedule(next);
+  }
+
+  /**
+   * Runs the key rotation the last round calls for, if any. Returns the delay
+   * before the next attempt when this one failed or did not finish, else null.
+   * Never throws: a failure here must not stop sync.
+   */
+  private async rotate(): Promise<number | null> {
+    const rotateKeysWith = this.runner.rotate;
+    const wrapping = Boolean(this.settings.wrapping) && rotateKeysWith !== undefined;
+    if (!wrapping || this.stopped) return null;
+    let step: ReturnType<typeof planRotation>;
+    try {
+      await loadSyncModule();
+      this.policy ??= new RotationPolicy(
+        this.timing.rotationSpacingMs ?? ROTATION_SPACING_MS, this.timing.rotationPerDay ?? ROTATION_PER_DAY,
+      );
+      const policy = this.policy;
+      step = planRotation({
+        wrapping, inFlight: this.rotating, due: this.roundDue,
+        pending: this.roundRotationPending || this.rotationOwed,
+        retryAt: this.rotationRetryAt, now: Date.now(),
+      }, () => policy.tryStart(Date.now()));
+    } catch (error) {
+      return this.rotationFailed(this.redact(error instanceof Error ? error.message : String(error)), null);
+    }
+    if (!step || !rotateKeysWith) return null;
+    this.rotating = true;
+    this.rotationOwed = true;
+    this.rotationRetryAt = null;
+    this.roundDue = false;
+    this.changed();
+    this.rotationAttempts += 1;
+    let outcome: RotationOutcome;
+    try {
+      outcome = JSON.parse(await rotateKeysWith(this.settingsJson, step.fresh)) as RotationOutcome;
+    } catch (error) {
+      outcome = { error: { kind: "state", message: error instanceof Error ? error.message : String(error), retry_after: null } };
+    }
+    this.rotating = false;
+    if ("ok" in outcome) {
+      const { epoch, rotated, skipped, done } = outcome.ok;
+      this.rotation = { epoch, rotated, skipped, done, attempts: this.rotationAttempts, last_error: null };
+      if (done) {
+        // Finished: the round's flags are stale until the next round reports them again.
+        this.rotationOwed = false;
+        this.roundRotationPending = false;
+        this.rotationBackoff = this.timing.minBackoffMs;
+        this.rotationRetryAt = null;
+        this.changed();
+        return null;
+      }
+      // Unfinished: the checkpoint resumes after a backoff.
+      return this.rotationFailed(null, null);
+    }
+    return this.rotationFailed(this.redact(outcome.error.message), outcome.error.retry_after);
+  }
+
+  /** Records a failed or unfinished attempt and schedules the next one. */
+  private rotationFailed(message: string | null, retryAfter: number | null): number {
+    const previous = this.rotation;
+    this.rotation = {
+      epoch: previous?.epoch ?? null,
+      rotated: previous?.rotated ?? 0,
+      skipped: previous?.skipped ?? 0,
+      done: false,
+      attempts: this.rotationAttempts,
+      last_error: message,
+    };
+    const delay = retryDelayMs(this.rotationBackoff, message === null ? null : retryAfter);
+    this.rotationRetryAt = Date.now() + delay;
+    this.rotationBackoff = nextBackoffMs(this.rotationBackoff, this.timing.maxBackoffMs);
+    this.changed();
+    return delay;
+  }
+
+  /** The device's token, vault key, and wrapping key never appear in a message. */
+  private redact(message: string): string {
+    let text = message;
+    for (const secret of [this.settings.token, this.settings.key, this.settings.wrapping]) {
+      if (secret) text = text.split(secret).join("[redacted]");
+    }
+    return text;
   }
 
   /** Long polls the server and starts a round when it has news. */
