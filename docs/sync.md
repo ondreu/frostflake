@@ -403,6 +403,56 @@ Part 2 performs the actual move:
    shows “key rotation complete” only after the head check passes; until then
    it shows “rotation pending” and continues to serve the old epoch.
 
+### Retention and garbage collection after rotation
+
+The server currently keeps **every version row forever**. That is deliberate:
+`/changes` compares a client's `at_seq` and `at` against the version stored at
+that sequence, and reports `rewound` when it cannot find it; `with_sources`
+also walks a version's parent chain to resolve `Inherit` content. Conflict
+copies are ordinary versions, and a rewind rebuilds from the heads. Deleting a
+version row to reclaim space would therefore either break history or make a
+client rebuild for no reason. Automatic history pruning is not part of this
+slice; a future explicit retention feature would need its own user-facing
+decision.
+
+For garbage collection, a **retained version** is every row in `versions`,
+including every conflict copy, parent and `Source` ancestor. Every chunk id in
+its `Content::Chunks` and every id in its resolved `Source` is protected. The
+old head version created by a rotation is retained, so its old-epoch blob is
+protected too: moving a head to a new epoch does not by itself make the old
+blob collectible.
+
+A **collectible blob** must satisfy all of these:
+
+1. The request names the current canonical epoch, every current head is under
+   that epoch, and the rotation job has reported done.
+2. The blob's `key_epoch` is not the current canonical epoch (initial-epoch
+   and displaced-epoch blobs are candidates; current-epoch orphans wait).
+3. No retained version or `Source` names the blob. The check runs in one
+   SQLite transaction over the complete retained set, so a blob referenced by
+   any version is never removed.
+4. The blob is older than a grace period (one hour in the server default).
+   Uploads and version inserts are separate requests: a concurrent push may
+   upload a blob before its version commits. The grace period, plus rechecking
+   under the database lock, keeps that push safe. A blob younger than the
+   grace period is left for a later collection.
+
+Epoch rows, `epoch_wraps`, and recovery wraps are retained with their versions.
+An epoch is never dropped while a retained version or a retained `Source`
+references it. Keyring pruning is therefore a no-op for now: a device may drop
+an old epoch key only after every version and source under that epoch has been
+removed, which cannot happen under the rule above. The recovery wrap for an
+epoch is removed last, only when no version under it remains; old epochs stay
+recoverable for the same reason.
+
+This is conservative on purpose. It reclaims orphaned or abandoned ciphertext
+(for example a blob uploaded by a rotation that lost its epoch race) but does
+not reclaim the old head blobs that history still references. Reducing that
+storage requires a separate, explicit history-retention decision: keep all
+versions forever (current), keep a time window, or keep a count per file. Those
+options change history, conflict, and rewind guarantees and are left for the
+user.
+
 ### Rotation pending and availability
 
 If no remaining device is online, no one can generate and wrap a new epoch.
@@ -414,12 +464,15 @@ claim the removal guarantee yet. A web session ended while the phone is offline
 has the same state. The server must never claim an epoch was retired just
 because it accepted a publish; only the head check above does.
 
-Daily web sessions and frequent device changes are batched: a vault allows at
-most one epoch publish per five minutes and a small daily cap (for example five
-per day). If several removals or session ends arrive together, one rotation
-covers all of them. A rate-limited request stays pending and is retried; it does
-not silently skip rotation. The cap is a denial-of-service guard, not an
-excuse to rotate per tab.
+Daily web sessions and frequent device changes are batched: the server allows
+only one in-flight rotation per vault and enforces a five-minute quiet interval
+between publishes. A second request while the canonical epoch has no version
+yet, or while any head is still on an older epoch, is refused with HTTP 429 and
+the code `epoch_rate_limited` (plus `Retry-After`); the desktop service treats it
+as a retryable transport error and backs off. If several removals or session
+ends arrive together, one rotation covers all of them. A rate-limited request
+stays pending and is retried; it does not silently skip rotation. The limit is a
+denial-of-service guard, not an excuse to rotate per tab.
 
 ### What the server learns
 
@@ -773,7 +826,7 @@ note is byte-identical across the rotation; A and B racing converge on one epoch
 The part 1 epoch tests already cover the lowest-id tie, unwrapped access,
 revocation, and reopen idempotence.
 
-Out of scope for part 2b, not implemented here: old-blob garbage collection, the
-recovery-kit wrap, keyring pruning, rate limiting, and the web client loading
-several epoch keys. The design for those remains in this section; none of them
-may be assumed present by the rotation job.
+Rotation 2b now includes the recovery-kit wrap, web multi-epoch loading,
+conservative orphan-blob collection, and epoch-publish rate limiting. Keyring
+pruning remains intentionally disabled while retained versions and sources
+reference old epochs; automatic history pruning is future work.
