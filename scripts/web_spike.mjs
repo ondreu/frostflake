@@ -33,6 +33,7 @@ const dist = join(root, "apps/web/dist");
 const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
 const DAILY = "Daily/2026-12-05.md";
 const ACCENTS = "Inbox/Decomposed accents.md";
+const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
@@ -477,7 +478,7 @@ async function scenario(kind, url, workspace) {
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
     [DAILY, "Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Inbox/Already handled.md",
-      "Research/Café sources.md", "Inbox/Decomposed accents.md", "Inbox/Mobile capture.md", "Archive/Old survey.md"]);
+      "Research/Café sources.md", "Inbox/Decomposed accents.md", "Inbox/Mobile capture.md", "Archive/Old survey.md", TASKS]);
   assert.deepEqual(await grid.locator("thead th").allTextContents(),
     ["Name", "created", "inbox", "status", "aliases", "processed", "tags", "updated"]);
   const OLD = "Archive/Old survey.md";
@@ -552,6 +553,22 @@ async function scenario(kind, url, workspace) {
   assert.equal(oneStored.subarray(cut + "processed: true\n".length).toString("utf8"), oneOriginal.slice(cut), "bytes after the inserted line");
   await inbox.getByText("2 captures").waitFor();
   assert.equal(await inbox.locator(`.inbox-row[data-path="${ONE}"]`).count(), 0);
+  // Tasks: the view lists the fixture's #task lines (not the ordinary
+  // checkbox); toggling one to done rewrites only its line, stamping the
+  // completion date, and every other byte of the note stays.
+  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Tasks" }).click();
+  const tasksView = page.locator("section.tasks-view");
+  await tasksView.waitFor();
+  await tasksView.getByRole("button", { name: "Write the spike note", exact: true }).waitFor();
+  assert.equal(await tasksView.getByRole("button", { name: "Ordinary checkbox" }).count(), 0);
+  const pad = (value) => String(value).padStart(2, "0");
+  const now = new Date();
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  await tasksView.getByRole("checkbox", { name: "Write the spike note: Open" }).click();
+  await waitForBytes(page, TASKS, encode(fixture[TASKS].replace(
+    "- [ ] Write the spike note #task [due:: 2026-12-12] [priority:: high]",
+    `- [x] Write the spike note #task [due:: 2026-12-12] [priority:: high] [completion:: ${today}]`,
+  )));
   // A CSV file opens as a grid; a cell edit is one patch, every other byte kept.
   const SHEET = "Data/Parts.csv";
   const sheetText = "\ufeffItem;Qty;Note\r\nValve;2;\"Use \"\"new\"\" seals\"\r\nPump;1;\r\n";
