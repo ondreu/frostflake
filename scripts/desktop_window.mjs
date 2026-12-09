@@ -71,6 +71,12 @@ class Window {
     });
   }
   async click(element) {
+    // WebKitWebDriver does not scroll nested scroll areas (the context panel)
+    // before its interactability check, so bring the element into view first.
+    await this.call("POST", "/execute/sync", {
+      script: "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+      args: [{ [ELEMENT]: element }],
+    });
     await this.call("POST", `/element/${element}/click`, {});
   }
   async type(element, text) {
