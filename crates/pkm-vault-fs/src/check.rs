@@ -70,7 +70,7 @@ impl Vault {
             let _guard = store.lock_for_reading()?;
             store.check(&mut check)?;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(store) = &self.recovery {
             let _guard = self
                 .batch_store

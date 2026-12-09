@@ -8,6 +8,7 @@
     "Inbox/Mobile capture.md": "---\ninbox: mobile\ncreated: 2026-12-07\n---\n\n# Pump nameplate\n\nPhotograph the nameplate on pump two.\n",
     "Inbox/Already handled.md": "---\ninbox: agent\nprocessed: true\ncreated: 2026-12-06\n---\n\n# Handled capture\n\nProcessed already, so it stays out of the inbox.\n",
     "Archive/Old survey.md": "---\nupdated: 2025-03-14\nstatus: archived\n---\n\n# Old survey\n\n## Method\n\nThe earlier survey covered 8 interviews.\n",
+    "Tasks fixture.md": "# Tasks fixture\n\n- [ ] Write the spike note #task [due:: 2026-12-12] [priority:: high]\n- [/] Review the fixture #task [due:: 2026-12-09]\n- [x] Import the fixture #task [completion:: 2026-12-08]\n- [ ] Ordinary checkbox\n",
     ".obsidian/app.json": "{\"promptDelete\": false}\n"
   }
 }

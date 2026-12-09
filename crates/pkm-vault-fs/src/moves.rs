@@ -243,7 +243,7 @@ impl Vault {
         batch: (&str, &str),
         reason: Option<&str>,
     ) -> Result<Vec<String>, VaultError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if self.recovery.is_some() {
             return Err(VaultError::MoveUnavailable);
         }

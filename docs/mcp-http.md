@@ -78,6 +78,16 @@ pkm-mcp /srv/pkm/vault --allow-write --read-scope Projects \
   persistent storage. The audit log and the batch state must be outside the
   vault.
 
+## Tools
+
+Tools are ordinary MCP tools; each tool's description and input schema are the
+reference. The write tools share one batch path with preview and audit:
+`edit_note`, `apply_batch` (with `preview_batch`), `create_note`, `capture`, and
+`rename_tag`. `capture` drops a note into the inbox folder (`Inbox` by
+default) with `inbox: <source>`, `created` in UTC, and optional tags, and
+appends ` 2` to a name that is taken; it needs `--allow-write` and batch
+state, like the other batch writers.
+
 ## Caddy
 
 ```caddyfile

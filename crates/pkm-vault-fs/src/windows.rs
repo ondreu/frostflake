@@ -33,6 +33,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+use std::cell::Cell;
+
 use cap_std::fs::{Dir, File};
 use windows_sys::Win32::{
     Foundation::{
@@ -41,7 +44,7 @@ use windows_sys::Win32::{
         ERROR_USER_MAPPED_FILE, HANDLE,
     },
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN,
+        BY_HANDLE_FILE_INFORMATION, CreateHardLinkW, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN,
         FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_SYSTEM,
         FILE_BASIC_INFO, FILE_ID_INFO, FILE_NAME_NORMALIZED, FILE_STREAM_INFO, FileBasicInfo,
         FileIdInfo, FileStreamInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
@@ -86,8 +89,19 @@ pub(crate) fn retry_busy<T>(operation: impl FnMut() -> io::Result<T>) -> io::Res
 
 /// Moves `from` over `to` in `directory`, replacing it, written through.
 pub(crate) fn replace(directory: &Dir, from: &OsStr, to: &OsStr) -> io::Result<()> {
-    let base = final_path(directory.as_raw_handle())?;
-    let (from, to) = (base.join(from), base.join(to));
+    replace_across(directory, from, directory, to)
+}
+
+/// Moves `from_dir/from` over `to_dir/to`, replacing it, written through.
+/// Busy targets are retried as in [`replace`].
+pub(crate) fn replace_across(
+    from_dir: &Dir,
+    from: &OsStr,
+    to_dir: &Dir,
+    to: &OsStr,
+) -> io::Result<()> {
+    let from = final_path(from_dir.as_raw_handle())?.join(from);
+    let to = final_path(to_dir.as_raw_handle())?.join(to);
     retry_busy(|| {
         move_file(
             &from,
@@ -95,6 +109,65 @@ pub(crate) fn replace(directory: &Dir, from: &OsStr, to: &OsStr) -> io::Result<(
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
     })
+}
+
+// Test seam: makes `hard_link` fail as on a volume without hard links, for
+// the calling thread only.
+#[cfg(test)]
+thread_local! {
+    static HARD_LINKS_REFUSED: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn refuse_hard_links(refused: bool) {
+    HARD_LINKS_REFUSED.with(|flag| flag.set(refused));
+}
+
+/// Fails with a sharing violation while another handle keeps `directory/name`
+/// from being deleted or replaced, the condition under which a replace fails.
+/// A save checks this before it changes anything, so a held note leaves no
+/// hard link behind.
+pub(crate) fn check_replaceable(directory: &Dir, name: &OsStr) -> io::Result<()> {
+    /// The DELETE access right (`winnt.h`).
+    const DELETE_ACCESS: u32 = 0x0001_0000;
+    let path = final_path(directory.as_raw_handle())?.join(name);
+    retry_busy(|| {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Opened and closed at once: only the sharing check matters.
+        let _probe = std::fs::OpenOptions::new()
+            .access_mode(DELETE_ACCESS)
+            .open(&path)?;
+        Ok(())
+    })
+}
+
+/// Adds the name `new` in `new_dir` for the file `existing`, so both names
+/// refer to one file object. FAT and exFAT volumes have no hard links and
+/// fail with `ERROR_INVALID_FUNCTION` or `ERROR_NOT_SUPPORTED`, reported as
+/// `io::ErrorKind::Unsupported`.
+pub(crate) fn hard_link(existing: &File, new_dir: &Dir, new: &OsStr) -> io::Result<()> {
+    #[cfg(test)]
+    if HARD_LINKS_REFUSED.with(Cell::get) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "hard links refused by the test seam",
+        ));
+    }
+    let existing = wide(&final_path(existing.as_raw_handle())?)?;
+    let new = wide(&final_path(new_dir.as_raw_handle())?.join(new))?;
+    // SAFETY: both pointers are NUL-terminated UTF-16 strings that live until
+    // the call returns; the security attributes pointer is null, which takes
+    // the default. CreateHardLinkW does not keep the strings.
+    if unsafe { CreateHardLinkW(new.as_ptr(), existing.as_ptr(), std::ptr::null()) } == 0 {
+        let error = io::Error::last_os_error();
+        return Err(match error.raw_os_error().map(|code| code as u32) {
+            Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED) => {
+                io::Error::new(io::ErrorKind::Unsupported, error)
+            }
+            _ => error,
+        });
+    }
+    Ok(())
 }
 
 /// Moves `from` to `to`, failing with `AlreadyExists` when `to` exists.
@@ -160,19 +233,14 @@ fn final_path(handle: RawHandle) -> io::Result<PathBuf> {
 }
 
 /// Reads a fixed-size information class of an open file.
-fn information<T>(file: &File, class: i32) -> io::Result<T> {
+fn information<T>(handle: RawHandle, class: i32) -> io::Result<T> {
     let mut value = MaybeUninit::<T>::zeroed();
     let size = u32::try_from(mem::size_of::<T>()).map_err(io::Error::other)?;
     // SAFETY: the buffer is `size` bytes of a `T` that is plain old data
     // (a `FILE_*_INFO` struct of integers), valid when zeroed, and the
-    // handle is borrowed from a live `File`.
+    // handle is borrowed from a live file or directory.
     let ok = unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle() as HANDLE,
-            class,
-            value.as_mut_ptr().cast(),
-            size,
-        )
+        GetFileInformationByHandleEx(handle as HANDLE, class, value.as_mut_ptr().cast(), size)
     };
     if ok == 0 {
         return Err(io::Error::last_os_error());
@@ -191,21 +259,22 @@ pub(crate) struct FileId {
 }
 
 pub(crate) fn file_id(file: &File) -> io::Result<FileId> {
-    if let Ok(info) = information::<FILE_ID_INFO>(file, FileIdInfo) {
+    handle_id(file.as_raw_handle())
+}
+
+/// The identity of an open folder, for the recovery store's volume check.
+pub(crate) fn dir_id(directory: &Dir) -> io::Result<FileId> {
+    handle_id(directory.as_raw_handle())
+}
+
+fn handle_id(handle: RawHandle) -> io::Result<FileId> {
+    if let Ok(info) = information::<FILE_ID_INFO>(handle, FileIdInfo) {
         return Ok(FileId {
             volume: info.VolumeSerialNumber,
             id: info.FileId.Identifier,
         });
     }
-    let mut info = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
-    // SAFETY: `info` is a writable BY_HANDLE_FILE_INFORMATION and the handle
-    // is borrowed from a live `File`.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, info.as_mut_ptr()) } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the call succeeded and filled the struct.
-    let info = unsafe { info.assume_init() };
+    let info = by_handle_information(handle)?;
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     let mut id = [0; 16];
     id[..8].copy_from_slice(&index.to_le_bytes());
@@ -215,17 +284,48 @@ pub(crate) fn file_id(file: &File) -> io::Result<FileId> {
     })
 }
 
+fn by_handle_information(handle: RawHandle) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+    let mut info = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+    // SAFETY: `info` is a writable BY_HANDLE_FILE_INFORMATION and the handle
+    // is borrowed from a live file or directory.
+    if unsafe { GetFileInformationByHandle(handle as HANDLE, info.as_mut_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call succeeded and filled the struct.
+    Ok(unsafe { info.assume_init() })
+}
+
+/// The number of names the file has (`nNumberOfLinks`). A note with a name
+/// besides its own, or a recovery record's link, has more than one.
+pub(crate) fn link_count(file: &File) -> io::Result<u32> {
+    Ok(by_handle_information(file.as_raw_handle())?.nNumberOfLinks)
+}
+
 /// A file's identity and NTFS change time (`FILE_BASIC_INFO.ChangeTime`,
 /// updated by every write and attribute change and not settable by ordinary
 /// tools), for sync and tag scans: the Windows counterpart of inode and
 /// `ctime`.
 pub(crate) fn identity(file: &File) -> io::Result<(FileId, i64)> {
-    let changed = information::<FILE_BASIC_INFO>(file, FileBasicInfo)?.ChangeTime;
+    let changed = information::<FILE_BASIC_INFO>(file.as_raw_handle(), FileBasicInfo)?.ChangeTime;
     Ok((file_id(file)?, changed))
 }
 
 fn attributes(file: &File) -> io::Result<u32> {
-    Ok(information::<FILE_BASIC_INFO>(file, FileBasicInfo)?.FileAttributes & KEPT_ATTRIBUTES)
+    Ok(
+        information::<FILE_BASIC_INFO>(file.as_raw_handle(), FileBasicInfo)?.FileAttributes
+            & KEPT_ATTRIBUTES,
+    )
+}
+
+/// What a save keeps of a file besides its bytes: the kept attributes and
+/// the named streams with their sizes. Recorded before a save and compared
+/// again before the replace.
+pub(crate) fn fingerprint(file: &File) -> io::Result<String> {
+    Ok(format!(
+        "{:#x}:{:?}",
+        attributes(file)?,
+        named_streams(file)?
+    ))
 }
 
 fn set_attributes(file: &File, attributes: u32) -> io::Result<()> {

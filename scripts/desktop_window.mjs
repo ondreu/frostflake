@@ -21,10 +21,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [desktopBinary, mcpBinary] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(desktopBinary && mcpBinary, "usage: desktop_window.mjs PKM_DESKTOP PKM_MCP");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
-// The inbox captures in the shared fixture belong to the web Inbox check;
+// The inbox captures and the tasks note in the shared fixture belong to the
+// web Inbox and Tasks checks;
 // this window check keeps its original four-note vault.
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
-  "Inbox/Mobile capture.md", "Inbox/Already handled.md"]);
+  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md"]);
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
   .filter(([path]) => !INBOX_CAPTURES.has(path)));

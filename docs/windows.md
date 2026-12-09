@@ -23,7 +23,7 @@ Files are under `crates/pkm-vault-fs/src` unless named otherwise.
 | Rename over a file that is open elsewhere succeeds | every replace | yes (the old inode lives on) | No, unless every handle shares delete and the volume does POSIX renames. Our own handles to the note are closed before the replace (`lib.rs`, `conflicts.rs`, `sync_replica.rs`); other processes' handles are retried (below). Under Wine, `std::fs::rename` over a file this process held open failed with `ERROR_ACCESS_DENIED`. |
 | Anonymous temp file (`O_TMPFILE`) committed with `linkat` | `staging.rs` (via `cap-tempfile`), `batch.rs` creates (`TempDir` + `hard_link`) | used | No `O_TMPFILE`; hard links do not exist on FAT/exFAT. Windows always stages under a hidden `.pkm-staging-<random>.tmp` name in the target folder (as Android does) and creates new notes with a rename that never replaces. |
 | Rename that never replaces (`renameat2(RENAME_NOREPLACE)`) | `rename.rs` (moves, sync renames, conflict copies, creates on Windows) | one syscall; link + unlink fallback | `MoveFileExW(MOVEFILE_WRITE_THROUGH)` without `MOVEFILE_REPLACE_EXISTING`: one atomic call that fails with `ERROR_ALREADY_EXISTS` (`windows.rs` `rename_no_replace`). The link + unlink fallback (which can leave both names after a crash) is no longer used on Windows. |
-| `RENAME_EXCHANGE` of the staged and live note | `recovery.rs` (`PKM_TEST_RECOVERY_STATE`) | used | No atomic exchange on Windows. The recovery store stays Linux-only; `Vault::open_session` with a recovery state returns `recovery_unavailable` on Windows and writes nothing. See **Recovery** below. |
+| `RENAME_EXCHANGE` of the staged and live note | `recovery.rs` (`PKM_TEST_RECOVERY_STATE`) | used | No atomic exchange on Windows. Implemented with a hard link and `MoveFileExW` (see **Recovery** below). Volumes without hard links (FAT, exFAT) are refused with `recovery_unavailable` before anything is written. |
 | `flock`-style advisory locks | `batch.rs` journal lock, `audit.rs` append, `vector_store.rs`, `pkm-mesh-native`, `pkm-sync-native` | `std::fs::File::lock` = `flock` | `std::fs::File::lock` = `LockFileEx` over the whole file, which is mandatory: other handles cannot read a locked range. The lock files hold no data, so only the audit log is affected: `read_audit_log` retries a lock violation (`audit.rs`). |
 | A reader never fails because a writer holds the file | note reads, scans | true | Antivirus scanners, the search indexer, backup and sync clients open files for a moment, sometimes without `FILE_SHARE_DELETE`. Replaces and no-replace renames retry `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`, `ERROR_ACCESS_DENIED`, and `ERROR_USER_MAPPED_FILE` with pauses of 5, 10, 20, 40, 80, 160, 320, 500, 500 ms (ten attempts, about 1.6 s; `busy.rs`), then report the last error. |
 | Inode and device identify a file | `recovery.rs` `FileId`; `sync_replica.rs` and `tag_tree.rs` scan stamps | `st_dev`, `st_ino`, `st_ctime` | `FILE_ID_INFO` (volume serial and 128-bit file ID), falling back to `GetFileInformationByHandle` (64-bit index) on FAT (`windows.rs` `file_id`); `FILE_BASIC_INFO.ChangeTime` stands in for `ctime` (`windows.rs` `identity`). Scan stamps now carry both, so an edit that keeps size and modification time is seen (`later_scans_see_edits_that_keep_size_and_modification_time` failed under Wine before this). |
@@ -72,20 +72,71 @@ New notes and moves: staged the same way (for creates) and renamed with
 
 ### Recovery
 
-The Linux recovery store (`PKM_TEST_RECOVERY_STATE`) keeps the displaced
-version of a note by exchanging the staged file and the live note with
-`renameat2(RENAME_EXCHANGE)`, and binds records to inode identities. Windows
-has no exchange. Not ported in this branch; on Windows the variable makes
-`pkm-mcp` and the desktop refuse to start with `recovery_unavailable`, so
-nothing is written without the guarantees the flow promises. Sketch for a
-port (needs a real Windows machine to verify): create a hard link to the
-live note inside the record directory (`CreateHardLinkW`; the record keeps
-the old file object and its file ID), write and flush the staged copy, then
-`MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` over the
-live path. A crash between the link and the move leaves the live note
-unchanged and a record that is "prepared"; after the move the record holds
-the displaced version, as after an exchange. FAT-family volumes have no hard
-links and would stay without recovery.
+The Linux recovery store keeps the displaced version of a note by exchanging
+the staged file and the live note with `renameat2(RENAME_EXCHANGE)`. The
+Windows port (`recovery.rs`, `windows.rs`, behind `cfg(windows)`) has no
+exchange; it works like this:
+
+1. Prepare: the proposal is written to the record directory as `staged.md`,
+   copied with the note's attributes and streams, and flushed. The sealed
+   intent records the note's file ID (volume serial and 128-bit ID, not a
+   name), the base and proposed revisions, and the metadata fingerprint. The
+   record is then published with a no-replace rename. Status: **Prepared**.
+2. Apply: the note is re-verified (revision, file ID, link count 1, metadata),
+   the record directory gets a hard link to the live note (`exchange.md`,
+   `CreateHardLinkW`; the record now keeps the original file object), and
+   `windows::replace` runs `MoveFileExW(MOVEFILE_REPLACE_EXISTING |
+   MOVEFILE_WRITE_THROUGH)` from `staged.md` over the live path, with busy
+   retries. On failure the record's link to the note is removed first, and
+   then the record. If the link cannot be removed, the record is kept as
+   Prepared for review and `recovery_required` is reported. Wine refuses
+   that removal while another handle holds the note without delete sharing;
+   real NTFS allowed it in the CI `windows` job, so there a held note leaves
+   no record behind.
+3. After the move the live note has the staged file ID, and the record holds
+   the displaced version through its hard link. Status: **Applied**, marked
+   as Linux does.
+
+Startup: a Prepared record is one whose live note still has the original file
+ID (the proposal is not yet moved); an Applied record is one whose live note
+has the staged file ID. Other states keep the existing review path.
+
+Known deviations from the sketch above, found while porting:
+
+- The hard link is made at apply, not at prepare. A link made at prepare
+  left two names on the note after an abandoned record, and every later edit
+  was refused (link count 2). A crash between the link and the move can
+  still leave the record's link on the note until the record is acknowledged;
+  this is accepted and noted here.
+- Acknowledging a Prepared record removes any leftover `exchange.md` link.
+- Pruning closes the record's handle before the folder is moved aside, then
+  loads and checks the record again from the moved folder, as Linux does
+  through its open handle.
+- No atomic exchange means one window Linux does not have: if another
+  program replaces the note after the final check and before the move, the
+  move overwrites that version, and the record keeps only the version it
+  checked. On Linux the exchange moves whatever is at the path into the
+  record, so a last-instant external replacement survives there. The window
+  is the time between the check and `MoveFileExW`, a few milliseconds without
+  busy retries.
+
+Without hard links (FAT-family volumes, or a link that fails as unsupported),
+`open_with_recovery` probes the state directory and returns
+`recovery_unavailable` before writing anything. The state directory must be on
+the vault's volume. The POSIX mode check does not apply on Windows; the state
+directory inherits its ACL.
+
+Tests: `windows_prepared_record_survives_crash_before_move`,
+`windows_displaced_version_is_reviewable_after_crash_at_move`,
+`windows_held_note_is_retried_then_refused_without_partial_state`,
+`windows_volume_without_hard_links_refuses_recovery`,
+`windows_record_binds_file_ids_not_names`, and
+`windows_startup_reads_applied_from_file_id`,
+`windows_failed_move_with_a_held_link_leaves_a_reviewable_record`, and
+`windows_prune_removes_an_acknowledged_record` (Windows-only, in
+`crates/pkm-vault-fs`). Not all of them were shown to fail without their fix;
+see `docs/verification.md`. Crash points are injected with `PKM_TEST_CRASH_AT`
+in a child process, as on Linux.
 
 ## Decisions made without the user
 
@@ -99,7 +150,7 @@ links and would stay without recovery.
 | Staging on Windows | always named (`.pkm-staging-*.tmp`), like Android | `cap-tempfile` names (`.tmp<random>`): not recognized by `check_state`. |
 | Scan stamps | open each file to read file ID and change time | Size and mtime only: misses edits that keep both. `cap-std`'s `symlink_metadata` opens the file on Windows anyway, so the cost is one more handle per scanned file whose stamp is checked. |
 | Portable names | refused on every platform for scopes, attachments (and `openExternal`), creates, and move targets; on Windows also for sync writes | Refuse only on Windows: a vault edited on Linux could then hold names its Windows devices cannot write. Refuse for reads of existing notes too: would hide files that already exist on Linux vaults. |
-| Recovery store | Linux-only, refused on Windows | Port with hard links (sketched above) without a Windows machine to verify crash behavior. |
+| Recovery store | Ported with a hard link to the original and a write-through `MoveFileExW` (see **Recovery**); refused with `recovery_unavailable` on volumes without hard links | Copy the displaced version instead of linking it (would work on FAT, but a copy is a new file: records could no longer bind to the original file ID, and a late write through an open handle would be lost); keep recovery Linux-only (refused on Windows). Crash behavior on real NTFS still needs the VM checklist. |
 | CI | see **CI** below | |
 
 ## Portable path rule
@@ -172,6 +223,17 @@ The CI `windows` job (real NTFS) then found one failure Wine passed:
   `move_files` tests). The log is now opened for writing and each append
   seeks to the end under the lock; `audit::tests::two_logs_on_one_file_append_after_each_other`
   fails without the fix on Windows.
+
+On the recovery branch (`claude/windows-recovery`, run 48368720042 on
+`6704d42`), the CI `windows` job found one more difference from Wine:
+
+- `windows_failed_move_with_a_held_link_leaves_a_reviewable_record`
+  expected that a note held without delete sharing keeps the record's link
+  to it from being deleted. Wine refuses that deletion; real NTFS deleted the
+  link, so the rollback removed the record and the test's other branch never
+  ran. The code was right on both. The test now forces the refusal with a
+  test seam (`LINK_REMOVAL_REFUSED`, like `refuse_hard_links`), and it still
+  fails without the link-first rollback (checked under Wine).
 
 What Wine cannot show: NTFS write-through and crash atomicity, POSIX rename
 semantics, sharing modes of real antivirus and indexer processes,
@@ -252,8 +314,16 @@ which steps Iris ran.
     `system_reset`) 10 times mid-run; after each boot every note is the old
     or the new version, never empty or torn, and `--check` reports at most
     leftover staging files.
-14. `PKM_TEST_RECOVERY_STATE` set: `pkm-mcp` refuses to start with
-    `recovery_unavailable` and writes nothing.
+14. Recovery (`PKM_TEST_RECOVERY_STATE` on a private folder on the vault's
+    NTFS volume): desktop and `pkm-mcp --allow-write` on one synthetic vault;
+    an edit returns a recovery ID, and the record shows the displaced
+    version. With `PKM_TEST_CRASH_AT=recovery_prepared` and then
+    `recovery_exchanged` (debug build), the note is the old or the new
+    version after the abort, and the record reports Prepared or Applied and
+    can be acknowledged. With a note held open as in step 6, the edit fails
+    with `permission_denied` and leaves no record. Prune an acknowledged
+    record. Repeat the open on a FAT32 or exFAT stick: both clients refuse
+    to start with `recovery_unavailable` and write nothing.
 15. Append-only handles: `cargo test -p pkm-mesh-native` and
    `cargo test -p pkm-sync-server`. The audit log failed on real NTFS
    because an append-only handle cannot be locked, and Wine did not notice.

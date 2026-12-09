@@ -21,8 +21,11 @@ import { brotliCompressSync, constants } from "node:zlib";
 // windowed-reparse p95 was 2.498 ms at the default, 3.391 ms at "s" and
 // 5.815 ms at "z" (4 ms budget); native normal-1mb parse p95 was 60.553 ms
 // and 68.180 ms for the first two. "s" is the selected profile: it leaves
-// 0.609 ms of reparse headroom and 532,500 is its measured size plus 4.99%.
-const WEB_BROTLI_CAP = 532_500;
+// 0.609 ms of reparse headroom and 532,500 was its measured size plus 4.99%.
+// User decision, December 9, 2026: with daily notes and task fields the module
+// measured 542,445; the cap is that plus 5% (570,000, rounded down). The
+// per-keystroke latency budget stays the guard against a slower parser.
+const WEB_BROTLI_CAP = 570_000;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
 const bytes = readFileSync(path);

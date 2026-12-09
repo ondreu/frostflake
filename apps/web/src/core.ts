@@ -20,6 +20,8 @@ type Exports = {
   pkm_syntax_range(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_tasks(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_task_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_query_base(ptr: number, len: number): number;
   pkm_search(ptr: number, len: number): number;
   pkm_index_clear(): number;
@@ -41,6 +43,8 @@ type Exports = {
   pkm_daily_path(ptr: number, len: number): number;
   pkm_daily_plan(ptr: number, len: number): number;
   pkm_daily_dates(ptr: number, len: number): number;
+  pkm_object_types(ptr: number, len: number): number;
+  pkm_create_object(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -74,13 +78,16 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { DailySettings, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
+import type { DailySettings, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
 
 /** How the apps open a vault file: defined once in the shared UI (host.ts). */
 export type { FileKind };
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
+
+/** A task of one note, before the host attaches its path and revision. */
+export type NoteTask = Omit<VaultTask, "path" | "revision">;
 
 export type Core = {
   revision(bytes: Uint8Array): string;
@@ -104,6 +111,16 @@ export type Core = {
   properties(source: string): Properties;
   /** One byte patch for a property edit, or null when nothing changes; throws `{code}`. */
   planPropertyEdit(source: string, edit: PropertyEdit): Patch | null;
+  /**
+   * The tasks of one note under a global filter tag (matched exactly; null
+   * for every checkbox). Throws `{code}`.
+   */
+  listTasks(source: string, globalFilter: string | null): NoteTask[];
+  /**
+   * One byte patch on the task line at `task.start_byte..end_byte` for a
+   * status or field edit, or null when nothing changes; throws `{code}`.
+   */
+  planTaskEdit(source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit): Patch | null;
   /** Full-text search over saved notes, with the native BM25 ranking. */
   search(notes: { path: string; source: string; revision: string }[], query: string, cursor?: string | null, limit?: number): SearchPage;
   /** Empties the persistent search index. */
@@ -157,6 +174,23 @@ export type Core = {
   }): { path: string; source: string; carried: number };
   /** The daily notes among `paths`, in order; other files are skipped. Throws `{code, message}`. */
   dailyDates(settings: DailySettings, paths: string[]): { date: string; path: string }[];
+  /**
+   * The vault's object types from the `.frostflake/types.json` text (`null`
+   * when the vault has none). Throws `{code, message}`: invalid_json,
+   * unsupported_version, invalid_type.
+   */
+  objectTypes(typesJson: string | null): ObjectTypes;
+  /**
+   * The object to write: its path and source, and the type's base path and
+   * source, planned from the types text, the template note's source, and the
+   * caller's local wall-clock time. The host writes both files itself.
+   * Throws `{code, message}`: unknown_type, missing_template,
+   * invalid_template, invalid_title, unsafe_path.
+   */
+  createObject(request: {
+    types: string; type: string; title: string; properties?: Record<string, string>;
+    template: string; now: NewNoteRequest["now"];
+  }): { path: string; source: string; base: { path: string; source: string } };
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -281,6 +315,38 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];
       const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_frontmatter_edit(sp, sl, rp, rl));
       const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    listTasks(source, globalFilter) {
+      const inputs = [
+        new TextEncoder().encode(source),
+        new TextEncoder().encode(JSON.stringify({ global_filter: globalFilter })),
+      ];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_tasks(sp, sl, rp, rl));
+      if (status !== 0) throw { code: "invalid_request" };
+      const raw = JSON.parse(new TextDecoder().decode(result())) as Record<string, string | number | string[] | null>[];
+      return raw.map((task) => {
+        const note: Record<string, unknown> = {
+          line: task.line,
+          start_byte: task.start_byte,
+          end_byte: task.end_byte,
+          status: task.status,
+          text: task.text,
+          tags: task.tags,
+        };
+        for (const key of ["due", "scheduled", "start", "created", "completion", "priority", "repeat"]) {
+          if (task[key] != null) note[key] = task[key];
+        }
+        return note as unknown as NoteTask;
+      });
+    },
+    planTaskEdit(source, task, edit) {
+      const request = { start_byte: task.start_byte, end_byte: task.end_byte, edit };
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_task_edit(sp, sl, rp, rl));
+      const text = new TextDecoder().decode(result());
+      const output = text ? JSON.parse(text) : null;
       if (status !== 0) throw { code: output?.code ?? "invalid_request" };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
@@ -421,6 +487,20 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily notes could not be listed." };
       return output.notes as { date: string; path: string }[];
+    },
+    objectTypes(typesJson) {
+      const request = new TextEncoder().encode(JSON.stringify({ json: typesJson }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_object_types(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_json", message: output?.message ?? "The object types could not be read." };
+      return output as ObjectTypes;
+    },
+    createObject(request) {
+      const input = new TextEncoder().encode(JSON.stringify(request));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_create_object(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_template", message: output?.message ?? "The object could not be planned." };
+      return output as { path: string; source: string; base: { path: string; source: string } };
     },
   };
 }

@@ -198,7 +198,7 @@ impl Vault {
         self.check_write(Path::new(&note))?;
         // Test recovery keeps versions of note edits only; refuse rather
         // than write around it.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if self.recovery.is_some() {
             return Err(VaultError::MoveUnavailable);
         }

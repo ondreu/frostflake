@@ -50,7 +50,7 @@ impl Vault {
         if !item.path.is_empty() {
             return Err(item.failure(VaultError::InvalidNotePath));
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if self.recovery.is_some() {
             return Err(item.rejected("rename_tag_unavailable", None, None));
         }

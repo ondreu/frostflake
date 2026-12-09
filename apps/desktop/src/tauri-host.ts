@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, DailyNote, DailyNotePage, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, CreateObjectRequest, DailyNote, DailyNotePage, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -89,6 +89,8 @@ export const tauriHost: NoteHost = {
       "list_daily_notes", { cursor: cursor ?? null, limit: limit ?? null });
     return page.next ? { notes: page.notes, next: page.next } : { notes: page.notes };
   },
+  objectTypes: () => invoke<ObjectTypes>("object_types"),
+  createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   queryBase: (base, view) => invoke<BaseResult>("query_base", {
     base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),
@@ -176,6 +178,39 @@ export const tauriHost: NoteHost = {
     let json: string;
     try {
       json = await invoke<string>("plan_property_edit", { source, request: JSON.stringify(edit) });
+    } catch (code) {
+      throw { code };
+    }
+    const plan = JSON.parse(json);
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+  async listTasks(filter) {
+    type RawTaskHit = Omit<VaultTask, "due" | "scheduled" | "start" | "created" | "completion" | "priority" | "repeat"> & {
+      due: string | null; scheduled: string | null; start: string | null; created: string | null;
+      completion: string | null; priority: string | null; repeat: string | null;
+    };
+    const hits = await invoke<RawTaskHit[]>("list_tasks", { globalFilter: filter.globalFilter });
+    return hits.map((hit) => {
+      const { due, scheduled, start, created, completion, priority, repeat, ...task } = hit;
+      return {
+        ...task,
+        ...(due ? { due } : {}),
+        ...(scheduled ? { scheduled } : {}),
+        ...(start ? { start } : {}),
+        ...(created ? { created } : {}),
+        ...(completion ? { completion } : {}),
+        ...(priority ? { priority: priority as VaultTask["priority"] } : {}),
+        ...(repeat ? { repeat } : {}),
+      };
+    });
+  },
+  async planTaskEdit(source, task, edit) {
+    let json: string;
+    try {
+      json = await invoke<string>("plan_task_edit", {
+        source,
+        request: JSON.stringify({ start_byte: task.start_byte, end_byte: task.end_byte, edit }),
+      });
     } catch (code) {
       throw { code };
     }

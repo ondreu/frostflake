@@ -86,7 +86,9 @@ filter or turns the inbox off and hides it. Processing a capture follows a
 setting: add `processed: true` (default; keeps the source in `inbox`),
 replace the source with `inbox: processed`, or move the note to a folder. Captures come from
 agents now, and later from a phone quick-capture (in the app and as a widget)
-and a web clipper.
+and a web clipper. Agents write them with the MCP tool `capture` (title, body,
+source, folder, tags), which creates `<folder>/<title>.md` (folder `Inbox` by
+default) with `inbox: <source>`, `created` (UTC), and `tags` when given.
 
 ### Tasks
 

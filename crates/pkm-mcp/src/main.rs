@@ -1,7 +1,7 @@
 mod http;
 mod mesh;
 
-use std::{env, io, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_mesh_native::{service::MeshService, state::MeshState};
@@ -9,9 +9,9 @@ use pkm_retrieval::PassageEmbedder;
 use pkm_retrieval::metadata::TagMatch;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    Backlink, BatchItem, BatchOperation, BatchRequest, Citation, DenseState, FileAuditLog,
-    FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange, TaskQuery, TaskStateFilter, Vault,
-    VaultError,
+    Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
+    DenseState, FileAuditLog, FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange,
+    ObjectCreate, TaskQuery, TaskStateFilter, Vault, VaultError,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -69,6 +69,43 @@ struct CreateNote {
     /// Plan only: report the path, properties, and missing required
     /// properties without writing anything.
     dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Capture {
+    /// The note's title; the file name is made safe from it (a colon, a
+    /// quote, and the other characters Windows refuses become `-`).
+    title: String,
+    /// Markdown after the frontmatter.
+    body: String,
+    /// Where the capture came from: one word of letters, digits, and `-`,
+    /// such as `agent`, `mobile`, or `webclip`. Default `agent`.
+    source: Option<String>,
+    /// The vault folder for the note, created when missing. Default `Inbox`.
+    folder: Option<String>,
+    /// Tags for the frontmatter.
+    tags: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateObject {
+    /// The object type's name, from list_object_types.
+    #[serde(rename = "type")]
+    type_name: String,
+    /// The object's title: the note's file name and its `# ` heading.
+    title: String,
+    /// Values for the type's declared properties, by key. Values are text,
+    /// as the frontmatter writes them; a property the template already sets
+    /// keeps its value, and one left out gets its default or its kind's
+    /// empty value.
+    properties: Option<BTreeMap<String, String>>,
+    /// The local time for date variables, RFC 3339 (2026-03-07T09:05:00Z).
+    /// Default: now in UTC.
+    now: Option<String>,
+    /// Your ID for this create (letters, digits, `-`, `_`). Resending the
+    /// same request with the same batch_id reports the first object and
+    /// changes no bytes; a different request needs a new ID.
+    batch_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -313,6 +350,29 @@ enum TaskStateInput {
     Any,
 }
 
+/// The omitted-argument default for `ListTasks::global_filter`.
+fn default_global_filter() -> Option<Option<String>> {
+    Some(Some("#task".to_owned()))
+}
+
+/// Reads a present `global_filter` argument, keeping an explicit null
+/// ("every checkbox") apart from an omitted argument (the default):
+/// plain `Option<Option<String>>` cannot, because JSON null deserializes
+/// to the outer `None`.
+fn de_global_filter<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match value {
+        serde_json::Value::Null => Ok(Some(None)),
+        serde_json::Value::String(tag) => Ok(Some(Some(tag))),
+        _ => Err(serde::de::Error::custom(
+            "global_filter must be a string or null",
+        )),
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct ListTasks {
     /// Vault-relative folder; omit for the whole vault.
@@ -330,6 +390,14 @@ struct ListTasks {
     /// filter (`project` matches `project/alpha`, never `projects`); "exact"
     /// matches the name only.
     tag_match: Option<TagMatchInput>,
+    /// The global filter tag that makes a checkbox a task, matched exactly
+    /// (`#task` does not match `#task/sub`). Omit for "#task"; pass null
+    /// for every checkbox.
+    #[serde(
+        default = "default_global_filter",
+        deserialize_with = "de_global_filter"
+    )]
+    global_filter: Option<Option<String>>,
     /// next_cursor from the previous page of the same query.
     cursor: Option<String>,
     /// Tasks per page, 1-100 (default 50).
@@ -569,6 +637,8 @@ impl Server {
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
             tool_router.remove_route("create_note");
+            tool_router.remove_route("capture");
+            tool_router.remove_route("create_object");
         }
         if !allow_write || !vault.can_recover() {
             for name in [
@@ -778,7 +848,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. Each task has its note path and revision, line, byte range, state, text, due date ([due:: YYYY-MM-DD], (due:: ...), or 📅 YYYY-MM-DD), and line tags. Change a task with edit_note or apply_batch using the revision and byte range. Pass next_cursor to continue; it marks a position.",
+        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. A checkbox is a task when its line carries the global filter tag (global_filter, default \"#task\", matched exactly; null makes every checkbox a task). Each task has its note path and revision, line, byte range, status (open, in_progress, done, cancelled, or the custom mark), display text (inline fields and the global filter tag removed), due, scheduled, start, created, completion, priority, repeat, and line tags without the global filter tag. Dates and priority come from Dataview fields ([due:: YYYY-MM-DD], (due:: ...)), the Tasks plugin emoji forms (📅 ⏳ 🛫 ➕ ✅ 🔁, priority 🔺⏫🔼⏬🔽), or equivalents; repeat is free text. Change a task with edit_note or apply_batch using the revision and byte range. Pass next_cursor to continue; it marks a position.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_tasks(
@@ -800,6 +870,14 @@ impl Server {
                 due_to: input.due_to.as_deref(),
                 tags: &tags,
                 tag_match: tag_match(input.tag_match),
+                global_filter: match &input.global_filter {
+                    Some(Some(tag)) => Some(tag.as_str()),
+                    Some(None) => None,
+                    // Unreachable through serde (the default fills an
+                    // omitted argument); an explicit null arrives as
+                    // Some(None) above.
+                    None => Some("#task"),
+                },
             };
             vault.list_tasks(&query, input.cursor.as_deref(), input.limit.unwrap_or(50))
         })
@@ -1012,6 +1090,159 @@ impl Server {
         } else {
             self.written(result)
         }
+    }
+
+    #[tool(
+        description = "Capture a note into the inbox: create `<folder>/<title>.md` (folder default Inbox, created when missing) with frontmatter `title`, `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. Returns the path and the revision. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn capture(
+        &self,
+        Parameters(input): Parameters<Capture>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        if !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Captures are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        let Capture {
+            title,
+            body,
+            source,
+            folder,
+            tags,
+        } = input;
+        let source = source.unwrap_or_else(|| "agent".to_owned());
+        if !valid_capture_source(&source) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_source",
+                "message": "The source is one word of letters, digits, and `-`.",
+            })));
+        }
+        // One line, as a note title is written: whitespace collapsed.
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = pkm_profile::file_name_part(&title);
+        if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "empty_title",
+                "message": "The title has no name to make a file from.",
+            })));
+        }
+        let folder = folder
+            .as_deref()
+            .unwrap_or("Inbox")
+            .trim()
+            .trim_matches('/');
+        let relative = if folder.is_empty() {
+            format!("{name}.md")
+        } else {
+            format!("{folder}/{name}.md")
+        };
+        if let Err(error) = pkm_core::portable::check_relative_path(&relative) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "unportable_path",
+                "message": error.to_string(),
+            })));
+        }
+        let folder = folder.to_owned();
+        let tags: Vec<String> = tags
+            .unwrap_or_default()
+            .into_iter()
+            .map(|tag| tag.trim().to_owned())
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            capture_note(&vault, &folder, &name, &title, &source, &tags, &body)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Capture task failed", None))?;
+        self.written(rejected_as_error(vault_result(result)))
+    }
+
+    #[tool(
+        description = "List the vault's object types, the definitions create_object uses, from `.frostflake/types.json`: for each its name, icon, folder, file name pattern, template note, base path, declared properties (key, kind, link target, default) and the base view. Paths are vault-relative. A vault without that file declares no types and lists none; a file that does not validate returns the stable error code (invalid_json, unsupported_version, invalid_type) with the message. Types cannot be changed through MCP.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_object_types(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.object_types())
+            .await
+            .map_err(|_| ErrorData::internal_error("Object type task failed", None))?;
+        match result {
+            Ok(set) => {
+                let value = serde_json::to_value(set)
+                    .map_err(|_| ErrorData::internal_error("Result serialization failed", None))?;
+                Ok(CallToolResult::structured(value))
+            }
+            // Only a vault without `.frostflake/types.json` fails this way;
+            // no types is an empty list, not an error for a reader.
+            Err(error) if error.code() == "unknown_type" => {
+                Ok(CallToolResult::structured(json!({"version": 1, "types": []})))
+            }
+            Err(error) => Ok(CallToolResult::structured_error(json!({
+                "error": error.code(),
+                "message": error.to_string(),
+            }))),
+        }
+    }
+
+    #[tool(
+        description = "Create an object: a note of a type from list_object_types, planned by the shared core. The path comes from the type's folder and file name patterns (variables such as {{title}} and {{date}} are rendered; missing folders are created), the type's template note is rendered and its frontmatter gets `type` plus every declared property the template does not set (your value, its default, or its kind's empty value), and the type's `.base` view is written when it is missing. Pass properties by key as text; `title` and `type` are reserved. A taken path is an error (exists, equivalent_exists with related_path), never a silent copy. Returns the object's path and revision and the base status: created, unchanged, base_modified (a hand-edited base is reported, never overwritten) or failed. With no now, date variables use the current UTC time. Resend with the same batch_id after an interrupted reply.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_object(
+        &self,
+        Parameters(input): Parameters<CreateObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        if !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Objects are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        let CreateObject {
+            type_name,
+            title,
+            properties,
+            now,
+            batch_id,
+        } = input;
+        let now = now.unwrap_or_else(utc_now);
+        let batch_id = batch_id.unwrap_or_else(object_batch_id);
+        let vars = properties.unwrap_or_default();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .create_object(&batch_id, &type_name, &title, &now, &vars)
+                .map(object_value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object create task failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(
@@ -1587,6 +1818,179 @@ impl Server {
     }
 }
 
+/// One word of ASCII letters, digits, and `-`.
+fn valid_capture_source(source: &str) -> bool {
+    !source.is_empty()
+        && source
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+}
+
+/// A fresh batch id for one capture attempt.
+fn capture_batch_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!("capture-{nanos}")
+}
+
+/// A fresh batch id for one object create.
+fn object_batch_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!("object-{nanos}")
+}
+
+/// The create result, with the base status the docs name: `created`,
+/// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
+/// `modified`), or `failed` with the message.
+fn object_value(created: ObjectCreate) -> serde_json::Value {
+    let base = match &created.base {
+        BaseOutcome::Created { path, revision } => {
+            json!({"status": "created", "path": path, "revision": revision})
+        }
+        BaseOutcome::Unchanged { path } => json!({"status": "unchanged", "path": path}),
+        BaseOutcome::Modified { path } => json!({"status": "base_modified", "path": path}),
+        BaseOutcome::Failed { path, message } => {
+            json!({"status": "failed", "path": path, "message": message})
+        }
+    };
+    json!({"path": created.path, "revision": created.revision, "base": base})
+}
+
+/// The current UTC time as `YYYY-MM-DDTHH:MM:SSZ`.
+fn utc_now() -> String {
+    format_utc(std::time::SystemTime::now())
+}
+
+fn format_utc(time: std::time::SystemTime) -> String {
+    let seconds = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
+    let days = seconds.div_euclid(86_400);
+    let day = seconds.rem_euclid(86_400);
+    let (year, month, date) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{date:02}T{:02}:{:02}:{:02}Z",
+        day / 3_600,
+        day % 3_600 / 60,
+        day % 60
+    )
+}
+
+/// The civil date of a count of days since 1970-01-01 (Howard Hinnant's
+/// algorithm), for UTC timestamps without a date library.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let shifted = days + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = (shifted - era * 146_097) as u64;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era as i64 + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let date = (day_of_year - (153 * month_part + 2) / 5 + 1) as u32;
+    let month = if month_part < 10 {
+        month_part + 3
+    } else {
+        month_part - 9
+    } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, date)
+}
+
+/// Makes one capture through the batch path: a fresh name on a collision,
+/// the shared frontmatter serializer, and the audit reason.
+fn capture_note(
+    vault: &Arc<Vault>,
+    folder: &str,
+    name: &str,
+    title: &str,
+    source: &str,
+    tags: &[String],
+    body: &str,
+) -> Result<serde_json::Value, VaultError> {
+    let mut metadata = vec![
+        (
+            "title".to_owned(),
+            pkm_profile::Value::Text(title.to_owned()),
+        ),
+        (
+            "inbox".to_owned(),
+            pkm_profile::Value::Text(source.to_owned()),
+        ),
+        ("created".to_owned(), pkm_profile::Value::Text(utc_now())),
+    ];
+    if !tags.is_empty() {
+        metadata.push(("tags".to_owned(), pkm_profile::Value::List(tags.to_vec())));
+    }
+    let mut text = pkm_profile::frontmatter_block(&metadata);
+    if !body.is_empty() {
+        text.push('\n');
+        text.push_str(body);
+        if !body.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    let mut number = 1usize;
+    loop {
+        let file = if number == 1 {
+            format!("{name}.md")
+        } else {
+            format!("{name} {number}.md")
+        };
+        let path = if folder.is_empty() {
+            file
+        } else {
+            format!("{folder}/{file}")
+        };
+        let request = BatchRequest {
+            batch_id: capture_batch_id(),
+            items: vec![BatchItem {
+                item_id: "capture".into(),
+                path: path.clone(),
+                operation: BatchOperation::Create {
+                    source: text.clone(),
+                    create_folders: true,
+                },
+            }],
+            reason: Some(format!("capture from {source}")),
+            now: None,
+            time_zone: None,
+        };
+        let result = vault.apply_batch(request)?;
+        let item = &result.items[0];
+        match &item.outcome {
+            BatchOutcome::Applied { revision, .. } => {
+                let status = index_after_write(vault, vec![path.clone()]);
+                let mut value = json!({"path": path, "revision": revision});
+                if let Some(status) = status {
+                    value["search_index"] =
+                        serde_json::to_value(status).map_err(io::Error::other)?;
+                }
+                return Ok(value);
+            }
+            BatchOutcome::Rejected { reason, .. }
+                if matches!(
+                    reason.as_str(),
+                    "exists" | "equivalent_exists" | "case_collision"
+                ) =>
+            {
+                number += 1;
+                if number > 999 {
+                    return Err(VaultError::InvalidNotePath);
+                }
+            }
+            _ => return Ok(serde_json::to_value(item).map_err(io::Error::other)?),
+        }
+    }
+}
+
 fn create_typed(vault: &Arc<Vault>, input: CreateNote) -> Result<serde_json::Value, VaultError> {
     let CreateNote {
         note_type,
@@ -1733,6 +2137,17 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
             code,
             message,
         }) => json!({"error": code, "item_id": item_id, "message": message}),
+        Err(VaultError::Object {
+            code,
+            message,
+            related_path,
+        }) => {
+            let mut value = json!({"error": code, "message": message});
+            if let Some(path) = related_path {
+                value["related_path"] = path.into();
+            }
+            value
+        }
         Err(error) => json!({"error": error.code()}),
     };
     Ok(CallToolResult::structured_error(error))
@@ -2297,6 +2712,59 @@ mod tests {
             }));
             assert!(parsed.is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn list_tasks_reports_task_fields_under_the_global_filter() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("Home.md"),
+            "- [/] Call Novak #task [due:: 2026-12-12] [priority:: high] [repeat:: every week] #ops\n\
+             - [ ] Plain checkbox\n\
+             - [x] Emoji done ✅ 2026-12-11 📅 2026-12-10 #task\n",
+        )
+        .unwrap();
+        let server = server(root.path(), false);
+        let list = |value: serde_json::Value| {
+            let server = &server;
+            async move {
+                let input: ListTasks = serde_json::from_value(value).unwrap();
+                server
+                    .list_tasks(Parameters(input))
+                    .await
+                    .unwrap()
+                    .structured_content
+                    .unwrap()
+            }
+        };
+
+        // Omitted global_filter: the default "#task" keeps only tagged lines.
+        let page = list(json!({"state": "any"})).await;
+        let tasks = page["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 2, "{page}");
+        let emoji = &tasks[0];
+        assert_eq!(emoji["status"], "done");
+        assert_eq!(emoji["text"], "Emoji done");
+        assert_eq!(emoji["due"], "2026-12-10");
+        assert_eq!(emoji["completion"], "2026-12-11");
+        let call = &tasks[1];
+        assert_eq!(call["status"], "in_progress");
+        assert_eq!(call["text"], "Call Novak #ops");
+        assert_eq!(call["due"], "2026-12-12");
+        assert_eq!(call["priority"], "high");
+        assert_eq!(call["repeat"], "every week");
+        assert_eq!(call["tags"], json!(["ops"]));
+        assert!(call["scheduled"].is_null() && call["start"].is_null());
+
+        // Explicit null: every checkbox is a task.
+        let page = list(json!({"state": "any", "global_filter": null})).await;
+        assert_eq!(page["tasks"].as_array().unwrap().len(), 3, "{page}");
+
+        // A different filter tag selects its own lines, exactly.
+        let page = list(json!({"state": "any", "global_filter": "#ops"})).await;
+        let tasks = page["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 1, "{page}");
+        assert_eq!(tasks[0]["text"], "Call Novak #task");
     }
 
     const PARTS: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n";
@@ -2970,5 +3438,474 @@ mod tests {
         for word in ["\"settings\"", "\"carry_over\"", "\"cursor\"", "\"format\""] {
             assert!(schema.contains(word), "{word}: {schema}");
         }
+    }
+
+    fn capture_request(value: serde_json::Value) -> Parameters<Capture> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn capture_server(
+        root: &std::path::Path,
+        state: &std::path::Path,
+        allow_write: bool,
+    ) -> Server {
+        Server::new(
+            Vault::open_with_batch_state(root, state).unwrap(),
+            allow_write,
+            None,
+        )
+    }
+
+    #[test]
+    fn utc_timestamps_are_iso_date_times() {
+        use std::time::{Duration, UNIX_EPOCH};
+        assert_eq!(format_utc(UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        assert_eq!(
+            format_utc(UNIX_EPOCH + Duration::from_secs(1_796_841_000)),
+            "2026-12-09T18:30:00Z"
+        );
+        assert_eq!(
+            format_utc(UNIX_EPOCH + Duration::from_secs(951_868_799)),
+            "2000-02-29T23:59:59Z"
+        );
+    }
+
+    #[tokio::test]
+    async fn capture_defaults_to_the_inbox_and_the_agent_source() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        assert!(server.tool_router.has_route("capture"));
+
+        let result = server
+            .capture(capture_request(json!({
+                "title": "Relay fallback idea",
+                "body": "Run the islanding case with the relay path offline.\n",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "Inbox/Relay fallback idea.md");
+        let source =
+            std::fs::read_to_string(root.path().join("Inbox/Relay fallback idea.md")).unwrap();
+        assert_eq!(
+            value["revision"],
+            Revision::of(source.as_bytes()).to_string()
+        );
+        assert!(source.ends_with("---\n\nRun the islanding case with the relay path offline.\n"));
+        let note = pkm_retrieval::metadata::frontmatter(&source).unwrap();
+        assert_eq!(note.error, None);
+        let fields = note.value.unwrap();
+        assert_eq!(fields["title"], json!("Relay fallback idea"));
+        assert_eq!(fields["inbox"], json!("agent"));
+        let created = fields["created"].as_str().unwrap();
+        assert_eq!(created.len(), 20, "{created}");
+        assert!(created.ends_with('Z'), "{created}");
+    }
+
+    #[tokio::test]
+    async fn capture_writes_a_custom_source_and_tags() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+
+        let result = server
+            .capture(capture_request(json!({
+                "title": "Nameplate photo",
+                "body": "Photograph the nameplate on pump two.",
+                "source": "mobile",
+                "tags": ["project/alpha", " photo "],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "Inbox/Nameplate photo.md");
+        let source = std::fs::read_to_string(root.path().join("Inbox/Nameplate photo.md")).unwrap();
+        let fields = pkm_retrieval::metadata::frontmatter(&source)
+            .unwrap()
+            .value
+            .unwrap();
+        assert_eq!(fields["inbox"], json!("mobile"));
+        assert_eq!(fields["tags"], json!(["project/alpha", "photo"]));
+    }
+
+    #[tokio::test]
+    async fn capture_rejects_a_source_that_is_not_one_word() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+
+        for source in ["two words", "web_clip", "web.clip", "", "agent!"] {
+            let result = server
+                .capture(capture_request(json!({
+                    "title": "Note",
+                    "body": "x",
+                    "source": source,
+                })))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(true), "{source:?}");
+            assert_eq!(
+                result.structured_content.unwrap()["error"],
+                "invalid_source",
+                "{source:?}"
+            );
+        }
+        assert!(!root.path().join("Inbox").exists());
+    }
+
+    #[tokio::test]
+    async fn capture_appends_a_number_instead_of_overwriting() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
+        fs_write(
+            &root.path().join("Inbox/Relay fallback idea.md"),
+            "original\n",
+        );
+        let server = capture_server(root.path(), state.path(), true);
+
+        for expected in [
+            "Inbox/Relay fallback idea 2.md",
+            "Inbox/Relay fallback idea 3.md",
+        ] {
+            let result = server
+                .capture(capture_request(json!({
+                    "title": "Relay fallback idea",
+                    "body": "second\n",
+                })))
+                .await
+                .unwrap();
+            assert_ne!(result.is_error, Some(true), "{result:?}");
+            assert_eq!(result.structured_content.unwrap()["path"], expected);
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Inbox/Relay fallback idea.md")).unwrap(),
+            "original\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn capture_keeps_a_title_with_a_colon_and_quotes_through_the_frontmatter() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let title = "Pump: \"nameplate\" check";
+
+        let result = server
+            .capture(capture_request(json!({
+                "title": title,
+                "body": "Body.\n",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "Inbox/Pump- -nameplate- check.md");
+        let source =
+            std::fs::read_to_string(root.path().join("Inbox/Pump- -nameplate- check.md")).unwrap();
+        let note = pkm_retrieval::metadata::frontmatter(&source).unwrap();
+        assert_eq!(note.error, None, "{:?}", note.raw);
+        let fields = note.value.unwrap();
+        assert_eq!(fields["title"], json!(title));
+        assert_eq!(fields["inbox"], json!("agent"));
+    }
+
+    #[tokio::test]
+    async fn capture_is_refused_without_allow_write() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let read_only = capture_server(root.path(), state.path(), false);
+        assert!(!read_only.tool_router.has_route("capture"));
+
+        let result = read_only
+            .capture(capture_request(json!({
+                "title": "Note",
+                "body": "x",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(result.structured_content.unwrap()["error"], "read_only");
+        assert!(!root.path().join("Inbox").exists());
+    }
+
+    #[tokio::test]
+    async fn capture_respects_the_write_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
+        std::fs::create_dir_all(root.path().join("Private")).unwrap();
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault
+            .set_scopes(
+                Some(FolderScope::new(&[""]).unwrap()),
+                Some(FolderScope::new(&["Inbox"]).unwrap()),
+            )
+            .unwrap();
+        let server = Server::new(vault, true, None);
+
+        let refused = server
+            .capture(capture_request(json!({
+                "title": "Salary",
+                "body": "x",
+                "folder": "Private",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+        assert!(!root.path().join("Private/Salary.md").exists());
+
+        let allowed = server
+            .capture(capture_request(json!({
+                "title": "Idea",
+                "body": "x",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(allowed.is_error, Some(true), "{allowed:?}");
+        assert_eq!(allowed.structured_content.unwrap()["path"], "Inbox/Idea.md");
+    }
+
+    /// A vault that declares one `Person` type, its template, and nothing else.
+    fn person_types(root: &std::path::Path) {
+        std::fs::create_dir_all(root.join(".frostflake")).unwrap();
+        fs_write(
+            &root.join(".frostflake/types.json"),
+            r#"{"version": 1, "types": [{
+                "name": "Person",
+                "icon": "user",
+                "folder": "People",
+                "template": "Templates/Person.md",
+                "base": "People/Person.base",
+                "properties": [
+                    {"key": "company", "kind": "text"},
+                    {"key": "active", "kind": "checkbox", "default": true}
+                ]
+            }]}"#,
+        );
+        std::fs::create_dir_all(root.join("Templates")).unwrap();
+        fs_write(
+            &root.join("Templates/Person.md"),
+            "---\ncompany:\n---\n\nMet at the trade fair.\n",
+        );
+    }
+
+    fn object_request(value: serde_json::Value) -> Parameters<CreateObject> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[tokio::test]
+    async fn create_object_writes_the_note_its_properties_and_the_base() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        let server = capture_server(root.path(), state.path(), true);
+        assert!(server.tool_router.has_route("create_object"));
+
+        let result = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada Lovelace",
+                "properties": {"company": "Analytical Engines"},
+                "batch_id": "objects-1",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "People/Ada Lovelace.md");
+        let source = std::fs::read_to_string(root.path().join("People/Ada Lovelace.md")).unwrap();
+        assert_eq!(value["revision"], Revision::of(source.as_bytes()).to_string());
+        let fields = pkm_retrieval::metadata::frontmatter(&source)
+            .unwrap()
+            .value
+            .unwrap();
+        assert_eq!(fields["type"], json!("Person"));
+        assert_eq!(fields["company"], json!("Analytical Engines"));
+        assert_eq!(fields["active"], json!(true));
+        assert!(source.contains("# Ada Lovelace"), "{source}");
+        assert!(source.contains("Met at the trade fair."), "{source}");
+
+        assert_eq!(value["base"]["status"], "created");
+        assert_eq!(value["base"]["path"], "People/Person.base");
+        let base = std::fs::read_to_string(root.path().join("People/Person.base")).unwrap();
+        assert!(base.starts_with("filters: 'type == \"Person\""), "{base}");
+        assert_eq!(
+            value["base"]["revision"],
+            Revision::of(base.as_bytes()).to_string()
+        );
+
+        // The same batch id returns the first object and changes no bytes.
+        let again = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada Lovelace",
+                "properties": {"company": "Analytical Engines"},
+                "batch_id": "objects-1",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(again.is_error, Some(true), "{again:?}");
+        let again = again.structured_content.unwrap();
+        assert_eq!(again["path"], value["path"]);
+        assert_eq!(again["revision"], value["revision"]);
+        assert_eq!(again["base"]["status"], "unchanged");
+    }
+
+    #[tokio::test]
+    async fn create_object_reports_a_hand_edited_base_as_base_modified() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        std::fs::create_dir_all(root.path().join("People")).unwrap();
+        fs_write(
+            &root.path().join("People/Person.base"),
+            "filters: 'type == \"Person\"'\nviews: []\n",
+        );
+        let server = capture_server(root.path(), state.path(), true);
+
+        let result = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Grace Hopper",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["base"]["status"], "base_modified");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("People/Person.base")).unwrap(),
+            "filters: 'type == \"Person\"'\nviews: []\n"
+        );
+        assert!(root.path().join("People/Grace Hopper.md").exists());
+    }
+
+    #[tokio::test]
+    async fn create_object_refuses_an_unknown_type_and_a_taken_path() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        let server = capture_server(root.path(), state.path(), true);
+
+        let unknown = server
+            .create_object(object_request(json!({
+                "type": "Project",
+                "title": "Apollo",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(unknown.is_error, Some(true));
+        assert_eq!(unknown.structured_content.unwrap()["error"], "unknown_type");
+        assert!(!root.path().join("People").exists());
+
+        std::fs::create_dir_all(root.path().join("People")).unwrap();
+        fs_write(&root.path().join("People/Ada.md"), "# Ada\n");
+        let exists = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(exists.is_error, Some(true));
+        let exists = exists.structured_content.unwrap();
+        assert_eq!(exists["error"], "exists");
+        assert_eq!(exists["related_path"], "People/Ada.md");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("People/Ada.md")).unwrap(),
+            "# Ada\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_object_respects_the_write_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        std::fs::create_dir_all(root.path().join("Archive")).unwrap();
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault
+            .set_scopes(
+                Some(FolderScope::new(&[""]).unwrap()),
+                Some(FolderScope::new(&["Archive"]).unwrap()),
+            )
+            .unwrap();
+        let server = Server::new(vault, true, None);
+
+        let refused = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada Lovelace",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+        assert!(!root.path().join("People").exists());
+        assert!(!root.path().join("People/Person.base").exists());
+    }
+
+    #[tokio::test]
+    async fn create_object_is_absent_without_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        let read_only = capture_server(root.path(), state.path(), false);
+        assert!(!read_only.tool_router.has_route("create_object"));
+
+        let result = read_only
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada Lovelace",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(result.structured_content.unwrap()["error"], "read_only");
+        assert!(!root.path().join("People").exists());
+    }
+
+    #[tokio::test]
+    async fn list_object_types_lists_the_types_and_reports_a_broken_file() {
+        let root = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        let server = server(root.path(), false);
+        assert!(server.tool_router.has_route("list_object_types"));
+        let tool = server
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "list_object_types")
+            .unwrap();
+        assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+
+        let listed = server.list_object_types().await.unwrap();
+        assert_ne!(listed.is_error, Some(true), "{listed:?}");
+        let value = listed.structured_content.unwrap();
+        assert_eq!(value["version"], 1);
+        let person = &value["types"][0];
+        assert_eq!(person["name"], "Person");
+        assert_eq!(person["icon"], "user");
+        assert_eq!(person["folder"], "People");
+        assert_eq!(person["template"], "Templates/Person.md");
+        assert_eq!(person["base"], "People/Person.base");
+        assert_eq!(person["properties"][0]["key"], "company");
+        assert_eq!(person["properties"][0]["kind"], "text");
+        assert_eq!(person["properties"][1]["default"], json!(true));
+
+        fs_write(&root.path().join(".frostflake/types.json"), "{oops");
+        let broken = server.list_object_types().await.unwrap();
+        assert_eq!(broken.is_error, Some(true));
+        assert_eq!(broken.structured_content.unwrap()["error"], "invalid_json");
+
+        std::fs::remove_file(root.path().join(".frostflake/types.json")).unwrap();
+        let none = server.list_object_types().await.unwrap();
+        assert_ne!(none.is_error, Some(true), "{none:?}");
+        assert_eq!(none.structured_content.unwrap(), json!({"version": 1, "types": []}));
     }
 }

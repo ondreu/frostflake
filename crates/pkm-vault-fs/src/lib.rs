@@ -218,7 +218,9 @@ impl fmt::Display for VaultError {
             Self::BatchIdReused => {
                 formatter.write_str("batch ID was already used with a different request")
             }
-            Self::RecoveryUnavailable => formatter.write_str("Linux test recovery is unavailable"),
+            Self::RecoveryUnavailable => formatter.write_str(
+                "test recovery is unavailable: it is not enabled for this vault, or this platform or volume lacks what it needs (an atomic exchange on Linux, hard links on Windows)",
+            ),
             Self::RecoveryNotFound => formatter.write_str("recovery record was not found"),
             Self::RecoveryChanged => {
                 formatter.write_str("recovery versions changed; review them again")
@@ -383,7 +385,7 @@ pub struct Vault {
     tag_cache: Arc<tag_tree::TagCache>,
     /// The vault profile for typed creates; see [`Vault::set_profile`].
     profile: Arc<pkm_profile::Profile>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     recovery: Option<recovery::RecoveryStore>,
 }
 
@@ -408,7 +410,7 @@ impl Vault {
             sync_hashes: Arc::clone(&self.sync_hashes),
             tag_cache: Arc::clone(&self.tag_cache),
             profile: Arc::clone(&self.profile),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             recovery: self
                 .recovery
                 .as_ref()
@@ -453,7 +455,7 @@ impl Vault {
             sync_hashes: Arc::default(),
             tag_cache: Arc::default(),
             profile: Arc::new(typed::default_profile()),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             recovery: None,
         })
     }
@@ -577,7 +579,7 @@ impl Vault {
         replacement: &str,
         _recovery_id: Option<String>,
     ) -> Result<EditReceipt, VaultError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(recovery) = &self.recovery {
             return recovery.edit(
                 self,

@@ -20,7 +20,7 @@ use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     BatchItem, BatchOperation, BatchPreview, BatchRequest, BatchResult, Citation, CitationResult,
     ConflictCopy, ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution,
-    ResolveReceipt, SearchPage, TagTree, Vault, VaultError,
+    ResolveReceipt, SearchPage, TagTree, TaskHit, TaskQuery, TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
@@ -440,6 +440,88 @@ async fn list_daily_notes(
         )
     })
     .await
+}
+
+/// The vault's object types from `.frostflake/types.json`, the definitions
+/// `create_object` uses; a vault without the file declares no types.
+#[tauri::command]
+async fn object_types(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || match vault.object_types() {
+        Ok(set) => serde_json::to_value(set).map_err(|error| VaultError::from(std::io::Error::other(error))),
+        Err(error) if error.code() == "unknown_type" => Ok(serde_json::json!({"version": 1, "types": []})),
+        Err(error) => Err(error),
+    })
+    .await
+}
+
+/// What `create_object` takes: the type's name, the title, and values for
+/// the type's declared properties as text.
+#[derive(serde::Deserialize)]
+struct CreateObjectRequest {
+    #[serde(rename = "type")]
+    type_name: String,
+    title: String,
+    #[serde(default)]
+    properties: std::collections::BTreeMap<String, String>,
+}
+
+/// Creates one object through the shared core and reports its path, revision,
+/// and base status.
+#[tauri::command]
+async fn create_object(
+    session: tauri::State<'_, Session>,
+    request: CreateObjectRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let now = pkm_vault_fs::resolve_now(None, None)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_nanos())
+        .unwrap_or(0);
+    let batch_id = format!("object-{stamp}");
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .create_object(&batch_id, &request.type_name, &request.title, &now, &request.properties)
+            .map(object_receipt)
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// The create result, with the base status the docs name: `created`,
+/// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
+/// `modified`), or `failed` with the message.
+fn object_receipt(created: pkm_vault_fs::ObjectCreate) -> serde_json::Value {
+    use pkm_vault_fs::BaseOutcome;
+    let base = match &created.base {
+        BaseOutcome::Created { path, revision } => {
+            serde_json::json!({"status": "created", "path": path, "revision": revision})
+        }
+        BaseOutcome::Unchanged { path } => serde_json::json!({"status": "unchanged", "path": path}),
+        BaseOutcome::Modified { path } => serde_json::json!({"status": "base_modified", "path": path}),
+        BaseOutcome::Failed { path, message } => {
+            serde_json::json!({"status": "failed", "path": path, "message": message})
+        }
+    };
+    serde_json::json!({
+        "path": created.path,
+        "revision": created.revision,
+        "base": base,
+    })
 }
 
 #[tauri::command]
@@ -1106,6 +1188,45 @@ fn plan_property_edit(source: String, request: String) -> Result<String, String>
     pkm_retrieval::metadata::frontmatter_edit_json(&source, &request).map_err(str::to_owned)
 }
 
+/// Every checkbox task of the open vault under a global filter (`null` for
+/// every checkbox), in the vault's task order (due date, path, position),
+/// collected over the paged vault query.
+#[tauri::command]
+async fn list_tasks(
+    session: tauri::State<'_, Session>,
+    global_filter: Option<String>,
+) -> Result<Vec<TaskHit>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let query = TaskQuery {
+            state: TaskStateFilter::Any,
+            global_filter: global_filter.as_deref(),
+            ..TaskQuery::default()
+        };
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = vault.list_tasks(&query, cursor.as_deref(), pkm_vault_fs::MAX_TASK_LIMIT)?;
+            let done = page.next_cursor.is_none();
+            cursor = page.next_cursor;
+            all.extend(page.tasks);
+            if done {
+                return Ok(all);
+            }
+        }
+    })
+    .await
+}
+
+/// Plans a task edit as one byte patch on the task line (JSON, or `null`
+/// for no change); the caller writes it with `edit_note`. Errors are
+/// `task_edit_json`'s codes.
+#[tauri::command]
+fn plan_task_edit(source: String, request: String) -> Result<String, String> {
+    pkm_retrieval::metadata::task_edit_json(&source, &request).map_err(str::to_owned)
+}
+
 /// A sheet (CSV text) as a grid: JSON `{"delimiter", "rows"}` or
 /// `{"error"}` in words.
 #[tauri::command]
@@ -1584,6 +1705,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         daily_note,
         list_daily_notes,
         note_types,
+        object_types,
+        create_object,
         note_blocks,
         offset,
         syntax_tree,
@@ -1592,6 +1715,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_graph,
         note_properties,
         plan_property_edit,
+        plan_task_edit,
+        list_tasks,
         sheet_grid,
         plan_cell_edit,
         plan_table_cell_edit,
