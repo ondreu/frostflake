@@ -865,10 +865,18 @@ async function scenario(kind, url, workspace) {
   assert.equal(await page.locator(".preview .u-code code", { hasText: "nonsense" }).count(), 1);
   assert.equal(await page.locator(".preview svg script, .preview svg foreignObject").count(), 0);
   assert.deepEqual(refused, [], "no content security policy violation while drawing diagrams");
-  // The watcher does see a violation: an image from a host the policy's img-src
-  // refuses. (Inline styles are allowed now: style-src has 'unsafe-inline'.)
-  await page.evaluate(() => { const probe = document.createElement("div"); probe.innerHTML = '<img src="https://example.invalid/probe.png">'; document.body.append(probe); probe.remove(); });
+  // The watcher does see a violation: a stylesheet from a host the policy's
+  // style-src refuses. (Remote images are allowed since web embeds, and inline
+  // styles since style-src has 'unsafe-inline'.)
+  await page.evaluate(() => {
+    const probe = document.createElement("link");
+    probe.rel = "stylesheet";
+    probe.href = "https://example.invalid/probe.css";
+    document.head.append(probe);
+    window.cspProbe = probe;
+  });
   await page.waitForTimeout(200);
+  await page.evaluate(() => window.cspProbe.remove());
   page.off("console", watchCsp);
   assert.equal(refused.length, 1, `the CSP watcher sees a probe violation: ${refused.join(" | ")}`);
   await page.evaluate((path) => window.pkmSpike.store.remove(path), DIAGRAM);
