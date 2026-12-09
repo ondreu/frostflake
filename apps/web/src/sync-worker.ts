@@ -103,15 +103,22 @@ function open(location: SyncLocation): Promise<SyncRunner> {
 
 type Request =
   | { id: number; location: SyncLocation; op: "round"; settingsJson: string; nowMs: number }
-  | { id: number; location: SyncLocation; op: "wait"; settingsJson: string; after: number; seconds: number };
+  | { id: number; location: SyncLocation; op: "wait"; settingsJson: string; after: number; seconds: number }
+  | { id: number; location: SyncLocation; op: "rotate"; settingsJson: string; fresh: boolean };
 
 self.onmessage = async (event: MessageEvent<Request>) => {
   const request = event.data;
   try {
     const sync = await open(request.location);
-    const value = request.op === "round"
-      ? await sync.round(request.settingsJson, request.nowMs)
-      : await sync.wait(request.settingsJson, request.after, request.seconds);
+    let value: unknown;
+    if (request.op === "round") {
+      value = await sync.round(request.settingsJson, request.nowMs);
+    } else if (request.op === "wait") {
+      value = await sync.wait(request.settingsJson, request.after, request.seconds);
+    } else {
+      if (!sync.rotate) throw new Error("this sync runner cannot rotate keys");
+      value = await sync.rotate(request.settingsJson, request.fresh);
+    }
     self.postMessage({ id: request.id, value });
   } catch (error) {
     self.postMessage({ id: request.id, error: error instanceof Error ? error.message : String(error) });

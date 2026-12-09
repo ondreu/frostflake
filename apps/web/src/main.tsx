@@ -15,7 +15,7 @@ import { loadCore } from "./core.ts";
 import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
-import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, type SyncSettings, type SyncStatus } from "./sync.ts";
+import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type SyncSettings, type SyncStatus } from "./sync.ts";
 import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
 import { createStarter, type SyncStarter } from "./sync-start.ts";
 import { webSetupHost } from "./setup-host.ts";
@@ -300,7 +300,7 @@ async function start() {
     create: (saved) => new WebSync(saved, workerRunner({
       kind: store.kind === "memory" ? "opfs" : store.kind, vault: store.name, state: `${statePrefix}${saved.vault_id}`,
       maxFileBytes: DEFAULT_MAX_FILE_BYTES,
-    })),
+    }), rotationTiming(location.search)),
     set: (sync) => syncStore.set(sync),
     start: (sync) => sync.start(),
     report: (problem) => syncStore.report(problem),
