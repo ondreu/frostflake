@@ -1327,8 +1327,68 @@ fn arguments() -> io::Result<Arguments> {
     Ok(parsed)
 }
 
+/// Opens a web address in the system browser. The webview may pass any
+/// string, so the address is checked again here.
+#[tauri::command]
+fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let url = web_url(&url).ok_or("Only web addresses open in the browser.")?;
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+/// The address as a web URL the system browser may open, or None. Only http
+/// and https, with a host and no credentials; the Tauri hosts that serve the
+/// app itself are refused.
+fn web_url(raw: &str) -> Option<tauri::Url> {
+    let url = tauri::Url::parse(raw).ok()?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.host_str().filter(|host| !host.is_empty())?;
+    if matches!(
+        host,
+        "ipc.localhost" | "tauri.localhost" | "asset.localhost"
+    ) {
+        return None;
+    }
+    Some(url)
+}
+
+#[cfg(test)]
+mod open_url_tests {
+    use super::web_url;
+
+    #[test]
+    fn accepts_web_addresses() {
+        assert!(web_url("https://example.com/a").is_some());
+        assert!(web_url("http://127.0.0.1:8080/").is_some());
+    }
+
+    #[test]
+    fn refuses_other_schemes_and_hosts() {
+        for raw in [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "file:///etc/passwd",
+            "tauri://localhost",
+            "http://ipc.localhost/",
+            "https://u:p@example.com/",
+            "",
+        ] {
+            assert!(web_url(raw).is_none(), "accepted {raw:?}");
+        }
+    }
+}
+
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
+        open_url,
         current_vault,
         tag_tree,
         platform_info,

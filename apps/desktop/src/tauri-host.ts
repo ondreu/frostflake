@@ -130,6 +130,8 @@ export const tauriHost: NoteHost = {
   get openExternalLabel() {
     return mobile ? "Open with another app" : "Open with default app";
   },
+  // The Rust side checks the scheme again; this call only forwards the address.
+  openUrl: (url) => invoke<null>("open_url", { url }).then(() => undefined),
   canOpenInTab: false,
   get revealInFolder() {
     return mobile ? null : (path: string) => invoke<null>("reveal_in_folder", { path }).then(() => undefined);

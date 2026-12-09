@@ -11,6 +11,8 @@ import {
   type Cell, type Inline, type Patch, type Unit,
 } from "./units";
 import { useSettings } from "./settings";
+import { markdownImageEmbed, safeWebUrl, iframeEmbed } from "./web-embed-url";
+import { WebEmbed } from "./web-embed";
 
 /**
  * The part of the note being edited: its original bytes (`base`, raw, at
@@ -105,19 +107,34 @@ function useImageFile(host: NoteHost, path: string | null): { mime: string } | "
   return state;
 }
 
-/** A Markdown image: a vault image shown inline, a web image named but not loaded, or alt text. */
-function MarkdownImage({ host, from, src, alt, open }: {
+/**
+ * A Markdown image: a vault image shown inline, a web page Obsidian embeds (YouTube, X) as a
+ * web embed, a remote image (shown only when remote content is on), or alt text.
+ */
+function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
   host: NoteHost;
   /** The note's path; relative image paths start here. */
   from: string;
   src: string;
   alt: string;
   open: (path: string) => void;
+  /** The "Load remote content" setting. */
+  loadRemote: boolean;
 }) {
   const path = isRemoteSource(src) || hasScheme(src) ? null : imageSrcToVaultPath(from, src);
   const image = useImageFile(host, path);
+  const embed = markdownImageEmbed(src, location.origin);
+  if (embed) {
+    return <WebEmbed embed={embed} load={loadRemote} openUrl={(url) => void host.openUrl(url)} />;
+  }
   if (isRemoteSource(src)) {
-    // Remote images are never fetched: the link opens the address in a new tab.
+    const url = safeWebUrl(src, location.origin)?.href;
+    if (loadRemote && url) {
+      // Remote images load only when the setting is on; no referrer is sent to the site.
+      return <img src={url} alt={alt} referrerPolicy="no-referrer" loading="lazy" className="att-markdown"
+        data-remote-image="" />;
+    }
+    // Off: the link opens the address in a new tab, and the image is never fetched.
     const href = safeHref(src);
     return (
       <span className="att-remote">
@@ -673,7 +690,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         );
         case "image": return (
           <MarkdownImage key={index} host={host} from={note.path} src={node.src} alt={node.alt}
-            open={(path) => openPath(path)} />
+            open={(path) => openPath(path)} loadRemote={settings.loadRemote} />
         );
         case "link": {
           const href = safeHref(node.href);
@@ -757,7 +774,23 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         );
       case "rule":
         return <hr />;
-      case "html":
+      case "html": {
+        // A raw HTML block that is exactly one iframe shows as a web embed; anything else stays text.
+        const result = iframeEmbed(content, location.origin);
+        if (result && "embed" in result) {
+          return <WebEmbed embed={result.embed} load={settings.loadRemote}
+            openUrl={(url) => void host.openUrl(url)} />;
+        }
+        if (result && "refused" in result) {
+          return (
+            <>
+              <p className="diagram-note">This embed's address is not allowed: {result.refused}</p>
+              <pre className="u-raw">{content}</pre>
+            </>
+          );
+        }
+        return <pre className="u-raw">{content}</pre>;
+      }
       case "reference":
         return <pre className="u-raw">{content}</pre>;
       default:

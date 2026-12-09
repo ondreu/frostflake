@@ -6,6 +6,9 @@ import {
   bounds, canvasColor, edgeGeometry, fit, movedWith, newCanvasId, parseCanvas, type Canvas, type CanvasNode,
 } from "./canvas";
 import { errorMessage, type CanvasChange, type NoteHost, type Snapshot } from "./host";
+import { useSettings } from "./settings";
+import { embedForUrl } from "./web-embed-url";
+import { WebEmbed } from "./web-embed";
 
 // A JSON Canvas: cards, files, links, and groups where the file places
 // them, joined by its edges. Drag the background to pan, wheel or buttons
@@ -16,6 +19,12 @@ import { errorMessage, type CanvasChange, type NoteHost, type Snapshot } from ".
 // connected with Connect, and a focused card or connection is deleted with
 // Delete. The shared core plans each change list as one byte patch that
 // touches only those values.
+//
+// A link card to a page that embeds (YouTube, X) or any other web page shows
+// the page in a frame (web-embed.tsx). The frame ignores the pointer, so
+// dragging, panning, and wheel zoom work over it. It becomes interactive once
+// its card is selected (with writes) or, without writes, after a click on the
+// card. A click on the canvas background or Escape makes it inert again.
 
 /** The names of the color presets "1" to "6", in order. */
 const PRESET_NAMES = ["Red", "Orange", "Yellow", "Green", "Cyan", "Purple"];
@@ -139,6 +148,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
   const [connecting, setConnecting] = useState<string | null>(null);
   /** The focused card or connection, for the toolbar's Delete and Connect. */
   const [selected, setSelected] = useState<{ kind: "node" | "edge"; id: string } | null>(null);
+  /** The link card whose web embed was clicked, so it takes pointer input. */
+  const [activeLink, setActiveLink] = useState<string | null>(null);
+  const { settings } = useSettings();
   const latest = useRef(note);
   latest.current = note;
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -270,6 +282,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     if (target.closest("a, button, textarea")) return;
     const card = target.closest<HTMLElement>(".canvas-node");
     const node = card && byId.get(card.dataset.id ?? "");
+    if (!card) setActiveLink(null);
     if (connecting && node && event.button === 0) {
       connect(connecting, node.id);
       return;
@@ -333,6 +346,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
     const node = card && byId.get(card.dataset.id ?? "");
     const edge = (event.target as Element).closest(".canvas-edge");
     const edgeId = edge instanceof SVGElement ? edge.dataset.id : undefined;
+    if (event.key === "Escape" && activeLink) setActiveLink(null);
     if (event.key === "Escape" && connecting) {
       setConnecting(null);
       event.preventDefault();
@@ -430,13 +444,25 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen }: {
             {handle}
           </div>
         );
-      case "link":
+      case "link": {
+        const embed = embedForUrl(node.url, location.origin);
+        if (!embed) {
+          return (
+            <div key={node.id} {...common}>
+              <a href={node.url} target="_blank" rel="noopener noreferrer">{node.url}</a>
+              {handle}
+            </div>
+          );
+        }
+        const interactive = (selected?.kind === "node" && selected.id === node.id) || activeLink === node.id;
         return (
-          <div key={node.id} {...common}>
-            <a href={node.url} target="_blank" rel="noopener noreferrer">{node.url}</a>
+          <div key={node.id} {...common} onClick={() => setActiveLink(node.id)}>
+            <WebEmbed embed={embed} load={settings.loadRemote} openUrl={(url) => void host.openUrl(url)}
+              interactive={interactive} className="canvas-web" />
             {handle}
           </div>
         );
+      }
       case "file": {
         const opens = OPENS.test(node.file);
         return (

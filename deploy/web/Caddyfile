@@ -2,6 +2,9 @@
 # copy apps/web/dist here (or set WEB_ROOT to that folder). The page holds the
 # vault, a device token, and the vault key, so it must not be framed.
 {$WEB_HOST} {
+	# The page's own meta CSP allows `frame-src https: http:` for web embeds;
+	# this header only forbids framing the app. The session origin keeps
+	# embeds off by default (docs/web-embeds.md).
 	root * {$WEB_ROOT:/srv/rust-pkm-web}
 	encode gzip
 	file_server
@@ -17,6 +20,9 @@
 # reach another vault's data. Copy the same apps/web/dist here. Nothing on
 # this origin may be cached, and the signed-out page clears the origin.
 {$SESSION_HOST} {
+	# The page's own meta CSP allows `frame-src https: http:` for web embeds;
+	# this header only forbids framing the app. Embeds stay off by default on
+	# this origin (docs/web-embeds.md).
 	root * {$WEB_ROOT:/srv/rust-pkm-web}
 	encode gzip
 	@plain {

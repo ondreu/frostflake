@@ -21,23 +21,29 @@ export type Settings = {
   relativeDates: boolean;
   bodySize: 14 | 16 | 18;
   lineWidth: number;
+  /** Load images and web embeds from the internet when a note or canvas is shown. */
+  loadRemote: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "teal", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
+  loadRemote: true,
 };
 
 const KEY = "pkm-settings";
 
-function load(): Settings {
+// `defaults` sits between the built-in defaults and the saved values: a host
+// can choose its own starting point, and the user's saved choice still wins.
+function load(defaults: Partial<Settings>): Settings {
+  const base: Settings = { ...DEFAULT_SETTINGS, ...defaults };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (saved && typeof saved === "object") return { ...DEFAULT_SETTINGS, ...saved };
+    if (saved && typeof saved === "object") return { ...base, ...saved };
     // Earlier versions kept only the theme.
     const theme = localStorage.getItem("pkm-theme");
-    if (theme === "light" || theme === "dark") return { ...DEFAULT_SETTINGS, mode: theme };
+    if (theme === "light" || theme === "dark") return { ...base, mode: theme };
   } catch { /* unreadable: defaults */ }
-  return DEFAULT_SETTINGS;
+  return base;
 }
 
 /** A settings section an app adds, such as Sync. */
@@ -72,8 +78,10 @@ function useSystemDark() {
 }
 
 /** Holds the settings, applies the theme, and hosts the settings dialog. */
-export function SettingsProvider({ children, sections = [] }: { children: ReactNode; sections?: SettingsSection[] }) {
-  const [settings, setSettings] = useState<Settings>(load);
+export function SettingsProvider({ children, sections = [], defaults = {} }: {
+  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>;
+}) {
+  const [settings, setSettings] = useState<Settings>(() => load(defaults));
   const [shown, setShown] = useState<string | null>(null);
   const systemDark = useSystemDark();
   const dark = settings.mode === "dark" || (settings.mode === "system" && systemDark);
@@ -254,6 +262,11 @@ function SettingsDialog({ initial, extra, onClose }: {
                 <Row title="Relative dates" hint="Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.">
                   <Toggle label="Relative dates" on={settings.relativeDates}
                     onChange={(relativeDates) => update({ relativeDates })} />
+                </Row>
+                <Row title="Load remote content (images and web embeds)"
+                  hint="Images from the internet and embedded web pages load when a note or canvas is shown. Off: a link for images and a Load button for embeds.">
+                  <Toggle label="Load remote content (images and web embeds)" on={settings.loadRemote}
+                    onChange={(loadRemote) => update({ loadRemote })} />
                 </Row>
               </>
             )}
