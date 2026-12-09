@@ -35,7 +35,7 @@ class TestViewerActivity : Activity() {
         val uri: Uri? = intent?.data
         val flags = intent?.flags ?: 0
         val grant = flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0
-        val text = if (uri == null) {
+        val message = if (uri == null) {
             "no uri"
         } else {
             try {
@@ -53,7 +53,7 @@ class TestViewerActivity : Activity() {
                 "read failed: $error"
             }
         }
-        setContentView(TextView(this).apply { text = text })
+        setContentView(TextView(this).apply { text = message })
         window.decorView.postDelayed({ finish() }, 1200)
     }
 }
