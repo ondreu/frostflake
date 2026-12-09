@@ -266,6 +266,12 @@ impl FileAuditLog {
 
     fn open_file(&self) -> io::Result<fs::File> {
         let mut options = OpenOptions::new();
+        // On Windows an append-only handle has neither read nor write-data
+        // access, and `LockFileEx` needs one of them: open for writing and
+        // seek to the end under the lock instead (see `append`).
+        #[cfg(windows)]
+        options.write(true).create(true);
+        #[cfg(not(windows))]
         options.append(true).create(true);
         #[cfg(unix)]
         {
@@ -306,6 +312,16 @@ impl AuditSink for FileAuditLog {
         line.push(b'\n');
         let mut file = self.open_file()?;
         file.lock()?;
+        // Every writer holds the lock, so the end found here is the end the
+        // line lands at.
+        #[cfg(windows)]
+        {
+            use std::io::Seek;
+            if let Err(error) = file.seek(io::SeekFrom::End(0)) {
+                let _ = file.unlock();
+                return Err(error);
+            }
+        }
         let written = file.write_all(&line).and_then(|()| file.sync_data());
         let _ = file.unlock();
         written
@@ -324,4 +340,56 @@ pub fn read_audit_log(path: &Path) -> io::Result<Vec<AuditRecord>> {
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(pair_id: &str) -> AuditRecord {
+        AuditRecord {
+            v: 1,
+            phase: AuditPhase::Intent,
+            pair_id: pair_id.into(),
+            time_ms: 0,
+            vault_id: "vault".into(),
+            client: "test".into(),
+            session: "session".into(),
+            kind: "edit".into(),
+            batch_id: None,
+            item_id: None,
+            path: "Inbox/Pump.md".into(),
+            new_path: None,
+            base_revision: None,
+            planned_revision: "0".repeat(64),
+            start_byte: 0,
+            end_byte: 0,
+            removed_bytes: 0,
+            inserted_bytes: 0,
+            reason: None,
+            outcome: None,
+            error_code: None,
+            recovery_id: None,
+        }
+    }
+
+    // On Windows an append-only handle could not be locked, so every
+    // audited write failed with `audit_unavailable`.
+    #[test]
+    fn two_logs_on_one_file_append_after_each_other() {
+        let state = tempfile::tempdir().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let path = state.path().join("audit.jsonl");
+        let first = FileAuditLog::open(&path, vault.path()).unwrap();
+        first.append(&record("a")).unwrap();
+        let second = FileAuditLog::open(&path, vault.path()).unwrap();
+        second.append(&record("b")).unwrap();
+        first.append(&record("c")).unwrap();
+        let pairs: Vec<_> = read_audit_log(&path)
+            .unwrap()
+            .into_iter()
+            .map(|record| record.pair_id)
+            .collect();
+        assert_eq!(pairs, ["a", "b", "c"]);
+    }
 }
