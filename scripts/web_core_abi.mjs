@@ -77,6 +77,28 @@ function callText(name, ...inputs) {
   const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
   return [code, new TextDecoder().decode(out)];
 }
+// Calls pkm_file_kind with a path and raw head bytes; returns [status, JSON].
+function fileKind(path, head) {
+  const name = new TextEncoder().encode(path);
+  const namePtr = wasm.pkm_alloc(name.length);
+  new Uint8Array(wasm.memory.buffer, namePtr, name.length).set(name);
+  const headPtr = wasm.pkm_alloc(head.length);
+  new Uint8Array(wasm.memory.buffer, headPtr, head.length).set(head);
+  const code = wasm.pkm_file_kind(namePtr, name.length, headPtr, head.length);
+  wasm.pkm_free(namePtr, name.length);
+  wasm.pkm_free(headPtr, head.length);
+  const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
+  return [code, JSON.parse(new TextDecoder().decode(out))];
+}
+// File kinds: the extension, corrected by the magic bytes of the head.
+const pngHead = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+let kind = fileKind("Photos/cat.jpg", pngHead);
+assert.deepEqual(kind, [0, { kind: "image", mime: "image/png" }]);
+kind = fileKind("notes/Data.JSON", new TextEncoder().encode("{}"));
+assert.deepEqual(kind, [0, { kind: "text", language: "json" }]);
+kind = fileKind("data/blob", new Uint8Array([0, 1, 2]));
+assert.deepEqual(kind, [0, { kind: "other", mime: "application/octet-stream" }]);
+
 const syntaxSource = "\ufeff# Café\r\n\r\nOpen [[Plan]] and #review.\r\n";
 const [syntaxStatus, syntax] = callRaw("pkm_syntax", syntaxSource);
 assert.equal(syntaxStatus, 0);

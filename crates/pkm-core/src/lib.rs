@@ -1,11 +1,14 @@
 pub mod blocks;
 pub mod canvas;
 pub mod compare;
+pub mod file_kind;
 pub mod merge;
 pub mod paths;
 pub mod sheet;
 pub mod table;
 pub mod table_recalc;
+
+pub use file_kind::{FileKind, SNIFF_LEN, classify, classify_name};
 
 use std::{fmt, ops::Range, str::FromStr};
 
