@@ -300,6 +300,10 @@ try {
     return kr && kr.last_error?.includes("429") && kr.retry_in_seconds > 0 ? status : null;
   }, 120_000);
   assert.equal(refused.key_rotation.done, false, "a refused rotation reported done");
+  // The server's Retry-After (minutes left of its 5-minute window), not the
+  // 1-second backoff: the page can read it because the server exposes it.
+  assert.ok(refused.key_rotation.retry_in_seconds >= 60,
+    `the browser did not honor Retry-After: retry in ${refused.key_rotation.retry_in_seconds} s`);
   assert.equal(await canonical(), epochAfter, "the browser published a second epoch within the test");
   console.log(`rate limit: refused with 429, retry in ${refused.key_rotation.retry_in_seconds} s, epoch unchanged`);
   assert.equal(durableErrors.length, 0, `page errors: ${durableErrors.join("; ")}`);
