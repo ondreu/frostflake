@@ -557,7 +557,8 @@ async function scenario(kind, url, workspace) {
   // Tasks: the view lists the fixture's #task lines (not the ordinary
   // checkbox); toggling one to done rewrites only its line, stamping the
   // completion date, and every other byte of the note stays.
-  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Tasks" }).click();
+  await page.locator("button.tasks-open").waitFor();
+  await page.locator("button.tasks-open").click();
   const tasksView = page.locator("section.tasks-view");
   await tasksView.waitFor();
   await tasksView.getByRole("button", { name: "Write the spike note", exact: true }).waitFor();
