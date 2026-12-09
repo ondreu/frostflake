@@ -107,6 +107,11 @@ export interface NoteHost {
   /** Applies every patch of the request or none; a conflict or an invalid patch changes nothing. */
   editNote(request: EditRequest): Promise<Snapshot>;
   /**
+   * Moves the note at `path` (still at `revision`) to `newPath` and returns
+   * the note there. Optional: a host without moves leaves it out.
+   */
+  moveNote?(path: string, revision: string, newPath: string): Promise<Snapshot>;
+  /**
    * The sorted, non-overlapping byte patches for an editor transaction,
    * planned by the shared core. Throws `{code}`: stale_unit, outside_unit,
    * invalid_offset, read_only, overlap.

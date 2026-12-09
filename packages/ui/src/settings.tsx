@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
+import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
 
 // App settings: kept on this device (app config), never in the vault.
@@ -23,11 +24,20 @@ export type Settings = {
   lineWidth: number;
   /** Load images and web embeds from the internet when a note or canvas is shown. */
   loadRemote: boolean;
+  /** Show the Inbox view and its sidebar row. */
+  inboxEnabled: boolean;
+  /** What processing a capture does: flag it, replace its source, or move it. */
+  inboxProcessing: ProcessingMode;
+  /** The folder a moved capture goes to (used only for the move mode). */
+  inboxFolder: string;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
   loadRemote: true,
+  inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
+  inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
+  inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
 };
 
 const KEY = "pkm-settings";
@@ -185,6 +195,7 @@ function SettingsDialog({ initial, extra, onClose }: {
   const sections: { id: string; name: string; icon: IconName }[] = [
     { id: "appearance", name: "Appearance", icon: "palette" },
     { id: "editor", name: "Editor", icon: "type" },
+    { id: "inbox", name: "Inbox", icon: "inbox" },
     ...extra,
   ];
   const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
@@ -267,6 +278,29 @@ function SettingsDialog({ initial, extra, onClose }: {
                   hint="Images from the internet and embedded web pages load when a note or canvas is shown. Off: a link for images and a Load button for embeds.">
                   <Toggle label="Load remote content (images and web embeds)" on={settings.loadRemote}
                     onChange={(loadRemote) => update({ loadRemote })} />
+                </Row>
+              </>
+            )}
+            {section === "inbox" && (
+              <>
+                <Row title="Show the inbox"
+                  hint="Captures are notes with an inbox property (inbox: agent, inbox: mobile, ...) that are not processed yet.">
+                  <Toggle label="Show the inbox" on={settings.inboxEnabled}
+                    onChange={(inboxEnabled) => update({ inboxEnabled })} />
+                </Row>
+                <Row title="Processing a capture"
+                  hint="Flag adds processed: true and keeps the source. Replace sets inbox: processed. Move puts the note in the folder below.">
+                  <Choice label="Processing a capture" value={settings.inboxProcessing}
+                    onChange={(inboxProcessing) => update({ inboxProcessing })} options={[
+                      { value: "flag", label: "Flag" },
+                      { value: "replace", label: "Replace" },
+                      { value: "move", label: "Move" },
+                    ]} />
+                </Row>
+                <Row title="Move folder" hint="Where a processed capture goes when the mode above is Move.">
+                  <input aria-label="Move folder" value={settings.inboxFolder}
+                    disabled={settings.inboxProcessing !== "move"}
+                    onChange={(event) => update({ inboxFolder: event.currentTarget.value })} />
                 </Row>
               </>
             )}
