@@ -126,6 +126,17 @@ impl Vault {
             Err(error) if is_not_found(&error) => {}
             Err(error) => return Err(item.failure(error)),
         }
+        // A file whose name differs from the target only by case or Unicode
+        // form is the same file on Windows and macOS, so the move would give
+        // the vault two names for one file. The moved file itself is no
+        // collision.
+        if let Some(related) = self
+            .case_collision(target, Some(&item.path))
+            .map_err(|error| item.failure(error))?
+        {
+            let visible = self.access.can_read(&related).then_some(related);
+            return Err(item.rejected("case_collision", None, visible));
+        }
         // Moving without renaming adds no name to the vault, so an existing
         // file of the same kind and name elsewhere is no reason to refuse.
         let from_name = Path::new(&item.path).file_name().unwrap_or_default();

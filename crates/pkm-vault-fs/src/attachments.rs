@@ -15,9 +15,14 @@ use crate::{Vault, VaultError};
 
 /// The segments of a vault-relative path that names a file: relative, made of
 /// normal components only, with no empty, `.`, `..`, or hidden segment, and
-/// no backslash or NUL.
+/// no backslash or NUL. The path must also be portable (see
+/// `pkm_core::portable`), so a name Windows cannot hold or a drive, UNC, or
+/// alternate-stream name is refused on every platform.
 fn segments(path: &str) -> Result<Vec<&str>, VaultError> {
     if path.is_empty() || path.contains(['\\', '\0']) {
+        return Err(VaultError::InvalidNotePath);
+    }
+    if pkm_core::portable::check_relative_path(path).is_err() {
         return Err(VaultError::InvalidNotePath);
     }
     let segments: Vec<&str> = path.split('/').collect();
@@ -264,6 +269,28 @@ mod tests {
             "Attachments/nul\0.pdf",
         ] {
             assert!(vault.external_path(path).is_err(), "{path:?} accepted");
+        }
+        // Names that Windows cannot hold, or that would leave the vault or
+        // reach an alternate stream there, are refused before any file is
+        // touched: the error is InvalidNotePath even though the files are
+        // missing.
+        for path in [
+            "CON.pdf",
+            "Attachments/nul.txt",
+            "Attachments/aux",
+            "Attachments/a b.pdf:Zone.Identifier",
+            "C:x.pdf",
+            "C:/x.pdf",
+            "//server/share/x.pdf",
+            "Attachments/x.pdf.",
+            "Attachments/x.pdf ",
+            "Attachments/a<b.pdf",
+            "Attachments/com1.pdf",
+        ] {
+            assert!(
+                matches!(vault.external_path(path), Err(VaultError::InvalidNotePath)),
+                "{path:?} not refused as an invalid path"
+            );
         }
         assert!(matches!(
             vault.external_path("../x"),
