@@ -1358,7 +1358,9 @@ impl Vault {
             let Some(entry_name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            if pkm_core::paths::path_key(&entry_name) != key {
+            // The same name exactly is not a case collision: the existence
+            // checks report it (`exists`, `equivalent_exists`).
+            if entry_name == name || pkm_core::paths::path_key(&entry_name) != key {
                 continue;
             }
             let related = format!("{prefix}{entry_name}");
@@ -2259,6 +2261,25 @@ mod tests {
             .collect::<Result<_, _>>()?;
         assert_eq!(names, ["plan.md"]);
         assert!(root.path().join("Notes/plan.md").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_create_of_an_existing_name_is_reported_as_existing_not_as_a_case_collision()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join("Notes"))?;
+        fs::write(root.path().join("Notes/Plan.md"), "Kept\n")?;
+        let vault = Vault::open(root.path())?;
+        let request = single_item(
+            "Notes/Plan.md",
+            BatchOperation::Create {
+                create_folders: false,
+                source: "Body\n".into(),
+            },
+        );
+        assert_eq!(rejected_reason(&vault, &request), "equivalent_exists");
+        assert_eq!(fs::read(root.path().join("Notes/Plan.md"))?, b"Kept\n");
         Ok(())
     }
 
