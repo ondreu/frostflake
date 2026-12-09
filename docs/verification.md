@@ -1082,5 +1082,6 @@ Measured with the large-vault harness (debug server, release WASM, Chromium):
 | 2,000 | 40.2 s | 25.9 s | 3.7 s | 5.8 s |
 | 5,000 | 298.6 s | 267.0 s | 10.9 s | 15.2 s |
 
-The branch's exact-commit `scripts/check.sh` and `scripts/web_checks.sh`
-records are in the commit message and the checks log.
+`scripts/check.sh` passes on the change (including 62 UI checks), and
+`scripts/web_checks.sh` passes with the 2000-note large-vault check. The web
+module is 2,213,109 raw and 531,483 Brotli bytes, under the 540,000 cap.
