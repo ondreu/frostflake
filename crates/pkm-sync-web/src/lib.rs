@@ -486,7 +486,6 @@ pub async fn materialize_once(
     host: SyncHost,
     path: String,
 ) -> Result<String, JsError> {
-    use pkm_sync::engine::Transport as _;
     let device = settings(&settings_json)?;
     let transport = ApiTransport::new(
         Fetch::new(&host),
