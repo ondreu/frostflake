@@ -244,13 +244,18 @@ async def smoke(command, root, *, batches=False, recovery=False):
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table",
-                    "list_tags", "rename_tag", "daily_note", "list_daily_notes"}
+                    "list_tags", "rename_tag", "daily_note", "list_daily_notes",
+                    "list_object_types"}
         if batches:
-            expected.update({"apply_batch", "create_note", "capture"})
+            expected.update({"apply_batch", "create_note", "capture", "create_object"})
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})
-        assert {tool["name"] for tool in tools} == expected, tools
+        listed = {tool["name"] for tool in tools}
+        assert listed == expected, tools
+        # The batch create tools, capture and the object create included, are
+        # offered only with a writable client that has the batch journal.
+        assert ("create_object" in listed) == batches, listed
         original = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
         old_text = "Résumé text"
         start = source.encode().index(old_text.encode())

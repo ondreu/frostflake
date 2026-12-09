@@ -1,7 +1,7 @@
 mod http;
 mod mesh;
 
-use std::{env, io, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, env, io, path::PathBuf, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_mesh_native::{service::MeshService, state::MeshState};
@@ -9,9 +9,9 @@ use pkm_retrieval::PassageEmbedder;
 use pkm_retrieval::metadata::TagMatch;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    Backlink, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation, DenseState,
-    FileAuditLog, FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange, TaskQuery,
-    TaskStateFilter, Vault, VaultError,
+    Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
+    DenseState, FileAuditLog, FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange,
+    ObjectCreate, TaskQuery, TaskStateFilter, Vault, VaultError,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -85,6 +85,27 @@ struct Capture {
     folder: Option<String>,
     /// Tags for the frontmatter.
     tags: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateObject {
+    /// The object type's name, from list_object_types.
+    #[serde(rename = "type")]
+    type_name: String,
+    /// The object's title: the note's file name and its `# ` heading.
+    title: String,
+    /// Values for the type's declared properties, by key. Values are text,
+    /// as the frontmatter writes them; a property the template already sets
+    /// keeps its value, and one left out gets its default or its kind's
+    /// empty value.
+    properties: Option<BTreeMap<String, String>>,
+    /// The local time for date variables, RFC 3339 (2026-03-07T09:05:00Z).
+    /// Default: now in UTC.
+    now: Option<String>,
+    /// Your ID for this create (letters, digits, `-`, `_`). Resending the
+    /// same request with the same batch_id reports the first object and
+    /// changes no bytes; a different request needs a new ID.
+    batch_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -617,6 +638,7 @@ impl Server {
             tool_router.remove_route("apply_batch");
             tool_router.remove_route("create_note");
             tool_router.remove_route("capture");
+            tool_router.remove_route("create_object");
         }
         if !allow_write || !vault.can_recover() {
             for name in [
@@ -1148,6 +1170,79 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Capture task failed", None))?;
         self.written(rejected_as_error(vault_result(result)))
+    }
+
+    #[tool(
+        description = "List the vault's object types, the definitions create_object uses, from `.frostflake/types.json`: for each its name, icon, folder, file name pattern, template note, base path, declared properties (key, kind, link target, default) and the base view. Paths are vault-relative. A vault without that file declares no types and lists none; a file that does not validate returns the stable error code (invalid_json, unsupported_version, invalid_type) with the message. Types cannot be changed through MCP.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_object_types(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.object_types())
+            .await
+            .map_err(|_| ErrorData::internal_error("Object type task failed", None))?;
+        match result {
+            Ok(set) => {
+                let value = serde_json::to_value(set)
+                    .map_err(|_| ErrorData::internal_error("Result serialization failed", None))?;
+                Ok(CallToolResult::structured(value))
+            }
+            // Only a vault without `.frostflake/types.json` fails this way;
+            // no types is an empty list, not an error for a reader.
+            Err(error) if error.code() == "unknown_type" => {
+                Ok(CallToolResult::structured(json!({"version": 1, "types": []})))
+            }
+            Err(error) => Ok(CallToolResult::structured_error(json!({
+                "error": error.code(),
+                "message": error.to_string(),
+            }))),
+        }
+    }
+
+    #[tool(
+        description = "Create an object: a note of a type from list_object_types, planned by the shared core. The path comes from the type's folder and file name patterns (variables such as {{title}} and {{date}} are rendered; missing folders are created), the type's template note is rendered and its frontmatter gets `type` plus every declared property the template does not set (your value, its default, or its kind's empty value), and the type's `.base` view is written when it is missing. Pass properties by key as text; `title` and `type` are reserved. A taken path is an error (exists, equivalent_exists with related_path), never a silent copy. Returns the object's path and revision and the base status: created, unchanged, base_modified (a hand-edited base is reported, never overwritten) or failed. With no now, date variables use the current UTC time. Resend with the same batch_id after an interrupted reply.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_object(
+        &self,
+        Parameters(input): Parameters<CreateObject>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        if !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Objects are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        let CreateObject {
+            type_name,
+            title,
+            properties,
+            now,
+            batch_id,
+        } = input;
+        let now = now.unwrap_or_else(utc_now);
+        let batch_id = batch_id.unwrap_or_else(object_batch_id);
+        let vars = properties.unwrap_or_default();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .create_object(&batch_id, &type_name, &title, &now, &vars)
+                .map(object_value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Object create task failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(
@@ -1739,6 +1834,31 @@ fn capture_batch_id() -> String {
     format!("capture-{nanos}")
 }
 
+/// A fresh batch id for one object create.
+fn object_batch_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!("object-{nanos}")
+}
+
+/// The create result, with the base status the docs name: `created`,
+/// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
+/// `modified`), or `failed` with the message.
+fn object_value(created: ObjectCreate) -> serde_json::Value {
+    let base = match &created.base {
+        BaseOutcome::Created { path, revision } => {
+            json!({"status": "created", "path": path, "revision": revision})
+        }
+        BaseOutcome::Unchanged { path } => json!({"status": "unchanged", "path": path}),
+        BaseOutcome::Modified { path } => json!({"status": "base_modified", "path": path}),
+        BaseOutcome::Failed { path, message } => {
+            json!({"status": "failed", "path": path, "message": message})
+        }
+    };
+    json!({"path": created.path, "revision": created.revision, "base": base})
+}
+
 /// The current UTC time as `YYYY-MM-DDTHH:MM:SSZ`.
 fn utc_now() -> String {
     format_utc(std::time::SystemTime::now())
@@ -2017,6 +2137,17 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
             code,
             message,
         }) => json!({"error": code, "item_id": item_id, "message": message}),
+        Err(VaultError::Object {
+            code,
+            message,
+            related_path,
+        }) => {
+            let mut value = json!({"error": code, "message": message});
+            if let Some(path) = related_path {
+                value["related_path"] = path.into();
+            }
+            value
+        }
         Err(error) => json!({"error": error.code()}),
     };
     Ok(CallToolResult::structured_error(error))
@@ -3537,5 +3668,244 @@ mod tests {
             .unwrap();
         assert_ne!(allowed.is_error, Some(true), "{allowed:?}");
         assert_eq!(allowed.structured_content.unwrap()["path"], "Inbox/Idea.md");
+    }
+
+    /// A vault that declares one `Person` type, its template, and nothing else.
+    fn person_types(root: &std::path::Path) {
+        std::fs::create_dir_all(root.join(".frostflake")).unwrap();
+        fs_write(
+            &root.join(".frostflake/types.json"),
+            r#"{"version": 1, "types": [{
+                "name": "Person",
+                "icon": "user",
+                "folder": "People",
+                "template": "Templates/Person.md",
+                "base": "People/Person.base",
+                "properties": [
+                    {"key": "company", "kind": "text"},
+                    {"key": "active", "kind": "checkbox", "default": true}
+                ]
+            }]}"#,
+        );
+        std::fs::create_dir_all(root.join("Templates")).unwrap();
+        fs_write(
+            &root.join("Templates/Person.md"),
+            "---\ncompany:\n---\n\nMet at the trade fair.\n",
+        );
+    }
+
+    fn object_request(value: serde_json::Value) -> Parameters<CreateObject> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[tokio::test]
+    async fn create_object_writes_the_note_its_properties_and_the_base() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        let server = capture_server(root.path(), state.path(), true);
+        assert!(server.tool_router.has_route("create_object"));
+
+        let result = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada Lovelace",
+                "properties": {"company": "Analytical Engines"},
+                "batch_id": "objects-1",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "People/Ada Lovelace.md");
+        let source = std::fs::read_to_string(root.path().join("People/Ada Lovelace.md")).unwrap();
+        assert_eq!(value["revision"], Revision::of(source.as_bytes()).to_string());
+        let fields = pkm_retrieval::metadata::frontmatter(&source)
+            .unwrap()
+            .value
+            .unwrap();
+        assert_eq!(fields["type"], json!("Person"));
+        assert_eq!(fields["company"], json!("Analytical Engines"));
+        assert_eq!(fields["active"], json!(true));
+        assert!(source.contains("# Ada Lovelace"), "{source}");
+        assert!(source.contains("Met at the trade fair."), "{source}");
+
+        assert_eq!(value["base"]["status"], "created");
+        assert_eq!(value["base"]["path"], "People/Person.base");
+        let base = std::fs::read_to_string(root.path().join("People/Person.base")).unwrap();
+        assert!(base.starts_with("filters: 'type == \"Person\""), "{base}");
+        assert_eq!(
+            value["base"]["revision"],
+            Revision::of(base.as_bytes()).to_string()
+        );
+
+        // The same batch id returns the first object and changes no bytes.
+        let again = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada Lovelace",
+                "properties": {"company": "Analytical Engines"},
+                "batch_id": "objects-1",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(again.is_error, Some(true), "{again:?}");
+        let again = again.structured_content.unwrap();
+        assert_eq!(again["path"], value["path"]);
+        assert_eq!(again["revision"], value["revision"]);
+        assert_eq!(again["base"]["status"], "unchanged");
+    }
+
+    #[tokio::test]
+    async fn create_object_reports_a_hand_edited_base_as_base_modified() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        std::fs::create_dir_all(root.path().join("People")).unwrap();
+        fs_write(
+            &root.path().join("People/Person.base"),
+            "filters: 'type == \"Person\"'\nviews: []\n",
+        );
+        let server = capture_server(root.path(), state.path(), true);
+
+        let result = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Grace Hopper",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["base"]["status"], "base_modified");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("People/Person.base")).unwrap(),
+            "filters: 'type == \"Person\"'\nviews: []\n"
+        );
+        assert!(root.path().join("People/Grace Hopper.md").exists());
+    }
+
+    #[tokio::test]
+    async fn create_object_refuses_an_unknown_type_and_a_taken_path() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        let server = capture_server(root.path(), state.path(), true);
+
+        let unknown = server
+            .create_object(object_request(json!({
+                "type": "Project",
+                "title": "Apollo",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(unknown.is_error, Some(true));
+        assert_eq!(unknown.structured_content.unwrap()["error"], "unknown_type");
+        assert!(!root.path().join("People").exists());
+
+        std::fs::create_dir_all(root.path().join("People")).unwrap();
+        fs_write(&root.path().join("People/Ada.md"), "# Ada\n");
+        let exists = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(exists.is_error, Some(true));
+        let exists = exists.structured_content.unwrap();
+        assert_eq!(exists["error"], "exists");
+        assert_eq!(exists["related_path"], "People/Ada.md");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("People/Ada.md")).unwrap(),
+            "# Ada\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_object_respects_the_write_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        std::fs::create_dir_all(root.path().join("Archive")).unwrap();
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault
+            .set_scopes(
+                Some(FolderScope::new(&[""]).unwrap()),
+                Some(FolderScope::new(&["Archive"]).unwrap()),
+            )
+            .unwrap();
+        let server = Server::new(vault, true, None);
+
+        let refused = server
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada Lovelace",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+        assert!(!root.path().join("People").exists());
+        assert!(!root.path().join("People/Person.base").exists());
+    }
+
+    #[tokio::test]
+    async fn create_object_is_absent_without_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        let read_only = capture_server(root.path(), state.path(), false);
+        assert!(!read_only.tool_router.has_route("create_object"));
+
+        let result = read_only
+            .create_object(object_request(json!({
+                "type": "Person",
+                "title": "Ada Lovelace",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(result.structured_content.unwrap()["error"], "read_only");
+        assert!(!root.path().join("People").exists());
+    }
+
+    #[tokio::test]
+    async fn list_object_types_lists_the_types_and_reports_a_broken_file() {
+        let root = tempfile::tempdir().unwrap();
+        person_types(root.path());
+        let server = server(root.path(), false);
+        assert!(server.tool_router.has_route("list_object_types"));
+        let tool = server
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "list_object_types")
+            .unwrap();
+        assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+
+        let listed = server.list_object_types().await.unwrap();
+        assert_ne!(listed.is_error, Some(true), "{listed:?}");
+        let value = listed.structured_content.unwrap();
+        assert_eq!(value["version"], 1);
+        let person = &value["types"][0];
+        assert_eq!(person["name"], "Person");
+        assert_eq!(person["icon"], "user");
+        assert_eq!(person["folder"], "People");
+        assert_eq!(person["template"], "Templates/Person.md");
+        assert_eq!(person["base"], "People/Person.base");
+        assert_eq!(person["properties"][0]["key"], "company");
+        assert_eq!(person["properties"][0]["kind"], "text");
+        assert_eq!(person["properties"][1]["default"], json!(true));
+
+        fs_write(&root.path().join(".frostflake/types.json"), "{oops");
+        let broken = server.list_object_types().await.unwrap();
+        assert_eq!(broken.is_error, Some(true));
+        assert_eq!(broken.structured_content.unwrap()["error"], "invalid_json");
+
+        std::fs::remove_file(root.path().join(".frostflake/types.json")).unwrap();
+        let none = server.list_object_types().await.unwrap();
+        assert_ne!(none.is_error, Some(true), "{none:?}");
+        assert_eq!(none.structured_content.unwrap(), json!({"version": 1, "types": []}));
     }
 }

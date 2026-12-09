@@ -442,6 +442,88 @@ async fn list_daily_notes(
     .await
 }
 
+/// The vault's object types from `.frostflake/types.json`, the definitions
+/// `create_object` uses; a vault without the file declares no types.
+#[tauri::command]
+async fn object_types(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || match vault.object_types() {
+        Ok(set) => serde_json::to_value(set).map_err(|error| VaultError::from(std::io::Error::other(error))),
+        Err(error) if error.code() == "unknown_type" => Ok(serde_json::json!({"version": 1, "types": []})),
+        Err(error) => Err(error),
+    })
+    .await
+}
+
+/// What `create_object` takes: the type's name, the title, and values for
+/// the type's declared properties as text.
+#[derive(serde::Deserialize)]
+struct CreateObjectRequest {
+    #[serde(rename = "type")]
+    type_name: String,
+    title: String,
+    #[serde(default)]
+    properties: std::collections::BTreeMap<String, String>,
+}
+
+/// Creates one object through the shared core and reports its path, revision,
+/// and base status.
+#[tauri::command]
+async fn create_object(
+    session: tauri::State<'_, Session>,
+    request: CreateObjectRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let now = pkm_vault_fs::resolve_now(None, None)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_nanos())
+        .unwrap_or(0);
+    let batch_id = format!("object-{stamp}");
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .create_object(&batch_id, &request.type_name, &request.title, &now, &request.properties)
+            .map(object_receipt)
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// The create result, with the base status the docs name: `created`,
+/// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
+/// `modified`), or `failed` with the message.
+fn object_receipt(created: pkm_vault_fs::ObjectCreate) -> serde_json::Value {
+    use pkm_vault_fs::BaseOutcome;
+    let base = match &created.base {
+        BaseOutcome::Created { path, revision } => {
+            serde_json::json!({"status": "created", "path": path, "revision": revision})
+        }
+        BaseOutcome::Unchanged { path } => serde_json::json!({"status": "unchanged", "path": path}),
+        BaseOutcome::Modified { path } => serde_json::json!({"status": "base_modified", "path": path}),
+        BaseOutcome::Failed { path, message } => {
+            serde_json::json!({"status": "failed", "path": path, "message": message})
+        }
+    };
+    serde_json::json!({
+        "path": created.path,
+        "revision": created.revision,
+        "base": base,
+    })
+}
+
 #[tauri::command]
 async fn apply_batch(
     session: tauri::State<'_, Session>,
@@ -1623,6 +1705,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         daily_note,
         list_daily_notes,
         note_types,
+        object_types,
+        create_object,
         note_blocks,
         offset,
         syntax_tree,
