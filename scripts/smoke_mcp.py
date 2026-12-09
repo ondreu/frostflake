@@ -151,9 +151,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
             ("wikilink", "Research", None)], part
         assert part["metadata"]["frontmatter"] is None and part["metadata"]["tags"] == [], part
         assert part["backlinks"] == [], part
-        task_page = (await client.tool("list_tasks", {}))["structuredContent"]
+        # global_filter null: the smoke note's checkbox carries no #task tag.
+        task_page = (await client.tool("list_tasks", {"global_filter": None}))["structuredContent"]
         [task] = task_page["tasks"]
-        assert task["path"] == note.name and task["state"] == "open", task_page
+        assert task["path"] == note.name and task["status"] == "open", task_page
         assert task["text"] == "[[Research]] [x-import:: preserve]", task_page
         assert source.encode()[task["start_byte"]:task["end_byte"]] == "- [ ] [[Research]] [x-import:: preserve]".encode()
         auto = (await client.tool("query_base", {}))["structuredContent"]
