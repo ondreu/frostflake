@@ -2,7 +2,10 @@
 
 Status: reviewed design, December 8, 2026. Engine implemented on branch
 `claude/web-server-mode`, December 9, 2026, without visual UI; see
-[Implementation (December 9)](#implementation-december-9).
+[Implementation (December 9)](#implementation-december-9). Part 2 (branch
+`claude/web-server-mode-2`, December 9): extension by a fresh approval,
+rotation from a durable browser device, and the design for attachments on
+open; see [Part 2](#part-2-december-9).
 
 Web server mode is an optional way to open a server-synced vault in a browser
 without leaving vault data in that browser. It is intended for a work or public
@@ -770,8 +773,9 @@ is `COPY` in `apps/web/src/server-rules.ts`. The redesign renders one view per
 | `estimating` | a short "checking the vault size" line | none |
 | `too_large` (`estimate`, `peak`, `budget`) | `COPY.tooLarge` | none (the session is already ended) |
 | `bootstrapping` (`received`, `expected`) | progress | none; `store` is readable as files arrive |
-| `ready` | the editor (`store` as a `NoteStore`, `search()` as the host's search); the global save state (`save`: `saved` / `saving` / `not_saved`, copy `COPY.saved` / `saving` / `notSaved`); the countdown (`secondsLeft`); the warning banner when `warning` is 15 or 5 (`COPY.warning15` / `warning5`); a non-dismissible banner when `connection` is `disconnected` (`COPY.disconnected`); a read-only marker when `readOnly`; "search index building" until `searchReady` | `retryNow()` on the banner; `logout(false)`, which returns `{ended: false, pending}` when unsent edits exist so the UI asks with `COPY.logoutPending` (Copy changes / End and lose changes / Keep working) or `COPY.logoutTitle` + `logoutBody`; then `logout(true)`; `changesText()` for Copy changes (with a one-line warning that it leaves the browser); `objectUrl(path, type)` to show an attachment (revoked on wipe) |
-| `expired` (`pending`) | `COPY.expired`, or `COPY.expiredPending` with the pending paths | `changesText()`, `discard()` |
+| `ready` | the editor (`store` as a `NoteStore`, `search()` as the host's search); the global save state (`save`: `saved` / `saving` / `not_saved`, copy `COPY.saved` / `saving` / `notSaved`); the countdown (`secondsLeft`); the warning banner when `warning` is 15 or 5 (`COPY.warning15` / `warning5`); a non-dismissible banner when `connection` is `disconnected` (`COPY.disconnected`); a read-only marker when `readOnly`; "search index building" until `searchReady` | `retryNow()` on the banner; `logout(false)`, which returns `{ended: false, pending}` when unsent edits exist so the UI asks with `COPY.logoutPending` (Copy changes / End and lose changes / Keep working) or `COPY.logoutTitle` + `logoutBody`; then `logout(true)`; `changesText()` for Copy changes (with a one-line warning that it leaves the browser); `objectUrl(path, type)` to show an attachment (revoked on wipe); `extend(address, code)` under `COPY.extendAction` / `extendBody` (for example next to the 15- and 5-minute warnings), with a pairing link and code field as at login |
+| `extending` (`pending`) | `COPY.enterCode` / `COPY.waiting(phone)`, and the pending paths if any; the vault stays readable and editable | none; `extend` resolves `{ok: true}` (back to `ready` with the new `expiresAt`) or `{ok: false, problem}` (back to the previous state; show `problem`) |
+| `expired` (`pending`) | `COPY.expired`, or `COPY.expiredPending` with the pending paths | `changesText()`, `discard()`; with pending paths also `extend(address, code)` ("reconnect from your phone") |
 | `removed` (`pending`) | `COPY.removed`, with the pending paths if any | `changesText()`, `discard()` |
 | `logged_out` | the page moves to `signed-out.html` | none |
 
@@ -796,7 +800,8 @@ that the request is a web session (`MemberStatus::Approve { session: true }`).
    the flag is set, spaced 5 minutes apart and at most 5 times a day, so a
    stream of short sessions does not rotate constantly. Alternative: rotate
    immediately on every logout from the approving phone (needs the phone
-   online at that moment). The web app's own sync does not rotate yet.
+   online at that moment). Since part 2 a durable browser device rotates the
+   same way (decision 20); a session never does.
 3. **Sessions cannot administer the vault but can remove themselves.** The
    design gives a session the vault, not the device group.
 4. **The server is the authority on expiry.** The tab counts down from
@@ -851,6 +856,41 @@ that the request is a web session (`MemberStatus::Approve { session: true }`).
 16. **The bootstrap blob** (vault profile and appearance settings, decision 7
     of December 8) travels in the grant, at most 4 KiB, and the page receives
     it; applying it to the shared UI waits for the redesign's settings model.
+
+17. **Extension keeps the engine state** and swaps only the credentials
+    (part 2). The state holds no device identity, so unsent edits push as
+    ordinary successors of their base under the new token. Alternative (the
+    earlier recommendation): drop the state so the first round merges the
+    edits as local changes. Checked against `Engine::apply`: with no state, a
+    local file that differs from the head is an untracked occupant and is
+    moved aside to a numbered name, so every unsent edit would reach other
+    devices as a new file ("Plain 2.md") instead of an edit.
+18. **Extension is allowed from `ready` and from `expired` with unsent
+    edits** (`COPY.expiredPending` already says "reconnect from your phone"),
+    not from `removed`: removal was a deliberate act on another device.
+19. **The ended device answers `404 not_found`, not `401`.** After an
+    extension or logout the old token is refused with the server's answer
+    for an ended device (`404`, which the page already reads as removal);
+    only a lease past its end answers `401 session_expired`. The browser test
+    asserts the 404. Alternative: a distinct `401 session_ended` (a server
+    and client change with no user-visible gain).
+20. **A durable browser device rotates like a native one**, with the same
+    shared policy, and does not try to detect whether a native device is
+    online: concurrent rotations settle through the server's epoch tie-break
+    (`Lost{winner}`) and its one-publish-per-5-minutes limit. Alternative:
+    a presence signal from native devices (none exists, and it would race).
+    The policy's spacing and daily count live in the tab's memory, as on a
+    native device's process; a reload resets them, and the server's limit
+    still holds.
+21. **The web checkpoint is sealed** in the secret store (`server-keys.ts`)
+    under the sync config's scope, like the token and the content key, and is
+    cleared with it. The first wiring wrote it as a plain `rotation.json` in
+    OPFS; the browser test now refuses that. Native keeps its checkpoint in
+    its private state folder, as before.
+22. **Shared Rust over TypeScript.** The rotation job and policy are one
+    crate (`pkm-sync-keys`); the web keeps only the scheduling between rounds
+    (`rotation-plan.ts`, pure and unit-tested). The duplicated
+    `wrapping.rs` of native and web is now one file.
 
 ### Attachments on open: design (not built)
 
@@ -911,14 +951,60 @@ deleting it unopened reaches the laptop as a delete.
   reviewed change.
 - **Attachments on open.** Needs an engine state for a file known from its
   head but not downloaded, materialized on open; until then attachments come
-  with the bootstrap (decision 7).
-- **Extension by a fresh approval** (decision 6 of December 8). The worker
-  refuses a second pairing; the recommended path pairs a new session device,
-  moves the in-memory vault to it, and drops the old engine state so the new
-  device's first round merges the unsent edits as ordinary local changes.
+  with the bootstrap (decision 7). Design:
+  [Attachments on open](#attachments-on-open-design-not-built). Waits for the
+  linear first pull, which another change is making to the same code.
 - **Semantic search warm-up** (decision 3 of December 8) is not built; full-
   text search is.
 - **Browsers:** only Chromium ran here. Firefox and WebKit runs of
   `web_server_mode.mjs` are needed (decision 9 of December 8).
-- **The web app does not rotate** on `rotation_due`; a native device must be
-  in the vault for an ended session to be rotated out.
+- **Native devices ignore `Retry-After`** on `429 epoch_rate_limited` and
+  retry on their own backoff (the web honors it since part 2). Harmless (the
+  server refuses early publishes) but noisier; a small change in
+  `pkm-sync-native`'s HTTP client.
+
+## Part 2 (December 9)
+
+- **Extension** (`ServerSession.extend(address, code)`, worker op `extend`):
+  a new web-session device is paired through the normal approval with a new
+  wrapping key; the worker waits for any round or long poll in flight, checks
+  the approval is for the same vault, installs the new credentials over the
+  same `MemoryStore` and `MemorySyncState`, and ends the old device with
+  `DELETE /devices/self` and its own token. The page stops the old sync before
+  its first await, shows `extending`, and starts a new sync with the new
+  grant. A failed approval resumes the old device. Nothing touches browser
+  storage. `canExtend` in `server-rules.ts` is the rule.
+- **Rotation on the web.** The rotation job, the wrapping keys, and the
+  `rotation_due` policy (5 minutes apart, 5 a day) moved into a shared crate,
+  `crates/pkm-sync-keys`, used by `pkm-sync-native` and `pkm-sync-web`; the
+  checkpoint store is a trait (`CheckpointStore`), a file on native and the
+  page's sealed secret store on the web. `pkm-sync-web` exports
+  `rotateKeys(settings, host, fresh)` and `RotationPolicy`, and `syncOnce`
+  reports `rotation_due` and `rotation_pending`. `WebSync` runs one rotation
+  between rounds when the device has a wrapping key: an unfinished checkpoint
+  resumes, `rotation_due` starts a fresh one if the policy allows, failures
+  back off, and a `429` waits for the server's `Retry-After`. The status
+  carries `key_rotation_pending` and `key_rotation` as on native.
+  `?rotationSpacingMs=N` is a test hook that can only shorten the spacing.
+- **A session never rotates:** its runner has no rotate step, its sync host
+  has no secrets scope (it refuses a checkpoint), and the server answers a
+  session's epoch publish with `403 forbidden_for_session` (Rust test).
+- **The sync server exposes `Retry-After`** to allowed origins
+  (`Access-Control-Expose-Headers`); without it the browser could not read the
+  wait.
+- **Attachments on open** are designed, not built; see above.
+
+Tests: `web_server_mode.mjs` scenario 7 (extension from `ready` with an edit
+held back by aborted pushes, and from `expired` with an unsent edit; the edit
+reaches the laptop byte for byte with no conflict or numbered copy; the old
+token is refused; no storage use; no secret in the DOM or console);
+`web_server_rotation.mjs` (a durable browser device rotates after a session
+ends; every head moves to the new epoch and the laptop reads them; the server
+holds no wrap of the new epoch for the ended session; the session never
+published an epoch; the checkpoint is sealed, not a file in OPFS; a second
+ended session's rotation is refused with 429 and waits the server's
+`Retry-After`); Rust: `an_ended_web_session_is_rotated_out_by_the_shared_job`,
+`a_web_session_cannot_start_a_rotation`,
+`a_rate_limited_fresh_rotation_leaves_a_checkpoint_that_resumes`,
+`an_allowed_origin_may_read_retry_after`, and unit tests of `DueRotations`,
+`checkpoint_pending`, `canExtend`, and the web rotation plan.
