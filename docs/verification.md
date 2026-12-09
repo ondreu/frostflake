@@ -899,3 +899,36 @@ December 9, 2026. Server-side cleanup after a completed rotation.
 | Full checks | `scripts/check.sh` | exit 0 on `96ceece`; the check includes formatting, Clippy, 41 UI checks and the workspace tests |
 
 The retention decision is in [docs/sync.md](sync.md#retention-and-garbage-collection-after-rotation): every version row is retained, so old head blobs remain protected by their retained versions. Collection is limited to unreferenced non-current-epoch blobs older than the one-hour grace period, after the canonical epoch has taken every head. Keyring pruning is deliberately not implemented while those versions exist. The server also rejects a second publish while the canonical epoch has no version yet or while an old head remains, and enforces a five-minute quiet interval; the client treats `epoch_rate_limited` as a retryable transport error and uses its existing backoff.
+## Emoji tags (December 9, 2026)
+
+Obsidian's Help lists "commonly accepted Unicode characters, including
+emojis and other symbols" and requires at least one non-numerical character;
+the forum reports show emoji tags in the tag pane and attribute some
+click/search failures to a plugin, not the parser (sources in
+[tags.md](tags.md#obsidian-tag-findings-december-9-2026)). Following the user's
+December 9 decision, inline tags now accept emoji as Obsidian does. The scanner
+uses the emoji property tables from `unicode-properties` (the Unicode
+`Emoji`/`Emoji_Component` data behind Obsidian's Extended_Pictographic
+allowance), including ZWJ sequences, variation selectors, skin-tone
+modifiers, regional indicators, tag characters, and complete keycaps; a bare
+keycap base such as `1` is not an emoji, so `#123` and `#2026` remain invalid.
+`#🎉` is a valid emoji-only tag, and `#party/🎉` keeps its nested name. The tag
+name retains the exact code-point sequence; NFC normalization does not split a
+ZWJ or keycap sequence.
+
+Rename now accepts emoji targets because the inline parser reads them; the
+old refusal was only the parser's tag test. A rename rewrites the tag bytes
+and leaves an identical emoji outside the tag untouched.
+
+Tests: the A2 fixture matrix has `tags-emoji` with `#🎉`, a ZWJ family, `#☀️`,
+`#👍🏽`, `#1️⃣`, and `#party/🎉`; 138/138 fixtures and 113/113 agreement cases
+pass. `crates/pkm-retrieval/tests/emoji_followup.rs` has three integration
+tests: exact sequences, emoji-only tags (including a keycap), and a rename
+that preserves the identical emoji outside the tag. On the old scanner the
+fixture fails (no tag for emoji and a split `#party`) and the integration
+tests fail (missing tags and `invalid_tag` for the rename), so every new case
+is a regression test. The focused rename unit test now expects emoji targets
+to be accepted.
+
+The web module measured 2,184,866 raw and 523,474 Brotli bytes in
+`scripts/web_checks.sh`, under the 530,000 cap; the browser checks passed.

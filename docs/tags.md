@@ -72,7 +72,8 @@ not filter by tag.
 | `` `#x` ``, fences, `<!-- #x -->`, `%%#x%%`, `$#x$`, `$$` block, `<div>` HTML block | Not tags. |
 | `$$` that opens mid-line and spans lines | The tree reads the later lines as prose, so `#x` there is a tag (see *Blocked*). |
 | `<span>#x</span>` | A tag. Inline HTML does not hide it. |
-| `#🙂`, `#a🙂b` | Inline: no tag, and `a`. Emoji are not tag characters (tree rule). `tags: [🙂]` in frontmatter is a tag. |
+| `#🙂`, `#a🙂b` | Inline tags with the exact emoji sequence; an emoji can be the whole tag. `tags: [🙂]` in frontmatter is also a tag. |
+| `#👩‍👩‍👧`, `#☀️`, `#👍🏽`, `#1️⃣` | One inline tag each: ZWJ sequences, variation selectors, skin-tone modifiers, and complete keycaps stay in the tag. |
 
 ### Tag tree (`Vault::tag_tree`, MCP `list_tags`, desktop `tag_tree`, WASM `pkm_tag_tree`)
 
@@ -158,9 +159,9 @@ finishes the remaining notes and changes nothing twice.
   guarantee: the client applies exactly the plan it previewed. Easy to
   change.
 - **The target name must read back as one inline tag** (`#to` parses as a tag
-  named `normalize(to)`). This refuses `2026` alone, spaces, and emoji, so a
-  rename never creates a tag that the inline parser would not see.
-  Alternative: allow any frontmatter-only name. Easy to relax.
+  named `normalize(to)`). This still refuses `2026` alone and spaces, but now
+  accepts an emoji or emoji-only target, so a rename can create a tag the
+  parser reads. Alternative: allow any frontmatter-only name. Easy to relax.
 - **The target is written as typed** (after trimming `#` and empty segments,
   NFC). A case-only rename (`Project` → `project`) rewrites the occurrences
   whose bytes differ. Alternative: always write the normalized name. Why: the
@@ -206,22 +207,24 @@ finishes the remaining notes and changes nothing twice.
   tag.
 - **Emoji.** Obsidian's current Help explicitly includes "commonly accepted
   Unicode characters, including emojis and other symbols" in the tag format
-  ([Tags](https://help.obsidian.md/tags)). Forum reports show emoji tags
+  and requires only one non-numerical character, so an emoji-only tag is
+  valid ([Tags](https://help.obsidian.md/tags)). Forum reports show emoji tags
   appearing in the tag pane, with some click/search problems attributed to
   the Emoji Toolbar plugin, not the tag parser
   ([emoji tags in reading
   mode](https://forum.obsidian.md/t/tags-with-emoticons-not-work-in-reading-mode/46493),
   [metadata emoji
   tags](https://forum.obsidian.md/t/metadata-emoji-tags-dissapear-from-the-html-when-not-in-active-line/80483)).
-  `pkm-syntax` still ends an inline tag at the first emoji, as recorded in the
-  edge table; changing that is left to the user's decision.
+  The user decided on December 9 to follow Obsidian for parity: emoji and
+  complete emoji-only keycaps are inline tags, while their exact sequences
+  (ZWJ, variation selectors, modifiers, keycaps) are preserved and NFC
+  normalization leaves them intact. A rename may use an emoji target and
+  changes only the tag bytes.
 
 ### Blocked / needs follow-up (pkm-syntax, not edited here)
 
 - `$$` that opens mid-line and spans lines is not math in the tree.
   Recommendation: decide with the Obsidian behaviour in mind.
-- Emoji end an inline tag. Obsidian's Help allows emoji in tags; the code was
-  deliberately not changed in this slice. Needs a user decision.
 
 ### Blocked / needs follow-up (web module size cap)
 
