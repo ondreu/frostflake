@@ -210,7 +210,7 @@ impl fmt::Display for VaultError {
                 formatter.write_str("batch ID was already used with a different request")
             }
             Self::RecoveryUnavailable => formatter.write_str(
-                "test recovery is unavailable: this platform or volume cannot hard link (NTFS or ext4 required)",
+                "test recovery is unavailable: it is not enabled for this vault, or this platform or volume lacks what it needs (an atomic exchange on Linux, hard links on Windows)",
             ),
             Self::RecoveryNotFound => formatter.write_str("recovery record was not found"),
             Self::RecoveryChanged => {

@@ -341,22 +341,36 @@ impl RecoveryStore {
                     id: prepared.id.clone(),
                 })?;
             if let Err(error) = prepared.replace_live(directory, name) {
-                // The live note keeps its own bytes. Remove the record, so no
-                // partial record remains, and report a held note as an
-                // ordinary save does.
-                let id = prepared.id.clone();
-                drop(prepared);
-                let _ = self.state.remove_dir_all(&id);
-                let error = held(error);
-                return Err(if error.kind() == io::ErrorKind::Unsupported {
-                    VaultError::RecoveryUnavailable
-                } else {
-                    error.into()
-                });
+                return Err(self.abandon(prepared, error));
             }
             crate::crash_point("recovery_exchanged");
             prepared.finish(vault, directory)?;
             Ok(prepared.id)
+        }
+    }
+
+    /// Rolls back a proposal whose move failed and returns the error to
+    /// report. The record's link to the note goes first: without it the
+    /// note keeps two names and the record can no longer be reviewed. When
+    /// the link cannot be removed, the record stays as it is, for review.
+    #[cfg(windows)]
+    fn abandon(&self, prepared: Prepared, error: io::Error) -> VaultError {
+        let id = prepared.id.clone();
+        match prepared.directory.remove_file(EXCHANGE) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return VaultError::RecoveryRequired { id },
+        }
+        drop(prepared);
+        // A folder without its journal is ignored when records load, so a
+        // partial removal leaves nothing that refers to the note.
+        let _ = self.state.remove_dir_all(&id);
+        // A held note is reported as an ordinary save reports it.
+        let error = held(error);
+        if error.kind() == io::ErrorKind::Unsupported {
+            VaultError::RecoveryUnavailable
+        } else {
+            error.into()
         }
     }
 
@@ -467,6 +481,7 @@ impl RecoveryStore {
         sync_directory(&directory)?;
         // Windows refuses to rename a folder while a handle to it is open, so
         // the record is opened again under its published name.
+        #[cfg(windows)]
         drop(directory);
         rename_new(
             &self.state,
@@ -475,6 +490,7 @@ impl RecoveryStore {
             OsStr::new(id.as_str()),
         )?;
         sync_directory(&self.state)?;
+        #[cfg(windows)]
         let directory = self.state.open_dir_nofollow(&id)?;
         Ok(Prepared {
             id,
@@ -529,7 +545,13 @@ impl RecoveryStore {
         if !Uuid::try_parse(id).is_ok_and(|uuid| uuid.simple().to_string() == id) {
             return Ok(None);
         }
-        let directory = match self.state.open_dir_nofollow(id) {
+        self.load_folder(id, id)
+    }
+
+    /// Loads the record `id` from the folder `folder`, which is its name or,
+    /// while it is being removed, its quarantine name.
+    fn load_folder(&self, folder: &str, id: &str) -> Result<Option<Prepared>, VaultError> {
+        let directory = match self.state.open_dir_nofollow(folder) {
             Ok(directory) => directory,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -701,18 +723,22 @@ impl RecoveryStore {
                 .only
                 .as_ref()
                 .is_none_or(|only| only.contains(&record.id));
+            let id = record.id.clone();
+            let path = record.intent.path.clone();
             if !options.dry_run && writable && chosen {
                 let base = record
                     .intent
                     .base_revision
                     .parse()
                     .map_err(|_| io::Error::other("invalid recovery base revision"))?;
-                let path = record.intent.path.to_string_lossy();
+                let path_text = path.to_string_lossy();
+                // The record is passed by value: Windows needs its handle
+                // closed before the record folder can be moved aside.
                 let removed = vault.audited(
                     PlannedWrite {
                         kind: "recovery_prune",
                         batch: None,
-                        path: &path,
+                        path: &path_text,
                         new_path: None,
                         base: Some(base),
                         planned: report.proposed.revision(),
@@ -721,18 +747,18 @@ impl RecoveryStore {
                         inserted: 0,
                         reason,
                     },
-                    || self.remove(vault, &record, &report.review_revision),
-                    |_| Some(record.id.clone()),
+                    || self.remove(vault, record, &report.review_revision),
+                    |_| Some(id.clone()),
                 );
                 match removed {
-                    Ok(()) => pruned.push(record.id.clone()),
-                    Err(VaultError::RecoveryChanged) => changed.push(record.id.clone()),
+                    Ok(()) => pruned.push(id.clone()),
+                    Err(VaultError::RecoveryChanged) => changed.push(id.clone()),
                     Err(error) => return Err(error),
                 }
             }
             listed.push(PruneCandidate {
-                id: record.id.clone(),
-                path: record.intent.path.clone(),
+                id,
+                path,
                 status: report.status,
                 acknowledged: report.acknowledged,
                 last_modified_ms: u64::try_from(last_modified).unwrap_or(0),
@@ -749,7 +775,8 @@ impl RecoveryStore {
 
     /// Moves the record aside, checks it again through its open directory,
     /// and removes it, or moves it back when its evidence changed.
-    fn remove(&self, vault: &Vault, record: &Prepared, expected: &str) -> Result<(), VaultError> {
+    #[cfg(target_os = "linux")]
+    fn remove(&self, vault: &Vault, record: Prepared, expected: &str) -> Result<(), VaultError> {
         let quarantine = format!("{QUARANTINE}{}", record.id);
         rename_new(
             &self.state,
@@ -768,6 +795,45 @@ impl RecoveryStore {
                 OsStr::new(quarantine.as_str()),
                 &self.state,
                 OsStr::new(record.id.as_str()),
+            )?;
+            sync_directory(&self.state)?;
+            report?;
+            return Err(VaultError::RecoveryChanged);
+        }
+        self.state.remove_dir_all(&quarantine)?;
+        sync_directory(&self.state)?;
+        Ok(())
+    }
+
+    /// Windows: the record's handle is closed before the folder is moved aside,
+    /// and the record is loaded again from the moved folder to check it.
+    #[cfg(windows)]
+    fn remove(&self, vault: &Vault, record: Prepared, expected: &str) -> Result<(), VaultError> {
+        let id = record.id.clone();
+        let quarantine = format!("{QUARANTINE}{id}");
+        drop(record);
+        rename_new(
+            &self.state,
+            OsStr::new(id.as_str()),
+            &self.state,
+            OsStr::new(quarantine.as_str()),
+        )?;
+        sync_directory(&self.state)?;
+        // The record is loaded and dropped inside the chain, so its handle is
+        // closed again before the folder is renamed back or removed.
+        let report = self
+            .load_folder(&quarantine, &id)
+            .and_then(|record| record.ok_or(VaultError::RecoveryChanged))
+            .and_then(|record| record.report(vault));
+        let unchanged = report
+            .as_ref()
+            .is_ok_and(|report| report.review_revision == expected && eligible(report));
+        if !unchanged {
+            rename_new(
+                &self.state,
+                OsStr::new(quarantine.as_str()),
+                &self.state,
+                OsStr::new(id.as_str()),
             )?;
             sync_directory(&self.state)?;
             report?;
@@ -1776,7 +1842,7 @@ mod tests {
         // A record whose evidence no longer matches is moved back.
         let record = store.load(&ids[1])?.unwrap();
         assert!(matches!(
-            store.remove(&vault, &record, "outdated"),
+            store.remove(&vault, record, "outdated"),
             Err(VaultError::RecoveryChanged)
         ));
         assert!(fixture.state.join(&ids[1]).join(JOURNAL).exists());
@@ -2108,6 +2174,97 @@ mod tests {
         assert_eq!(report.status, RecoveryStatus::Applied);
         assert_source(&report.live, PROPOSED);
         assert_source(report.displaced.as_ref().unwrap(), BASE);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_failed_move_with_a_held_link_leaves_a_reviewable_record()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE.
+        const SHARE_READ_WRITE: u32 = 1 | 2;
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let prepared = fixture.prepared(&vault)?;
+        let id = prepared.id.clone();
+        // The record's link to the note, as a move that failed after linking
+        // leaves it.
+        let (directory, name) = vault.note_location(Path::new(NAME))?;
+        let (_, live) = read_entry(&directory, name)?;
+        windows::hard_link(&live, &prepared.directory, OsStr::new(EXCHANGE))?;
+        drop(live);
+        // Another process holds the note, so the link cannot be removed.
+        let holder = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(SHARE_READ_WRITE)
+                .open(fixture.vault.join(NAME))?
+        };
+
+        let busy = io::Error::from_raw_os_error(
+            windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32,
+        );
+        let error = vault.recovery.as_ref().unwrap().abandon(prepared, busy);
+        assert!(
+            matches!(&error, VaultError::RecoveryRequired { id: reported } if *reported == id),
+            "{error:?}"
+        );
+        let mut reports = vault.recovery_reports()?;
+        assert_eq!(reports.len(), 1);
+        let report = reports.remove(0);
+        assert_eq!(report.id, id);
+        assert_eq!(report.status, RecoveryStatus::Prepared);
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, BASE);
+        drop(vault);
+        drop(holder);
+
+        let vault = fixture.open()?;
+        vault.acknowledge_recovery(&report.id, &report.review_revision)?;
+        assert!(!fixture.state.join(&id).join(EXCHANGE).exists());
+        let (directory, name) = vault.note_location(Path::new(NAME))?;
+        let (_, note) = read_entry(&directory, name)?;
+        assert_eq!(windows::link_count(&note)?, 1);
+        drop(note);
+        drop(directory);
+
+        let base = vault.read_note(NAME)?;
+        vault.edit_note(NAME, base.revision(), 0..base.source().len(), PROPOSED)?;
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_prune_removes_an_acknowledged_record() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let base = vault.read_note(NAME)?;
+        vault.edit_note(NAME, base.revision(), 0..base.source().len(), PROPOSED)?;
+        let mut reports = vault.recovery_reports()?;
+        assert_eq!(reports.len(), 1);
+        let report = reports.remove(0);
+        assert_eq!(report.status, RecoveryStatus::Applied);
+        let acknowledged = vault.acknowledge_recovery(&report.id, &report.review_revision)?;
+        assert!(acknowledged.acknowledged);
+
+        let options = PruneOptions {
+            quiet: Duration::ZERO,
+            keep_per_path: 0,
+            dry_run: false,
+            only: None,
+        };
+        let pruned = vault.prune_recovery(&options, None)?;
+        assert_eq!(pruned.pruned, vec![report.id.clone()]);
+        assert!(pruned.changed.is_empty());
+        assert!(!fixture.state.join(&report.id).exists());
+        assert!(
+            !fixture
+                .state
+                .join(format!("{QUARANTINE}{}", report.id))
+                .exists()
+        );
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
         Ok(())
     }
 }
