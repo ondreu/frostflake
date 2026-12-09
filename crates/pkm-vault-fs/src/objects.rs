@@ -324,17 +324,24 @@ fn object_from_batch(result: BatchResult) -> Result<(String, String), VaultError
             "the batch returned no item",
         ));
     };
+    let path = item.path.clone();
     match item.outcome {
-        BatchOutcome::Applied { revision, .. } => Ok((item.path, revision)),
+        BatchOutcome::Applied { revision, .. } => Ok((path, revision)),
         BatchOutcome::Rejected {
             reason,
             related_path,
             ..
         } => {
-            let mut error = object_error(
-                batch_code(&reason),
-                format!("the object was not created: {reason}"),
-            );
+            // A file at the planned path is `exists`; `equivalent_exists` is
+            // for the same name somewhere else, or a case/Unicode variant.
+            let code = if reason == "equivalent_exists"
+                && related_path.as_deref() == Some(path.as_str())
+            {
+                "exists"
+            } else {
+                batch_code(&reason)
+            };
+            let mut error = object_error(code, format!("the object was not created: {reason}"));
             if let VaultError::Object {
                 related_path: slot, ..
             } = &mut error

@@ -13,10 +13,12 @@ pub const SYNC_POINTS: &[&str] = &[
     // Before the change is visible.
     "staged_file",
     "created_file",
+    "created_base",
     "journal_file",
     // After the change is visible.
     "note_directory",
     "created_directory",
+    "created_base_directory",
     "created_folder",
     "journal_directory",
     "move_directories",
