@@ -108,6 +108,8 @@ export interface NoteHost {
   search(query: string, cursor?: string | null): Promise<SearchPage>;
   /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
   graph(center: string | null, depth: number): Promise<GraphData>;
+  /** Notes similar to `path`, best first, when the host has an embedding index. */
+  similar?(path: string, limit: number): Promise<{ path: string; score: number }[]>;
   /**
    * Evaluates a base over the notes this app may read: the `.base` file at
    * `base`, or the automatic base (all notes, then one view per type) when null.

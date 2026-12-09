@@ -3,6 +3,7 @@ import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Sna
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
+import { ContextPanel } from "./context-panel";
 import { Explorer } from "./explorer";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
 import { isSheet } from "./grid";
@@ -364,6 +365,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       context={(
         <>
           {note && !base && !graphOn && !shownAttachment && <NoteCard note={note} />}
+          {note && !base && !graphOn && !shownAttachment && (
+            <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
+              onOpen={(next) => void openPath(next)} />
+          )}
           {panels?.(context)}
         </>
       )}
