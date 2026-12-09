@@ -170,23 +170,6 @@ pub fn trusted_roots(
     Ok(Some(roots))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_invalid_ca_file_names_the_file_and_hides_its_contents() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("ca.pem");
-        let secret = "-----BEGIN CERTIFICATE-----\nnot a certificate\n-----END CERTIFICATE-----";
-        std::fs::write(&path, secret).unwrap();
-        let error = ca_pem_from_file(&path).unwrap_err();
-        assert!(error.contains("ca.pem"), "{error}");
-        assert!(error.to_lowercase().contains("pem"), "{error}");
-        assert!(!error.contains("not a certificate"), "{error}");
-    }
-}
-
 // ----- State store -----
 
 /// Sync state in a private directory outside the vault: `state.json`,
@@ -473,5 +456,22 @@ impl Replica for VaultReplica<'_> {
         self.vault
             .sync_delete(path, revision(expected)?)
             .map_err(vault_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_invalid_ca_file_names_the_file_and_hides_its_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ca.pem");
+        let secret = "-----BEGIN CERTIFICATE-----\nnot a certificate\n-----END CERTIFICATE-----";
+        std::fs::write(&path, secret).unwrap();
+        let error = ca_pem_from_file(&path).unwrap_err();
+        assert!(error.contains("ca.pem"), "{error}");
+        assert!(error.to_lowercase().contains("pem"), "{error}");
+        assert!(!error.contains("not a certificate"), "{error}");
     }
 }
