@@ -9,9 +9,9 @@ use pkm_retrieval::PassageEmbedder;
 use pkm_retrieval::metadata::TagMatch;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    Backlink, BatchItem, BatchOperation, BatchRequest, Citation, DenseState, FileAuditLog,
-    FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange, TaskQuery, TaskStateFilter, Vault,
-    VaultError,
+    Backlink, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation, DenseState,
+    FileAuditLog, FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange, TaskQuery,
+    TaskStateFilter, Vault, VaultError,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -69,6 +69,22 @@ struct CreateNote {
     /// Plan only: report the path, properties, and missing required
     /// properties without writing anything.
     dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Capture {
+    /// The note's title; the file name is made safe from it (a colon, a
+    /// quote, and the other characters Windows refuses become `-`).
+    title: String,
+    /// Markdown after the frontmatter.
+    body: String,
+    /// Where the capture came from: one word of letters, digits, and `-`,
+    /// such as `agent`, `mobile`, or `webclip`. Default `agent`.
+    source: Option<String>,
+    /// The vault folder for the note, created when missing. Default `Inbox`.
+    folder: Option<String>,
+    /// Tags for the frontmatter.
+    tags: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -600,6 +616,7 @@ impl Server {
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
             tool_router.remove_route("create_note");
+            tool_router.remove_route("capture");
         }
         if !allow_write || !vault.can_recover() {
             for name in [
@@ -1051,6 +1068,86 @@ impl Server {
         } else {
             self.written(result)
         }
+    }
+
+    #[tool(
+        description = "Capture a note into the inbox: create `<folder>/<title>.md` (folder default Inbox, created when missing) with frontmatter `title`, `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. Returns the path and the revision. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn capture(
+        &self,
+        Parameters(input): Parameters<Capture>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        if !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Captures are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        let Capture {
+            title,
+            body,
+            source,
+            folder,
+            tags,
+        } = input;
+        let source = source.unwrap_or_else(|| "agent".to_owned());
+        if !valid_capture_source(&source) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_source",
+                "message": "The source is one word of letters, digits, and `-`.",
+            })));
+        }
+        // One line, as a note title is written: whitespace collapsed.
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = pkm_profile::file_name_part(&title);
+        if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "empty_title",
+                "message": "The title has no name to make a file from.",
+            })));
+        }
+        let folder = folder
+            .as_deref()
+            .unwrap_or("Inbox")
+            .trim()
+            .trim_matches('/');
+        let relative = if folder.is_empty() {
+            format!("{name}.md")
+        } else {
+            format!("{folder}/{name}.md")
+        };
+        if let Err(error) = pkm_core::portable::check_relative_path(&relative) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "unportable_path",
+                "message": error.to_string(),
+            })));
+        }
+        let folder = folder.to_owned();
+        let tags: Vec<String> = tags
+            .unwrap_or_default()
+            .into_iter()
+            .map(|tag| tag.trim().to_owned())
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            capture_note(&vault, &folder, &name, &title, &source, &tags, &body)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Capture task failed", None))?;
+        self.written(rejected_as_error(vault_result(result)))
     }
 
     #[tool(
@@ -1623,6 +1720,154 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Tag rename preview failed", None))?;
         vault_result(result)
+    }
+}
+
+/// One word of ASCII letters, digits, and `-`.
+fn valid_capture_source(source: &str) -> bool {
+    !source.is_empty()
+        && source
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+}
+
+/// A fresh batch id for one capture attempt.
+fn capture_batch_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!("capture-{nanos}")
+}
+
+/// The current UTC time as `YYYY-MM-DDTHH:MM:SSZ`.
+fn utc_now() -> String {
+    format_utc(std::time::SystemTime::now())
+}
+
+fn format_utc(time: std::time::SystemTime) -> String {
+    let seconds = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
+    let days = seconds.div_euclid(86_400);
+    let day = seconds.rem_euclid(86_400);
+    let (year, month, date) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{date:02}T{:02}:{:02}:{:02}Z",
+        day / 3_600,
+        day % 3_600 / 60,
+        day % 60
+    )
+}
+
+/// The civil date of a count of days since 1970-01-01 (Howard Hinnant's
+/// algorithm), for UTC timestamps without a date library.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let shifted = days + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = (shifted - era * 146_097) as u64;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era as i64 + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let date = (day_of_year - (153 * month_part + 2) / 5 + 1) as u32;
+    let month = if month_part < 10 {
+        month_part + 3
+    } else {
+        month_part - 9
+    } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, date)
+}
+
+/// Makes one capture through the batch path: a fresh name on a collision,
+/// the shared frontmatter serializer, and the audit reason.
+fn capture_note(
+    vault: &Arc<Vault>,
+    folder: &str,
+    name: &str,
+    title: &str,
+    source: &str,
+    tags: &[String],
+    body: &str,
+) -> Result<serde_json::Value, VaultError> {
+    let mut metadata = vec![
+        (
+            "title".to_owned(),
+            pkm_profile::Value::Text(title.to_owned()),
+        ),
+        (
+            "inbox".to_owned(),
+            pkm_profile::Value::Text(source.to_owned()),
+        ),
+        ("created".to_owned(), pkm_profile::Value::Text(utc_now())),
+    ];
+    if !tags.is_empty() {
+        metadata.push(("tags".to_owned(), pkm_profile::Value::List(tags.to_vec())));
+    }
+    let mut text = pkm_profile::frontmatter_block(&metadata);
+    if !body.is_empty() {
+        text.push('\n');
+        text.push_str(body);
+        if !body.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    let mut number = 1usize;
+    loop {
+        let file = if number == 1 {
+            format!("{name}.md")
+        } else {
+            format!("{name} {number}.md")
+        };
+        let path = if folder.is_empty() {
+            file
+        } else {
+            format!("{folder}/{file}")
+        };
+        let request = BatchRequest {
+            batch_id: capture_batch_id(),
+            items: vec![BatchItem {
+                item_id: "capture".into(),
+                path: path.clone(),
+                operation: BatchOperation::Create {
+                    source: text.clone(),
+                    create_folders: true,
+                },
+            }],
+            reason: Some(format!("capture from {source}")),
+            now: None,
+            time_zone: None,
+        };
+        let result = vault.apply_batch(request)?;
+        let item = &result.items[0];
+        match &item.outcome {
+            BatchOutcome::Applied { revision, .. } => {
+                let status = index_after_write(vault, vec![path.clone()]);
+                let mut value = json!({"path": path, "revision": revision});
+                if let Some(status) = status {
+                    value["search_index"] =
+                        serde_json::to_value(status).map_err(io::Error::other)?;
+                }
+                return Ok(value);
+            }
+            BatchOutcome::Rejected { reason, .. }
+                if matches!(
+                    reason.as_str(),
+                    "exists" | "equivalent_exists" | "case_collision"
+                ) =>
+            {
+                number += 1;
+                if number > 999 {
+                    return Err(VaultError::InvalidNotePath);
+                }
+            }
+            _ => return Ok(serde_json::to_value(item).map_err(io::Error::other)?),
+        }
     }
 }
 
@@ -3062,5 +3307,235 @@ mod tests {
         for word in ["\"settings\"", "\"carry_over\"", "\"cursor\"", "\"format\""] {
             assert!(schema.contains(word), "{word}: {schema}");
         }
+    }
+
+    fn capture_request(value: serde_json::Value) -> Parameters<Capture> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn capture_server(
+        root: &std::path::Path,
+        state: &std::path::Path,
+        allow_write: bool,
+    ) -> Server {
+        Server::new(
+            Vault::open_with_batch_state(root, state).unwrap(),
+            allow_write,
+            None,
+        )
+    }
+
+    #[test]
+    fn utc_timestamps_are_iso_date_times() {
+        use std::time::{Duration, UNIX_EPOCH};
+        assert_eq!(format_utc(UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        assert_eq!(
+            format_utc(UNIX_EPOCH + Duration::from_secs(1_796_841_000)),
+            "2026-12-09T18:30:00Z"
+        );
+        assert_eq!(
+            format_utc(UNIX_EPOCH + Duration::from_secs(951_868_799)),
+            "2000-02-29T23:59:59Z"
+        );
+    }
+
+    #[tokio::test]
+    async fn capture_defaults_to_the_inbox_and_the_agent_source() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        assert!(server.tool_router.has_route("capture"));
+
+        let result = server
+            .capture(capture_request(json!({
+                "title": "Relay fallback idea",
+                "body": "Run the islanding case with the relay path offline.\n",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "Inbox/Relay fallback idea.md");
+        let source =
+            std::fs::read_to_string(root.path().join("Inbox/Relay fallback idea.md")).unwrap();
+        assert_eq!(
+            value["revision"],
+            Revision::of(source.as_bytes()).to_string()
+        );
+        assert!(source.ends_with("---\n\nRun the islanding case with the relay path offline.\n"));
+        let note = pkm_retrieval::metadata::frontmatter(&source).unwrap();
+        assert_eq!(note.error, None);
+        let fields = note.value.unwrap();
+        assert_eq!(fields["title"], json!("Relay fallback idea"));
+        assert_eq!(fields["inbox"], json!("agent"));
+        let created = fields["created"].as_str().unwrap();
+        assert_eq!(created.len(), 20, "{created}");
+        assert!(created.ends_with('Z'), "{created}");
+    }
+
+    #[tokio::test]
+    async fn capture_writes_a_custom_source_and_tags() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+
+        let result = server
+            .capture(capture_request(json!({
+                "title": "Nameplate photo",
+                "body": "Photograph the nameplate on pump two.",
+                "source": "mobile",
+                "tags": ["project/alpha", " photo "],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "Inbox/Nameplate photo.md");
+        let source = std::fs::read_to_string(root.path().join("Inbox/Nameplate photo.md")).unwrap();
+        let fields = pkm_retrieval::metadata::frontmatter(&source)
+            .unwrap()
+            .value
+            .unwrap();
+        assert_eq!(fields["inbox"], json!("mobile"));
+        assert_eq!(fields["tags"], json!(["project/alpha", "photo"]));
+    }
+
+    #[tokio::test]
+    async fn capture_rejects_a_source_that_is_not_one_word() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+
+        for source in ["two words", "web_clip", "web.clip", "", "agent!"] {
+            let result = server
+                .capture(capture_request(json!({
+                    "title": "Note",
+                    "body": "x",
+                    "source": source,
+                })))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(true), "{source:?}");
+            assert_eq!(
+                result.structured_content.unwrap()["error"],
+                "invalid_source",
+                "{source:?}"
+            );
+        }
+        assert!(!root.path().join("Inbox").exists());
+    }
+
+    #[tokio::test]
+    async fn capture_appends_a_number_instead_of_overwriting() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
+        fs_write(
+            &root.path().join("Inbox/Relay fallback idea.md"),
+            "original\n",
+        );
+        let server = capture_server(root.path(), state.path(), true);
+
+        for expected in [
+            "Inbox/Relay fallback idea 2.md",
+            "Inbox/Relay fallback idea 3.md",
+        ] {
+            let result = server
+                .capture(capture_request(json!({
+                    "title": "Relay fallback idea",
+                    "body": "second\n",
+                })))
+                .await
+                .unwrap();
+            assert_ne!(result.is_error, Some(true), "{result:?}");
+            assert_eq!(result.structured_content.unwrap()["path"], expected);
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Inbox/Relay fallback idea.md")).unwrap(),
+            "original\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn capture_keeps_a_title_with_a_colon_and_quotes_through_the_frontmatter() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let title = "Pump: \"nameplate\" check";
+
+        let result = server
+            .capture(capture_request(json!({
+                "title": title,
+                "body": "Body.\n",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "Inbox/Pump- -nameplate- check.md");
+        let source =
+            std::fs::read_to_string(root.path().join("Inbox/Pump- -nameplate- check.md")).unwrap();
+        let note = pkm_retrieval::metadata::frontmatter(&source).unwrap();
+        assert_eq!(note.error, None, "{:?}", note.raw);
+        let fields = note.value.unwrap();
+        assert_eq!(fields["title"], json!(title));
+        assert_eq!(fields["inbox"], json!("agent"));
+    }
+
+    #[tokio::test]
+    async fn capture_is_refused_without_allow_write() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let read_only = capture_server(root.path(), state.path(), false);
+        assert!(!read_only.tool_router.has_route("capture"));
+
+        let result = read_only
+            .capture(capture_request(json!({
+                "title": "Note",
+                "body": "x",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(result.structured_content.unwrap()["error"], "read_only");
+        assert!(!root.path().join("Inbox").exists());
+    }
+
+    #[tokio::test]
+    async fn capture_respects_the_write_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
+        std::fs::create_dir_all(root.path().join("Private")).unwrap();
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault
+            .set_scopes(
+                Some(FolderScope::new(&[""]).unwrap()),
+                Some(FolderScope::new(&["Inbox"]).unwrap()),
+            )
+            .unwrap();
+        let server = Server::new(vault, true, None);
+
+        let refused = server
+            .capture(capture_request(json!({
+                "title": "Salary",
+                "body": "x",
+                "folder": "Private",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+        assert!(!root.path().join("Private/Salary.md").exists());
+
+        let allowed = server
+            .capture(capture_request(json!({
+                "title": "Idea",
+                "body": "x",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(allowed.is_error, Some(true), "{allowed:?}");
+        assert_eq!(allowed.structured_content.unwrap()["path"], "Inbox/Idea.md");
     }
 }

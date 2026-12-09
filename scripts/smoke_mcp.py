@@ -246,7 +246,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table",
                     "list_tags", "rename_tag", "daily_note", "list_daily_notes"}
         if batches:
-            expected.update({"apply_batch", "create_note"})
+            expected.update({"apply_batch", "create_note", "capture"})
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})

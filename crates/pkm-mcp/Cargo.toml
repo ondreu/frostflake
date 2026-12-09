@@ -10,6 +10,7 @@ pkm-core = { path = "../pkm-core", features = ["schemars"] }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
 pkm-daily = { path = "../pkm-daily" }
 pkm-embed = { path = "../pkm-embed" }
+pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
 pkm-mesh = { path = "../pkm-mesh" }
 pkm-mesh-native = { path = "../pkm-mesh-native" }

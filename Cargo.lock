@@ -3812,6 +3812,7 @@ dependencies = [
  "pkm-embed",
  "pkm-mesh",
  "pkm-mesh-native",
+ "pkm-profile",
  "pkm-retrieval",
  "pkm-sync-native",
  "pkm-vault-fs",

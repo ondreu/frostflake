@@ -534,31 +534,11 @@ impl Profile {
             })
             .cloned()
             .collect();
-        let mut source = String::new();
-        if !metadata.is_empty() {
-            source.push_str("---\n");
-            for (key, value) in &metadata {
-                source.push_str(&yaml_key(key));
-                source.push(':');
-                match value {
-                    Value::Text(text) => {
-                        if !text.is_empty() {
-                            source.push(' ');
-                            source.push_str(&yaml_scalar(text));
-                        }
-                    }
-                    Value::List(items) if items.is_empty() => source.push_str(" []"),
-                    Value::List(items) => {
-                        for item in items {
-                            source.push_str("\n  - ");
-                            source.push_str(&yaml_scalar(item));
-                        }
-                    }
-                }
-                source.push('\n');
-            }
-            source.push_str("---\n");
-        }
+        let mut source = if metadata.is_empty() {
+            String::new()
+        } else {
+            frontmatter_block(&metadata)
+        };
         let template = expand(&kind.template, &variables, str::to_owned)?;
         // A template that opens with its own title heading replaces the
         // generated one, so the title never appears twice.
@@ -608,6 +588,36 @@ impl Profile {
             })
             .unwrap_or_default()
     }
+}
+
+/// The YAML frontmatter block for `metadata`, the two `---` lines
+/// included, as a new note writes it. A value is plain when YAML reads it
+/// back unchanged and double-quoted otherwise, so titles and other text
+/// with colons or quotes cannot break the block.
+pub fn frontmatter_block(metadata: &[(String, Value)]) -> String {
+    let mut block = String::from("---\n");
+    for (key, value) in metadata {
+        block.push_str(&yaml_key(key));
+        block.push(':');
+        match value {
+            Value::Text(text) => {
+                if !text.is_empty() {
+                    block.push(' ');
+                    block.push_str(&yaml_scalar(text));
+                }
+            }
+            Value::List(items) if items.is_empty() => block.push_str(" []"),
+            Value::List(items) => {
+                for item in items {
+                    block.push_str("\n  - ");
+                    block.push_str(&yaml_scalar(item));
+                }
+            }
+        }
+        block.push('\n');
+    }
+    block.push_str("---\n");
+    block
 }
 
 struct Variables<'a> {
