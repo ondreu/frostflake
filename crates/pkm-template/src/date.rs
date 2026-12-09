@@ -172,8 +172,9 @@ fn weekday(year: i32, month: u32, day: u32) -> usize {
     const SHIFT: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let year = if month < 3 { year - 1 } else { year };
     let index =
-        (year + year / 4 - year / 100 + year / 400 + SHIFT[(month - 1) as usize] + day as i32) % 7;
-    usize::try_from(index).expect("the remainder is not negative")
+        (year + year / 4 - year / 100 + year / 400 + SHIFT[(month - 1) as usize] + day as i32)
+            .rem_euclid(7);
+    index as usize
 }
 
 /// The date written with `parts`.

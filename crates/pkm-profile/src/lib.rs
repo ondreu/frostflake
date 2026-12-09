@@ -150,6 +150,9 @@ pub enum ProfileError {
     /// A property value that is not text, a number, true or false, or a
     /// list of those.
     InvalidValue(String),
+    /// A pattern whose date format cannot be rendered (never produced by a
+    /// profile today; kept so the shared template errors map one to one).
+    InvalidFormat(String),
 }
 
 impl ProfileError {
@@ -162,7 +165,10 @@ impl ProfileError {
             }
             Self::EmptyTitle => "invalid_title",
             Self::InvalidFolder(_) => "unsafe_path",
-            Self::UnknownVariable(_) | Self::Unclosed(_) | Self::InvalidLevel => "invalid_profile",
+            Self::UnknownVariable(_)
+            | Self::Unclosed(_)
+            | Self::InvalidLevel
+            | Self::InvalidFormat(_) => "invalid_profile",
         }
     }
 }
@@ -226,6 +232,7 @@ impl std::fmt::Display for ProfileError {
                 formatter,
                 "{key:?} must be text, a number, true or false, or a list of those"
             ),
+            Self::InvalidFormat(message) => formatter.write_str(message),
         }
     }
 }
@@ -600,6 +607,7 @@ impl From<pkm_template::TemplateError> for ProfileError {
             pkm_template::TemplateError::UnknownVariable(name) => Self::UnknownVariable(name),
             pkm_template::TemplateError::Unclosed(pattern) => Self::Unclosed(pattern),
             pkm_template::TemplateError::InvalidVariableName(name) => Self::InvalidMetadata(name),
+            pkm_template::TemplateError::InvalidFormat(message) => Self::InvalidFormat(message),
         }
     }
 }
