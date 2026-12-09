@@ -1,4 +1,5 @@
 mod attachments;
+mod secret_store;
 mod sync_setup;
 mod vaults;
 

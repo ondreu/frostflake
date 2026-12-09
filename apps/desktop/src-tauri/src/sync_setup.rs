@@ -36,7 +36,7 @@ use pkm_sync_native::{
 use pkm_vault_fs::{FileAuditLog, Vault};
 use serde::{Deserialize, Serialize};
 
-use crate::{CommandError, Open, Session, failed};
+use crate::{CommandError, Open, Session, failed, secret_store};
 
 /// How long a pairing window stays open.
 const PAIRING_LIFETIME: Duration = Duration::from_secs(10 * 60);
@@ -178,7 +178,7 @@ impl SyncFiles {
 }
 
 /// The server metadata the app keeps outside the vault. It has no secret:
-/// the device token and content key live in the system keyring.
+/// the device token and content key live in the OS secret store.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ServerMeta {
     server: String,
@@ -190,82 +190,12 @@ struct ServerMeta {
     device_id: Option<String>,
 }
 
-const KEYRING_SERVICE: &str = "frostflake";
-
-fn keyring_test_dir() -> Option<PathBuf> {
-    env::var_os("PKM_TEST_KEYRING_DIR").map(PathBuf::from)
-}
-
-fn keyring_account(vault: &str, name: &str) -> String {
-    format!("{vault}:{name}")
-}
-
-fn secret_path(vault: &str, name: &str) -> Option<PathBuf> {
-    let dir = keyring_test_dir()?;
-    let safe: String = keyring_account(vault, name)
-        .chars()
-        .map(|character| if character.is_ascii_alphanumeric() || character == '-' || character == ':' { character } else { '_' })
-        .collect();
-    Some(dir.join(safe))
-}
-
-fn write_private(path: &Path, value: &str) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
-    }
-    let temp = parent.join(format!(".{}.{}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("secret"), std::process::id()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&temp)?;
-    use std::io::Write as _;
-    file.write_all(value.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&temp, path)?;
-    Ok(())
-}
-
-fn secret_set(vault: &str, name: &str, value: &str) -> Result<(), String> {
-    if let Some(path) = secret_path(vault, name) {
-        return write_private(&path, value).map_err(|_| "The system keyring could not be written.".into());
-    }
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &keyring_account(vault, name))
-        .map_err(|_| "The system keyring is not available.".to_owned())?;
-    entry
-        .set_password(value)
-        .map_err(|_| "The system keyring could not be written.".to_owned())
-}
-
-fn secret_get(vault: &str, name: &str) -> Result<Option<String>, String> {
-    if let Some(path) = secret_path(vault, name) {
-        return match std::fs::read_to_string(&path) {
-            Ok(value) => Ok(Some(value)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err("The system keyring could not be read.".into()),
-        };
-    }
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &keyring_account(vault, name))
-        .map_err(|_| "The system keyring is not available.".to_owned())?;
-    match entry.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("The system keyring could not be read.".into()),
-    }
-}
-
-
-fn credentials_from_keyring(vault: &str) -> Result<(VaultKey, String), CommandError> {
-    let key = secret_get(vault, "key")
-        .map_err(|_| failed("keyring_unavailable", "The system keyring could not be read."))?
+fn credentials_from_secret_store(vault: &str) -> Result<(VaultKey, String), CommandError> {
+    let key = secret_store::secret_get(vault, "key")
+        .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))?
         .ok_or_else(|| failed("not_configured", "This vault has no server setup on this device."))?;
-    let token = secret_get(vault, "token")
-        .map_err(|_| failed("keyring_unavailable", "The system keyring could not be read."))?
+    let token = secret_store::secret_get(vault, "token")
+        .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))?
         .ok_or_else(|| failed("not_configured", "This vault has no server setup on this device."))?;
     if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(failed("keyring_invalid", "The saved sync key is not valid."));
@@ -279,8 +209,8 @@ fn credentials_from_keyring(vault: &str) -> Result<(VaultKey, String), CommandEr
 }
 
 fn stored_server_key(vault: &str) -> Result<Option<[u8; 32]>, CommandError> {
-    let Some(text) = secret_get(vault, "server_key")
-        .map_err(|_| failed("keyring_unavailable", "The system keyring could not be read."))?
+    let Some(text) = secret_store::secret_get(vault, "server_key")
+        .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))?
     else {
         return Ok(None);
     };
@@ -297,8 +227,8 @@ fn stored_server_key(vault: &str) -> Result<Option<[u8; 32]>, CommandError> {
 
 fn save_server_key(vault: &str, key: [u8; 32]) -> Result<(), CommandError> {
     let text: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
-    secret_set(vault, "server_key", &text)
-        .map_err(|message| failed("keyring_unavailable", message))
+    secret_store::secret_set(vault, "server_key", &text)
+        .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))
 }
 
 fn command_text(error: CommandError) -> String {
@@ -310,7 +240,7 @@ fn command_text(error: CommandError) -> String {
 }
 
 fn server_config(files: &SyncFiles, meta: &ServerMeta) -> Result<SyncConfig, CommandError> {
-    let (key, token) = credentials_from_keyring(&meta.vault_id)?;
+    let (key, token) = credentials_from_secret_store(&meta.vault_id)?;
     let vault_id: VaultId = meta
         .vault_id
         .parse()
@@ -377,10 +307,10 @@ fn store_server_secrets(credentials: &ServerCredentials) -> Result<(), CommandEr
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    secret_set(&vault, "key", &key)
-        .map_err(|message| failed("keyring_unavailable", message))?;
-    secret_set(&vault, "token", &credentials.token)
-        .map_err(|message| failed("keyring_unavailable", message))?;
+    secret_store::secret_set(&vault, "key", &key)
+        .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))?;
+    secret_store::secret_set(&vault, "token", &credentials.token)
+        .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))?;
     Ok(())
 }
 
@@ -477,7 +407,7 @@ pub async fn server_setup(
     .map_err(|error| failed("worker_failed", error.to_string()))?
 }
 
-/// Runs blocking work (keyring, sockets, HTTP) off Tauri's main thread.
+/// Runs blocking work (secret store, sockets, HTTP) off Tauri's main thread.
 async fn run_blocking<T>(work: impl FnOnce() -> Result<T, CommandError> + Send + 'static) -> Result<T, CommandError>
 where
     T: Send + 'static,
@@ -588,7 +518,7 @@ pub async fn server_add_device(session: tauri::State<'_, Session>) -> Result<Mem
             .vault_id
             .parse()
             .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
-        let (key, token) = credentials_from_keyring(&meta.vault_id)?;
+        let (key, token) = credentials_from_secret_store(&meta.vault_id)?;
         if let Some(previous) = lock(&open.setup).server_pairing.take() {
             previous.cancel();
         }
@@ -650,7 +580,7 @@ pub async fn server_devices(session: tauri::State<'_, Session>) -> Result<Vec<Se
             .vault_id
             .parse()
             .map_err(|_| failed("config_failed", "The saved server vault id is not valid."))?;
-        let (_, token) = credentials_from_keyring(&meta.vault_id)?;
+        let (_, token) = credentials_from_secret_store(&meta.vault_id)?;
         server_setup::devices(&meta.server, vault, &token)
             .map_err(|error| failed("devices_failed", error.to_string()))
     })
@@ -675,7 +605,7 @@ pub async fn server_remove_device(
         let device: DeviceId = device
             .parse()
             .map_err(|_| failed("invalid_device", "That device id is not valid."))?;
-        let (_, token) = credentials_from_keyring(&meta.vault_id)?;
+        let (_, token) = credentials_from_secret_store(&meta.vault_id)?;
         server_setup::revoke(&meta.server, vault, &token, device)
             .map_err(|error| failed("remove_failed", error.to_string()))?;
         let current = device.to_string();

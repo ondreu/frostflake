@@ -64,6 +64,7 @@ if [ "$BUILD" = 1 ]; then
   cp -R apps/desktop/src-tauri/icons/android/. apps/desktop/src-tauri/gen/android/app/src/main/res/
   scripts/android_share_intent.sh
   scripts/android_open_intent.sh
+  scripts/android_secret_store.sh
   (
     cd apps/desktop
     npx tauri android build --debug --target x86_64
