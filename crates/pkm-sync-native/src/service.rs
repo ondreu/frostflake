@@ -18,6 +18,7 @@ use std::{
 use futures_executor::block_on;
 use pkm_sync::engine::{Engine, Report, StateStore, SyncError};
 use pkm_sync::{KeyEpoch, KeyRing};
+use pkm_sync_keys::due::{self, DueRotations};
 use pkm_vault_fs::Vault;
 use serde::Serialize;
 
@@ -47,7 +48,7 @@ pub struct Timing {
 
 /// At most this many `rotation_due` rotations per day, a guard against a
 /// stream of short sessions; a due rotation over the cap waits.
-pub const DUE_ROTATIONS_PER_DAY: usize = 5;
+pub const DUE_ROTATIONS_PER_DAY: usize = due::PER_DAY;
 
 impl Default for Timing {
     fn default() -> Self {
@@ -160,7 +161,7 @@ struct Inner {
     rotation_retry_at: Option<Instant>,
     rotation_attempts: u64,
     /// When this device started rotations for `rotation_due`, last 24 h.
-    due_rotations: VecDeque<Instant>,
+    due_rotations: DueRotations,
     /// The server reported versions the replica has not pulled.
     remote_changes: bool,
     /// Another round is due at once (the last one did not converge).
@@ -174,6 +175,8 @@ struct Shared {
     device: String,
     token: String,
     timing: Timing,
+    /// The clock the rotation schedule counts from: milliseconds since this.
+    started: Instant,
 }
 
 impl Shared {
@@ -181,6 +184,10 @@ impl Shared {
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn elapsed_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
     }
 
     /// An error message with the token removed, should a transport ever
@@ -246,7 +253,10 @@ impl SyncService {
                 rotation_force: false,
                 rotation_retry_at: None,
                 rotation_attempts: 0,
-                due_rotations: VecDeque::new(),
+                due_rotations: DueRotations::new(
+                    timing.rotation_spacing.as_millis() as u64,
+                    DUE_ROTATIONS_PER_DAY,
+                ),
                 remote_changes: true,
                 again: false,
                 stop: false,
@@ -255,6 +265,7 @@ impl SyncService {
             device: config.device.clone(),
             token: config.token.clone(),
             timing,
+            started: Instant::now(),
         });
         let poller = config.transport();
         let rounds = Arc::clone(&shared);
@@ -436,26 +447,12 @@ fn next_round(shared: &Shared, last_round: Option<Instant>) -> Option<u64> {
 /// whether it requested one.
 fn request_due_rotation(shared: &Shared) -> bool {
     let mut inner = shared.lock();
-    let now = Instant::now();
-    while inner
-        .due_rotations
-        .front()
-        .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(24 * 60 * 60))
-    {
-        inner.due_rotations.pop_front();
-    }
-    let spaced = inner
-        .due_rotations
-        .back()
-        .is_none_or(|at| now.duration_since(*at) >= shared.timing.rotation_spacing);
     if inner.rotation_requested
         || inner.key_rotation_pending
-        || !spaced
-        || inner.due_rotations.len() >= DUE_ROTATIONS_PER_DAY
+        || !inner.due_rotations.try_start(shared.elapsed_ms())
     {
         return false;
     }
-    inner.due_rotations.push_back(now);
     inner.rotation_requested = true;
     inner.rotation_force = true;
     inner.key_rotation_pending = true;

@@ -10,16 +10,21 @@
 //! keeps the schedule (debounce after edits, long polls, backoff) and no
 //! Rust state outlives a call.
 
+use std::cell::Cell;
+
 use js_sys::{Array, Reflect, Uint8Array};
 use pkm_sync::{
     BlobId, KeyRing, VaultId, VaultKey,
     api::{ApiTransport, Http},
     engine::{Engine, Replica, StateStore, SyncError, SyncState},
 };
+use pkm_sync_keys::{
+    due::DueRotations,
+    rotation::{CheckpointStore, checkpoint_pending, rotate, rotate_fresh},
+    wrapping,
+};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
-
-use pkm_sync_keys::wrapping;
 
 #[wasm_bindgen(typescript_custom_section)]
 const HOST: &str = r#"
@@ -43,8 +48,14 @@ export interface SyncHost {
   saveOutgoing(blob: string, bytes: Uint8Array): Promise<void>;
   loadOutgoing(blob: string): Promise<Uint8Array>;
   clearOutgoing(): Promise<void>;
+  /** The device's key-rotation checkpoint (it holds an epoch key; keep it
+   * private), or null when none is saved. */
+  loadRotation(): Promise<Uint8Array | null>;
+  saveRotation(bytes: Uint8Array): Promise<void>;
+  /** `retryAfter` is the response's Retry-After header in seconds, if any. */
   request(method: string, url: string, headers: [string, string][],
-          body: Uint8Array | null): Promise<{ status: number; body: Uint8Array }>;
+          body: Uint8Array | null):
+    Promise<{ status: number; body: Uint8Array; retryAfter?: number | null }>;
 }
 "#;
 
@@ -97,6 +108,10 @@ extern "C" {
     async fn load_outgoing(this: &SyncHost, blob: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = clearOutgoing)]
     async fn clear_outgoing(this: &SyncHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = loadRotation)]
+    async fn load_rotation(this: &SyncHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = saveRotation)]
+    async fn save_rotation(this: &SyncHost, bytes: Uint8Array) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
     async fn request(
         this: &SyncHost,
@@ -247,6 +262,10 @@ struct Round {
     server_sequence: u64,
     /// Local changes not yet on the server.
     pending: bool,
+    /// The server reports that an ended device still holds the current key.
+    rotation_due: bool,
+    /// A rotation checkpoint is saved and not finished.
+    rotation_pending: bool,
 }
 
 #[derive(Serialize)]
@@ -293,9 +312,15 @@ pub async fn sync_once(
     now_ms: f64,
 ) -> Result<String, JsError> {
     let device = settings(&settings_json)?;
-    let transport = ApiTransport::new(Fetch(&host), &device.server, device.vault, &device.token);
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
     let replica = HostReplica(&host);
     let store = HostState(&host);
+    let mut rotation_due = false;
     let keys = match &device.wrapping {
         Some(wrapping) => {
             if let Err(error) = transport.register_wrapping(&wrapping.public_hex()).await {
@@ -303,6 +328,7 @@ pub async fn sync_once(
             }
             match transport.epochs().await {
                 Ok(epochs) => {
+                    rotation_due = epochs.rotation_due;
                     match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
                         Ok(keys) => keys,
                         Err(error) => {
@@ -333,7 +359,13 @@ pub async fn sync_once(
         Ok(report) => match store.load().await {
             Ok(state) => {
                 let state = state.unwrap_or_default();
+                let rotation_pending = match host.load_checkpoint().await {
+                    Ok(Some(bytes)) => checkpoint_pending(&bytes),
+                    _ => false,
+                };
                 Outcome::Ok(Round {
+                    rotation_due,
+                    rotation_pending,
                     pulled: report.pulled,
                     pushed: report.pushed,
                     merged: report.merged,
@@ -377,7 +409,12 @@ struct Estimate {
 pub async fn estimate_vault(settings_json: String, host: SyncHost) -> Result<String, JsError> {
     use pkm_sync::engine::Transport as _;
     let device = settings(&settings_json)?;
-    let transport = ApiTransport::new(Fetch(&host), &device.server, device.vault, &device.token);
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
     let fail = |error: SyncError| -> Result<String, JsError> {
         let Outcome::Error { kind, message } = error_outcome(error, &device.token) else {
             unreachable!()
@@ -434,7 +471,12 @@ pub async fn wait_for_changes(
     seconds: f64,
 ) -> Result<bool, JsError> {
     let device = settings(&settings_json)?;
-    let transport = ApiTransport::new(Fetch(&host), &device.server, device.vault, &device.token);
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
     transport
         .wait_for_changes(after.max(0.0) as u64, seconds.clamp(0.0, 25.0) as u64)
         .await
@@ -444,6 +486,107 @@ pub async fn wait_for_changes(
             };
             JsError::new(&message)
         })
+}
+
+/// Rotates the vault key for this device: a new epoch, every head
+/// re-encrypted under it. `fresh` starts a new epoch even when the saved
+/// checkpoint is complete (after a session ends); otherwise a complete
+/// checkpoint only finishes its cleanup. Returns `{"ok": {epoch, rotated,
+/// skipped, done}}`, or `{"error": {kind, message, retry_after}}` where
+/// `retry_after` (seconds) is set only for an `HTTP 429` answer. The output
+/// never holds key material.
+#[wasm_bindgen(js_name = rotateKeys)]
+pub async fn rotate_keys(
+    settings_json: String,
+    host: SyncHost,
+    fresh: bool,
+) -> Result<String, JsError> {
+    let device = settings(&settings_json)?;
+    let Some(wrapping) = &device.wrapping else {
+        return Ok(
+            r#"{"error":{"kind":"state","message":"this device has no wrapping key"}}"#.to_owned(),
+        );
+    };
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    if let Err(error) = transport.register_wrapping(&wrapping.public_hex()).await {
+        return Ok(rotation_failure(error, &device.token, &transport));
+    }
+    let result = if fresh {
+        rotate_fresh(
+            &transport,
+            device.vault,
+            wrapping,
+            device.key.clone(),
+            &host,
+            None,
+        )
+        .await
+    } else {
+        rotate(
+            &transport,
+            device.vault,
+            wrapping,
+            device.key.clone(),
+            &host,
+            None,
+        )
+        .await
+    };
+    Ok(match result {
+        Ok(report) => serde_json::json!({"ok": {
+            "epoch": report.epoch.to_string(),
+            "rotated": report.rotated,
+            "skipped": report.skipped,
+            "done": report.done,
+        }})
+        .to_string(),
+        Err(error) => rotation_failure(error, &device.token, &transport),
+    })
+}
+
+fn rotation_failure(error: SyncError, token: &str, transport: &ApiTransport<Fetch<'_>>) -> String {
+    let Outcome::Error { kind, message } = error_outcome(error, token) else {
+        unreachable!("error_outcome always returns an error")
+    };
+    // Only a rate-limited epoch publish carries a wait for the page to honor.
+    let retry_after = transport
+        .http()
+        .retry_after
+        .get()
+        .filter(|_| message.contains("HTTP 429"));
+    serde_json::json!({"error": {"kind": kind, "message": message, "retry_after": retry_after}})
+        .to_string()
+}
+
+/// The schedule for rotations a device starts because the server reports
+/// `rotation_due`: at least `spacing_ms` between starts, and at most
+/// `per_day` in any 24 hours. The page asks `tryStart(now_ms)` before it
+/// runs `rotateKeys`; a refused start is not recorded.
+#[wasm_bindgen]
+pub struct RotationPolicy {
+    due: DueRotations,
+}
+
+#[wasm_bindgen]
+impl RotationPolicy {
+    #[wasm_bindgen(constructor)]
+    pub fn new(spacing_ms: f64, per_day: u32) -> RotationPolicy {
+        RotationPolicy {
+            due: DueRotations::new(spacing_ms.max(0.0) as u64, per_day as usize),
+        }
+    }
+
+    /// Whether a rotation may start at `now_ms` (the device clock); if so, it
+    /// is recorded as started.
+    #[wasm_bindgen(js_name = tryStart)]
+    pub fn try_start(&mut self, now_ms: f64) -> bool {
+        self.due.try_start(now_ms.max(0.0) as u64)
+    }
 }
 
 // ----- The host behind the engine's traits -----
@@ -617,7 +760,40 @@ impl StateStore for HostState<'_> {
     }
 }
 
-struct Fetch<'a>(&'a SyncHost);
+impl CheckpointStore for SyncHost {
+    async fn load_checkpoint(&self) -> Result<Option<Vec<u8>>, SyncError> {
+        let value = self.load_rotation().await.map_err(state_error)?;
+        if value.is_null() || value.is_undefined() {
+            return Ok(None);
+        }
+        bytes(value).map(Some).ok_or_else(|| {
+            SyncError::State("loadRotation() must return a Uint8Array or null".into())
+        })
+    }
+
+    async fn save_checkpoint(&self, data: &[u8]) -> Result<(), SyncError> {
+        self.save_rotation(Uint8Array::from(data))
+            .await
+            .map(|_| ())
+            .map_err(state_error)
+    }
+}
+
+/// The page's `request` as the HTTP client. `retry_after` is the
+/// `Retry-After` of the latest response, when the page reported one.
+struct Fetch<'a> {
+    host: &'a SyncHost,
+    retry_after: Cell<Option<u64>>,
+}
+
+impl<'a> Fetch<'a> {
+    fn new(host: &'a SyncHost) -> Self {
+        Self {
+            host,
+            retry_after: Cell::new(None),
+        }
+    }
+}
 
 impl Http for Fetch<'_> {
     async fn request(
@@ -635,7 +811,7 @@ impl Http for Fetch<'_> {
             ));
         }
         let response = self
-            .0
+            .host
             .request(method, url, pairs, body.map(Uint8Array::from))
             .await
             .map_err(|e| SyncError::Transport(message(e)))?;
@@ -649,6 +825,13 @@ impl Http for Fetch<'_> {
             .ok()
             .and_then(bytes)
             .ok_or_else(bad)?;
+        self.retry_after.set(
+            Reflect::get(&response, &"retryAfter".into())
+                .ok()
+                .and_then(|seconds| seconds.as_f64())
+                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                .map(|seconds| seconds as u64),
+        );
         Ok((status, body))
     }
 }
