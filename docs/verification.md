@@ -697,6 +697,26 @@ assertions prove the old path wrong: the parenthesised href, the code-span
 pipe cell, and the quote-marker guard. `cargo test -p pkm-syntax unit`,
 `pkm-core` tests, the web build, and the wasm parity all pass.
 
+## Phase B slice 4: Tiptap node views
+
+Latest result, December 9, 2026, commit `7c86ee3` (branch
+`claude/exciting-hawking-9ahkum`), in the coding session's container:
+`scripts/check.sh` exit 0 ("All checks passed."; 139 UI unit tests, 53 of
+them `packages/ui/tests/edit-map.test.ts`); `scripts/web_checks.sh` exit 0
+(WASM Brotli 529,899 bytes, under the 532,500 cap; `web_spike.mjs` with the
+editor scenarios); `scripts/desktop_checks.sh` exit 0 ("Desktop checks
+passed.", WebKitGTK and tauri-driver installed in the container, no Iris
+run). Editor scenarios in `web_spike.mjs` on a synthetic BOM/CRLF note:
+typing at the end of a unit, a task box, a table cell, Enter splitting a
+paragraph and typing in the new one, Backspace joining it back, and Add row,
+each checked against the exact stored bytes; the existing preview scenarios
+(stale-save rebase, text kept on a changed unit, Add text, held saves for
+cells, text and headings, and a second cell saved while the first save is
+held). `desktop_window.mjs` types in the editor through WebDriver and checks
+the file bytes. Not run: `web_syntax_bg.mjs` and `desktop_syntax_bg.mjs`
+(latency measurements, not gates; their selectors were updated for the
+editor), and Android.
+
 ## Native setup worker on the sans-IO core
 
 `crates/pkm-sync-native/src/setup.rs` now sends one `HttpRequest` through
