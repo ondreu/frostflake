@@ -59,6 +59,7 @@ impl TlsHarness {
         ];
         let ca = CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
 
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let server_key = KeyPair::generate().unwrap();
         let mut server_params = CertificateParams::new(vec!["localhost".into()]).unwrap();
         server_params
