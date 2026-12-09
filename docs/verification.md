@@ -1163,3 +1163,50 @@ Runs: `scripts/check.sh` exit 0 and `scripts/web_checks.sh`
 (`NODE_OPTIONS=--max-old-space-size=4096`) exit 0, both on the final
 working tree of the branch.
 
+
+## Android attachment opening (December 9, 2026)
+
+The Android bridge was rebuilt on Bazzite with the generated project from
+`tauri android init`, `scripts/android_share_intent.sh`,
+`scripts/android_open_intent.sh`, and the verification-only
+`scripts/android_test_viewer.sh`. The test viewer runs in `android:process=":viewer"`
+so the chooser does not start it in, or kill, the app's main process.
+
+The APK was installed on the `pkm_test` x86_64 emulator with
+`adb install -r -t`. Synthetic files in the app-storage vault
+`vaults/Smoke` were `doc.docx` (319 bytes), `photo.png`, `data.csv`,
+`Smoke.md`, and a symlink `escape.docx` to
+`/data/local/tmp/pkm-attach/outside.docx`.
+
+`doc.docx` opened from the explorer produced:
+
+```text
+ActivityTaskManager: START u0 {act=android.intent.action.VIEW
+  dat=content://cz.frostflake.desktop.open/open/doc.docx
+  typ=application/vnd.openxmlformats-officedocument.wordprocessingml.document
+  flg=0x3000001 cmp=cz.frostflake.desktop/.TestViewerActivity}
+
+FrostflakeTestViewer: uri=content://cz.frostflake.desktop.open/open/doc.docx
+  authority=cz.frostflake.desktop.open grantRead=true flags=0x3000001
+  bytes=319 sha256=234fe1b5f368c16fd6b82be00dc015cb5fd887b95de7e6f218e62b157d578d53
+```
+
+The same SHA-256 was read from `vaults/Smoke/doc.docx` and
+`cache/open/doc.docx` with `run-as`; the vault file's size and hash were
+unchanged after the open. The `.open` authority is served by the distinct
+class `FrostflakeOpenProvider`; using `androidx.core.content.FileProvider` for
+both the Tauri and bridge providers resulted in only `.fileprovider` being
+registered.
+
+A direct `window.FrostflakeOpener.open` call for the symlink
+`/data/user/0/cz.frostflake.desktop/vaults/Smoke/escape.docx` returned `false`.
+No `FrostflakeTestViewer` log, `ACTION_VIEW`, or `cache/open` entry appeared.
+An embedded `photo.png` rendered in-app as `img.att-image.att-embed` with a
+`blob:` URL, and disabling the viewer made the same docx show
+`No app on this device opens this file type.` with no intent.
+
+Not part of this run: CSV in the grid (optional), AVIF in Android WebView,
+and a UI note link for `doc.docx`: the exact text `[[doc.docx]]` in
+`Smoke.md` showed "No file named “doc.docx” yet." even though the explorer
+opened the file. That link-resolution observation is left for the coding
+session.

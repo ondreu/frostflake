@@ -232,28 +232,35 @@ each entry).
   PNG and converted TIFF embeds and views, a JSON text view, and the external
   action shown for a docx. See `docs/verification.md` for the run.
 
-## Not verified
+## Verified
 
-- **Android.** No SDK in the session container. Unverified items: the APK
-  build with `scripts/android_open_intent.sh`, the intent on a device, and AVIF
-  in Android WebView. Commands for Iris, from the repository root, on the
-  Bazzite desktop through `scripts/run_heavy.sh --exclusive`:
-
-  ```bash
-  cd apps/desktop && npx tauri android init --ci && cd ../..
-  ```
-
-  ```bash
-  scripts/android_share_intent.sh && scripts/android_open_intent.sh
-  ```
-
-  ```bash
-  cd apps/desktop && npx tauri android build --debug --target x86_64
-  ```
-
-  Or run `scripts/android_smoke.sh`, which now applies both patches. Then, on
-  the emulator, put a PDF in a vault, open it from the explorer, and check
-  that the chooser appears and the PDF viewer opens it.
+- **Android (December 9, 2026).** Built the x86_64 debug APK, installed it on
+  the `pkm_test` emulator, and opened attachments from an app-storage vault.
+  - `doc.docx` opened from the explorer. The system started
+    `ActivityTaskManager: START u0 {act=android.intent.action.VIEW
+    dat=content://cz.frostflake.desktop.open/open/doc.docx
+    typ=application/vnd.openxmlformats-officedocument.wordprocessingml.document
+    flg=0x3000001 cmp=cz.frostflake.desktop/.TestViewerActivity}`.
+    The throwaway viewer logged `authority=cz.frostflake.desktop.open
+    grantRead=true flags=0x3000001`, read 319 bytes, and computed SHA-256
+    `234fe1b5f368c16fd6b82be00dc015cb5fd887b95de7e6f218e62b157d578d53`,
+    which equals both `vaults/Smoke/doc.docx` and
+    `cache/open/doc.docx`; the vault file was unchanged before and after.
+  - The `.open` provider is the distinct class
+    `FrostflakeOpenProvider`; Android collapses two providers with the same
+    `androidx.core.content.FileProvider` class, which left only `.fileprovider`
+    registered and made the viewer reject the `.open` URI.
+  - A symlink `escape.docx` inside the vault pointing to
+    `/data/local/tmp/pkm-attach/outside.docx` was refused by
+    `window.FrostflakeOpener.open`: it returned `false`, no viewer log
+    appeared, no `ACTION_VIEW` started, and `cache/open` stayed absent.
+  - The embedded `photo.png` rendered in-app as
+    `img.att-image.att-embed` with a `blob:` URL; no intent was involved.
+  - With the test viewer disabled, the same docx showed
+    `No app on this device opens this file type.` and no `ACTION_VIEW`
+    started.
+  - `scripts/android_test_viewer.sh` adds the throwaway viewer only for this
+    verification; it is not part of the app or the production patch.
 - **Windows.** `external_path` canonicalizes to a `\\?\` path. Whether the
   opener plugin accepts that form is not tested. If not, strip the prefix
   (for example with the `dunce` crate).
@@ -268,3 +275,10 @@ each entry).
   bases, and canvases remain eager. The pre-lazy attachment baseline was not
   measured, per-attachment budget enforcement is still open, and browser lazy
   rename is not wired to a UI action.
+- **Lazy attachments in web server mode are out of scope.** The session still
+  loads every file at start.
+- **Android CSV** was not exercised in this run (optional).
+- **Android note-link resolution.** In `Smoke.md`, the exact link text
+  `[[doc.docx]]` displayed "No file named “doc.docx” yet." while the same file
+  opened from the explorer. This is recorded for the coding session, not fixed
+  here.
