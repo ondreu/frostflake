@@ -26,6 +26,15 @@
       ],
       "pele/lazy": [
         "./node_modules/pele/dist/lazy.d.ts"
+      ],
+      "@tiptap/core": [
+        "./node_modules/@tiptap/core"
+      ],
+      "@tiptap/react": [
+        "./node_modules/@tiptap/react"
+      ],
+      "@tiptap/pm/*": [
+        "./node_modules/@tiptap/pm/*"
       ]
     }
   },

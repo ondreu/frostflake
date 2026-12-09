@@ -48,7 +48,7 @@ export default defineConfig({
   build: { target: "es2022" },
   plugins: [contentSecurityPolicy()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
-  resolve: { dedupe: ["react", "react-dom", "pele"] },
+  resolve: { dedupe: ["react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react"] },
   server: {
     headers: { "Content-Security-Policy": "frame-ancestors 'none'" },
     fs: { allow: ["../.."] },
