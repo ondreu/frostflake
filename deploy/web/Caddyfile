@@ -11,3 +11,26 @@
 		X-Content-Type-Options "nosniff"
 	}
 }
+
+# Web server mode needs its own origin (docs/web-server-mode.md): a
+# local-first service worker or Clear-Site-Data on a shared origin would
+# reach another vault's data. Copy the same apps/web/dist here. Nothing on
+# this origin may be cached, and the signed-out page clears the origin.
+{$SESSION_HOST} {
+	root * {$WEB_ROOT:/srv/rust-pkm-web}
+	encode gzip
+	@plain {
+		path /
+		not query mode=server
+	}
+	redir @plain /?mode=server
+	file_server
+
+	header {
+		Cache-Control "no-store"
+		Content-Security-Policy "frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	header /signed-out.html Clear-Site-Data "\"cache\", \"cookies\", \"storage\""
+}

@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::broadcast;
 
-use crate::store::{Store, StoreError};
+use crate::store::{Approval, Authenticated, DeviceKind, Store, StoreError};
 
 /// The longest long poll a client may ask for.
 pub const MAX_WAIT_SECONDS: u64 = 25;
@@ -257,6 +257,7 @@ pub fn router(server: Arc<Server>) -> Router {
             put(set_wrapping_public).layer(DefaultBodyLimit::max(JSON_LIMIT)),
         )
         .route("/devices/wrapping-keys", get(wrapping_keys))
+        .route("/devices/self", delete(remove_self))
         .route("/devices/{device}", delete(revoke_device))
         .route("/epochs", get(epochs).post(publish_epoch))
         .route(
@@ -356,12 +357,30 @@ struct FrameResponse {
 struct ApproveRequest {
     device_name: String,
     device_public: String,
+    /// `device` (default) or `web-session`.
+    #[serde(default)]
+    kind: Option<String>,
+    /// Required for a web session: 1..=8 hours in seconds.
+    #[serde(default)]
+    lease_seconds: Option<u64>,
+    #[serde(default)]
+    read_only: bool,
+    /// One sealed key per stored canonical epoch, for the new device.
+    #[serde(default)]
+    wraps: Vec<ApproveWrap>,
+}
+
+#[derive(Deserialize)]
+struct ApproveWrap {
+    epoch: String,
+    sealed: String,
 }
 
 #[derive(Serialize)]
 struct ApproveResponse {
     device_id: DeviceId,
     token: String,
+    expires_at: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -431,7 +450,9 @@ async fn create_pairing(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
     let result = async {
-        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let (vault, member) = authorize_device(&server, &vault, &headers).await?;
+        not_session(&member)?;
+        let device = member.device;
         let ip = server.client_ip(addr, &headers);
         if !server.rate.allow(
             &format!("slot-device:{device}"),
@@ -615,7 +636,8 @@ async fn approve_pairing(
             move |store| store.pairing_slot(&slot)
         })
         .await?;
-        let (_, _) = authorize(&server, &slot_info.vault.to_string(), &headers).await?;
+        let (_, member) = authorize_device(&server, &slot_info.vault.to_string(), &headers).await?;
+        not_session(&member)?;
         if !valid_name(&request.device_name) {
             return Err(error(StatusCode::BAD_REQUEST, "invalid_device_name"));
         }
@@ -627,13 +649,44 @@ async fn approve_pairing(
         {
             return Err(error(StatusCode::BAD_REQUEST, "invalid_device_public"));
         }
+        let session = match request.kind.as_deref() {
+            None | Some("device") => false,
+            Some("web-session") => true,
+            Some(_) => return Err(error(StatusCode::BAD_REQUEST, "invalid_kind")),
+        };
+        if !session && request.read_only {
+            return Err(error(StatusCode::BAD_REQUEST, "invalid_kind"));
+        }
+        if session != request.lease_seconds.is_some() {
+            return Err(error(StatusCode::BAD_REQUEST, "invalid_lease"));
+        }
+        let mut wraps = Vec::with_capacity(request.wraps.len());
+        for wrap in request.wraps {
+            let epoch: KeyEpoch = wrap
+                .epoch
+                .parse()
+                .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_wraps"))?;
+            wraps.push((epoch, wrap.sealed));
+        }
+        let approval = Approval {
+            lease_seconds: request.lease_seconds,
+            read_only: request.read_only,
+            wraps,
+        };
         let name = request.device_name;
         let public = request.device_public;
-        let (device_id, token) = blocking(&server, move |store| {
-            store.approve_pairing(&slot, slot_info.vault, &name, &public)
+        let (device_id, token, expires_at) = blocking(&server, move |store| {
+            store.approve_pairing(&slot, slot_info.vault, &name, &public, &approval)
         })
         .await?;
-        Ok::<_, Response>(Json(ApproveResponse { device_id, token }).into_response())
+        Ok::<_, Response>(
+            Json(ApproveResponse {
+                device_id,
+                token,
+                expires_at,
+            })
+            .into_response(),
+        )
     };
     match result.await {
         Ok(response) => response,
@@ -700,7 +753,8 @@ async fn wrapping_keys(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let (vault, member) = authorize_device(&server, &vault, &headers).await?;
+        not_session(&member)?;
         let keys: WrappingKeys = blocking(&server, move |store| store.wrapping_keys(vault)).await?;
         Ok::<_, Response>(Json(keys).into_response())
     };
@@ -716,7 +770,8 @@ async fn devices(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let (vault, member) = authorize_device(&server, &vault, &headers).await?;
+        not_session(&member)?;
         let devices = blocking(&server, move |store| store.devices(vault)).await?;
         Ok::<_, Response>(Json(json!({ "devices": devices })).into_response())
     };
@@ -732,8 +787,11 @@ async fn revoke_device(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let (vault, caller) = authorize_device(&server, &vault, &headers).await?;
         let device: DeviceId = device.parse().map_err(|_| error_not_found())?;
+        if device != caller.device {
+            not_session(&caller)?;
+        }
         blocking(&server, move |store| {
             store.revoke_device_in_vault(vault, device)
         })
@@ -770,7 +828,9 @@ async fn publish_epoch(
     body: Bytes,
 ) -> Response {
     let result = async {
-        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let (vault, member) = authorize_device(&server, &vault, &headers).await?;
+        not_session(&member)?;
+        let device = member.device;
         let publish: EpochPublish = serde_json::from_slice(&body)
             .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
         let interval = *server
@@ -872,6 +932,10 @@ fn failure(failed: StoreError) -> Response {
         StoreError::RateLimited(seconds) => epoch_rate_limited(seconds),
         StoreError::BadBlob => error(StatusCode::BAD_REQUEST, "bad_blob"),
         StoreError::InvalidEpoch => error(StatusCode::BAD_REQUEST, "invalid_epoch"),
+        StoreError::SessionExpired => error(StatusCode::UNAUTHORIZED, "session_expired"),
+        StoreError::InvalidKind => error(StatusCode::BAD_REQUEST, "invalid_kind"),
+        StoreError::InvalidLease => error(StatusCode::BAD_REQUEST, "invalid_lease"),
+        StoreError::InvalidWraps => error(StatusCode::BAD_REQUEST, "invalid_wraps"),
         StoreError::Io(io)
             if matches!(
                 io.kind(),
@@ -923,6 +987,18 @@ async fn authorize(
     vault: &str,
     headers: &HeaderMap,
 ) -> Result<(VaultId, DeviceId), Response> {
+    authorize_device(server, vault, headers)
+        .await
+        .map(|(vault, authenticated)| (vault, authenticated.device))
+}
+
+/// Like [`authorize`], with the device's kind and lease. A web session past
+/// its lease gets `401 session_expired`.
+async fn authorize_device(
+    server: &Arc<Server>,
+    vault: &str,
+    headers: &HeaderMap,
+) -> Result<(VaultId, Authenticated), Response> {
     let vault: VaultId = vault.parse().map_err(|_| error_not_found())?;
     let token = headers
         .get(header::AUTHORIZATION)
@@ -930,18 +1006,84 @@ async fn authorize(
         .and_then(|value| value.strip_prefix("Bearer "))
         .map(str::to_owned)
         .ok_or_else(error_not_found)?;
-    let device = blocking(server, move |store| store.authenticate(vault, &token)).await?;
+    let device = blocking(server, move |store| {
+        store.authenticate_device(vault, &token)
+    })
+    .await?;
     Ok((vault, device))
 }
 
-async fn heads(
+/// Refuses administrative routes to a web session: it may read and sync,
+/// and remove itself, but not pair, list, or remove devices, or rotate.
+fn not_session(device: &Authenticated) -> Result<(), Response> {
+    if device.kind == DeviceKind::WebSession {
+        return Err(error(StatusCode::FORBIDDEN, "forbidden_for_session"));
+    }
+    Ok(())
+}
+
+/// Refuses writes to a read-only web session.
+fn not_read_only(device: &Authenticated) -> Result<(), Response> {
+    if device.read_only {
+        return Err(error(StatusCode::FORBIDDEN, "read_only"));
+    }
+    Ok(())
+}
+
+/// How long a wait may last for this device: a session's long poll or event
+/// stream never outlives its lease.
+fn lease_cap(server: &Arc<Server>, device: &Authenticated, wait: Duration) -> Duration {
+    match device.expires_at {
+        Some(at) => wait.min(Duration::from_secs(at.saturating_sub(server.store().now()))),
+        None => wait,
+    }
+}
+
+/// `DELETE /devices/self`: the caller removes itself (a web session's
+/// logout). Its open long polls and event streams end.
+async fn remove_self(
     State(server): State<Arc<Server>>,
     Path(vault): Path<String>,
     headers: HeaderMap,
 ) -> Response {
     let result = async {
+        let (vault, caller) = authorize_device(&server, &vault, &headers).await?;
+        let device = caller.device;
+        blocking(&server, move |store| {
+            store.revoke_device_in_vault(vault, device)
+        })
+        .await?;
+        server.revoke(device);
+        Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+#[derive(Deserialize)]
+struct HeadsQuery {
+    #[serde(default)]
+    after: u64,
+    #[serde(default = "default_limit")]
+    limit: usize,
+}
+
+/// One page of heads by sequence; a vault's heads outgrow one response.
+async fn heads(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    Query(query): Query<HeadsQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
         let (vault, _) = authorize(&server, &vault, &headers).await?;
-        blocking(&server, move |store| store.heads(vault)).await
+        let limit = query.limit.clamp(1, crate::store::MAX_PAGE);
+        blocking(&server, move |store| {
+            store.heads_page(vault, query.after, limit)
+        })
+        .await
     };
     match result.await {
         Ok(heads) => Json(heads).into_response(),
@@ -974,7 +1116,8 @@ async fn changes(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let (vault, caller) = authorize_device(&server, &vault, &headers).await?;
+        let device = caller.device;
         let at = match &query.at {
             Some(text) => Some((
                 query.at_seq.unwrap_or(query.after),
@@ -991,7 +1134,11 @@ async fn changes(
             blocking(server, move |store| store.changes(vault, after, at, limit))
         };
         let page = read(&server).await?;
-        let wait = Duration::from_secs(query.wait.min(MAX_WAIT_SECONDS));
+        let wait = lease_cap(
+            &server,
+            &caller,
+            Duration::from_secs(query.wait.min(MAX_WAIT_SECONDS)),
+        );
         if !page.versions.is_empty() || page.rewound || wait.is_zero() {
             return Ok(page);
         }
@@ -1021,10 +1168,15 @@ async fn events(
     Path(vault): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let (vault, device) = match authorize(&server, &vault, &headers).await {
+    let (vault, caller) = match authorize_device(&server, &vault, &headers).await {
         Ok(found) => found,
         Err(response) => return response,
     };
+    let device = caller.device;
+    // A session's stream ends with its lease; a durable device has none.
+    let lease = caller
+        .expires_at
+        .map(|at| Duration::from_secs(at.saturating_sub(server.store().now())));
     let receiver = server.sender(vault).subscribe();
     let mut revoked = server.revoked.subscribe();
     let current = match blocking(&server, move |store| store.sequence(vault)).await {
@@ -1042,9 +1194,16 @@ async fn events(
         }
     };
     let end = async move {
+        let lease = async move {
+            match lease {
+                Some(left) => tokio::time::sleep(left).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             () = stopped => {}
             () = revoked => {}
+            () = lease => {}
         }
     };
     let events =
@@ -1095,7 +1254,9 @@ async fn push(
     body: Bytes,
 ) -> Response {
     let result = async {
-        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let (vault, writer) = authorize_device(&server, &vault, &headers).await?;
+        not_read_only(&writer)?;
+        let device = writer.device;
         let push: Push = serde_json::from_slice(&body)
             .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
         let result = blocking(&server, move |store| store.push(vault, device, &push)).await?;
@@ -1194,7 +1355,9 @@ async fn put_blob(
     body: Bytes,
 ) -> Response {
     let result = async {
-        let (vault, device) = authorize(&server, &vault, &headers).await?;
+        let (vault, writer) = authorize_device(&server, &vault, &headers).await?;
+        not_read_only(&writer)?;
+        let device = writer.device;
         let blob: BlobId = blob
             .parse()
             .map_err(|_| error(StatusCode::BAD_REQUEST, "bad_blob"))?;

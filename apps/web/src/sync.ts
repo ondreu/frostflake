@@ -423,6 +423,13 @@ export class WebSync {
     if (this.status.state !== "retrying" && this.status.state !== "stopped") this.schedule(this.timing.debounceMs);
   }
 
+  /** Starts a round now, ending any backoff wait (the "Retry now" action). */
+  retryNow() {
+    if (this.stopped) return;
+    this.backoff = this.timing.minBackoffMs;
+    this.schedule(0);
+  }
+
   current(): SyncStatus {
     const now = Date.now();
     return {

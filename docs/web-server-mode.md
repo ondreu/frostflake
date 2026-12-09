@@ -1,6 +1,8 @@
 # Web server mode
 
-Status: reviewed design, December 8, 2026. Not implemented.
+Status: reviewed design, December 8, 2026. Engine implemented on branch
+`claude/web-server-mode`, December 9, 2026, without visual UI; see
+[Implementation (December 9)](#implementation-december-9).
 
 Web server mode is an optional way to open a server-synced vault in a browser
 without leaving vault data in that browser. It is intended for a work or public
@@ -712,3 +714,165 @@ No code is changed by this design. The checks that must exist when it is built:
   rotation invalidates it, and the server sees only size and timing.
 - A memory-limit test that refuses before downloading note bodies and never
   leaves a partial vault in the tab.
+
+## Implementation (December 9)
+
+The engine of the mode is built; the visual UI waits for the redesign. What
+exists, by layer:
+
+- **Server** (`crates/pkm-sync-server`): devices have a `kind`
+  (`device` or `web-session`), `read_only`, `expires_at`, `created_at`, and
+  `ended_at`. A session is created by the normal pairing approval with
+  `kind: "web-session"` and a lease of at most 8 hours (default 8 hours). Past
+  its lease every call answers `401 session_expired`; long polls and the event
+  stream end at the lease. A session cannot administer the vault (pairing,
+  device list, removing other devices, publishing epochs, listing wrapping
+  keys: `403 forbidden_for_session`); a read-only session cannot push or upload
+  (`403 read_only`). `DELETE /devices/self` ends it. `GET /epochs` reports
+  `rotation_due` while an ended device still holds the current canonical
+  epoch key. `GET /heads` is paged by sequence (see decision 13).
+- **Pairing** (`crates/pkm-pairing`, `crates/pkm-sync-setup`,
+  `crates/pkm-sync-native`, `crates/pkm-sync-web`): the joiner asks for a
+  session in its confirm message; the approving device sees `session: true`,
+  approves with a lease, read-only flag, and an optional bootstrap blob
+  (at most 4 KiB), and wraps every stored epoch key for the new device in the
+  same approval. The joiner receives a `SessionGrant` (device id, expiry,
+  read-only, bootstrap) inside the sealed envelope. `pkm-sync-client
+  add-session` approves sessions from the command line; `remove-device`
+  removes one.
+- **Rotation**: the native `SyncService` starts one rotation when the server
+  reports `rotation_due`, spaced at least 5 minutes apart and at most 5 a day.
+- **Web app** (`apps/web/src`): `entry.ts` installs the storage guard
+  (`storage-guard.ts`) before any app module loads when the address has
+  `?mode=server`; every other address loads the local-first app unchanged.
+  `server-worker.ts` holds the token, the vault key, and the wrapping key, and
+  keeps the vault (`MemoryStore`) and the engine state (`MemorySyncState`,
+  both in `memory-store.ts`) in memory; it runs the normal sync engine.
+  `server-session.ts` is the host API: one `ServerSession` with typed states
+  (`server-rules.ts`), the save state, the countdown and warnings, expiry,
+  removal, disconnection, logout, and wipe. The full-text index is built in
+  `search-worker.ts` from the notes as they arrive (`SearchIndex` in
+  `pkm-retrieval`, exported through the core module). `server-main.tsx` is a
+  bare, unstyled page for the checks, with the section 5 copy as plain text.
+  `public/signed-out.html` is where logout lands; the session origin serves it
+  with `Clear-Site-Data` (`deploy/web/Caddyfile`).
+
+### UI hooks the redesign must provide
+
+The host API is `ServerSession` (`apps/web/src/server-session.ts`); the copy
+is `COPY` in `apps/web/src/server-rules.ts`. The redesign renders one view per
+`ServerState.kind`:
+
+| State | What the UI shows | Actions it calls |
+| --- | --- | --- |
+| `login` (`problem`: text or null) | `COPY.loginTitle`, `loginBody`, `loginHelp`; a pairing link (or server address) field and a 6-digit code field; `problem` as an error | `start(address, code)` |
+| `pairing` | `COPY.enterCode` / `COPY.waiting(phone)` | none |
+| `estimating` | a short "checking the vault size" line | none |
+| `too_large` (`estimate`, `peak`, `budget`) | `COPY.tooLarge` | none (the session is already ended) |
+| `bootstrapping` (`received`, `expected`) | progress | none; `store` is readable as files arrive |
+| `ready` | the editor (`store` as a `NoteStore`, `search()` as the host's search); the global save state (`save`: `saved` / `saving` / `not_saved`, copy `COPY.saved` / `saving` / `notSaved`); the countdown (`secondsLeft`); the warning banner when `warning` is 15 or 5 (`COPY.warning15` / `warning5`); a non-dismissible banner when `connection` is `disconnected` (`COPY.disconnected`); a read-only marker when `readOnly`; "search index building" until `searchReady` | `retryNow()` on the banner; `logout(false)`, which returns `{ended: false, pending}` when unsent edits exist so the UI asks with `COPY.logoutPending` (Copy changes / End and lose changes / Keep working) or `COPY.logoutTitle` + `logoutBody`; then `logout(true)`; `changesText()` for Copy changes (with a one-line warning that it leaves the browser); `objectUrl(path, type)` to show an attachment (revoked on wipe) |
+| `expired` (`pending`) | `COPY.expired`, or `COPY.expiredPending` with the pending paths | `changesText()`, `discard()` |
+| `removed` (`pending`) | `COPY.removed`, with the pending paths if any | `changesText()`, `discard()` |
+| `logged_out` | the page moves to `signed-out.html` | none |
+
+Also: `hasUnsent()` for the tab-close confirmation (the page registers
+`beforeunload`); `document.body.dataset.curtain` is `on` while the tab is
+hidden, for a privacy curtain over the content; the approval screen on the
+phone or desktop needs a read-only switch (off by default) and should show
+that the request is a web session (`MemberStatus::Approve { session: true }`).
+
+### Decisions made without the user
+
+1. **An approval wraps every epoch key for the new device, and the server
+   requires it.** A device approved after a rotation could otherwise not read
+   anything written since, because nobody wraps keys for it until the next
+   rotation. Alternatives: let the new device ask for wraps later (no device
+   is online to answer), or rotate at every approval (costly, and a session
+   cannot rotate). Native and web approvals both send the wraps; an approving
+   device without a wrapping key refuses with `missing_epoch_key`.
+2. **The server flags `rotation_due`; a durable device rotates.** A session
+   cannot rotate (it may not publish epochs or read other devices' wrapping
+   keys), and the server holds no keys. The native sync service rotates when
+   the flag is set, spaced 5 minutes apart and at most 5 times a day, so a
+   stream of short sessions does not rotate constantly. Alternative: rotate
+   immediately on every logout from the approving phone (needs the phone
+   online at that moment). The web app's own sync does not rotate yet.
+3. **Sessions cannot administer the vault but can remove themselves.** The
+   design gives a session the vault, not the device group.
+4. **The server is the authority on expiry.** The tab counts down from
+   `expires_at` with its own clock and locks at zero; a skewed clock can lock
+   a little early or late, and the server refuses the token at the lease
+   either way (`401 session_expired`), which the tab also treats as expiry.
+5. **Expiry or removal with unsent edits keeps them until the user chooses.**
+   The tab stops syncing and shows the pending paths with Copy changes and
+   Discard and end; with no unsent edits it wipes at once.
+6. **Closing the tab does not call the server.** The token lives in a worker
+   that dies with the tab, and a `keepalive` request from the page would need
+   the token in the page. The session device ends at its lease, and
+   `rotation_due` then starts the rotation. Logout does revoke at once.
+7. **Attachments are downloaded with the bootstrap**, and counted in the
+   memory estimate, instead of on open: the engine pulls every file and has
+   no "known but not downloaded" state, and skipping a body would look like a
+   local delete. See Blocked.
+8. **The memory estimate** is 64 MiB + 2 × (note and attachment bytes) + note
+   bytes again (the index's copy) + 16 KiB per note, against the design's
+   budget (1.5 GiB or half of `navigator.deviceMemory`, never above 2 GiB).
+   The vault is measured from heads metadata alone (`estimateVault`) and
+   refused before any body is read; the session device is then removed. A
+   `?budget=` test hook can only lower the budget.
+9. **"Ready" means the first sync round has delivered the vault.** Files are
+   readable through `store` while they arrive (the `bootstrapping` state);
+   search is ready separately (`searchReady`), built in a worker.
+10. **Logout lands on a static `signed-out.html`** that the session origin
+    serves with `Clear-Site-Data: "cache", "cookies", "storage"`, and every
+    session response is `Cache-Control: no-store`. A `pagehide` wipes the tab
+    and a page restored from the back/forward cache reloads into the login.
+11. **The storage guard replaces the storage APIs before the app loads.** The
+    shared UI keeps its settings and layout in `localStorage`; in this mode
+    that is an in-memory `Storage`, and IndexedDB, Cache Storage, OPFS,
+    `persist()`, and service worker registration throw and are recorded. A
+    controlling service worker, or one registered for the origin, blocks the
+    login with the design's message (and is unregistered).
+12. **One session tab per browser**, held with a Web Lock; a second tab shows
+    "This browser cannot open a private session. Close other tabs of this app
+    and try again."
+13. **`GET /heads` is paged** (200 per page, by sequence). A single heads
+    response was capped at 8 MiB, which stopped every new device, native or
+    web, at about 1,500 files. The client keeps only heads at or below the
+    first page's sequence `S`; anything written while it pages arrives with
+    the changes after `S`, so the result is the vault exactly at `S`.
+    Alternative: raise the response cap (memory and abuse risk grow with the
+    vault).
+14. **A pairing host that ends right after approving no longer deletes the
+    slot**; the joiner still has to read the sealed envelope (the server
+    expires the slot). This raced in `add-session` and could in the desktop.
+15. **Read-only sessions** are in the protocol and the approval options; the
+    choice on the approval screen is a UI hook.
+16. **The bootstrap blob** (vault profile and appearance settings, decision 7
+    of December 8) travels in the grant, at most 4 KiB, and the page receives
+    it; applying it to the shared UI waits for the redesign's settings model.
+
+### Blocked
+
+- **Start time grows quadratically with the vault (engine, every client).**
+  `Engine::apply` lists the whole replica (`local_revisions`) for every pulled
+  version. Measured (debug server, release WASM, Chromium): 1,000 notes 6.3 s,
+  3,000 notes 46.9 s, 5,000 notes 166.6 s; a fresh native debug device takes
+  10.0 s and 79.9 s for 1,000 and 3,000. Recommendation: keep the local view
+  in the engine for the length of one pull, updated by the engine's own
+  writes, and list again only when a conditional write fails. This touches
+  conflict and collision handling for every client, so it should be its own
+  reviewed change.
+- **Attachments on open.** Needs an engine state for a file known from its
+  head but not downloaded, materialized on open; until then attachments come
+  with the bootstrap (decision 7).
+- **Extension by a fresh approval** (decision 6 of December 8). The worker
+  refuses a second pairing; the recommended path pairs a new session device,
+  moves the in-memory vault to it, and drops the old engine state so the new
+  device's first round merges the unsent edits as ordinary local changes.
+- **Semantic search warm-up** (decision 3 of December 8) is not built; full-
+  text search is.
+- **Browsers:** only Chromium ran here. Firefox and WebKit runs of
+  `web_server_mode.mjs` are needed (decision 9 of December 8).
+- **The web app does not rotate** on `rotation_due`; a native device must be
+  in the vault for an ended session to be rotated out.

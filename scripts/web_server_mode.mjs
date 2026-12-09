@@ -1,0 +1,392 @@
+#!/usr/bin/env node
+// The web server mode check (docs/web-server-mode.md): a browser tab pairs as
+// a time-limited web session, approved by a native device, and works on the
+// vault from memory only. Scenarios: open, search, edit, and sync with exact
+// bytes both ways; a key rotation during the session; logout, then a scan of
+// every browser storage API, the DOM, and the console; the session device is
+// removed on the server; expiry with a short lease; remote removal; and
+// connection loss with an unsaved edit.
+// Requires a built apps/web/dist and the native binaries in the directory
+// given as the first argument.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
+
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const bin = resolve(process.argv[2] ?? "target/debug");
+const dist = join(root, "apps/web/dist");
+const serverBinary = join(bin, "pkm-sync-server");
+const clientBinary = join(bin, "pkm-sync-client");
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** The session origin: no-store everywhere, Clear-Site-Data on the signed-out page. */
+function serveDist(log) {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+  const server = createHttpServer(async (request, response) => {
+    const pathname = new URL(request.url, "http://localhost").pathname;
+    const path = join(dist, pathname.replace(/\/$/, "/index.html"));
+    if (!path.startsWith(dist) || !(await readFile(path).catch(() => null))) {
+      response.writeHead(404, { "cache-control": "no-store" }).end();
+      return;
+    }
+    const headers = { "content-type": types[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" };
+    if (pathname === "/signed-out.html") headers["clear-site-data"] = "\"cache\", \"cookies\", \"storage\"";
+    log.push({ pathname, headers });
+    response.writeHead(200, headers);
+    createReadStream(path).pipe(response);
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
+}
+
+/** The sync server; `restart()` brings it back on the same address. */
+class SyncServer {
+  constructor(state, origin) {
+    this.state = state;
+    this.origin = origin;
+  }
+  async start(address = "127.0.0.1:0") {
+    this.process = spawn(serverBinary, [this.state, "serve", address, "--allowed-origin", this.origin], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const lines = createInterface({ input: this.process.stderr });
+    for await (const line of lines) {
+      const match = line.match(/listening on (\S+)$/);
+      if (match) {
+        this.address = match[1];
+        return this.address;
+      }
+    }
+    throw new Error("the sync server did not start");
+  }
+  async stop() {
+    if (!this.process || this.process.exitCode !== null) return;
+    const exited = new Promise((done) => this.process.once("exit", done));
+    this.process.kill("SIGTERM");
+    await exited;
+  }
+}
+
+async function until(what, check, timeoutMs = 30_000) {
+  const end = Date.now() + timeoutMs;
+  let last;
+  for (;;) {
+    last = await check();
+    if (last) return last;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+function assertBytes(actual, expected, what) {
+  const want = Buffer.from(expected);
+  assert.ok(actual !== null && actual.equals(want),
+    `${what}: expected ${want.length} bytes, got ${actual === null ? "no file" : `${actual.length} different bytes`}`);
+}
+
+async function writePrivate(path, text) {
+  await writeFile(path, text, { mode: 0o600 });
+  await chmod(path, 0o600);
+}
+
+const workspace = await mkdtemp(join(tmpdir(), "pkm-web-server-mode-"));
+const served = [];
+const web = await serveDist(served);
+const origin = `http://localhost:${web.address().port}`;
+const state = join(workspace, "server");
+await mkdir(state, { mode: 0o700 });
+const admin = (...args) => execFileSync(serverBinary, [state, ...args], { encoding: "utf8" });
+const vault = admin("create-vault").trim().split(/\s+/).pop();
+const laptopToken = admin("add-device", vault, "laptop").match(/^token (\w+)$/m)[1];
+const sync = new SyncServer(state, origin);
+await sync.start();
+const serverUrl = `http://${sync.address}`;
+const secrets = join(workspace, "secrets");
+await mkdir(secrets, { mode: 0o700 });
+const tokenFile = join(secrets, "laptop.token");
+const keyFile = join(secrets, "vault.key");
+await writePrivate(tokenFile, `${laptopToken}\n`);
+execFileSync(clientBinary, ["new-key", keyFile]);
+const vaultKey = (await readFile(keyFile, "utf8")).trim();
+const laptop = join(workspace, "laptop");
+const laptopState = join(workspace, "laptop.sync");
+const common = ["--server", serverUrl, "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile];
+const laptopSync = () => execFileSync(clientBinary, [laptop, "--state", laptopState, ...common, "--device", "laptop"],
+  { encoding: "utf8" });
+
+/** The devices the server lists, as the laptop sees them. */
+async function devices() {
+  const response = await fetch(`${serverUrl}/v1/vaults/${vault}/devices`, { headers: { Authorization: `Bearer ${laptopToken}` } });
+  assert.equal(response.status, 200, "the laptop could not list devices");
+  const body = await response.json();
+  return Array.isArray(body) ? body : body.devices;
+}
+
+async function epochs() {
+  const response = await fetch(`${serverUrl}/v1/vaults/${vault}/epochs`, { headers: { Authorization: `Bearer ${laptopToken}` } });
+  assert.equal(response.status, 200, "the laptop could not read epochs");
+  return response.json();
+}
+
+// The synthetic vault: a BOM and CRLF note, an attachment, and a plain note.
+const bom = "﻿# BOM note\r\n\r\nKeeps bytes. Searchable word: quokkalantern.\r\n";
+const picture = Buffer.from(Array.from({ length: 70_000 }, (_, index) => (index * 31) % 256));
+await mkdir(join(laptop, "Inbox"), { recursive: true });
+await mkdir(join(laptop, "Attachments"), { recursive: true });
+await writeFile(join(laptop, "Inbox", "BOM note.md"), bom);
+await writeFile(join(laptop, "Attachments", "map.png"), picture);
+await writeFile(join(laptop, "Plain.md"), "# Plain\n\nLinks to [[BOM note]]. #garden\n");
+laptopSync();
+
+const browser = await playwright.chromium.launch();
+const context = await browser.newContext();
+await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+const consoleText = [];
+const syncRequests = [];
+context.on("request", (request) => {
+  if (request.url().startsWith(serverUrl)) syncRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+});
+const needles = [laptopToken, vaultKey];
+let sessions = 0;
+
+/** Opens a session tab approved by the laptop; returns the page and the grant. */
+async function openSession({ lease = null, query = "" } = {}) {
+  sessions += 1;
+  const page = await context.newPage();
+  page.on("console", (message) => consoleText.push(message.text()));
+  page.on("pageerror", (error) => consoleText.push(String(error)));
+  const args = ["add-session", "--state", laptopState, ...common];
+  if (lease !== null) args.push("--lease-seconds", String(lease));
+  const host = spawn(clientBinary, args, { stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  let err = "";
+  host.stdout.on("data", (chunk) => { out += chunk; });
+  host.stderr.on("data", (chunk) => { err += chunk; });
+  const fields = await until("the pairing code", () => {
+    const code = out.match(/^code=(\S+)$/m)?.[1];
+    const url = out.match(/^join_url=(\S+)$/m)?.[1];
+    return code && url ? { code, url } : null;
+  }, 20_000);
+  needles.push(fields.code);
+  await page.goto(`${origin}/?mode=server${query}`);
+  await until("the session page", () => page.evaluate(() => Boolean(window.frostflakeServer)));
+  assert.equal(await page.getByTestId("server-login").count(), 1, "the login form is missing");
+  await page.locator("input[name=address]").fill(fields.url);
+  await page.locator("input[name=code]").fill(fields.code.replace(/\s/g, ""));
+  const started = Date.now();
+  await page.getByRole("button", { name: "Start a session" }).click();
+  try {
+    await until("the ready session", () => page.evaluate(() => window.frostflakeServer.state().kind === "ready"), 60_000);
+  } catch (error) {
+    console.log("STATE:", JSON.stringify(await page.evaluate(() => window.frostflakeServer.state())));
+    console.log("HOST:", out, err);
+    throw error;
+  }
+  const readyMs = Date.now() - started;
+  await until("the native host to finish", () => host.exitCode !== null, 20_000);
+  assert.equal(host.exitCode, 0, `add-session failed: ${out} ${err}`);
+  assert.match(out, /request name=.* session=true/);
+  const grant = await page.evaluate(() => window.frostflakeServer.grant());
+  return { page, grant, readyMs };
+}
+
+async function bytesIn(page, path) {
+  const bytes = await page.evaluate(async (path) => {
+    const stored = await window.frostflakeServer.store.readBytes(path).catch(() => null);
+    return stored === null ? null : Array.from(stored);
+  }, path);
+  return bytes === null ? null : Buffer.from(bytes);
+}
+
+async function sessionState(page) {
+  return page.evaluate(() => window.frostflakeServer.state());
+}
+
+async function waitSaved(page) {
+  await until("the edit to be saved on the server", async () => {
+    const value = await sessionState(page);
+    return value.kind === "ready" && value.save === "saved";
+  }, 30_000);
+}
+
+/** Appends text to a note in the tab through the core's edit path. */
+async function appendInTab(page, path, text) {
+  await page.evaluate(async ({ path, text }) => {
+    const { store } = window.frostflakeServer;
+    const note = await store.read(path);
+    const result = await store.edit({ path, expectedRevision: note.revision, startByte: note.bytes.length,
+      endByte: note.bytes.length, replacement: text });
+    if (!result.ok) throw new Error(JSON.stringify(result));
+  }, { path, text });
+}
+
+async function violations(page) {
+  return page.evaluate(() => window.frostflakeStorageGuard.violations.slice());
+}
+
+/** Every browser storage API of the origin, read on a page without the guard. */
+async function scanOrigin(page) {
+  await page.goto(`${origin}/signed-out.html`);
+  return page.evaluate(async () => {
+    const found = [];
+    for (let index = 0; index < localStorage.length; index += 1) found.push(`localStorage ${localStorage.key(index)}`);
+    for (let index = 0; index < sessionStorage.length; index += 1) found.push(`sessionStorage ${sessionStorage.key(index)}`);
+    for (const info of await indexedDB.databases()) found.push(`IndexedDB ${info.name}`);
+    const opfs = await navigator.storage.getDirectory();
+    for await (const name of opfs.keys()) found.push(`OPFS ${name}`);
+    for (const name of await caches.keys()) found.push(`Cache Storage ${name}`);
+    for (const registration of await navigator.serviceWorker.getRegistrations()) found.push(`service worker ${registration.scope}`);
+    return found;
+  });
+}
+
+let failed = true;
+try {
+  // 1. Open, search, edit, and sync, with exact bytes both ways.
+  const { page, grant, readyMs } = await openSession();
+  assert.match(grant.device_id, /\S/);
+  assert.ok(grant.expires_at > Date.now() / 1000 + 8 * 3600 - 120, "the default lease is not 8 hours");
+  console.log(`open: session ready in ${readyMs} ms`);
+  assertBytes(await bytesIn(page, "Inbox/BOM note.md"), bom, "the BOM note in the tab");
+  assertBytes(await bytesIn(page, "Attachments/map.png"), picture, "the attachment in the tab");
+  await until("the search index", async () => (await sessionState(page)).searchReady === true);
+  const hits = await page.evaluate(async () => (await window.frostflakeServer.search("quokkalantern")).hits.map((hit) => hit.path));
+  assert.equal(hits[0], "Inbox/BOM note.md", `search hits: ${hits.join(", ")}`);
+  assert.equal((await sessionState(page)).warning, null);
+
+  await appendInTab(page, "Inbox/BOM note.md", "Edited in the web session.\r\n");
+  const saving = await sessionState(page);
+  assert.notEqual(saving.save, "saved", "an edit only in memory was reported as saved");
+  await waitSaved(page);
+  laptopSync();
+  const edited = Buffer.concat([Buffer.from(bom), Buffer.from("Edited in the web session.\r\n")]);
+  assertBytes(await readFile(join(laptop, "Inbox", "BOM note.md")), edited, "the session's edit on the laptop");
+
+  const fromLaptop = "﻿# From laptop\r\n\r\nNative bytes é.\r\n";
+  await writeFile(join(laptop, "From laptop.md"), fromLaptop);
+  laptopSync();
+  await until("the laptop note in the tab", async () => (await bytesIn(page, "From laptop.md"))?.equals(Buffer.from(fromLaptop)), 30_000);
+  // The index follows synced changes.
+  await until("the synced note in the search index", async () => {
+    const found = await page.evaluate(async () => (await window.frostflakeServer.search("Native")).hits.map((hit) => hit.path));
+    return found.includes("From laptop.md");
+  });
+  console.log("sync: exact bytes both ways, search follows changes");
+
+  // 2. A rotation during the session: the tab reads the new epoch and writes under it.
+  const rotation = JSON.parse(execFileSync(clientBinary, ["rotate", "--state", laptopState, ...common], { encoding: "utf8" }).trim());
+  assert.equal(rotation.done, true, "the rotation did not finish");
+  const afterRotation = "# After rotation\n\nSealed under the new epoch.\n";
+  await writeFile(join(laptop, "After rotation.md"), afterRotation);
+  laptopSync();
+  await until("the post-rotation note in the tab", async () => (await bytesIn(page, "After rotation.md"))?.equals(Buffer.from(afterRotation)), 30_000);
+  await page.evaluate(async () => {
+    await window.frostflakeServer.store.writeIf("From session.md", new TextEncoder().encode("# From session\n\nAfter rotation.\n"), null);
+  });
+  await waitSaved(page);
+  laptopSync();
+  assertBytes(await readFile(join(laptop, "From session.md")), "# From session\n\nAfter rotation.\n", "the session's write after rotation");
+  console.log(`rotate: the session read and wrote under epoch ${rotation.epoch}`);
+
+  // 3. Logout: the server removes the device, the tab lands on the signed-out page.
+  assert.equal((await violations(page)).length, 0, `storage APIs were used: ${(await violations(page)).join(", ")}`);
+  const domBefore = await page.evaluate(() => document.documentElement.outerHTML);
+  for (const needle of needles) assert.ok(!domBefore.includes(needle), "a secret is in the DOM");
+  await page.getByTestId("server-logout").click();
+  await page.waitForURL(/signed-out\.html$/, { timeout: 15_000 });
+  const signedOut = served.filter((entry) => entry.pathname === "/signed-out.html").pop();
+  assert.equal(signedOut?.headers["clear-site-data"], "\"cache\", \"cookies\", \"storage\"");
+  assert.ok(served.every((entry) => entry.headers["cache-control"] === "no-store"), "a session response was cacheable");
+  assert.match(await page.locator("body").innerText(), /Session ended\. This tab no longer has your vault\./);
+  // Logout replaced the session's history entry: going back shows no vault,
+  // at most a fresh login.
+  await page.goBack();
+  await page.waitForLoadState("load");
+  const back = await page.evaluate(() => window.frostflakeServer?.state().kind ?? "none");
+  assert.ok(back === "none" || back === "login", `going back after logout shows ${back}`);
+  const domAfter = await page.locator("body").innerText();
+  assert.ok(!domAfter.includes("quokkalantern") && !domAfter.includes("Native bytes"), "note text after going back");
+  // The server lists current devices only; a removed one is gone from the list.
+  const listed = await devices();
+  assert.ok(listed.some((device) => device.name === "laptop"));
+  assert.ok(!listed.some((device) => device.device === grant.device_id), "the logged-out session is still a device");
+  assert.equal((await epochs()).rotation_due, true, "an ended session holding the current key must make rotation due");
+  const leftovers = await scanOrigin(page);
+  assert.equal(leftovers.length, 0, `storage left on the origin: ${leftovers.join(", ")}`);
+  await page.close();
+  console.log("logout: device removed on the server, signed-out page cleared the origin, no storage left");
+
+  // 4. Expiry with a short lease: warnings, then the server's session_expired and a local wipe.
+  const expiring = await openSession({ lease: 20, query: "&fast=1" });
+  const warned = await sessionState(expiring.page);
+  assert.equal(warned.warning, 5);
+  assert.equal(await expiring.page.getByTestId("server-warning").getAttribute("data-minutes"), "5");
+  assert.match(await expiring.page.getByTestId("server-countdown").innerText(), /^0:[0-2]\d$/);
+  await until("the expiry", async () => (await sessionState(expiring.page)).kind === "expired", 40_000);
+  assert.equal((await sessionState(expiring.page)).pending.length, 0);
+  assert.match(await expiring.page.getByTestId("server-ended").innerText(), /Session ended\. Nothing was left on this computer\./);
+  assert.equal(await bytesIn(expiring.page, "Plain.md"), null, "the vault is still in the tab after expiry");
+  // The tab locks on its own clock; the server's lease ends within a second.
+  await until("the server to end the lease", async () => {
+    const expired = (await devices()).find((device) => device.device === expiring.grant.device_id);
+    return expired?.state === "expired";
+  }, 5_000);
+  await expiring.page.close();
+  console.log("expiry: 5-minute warning, countdown, expiry, wipe");
+
+  // 5. Remote removal: the laptop removes the session; the tab wipes.
+  const remote = await openSession({ query: "&fast=1" });
+  execFileSync(clientBinary, ["remove-device", "--server", serverUrl, "--vault-id", vault, "--token-file", tokenFile,
+    "--device", remote.grant.device_id]);
+  assert.ok(!(await devices()).some((device) => device.device === remote.grant.device_id), "the removed session is listed");
+  await until("the removed state", async () => (await sessionState(remote.page)).kind === "removed", 30_000);
+  assert.match(await remote.page.getByTestId("server-ended").innerText(), /This session was ended from another device\./);
+  assert.equal(await bytesIn(remote.page, "Plain.md"), null, "the vault is still in the tab after removal");
+  await remote.page.close();
+  console.log("remove: the tab wiped after removal from another device");
+
+  // 6. Connection loss with an unsaved edit.
+  const offline = await openSession({ query: "&fast=1" });
+  const before = syncRequests.length;
+  await sync.stop();
+  await appendInTab(offline.page, "Plain.md", "Written while offline.\n");
+  await until("the disconnected banner", async () => {
+    const value = await sessionState(offline.page);
+    return value.connection === "disconnected" && value.save === "not_saved";
+  }, 30_000);
+  assert.match(await offline.page.getByTestId("server-disconnected").innerText(), /Not connected\./);
+  assert.equal(await offline.page.getByTestId("server-save").innerText(), "Not saved");
+  const pending = await offline.page.evaluate(() => window.frostflakeServer.pending());
+  assert.equal(pending.join(","), "Plain.md");
+  const refused = await offline.page.evaluate(() => window.frostflakeServer.logout(false));
+  assert.equal(refused.ended, false, "logout ended a session with unsent edits without asking");
+  assert.equal((await violations(offline.page)).length, 0, "a storage API was used during the failed write");
+  assert.ok(syncRequests.length > before, "the tab did not retry");
+  await sync.start(sync.address);
+  await offline.page.getByRole("button", { name: "Retry now" }).click();
+  await waitSaved(offline.page);
+  laptopSync();
+  assertBytes(await readFile(join(laptop, "Plain.md")), "# Plain\n\nLinks to [[BOM note]]. #garden\nWritten while offline.\n",
+    "the offline edit after reconnecting");
+  await offline.page.evaluate(() => window.frostflakeServer.logout(false));
+  await offline.page.waitForURL(/signed-out\.html$/, { timeout: 15_000 });
+  await offline.page.close();
+  console.log("offline: Not saved while disconnected, logout asked first, reconnect flushed the edit");
+
+  for (const text of consoleText) for (const needle of needles) assert.ok(!text.includes(needle), "a secret in the console");
+  failed = false;
+  console.log(`Web server mode passed: ${sessions} sessions; open, search, edit, exact bytes both ways, rotation, logout with no storage left and the device removed, expiry, remote removal, connection loss.`);
+} finally {
+  if (failed) console.log("CONSOLE:", consoleText.slice(-20).join("\n"));
+  await browser.close();
+  await sync.stop();
+  web.close();
+  await rm(workspace, { recursive: true, force: true });
+}

@@ -72,6 +72,18 @@ const noCore: Core = {
   movedNote() {
     throw new Error("the sync worker does not list conflicts");
   },
+  indexClear() {
+    throw new Error("the sync worker does not index notes");
+  },
+  indexUpsert() {
+    throw new Error("the sync worker does not index notes");
+  },
+  indexRemove() {
+    throw new Error("the sync worker does not index notes");
+  },
+  indexSearch() {
+    throw new Error("the sync worker does not search notes");
+  },
 };
 
 let runner: Promise<SyncRunner> | null = null;

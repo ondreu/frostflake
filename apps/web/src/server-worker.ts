@@ -1,0 +1,203 @@
+// Web server mode in a dedicated worker. It pairs the tab as a web session,
+// holds the session's token, vault key, and wrapping key, keeps the vault
+// and the sync state in memory (memory-store.ts), and runs the same sync
+// engine as every other device. The secrets never leave this worker: the
+// page sees notes, typed results, and errors with the token removed.
+// Nothing here touches OPFS, IndexedDB, localStorage, or the Cache API.
+
+import init, { SetupSession, estimateVault, newWrappingKey, wrappingPublic } from "./generated/pkm_sync_web.js";
+import { MemoryStore, MemorySyncState } from "./memory-store.ts";
+import { localRunner, syncHost, type SyncRunner } from "./sync.ts";
+
+export type SessionGrant = {
+  server: string;
+  vault_id: string;
+  device_id: string;
+  expires_at: number;
+  read_only: boolean;
+  bootstrap: string | null;
+};
+
+export type ServerWorkerRequest =
+  | { id: number; op: "pair"; address: string; code: string; name: string }
+  | { id: number; op: "estimate" }
+  | { id: number; op: "round"; nowMs: number }
+  | { id: number; op: "wait"; after: number; seconds: number }
+  | { id: number; op: "list" }
+  | { id: number; op: "files" }
+  | { id: number; op: "read"; path: string }
+  | { id: number; op: "readBytes"; path: string }
+  | { id: number; op: "put"; path: string; bytes: Uint8Array }
+  | { id: number; op: "remove"; path: string }
+  | { id: number; op: "writeIf"; path: string; bytes: Uint8Array; expected: string | null }
+  | { id: number; op: "renameIf"; from: string; to: string; expected: string }
+  | { id: number; op: "removeIf"; path: string; expected: string }
+  | { id: number; op: "usage" }
+  | { id: number; op: "logout" }
+  | { id: number; op: "wipe" };
+
+export type ServerWorkerMessage =
+  | { id: number; value: unknown }
+  | { id: number; error: string }
+  | { event: "change"; path: string; kind: "write" | "remove" };
+
+type Secrets = { server: string; vault_id: string; device: string; token: string; key: string; wrapping: string };
+
+let ready: Promise<unknown> | null = null;
+let secrets: Secrets | null = null;
+let settingsJson: string | null = null;
+let vault: MemoryStore | null = null;
+let state: MemorySyncState | null = null;
+let runner: SyncRunner | null = null;
+
+const DEVICE = "Web session";
+
+function post(message: ServerWorkerMessage) {
+  self.postMessage(message);
+}
+
+function redact(message: string): string {
+  return secrets ? message.split(secrets.token).join("[token]").split(secrets.key).join("[key]") : message;
+}
+
+function errorMessage(error: unknown): string {
+  return redact(error instanceof Error ? error.message : String(error));
+}
+
+function decode(value: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+async function perform(session: SetupSession, server: string): Promise<Record<string, unknown>> {
+  const request = JSON.parse(session.next()) as Record<string, unknown>;
+  if (request.kind !== "request") return request;
+  const body = typeof request.body === "string" ? decode(request.body) : null;
+  const headers: [string, string][] = [...(request.headers as [string, string][])];
+  if (body) headers.push(["Content-Type", "application/json"]);
+  const response = await fetch(`${server.replace(/\/$/, "")}${String(request.path)}`, {
+    method: String(request.method), headers, body, cache: "no-store", credentials: "omit", redirect: "error",
+  });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return JSON.parse(session.handleResponse(response.status, bytes)) as Record<string, unknown>;
+}
+
+/** Drives a setup session to its end with fetch, as setup-worker.ts does. */
+async function finish(session: SetupSession, server: string): Promise<Record<string, unknown>> {
+  for (;;) {
+    const event = await perform(session, server);
+    if (event.kind === "request") continue;
+    if (event.kind === "wait") {
+      await new Promise((done) => setTimeout(done, Number(event.after_ms) || 50));
+      continue;
+    }
+    return event;
+  }
+}
+
+function requireVault(): MemoryStore {
+  if (!vault) throw new Error("No session is open.");
+  return vault;
+}
+
+async function pair(address: string, code: string, name: string): Promise<SessionGrant> {
+  if (secrets) throw new Error("A session is already open in this tab.");
+  const wrapping = newWrappingKey();
+  const session = SetupSession.joinSession(address, code, name, wrappingPublic(wrapping));
+  const server = address.includes("/v1/pairing/") ? address.slice(0, address.indexOf("/v1/pairing/")) : address;
+  let done: Record<string, unknown>;
+  try {
+    done = await finish(session, server);
+  } finally {
+    session.free();
+  }
+  if (done.kind === "failed") {
+    const wrong = String(done.code) === "WrongCode" || String(done.code) === "PairingExpired";
+    throw new Error(wrong ? `wrong_code ${String(done.code)}` : String(done.message));
+  }
+  const grant = done.session as { device_id: string; expires_at: number; read_only: boolean; bootstrap: string | null } | null;
+  if (done.kind !== "done" || !grant) throw new Error("The pairing did not finish.");
+  secrets = {
+    server: String(done.server), vault_id: String(done.vault_id), device: DEVICE,
+    token: String(done.token), key: String(done.key), wrapping,
+  };
+  settingsJson = JSON.stringify(secrets);
+  vault = new MemoryStore("server-session");
+  state = new MemorySyncState();
+  vault.onChange((event) => post({ event: "change", ...event }));
+  runner = localRunner(syncHost(vault, state, null));
+  return {
+    server: secrets.server, vault_id: secrets.vault_id, device_id: grant.device_id,
+    expires_at: grant.expires_at, read_only: grant.read_only, bootstrap: grant.bootstrap ?? null,
+  };
+}
+
+/** Revokes this session on the server. A failure still lets the page wipe. */
+async function logout(): Promise<{ revoked: boolean }> {
+  if (!secrets) return { revoked: false };
+  try {
+    const response = await fetch(`${secrets.server.replace(/\/$/, "")}/v1/vaults/${secrets.vault_id}/devices/self`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${secrets.token}` },
+      cache: "no-store", credentials: "omit", redirect: "error",
+    });
+    return { revoked: response.status === 204 || response.status === 404 || response.status === 401 };
+  } catch {
+    return { revoked: false };
+  }
+}
+
+function wipe() {
+  vault?.wipe();
+  state?.wipe();
+  vault = null;
+  state = null;
+  runner = null;
+  secrets = null;
+  settingsJson = null;
+}
+
+async function handle(request: ServerWorkerRequest): Promise<unknown> {
+  ready ??= init();
+  await ready;
+  switch (request.op) {
+    case "pair": return pair(request.address, request.code, request.name);
+    case "estimate": {
+      if (!settingsJson || !vault || !state) throw new Error("No session is open.");
+      return JSON.parse(await estimateVault(settingsJson, syncHost(vault, state, null)));
+    }
+    case "round": {
+      if (!runner || !settingsJson) throw new Error("No session is open.");
+      return runner.round(settingsJson, request.nowMs);
+    }
+    case "wait": {
+      if (!runner || !settingsJson) throw new Error("No session is open.");
+      return runner.wait(settingsJson, request.after, request.seconds);
+    }
+    case "list": return requireVault().list();
+    case "files": return requireVault().files();
+    case "read": return requireVault().read(request.path);
+    case "readBytes": return requireVault().readBytes(request.path);
+    case "put": return requireVault().put(request.path, request.bytes);
+    case "remove": return requireVault().remove(request.path);
+    case "writeIf": return requireVault().writeIf(request.path, request.bytes, request.expected);
+    case "renameIf": return requireVault().renameIf(request.from, request.to, request.expected);
+    case "removeIf": return requireVault().removeIf(request.path, request.expected);
+    case "usage": return { vault: vault?.bytesTotal() ?? 0, state: state?.bytesTotal() ?? 0 };
+    case "logout": return logout();
+    case "wipe": {
+      wipe();
+      return null;
+    }
+  }
+}
+
+self.onmessage = async (event: MessageEvent<ServerWorkerRequest>) => {
+  const request = event.data;
+  try {
+    post({ id: request.id, value: await handle(request) });
+  } catch (error) {
+    post({ id: request.id, error: errorMessage(error) });
+  }
+};

@@ -5,6 +5,11 @@
 //!   pkm-sync-client join ADDRESS CODE NAME
 //!   pkm-sync-client rotate --state DIR --server URL --vault-id ID
 //!       --token-file FILE --key-file FILE [--ca-file PEM]
+//!   pkm-sync-client add-session --state DIR --server URL --vault-id ID
+//!       --token-file FILE --key-file FILE [--lease-seconds N]
+//!       [--read-only yes] [--bootstrap-file FILE]
+//!   pkm-sync-client remove-device --server URL --vault-id ID
+//!       --token-file FILE --device ID
 //!   pkm-sync-client VAULT --state DIR --server URL --vault-id ID
 //!       --token-file FILE --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]
 //!
@@ -35,6 +40,9 @@ fn usage() -> ExitCode {
          pkm-sync-client join ADDRESS CODE NAME\n       \
          pkm-sync-client rotate --state DIR --server URL --vault-id ID \
          --token-file FILE --key-file FILE [--ca-file PEM]\n       \
+         pkm-sync-client add-session --state DIR --server URL --vault-id ID --token-file FILE \
+         --key-file FILE [--lease-seconds N] [--read-only yes] [--bootstrap-file FILE]\n       \
+         pkm-sync-client remove-device --server URL --vault-id ID --token-file FILE --device ID\n       \
          pkm-sync-client VAULT --state DIR --server URL --vault-id ID --token-file FILE \
          --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]"
     );
@@ -207,8 +215,122 @@ fn rotate_main(arguments: &[String]) -> ExitCode {
     }
 }
 
+fn flags(arguments: &[String]) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut values = std::collections::BTreeMap::new();
+    let mut rest = arguments.iter();
+    while let Some(flag) = rest.next() {
+        let value = rest.next().ok_or(format!("{flag} needs a value"))?;
+        values.insert(flag.clone(), value.clone());
+    }
+    Ok(values)
+}
+
+/// Approves one web session as a member, as the phone does: opens a slot,
+/// prints `code=` and `join_url=`, waits for a session request, approves it
+/// with the lease and bootstrap, and prints `approved name=...`. A device
+/// request (not a session) is refused. For tests on synthetic vaults.
+fn add_session_main(arguments: &[String]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut values = flags(arguments)?;
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let state = FileStateStore::open_owned(Path::new(&take("--state")?))
+        .map_err(|error| error.to_string())?;
+    let server = take("--server")?;
+    let vault: VaultId = take("--vault-id")?
+        .parse()
+        .map_err(|_| "invalid --vault-id")?;
+    let token = read_private(Path::new(&take("--token-file")?))?;
+    let key = parse_key(&read_private(Path::new(&take("--key-file")?))?)?;
+    let lease_seconds = values
+        .remove("--lease-seconds")
+        .map(|text| text.parse::<u64>().map_err(|_| "invalid --lease-seconds"))
+        .transpose()?;
+    let read_only = match values.remove("--read-only").as_deref() {
+        None | Some("no") => false,
+        Some("yes") => true,
+        Some(_) => return Err("--read-only takes yes or no".into()),
+    };
+    let bootstrap = values
+        .remove("--bootstrap-file")
+        .map(|path| std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}")))
+        .transpose()?;
+    if let Some(flag) = values.keys().next() {
+        return Err(format!("unknown option {flag}"));
+    }
+    let wrapping = state.wrapping_key().map_err(|error| error.to_string())?;
+    let transport = http_transport(&server, vault, &token, None)?;
+    block_on(transport.register_wrapping(&wrapping.public_hex()))
+        .map_err(|error| error.to_string())?;
+    let (host, offer) =
+        pkm_sync_native::setup::open_pairing(&server, vault, &token, &key, Some(wrapping))
+            .map_err(|error| error.to_string())?;
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "code={}", offer.code);
+    let _ = writeln!(out, "join_url={}", offer.join_url);
+    let _ = out.flush();
+    let mut answered = false;
+    loop {
+        match host.status() {
+            pkm_sync_native::setup::MemberStatus::Approve { name, session, .. } if !answered => {
+                answered = true;
+                let _ = writeln!(out, "request name={name} session={session}");
+                let _ = out.flush();
+                host.answer_with(
+                    session,
+                    pkm_sync_native::setup::SessionApproval {
+                        lease_seconds,
+                        read_only,
+                        bootstrap: bootstrap.clone(),
+                    },
+                );
+            }
+            pkm_sync_native::setup::MemberStatus::Added { name } => {
+                let _ = writeln!(out, "approved name={name}");
+                let _ = out.flush();
+                return Ok(());
+            }
+            pkm_sync_native::setup::MemberStatus::Failed { code, reason } => {
+                return Err(format!("{code}: {reason}"));
+            }
+            pkm_sync_native::setup::MemberStatus::Ended => {
+                return Err("the pairing ended without a session".into());
+            }
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn remove_device_main(arguments: &[String]) -> Result<(), String> {
+    let mut values = flags(arguments)?;
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let server = take("--server")?;
+    let vault: VaultId = take("--vault-id")?
+        .parse()
+        .map_err(|_| "invalid --vault-id")?;
+    let token = read_private(Path::new(&take("--token-file")?))?;
+    let device = take("--device")?.parse().map_err(|_| "invalid --device")?;
+    pkm_sync_native::setup::revoke(&server, vault, &token, device)
+        .map_err(|error| error.to_string())
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((command, rest)) = arguments.split_first()
+        && (command == "add-session" || command == "remove-device")
+    {
+        let result = if command == "add-session" {
+            add_session_main(rest)
+        } else {
+            remove_device_main(rest)
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("pkm-sync-client: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some((command, rest)) = arguments.split_first()
         && command == "rotate"
     {

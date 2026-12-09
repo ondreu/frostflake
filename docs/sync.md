@@ -186,8 +186,14 @@ the scan is a safety net there.
   bearer token (stored as a SHA-256 digest, as in `PKM_MCP_CLIENTS`). An
   unknown vault and a forbidden vault return the same error, so vault ids
   cannot be enumerated.
-  - `GET  /heads` returns the head of every file and the vault sequence from
-    one transaction: the starting point for a new device.
+  - `GET  /heads?after=SEQ&limit=N` returns heads in sequence order (at most
+    200 by default, 500 at most), `more` when others follow, and the vault
+    sequence when the page was read: the starting point for a new device.
+    The client reads pages until it passes the first page's sequence `S` and
+    keeps only heads at or below `S`; a file written meanwhile arrives with
+    `/changes?after=S`, so the result is the vault exactly at `S`. One
+    response used to carry every head and stopped at the 8 MiB response cap,
+    about 1,500 files (December 9).
   - `GET  /changes?after=SEQ&at_seq=CHECK&at=VERSION&limit=N` returns
     versions in sequence order and the current sequence, never ending a
     page inside a group; `wait=25` turns it into a long poll. `at` is the
@@ -473,6 +479,36 @@ as a retryable transport error and backs off. If several removals or session
 ends arrive together, one rotation covers all of them. A rate-limited request
 stays pending and is retried; it does not silently skip rotation. The limit is a
 denial-of-service guard, not an excuse to rotate per tab.
+
+Built (December 9): `GET /epochs` carries `rotation_due` while an ended
+device (removed, or a web session past its lease) still holds the current
+canonical epoch key: at the root epoch any ended device, later one with a
+wrap in the tip epoch. The native sync service then starts one rotation,
+at least 5 minutes after the previous one and at most 5 a day.
+
+### Approval wraps every epoch (December 9)
+
+A device approved after a rotation needs every stored epoch key, or it cannot
+read what was written since. The approval (`POST /v1/pairing/{slot}/approve`)
+therefore carries `wraps: [{epoch, sealed}]`, one per canonical epoch, sealed
+by the approving device to the joiner's wrapping key, and the server refuses
+an approval that misses one (`invalid_wraps`); the wraps are stored in the
+same transaction as the device. An approving device without a wrapping key
+refuses with `missing_epoch_key`.
+
+### Web sessions (December 9)
+
+A web session ([web server mode](web-server-mode.md)) is a server-path device
+with `kind: "web-session"`, a lease of at most 8 hours (`expires_at`), and an
+optional `read_only` flag, created by the normal approval with `kind`,
+`lease_seconds`, and `read_only`. Past its lease every call answers
+`401 session_expired`, and long polls and the event stream end at the lease.
+It may not administer the vault (`403 forbidden_for_session` for pairing,
+the device list, removing another device, publishing an epoch, and listing
+wrapping keys); a read-only session may not push or upload (`403 read_only`).
+`DELETE /devices/self` ends it. The joiner learns its device id, lease,
+read-only flag, and an optional bootstrap blob of at most 4 KiB from the
+`SessionGrant` inside the sealed pairing envelope.
 
 ### What the server learns
 

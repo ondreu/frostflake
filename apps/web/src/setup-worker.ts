@@ -1,7 +1,7 @@
 // Server setup in a dedicated worker: the WASM setup session and the wrapped
 // token/key never reach the page. The worker performs every fetch itself.
 
-import init, { SetupKit, SetupSession, newWrappingKey, wrappingPublic } from "./generated/pkm_sync_web.js";
+import init, { SetupKit, SetupSession, newWrappingKey, wrapEpochsFor, wrappingPublic } from "./generated/pkm_sync_web.js";
 import { sealSecret, useSecret } from "./server-keys.ts";
 
 type Request =
@@ -22,6 +22,7 @@ type Current = {
   session: SetupSession;
   server: string;
   stateKey: string;
+  vaultId: string;
 };
 
 let current: Current | null = null;
@@ -185,7 +186,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       case "pairing": {
         const secrets = await loadSecrets(request.stateKey);
         const session = SetupSession.pairing(request.server, request.vault_id, secrets.token, secrets.key, Date.now() / 1000);
-        current = { session, server: request.server, stateKey: request.stateKey };
+        current = { session, server: request.server, stateKey: request.stateKey, vaultId: request.vault_id };
         last = null;
         await advance(session, request.server);
         value = { status: status(session), offer: offer(session) };
@@ -200,7 +201,26 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       }
       case "answer": {
         if (!current) throw new Error("No server pairing is open.");
-        current.session.approve(request.approve);
+        if (request.approve) {
+          // Wrap every epoch key for the new device, so it can read a vault
+          // whose key was rotated; the server refuses an approval without them.
+          const pending = status(current.session);
+          const secrets = await loadSecrets(current.stateKey);
+          const response = await fetch(`${current.server.replace(/\/$/, "")}/v1/vaults/${current.vaultId}/epochs`, {
+            headers: { Authorization: `Bearer ${secrets.token}` },
+            cache: "no-store",
+            credentials: "omit",
+            redirect: "error",
+          });
+          if (!response.ok) throw new Error(`The vault's keys could not be read (HTTP ${response.status}).`);
+          const epochs = await response.text();
+          const hasEpochs = (JSON.parse(epochs) as { epochs: unknown[] }).epochs.length > 0;
+          if (hasEpochs && !secrets.wrapping) throw new Error("This browser has no wrapping key for the rotated vault key.");
+          const wraps = hasEpochs ? JSON.parse(wrapEpochsFor(secrets.wrapping!, epochs, String(pending?.public ?? ""))) : [];
+          current.session.approveWith(true, JSON.stringify({ wraps }));
+        } else {
+          current.session.approve(false);
+        }
         const event = await advance(current.session, current.server);
         if (event.kind === "done" || event.kind === "failed") {
           current = null;

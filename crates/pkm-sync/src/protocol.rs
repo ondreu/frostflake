@@ -98,6 +98,9 @@ pub struct Source {
 pub struct Heads {
     pub sequence: u64,
     pub heads: Vec<Sequenced>,
+    /// `GET /heads` is paged by sequence: more heads follow the last one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
 
 /// `GET /changes`: versions after a sequence; never ends inside a group.
@@ -196,6 +199,11 @@ pub struct Epochs {
     /// The vault's recovery-kit public key, if it was created with one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_public: Option<String>,
+    /// A device that has ended (removed, or a web session past its lease)
+    /// still holds the current epoch key, so a remaining device should
+    /// rotate the vault key.
+    #[serde(default)]
+    pub rotation_due: bool,
 }
 
 /// The result of collecting blobs that no retained version references.

@@ -482,3 +482,42 @@ fn garbage_collection_racing_a_push_never_accepts_a_missing_blob() {
         other => panic!("unexpected push result: {other:?}"),
     }
 }
+
+#[test]
+fn the_publish_interval_reads_the_store_clock() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+    let world = World::new();
+    // A clock far in the past: a check against the system clock would see
+    // the interval long over and report the in-flight delay instead.
+    let clock = Arc::new(AtomicU64::new(1_000_000_000));
+    let read = clock.clone();
+    world
+        .store
+        .set_clock(Arc::new(move || read.load(Ordering::SeqCst)));
+    let (a, _) = world.device("Laptop");
+    let first = KeyEpoch::from_bytes([1; 16]);
+    publish(&world, a, first, wraps(&[a]));
+    clock.fetch_add(100, Ordering::SeqCst);
+    let second = EpochPublish {
+        epoch: KeyEpoch::from_bytes([2; 16]),
+        parent: Some(first),
+        wraps: wraps(&[a]),
+        recovery: None,
+    };
+    let refused = world.store.publish_epoch_limited(
+        world.vault,
+        a,
+        &second,
+        std::time::Duration::from_secs(300),
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(pkm_sync_server::store::StoreError::RateLimited(200))
+        ),
+        "{refused:?}"
+    );
+}

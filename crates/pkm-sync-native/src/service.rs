@@ -38,7 +38,16 @@ pub struct Timing {
     pub max_backoff: Duration,
     /// How long one long poll waits on the server (it caps the wait at 25 s).
     pub poll_seconds: u64,
+    /// The shortest time between two rotations this device starts because
+    /// the server reports `rotation_due` (an ended web session or a removed
+    /// device still holds the current epoch key). Several session ends in
+    /// that window share one rotation.
+    pub rotation_spacing: Duration,
 }
+
+/// At most this many `rotation_due` rotations per day, a guard against a
+/// stream of short sessions; a due rotation over the cap waits.
+pub const DUE_ROTATIONS_PER_DAY: usize = 5;
 
 impl Default for Timing {
     fn default() -> Self {
@@ -48,6 +57,7 @@ impl Default for Timing {
             min_backoff: Duration::from_secs(1),
             max_backoff: Duration::from_secs(60),
             poll_seconds: 25,
+            rotation_spacing: Duration::from_secs(5 * 60),
         }
     }
 }
@@ -149,6 +159,8 @@ struct Inner {
     rotation_force: bool,
     rotation_retry_at: Option<Instant>,
     rotation_attempts: u64,
+    /// When this device started rotations for `rotation_due`, last 24 h.
+    due_rotations: VecDeque<Instant>,
     /// The server reported versions the replica has not pulled.
     remote_changes: bool,
     /// Another round is due at once (the last one did not converge).
@@ -234,6 +246,7 @@ impl SyncService {
                 rotation_force: false,
                 rotation_retry_at: None,
                 rotation_attempts: 0,
+                due_rotations: VecDeque::new(),
                 remote_changes: true,
                 again: false,
                 stop: false,
@@ -418,6 +431,38 @@ fn next_round(shared: &Shared, last_round: Option<Instant>) -> Option<u64> {
     }
 }
 
+/// Requests a fresh rotation for `rotation_due` unless one is already
+/// requested or running, or the spacing or daily cap says wait. Returns
+/// whether it requested one.
+fn request_due_rotation(shared: &Shared) -> bool {
+    let mut inner = shared.lock();
+    let now = Instant::now();
+    while inner
+        .due_rotations
+        .front()
+        .is_some_and(|at| now.duration_since(*at) >= Duration::from_secs(24 * 60 * 60))
+    {
+        inner.due_rotations.pop_front();
+    }
+    let spaced = inner
+        .due_rotations
+        .back()
+        .is_none_or(|at| now.duration_since(*at) >= shared.timing.rotation_spacing);
+    if inner.rotation_requested
+        || inner.key_rotation_pending
+        || !spaced
+        || inner.due_rotations.len() >= DUE_ROTATIONS_PER_DAY
+    {
+        return false;
+    }
+    inner.due_rotations.push_back(now);
+    inner.rotation_requested = true;
+    inner.rotation_force = true;
+    inner.key_rotation_pending = true;
+    inner.rotation_retry_at = None;
+    true
+}
+
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {
     let transport = config.transport();
     let replica = VaultReplica::new(vault, config.max_file_bytes);
@@ -439,6 +484,9 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             registered = block_on(transport.register_wrapping(&wrapping.public_hex())).is_ok();
         }
         if let Ok(epochs) = block_on(transport.epochs()) {
+            if epochs.rotation_due && request_due_rotation(shared) {
+                shared.changed.notify_all();
+            }
             match keyring_from_epochs(&wrapping, config.key.clone(), &epochs) {
                 Ok(next) => keys = next,
                 Err(error) => {

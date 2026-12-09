@@ -8,6 +8,7 @@
 use std::{fmt, time::Duration};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+pub use pkm_pairing::SessionGrant;
 use pkm_pairing::{
     JOINER, PairingSecrets, Pake, PakeHost, PakeJoiner, SystemRng, WRONG_CODE, new_code,
 };
@@ -118,6 +119,11 @@ pub enum MemberStatus {
     Approve {
         name: String,
         fingerprint: String,
+        /// The joiner asked for a web session (web server mode).
+        session: bool,
+        /// The joiner's full wrapping public key (64 hex digits), so the
+        /// member can wrap every epoch key for it before approving.
+        public: String,
     },
     Syncing {
         name: String,
@@ -145,7 +151,28 @@ pub struct Credentials {
     pub device_id: Option<DeviceId>,
     pub key: VaultKey,
     pub token: String,
+    /// The lease and bootstrap of a web session; `None` for a device.
+    pub session: Option<SessionGrant>,
 }
+
+/// How a member approves a pending joiner.
+#[derive(Clone, Debug, Default)]
+pub struct ApproveOptions {
+    /// A web session's lease; `None` gives the default of 8 hours. Must be
+    /// `None` for a durable device.
+    pub lease_seconds: Option<u64>,
+    /// Only for a web session.
+    pub read_only: bool,
+    /// `(epoch, sealed key)` for every stored canonical epoch, sealed to the
+    /// joiner's wrapping public key.
+    pub wraps: Vec<(String, String)>,
+    /// A web session's bootstrap JSON (vault profile and appearance), at
+    /// most [`pkm_pairing::MAX_BOOTSTRAP`] bytes.
+    pub bootstrap: Option<String>,
+}
+
+/// The default lease of a web session: 8 hours.
+pub const DEFAULT_SESSION_SECONDS: u64 = 8 * 60 * 60;
 
 impl fmt::Debug for Credentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -155,6 +182,10 @@ impl fmt::Debug for Credentials {
             .field("device_id", &self.device_id)
             .field("key", &"[redacted]")
             .field("token", &"[redacted]")
+            .field(
+                "session",
+                &self.session.as_ref().map(|grant| grant.expires_at),
+            )
             .finish()
     }
 }
@@ -185,8 +216,16 @@ impl fmt::Debug for SetupResult {
 
 pub enum Next {
     Request(HttpRequest),
-    Wait { after: Duration, then: HttpRequest },
-    NeedApproval { name: String, fingerprint: String },
+    Wait {
+        after: Duration,
+        then: HttpRequest,
+    },
+    NeedApproval {
+        name: String,
+        fingerprint: String,
+        session: bool,
+        public: String,
+    },
     Done(SetupResult),
     Failed(SetupError),
 }
@@ -200,15 +239,48 @@ impl fmt::Debug for Next {
                 .field("after", after)
                 .field("then", then)
                 .finish(),
-            Self::NeedApproval { name, fingerprint } => f
+            Self::NeedApproval {
+                name,
+                fingerprint,
+                session,
+                ..
+            } => f
                 .debug_struct("NeedApproval")
                 .field("name", name)
                 .field("fingerprint", fingerprint)
+                .field("session", session)
                 .finish(),
             Self::Done(result) => f.debug_tuple("Done").field(result).finish(),
             Self::Failed(error) => f.debug_tuple("Failed").field(error).finish(),
         }
     }
+}
+
+/// The third line of a joiner's confirm message that asks for a web session.
+const SESSION_REQUEST: &str = "web-session";
+
+/// The approval request body for the pending joiner.
+fn approve_body(host: &Host) -> serde_json::Value {
+    let mut body = serde_json::json!({"device_name": host.name, "device_public": host.public});
+    if host.session {
+        body["kind"] = "web-session".into();
+        body["lease_seconds"] = host
+            .options
+            .lease_seconds
+            .unwrap_or(DEFAULT_SESSION_SECONDS)
+            .into();
+        body["read_only"] = host.options.read_only.into();
+    }
+    if !host.options.wraps.is_empty() {
+        body["wraps"] = host
+            .options
+            .wraps
+            .iter()
+            .map(|(epoch, sealed)| serde_json::json!({"epoch": epoch, "sealed": sealed}))
+            .collect::<Vec<_>>()
+            .into();
+    }
+    body
 }
 
 pub struct SetupState {
@@ -243,6 +315,8 @@ struct Join {
     start: Vec<u8>,
     after: u64,
     secret: Option<String>,
+    /// Asks the member for a web session instead of a durable device.
+    session: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -266,6 +340,8 @@ struct Host {
     pake: Option<Pake>,
     name: Option<String>,
     public: Option<String>,
+    session: bool,
+    options: ApproveOptions,
     new_token: Option<String>,
     envelope: Vec<u8>,
     after: u64,
@@ -464,8 +540,25 @@ impl SetupState {
                 start,
                 after: 0,
                 secret: None,
+                session: false,
             })),
         })
+    }
+
+    /// Joins as a web session (web server mode): the member sees the request
+    /// as a session and approves it with a lease; the envelope then carries
+    /// a [`SessionGrant`].
+    pub fn join_session(
+        input: &str,
+        code: &str,
+        name: &str,
+        public: String,
+    ) -> Result<Self, SetupError> {
+        let mut state = Self::join_with_public(input, code, name, public)?;
+        if let Inner::Join(join) = &mut state.inner {
+            join.session = true;
+        }
+        Ok(state)
     }
 
     pub fn add(
@@ -492,6 +585,8 @@ impl SetupState {
                 pake: None,
                 name: None,
                 public: None,
+                session: false,
+                options: ApproveOptions::default(),
                 new_token: None,
                 envelope: Vec::new(),
                 after: 0,
@@ -580,11 +675,40 @@ impl SetupState {
     }
 
     pub fn approve(&mut self, approve: bool) -> Result<(), SetupError> {
+        self.approve_with(approve, ApproveOptions::default())
+    }
+
+    /// Approves (or refuses) with options: a web session's lease, read-only
+    /// flag, and bootstrap, and the epoch wraps for the joiner. A session
+    /// request is always approved as a session and a device request as a
+    /// device; the member cannot turn one into the other.
+    pub fn approve_with(
+        &mut self,
+        approve: bool,
+        options: ApproveOptions,
+    ) -> Result<(), SetupError> {
         let Inner::Host(host) = &mut self.inner else {
             return Err(SetupError::Protocol);
         };
         if !matches!(host.phase, HostPhase::Approval) {
             return Err(SetupError::Protocol);
+        }
+        if approve {
+            let lease_ok = options
+                .lease_seconds
+                .is_none_or(|lease| (1..=DEFAULT_SESSION_SECONDS).contains(&lease));
+            let session_only =
+                options.lease_seconds.is_some() || options.read_only || options.bootstrap.is_some();
+            if !lease_ok
+                || (!host.session && session_only)
+                || options
+                    .bootstrap
+                    .as_ref()
+                    .is_some_and(|text| text.len() > pkm_pairing::MAX_BOOTSTRAP)
+            {
+                return Err(SetupError::Protocol);
+            }
+            host.options = options;
         }
         host.phase = if approve {
             host.status = MemberStatus::Syncing {
@@ -624,7 +748,11 @@ impl SetupState {
                 JoinPhase::SendConfirm => {
                     let slot = join.slot.as_deref().ok_or(SetupError::Protocol)?;
                     let pake = join.pake.as_ref().ok_or(SetupError::Protocol)?;
-                    let body = format!("{}\n{}", join.public, join.name);
+                    let body = if join.session {
+                        format!("{}\n{}\n{SESSION_REQUEST}", join.public, join.name)
+                    } else {
+                        format!("{}\n{}", join.public, join.name)
+                    };
                     Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{slot}/messages"), headers: join.secret.as_ref().map(|s| vec![("X-Pairing-Secret".into(), s.clone())]).unwrap_or_default(), body: Some(mailbox_message(&pake.seal(JOINER, body.as_bytes()))) })
                 }
             },
@@ -632,7 +760,7 @@ impl SetupState {
                 HostPhase::CreateSlot => Ok(HttpRequest { method: "POST", path: format!("/v1/vaults/{}/pairing", host.vault), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(b"{}".to_vec()) }),
                 HostPhase::WaitJoiner | HostPhase::WaitConfirm => Ok(HttpRequest { method: "GET", path: format!("/v1/pairing/{}/messages?after={}", host.slot, host.after), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: None }),
                 HostPhase::SendHost => Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{}/messages", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(mailbox_message(&host.host_message)) }),
-                HostPhase::Approve => Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{}/approve", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(serde_json::to_vec(&serde_json::json!({"device_name": host.name, "device_public": host.public})).map_err(|_| SetupError::Protocol)?) }),
+                HostPhase::Approve => Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{}/approve", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(serde_json::to_vec(&approve_body(host)).map_err(|_| SetupError::Protocol)?) }),
                 HostPhase::SendEnvelope => Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{}/messages", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(mailbox_message(&host.envelope)) }),
                 HostPhase::Cancel => Ok(HttpRequest { method: "DELETE", path: format!("/v1/pairing/{}", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: None }),
                 HostPhase::Approval => Err(SetupError::Protocol),
@@ -768,12 +896,24 @@ impl SetupState {
                                 let Ok(vault_id) = secrets.vault_id.parse() else {
                                     return Next::Failed(SetupError::Protocol);
                                 };
+                                // A session must get a lease, and a device must not.
+                                if join.session != secrets.session.is_some() {
+                                    return Next::Failed(SetupError::Protocol);
+                                }
+                                let device_id = match &secrets.session {
+                                    Some(grant) => match grant.device_id.parse() {
+                                        Ok(id) => Some(id),
+                                        Err(_) => return Next::Failed(SetupError::Protocol),
+                                    },
+                                    None => None,
+                                };
                                 Next::Done(SetupResult::Joined(Credentials {
                                     server: join.server.clone(),
                                     vault_id,
-                                    device_id: None,
+                                    device_id,
                                     key: VaultKey::from_bytes(secrets.server_content_key),
                                     token: secrets.device_token,
+                                    session: secrets.session,
                                 }))
                             }
                             Err(_) => Next::Failed(SetupError::Protocol),
@@ -877,19 +1017,29 @@ impl SetupState {
                             Err(_) => return Next::Failed(SetupError::WrongCode),
                         };
                         let text = String::from_utf8_lossy(body);
-                        let Some((public, name)) = text.split_once('\n') else {
+                        let Some((public, rest)) = text.split_once('\n') else {
                             return Next::Failed(SetupError::Protocol);
+                        };
+                        let (name, session) = match rest.split_once('\n') {
+                            None => (rest, false),
+                            Some((name, SESSION_REQUEST)) => (name, true),
+                            Some(_) => return Next::Failed(SetupError::Protocol),
                         };
                         host.public = Some(public.to_owned());
                         host.name = Some(name.to_owned());
+                        host.session = session;
                         host.phase = HostPhase::Approval;
                         host.status = MemberStatus::Approve {
                             name: name.to_owned(),
                             fingerprint: public.chars().take(16).collect(),
+                            session,
+                            public: public.to_owned(),
                         };
                         Next::NeedApproval {
                             name: name.to_owned(),
                             fingerprint: public.chars().take(16).collect(),
+                            session,
+                            public: public.to_owned(),
                         }
                     }
                     Err(_) => {
@@ -911,10 +1061,26 @@ impl SetupState {
                     let Some(pake) = host.pake.as_ref() else {
                         return Next::Failed(SetupError::Protocol);
                     };
+                    let session = if host.session {
+                        let (Some(device_id), Some(expires_at)) =
+                            (value["device_id"].as_str(), value["expires_at"].as_u64())
+                        else {
+                            return Next::Failed(SetupError::Protocol);
+                        };
+                        Some(SessionGrant {
+                            device_id: device_id.to_owned(),
+                            expires_at,
+                            read_only: host.options.read_only,
+                            bootstrap: host.options.bootstrap.clone(),
+                        })
+                    } else {
+                        None
+                    };
                     let secrets = PairingSecrets {
                         vault_id: host.vault.to_string(),
                         server_content_key: host.key,
                         device_token: token,
+                        session,
                     };
                     host.envelope = match pake.seal_secrets(&secrets) {
                         Ok(envelope) => envelope,
@@ -976,6 +1142,7 @@ fn parse_credentials(
         device_id,
         key: VaultKey::from_bytes(key),
         token,
+        session: None,
     })
 }
 
@@ -1120,6 +1287,7 @@ mod tests {
             vault_id: vault.to_string(),
             server_content_key: [9; 32],
             device_token: "joined-token".into(),
+            session: None,
         };
         let sealed = host_pake.seal_secrets(&secrets).unwrap();
         let next = join.handle_response(200, &[], br#"{}"#);
@@ -1169,7 +1337,9 @@ mod tests {
             add.status(),
             Some(MemberStatus::Approve {
                 name: "Laptop".into(),
-                fingerprint: "aaaaaaaaaaaaaaaa".into()
+                fingerprint: "aaaaaaaaaaaaaaaa".into(),
+                session: false,
+                public: "aaaaaaaaaaaaaaaa".into(),
             })
         );
         add.approve(true).unwrap();
@@ -1213,6 +1383,109 @@ mod tests {
             remove.handle_response(204, &[], b""),
             Next::Done(SetupResult::Removed)
         ));
+    }
+
+    /// The member side of a web-session request: the joiner's third line asks
+    /// for a session, the approval carries the lease and wraps, and the
+    /// envelope carries the grant. A device request cannot get a lease.
+    fn host_at_approval(confirm: &str) -> (SetupState, Pake) {
+        let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
+        let mut add = SetupState::add(
+            "http://server",
+            vault,
+            "member-token",
+            [7; 32],
+            0,
+            &mut FixedRng(4),
+        )
+        .unwrap();
+        add.handle_response(
+            200,
+            &[],
+            br#"{"slot":"slot-s","join_url":"http://server/v1/pairing/slot-s","expires_at":0}"#,
+        );
+        let code = add.offer().unwrap().code;
+        let (joiner, start) = PakeJoiner::start(&code, binding("slot-s"));
+        let next = add.handle_response(200, &[], &mailbox(&start));
+        let host_frame = frame(match &next {
+            Next::Request(request) => request,
+            _ => panic!("expected host frame"),
+        });
+        let pake = joiner.step(&host_frame).unwrap();
+        add.handle_response(200, &[], br#"{}"#);
+        let sealed = pake.seal(JOINER, confirm.as_bytes());
+        let next = add.handle_response(200, &[], &mailbox(&sealed));
+        assert!(matches!(next, Next::NeedApproval { .. }), "{next:?}");
+        (add, pake)
+    }
+
+    #[test]
+    fn a_web_session_request_is_approved_with_a_lease_and_receives_a_grant() {
+        let public = "ab".repeat(32);
+        let (mut add, pake) = host_at_approval(&format!("{public}\nBrowser\nweb-session"));
+        assert!(matches!(
+            add.status(),
+            Some(MemberStatus::Approve { session: true, ref public, .. }) if public.len() == 64
+        ));
+        let too_long = ApproveOptions {
+            lease_seconds: Some(DEFAULT_SESSION_SECONDS + 1),
+            ..ApproveOptions::default()
+        };
+        assert!(add.approve_with(true, too_long).is_err());
+        let options = ApproveOptions {
+            lease_seconds: Some(600),
+            read_only: true,
+            wraps: vec![("05".repeat(16), "AQID".into())],
+            bootstrap: Some(r#"{"theme":"dark"}"#.into()),
+        };
+        add.approve_with(true, options).unwrap();
+        let request = add.build_request().unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["kind"], "web-session");
+        assert_eq!(body["lease_seconds"], 600);
+        assert_eq!(body["read_only"], true);
+        assert_eq!(body["wraps"][0]["epoch"], "05".repeat(16));
+        let next = add.handle_response(
+            200,
+            &[],
+            br#"{"device_id":"44444444444444444444444444444444","token":"session-token","expires_at":1800000600}"#,
+        );
+        let envelope = frame(match &next {
+            Next::Request(request) => request,
+            _ => panic!("expected envelope"),
+        });
+        let grant = pake.open_secrets(&envelope).unwrap().session.unwrap();
+        assert_eq!(grant.expires_at, 1_800_000_600);
+        assert!(grant.read_only);
+        assert_eq!(grant.device_id, "44444444444444444444444444444444");
+        assert_eq!(grant.bootstrap.as_deref(), Some(r#"{"theme":"dark"}"#));
+    }
+
+    #[test]
+    fn a_device_request_cannot_be_approved_as_a_session() {
+        let (mut add, _) = host_at_approval(&format!("{}\nLaptop", "ab".repeat(32)));
+        for options in [
+            ApproveOptions {
+                lease_seconds: Some(60),
+                ..ApproveOptions::default()
+            },
+            ApproveOptions {
+                read_only: true,
+                ..ApproveOptions::default()
+            },
+            ApproveOptions {
+                bootstrap: Some("{}".into()),
+                ..ApproveOptions::default()
+            },
+        ] {
+            assert!(add.approve_with(true, options).is_err());
+        }
+        add.approve(true).unwrap();
+        let request = add.build_request().unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+        assert!(body.get("kind").is_none());
     }
 
     #[test]

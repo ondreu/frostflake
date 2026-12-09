@@ -143,6 +143,28 @@ impl WrappingKey {
     }
 }
 
+/// Wraps every canonical epoch key this device holds for a new device's
+/// wrapping public key, as `(epoch, sealed)` pairs for the approval request.
+/// An epoch this device has no wrap for stops with an error: the new device
+/// could not read it, so approving would hand it an incomplete keyring.
+pub fn wraps_for_new_device(
+    wrapping: &WrappingKey,
+    epochs: &Epochs,
+    recipient_public_hex: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let mut wraps = Vec::with_capacity(epochs.epochs.len());
+    for info in &epochs.epochs {
+        let sealed = info
+            .wrapped
+            .as_ref()
+            .ok_or_else(|| format!("this device has no key for epoch {}", info.epoch))?;
+        let key = wrapping.unwrap(sealed, info.epoch)?;
+        let wrap = wrapping.wrap_for(recipient_public_hex, info.epoch, key.as_bytes())?;
+        wraps.push((info.epoch.to_string(), wrap));
+    }
+    Ok(wraps)
+}
+
 /// Builds a keyring from the epochs the server returned. Epochs without a
 /// wrap for this device are skipped; a wrapped key that does not open is an
 /// envelope error, never silently ignored.
