@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Attachments in the web app, in Chromium: images embedded in a note (local
-// images load, a remote image is never requested, an SVG runs no script), a
+// images load; a remote image loads when remote content is on, the default,
+// and the test's route aborts it so nothing leaves; an SVG runs no script), a
 // file opened from the explorer (an image view, text, a download with the
 // exact bytes), and object URLs released when the note is left. Everything
 // is synthetic and generated here. Needs `npm --prefix apps/web run build`.
@@ -190,7 +191,8 @@ const remoteRequests = [];
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   // Nothing may reach the remote host; the route only counts what would have gone out.
-  await context.route("**/*example.invalid*", (route) => {
+  // A host matcher, not a glob: a glob such as **/*example.invalid* does not match a URL with a path.
+  await context.route((url) => url.hostname === "example.invalid", (route) => {
     remoteRequests.push(route.request().url());
     return route.abort();
   });
@@ -227,13 +229,19 @@ try {
   await page.locator('nav[aria-label="Files"]').waitFor();
 
   // The note: six local images load, the bmp embed keeps its width, and the
-  // remote image is a link that is never requested.
+  // remote image is an image element with the remote source. Remote content is
+  // on by default, so the browser requests it; the route aborts that request.
   await openFromExplorer(page, "Gallery.md");
   await page.locator(".note-header[data-path='Gallery.md']").waitFor();
   await waitForImages(page, 6);
   assert.equal(await page.locator('img.att-embed[width="40"]').count(), 1, "![[b.bmp|40]] has width 40");
-  assert.equal(await page.locator("span.att-remote a[href='https://example.invalid/x.png']").count(), 1);
-  assert.equal(await page.locator("img[src^='https://']").count(), 0, "no remote image element");
+  assert.equal(await page.locator("img[data-remote-image][src='https://example.invalid/x.png']").count(), 1, "the remote image is an image element");
+  // The image is lazy: the browser requests it once it is near the viewport.
+  await page.locator("img[data-remote-image]").scrollIntoViewIfNeeded();
+  for (let tries = 0; !remoteRequests.includes("https://example.invalid/x.png") && tries < 150; tries += 1) {
+    await page.waitForTimeout(100);
+  }
+  assert.ok(remoteRequests.includes("https://example.invalid/x.png"), "the remote image was requested, and the route aborted it");
   // The SVG is an image: its script and its handler never run, and it adds no elements.
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => window.svgRan), undefined, "the SVG script did not run");
@@ -289,10 +297,11 @@ try {
   const leftOpen = await page.evaluate(() => window.__urls.created.length - window.__urls.revoked.length);
   assert.ok(leftOpen >= 0);
 
-  assert.deepEqual(remoteRequests, [], "no request reached the remote host");
+  // Only the remote image was requested, and the route aborted each request, so nothing left.
+  assert.ok(remoteRequests.every((url) => url === "https://example.invalid/x.png"), "only the remote image was requested");
   assert.deepEqual(page.errors.map(String), [], "no page errors");
   await context.close();
-  console.log("web attachments: embeds, remote guard, SVG, image, text, sheet, download, and URL release passed");
+  console.log("web attachments: embeds, remote image element, SVG, image, text, sheet, download, and URL release passed");
 } finally {
   await browser.close();
   server.close();

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The web server mode check (docs/web-server-mode.md): a browser tab pairs as
 // a time-limited web session, approved by a native device, and works on the
-// vault from memory only. Scenarios: open, search, edit, and sync with exact
+// vault from memory only. Scenarios: open, search, a web embed (off by default,
+// loaded with Load, its third-party storage not the guard's), edit, and sync with exact
 // bytes both ways; a key rotation during the session; logout, then a scan of
 // every browser storage API, the DOM, and the console; the session device is
 // removed on the server; expiry with a short lease; remote removal; and
@@ -147,7 +148,20 @@ await writeFile(join(laptop, "Attachments", "map.png"), picture);
 await writeFile(join(laptop, "Plain.md"), "# Plain\n\nLinks to [[BOM note]]. #garden\n");
 // Attachments in the session: a 1x1 GIF embed shows, and a `.png` that is not an image shows its fallback.
 await writeFile(join(laptop, "Attachments", "dot.gif"), Buffer.from("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", "base64"));
-await writeFile(join(laptop, "Gallery.md"), "# Gallery\n\n![[dot.gif]]\n\n![[map.png]]\n");
+// A web embed from a third-party origin (another port): off by default in
+// this mode, loaded with Load, and its page writes its own storage, which is
+// not the session origin's and must not trip the storage guard.
+const embedRequests = [];
+const embedServer = createHttpServer((request, response) => {
+  embedRequests.push(request.url);
+  response.writeHead(200, { "content-type": "text/html" });
+  response.end("<!doctype html><title>Embed</title><script>localStorage.setItem('third', '1');"
+    + "document.cookie = 'third=1';</script><p>Synthetic embed</p>");
+});
+await new Promise((done) => embedServer.listen(0, "127.0.0.1", done));
+const embedUrl = `http://127.0.0.1:${embedServer.address().port}/frame.html`;
+await writeFile(join(laptop, "Gallery.md"),
+  `# Gallery\n\n![[dot.gif]]\n\n![[map.png]]\n\n<iframe src="${embedUrl}" title="Synthetic embed"></iframe>\n`);
 laptopSync();
 
 const browser = await playwright.chromium.launch();
@@ -297,6 +311,18 @@ try {
     return Boolean(image && image.complete && image.naturalWidth > 0);
   }));
   await until("the fallback for the PNG", () => page.evaluate(() => Boolean(document.querySelector(".att-broken"))));
+  // Remote content is off by default here: a placeholder, and no request.
+  await page.locator(".web-embed-off").waitFor();
+  assert.equal(await page.locator("iframe.web-embed-frame").count(), 0, "an embed loaded with remote content off");
+  assert.deepEqual(embedRequests, [], "the embed was requested with remote content off");
+  await page.locator(".web-embed-off").getByRole("button", { name: "Load" }).click();
+  await until("the loaded embed", () => page.evaluate(() => Boolean(document.querySelector("iframe.web-embed-frame"))));
+  await until("the embed's own storage write", async () => {
+    const frame = page.frames().find((candidate) => candidate.url() === embedUrl);
+    return Boolean(frame && await frame.evaluate(() => localStorage.getItem("third") === "1"));
+  });
+  assert.deepEqual(embedRequests, ["/frame.html"], "the embed loads once, on Load");
+  assert.equal((await violations(page)).length, 0, `storage APIs were used with an embed: ${(await violations(page)).join(", ")}`);
 
   await appendInTab(page, "Inbox/BOM note.md", "Edited in the web session.\r\n");
   const saving = await sessionState(page);
@@ -503,5 +529,6 @@ try {
   await browser.close();
   await sync.stop();
   web.close();
+  embedServer.close();
   await rm(workspace, { recursive: true, force: true });
 }
