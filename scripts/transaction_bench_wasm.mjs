@@ -27,21 +27,20 @@ function call(name, ...texts) {
   return [status, JSON.parse(new TextDecoder().decode(out))];
 }
 
-/** Allocates source and replacement (not request numbers) for the reparse ABI. */
-function callReparse(source, start, end, replacement) {
-  const sourceBytes = new TextEncoder().encode(source);
-  const replacementBytes = new TextEncoder().encode(replacement);
-  const sourceAt = wasm.pkm_alloc(sourceBytes.length);
-  new Uint8Array(wasm.memory.buffer, sourceAt, sourceBytes.length).set(sourceBytes);
-  const replacementAt = wasm.pkm_alloc(replacementBytes.length);
-  new Uint8Array(wasm.memory.buffer, replacementAt, replacementBytes.length).set(replacementBytes);
-  const status = wasm.pkm_reparse_bench(
-    sourceAt, sourceBytes.length, start, end, replacementAt, replacementBytes.length,
-  );
-  wasm.pkm_free(sourceAt, sourceBytes.length);
-  wasm.pkm_free(replacementAt, replacementBytes.length);
-  const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
-  return [status, JSON.parse(new TextDecoder().decode(out))];
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** Copies text into linear memory; returns the pointer and byte length. */
+function allocText(text) {
+  const data = encoder.encode(text);
+  const at = wasm.pkm_alloc(data.length);
+  new Uint8Array(wasm.memory.buffer, at, data.length).set(data);
+  return [at, data.length];
+}
+
+/** Reads the result buffer without including the read in a call timer. */
+function readResult() {
+  return new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
 }
 
 let source = "";
@@ -52,23 +51,55 @@ const [blocksStatus, units] = call("pkm_blocks", source);
 assert.equal(blocksStatus, 0);
 // The note is ASCII: UTF-16 offsets equal byte offsets.
 const hasReparse = typeof wasm.pkm_reparse_bench === "function";
+const hasRawReparse = typeof wasm.pkm_reparse_bench_raw === "function";
 const plan = [];
 const total = [];
+const copy = [];
+const reparse = [];
+const serialization = [];
 for (let at = 0; at < source.length; at += 48) {
   const unit = units.find((candidate) => candidate.start <= at && at < candidate.end);
   const request = JSON.stringify({ steps: [{ unitHash: unit.hash, startUtf16: at, endUtf16: at, text: "x" }] });
   const started = performance.now();
-  const [status, answer] = call("pkm_plan_transaction", source, request);
-  plan.push(performance.now() - started);
+  const copyStarted = performance.now();
+  const [sourceAt, sourceLen] = allocText(source);
+  const copyDone = performance.now();
+  const [requestAt, requestLen] = allocText(request);
+  const [replacementAt, replacementLen] = allocText("x");
+  const inputCopy = performance.now() - copyStarted;
+  const planStarted = performance.now();
+  const status = wasm.pkm_plan_transaction(sourceAt, sourceLen, requestAt, requestLen);
+  plan.push(performance.now() - planStarted);
+  const answer = JSON.parse(decoder.decode(readResult()));
   assert.equal(status, 0);
   const patch = answer.patches[0];
   assert.equal(patch.startByte, at, JSON.stringify(answer));
   if (hasReparse) {
-    const [reparseStatus, reparsed] = callReparse(source, patch.startByte, patch.endByte, patch.replacement);
-    assert.equal(reparseStatus, 0);
+    const reparseStarted = performance.now();
+    const rawStatus = hasRawReparse
+      ? wasm.pkm_reparse_bench_raw(
+        sourceAt, sourceLen, patch.startByte, patch.endByte, replacementAt, replacementLen,
+      )
+      : status;
+    const reparseMs = performance.now() - reparseStarted;
+    const fullStarted = performance.now();
+    const fullStatus = wasm.pkm_reparse_bench(
+      sourceAt, sourceLen, patch.startByte, patch.endByte, replacementAt, replacementLen,
+    );
+    const fullMs = performance.now() - fullStarted;
+    const reparsed = JSON.parse(decoder.decode(readResult()));
+    assert.equal(rawStatus, 0);
+    assert.equal(fullStatus, 0);
     assert.ok(reparsed.nodes > 0, JSON.stringify(reparsed));
-    total.push(performance.now() - started);
+    copy.push(copyDone - copyStarted);
+    reparse.push(reparseMs);
+    serialization.push(Math.max(0, fullMs - reparseMs));
+    // The raw call is profiling only; subtract it from the user path total.
+    total.push(performance.now() - started - reparseMs);
   }
+  wasm.pkm_free(sourceAt, sourceLen);
+  wasm.pkm_free(requestAt, requestLen);
+  wasm.pkm_free(replacementAt, replacementLen);
 }
 const pick = (samples, fraction) => {
   samples.sort((a, b) => a - b);
@@ -79,3 +110,10 @@ console.log(
   `plan p50 ${pick(plan, 0.5)} ms p95 ${pick(plan, 0.95)} ms` +
   (hasReparse ? `; plan+reparse p50 ${pick(total, 0.5)} ms p95 ${pick(total, 0.95)} ms` : ""),
 );
+if (hasReparse) {
+  console.log(
+    `WASM breakdown n=${copy.length}: copy note p50 ${pick(copy, 0.5)} ms p95 ${pick(copy, 0.95)} ms; ` +
+    `reparse p50 ${pick(reparse, 0.5)} ms p95 ${pick(reparse, 0.95)} ms; ` +
+    `result JSON p50 ${pick(serialization, 0.5)} ms p95 ${pick(serialization, 0.95)} ms`,
+  );
+}
