@@ -108,6 +108,7 @@ impl Fixture {
             ));
         }
         let server = Server::new(store, Vec::new());
+        server.set_epoch_min_interval(Duration::ZERO);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let app = router(server.clone()).into_make_service_with_connect_info::<SocketAddr>();
@@ -669,4 +670,39 @@ async fn a_restart_resumes_a_pending_rotation() {
             .iter()
             .all(|head| head.version.key_epoch == partial.epoch)
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_offline_across_the_rotation_pulls_the_new_epoch_afterwards() {
+    let fixture = Fixture::new(2).await;
+    let state_root = tempfile::tempdir().unwrap();
+    let state = FileStateStore::open(state_root.path()).unwrap();
+    // C never syncs before the rotation; its wrap is still stored on the
+    // server, so the fresh keyring below is exactly what an offline device
+    // gets when it comes back.
+    let report = fixture.rotate(&fixture.a, &state, None);
+    assert!(report.done);
+    let epoch = report.epoch;
+
+    let ring_c = fixture.keyring(&fixture.c);
+    assert_eq!(ring_c.current_epoch(), epoch);
+    let transport_c = fixture.transport(&fixture.c);
+    let heads = futures_executor::block_on(transport_c.heads()).unwrap();
+    assert_eq!(heads.heads.len(), fixture.notes.len());
+    let mut seen = Vec::new();
+    for head in &heads.heads {
+        assert_eq!(head.version.key_epoch, epoch);
+        let Content::Chunks { blobs } = &head.version.content else {
+            panic!("not chunks")
+        };
+        let sealed: Vec<_> = blobs
+            .iter()
+            .map(|id| futures_executor::block_on(transport_c.get_blob(*id, epoch)).unwrap())
+            .collect();
+        seen.push(open_content(&ring_c, fixture.vault, &head.version, &sealed).unwrap());
+    }
+    seen.sort();
+    let mut expected = fixture.notes.clone();
+    expected.sort();
+    assert_eq!(seen, expected);
 }

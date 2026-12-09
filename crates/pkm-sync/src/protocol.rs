@@ -198,6 +198,14 @@ pub struct Epochs {
     pub recovery_public: Option<String>,
 }
 
+/// The result of collecting blobs that no retained version references.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GcReport {
+    pub epoch: KeyEpoch,
+    pub deleted: usize,
+    pub bytes: u64,
+}
+
 /// The outcome of a push, for all its versions together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]

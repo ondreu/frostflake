@@ -8,14 +8,14 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use base64::Engine as _;
 use pkm_sync::{
     BlobId, Changes, Content, DeviceId, DeviceWrapping, EpochInfo, EpochPublish,
-    EpochPublishResult, Epochs, FileId, Heads, KeyEpoch, Push, PushResult, Sequenced, Source,
-    VaultId, Version, VersionId, WrappingKeys, envelope::MAX_BLOB,
+    EpochPublishResult, Epochs, FileId, GcReport, Heads, KeyEpoch, Push, PushResult, Sequenced,
+    Source, VaultId, Version, VersionId, WrappingKeys, envelope::MAX_BLOB,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
@@ -35,6 +35,9 @@ pub enum StoreError {
     TooMany,
     /// An epoch publish is malformed or contradicts the current chain.
     InvalidEpoch,
+    /// The vault is already rotating, or the minimum publish interval has
+    /// not elapsed. The number is the suggested retry delay in seconds.
+    RateLimited(u64),
     /// A blob's bytes do not hash to its id, or it is too large.
     BadBlob,
     Database(rusqlite::Error),
@@ -49,6 +52,7 @@ impl std::fmt::Display for StoreError {
             Self::Gone => formatter.write_str("gone"),
             Self::TooMany => formatter.write_str("too many"),
             Self::InvalidEpoch => formatter.write_str("invalid epoch"),
+            Self::RateLimited(seconds) => write!(formatter, "rate limited for {seconds}s"),
             Self::BadBlob => formatter.write_str("blob does not match its id"),
             Self::Database(error) => write!(formatter, "database: {error}"),
             Self::Io(error) => write!(formatter, "storage: {error}"),
@@ -147,6 +151,7 @@ CREATE TABLE IF NOT EXISTS blobs (
     blob_id TEXT NOT NULL,
     size INTEGER NOT NULL,
     key_epoch TEXT NOT NULL DEFAULT '00000000000000000000000000000000',
+    created_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (vault_id, blob_id)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS epochs (
@@ -794,12 +799,36 @@ impl Store {
 
     /// Publishes a candidate epoch and its wrapped keys. Candidates for the
     /// same parent are ordered by epoch id; the lowest wins. A retry with the
-    /// same id and wraps is idempotent.
+    /// same id and wraps is idempotent. This store-level form has no rate
+    /// limit; HTTP uses [`Store::publish_epoch_limited`].
     pub fn publish_epoch(
         &self,
         vault: VaultId,
         device: DeviceId,
         publish: &EpochPublish,
+    ) -> Result<EpochPublishResult> {
+        self.publish_epoch_inner(vault, device, publish, None)
+    }
+
+    /// The HTTP publish path: rejects a second rotation while the current
+    /// canonical epoch is still in flight, and enforces a quiet interval
+    /// between publishes. The error carries a suggested retry delay.
+    pub fn publish_epoch_limited(
+        &self,
+        vault: VaultId,
+        device: DeviceId,
+        publish: &EpochPublish,
+        min_interval: Duration,
+    ) -> Result<EpochPublishResult> {
+        self.publish_epoch_inner(vault, device, publish, Some(min_interval))
+    }
+
+    fn publish_epoch_inner(
+        &self,
+        vault: VaultId,
+        device: DeviceId,
+        publish: &EpochPublish,
+        min_interval: Option<Duration>,
     ) -> Result<EpochPublishResult> {
         if publish.epoch.is_initial() {
             return Err(StoreError::InvalidEpoch);
@@ -932,6 +961,48 @@ impl Store {
             return Ok(EpochPublishResult::Accepted {
                 epoch: publish.epoch,
             });
+        }
+        if let Some(interval) = min_interval
+            && !interval.is_zero()
+        {
+            let canonical: Option<(String, i64)> = transaction
+                .query_row(
+                    "SELECT epoch, created_at FROM epochs
+                         WHERE vault_id = ?1 AND canonical = 1
+                         ORDER BY epoch LIMIT 1",
+                    [vault.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((current, created_at)) = canonical {
+                let elapsed = now().saturating_sub(created_at as u64);
+                let seconds = interval.as_secs();
+                if elapsed < seconds {
+                    return Err(StoreError::RateLimited((seconds - elapsed).max(1)));
+                }
+                let versions: i64 = transaction.query_row(
+                    "SELECT COUNT(*) FROM versions
+                         WHERE vault_id = ?1 AND json_extract(body, '$.key_epoch') = ?2",
+                    params![vault.to_string(), current],
+                    |row| row.get(0),
+                )?;
+                if versions == 0 {
+                    // Published but no head has moved yet: the rotation
+                    // is in flight, so a second one would race it.
+                    return Err(StoreError::RateLimited(seconds.max(1)));
+                }
+                let old_heads: i64 = transaction.query_row(
+                    "SELECT COUNT(*) FROM heads h
+                         JOIN versions v ON v.vault_id = h.vault_id AND v.seq = h.seq
+                         WHERE h.vault_id = ?1
+                           AND json_extract(v.body, '$.key_epoch') != ?2",
+                    params![vault.to_string(), current],
+                    |row| row.get(0),
+                )?;
+                if old_heads > 0 {
+                    return Err(StoreError::RateLimited(seconds.max(1)));
+                }
+            }
         }
         let winner: Option<String> = transaction
             .query_row(
@@ -1183,6 +1254,105 @@ impl Store {
             .join(name)
     }
 
+    /// Deletes blobs that no retained version references. Only blobs in
+    /// epochs other than `current` are candidates, and only after `grace`.
+    /// The complete retained set is read in the same transaction as the
+    /// delete; a blob named by any version is never removed.
+    pub fn collect_blobs(
+        &self,
+        vault: VaultId,
+        current: KeyEpoch,
+        grace: Duration,
+    ) -> Result<GcReport> {
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let canonical: Option<i64> = transaction
+            .query_row(
+                "SELECT canonical FROM epochs WHERE vault_id = ?1 AND epoch = ?2",
+                params![vault.to_string(), current.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if canonical != Some(1) {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let mut head_statement = transaction.prepare(
+            "SELECT v.body FROM heads h
+             JOIN versions v ON v.vault_id = h.vault_id AND v.seq = h.seq
+             WHERE h.vault_id = ?1",
+        )?;
+        let head_bodies =
+            head_statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
+        for body in head_bodies {
+            let version: Version = serde_json::from_str(&body?).map_err(|error| {
+                StoreError::Io(io::Error::new(io::ErrorKind::InvalidData, error))
+            })?;
+            if version.key_epoch != current {
+                return Err(StoreError::InvalidEpoch);
+            }
+        }
+        drop(head_statement);
+
+        let mut referenced = std::collections::BTreeSet::new();
+        let mut version_statement =
+            transaction.prepare("SELECT body FROM versions WHERE vault_id = ?1")?;
+        let version_bodies =
+            version_statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
+        for body in version_bodies {
+            let version: Version = serde_json::from_str(&body?).map_err(|error| {
+                StoreError::Io(io::Error::new(io::ErrorKind::InvalidData, error))
+            })?;
+            if let Content::Chunks { blobs } = version.content {
+                referenced.extend(blobs.into_iter().map(|blob| blob.to_string()));
+            }
+        }
+        drop(version_statement);
+
+        let cutoff = now().saturating_sub(grace.as_secs());
+        let mut candidate_statement = transaction.prepare(
+            "SELECT blob_id, size FROM blobs
+             WHERE vault_id = ?1 AND key_epoch != ?2 AND created_at <= ?3
+             ORDER BY blob_id",
+        )?;
+        let candidates = candidate_statement.query_map(
+            params![vault.to_string(), current.to_string(), cutoff as i64],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        let mut selected = Vec::new();
+        for candidate in candidates {
+            let (blob, size) = candidate?;
+            if !referenced.contains(&blob) {
+                selected.push((blob, size));
+            }
+        }
+        drop(candidate_statement);
+
+        let mut bytes = 0u64;
+        for (blob, size) in &selected {
+            transaction.execute(
+                "DELETE FROM blobs WHERE vault_id = ?1 AND blob_id = ?2",
+                params![vault.to_string(), blob],
+            )?;
+            bytes += *size as u64;
+        }
+        transaction.commit()?;
+        // The database row is gone first. A crash here leaves only an
+        // unreferenced file, never a visible version with a missing blob.
+        for (blob, _) in &selected {
+            let id: BlobId = blob.parse().map_err(|_| StoreError::InvalidEpoch)?;
+            match fs::remove_file(self.blob_path(vault, id)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(StoreError::Io(error)),
+            }
+        }
+        Ok(GcReport {
+            epoch: current,
+            deleted: selected.len(),
+            bytes,
+        })
+    }
+
     /// Stores a legacy-epoch blob durably; storing it again is harmless.
     /// New code uses [`Store::put_blob_for`].
     pub fn put_blob(&self, vault: VaultId, blob: BlobId, bytes: &[u8]) -> Result<()> {
@@ -1248,12 +1418,14 @@ impl Store {
             return Ok(());
         }
         self.database().execute(
-            "INSERT INTO blobs (vault_id, blob_id, size, key_epoch) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO blobs (vault_id, blob_id, size, key_epoch, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 vault.to_string(),
                 blob.to_string(),
                 bytes.len() as i64,
-                epoch.to_string()
+                epoch.to_string(),
+                now() as i64
             ],
         )?;
         Ok(())

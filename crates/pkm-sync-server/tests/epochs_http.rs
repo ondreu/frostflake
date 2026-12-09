@@ -176,3 +176,43 @@ async fn a_device_registers_its_wrapping_public_key_over_http() {
     );
     assert_eq!(status, 400);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_epoch_publish_is_rate_limited() {
+    let h = Harness::new().await;
+    let publish = |epoch: KeyEpoch| EpochPublish {
+        epoch,
+        parent: None,
+        wraps: vec![
+            WrappedKey {
+                device: h.first.parse().unwrap(),
+                sealed: "AQID".into(),
+            },
+            WrappedKey {
+                device: h.second.parse().unwrap(),
+                sealed: "BAUG".into(),
+            },
+        ],
+        recovery: None,
+    };
+    let first = publish(KeyEpoch::from_bytes([13; 16]));
+    let (status, bytes) = call(
+        &agent(),
+        "POST",
+        &format!("{}/v1/vaults/{}/epochs", h.base, h.vault),
+        Some(&h.first_token),
+        Some(serde_json::to_value(first).unwrap()),
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+
+    let second = publish(KeyEpoch::from_bytes([14; 16]));
+    let (status, bytes) = call(
+        &agent(),
+        "POST",
+        &format!("{}/v1/vaults/{}/epochs", h.base, h.vault),
+        Some(&h.first_token),
+        Some(serde_json::to_value(second).unwrap()),
+    );
+    assert_eq!(status, 429, "{}", String::from_utf8_lossy(&bytes));
+    assert_eq!(json(&bytes)["error"], "epoch_rate_limited");
+}

@@ -4,8 +4,8 @@
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
 use crate::{
-    BlobId, Changes, EpochPublish, EpochPublishResult, Epochs, Heads, KeyEpoch, Push, PushResult,
-    VaultId, VersionId, WrappingKeys,
+    BlobId, Changes, EpochPublish, EpochPublishResult, Epochs, GcReport, Heads, KeyEpoch, Push,
+    PushResult, VaultId, VersionId, WrappingKeys,
     engine::{SyncError, Transport},
 };
 
@@ -100,6 +100,22 @@ impl<H: Http> ApiTransport<H> {
         publish: &EpochPublish,
     ) -> Result<EpochPublishResult, SyncError> {
         json(&self.post("/epochs", publish).await?)
+    }
+
+    /// Asks the server to collect orphaned blobs older than its grace
+    /// period, but only if `epoch` is canonical and every head uses it.
+    pub async fn collect_blobs(&self, epoch: KeyEpoch) -> Result<GcReport, SyncError> {
+        let body = serde_json::to_vec(&serde_json::json!({ "epoch": epoch })).map_err(failed)?;
+        json(
+            &self
+                .call(
+                    "POST",
+                    "/blobs/collect",
+                    Some("application/json"),
+                    Some(&body),
+                )
+                .await?,
+        )
     }
 
     /// Registers this device's X25519 wrapping public key. Repeating it is

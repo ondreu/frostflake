@@ -293,3 +293,192 @@ fn missing_blobs_for_a_new_epoch_does_not_deadlock() {
         .expect("missing_blobs_for held the database lock while checking the epoch");
     assert_eq!(result.unwrap(), vec![(blob, epoch)]);
 }
+
+#[test]
+fn garbage_collection_keeps_referenced_old_blobs_and_removes_orphans() {
+    let world = World::new();
+    let (a, _) = world.device("Laptop");
+    let (b, _) = world.device("Phone");
+    let epoch = KeyEpoch::from_bytes([12; 16]);
+    assert_eq!(
+        publish(&world, a, epoch, wraps(&[a, b])),
+        EpochPublishResult::Accepted { epoch }
+    );
+
+    let old_ring = KeyRing::single(VaultKey::generate().unwrap());
+    let new_key = VaultKey::generate().unwrap();
+    let new_ring = KeyRing::with_current(epoch, new_key.clone());
+    let file = FileId::random().unwrap();
+    let old_version = VersionId::random().unwrap();
+    let old_bytes = b"the retained old version\n";
+    let old_sealed = seal_content(
+        &old_ring,
+        world.vault,
+        file,
+        old_version,
+        KeyEpoch::INITIAL,
+        old_bytes,
+    )
+    .unwrap();
+    let old_blob = old_sealed[0].0;
+    world
+        .store
+        .put_blob(world.vault, old_blob, &old_sealed[0].1)
+        .unwrap();
+    let old = Version {
+        version_id: old_version,
+        file_id: file,
+        key_epoch: KeyEpoch::INITIAL,
+        parent: None,
+        group: None,
+        content: Content::Chunks {
+            blobs: vec![old_blob],
+        },
+        metadata: String::new(),
+    };
+    assert!(matches!(
+        world
+            .store
+            .push(world.vault, a, &Push::new(vec![old]))
+            .unwrap(),
+        PushResult::Accepted { .. }
+    ));
+
+    let new_version = VersionId::random().unwrap();
+    let new_bytes = b"the current head\n";
+    let new_sealed =
+        seal_content(&new_ring, world.vault, file, new_version, epoch, new_bytes).unwrap();
+    let new_blob = new_sealed[0].0;
+    world
+        .store
+        .put_blob_for(world.vault, Some(a), new_blob, epoch, &new_sealed[0].1)
+        .unwrap();
+    let new = Version {
+        version_id: new_version,
+        file_id: file,
+        key_epoch: epoch,
+        parent: Some(old_version),
+        group: None,
+        content: Content::Chunks {
+            blobs: vec![new_blob],
+        },
+        metadata: String::new(),
+    };
+    assert!(matches!(
+        world
+            .store
+            .push(world.vault, a, &Push::new(vec![new]))
+            .unwrap(),
+        PushResult::Accepted { .. }
+    ));
+
+    let orphan = BlobId::of(b"orphan ciphertext");
+    world
+        .store
+        .put_blob(world.vault, orphan, b"orphan ciphertext")
+        .unwrap();
+    let report = world
+        .store
+        .collect_blobs(world.vault, epoch, std::time::Duration::ZERO)
+        .unwrap();
+    assert_eq!(report.deleted, 1);
+    assert_eq!(
+        world.store.get_blob(world.vault, old_blob).unwrap(),
+        old_sealed[0].1
+    );
+    assert!(world.store.get_blob(world.vault, orphan).is_err());
+}
+
+#[test]
+fn garbage_collection_racing_a_push_never_accepts_a_missing_blob() {
+    use std::sync::{Arc, Barrier, mpsc};
+
+    let world = Arc::new(World::new());
+    let (a, _) = world.device("Laptop");
+    let (b, _) = world.device("Phone");
+    let epoch = KeyEpoch::from_bytes([15; 16]);
+    assert_eq!(
+        publish(&world, a, epoch, wraps(&[a, b])),
+        EpochPublishResult::Accepted { epoch }
+    );
+
+    let blobs = seal_content(
+        &KeyRing::single(VaultKey::generate().unwrap()),
+        world.vault,
+        FileId::random().unwrap(),
+        VersionId::random().unwrap(),
+        KeyEpoch::INITIAL,
+        b"raced blob\\n",
+    )
+    .unwrap();
+    let blob = blobs[0].0;
+    world
+        .store
+        .put_blob(world.vault, blob, &blobs[0].1)
+        .unwrap();
+    let version = Version {
+        version_id: VersionId::random().unwrap(),
+        file_id: FileId::random().unwrap(),
+        key_epoch: KeyEpoch::INITIAL,
+        parent: None,
+        group: None,
+        content: Content::Chunks { blobs: vec![blob] },
+        metadata: String::new(),
+    };
+
+    let barrier = Arc::new(Barrier::new(2));
+    let (push_tx, push_rx) = mpsc::channel();
+    let (gc_tx, gc_rx) = mpsc::channel();
+    let push_world = Arc::clone(&world);
+    let push_barrier = Arc::clone(&barrier);
+    let pushed_version = version.clone();
+    std::thread::spawn(move || {
+        push_barrier.wait();
+        push_tx
+            .send(
+                push_world
+                    .store
+                    .push(push_world.vault, a, &Push::new(vec![pushed_version])),
+            )
+            .unwrap();
+    });
+    let gc_world = Arc::clone(&world);
+    let gc_barrier = Arc::clone(&barrier);
+    std::thread::spawn(move || {
+        gc_barrier.wait();
+        gc_tx
+            .send(
+                gc_world
+                    .store
+                    .collect_blobs(gc_world.vault, epoch, std::time::Duration::ZERO),
+            )
+            .unwrap();
+    });
+    let pushed = push_rx.recv().unwrap().unwrap();
+    let collected = gc_rx.recv().unwrap();
+    match pushed {
+        PushResult::Accepted { .. } => {
+            assert!(
+                world.store.get_blob(world.vault, blob).is_ok(),
+                "a visible version must keep its blob"
+            );
+            assert!(collected.is_err() || collected.unwrap().deleted == 0);
+        }
+        PushResult::MissingBlobs { blobs: missing } => {
+            assert_eq!(missing, vec![blob]);
+            world
+                .store
+                .put_blob(world.vault, blob, &blobs[0].1)
+                .unwrap();
+            assert!(matches!(
+                world
+                    .store
+                    .push(world.vault, a, &Push::new(vec![version]))
+                    .unwrap(),
+                PushResult::Accepted { .. }
+            ));
+            assert!(world.store.get_blob(world.vault, blob).is_ok());
+        }
+        other => panic!("unexpected push result: {other:?}"),
+    }
+}

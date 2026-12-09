@@ -24,8 +24,8 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{Stream, stream};
 use pkm_sync::{
-    BlobId, DeviceId, EpochPublish, KeyEpoch, Push, PushResult, VaultId, VersionId, WrappingKeys,
-    envelope::MAX_BLOB,
+    BlobId, DeviceId, EpochPublish, GcReport, KeyEpoch, Push, PushResult, VaultId, VersionId,
+    WrappingKeys, envelope::MAX_BLOB,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -103,6 +103,8 @@ pub struct Server {
     /// believed. Empty unless the operator names a reverse proxy.
     trusted_proxies: Vec<IpAddr>,
     pairing: PairingConfig,
+    /// Minimum quiet interval between epoch publishes. Tests set zero.
+    epoch_min_interval: Mutex<Duration>,
     rate: RateLimits,
     /// Set once the process is stopping: open long polls and event streams
     /// end at once, so a graceful shutdown does not wait for them.
@@ -157,9 +159,19 @@ impl Server {
                 .collect(),
             trusted_proxies,
             pairing,
+            epoch_min_interval: Mutex::new(Duration::from_secs(300)),
             rate: RateLimits::new(),
             stopping: tokio::sync::watch::Sender::new(false),
         })
+    }
+
+    /// Changes the minimum quiet interval between epoch publishes. This is
+    /// a test and deployment knob; the default is five minutes.
+    pub fn set_epoch_min_interval(&self, interval: Duration) {
+        *self
+            .epoch_min_interval
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = interval;
     }
 
     /// Like [`Server::new`], and browsers on `origins` (scheme, host, and
@@ -254,6 +266,10 @@ pub fn router(server: Arc<Server>) -> Router {
         .route(
             "/blobs/missing",
             post(missing_blobs).layer(DefaultBodyLimit::max(JSON_LIMIT)),
+        )
+        .route(
+            "/blobs/collect",
+            post(collect_blobs).layer(DefaultBodyLimit::max(JSON_LIMIT)),
         )
         .route(
             "/blobs/{blob}",
@@ -757,8 +773,12 @@ async fn publish_epoch(
         let (vault, device) = authorize(&server, &vault, &headers).await?;
         let publish: EpochPublish = serde_json::from_slice(&body)
             .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
+        let interval = *server
+            .epoch_min_interval
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let result = blocking(&server, move |store| {
-            store.publish_epoch(vault, device, &publish)
+            store.publish_epoch_limited(vault, device, &publish, interval)
         })
         .await?;
         Ok::<_, Response>(Json(result).into_response())
@@ -849,6 +869,7 @@ fn failure(failed: StoreError) -> Response {
         StoreError::Conflict => error(StatusCode::CONFLICT, "pairing_active"),
         StoreError::Gone => error_not_found(),
         StoreError::TooMany => error(StatusCode::TOO_MANY_REQUESTS, "too_many"),
+        StoreError::RateLimited(seconds) => epoch_rate_limited(seconds),
         StoreError::BadBlob => error(StatusCode::BAD_REQUEST, "bad_blob"),
         StoreError::InvalidEpoch => error(StatusCode::BAD_REQUEST, "invalid_epoch"),
         StoreError::Io(io)
@@ -863,6 +884,14 @@ fn failure(failed: StoreError) -> Response {
             error(StatusCode::INTERNAL_SERVER_ERROR, "storage")
         }
     }
+}
+
+fn epoch_rate_limited(seconds: u64) -> Response {
+    let mut response = error(StatusCode::TOO_MANY_REQUESTS, "epoch_rate_limited");
+    if let Ok(value) = HeaderValue::from_str(&seconds.max(1).to_string()) {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    response
 }
 
 fn error_not_found() -> Response {
@@ -1099,6 +1128,33 @@ struct BlobEntry {
 struct BlobQuery {
     #[serde(default)]
     epoch: KeyEpoch,
+}
+
+#[derive(Deserialize)]
+struct CollectRequest {
+    epoch: KeyEpoch,
+}
+
+async fn collect_blobs(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result = async {
+        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let request: CollectRequest = serde_json::from_slice(&body)
+            .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
+        let report: GcReport = blocking(&server, move |store| {
+            store.collect_blobs(vault, request.epoch, Duration::from_secs(3600))
+        })
+        .await?;
+        Ok::<_, Response>(Json(report).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
 }
 
 async fn missing_blobs(

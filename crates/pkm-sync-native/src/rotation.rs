@@ -30,6 +30,9 @@ pub struct RotationCheckpoint {
     #[serde(default)]
     pub completed: Vec<VersionId>,
     pub done: bool,
+    /// The cleanup request succeeded for this epoch.
+    #[serde(default)]
+    pub collected: bool,
 }
 
 /// What one run did. It deliberately has no key material.
@@ -360,12 +363,18 @@ async fn rotate_with<H: Http>(
                 key_hex: hex(&key),
                 completed: Vec::new(),
                 done: false,
+                collected: false,
             };
             save(store, &checkpoint)?;
             checkpoint
         }
     };
     if checkpoint.done {
+        if !checkpoint.collected {
+            transport.collect_blobs(checkpoint.epoch).await?;
+            checkpoint.collected = true;
+            save(store, &checkpoint)?;
+        }
         return Ok(RotationReport {
             epoch: checkpoint.epoch,
             rotated: 0,
@@ -440,6 +449,9 @@ async fn rotate_with<H: Http>(
         });
     }
     checkpoint.done = true;
+    save(store, &checkpoint)?;
+    transport.collect_blobs(checkpoint.epoch).await?;
+    checkpoint.collected = true;
     save(store, &checkpoint)?;
     Ok(RotationReport {
         epoch: checkpoint.epoch,
