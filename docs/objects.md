@@ -64,7 +64,7 @@ characters, or a leading/trailing space. `icon` is a short token such as
 `user` (default `file`). `folder` and `file_name` are vault-relative and may
 use variables; `file_name` defaults to `{{title}}`. `template` is a
 vault-relative `.md` path and is required. `base` is a vault-relative `.base`
-path and defaults to `<folder>/<name>.base`. No path may be absolute or
+path and defaults to `<name>.base` at the vault root. No path may be absolute or
 contain `.`, `..`, a hidden segment, or a backslash. `properties` are ordered,
 each key unique, each kind one of `text`, `number`, `date`, `checkbox`,
 `list`, or `link`; a `link` names a declared type in `target`; a `default`

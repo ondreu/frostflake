@@ -3869,6 +3869,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-objects"
+version = "0.1.0"
+dependencies = [
+ "pkm-template",
+ "serde",
+ "serde_json",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "pkm-pairing"
 version = "0.1.0"
 dependencies = [
@@ -3886,6 +3896,7 @@ dependencies = [
 name = "pkm-profile"
 version = "0.1.0"
 dependencies = [
+ "pkm-template",
  "serde",
  "serde_json",
 ]
@@ -4031,6 +4042,14 @@ dependencies = [
  "unicode-normalization",
  "unicode-properties",
  "yaml-rust2",
+]
+
+[[package]]
+name = "pkm-template"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
