@@ -115,6 +115,16 @@ export function browserHost(
       if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
       throw failed(result.error, messages[result.error]);
     },
+    async moveNote(path, revision, newPath) {
+      try {
+        await store.renameIf(path, newPath, revision);
+      } catch (error) {
+        throw failed("move_failed", `The note could not be moved: ${describe(error)}`);
+      }
+      onWrite();
+      const moved = await store.read(newPath);
+      return snapshot(newPath, moved.bytes, moved.revision);
+    },
     async blocks(source) {
       return core.blocks(source);
     },

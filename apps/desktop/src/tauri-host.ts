@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
+import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
 /** Whether the running build is Android; known once the platform is read (at start, before the editor). */
@@ -34,6 +35,26 @@ export const tauriHost: NoteHost = {
   },
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
+  async moveNote(path, revision, newPath) {
+    // The batch move, previewed then applied with its link updates, as the
+    // vault panel's move does; nothing is written when the preview refuses.
+    const request = (link_updates: LinkUpdate[]) => ({
+      batch_id: requestId(),
+      items: [item(path, { kind: "move", expected_revision: revision, new_path: newPath, link_updates })],
+    });
+    type Outcome = { status: string; reason?: string; link_updates?: LinkUpdate[] };
+    const refused = (reason: string | undefined) => ({
+      kind: "failed" as const, code: reason ?? "move_refused",
+      message: `The note could not be moved${reason ? `: ${reason}` : ""}.`,
+    });
+    const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: request([]) });
+    const plan = preview.items[0];
+    if (!plan || plan.status !== "would_apply") throw refused(plan?.reason);
+    const result = await invoke<{ items: Outcome[] }>("apply_batch", { request: request(plan.link_updates ?? []) });
+    const outcome = result.items[0];
+    if (!outcome || outcome.status !== "applied") throw refused(outcome?.reason);
+    return invoke<Snapshot>("read_note", { path: newPath });
+  },
   async planTransaction(source, steps) {
     try {
       return await invoke<Patch[]>("plan_transaction", { source, steps });

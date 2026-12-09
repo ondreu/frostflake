@@ -12,6 +12,7 @@ import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { DrawingView } from "./excalidraw-view";
 import { Icon } from "./icons";
+import { InboxDetails, InboxNav, InboxSummary, InboxView, type InboxNote } from "./inbox-view";
 import { MobileSearch, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
 import { Shell } from "./shell";
@@ -107,6 +108,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   const [graphOn, setGraphOn] = useState(false);
   /** Whether the Tasks view is shown instead of the note. */
   const [tasksOn, setTasksOn] = useState(false);
+  /** Whether the Inbox view is shown instead of the note. */
+  const [inboxOn, setInboxOn] = useState(false);
+  /** The capture selected in the Inbox view, shown in the context panel. */
+  const [inboxSelected, setInboxSelected] = useState<InboxNote | null>(null);
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   const [note, setNote] = useState<Snapshot>();
@@ -183,6 +188,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   async function openPath(nextPath: string, at?: Anchor) {
     setGraphOn(false);
     setTasksOn(false);
+    setInboxOn(false);
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
     const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
     if (hash && !at) {
@@ -269,8 +275,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   openPathRef.current = openPath;
   useEffect(() => onShare?.((path) => void openPathRef.current(path)), [onShare]);
 
-  /** Whether the graph or the Tasks view replaces the note. */
-  const overlay = graphOn || tasksOn;
+  /** Whether the graph, the Tasks view, or the Inbox view replaces the note. */
+  const overlay = graphOn || tasksOn || inboxOn;
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
   const shownAttachment = attachment && !base && !overlay ? attachment : null;
   const context: PanelContext = {
@@ -314,10 +320,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       mobileDock={phoneDock}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
-      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks"
+      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox"
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
         : shownAttachment ? baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : null)}
+      mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : null)}
       mobilePanels={phonePanels}
       top={(
         <div className="brand">
@@ -338,15 +344,17 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
             <QuickSwitcher host={host} recent={recent} onClose={() => setSwitching(false)}
               onOpen={(next) => void openPath(next)} />
           )}
+          <InboxNav host={host} refresh={filesVersion} current={inboxOn}
+            onOpen={() => { setBase(null); setGraphOn(false); setTasksOn(false); setInboxOn(true); }} />
           {tasks.enabled && (
             <button type="button" className="row tasks-open" aria-current={tasksOn}
-              onClick={() => { setBase(null); setGraphOn(false); setTasksOn(true); void tasks.reload(); }}>
+              onClick={() => { setBase(null); setGraphOn(false); setInboxOn(false); setTasksOn(true); void tasks.reload(); }}>
               <Icon name="tasks" /><span>Tasks</span>
               {tasks.tasks && <em className="count" aria-label={`${openCount(tasks.tasks)} open`}>{openCount(tasks.tasks)}</em>}
             </button>
           )}
           <BasesNav host={host} current={base} refresh={filesVersion}
-            onTarget={(next) => { setGraphOn(false); setTasksOn(false); setBase(next); }} />
+            onTarget={(next) => { setGraphOn(false); setTasksOn(false); setInboxOn(false); setBase(next); }} />
           <Explorer host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             open={(next) => void openPath(next)} />
           {recent.length > 0 && (
@@ -363,7 +371,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           )}
           {sidebar?.(context)}
           <button type="button" className="row graph-open" aria-current={graphOn}
-            onClick={() => { setBase(null); setTasksOn(false); setGraphOn(true); }}>
+            onClick={() => { setBase(null); setTasksOn(false); setInboxOn(false); setGraphOn(true); }}>
             <Icon name="graph" /><span>Graph</span>
           </button>
         </>
@@ -375,6 +383,9 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           )}
           {tasksOn && !graphOn && (
             <span className="row" aria-current="true"><Icon name="tasks" /><span>Tasks</span></span>
+          )}
+          {inboxOn && !graphOn && (
+            <span className="row" aria-current="true"><Icon name="inbox" /><span>Inbox</span></span>
           )}
           {base && !overlay && (
             <span className="row" aria-current="true">
@@ -419,6 +430,12 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
               busy={tasks.pending !== null} onStatus={(status) => void tasks.setStatus(tasks.selected!, status)}
               onOpen={() => void openPath(tasks.selected!.path, { byte: tasks.selected!.start_byte })} />
           )}
+          {inboxOn && inboxSelected && (
+            <InboxDetails host={host} note={inboxSelected} canWrite={canWrite}
+              onOpen={(path) => void openPath(path)}
+              onProcessed={() => setFilesVersion((version) => version + 1)} />
+          )}
+          {inboxOn && !inboxSelected && <InboxSummary />}
           {panels?.(context)}
         </>
       )}
@@ -430,6 +447,13 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       {tasksOn && !graphOn && (
         <TasksView state={tasks} canWrite={canWrite}
           onOpen={(task) => void openPath(task.path, { byte: task.start_byte })} />
+      )}
+      {inboxOn && !graphOn && (
+        <InboxView host={host} canWrite={canWrite} refresh={filesVersion}
+          selectedPath={inboxSelected?.path ?? null}
+          onSelect={setInboxSelected}
+          onOpen={(path) => void openPath(path)}
+          onProcessed={() => setFilesVersion((version) => version + 1)} />
       )}
       {graphOn && (
         <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
