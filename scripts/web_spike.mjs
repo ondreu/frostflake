@@ -321,6 +321,7 @@ async function scenario(kind, url, workspace) {
 
   // Every note renders in the live preview without writing anything.
   for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path, "preview");
+  await openNote(page, "Research/Café sources.md", "preview");
   assert.equal(await page.locator('.preview [data-unit="frontmatter"]').count(), 1, "the survey's properties card");
   const stored = await exportStore(page);
   assert.deepEqual(Object.keys(stored), Object.keys(fixture).sort());
