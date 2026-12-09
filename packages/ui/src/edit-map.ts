@@ -377,7 +377,14 @@ export function fenceBody(
   const bodyStart = firstLf + 1;
   const lastLine = decode(bytes, lastLf + 1, ce);
   const closed = /^\s*(`{3,}|~{3,})\s*$/.test(lastLine);
-  if (closed) return { start: bodyStart, end: lastLf + 1, info, closed: true };
+  if (closed) {
+    // The body ends before the line break that precedes the closing fence:
+    // that break belongs to the fence, as in the preview, so typing at the
+    // end of the code goes before it and no empty last line shows.
+    if (lastLf <= firstLf) return { start: bodyStart, end: bodyStart, info, closed: true };
+    const end = bytes[lastLf - 1] === 0x0d ? lastLf - 1 : lastLf;
+    return { start: bodyStart, end: Math.max(bodyStart, end), info, closed: true };
+  }
   return { start: bodyStart, end: ce, info, closed: false };
 }
 

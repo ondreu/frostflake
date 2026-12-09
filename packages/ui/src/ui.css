@@ -725,6 +725,8 @@ figure.mermaid {
 
 /* HTML embeds (```artefact): a sandboxed frame at a fixed height. */
 .artefact-tools, .table-tools { display: flex; justify-content: flex-end; padding: 6px 12px 0; }
+.table-tools { flex-wrap: wrap; gap: 4px; }
+.table-tools button { white-space: nowrap; }
 .artefact-frame { display: block; width: 100%; height: 320px; border: 0; background: var(--panel); }
 
 /* Full screen: an overlay for an artefact frame or a Markdown table. */

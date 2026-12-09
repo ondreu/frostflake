@@ -327,14 +327,20 @@ try {
   // Typing in the live preview (units from the core's note_blocks command)
   // writes one byte patch: the BOM, CRLF, and every other byte stay.
   await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
-  await window.until("return document.querySelector(\"textarea[aria-label='Edit Markdown']\") !== null");
-  const unitField = await window.css("textarea[aria-label='Edit Markdown']");
-  await window.run("arguments[0].setSelectionRange(arguments[0].value.length, arguments[0].value.length)", { [ELEMENT]: unitField });
+  // The Tiptap editor: caret at the end of the paragraph's text, then type.
+  await window.run(`
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".preview .unit[data-unit='paragraph'] p"));
+    range.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    return true`);
+  await window.until("return document.activeElement?.closest(\"[aria-label='Note text']\") != null");
+  const unitField = await window.css(".preview .ProseMirror");
   await window.type(unitField, " Then lunch.");
   await window.type(unitField, ESCAPE);
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
-  await window.until("return document.querySelector('p.status').textContent === 'Saved.'"
-    + " && !document.querySelector(\"textarea[aria-label='Edit Markdown']\")");
+  await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
 
   await sourceView(window);

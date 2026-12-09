@@ -1087,6 +1087,7 @@ parses Markdown and never edits a string other than through patches.
    9, 2026** (branch `claude/editor-transactions`; see **Slice 3 record**
    below).
 4. Build the Tiptap node views on the units payload and the property form.
+   **Built December 9, 2026** (see **Slice 4 record** below).
 5. Wire undo/redo, IME, and cross-unit selections at the editor layer, then
    measure p95 keystroke latency end to end.
 
@@ -1174,4 +1175,126 @@ Decisions made without the user (each with its alternative):
     units containing `![`) to find cells and embeds. Alternative: let the
     host pass its cached `Parsed`. This is a follow-up if table typing
     shows up in the slice 5 latency measurement.
+
+### Slice 4 record (December 9, 2026)
+
+Built: the live preview's editing surface is a Tiptap (ProseMirror) editor
+built from the units payload; nothing parses Markdown in TypeScript.
+
+- `packages/ui/src/edit-map.ts` (pure, 53 tests): aligns each inline node's
+  text with its raw bytes and gives every editor position two bytes (`left`,
+  the end of the character before it; `right`, the start of the one after it;
+  they differ where markup lies between them), records the byte ranges of
+  `strong`/`em`/`del`/`mark`/`link`/`code` nodes, maps inserted and deleted
+  editor ranges to bytes, and plans the editor's changes as `Step`s. Also
+  `utf16At`/`byteAt` (TypeScript mirrors of `utf16_at`/`byte_at`), Enter,
+  join, new-paragraph, table cell and table structure steps.
+- `packages/ui/src/rich-editor.tsx`: the editor, lazy-loaded behind
+  `Preview` (`preview.tsx` is now a `Suspense` wrapper). Node types:
+  `textUnit` (paragraph, heading, list item with its task box, list
+  paragraph, quote; a DOM node view with the old markup), `codeUnit`
+  (non-special fences, edited as plain text), `atomUnit` (tables as a grid,
+  Mermaid, artefact and other special fences, indented code, HTML, references,
+  rules, and any unknown kind shown as its text; React node views reusing
+  `preview-parts.tsx`), `inlineAtom` (wikilinks, embeds, images, tags, fields,
+  comments, hard breaks), and the marks above.
+- `packages/ui/src/preview-parts.tsx`: the renderers moved out of
+  `preview.tsx` for reuse as node views; tables gained Add row, Add column,
+  Remove row and Remove column.
+- Frontmatter is not in the editor's document: the property form sits above
+  it, as before, and writes through `planPropertyEdit`.
+
+Write path. Keystrokes change the editor's document locally. A save (700 ms
+after the last change, on Escape, blur, page hide and unmount, never during
+IME composition) diffs each changed unit's text and marks against its base
+(a Myers diff over character and mark), plans each change with the unit's map
+(`planUnit`), sends all steps through one `planTransaction`, and writes them
+with one `editNote({ path, revision, patches })`. After the write the editor
+reads the units of the saved source with `blocks` and replaces only the
+top-level nodes that differ (common prefix and suffix by node equality; node
+attributes hold no byte positions, so an edit does not redraw the units after
+it and embeds and diagrams below it do not reload). A unit the user kept
+typing in during the save keeps its node; its map is rebased over the saved
+changes (`rebaseMap`). The windowed reparse has no host export yet, so the
+units come from a full `blocks` call; the node replacement is already
+windowed by the prefix and suffix comparison.
+
+Decisions made without the user (each with its alternative):
+
+1. **Diff at save time, not a host call per transaction.** Mapping each
+   ProseMirror transaction through the host would cost two round trips per
+   keystroke (plan and units) and stall typing and composition. The editor
+   keeps the base text and map per unit and diffs at save time, mark-aware so
+   typing bold next to plain text lands inside the right delimiters.
+   Alternative: plan each transaction immediately and fold the patches before
+   the write.
+2. **Enter is a text insertion in one unit; Backspace and Delete joins are one
+   transaction with a step per unit.** Enter inserts `\n\n` (a list item:
+   `\n` and the item's prefix with the next number and an empty task box; a
+   quote: `\n> `) at the caret and saves at once; the core's reparse splits
+   the unit, and the caret is placed by byte in the new unit. A join is one
+   `plan_transaction` with one step per unit touched: the previous unit's line
+   ending, every blank unit between, and the current unit's prefix (`# `,
+   `- [ ] `), applied atomically by one `editNote`. Chosen over replacing the
+   combined range because every step stays inside its own unit's hash check, so
+   a unit changed elsewhere is refused (`stale_unit`) rather than overwritten,
+   and no unit's content bytes are sent back. A join with a non-text unit
+   (table, fence) only removes the current unit's prefix.
+3. **A new paragraph is local until typed in.** Markdown has no empty
+   paragraph, so Enter at the end of a paragraph, heading or quote (and Add
+   text) adds a pending node that is not in the bytes; its text is written
+   through a step on the unit before it, with the blank lines it needs. In an
+   empty or frontmatter-only note no editable unit holds that point, and the
+   text is one end-of-note insertion patch (still one `editNote`).
+4. **UTF-16↔byte mapping in TypeScript.** `utf16At`/`byteAt` mirror the Rust
+   helpers (CRLF one position, surrogate pairs two, refusing splits); a host
+   call per mapping would be per keystroke. The core re-validates every step
+   (`invalid_offset`).
+5. **Inline text is aligned, never re-derived.** The core's text nodes differ
+   from their bytes (an escape shows its character, a soft break shows a
+   space, a quote line's `> ` is dropped); the editor aligns them with the
+   raw bytes, character by character. A node that cannot be aligned shows
+   read-only instead of being guessed at. Deleting all of a bold run's text
+   also deletes its delimiters; deleting a soft break in a quote also deletes
+   the next line's `> `.
+6. **Cross-block edits are refused for now** (a selection spanning units, a
+   block deleted as a whole, typing over a table): a ProseMirror filter lets
+   through only inline changes inside one text or code unit, and the status
+   says "Edit one block at a time for now." Paste inserts plain text; a
+   pasted line break becomes a new unit after the save. Drag and drop is off.
+7. **Table cells** are `plan_unit_edit` steps over the cell's trimmed range
+   (an empty cell: after its first space, so `|  |` becomes `| 1 |`); the
+   core escapes pipes. Row and column changes replace the whole table unit.
+   Queued table edits find the table by its hash, else the table at the same
+   start: a cell's own save in the queue changes the table's hash before the
+   grid redraws (a bug found by the browser scenario; the regression test
+   holds the first save until the second cell is committed).
+
+Error handling (texts as before): `stale_unit` from planning and a revision
+`conflict` from the write both re-read the note, find each unsaved unit by
+hash (`findUnit`) and shift its map; when all are found the save is retried
+once, else the missing units' text goes to the "Your text was not saved"
+banner with "This part of the note changed elsewhere, so your edit was not
+saved. The latest version is shown; your text is below." A change arriving
+from outside is handled the same way without a write. `recovery_required`,
+other write errors, and an edit that cannot be mapped (`invalid_offset`,
+`overlap`, an inserted atom) also keep the text in the banner. Task boxes,
+cells and table structure re-read on a conflict and ask the user to repeat
+the change, as before. Read-only hosts render the same nodes without
+editing.
+
+Known limits (slice 5 or later): no undo/redo (Ctrl+Z does nothing yet);
+Enter inside a bold or linked run splits it at the bytes, leaving its
+delimiters literal; Enter in a quote continues the same quote paragraph;
+removing a table column next to an empty cell leaves one extra space; the
+keystroke latency end to end is not measured yet.
+
+Bundle (`vite build`, apps/web): the editor is its own lazy chunk,
+`rich-editor-*.js`, 408.69 kB (132.44 kB gzip), loaded when a note first opens in Preview. The shared UI chunk went from 426.46 kB
+(136.21 kB gzip) to 349.46 kB (110.03 kB gzip), because the preview renderers moved into
+the editor chunk. All JavaScript together (gzip -9 of every chunk): 484,026 bytes before,
+593,517 after, so Tiptap, ProseMirror and the editor add about 109 KB gzip,
+under the 150 KB line; the editor is lazy-loaded anyway, which keeps it off
+the start path and shrinks the shared chunk. The WASM modules are
+unchanged.
 
