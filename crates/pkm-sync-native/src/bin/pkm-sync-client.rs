@@ -2,20 +2,21 @@
 //!
 //!   pkm-sync-client new-key KEY_FILE
 //!   pkm-sync-client kit-key KIT_FILE
-//!   pkm-sync-client join ADDRESS CODE NAME
+//!   pkm-sync-client join ADDRESS CODE NAME [--ca-file PEM]
 //!   pkm-sync-client rotate --state DIR --server URL --vault-id ID
 //!       --token-file FILE --key-file FILE [--ca-file PEM]
 //!   pkm-sync-client add-session --state DIR --server URL --vault-id ID
-//!       --token-file FILE --key-file FILE [--lease-seconds N]
-//!       [--read-only yes] [--bootstrap-file FILE]
+//!       --token-file FILE --key-file FILE [--ca-file PEM]
+//!       [--lease-seconds N] [--read-only yes] [--bootstrap-file FILE]
 //!   pkm-sync-client remove-device --server URL --vault-id ID
-//!       --token-file FILE --device ID
+//!       --token-file FILE --device ID [--ca-file PEM]
 //!   pkm-sync-client VAULT --state DIR --server URL --vault-id ID
 //!       --token-file FILE --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]
 //!
 //! Each round prints one JSON line with what it did. KEY_FILE holds the
 //! vault key as 64 hex digits and TOKEN_FILE the device token; both must be
-//! private (mode 0600 on Unix).
+//! private (mode 0600 on Unix). A `--ca-file` PEM is added to the public
+//! roots for a private CA; when it is absent, `SSL_CERT_FILE` is used.
 
 use std::{
     path::{Path, PathBuf},
@@ -37,12 +38,12 @@ fn usage() -> ExitCode {
     eprintln!(
         "usage: pkm-sync-client new-key KEY_FILE\n       \
          pkm-sync-client kit-key KIT_FILE\n       \
-         pkm-sync-client join ADDRESS CODE NAME\n       \
+         pkm-sync-client join ADDRESS CODE NAME [--ca-file PEM]\n       \
          pkm-sync-client rotate --state DIR --server URL --vault-id ID \
          --token-file FILE --key-file FILE [--ca-file PEM]\n       \
          pkm-sync-client add-session --state DIR --server URL --vault-id ID --token-file FILE \
-         --key-file FILE [--lease-seconds N] [--read-only yes] [--bootstrap-file FILE]\n       \
-         pkm-sync-client remove-device --server URL --vault-id ID --token-file FILE --device ID\n       \
+         --key-file FILE [--ca-file PEM] [--lease-seconds N] [--read-only yes] [--bootstrap-file FILE]\n       \
+         pkm-sync-client remove-device --server URL --vault-id ID --token-file FILE --device ID [--ca-file PEM]\n       \
          pkm-sync-client VAULT --state DIR --server URL --vault-id ID --token-file FILE \
          --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]"
     );
@@ -95,10 +96,9 @@ fn options(arguments: &[String]) -> Result<Options, String> {
         token: read_private(Path::new(&take("--token-file")?))?,
         key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
         device: take("--device")?,
-        ca_pem: match values.remove("--ca-file") {
-            Some(path) => Some(std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?),
-            None => None,
-        },
+        ca_pem: pkm_sync_native::ca_pem_from_path(
+            values.remove("--ca-file").as_deref().map(Path::new),
+        )?,
         max_file_bytes: match values.remove("--max-file-mb") {
             None => Some(pkm_sync_native::DEFAULT_MAX_FILE_BYTES),
             Some(text) => match text.parse::<u64>().map_err(|_| "invalid --max-file-mb")? {
@@ -148,10 +148,9 @@ fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
             .map_err(|_| "invalid --vault-id")?,
         token: read_private(Path::new(&take("--token-file")?))?,
         key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
-        ca_pem: match values.remove("--ca-file") {
-            Some(path) => Some(std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?),
-            None => None,
-        },
+        ca_pem: pkm_sync_native::ca_pem_from_path(
+            values.remove("--ca-file").as_deref().map(Path::new),
+        )?,
     };
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
@@ -189,7 +188,7 @@ fn rotate_main(arguments: &[String]) -> ExitCode {
     ) {
         Ok(transport) => transport,
         Err(message) => {
-            eprintln!("pkm-sync-client: --ca-file: {message}");
+            eprintln!("pkm-sync-client: {message}");
             return ExitCode::FAILURE;
         }
     };
@@ -225,6 +224,43 @@ fn flags(arguments: &[String]) -> Result<std::collections::BTreeMap<String, Stri
     Ok(values)
 }
 
+fn join_main(arguments: &[String]) -> Result<(), String> {
+    let mut positional = Vec::new();
+    let mut ca_path = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--ca-file" {
+            ca_path = Some(PathBuf::from(rest.next().ok_or("--ca-file needs a value")?));
+        } else if argument.starts_with("--") {
+            return Err(format!("unknown option {argument}"));
+        } else {
+            positional.push(argument.clone());
+        }
+    }
+    if positional.len() != 3 {
+        return Err("join needs ADDRESS CODE NAME".into());
+    }
+    let ca = pkm_sync_native::ca_pem_from_path(ca_path.as_deref())?;
+    let credentials = pkm_sync_native::setup::join_with_ca(
+        &positional[0],
+        &positional[1],
+        &positional[2],
+        ca.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
+    let key: String = credentials
+        .key
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    println!("server={}", credentials.server);
+    println!("vault_id={}", credentials.vault_id);
+    println!("token={}", credentials.token);
+    println!("key={key}");
+    Ok(())
+}
+
 /// Approves one web session as a member, as the phone does: opens a slot,
 /// prints `code=` and `join_url=`, waits for a session request, approves it
 /// with the lease and bootstrap, and prints `approved name=...`. A device
@@ -241,6 +277,8 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
         .map_err(|_| "invalid --vault-id")?;
     let token = read_private(Path::new(&take("--token-file")?))?;
     let key = parse_key(&read_private(Path::new(&take("--key-file")?))?)?;
+    let ca =
+        pkm_sync_native::ca_pem_from_path(values.remove("--ca-file").as_deref().map(Path::new))?;
     let lease_seconds = values
         .remove("--lease-seconds")
         .map(|text| text.parse::<u64>().map_err(|_| "invalid --lease-seconds"))
@@ -258,12 +296,18 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
         return Err(format!("unknown option {flag}"));
     }
     let wrapping = state.wrapping_key().map_err(|error| error.to_string())?;
-    let transport = http_transport(&server, vault, &token, None)?;
+    let transport = http_transport(&server, vault, &token, ca.as_deref())?;
     block_on(transport.register_wrapping(&wrapping.public_hex()))
         .map_err(|error| error.to_string())?;
-    let (host, offer) =
-        pkm_sync_native::setup::open_pairing(&server, vault, &token, &key, Some(wrapping))
-            .map_err(|error| error.to_string())?;
+    let (host, offer) = pkm_sync_native::setup::open_pairing_with_ca(
+        &server,
+        vault,
+        &token,
+        &key,
+        Some(wrapping),
+        ca.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
     let mut out = std::io::stdout();
     let _ = writeln!(out, "code={}", offer.code);
     let _ = writeln!(out, "join_url={}", offer.join_url);
@@ -309,7 +353,9 @@ fn remove_device_main(arguments: &[String]) -> Result<(), String> {
         .map_err(|_| "invalid --vault-id")?;
     let token = read_private(Path::new(&take("--token-file")?))?;
     let device = take("--device")?.parse().map_err(|_| "invalid --device")?;
-    pkm_sync_native::setup::revoke(&server, vault, &token, device)
+    let ca =
+        pkm_sync_native::ca_pem_from_path(values.remove("--ca-file").as_deref().map(Path::new))?;
+    pkm_sync_native::setup::revoke_with_ca(&server, vault, &token, device, ca.as_deref())
         .map_err(|error| error.to_string())
 }
 
@@ -335,6 +381,17 @@ fn main() -> ExitCode {
         && command == "rotate"
     {
         return rotate_main(rest);
+    }
+    if let Some((command, rest)) = arguments.split_first()
+        && command == "join"
+    {
+        return match join_main(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("pkm-sync-client: {message}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let [command, path] = arguments.as_slice()
         && command == "new-key"
@@ -373,29 +430,6 @@ fn main() -> ExitCode {
         println!("{key}");
         return ExitCode::SUCCESS;
     }
-    if let [command, address, code, name] = arguments.as_slice()
-        && command == "join"
-    {
-        return match pkm_sync_native::setup::join(address, code, name) {
-            Ok(credentials) => {
-                let key: String = credentials
-                    .key
-                    .as_bytes()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect();
-                println!("server={}", credentials.server);
-                println!("vault_id={}", credentials.vault_id);
-                println!("token={}", credentials.token);
-                println!("key={key}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("pkm-sync-client: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
     let options = match options(&arguments) {
         Ok(options) => options,
         Err(message) => {
@@ -425,7 +459,7 @@ fn main() -> ExitCode {
     ) {
         Ok(transport) => transport,
         Err(message) => {
-            eprintln!("pkm-sync-client: --ca-file: {message}");
+            eprintln!("pkm-sync-client: {message}");
             return ExitCode::FAILURE;
         }
     };

@@ -100,13 +100,7 @@ impl SyncConfig {
                 ),
             },
             ca_pem: match file.ca_file {
-                Some(ca) => {
-                    let ca = resolve(ca);
-                    let pem =
-                        std::fs::read(&ca).map_err(|error| format!("{}: {error}", ca.display()))?;
-                    crate::parse_ca(&pem).map_err(|error| format!("{}: {error}", ca.display()))?;
-                    Some(pem)
-                }
+                Some(ca) => Some(crate::ca_pem_from_file(&resolve(ca))?),
                 None => None,
             },
         })

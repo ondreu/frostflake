@@ -52,9 +52,8 @@ pub struct UreqHttp {
 pub type HttpTransport = ApiTransport<UreqHttp>;
 
 impl UreqHttp {
-    /// HTTPS trusts the public web roots, or only the certificate
-    /// authorities in `roots` when given, such as a self-hosted server's
-    /// private CA.
+    /// HTTPS trusts the public web roots; `roots` adds certificate
+    /// authorities on top of them, such as a self-hosted server's private CA.
     pub fn new(roots: Option<Vec<ureq::tls::Certificate<'static>>>) -> Self {
         let mut config = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -73,14 +72,14 @@ impl UreqHttp {
 }
 
 /// The transport for `server` (such as `https://sync.example.internal`),
-/// trusting only the certificate authorities in `ca_pem` (PEM) when given.
+/// adding the certificate authorities in `ca_pem` (PEM) to the public roots.
 pub fn http_transport(
     server: &str,
     vault: VaultId,
     token: &str,
     ca_pem: Option<&[u8]>,
 ) -> Result<HttpTransport, String> {
-    let roots = ca_pem.map(parse_ca).transpose()?;
+    let roots = trusted_roots(ca_pem)?;
     Ok(ApiTransport::new(
         UreqHttp::new(roots),
         server,
@@ -131,6 +130,61 @@ pub fn parse_ca(pem: &[u8]) -> Result<Vec<ureq::tls::Certificate<'static>>, Stri
         return Err("the CA file holds no certificate".into());
     }
     Ok(certificates)
+}
+
+/// Reads and validates a PEM CA file. Errors name the file and never include
+/// certificate contents.
+pub fn ca_pem_from_file(path: &Path) -> Result<Vec<u8>, String> {
+    let pem = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    parse_ca(&pem).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(pem)
+}
+
+/// The CA source for the client: an explicit file, or `SSL_CERT_FILE` when no
+/// explicit file is given. `None` keeps the normal public roots.
+pub fn ca_pem_from_path(path: Option<&Path>) -> Result<Option<Vec<u8>>, String> {
+    if let Some(path) = path {
+        return ca_pem_from_file(path).map(Some);
+    }
+    if let Some(path) = std::env::var_os("SSL_CERT_FILE")
+        && !path.is_empty()
+    {
+        return ca_pem_from_file(Path::new(&path)).map(Some);
+    }
+    Ok(None)
+}
+
+/// The public roots plus any private CA certificates. `None` means the
+/// normal ureq public roots.
+pub fn trusted_roots(
+    ca_pem: Option<&[u8]>,
+) -> Result<Option<Vec<ureq::tls::Certificate<'static>>>, String> {
+    let Some(pem) = ca_pem else {
+        return Ok(None);
+    };
+    let mut roots = Vec::with_capacity(webpki_root_certs::TLS_SERVER_ROOT_CERTS.len());
+    for certificate in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+        roots.push(ureq::tls::Certificate::from_der(certificate.as_ref()).to_owned());
+    }
+    roots.extend(parse_ca(pem)?);
+    Ok(Some(roots))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_invalid_ca_file_names_the_file_and_hides_its_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ca.pem");
+        let secret = "-----BEGIN CERTIFICATE-----\nnot a certificate\n-----END CERTIFICATE-----";
+        std::fs::write(&path, secret).unwrap();
+        let error = ca_pem_from_file(&path).unwrap_err();
+        assert!(error.contains("ca.pem"), "{error}");
+        assert!(error.to_lowercase().contains("pem"), "{error}");
+        assert!(!error.contains("not a certificate"), "{error}");
+    }
 }
 
 // ----- State store -----

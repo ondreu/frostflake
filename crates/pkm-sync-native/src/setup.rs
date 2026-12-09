@@ -129,15 +129,22 @@ struct Client {
 }
 
 impl Client {
-    fn new(base: &str) -> Result<Self, SetupError> {
+    fn new_with_ca(base: &str, ca_pem: Option<&[u8]>) -> Result<Self, SetupError> {
         let base = clean_base(base)?;
+        let roots = crate::trusted_roots(ca_pem).map_err(|_| SetupError::Unreachable)?;
+        let mut config = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(REQUEST_TIMEOUT));
+        if let Some(roots) = roots {
+            config = config.tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .root_certs(ureq::tls::RootCerts::Specific(Arc::new(roots)))
+                    .build(),
+            );
+        }
         Ok(Self {
             base,
-            agent: Agent::config_builder()
-                .http_status_as_error(false)
-                .timeout_global(Some(REQUEST_TIMEOUT))
-                .build()
-                .new_agent(),
+            agent: config.build().new_agent(),
         })
     }
 
@@ -251,6 +258,24 @@ pub fn first_device(
     )
 }
 
+/// Like [`first_device`], trusting an additional private CA.
+pub fn first_device_with_ca(
+    server: &str,
+    setup_code: &str,
+    device_name: &str,
+    kit: &RecoveryKit,
+    ca_pem: Option<&[u8]>,
+) -> Result<ServerCredentials, SetupError> {
+    first_device_with_key_ca(
+        server,
+        setup_code,
+        device_name,
+        kit.server_content_key(""),
+        Some(kit.recovery_public("")),
+        ca_pem,
+    )
+}
+
 /// Like [`first_device`], for a caller that already holds the server content
 /// key (for example a device that joined earlier). `recovery_public` is the
 /// kit's X25519 recovery public key, if this setup has the kit.
@@ -261,7 +286,19 @@ pub fn first_device_with_key(
     key: [u8; 32],
     recovery_public: Option<String>,
 ) -> Result<ServerCredentials, SetupError> {
-    let client = Client::new(server)?;
+    first_device_with_key_ca(server, setup_code, device_name, key, recovery_public, None)
+}
+
+/// Like [`first_device_with_key`], trusting an additional private CA.
+pub fn first_device_with_key_ca(
+    server: &str,
+    setup_code: &str,
+    device_name: &str,
+    key: [u8; 32],
+    recovery_public: Option<String>,
+    ca_pem: Option<&[u8]>,
+) -> Result<ServerCredentials, SetupError> {
+    let client = Client::new_with_ca(server, ca_pem)?;
     let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
     let state = SetupState::claim(server, setup_code, device_name, key, recovery_public)
         .map_err(core_error)?;
@@ -285,7 +322,19 @@ pub fn open_pairing(
     key: &VaultKey,
     wrapping: Option<WrappingKey>,
 ) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
-    let client = Client::new(server)?;
+    open_pairing_with_ca(server, vault, token, key, wrapping, None)
+}
+
+/// Like [`open_pairing`], trusting an additional private CA.
+pub fn open_pairing_with_ca(
+    server: &str,
+    vault: VaultId,
+    token: &str,
+    key: &VaultKey,
+    wrapping: Option<WrappingKey>,
+    ca_pem: Option<&[u8]>,
+) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
+    let client = Client::new_with_ca(server, ca_pem)?;
     let mut state = SetupState::add(
         server,
         vault,
@@ -663,8 +712,18 @@ pub fn join_session(
     code: &str,
     device_name: &str,
 ) -> Result<ServerCredentials, SetupError> {
+    join_session_with_ca(input, code, device_name, None)
+}
+
+/// Like [`join_session`], trusting an additional private CA.
+pub fn join_session_with_ca(
+    input: &str,
+    code: &str,
+    device_name: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<ServerCredentials, SetupError> {
     let (base, _) = split_address(input)?;
-    let client = Client::new(&base)?;
+    let client = Client::new_with_ca(&base, ca_pem)?;
     let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
     let state = SetupState::join_session(input, code, device_name, wrapping_key.public_hex())
         .map_err(core_error)?;
@@ -678,8 +737,18 @@ pub fn join_session(
 /// exactly one slot is active. The code is typed by the user; it is never
 /// logged or put in an error.
 pub fn join(input: &str, code: &str, device_name: &str) -> Result<ServerCredentials, SetupError> {
+    join_with_ca(input, code, device_name, None)
+}
+
+/// Like [`join`], trusting an additional private CA.
+pub fn join_with_ca(
+    input: &str,
+    code: &str,
+    device_name: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<ServerCredentials, SetupError> {
     let (base, _) = split_address(input)?;
-    let client = Client::new(&base)?;
+    let client = Client::new_with_ca(&base, ca_pem)?;
     let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
     let state = SetupState::join_with_public(input, code, device_name, wrapping_key.public_hex())
         .map_err(core_error)?;
@@ -698,7 +767,17 @@ fn now_seconds() -> u64 {
 
 /// The server's device list for Settings → Sync.
 pub fn devices(server: &str, vault: VaultId, token: &str) -> Result<Vec<DeviceInfo>, SetupError> {
-    let client = Client::new(server)?;
+    devices_with_ca(server, vault, token, None)
+}
+
+/// Like [`devices`], trusting an additional private CA.
+pub fn devices_with_ca(
+    server: &str,
+    vault: VaultId,
+    token: &str,
+    ca_pem: Option<&[u8]>,
+) -> Result<Vec<DeviceInfo>, SetupError> {
+    let client = Client::new_with_ca(server, ca_pem)?;
     let state = SetupState::devices(server, vault, token).map_err(core_error)?;
     match drive(state, &client)? {
         SetupResult::Devices(list) => Ok(list.into_iter().map(device_info).collect()),
@@ -720,7 +799,18 @@ pub fn revoke(
     token: &str,
     device: DeviceId,
 ) -> Result<(), SetupError> {
-    let client = Client::new(server)?;
+    revoke_with_ca(server, vault, token, device, None)
+}
+
+/// Like [`revoke`], trusting an additional private CA.
+pub fn revoke_with_ca(
+    server: &str,
+    vault: VaultId,
+    token: &str,
+    device: DeviceId,
+    ca_pem: Option<&[u8]>,
+) -> Result<(), SetupError> {
+    let client = Client::new_with_ca(server, ca_pem)?;
     let state = SetupState::remove(server, vault, token, device).map_err(core_error)?;
     match drive(state, &client)? {
         SetupResult::Removed => Ok(()),

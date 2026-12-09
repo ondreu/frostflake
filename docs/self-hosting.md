@@ -224,12 +224,26 @@ device and give that copy as the client's CA file:
 docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > caddy-root.crt
 ```
 
-Devices that do not trust it fail with `invalid peer certificate:
-UnknownIssuer`. A browser needs the root in its trust store (or a public
-certificate); headless Playwright can use `ignoreHTTPSErrors` for a synthetic
-check, but that is not a user-facing fix. With a public certificate
-from Let's Encrypt (`tls` followed by an email address and a public name), no
-CA file is needed.
+For `pkm-sync-client`, pass it with `--ca-file` on every command that talks
+to the server, for example:
+
+```sh
+pkm-sync-client join https://sync.example.home:8443/v1/pairing/SLOT 123456 Laptop --ca-file caddy-root.crt
+pkm-sync-client /path/to/vault --server https://sync.example.home:8443 --vault-id ID --token-file token --key-file key --device laptop --ca-file caddy-root.crt
+```
+
+The same option is accepted by `rotate`, `add-session`, and `remove-device`.
+The PEM's certificates are added to the normal public roots; the option never
+turns off verification or replaces the public roots. When `--ca-file` is
+omitted, `SSL_CERT_FILE` is used if it names a PEM file. An unreadable or
+invalid PEM fails with an error naming the file, not its contents.
+
+Devices that do not trust the CA fail with `invalid peer certificate:
+UnknownIssuer` (or `could not be reached` from `pkm-sync-client`). A browser
+needs the root in its trust store (or a public certificate); headless
+Playwright can use `ignoreHTTPSErrors` for a synthetic check, but that is not
+a user-facing fix. With a public certificate from Let's Encrypt (`tls`
+followed by an email address and a public name), no CA file is needed.
 
 Caddy connects from this machine, so the server must be told to believe it.
 Start the server with `--trusted-proxy 127.0.0.1` (the flag may repeat, once
