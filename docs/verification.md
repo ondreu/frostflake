@@ -970,3 +970,31 @@ Guide gaps fixed in `docs/self-hosting.md`:
 Timing: image build and transfer about 20 minutes including the stalled Docker
 Hub base pull; Compose start under a minute; browser/native setup and sync
 about two minutes; teardown under a minute.
+
+## Client CA file for a private server
+
+December 9, 2026. Branch `iris/client-ca-file`, synthetic TLS test only.
+
+`pkm-sync-client` now accepts `--ca-file <PEM>` on every command that talks to
+the server: `join`, `sync` (the vault command), `rotate`, `add-session`, and
+`remove-device`. The PEM's certificates are added to the normal public roots
+(Mozilla's `webpki-root-certs` list plus the private CA); they do not replace
+the public roots and never turn verification off. Without `--ca-file`, the
+client uses `SSL_CERT_FILE` if set.
+
+The TLS integration test starts the normal sync router behind a fresh
+rcgen-generated CA and a CA-signed localhost certificate, then runs the real
+`pkm-sync-client join` binary:
+
+- without `--ca-file`, joining fails with the same `The sync server could not
+  be reached.` error seen against Caddy's `tls internal`;
+- with `--ca-file`, the pairing reaches approval and the join succeeds.
+
+The invalid-PEM unit test writes a bad certificate and asserts that the error
+names the file and does not echo its certificate contents. Certificates are
+also DER-validated with `rustls::RootCertStore`, so a PEM frame containing
+garbage is rejected rather than accepted as a trust root.
+
+`scripts/check.sh` on `9e34e56` (the last code commit before this record)
+ended with `All checks passed.`, exit 0; `client_ca` 2/2 and the invalid-PEM
+unit 1/1 passed. The docs-only follow-up is checked again on its exact commit.
