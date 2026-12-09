@@ -37,6 +37,11 @@ pub struct TaskQuery<'a> {
     /// How `tags` match: with [`TagMatch::Descendants`] a filter also matches
     /// tags below it.
     pub tag_match: TagMatch,
+    /// The global filter tag (`#task`): only checkbox lines carrying that
+    /// exact normalized tag are tasks, and the tag leaves their text and
+    /// tag list. `None` (the default) keeps every checkbox. See
+    /// [`metadata::tasks_filtered`].
+    pub global_filter: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -119,7 +124,7 @@ impl Vault {
                     metadata::tags(note.source())
                 };
                 let revision = note.revision().to_string();
-                for task in metadata::tasks(note.source()) {
+                for task in metadata::tasks_filtered(note.source(), query.global_filter) {
                     let state_ok = match query.state {
                         TaskStateFilter::Open => task.state == "open",
                         TaskStateFilter::Done => task.state == "done",
@@ -198,13 +203,7 @@ mod tests {
             .iter()
             .map(|hit| hit.task.text.as_str())
             .collect();
-        assert_eq!(
-            texts,
-            [
-                "Soon [due:: 2026-12-07] #ops",
-                "Pump [due:: 2026-12-07] #ops"
-            ]
-        );
+        assert_eq!(texts, ["Soon #ops", "Pump #ops"]);
         let next = vault
             .list_tasks(&TaskQuery::default(), open.next_cursor.as_deref(), 10)
             .unwrap();
@@ -213,7 +212,7 @@ mod tests {
             .iter()
             .map(|hit| hit.task.text.as_str())
             .collect();
-        assert_eq!(texts, ["Late [due:: 2026-12-20]", "Someday"]);
+        assert_eq!(texts, ["Late", "Someday"]);
         assert!(next.next_cursor.is_none());
 
         let ranged = TaskQuery {
@@ -247,6 +246,35 @@ mod tests {
             vault.list_tasks(&TaskQuery::default(), Some("bogus"), 10),
             Err(VaultError::InvalidCursor)
         ));
+
+        // The global filter keeps only lines carrying that exact tag, and
+        // the tag leaves their display text.
+        let filtered = TaskQuery {
+            state: TaskStateFilter::Any,
+            global_filter: Some("#ops"),
+            ..TaskQuery::default()
+        };
+        let hits = vault.list_tasks(&filtered, None, 10).unwrap();
+        let texts: Vec<_> = hits
+            .tasks
+            .iter()
+            .map(|hit| hit.task.text.as_str())
+            .collect();
+        assert_eq!(texts, ["Soon", "Pump"]);
+        assert!(hits.tasks[0].task.tags.is_empty());
+        let none_filtered = TaskQuery {
+            state: TaskStateFilter::Any,
+            global_filter: Some("#task"),
+            ..TaskQuery::default()
+        };
+        assert_eq!(
+            vault
+                .list_tasks(&none_filtered, None, 10)
+                .unwrap()
+                .tasks
+                .len(),
+            0
+        );
     }
 
     #[test]

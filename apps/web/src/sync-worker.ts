@@ -45,6 +45,12 @@ const noCore: Core = {
   planPropertyEdit() {
     throw new Error("the sync worker does not edit notes");
   },
+  listTasks() {
+    throw new Error("the sync worker does not read tasks");
+  },
+  planTaskEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
   sheet() {
     throw new Error("the sync worker does not edit sheets");
   },
