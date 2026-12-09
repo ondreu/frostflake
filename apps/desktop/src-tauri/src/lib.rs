@@ -1,3 +1,4 @@
+mod attachments;
 mod sync_setup;
 mod vaults;
 
@@ -65,6 +66,7 @@ struct AppConfig {
     /// The app's configuration folder (`pkm_vault_fs::app_config_dir`).
     dir: PathBuf,
     /// The app's private data folder; mobile vaults live under it.
+    #[cfg_attr(not(mobile), allow(dead_code))]
     data: PathBuf,
     registry: Registry,
 }
@@ -346,14 +348,14 @@ async fn save_shared_text(
     let session = session.current()?;
     if !session.allow_write {
         return Err(CommandError::Failed {
-            code: "read_only".into(),
+            code: "read_only",
             message: "The vault is open in read-only mode.".into(),
         });
     }
     let text = text.trim();
     if text.is_empty() {
         return Err(CommandError::Failed {
-            code: "empty_share".into(),
+            code: "empty_share",
             message: "There is no text to save.".into(),
         });
     }
@@ -377,7 +379,7 @@ async fn save_shared_text(
     let result = vault_task(move || vault.apply_batch(request)).await?;
     session.wrote();
     result.items.first().map(|item| item.path.clone()).ok_or_else(|| CommandError::Failed {
-        code: "share_failed".into(),
+        code: "share_failed",
         message: "The shared note was not created.".into(),
     })
 }
@@ -1159,7 +1161,13 @@ async fn resolve_link(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || {
-        let paths = vault.list_paths()?;
+        // Attachments (images, PDFs, media, text) are link targets among every
+        // visible file; other links among notes, bases, sheets, and canvases.
+        let paths = if attachments::is_attachment_target(&target) {
+            vault.list_files()?
+        } else {
+            vault.list_paths()?
+        };
         Ok(pkm_retrieval::links::resolve_wikilink(
             paths, &source, &target,
         ))
@@ -1389,7 +1397,13 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         mesh_devices,
         sync_conflicts,
         compare_conflict,
-        resolve_conflict
+        resolve_conflict,
+        attachments::file_kind,
+        attachments::read_attachment,
+        attachments::read_text,
+        attachments::decode_image,
+        attachments::open_external,
+        attachments::reveal_in_folder
     ])
 }
 
@@ -1511,8 +1525,12 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|error| error as Box<dyn std::error::Error>)?,
         None => Session::default(),
     };
-    with_commands(tauri::Builder::default().plugin(tauri_plugin_dialog::init()))
-        .manage(session)
+    with_commands(
+        tauri::Builder::default()
+            .plugin(tauri_plugin_dialog::init())
+            .plugin(tauri_plugin_opener::init()),
+    )
+    .manage(session)
         .setup(|app| {
             use tauri::Manager;
             // Known vaults live in app config beside the vault profiles
@@ -1580,7 +1598,7 @@ fn finish_vault(vault: Vault, path: &std::path::Path) -> Arc<Vault> {
 #[cfg(mobile)]
 #[tauri::mobile_entry_point]
 pub fn run_mobile() {
-    with_commands(tauri::Builder::default())
+    with_commands(tauri::Builder::default().plugin(tauri_plugin_opener::init()))
         .setup(|app| {
             use tauri::Manager;
             // Android has no HOME/XDG, so point the shared profile and

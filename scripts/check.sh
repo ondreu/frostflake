@@ -74,7 +74,7 @@ if rustup target list --installed 2>/dev/null | grep -q aarch64-linux-android; t
   # Crates with C code (ring, aws-lc) need the Android NDK; these do not.
   step "android (type-check, no NDK)"
   cargo check --locked --target aarch64-linux-android \
-    -p pkm-core -p pkm-vault-fs -p pkm-mesh -p pkm-mesh-native -p pkm-profile -p pkm-sync
+    -p pkm-core -p pkm-vault-fs -p pkm-image -p pkm-mesh -p pkm-mesh-native -p pkm-profile -p pkm-sync
 fi
 
 if [[ "${1:-}" == "--quick" ]]; then

@@ -1,0 +1,11 @@
+[package]
+name = "pkm-image"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# Native only: the decoders are pure Rust, but this crate is not part of the
+# browser (wasm) build, so it must not become a dependency of those crates.
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
