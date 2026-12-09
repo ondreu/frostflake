@@ -129,6 +129,14 @@ pub fn parse_ca(pem: &[u8]) -> Result<Vec<ureq::tls::Certificate<'static>>, Stri
     if certificates.is_empty() {
         return Err("the CA file holds no certificate".into());
     }
+    let mut roots = rustls::RootCertStore::empty();
+    for certificate in &certificates {
+        roots
+            .add(rustls::pki_types::CertificateDer::from(
+                certificate.der().to_vec(),
+            ))
+            .map_err(|error| format!("invalid certificate: {error}"))?;
+    }
     Ok(certificates)
 }
 
