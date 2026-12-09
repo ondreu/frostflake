@@ -932,3 +932,40 @@ to be accepted.
 
 The web module measured 2,184,866 raw and 523,474 Brotli bytes in
 `scripts/web_checks.sh`, under the 530,000 cap; the browser checks passed.
+
+## Self-hosting on the NAS
+
+December 9, 2026. Synthetic data only; Bazzite build, NAS Docker, Caddy HTTPS,
+browser and native clients.
+
+| Step | Command / result |
+| --- | --- |
+| Image build (Bazzite) | `podman build --format docker --network host --pull=never --volume ~/.cargo/registry:/usr/local/cargo/registry:ro,z --env CARGO_NET_OFFLINE=true -f Dockerfile.sync-server -t pkm-sync-server:nas-test .` after transferring `rust:1.100.1-slim-bookworm` and `debian:bookworm-slim` base images from the NAS; 84,104,296-byte image |
+| Transfer | `podman save --format docker-archive ... | ssh nas 'docker load'`, then `docker tag localhost/pkm-sync-server:nas-test rust-pkm-sync-server:latest` |
+| Compose/Caddy | project `pkm-sync-selfhost-test`, ports 18443/18080, `SYNC_HOST=192.168.0.5`, internal CA; server started and `/v1/about` returned 200 with name, version, AGPL and source |
+| Browser setup | headless Chromium on Bazzite at `http://127.0.0.1:4173`, `ignoreHTTPSErrors`; claim, 24-word kit download, Add device, native join, browser approval, exact BOM and 70,000-byte binary attachment both ways |
+| Rotation/removal | native `pkm-sync-client rotate` moved heads to a new epoch; browser read old and new bytes and wrote under the new epoch; browser Remove revoked the native client and its next sync was refused |
+| Teardown | Compose `down -v`, project directory, server image, Bazzite build image, temporary CA/wrapper and synthetic state removed; ports free; Qwen/Hermes untouched |
+
+Guide gaps fixed in `docs/self-hosting.md`:
+
+- The guide assumed Docker on the build host and did not describe building on
+  another machine and transferring the image. It now has Podman/Docker build,
+  `save`/`load`, and the required `rust-pkm-sync-server` tag.
+- `SYNC_WEB_ORIGINS` was missing from the `.env` example and from the browser
+  explanation; without it the browser gets a CORS error. The exact origin is
+  now documented.
+- The Caddy root-certificate copy command and the browser trust/headless
+  distinction are now explicit.
+- The native CLI `join` has no CA option and does not honor `SSL_CERT_FILE`.
+  With `tls internal` it reports “The sync server could not be reached”. The
+  run used a temporary local patch; this is recorded as a code gap, not shipped.
+- The status text and “not re-run” notes were stale; they now record the
+  December 9 NAS run.
+- The guide’s default ports 80/443 were occupied by UGOS; ports
+  18443/18080 were used and the guide already documents `SYNC_HTTPS_PORT` and
+  `SYNC_HTTP_PORT`.
+
+Timing: image build and transfer about 20 minutes including the stalled Docker
+Hub base pull; Compose start under a minute; browser/native setup and sync
+about two minutes; teardown under a minute.

@@ -11,8 +11,11 @@ you control, behind TLS.
 
 Status: the source build, first start, setup, device removal, backup, and
 restore steps were run on December 7, 2026 with a release build and synthetic
-data (see "What was checked" below). The Docker and Caddy steps were last run
-on a NAS on December 6, 2026, not in this revision.
+data. The Docker/Compose and Caddy path was run end to end on a NAS on
+December 9, 2026 with synthetic data: a rootless-Podman image built on Bazzite,
+transferred to the NAS, browser and native clients paired, exact bytes synced
+both ways, a rotation completed, and `/v1/about` checked. See "What was
+checked" below for the remaining native-CLI CA gap.
 
 ## 1. Requirements
 
@@ -43,6 +46,9 @@ front of it for HTTPS. In `deploy/sync-server/`, create `.env`:
 ```sh
 SYNC_HOST=sync.example.home
 SYNC_TLS=internal
+# Exact browser origin, scheme + host + port, when the web app is used.
+# Leave empty when only native clients use this server.
+SYNC_WEB_ORIGINS=https://notes.example.home
 ```
 
 `SYNC_HOST` is the name your devices use. `SYNC_TLS` is `internal` (Caddy's
@@ -50,12 +56,31 @@ own certificate authority, for your network) or an email address (a public
 Let's Encrypt certificate; `SYNC_HOST` must then be a public DNS name that
 points here, with ports 80 and 443 open). If other services use ports 80 and
 443, set `SYNC_HTTPS_PORT` and `SYNC_HTTP_PORT` in `.env` and use those
-ports in device settings.
+ports in device settings. For a browser, `SYNC_WEB_ORIGINS` must contain the
+exact origin the page is loaded from (`http://127.0.0.1:4173` in the local
+headless check, or the public `https://notes.example.home`); an empty value
+allows no browser origin. The guide previously omitted this setting.
 
 ```sh
 docker compose up -d --build
 ```
 
+If the image is built on another machine (for example a Bazzite host with
+Podman), build it there and transfer the archive; do not build on the NAS:
+
+```sh
+# On the build host:
+podman build --format docker -f Dockerfile.sync-server -t pkm-sync-server:selfhost .
+podman save --format docker-archive pkm-sync-server:selfhost | ssh user@nas \
+  'docker load && docker tag localhost/pkm-sync-server:selfhost rust-pkm-sync-server:latest'
+```
+
+The equivalent Docker commands are
+`docker build -f Dockerfile.sync-server -t pkm-sync-server:selfhost .`,
+`docker save pkm-sync-server:selfhost | ssh user@nas 'docker load'`, and the
+same tag. The Compose file refers to `rust-pkm-sync-server`, so tag the loaded
+image that way. A Docker Hub pull can stall before the build starts; using a
+cached base image or a local registry is preferable to changing the NAS.
 Run every `docker compose` command in `deploy/sync-server/`, where `.env` is.
 The server and Caddy share a private network (`172.30.80.0/24`), where
 Caddy has the fixed address `172.30.80.2`. The server trusts only that
@@ -188,14 +213,21 @@ sync.example.home:8443 {
 }
 ```
 
-It follows the settings Caddy 2.11.9 ran with on a NAS on December 6, 2026.
-Validate the file with `caddy validate --config Caddyfile` before you start
-Caddy; this revision did not run Caddy.
+This is the example used in the NAS run on December 9, 2026. Validate the
+file with `caddy validate --config Caddyfile` before you start Caddy.
 
 With `tls internal`, devices must trust Caddy's root certificate. Copy
 `root.crt` from Caddy's data directory, under `pki/authorities/local/`, to each
-device and give that copy as the client's CA file. Devices that do not trust it
-fail with `invalid peer certificate: UnknownIssuer`. With a public certificate
+device and give that copy as the client's CA file:
+
+```sh
+docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > caddy-root.crt
+```
+
+Devices that do not trust it fail with `invalid peer certificate:
+UnknownIssuer`. A browser needs the root in its trust store (or a public
+certificate); headless Playwright can use `ignoreHTTPSErrors` for a synthetic
+check, but that is not a user-facing fix. With a public certificate
 from Let's Encrypt (`tls` followed by an email address and a public name), no
 CA file is needed.
 
@@ -236,6 +268,14 @@ Adding a device goes through the existing device, as in `docs/sync-pairing.md`:
 
 The server only relays the exchange. It never sees the 6-digit code or the
 vault key. A wrong code uses up the invitation.
+
+Known gap (December 9, 2026): the native CLI `pkm-sync-client join` has no
+`--ca-file` option and does not use `SSL_CERT_FILE`, so joining a
+`tls internal` server from the CLI reports `The sync server could not be
+reached`. The browser setup and the desktop app can use their own CA handling;
+the CLI needs a small CA-source change before it can pair against Caddy's
+private CA. The NAS check used a temporary local patch only; that patch is not
+in this revision.
 
 For automation and recovery, the server can still create a device directly.
 This writes the token to a new private file (mode 0600):
@@ -291,8 +331,8 @@ pkm-sync-server /var/lib/pkm-sync serve 127.0.0.1:8080 --allowed-host sync.examp
 ```
 
 The last line starts the server again; run it in the background or under your
-service manager. With Compose (not re-run for this revision), stop the
-service with `docker compose stop sync`, run
+service manager. With Compose (used in the NAS run), stop the service with
+`docker compose stop sync`, run
 `docker compose run --rm --no-deps -T --entrypoint tar sync -czf - -C /data . > sync-data.tar.gz`,
 then `docker compose start sync`.
 
@@ -424,9 +464,19 @@ On December 7, 2026, with synthetic data in a private temporary directory:
 - the server logs of every run: only the start line, with no setup code or
   token.
 
-Not checked in this revision: the Docker and Compose steps (no Docker daemon
-in the test environment; last run on a NAS on December 6, 2026), the Caddy
-example (not run here), and the client settings.
+December 9, 2026, NAS self-host run: the image was built on Bazzite with
+rootless Podman because Docker was not installed there; the base images were
+transferred from the NAS. The image was loaded into Docker on the NAS and run
+with Compose and Caddy on ports 18443/18080 (80/443 were occupied). Browser
+claim and kit download, native pairing/join, exact BOM and binary bytes both
+ways, native rotation, browser read/write after rotation, device removal, and
+`GET /v1/about` all passed. The native `join` used a temporary local CA patch
+because of the CLI gap above; the browser used Playwright's certificate
+ignoring for the synthetic internal CA. Teardown removed the containers,
+volumes, image, and synthetic directories on both machines.
+
+Not checked in this run: a desktop-app pairing against the internal CA, a
+public Let's Encrypt certificate, and a native CLI join without the CA patch.
 
 ## Appendix: relay for serverless sync
 

@@ -57,7 +57,7 @@ Last updated: December 7, 2026.
 | Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs; key epochs and wrapped keys; X25519 wrapping registration, client keyrings, rotation job and desktop trigger; recovery-kit wraps for every epoch, web multi-epoch read and write old-blob GC after a finished rotation (every version is kept), and a publish rate limit |
 | Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, `pkm-sync-setup`, desktop | In progress (95%) | Native, desktop, and web setup worker/host done; the shared web recovery kit is bound; the browser setup check passes end to end; the existing-kit entry comes with the UI pass; Android and bridge later |
 | Device-to-device sync (mesh) | `crates/pkm-mesh*` | Testing | Signed membership, recovery kit, desktop setup |
-| Self-hosting guide | `docs/self-hosting.md` | Testing | Commands verified; image and Compose with Caddy pass in CI since 6e843dd; a run on the NAS as a self-hoster is pending |
+| Self-hosting guide | `docs/self-hosting.md` | Tested | Commands, image transfer, Compose with Caddy, browser/native pairing, exact-byte sync, rotation, removal, and `/v1/about` checked on a NAS on December 9, 2026; native CLI join CA support remains a documented code gap |
 
 ## Checks
 
