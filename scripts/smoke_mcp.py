@@ -117,10 +117,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
-            "list_tags", "rename_tag"}, tools
-        # recalculate_table and rename_tag write when not a dry run, so they are the exceptions.
+            "list_tags", "rename_tag", "daily_note", "list_daily_notes"}, tools
+        # recalculate_table and rename_tag write when not a dry run, and daily_note
+        # creates a missing note when writes are allowed (here it only opens one),
+        # so they are the exceptions.
         assert all(tool["annotations"]["readOnlyHint"] is True
-                   for tool in tools if tool["name"] not in ("recalculate_table", "rename_tag")), tools
+                   for tool in tools
+                   if tool["name"] not in ("recalculate_table", "rename_tag", "daily_note")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -240,7 +243,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table",
-                    "list_tags", "rename_tag"}
+                    "list_tags", "rename_tag", "daily_note", "list_daily_notes"}
         if batches:
             expected.update({"apply_batch", "create_note"})
         if recovery:
