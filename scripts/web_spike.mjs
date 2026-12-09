@@ -634,7 +634,11 @@ async function scenario(kind, url, workspace) {
   await gasket.focus();
   await board.getByRole("button", { name: "Connect" }).click();
   await board.getByText("Choose the card to connect to").waitFor();
-  await board.locator('.canvas-node[data-id="t"]').click({ position: { x: 20, y: 100 } });
+  // Inside the card at any fitted scale (the context panel narrows the board).
+  const target = await board.locator('.canvas-node[data-id="t"]').boundingBox();
+  await board.locator('.canvas-node[data-id="t"]').click({
+    position: { x: Math.min(20, target.width / 4), y: Math.round(target.height * 0.75) },
+  });
   await page.waitForFunction(() => document.querySelectorAll(".canvas-edge").length === 2);
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
   onCanvas = JSON.parse(await storedCanvas());
