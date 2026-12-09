@@ -7,26 +7,41 @@ use std::{
 };
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+#[cfg(target_os = "linux")]
+use cap_std::fs::MetadataExt;
 use cap_std::{
     ambient_authority,
-    fs::{Dir, File, Metadata, MetadataExt, OpenOptions},
+    fs::{Dir, File, Metadata, OpenOptions},
 };
+#[cfg(target_os = "linux")]
 use cap_tempfile::TempFile;
 use pkm_core::{EditError, Note, Revision};
-use rustix::{
-    fs::{Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with},
-    io::Errno,
-};
+#[cfg(target_os = "linux")]
+use rustix::fs::{Mode, OFlags, RenameFlags, mkdirat, openat, renameat_with};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg(target_os = "linux")]
+use crate::linux_metadata;
+#[cfg(windows)]
+use crate::windows;
 use crate::{
     EditReceipt, PruneCandidate, PruneOptions, PruneReport, RecoveryReport, RecoveryStatus,
-    RecoveryVersion, Vault, VaultError, audit::PlannedWrite, linux_metadata,
+    RecoveryVersion, Vault, VaultError, audit::PlannedWrite,
 };
 
 const JOURNAL: &str = "intent.json";
+/// Linux: the proposal before the exchange, then the displaced version.
+/// Windows: the displaced version, a hard link to the original file object.
 const EXCHANGE: &str = "exchange.md";
+/// Windows: the proposal until the move puts it in place of the note.
+#[cfg(windows)]
+const STAGED: &str = "staged.md";
+/// The file that holds the proposal until the move.
+#[cfg(target_os = "linux")]
+const PROPOSAL: &str = EXCHANGE;
+#[cfg(windows)]
+const PROPOSAL: &str = STAGED;
 const APPLIED: &str = "applied";
 const ACKNOWLEDGED: &str = "acknowledged";
 /// Version of the evidence a review revision covers.
@@ -39,12 +54,21 @@ pub(super) struct RecoveryStore {
     vault_id: FileId,
 }
 
+/// The identity of a file: device and inode on Linux, volume serial and
+/// 128-bit file ID on Windows.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct FileId {
+    #[cfg(target_os = "linux")]
     device: u64,
+    #[cfg(target_os = "linux")]
     inode: u64,
+    #[cfg(windows)]
+    volume: u64,
+    #[cfg(windows)]
+    id: [u8; 16],
 }
 
+#[cfg(target_os = "linux")]
 impl From<Metadata> for FileId {
     fn from(metadata: Metadata) -> Self {
         Self {
@@ -52,6 +76,68 @@ impl From<Metadata> for FileId {
             inode: metadata.ino(),
         }
     }
+}
+
+#[cfg(windows)]
+impl From<windows::FileId> for FileId {
+    fn from(identity: windows::FileId) -> Self {
+        Self {
+            volume: identity.volume,
+            id: identity.id,
+        }
+    }
+}
+
+impl FileId {
+    /// The volume the file lives on.
+    #[cfg(target_os = "linux")]
+    fn device(self) -> u64 {
+        self.device
+    }
+
+    #[cfg(windows)]
+    fn device(self) -> u64 {
+        self.volume
+    }
+}
+
+/// The identity of an open file.
+fn file_id(file: &File) -> io::Result<FileId> {
+    #[cfg(target_os = "linux")]
+    let id = FileId::from(file.metadata()?);
+    #[cfg(windows)]
+    let id = FileId::from(windows::file_id(file)?);
+    Ok(id)
+}
+
+/// The identity of an open folder.
+fn folder_id(directory: &Dir) -> io::Result<FileId> {
+    #[cfg(target_os = "linux")]
+    let id = FileId::from(directory.dir_metadata()?);
+    #[cfg(windows)]
+    let id = FileId::from(windows::dir_id(directory)?);
+    Ok(id)
+}
+
+/// The identity of the entry `name`, without following a link.
+fn entry_identity(directory: &Dir, name: &OsStr) -> io::Result<FileId> {
+    #[cfg(target_os = "linux")]
+    let id = FileId::from(directory.symlink_metadata(name)?);
+    #[cfg(windows)]
+    let id = file_id(&directory.open_with(
+        name,
+        OpenOptions::new().read(true).follow(FollowSymlinks::No),
+    )?)?;
+    Ok(id)
+}
+
+/// The metadata a save keeps, checked before and after staging.
+fn metadata_fingerprint(file: &File) -> io::Result<String> {
+    #[cfg(target_os = "linux")]
+    let print = linux_metadata::fingerprint(file)?;
+    #[cfg(windows)]
+    let print = windows::fingerprint(file)?;
+    Ok(print)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -83,8 +169,8 @@ impl Snapshot {
         let (note, file) = read_entry(directory, name)?;
         Ok(Self {
             note,
-            identity: file.metadata()?.into(),
-            metadata: linux_metadata::fingerprint(&file)?,
+            identity: file_id(&file)?,
+            metadata: metadata_fingerprint(&file)?,
         })
     }
 
@@ -96,10 +182,10 @@ impl Snapshot {
 }
 
 impl Vault {
-    /// Opens a synthetic Linux vault with durable recovery for existing-note edits.
+    /// Opens a synthetic vault with durable recovery for existing-note edits.
     ///
-    /// The caller supplies an existing, private directory outside the vault on the same
-    /// filesystem. Recovery records keep both the proposed text and the displaced entry.
+    /// The caller supplies an existing folder outside the vault on the same
+    /// volume. Recovery records keep both the proposed text and the displaced entry.
     pub fn open_with_recovery(
         root: impl AsRef<Path>,
         state: impl AsRef<Path>,
@@ -115,26 +201,64 @@ impl Vault {
         }
         let mut vault = Self::open_with_batch_state(&root, &state)?;
         let state = Dir::open_ambient_dir(state, ambient_authority())?;
-        let state_metadata = state.dir_metadata()?;
-        let vault_id = FileId::from(vault.root.dir_metadata()?);
-        if state_metadata.mode() & 0o077 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "recovery state must be private",
-            )
-            .into());
+        let vault_id = folder_id(&vault.root)?;
+        #[cfg(target_os = "linux")]
+        {
+            let state_metadata = state.dir_metadata()?;
+            if state_metadata.mode() & 0o077 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "recovery state must be private",
+                )
+                .into());
+            }
+            if state_metadata.dev() != vault_id.device() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "recovery state must share the vault filesystem",
+                )
+                .into());
+            }
         }
-        if state_metadata.dev() != vault_id.device {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "recovery state must share the vault filesystem",
-            )
-            .into());
+        // The POSIX mode check does not apply on Windows: the state folder
+        // keeps the access control list it inherits from its parent.
+        #[cfg(windows)]
+        {
+            if folder_id(&state)?.device() != vault_id.device() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "recovery state must share the vault filesystem",
+                )
+                .into());
+            }
+            // Records bind the displaced version by a hard link, which FAT
+            // and exFAT volumes lack; refuse before anything is kept.
+            probe_hard_links(&state).map_err(|_| VaultError::RecoveryUnavailable)?;
         }
         vault.batch_store.as_mut().unwrap().bounded_lock_wait = true;
         vault.recovery = Some(RecoveryStore { state, vault_id });
         Ok(vault)
     }
+}
+
+/// Checks that the state folder takes hard links, with a probe that is
+/// removed again, so nothing is left behind.
+#[cfg(windows)]
+fn probe_hard_links(state: &Dir) -> io::Result<()> {
+    let probe = format!(".probe-{}", Uuid::new_v4().simple());
+    let link = format!("{probe}.link");
+    let file = state.open_with(&probe, OpenOptions::new().write(true).create_new(true))?;
+    let linked = windows::hard_link(&file, state, OsStr::new(&link));
+    drop(file);
+    let unlinked = if linked.is_ok() {
+        state.remove_file(&link)
+    } else {
+        Ok(())
+    };
+    let removed = state.remove_file(&probe);
+    linked?;
+    unlinked?;
+    removed
 }
 
 impl RecoveryStore {
@@ -165,22 +289,75 @@ impl RecoveryStore {
             });
         }
         let id = recovery_id.unwrap_or_else(Self::new_id);
-        let prepared = self.prepare_with_id(id, path, &base, &original, &proposed)?;
+        let prepared = self.prepare_with_id(id, path, &base, &original, &proposed);
+        // Windows cannot replace a note that this handle keeps open.
+        drop(original);
+        #[cfg(windows)]
+        let prepared = prepared.map_err(|error| {
+            if error.kind() == io::ErrorKind::Unsupported {
+                VaultError::RecoveryUnavailable
+            } else {
+                error.into()
+            }
+        })?;
+        #[cfg(target_os = "linux")]
+        let prepared = prepared?;
         crate::crash_point("recovery_prepared");
-        prepared
-            .verify_target(&directory, name)
-            .and_then(|()| Ok(prepared.exchange(&directory, name)?))
-            .and_then(|()| {
-                crate::crash_point("recovery_exchanged");
-                prepared.finish(vault, &directory)
-            })
-            .map_err(|_| VaultError::RecoveryRequired {
-                id: prepared.id.clone(),
-            })?;
+        let id = self.apply(vault, prepared, &directory, name)?;
         Ok(EditReceipt {
             note: proposed,
-            recovery_id: Some(prepared.id),
+            recovery_id: Some(id),
         })
+    }
+
+    /// Moves the proposal into place and records the displaced version.
+    /// Returns the record's id once the record is complete.
+    fn apply(
+        &self,
+        vault: &Vault,
+        prepared: Prepared,
+        directory: &Dir,
+        name: &OsStr,
+    ) -> Result<String, VaultError> {
+        #[cfg(target_os = "linux")]
+        {
+            prepared
+                .verify_target(directory, name)
+                .and_then(|()| Ok(prepared.exchange(directory, name)?))
+                .and_then(|()| {
+                    crate::crash_point("recovery_exchanged");
+                    prepared.finish(vault, directory)
+                })
+                .map_err(|_| VaultError::RecoveryRequired {
+                    id: prepared.id.clone(),
+                })?;
+            Ok(prepared.id)
+        }
+        #[cfg(windows)]
+        {
+            prepared
+                .verify_target(directory, name)
+                .map_err(|_| VaultError::RecoveryRequired {
+                    id: prepared.id.clone(),
+                })?;
+            if let Err(error) = prepared.replace_live(directory, name) {
+                // The live note keeps its own bytes. Remove the record, so no
+                // partial record remains, and report a held note as an
+                // ordinary save does.
+                let id = prepared.id.clone();
+                drop(prepared);
+                let _ = self.state.remove_dir_all(&id);
+                let error = held(error);
+                return Err(if error.kind() == io::ErrorKind::Unsupported {
+                    VaultError::RecoveryUnavailable
+                } else {
+                    error.into()
+                });
+            }
+            crate::crash_point("recovery_exchanged");
+            prepared.finish(vault, directory)?;
+            Ok(prepared.id)
+        }
     }
 
     pub(super) fn new_id() -> String {
@@ -207,29 +384,34 @@ impl RecoveryStore {
         proposed: &Note,
     ) -> io::Result<Prepared> {
         let metadata = original.metadata()?;
-        if metadata.permissions().readonly() || metadata.nlink() != 1 {
+        #[cfg(target_os = "linux")]
+        let links = metadata.nlink();
+        #[cfg(windows)]
+        let links = u64::from(windows::link_count(original)?);
+        if metadata.permissions().readonly() || links != 1 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "expected a writable note with one hard link",
             ));
         }
-        if metadata.dev() != self.vault_id.device {
+        let identity = file_id(original)?;
+        if identity.device() != self.vault_id.device() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "note and recovery state must share a filesystem",
             ));
         }
-        let fingerprint = linux_metadata::fingerprint(original)?;
+        let fingerprint = metadata_fingerprint(original)?;
         let unpublished = format!(".preparing-{}", Self::new_id());
-        mkdirat(&self.state, unpublished.as_str(), Mode::RWXU)?;
+        make_dir(&self.state, &unpublished)?;
         let prepared = self.stage_record(
             &unpublished,
             id,
             path,
             base,
             original,
+            identity,
             proposed,
-            metadata,
             fingerprint,
         );
         if prepared.is_err() {
@@ -248,22 +430,28 @@ impl RecoveryStore {
         path: &Path,
         base: &Note,
         original: &File,
+        identity: FileId,
         proposed: &Note,
-        metadata: Metadata,
         fingerprint: String,
     ) -> io::Result<Prepared> {
         let directory = self.state.open_dir_nofollow(unpublished)?;
-        let mut staged =
-            directory.open_with(EXCHANGE, OpenOptions::new().write(true).create_new(true))?;
-        staged.write_all(proposed.source().as_bytes())?;
-        linux_metadata::copy(original, &staged, metadata.permissions())?;
-        if linux_metadata::fingerprint(&staged)? != fingerprint {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "note metadata changed during staging",
-            ));
-        }
-        staged.sync_all()?;
+        let staged_identity = {
+            let mut staged =
+                directory.open_with(PROPOSAL, OpenOptions::new().write(true).create_new(true))?;
+            staged.write_all(proposed.source().as_bytes())?;
+            #[cfg(target_os = "linux")]
+            linux_metadata::copy(original, &staged, original.metadata()?.permissions())?;
+            #[cfg(windows)]
+            windows::copy_metadata(original, &staged)?;
+            if metadata_fingerprint(&staged)? != fingerprint {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "note metadata changed during staging",
+                ));
+            }
+            staged.sync_all()?;
+            file_id(&staged)?
+        };
 
         let intent = Intent {
             vault: self.vault_id,
@@ -272,23 +460,22 @@ impl RecoveryStore {
             proposed: proposed.source().to_owned(),
             proposed_revision: proposed.revision().to_string(),
             metadata: fingerprint,
-            original: metadata.into(),
-            staged: staged.metadata()?.into(),
+            original: identity,
+            staged: staged_identity,
         };
-        let mut journal = TempFile::new(&directory)?;
-        journal.write_all(&crate::sealed::seal(&intent)?)?;
-        journal.as_file().sync_all()?;
-        journal.replace(JOURNAL)?;
+        replace_file(&directory, JOURNAL, &crate::sealed::seal(&intent)?)?;
         sync_directory(&directory)?;
-        renameat_with(
+        // Windows refuses to rename a folder while a handle to it is open, so
+        // the record is opened again under its published name.
+        drop(directory);
+        rename_new(
             &self.state,
-            unpublished,
+            OsStr::new(unpublished),
             &self.state,
-            id.as_str(),
-            RenameFlags::NOREPLACE,
-        )
-        .map_err(io::Error::from)?;
+            OsStr::new(id.as_str()),
+        )?;
         sync_directory(&self.state)?;
+        let directory = self.state.open_dir_nofollow(&id)?;
         Ok(Prepared {
             id,
             directory,
@@ -401,10 +588,17 @@ impl RecoveryStore {
             )
             .into());
         }
-        let mut marker = TempFile::new(&record.directory)?;
-        marker.write_all(revision.as_bytes())?;
-        marker.as_file().sync_all()?;
-        marker.replace(ACKNOWLEDGED)?;
+        #[cfg(windows)]
+        if report.status == RecoveryStatus::Prepared {
+            // The link exists only if a move was interrupted; the proposal
+            // stays, so the record stays prepared.
+            match record.directory.remove_file(EXCHANGE) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        replace_file(&record.directory, ACKNOWLEDGED, revision.as_bytes())?;
         sync_directory(&record.directory)?;
         record.report(vault)
     }
@@ -557,28 +751,24 @@ impl RecoveryStore {
     /// and removes it, or moves it back when its evidence changed.
     fn remove(&self, vault: &Vault, record: &Prepared, expected: &str) -> Result<(), VaultError> {
         let quarantine = format!("{QUARANTINE}{}", record.id);
-        renameat_with(
+        rename_new(
             &self.state,
-            record.id.as_str(),
+            OsStr::new(record.id.as_str()),
             &self.state,
-            quarantine.as_str(),
-            RenameFlags::NOREPLACE,
-        )
-        .map_err(io::Error::from)?;
+            OsStr::new(quarantine.as_str()),
+        )?;
         sync_directory(&self.state)?;
         let report = record.report(vault);
         let unchanged = report
             .as_ref()
             .is_ok_and(|report| report.review_revision == expected && eligible(report));
         if !unchanged {
-            renameat_with(
+            rename_new(
                 &self.state,
-                quarantine.as_str(),
+                OsStr::new(quarantine.as_str()),
                 &self.state,
-                record.id.as_str(),
-                RenameFlags::NOREPLACE,
-            )
-            .map_err(io::Error::from)?;
+                OsStr::new(record.id.as_str()),
+            )?;
             sync_directory(&self.state)?;
             report?;
             return Err(VaultError::RecoveryChanged);
@@ -600,11 +790,11 @@ impl RecoveryStore {
             if !Uuid::try_parse(id).is_ok_and(|uuid| uuid.simple().to_string() == id) {
                 continue;
             }
-            match renameat_with(&self.state, &name, &self.state, id, RenameFlags::NOREPLACE) {
+            match rename_new(&self.state, &name, &self.state, OsStr::new(id)) {
                 Ok(()) => restored = true,
                 // A record with the same id exists; leave both for review.
-                Err(Errno::EXIST) => {}
-                Err(error) => return Err(error.into()),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
             }
         }
         if restored {
@@ -645,10 +835,13 @@ impl Prepared {
             }
             .into());
         }
-        let metadata = file.metadata()?;
-        if metadata.nlink() != 1
-            || FileId::from(metadata) != self.intent.original
-            || linux_metadata::fingerprint(&file)? != self.intent.metadata
+        #[cfg(target_os = "linux")]
+        let links = file.metadata()?.nlink();
+        #[cfg(windows)]
+        let links = u64::from(windows::link_count(&file)?);
+        if links != 1
+            || file_id(&file)? != self.intent.original
+            || metadata_fingerprint(&file)? != self.intent.metadata
         {
             return Err(VaultError::RecoveryRequired {
                 id: self.id.clone(),
@@ -657,6 +850,7 @@ impl Prepared {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     fn exchange(&self, directory: &Dir, name: &OsStr) -> io::Result<()> {
         renameat_with(
             &self.directory,
@@ -666,21 +860,40 @@ impl Prepared {
             RenameFlags::EXCHANGE,
         )
         .map_err(|error| match error {
-            Errno::XDEV | Errno::INVAL | Errno::NOSYS | Errno::NOTSUP => {
-                io::Error::new(io::ErrorKind::Unsupported, error)
-            }
+            rustix::io::Errno::XDEV
+            | rustix::io::Errno::INVAL
+            | rustix::io::Errno::NOSYS
+            | rustix::io::Errno::NOTSUP => io::Error::new(io::ErrorKind::Unsupported, error),
             other => other.into(),
         })
     }
 
+    #[cfg(target_os = "linux")]
     fn sync_exchange(&self, live_directory: &Dir) -> io::Result<()> {
         let live = sync_directory(live_directory);
         let recovery = sync_directory(&self.directory);
         live.and(recovery)
     }
 
+    /// Moves the proposal over the live note. The record's link to the
+    /// original goes in first, so the displaced version survives the move.
+    #[cfg(windows)]
+    fn replace_live(&self, directory: &Dir, name: &OsStr) -> io::Result<()> {
+        // Checked before linking, so a note another process holds leaves no
+        // link behind.
+        windows::check_replaceable(directory, name)?;
+        let (_, live) = read_entry(directory, name)?;
+        link_original(&live, self.intent.original, &self.directory)?;
+        drop(live);
+        windows::replace_across(&self.directory, OsStr::new(STAGED), directory, name)
+    }
+
     fn finish(&self, vault: &Vault, live_directory: &Dir) -> Result<(), VaultError> {
+        #[cfg(target_os = "linux")]
         self.sync_exchange(live_directory)?;
+        // Windows: the move is written through when it returns.
+        #[cfg(windows)]
+        let _ = live_directory;
         if self.report(vault)?.status != RecoveryStatus::Applied {
             return Err(VaultError::RecoveryRequired {
                 id: self.id.clone(),
@@ -716,10 +929,16 @@ impl Prepared {
             Err(error) => return Err(error),
         };
         let slot_name = OsStr::new(EXCHANGE);
-        let slot_identity = self.directory.symlink_metadata(slot_name).map(FileId::from);
+        let slot_identity = entry_identity(&self.directory, slot_name);
+        // Linux: the proposal sits in the exchange slot until the exchange.
+        #[cfg(target_os = "linux")]
         let staged = slot_identity
             .as_ref()
             .is_ok_and(|id| *id == self.intent.staged);
+        // Windows: the proposal waits in its own file until the move.
+        #[cfg(windows)]
+        let staged = entry_identity(&self.directory, OsStr::new(STAGED))
+            .is_ok_and(|id| id == self.intent.staged);
         let displaced = (!staged).then(|| Snapshot::read(&self.directory, slot_name));
         let completed = self
             .directory
@@ -804,14 +1023,102 @@ impl Prepared {
     }
 }
 
-fn read_entry(directory: &Dir, name: &OsStr) -> io::Result<(Note, File)> {
-    let descriptor = openat(
-        directory,
-        name,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-        Mode::empty(),
+/// Names the live note's file object as `exchange.md` in the record, so the
+/// displaced version survives the move as the same file. The name must match
+/// the identity checked before the link.
+#[cfg(windows)]
+fn link_original(original: &File, identity: FileId, directory: &Dir) -> io::Result<()> {
+    windows::retry_busy(|| windows::hard_link(original, directory, OsStr::new(EXCHANGE)))
+        .map_err(held)?;
+    let linked = directory.open_with(
+        EXCHANGE,
+        OpenOptions::new().read(true).follow(FollowSymlinks::No),
     )?;
-    let mut file = File::from_std(descriptor.into());
+    if file_id(&linked)? != identity {
+        drop(linked);
+        let _ = directory.remove_file(EXCHANGE);
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "note changed while it was being recorded",
+        ));
+    }
+    Ok(())
+}
+
+/// A file still held after the busy retries is reported as a refused save,
+/// as an ordinary save reports it.
+#[cfg(windows)]
+fn held(error: io::Error) -> io::Error {
+    if windows::is_busy(&error) {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "note is held by another process",
+        )
+    } else {
+        error
+    }
+}
+
+/// Creates a folder inside `parent`, private to the owner on Linux.
+fn make_dir(parent: &Dir, name: &str) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    mkdirat(parent, name, Mode::RWXU).map_err(io::Error::from)?;
+    #[cfg(windows)]
+    parent.create_dir(name)?;
+    Ok(())
+}
+
+/// Moves `from` to `to`, failing with `AlreadyExists` when `to` exists.
+fn rename_new(from_dir: &Dir, from: &OsStr, to_dir: &Dir, to: &OsStr) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    renameat_with(from_dir, from, to_dir, to, RenameFlags::NOREPLACE).map_err(io::Error::from)?;
+    #[cfg(windows)]
+    windows::rename_no_replace(from_dir, from, to_dir, to)?;
+    Ok(())
+}
+
+/// Replaces `name` in `directory` with `bytes`, syncing the new bytes before
+/// the rename that makes them visible.
+fn replace_file(directory: &Dir, name: &str, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut temporary = TempFile::new(directory)?;
+        temporary.write_all(bytes)?;
+        temporary.as_file().sync_all()?;
+        temporary.replace(name)
+    }
+    #[cfg(windows)]
+    {
+        let temporary = format!(".{name}-{}.tmp", Uuid::new_v4().simple());
+        let mut file =
+            directory.open_with(&temporary, OpenOptions::new().write(true).create_new(true))?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        let replaced = windows::replace(directory, OsStr::new(&temporary), OsStr::new(name));
+        if replaced.is_err() {
+            let _ = directory.remove_file(&temporary);
+        }
+        replaced
+    }
+}
+
+fn read_entry(directory: &Dir, name: &OsStr) -> io::Result<(Note, File)> {
+    #[cfg(target_os = "linux")]
+    let mut file = {
+        let descriptor = openat(
+            directory,
+            name,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        )?;
+        File::from_std(descriptor.into())
+    };
+    #[cfg(windows)]
+    let mut file = directory.open_with(
+        name,
+        OpenOptions::new().read(true).follow(FollowSymlinks::No),
+    )?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -824,7 +1131,18 @@ fn read_entry(directory: &Dir, name: &OsStr) -> io::Result<(Note, File)> {
 }
 
 fn millis(metadata: &Metadata) -> i128 {
-    i128::from(metadata.mtime()) * 1000 + i128::from(metadata.mtime_nsec()) / 1_000_000
+    #[cfg(target_os = "linux")]
+    {
+        i128::from(metadata.mtime()) * 1000 + i128::from(metadata.mtime_nsec()) / 1_000_000
+    }
+    #[cfg(windows)]
+    {
+        metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |elapsed| elapsed.as_millis() as i128)
+    }
 }
 
 /// `applied`, or `needs_review` with a current acknowledgment. `prepared`
@@ -850,12 +1168,26 @@ fn version(snapshot: io::Result<Snapshot>) -> RecoveryVersion {
     }
 }
 
+/// Makes the entries of `directory` durable. On Windows a folder opened for
+/// reading cannot be flushed, so every rename here is written through by
+/// `MoveFileExW` instead.
 fn sync_directory(directory: &Dir) -> io::Result<()> {
-    directory.open(".")?.sync_all()
+    #[cfg(target_os = "linux")]
+    {
+        directory.open(".")?.sync_all()
+    }
+    #[cfg(windows)]
+    {
+        let _ = directory;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use std::time::{Duration, Instant};
+    #[cfg(target_os = "linux")]
     use std::{fs::OpenOptions as StdOptions, os::unix::fs::DirBuilderExt};
 
     use super::*;
@@ -863,6 +1195,7 @@ mod tests {
     const NAME: &str = "note.md";
     const BASE: &str = "\u{feff}Original résumé\r\n";
     const PROPOSED: &str = "\u{feff}Proposed résumé\r\n";
+    #[cfg(target_os = "linux")]
     const EXTERNAL: &str = "\u{feff}External résumé\r\n";
 
     struct Fixture {
@@ -877,7 +1210,10 @@ mod tests {
             let vault = root.path().join("vault");
             let state = root.path().join("state");
             fs::create_dir(&vault)?;
+            #[cfg(target_os = "linux")]
             fs::DirBuilder::new().mode(0o700).create(&state)?;
+            #[cfg(windows)]
+            fs::create_dir(&state)?;
             fs::write(vault.join(NAME), BASE)?;
             Ok(Self { root, vault, state })
         }
@@ -917,6 +1253,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn recovery_survives_abrupt_process_exit_on_either_side_of_exchange()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1003,6 +1340,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn reopening_after_exchange_keeps_a_last_instant_external_rename_and_a_second_replacement()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1035,6 +1373,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn normal_edit_retains_the_displaced_inode_for_a_later_open_handle_write()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1064,6 +1403,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_later_successful_edit_does_not_invalidate_a_completed_record()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1088,6 +1428,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn finish_returns_the_recovery_id_after_a_competing_write()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1127,6 +1468,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn deleting_the_live_note_after_target_check_does_not_recreate_it()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1148,6 +1490,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn acknowledgment_is_bound_to_versions_and_releases_a_blocked_note()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1207,6 +1550,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn an_exchange_found_after_a_crash_stays_applied_through_later_edits()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1236,6 +1580,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn acknowledging_a_prepared_record_abandons_its_proposal()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1265,8 +1610,10 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
+    #[cfg(target_os = "linux")]
     fn prune(
         vault: &Vault,
         keep_per_path: usize,
@@ -1287,6 +1634,7 @@ mod tests {
             .prune(vault, &options, None, now)
     }
 
+    #[cfg(target_os = "linux")]
     /// Five applied edits of `other.md`, oldest first, and one late write
     /// into the note's displaced inode.
     fn history(
@@ -1321,6 +1669,7 @@ mod tests {
         Ok((late, ids))
     }
 
+    #[cfg(target_os = "linux")]
     fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut files: Vec<_> = fs::read_dir(root)
             .unwrap()
@@ -1334,6 +1683,7 @@ mod tests {
         files
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn pruning_keeps_new_quiet_and_unreviewed_records() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = Fixture::new()?;
@@ -1404,6 +1754,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn pruning_refuses_future_times_and_restores_changed_or_interrupted_records()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1450,6 +1801,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn recovery_records_and_pruning_follow_scopes_and_are_audited()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1551,6 +1903,211 @@ mod tests {
             Some(ids["Team"].as_str())
         );
         assert!(!fs::read_to_string(&log)?.contains("# Note"));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    const CHILD_ROOT: &str = "PKM_RECOVERY_TEST_CHILD_ROOT";
+
+    /// Runs the named test in a child process with a crash point set, and
+    /// returns its output; the child aborts at the point, as after a power cut.
+    #[cfg(windows)]
+    fn crash_child(root: &Path, test: &str, point: &str) -> std::process::Output {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test])
+            .env(CHILD_ROOT, root)
+            .env("PKM_TEST_CRASH_AT", point)
+            .output()
+            .unwrap()
+    }
+
+    /// The edit the child process makes before it aborts.
+    #[cfg(windows)]
+    fn child_edit() -> Result<(), Box<dyn std::error::Error>> {
+        let root = PathBuf::from(std::env::var_os(CHILD_ROOT).unwrap());
+        let vault = Vault::open_with_recovery(root.join("vault"), root.join("state"))?;
+        let base = vault.read_note(NAME)?;
+        vault.edit_note(NAME, base.revision(), 0..base.source().len(), PROPOSED)?;
+        Ok(())
+    }
+
+    /// The child aborts without unwinding; the test then checks the saved
+    /// state, which shows where it stopped. Its message is not checked:
+    /// libtest captures a test's stderr, and an abort drops the capture.
+    #[cfg(windows)]
+    fn assert_aborted(output: &std::process::Output) {
+        assert!(!output.status.success(), "{output:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_prepared_record_survives_crash_before_move() -> Result<(), Box<dyn std::error::Error>>
+    {
+        if std::env::var_os(CHILD_ROOT).is_some() {
+            return child_edit();
+        }
+        let fixture = Fixture::new()?;
+        let output = crash_child(
+            fixture.root.path(),
+            "recovery::tests::windows_prepared_record_survives_crash_before_move",
+            "recovery_prepared",
+        );
+        assert_aborted(&output);
+
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, BASE);
+        let report = fixture.report()?;
+        assert_eq!(report.status, RecoveryStatus::Prepared);
+        assert_source(&report.live, BASE);
+        assert_eq!(report.proposed.source(), PROPOSED);
+        fixture
+            .open()?
+            .acknowledge_recovery(&report.id, &report.review_revision)?;
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, BASE);
+        assert!(fixture.report()?.acknowledged);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_displaced_version_is_reviewable_after_crash_at_move()
+    -> Result<(), Box<dyn std::error::Error>> {
+        if std::env::var_os(CHILD_ROOT).is_some() {
+            return child_edit();
+        }
+        let fixture = Fixture::new()?;
+        let output = crash_child(
+            fixture.root.path(),
+            "recovery::tests::windows_displaced_version_is_reviewable_after_crash_at_move",
+            "recovery_exchanged",
+        );
+        assert_aborted(&output);
+
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
+        let report = fixture.report()?;
+        assert_eq!(report.status, RecoveryStatus::Applied);
+        assert_source(&report.live, PROPOSED);
+        assert_source(report.displaced.as_ref().unwrap(), BASE);
+        assert_eq!(
+            fs::read_to_string(fixture.state.join(report.displaced_path.as_ref().unwrap()))?,
+            BASE
+        );
+        let acknowledged = fixture
+            .open()?
+            .acknowledge_recovery(&report.id, &report.review_revision)?;
+        assert!(acknowledged.acknowledged);
+        assert_source(acknowledged.displaced.as_ref().unwrap(), BASE);
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_held_note_is_retried_then_refused_without_partial_state()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE: a
+        // rename over the note is refused while this handle is open.
+        const SHARE_READ_WRITE: u32 = 1 | 2;
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let base = vault.read_note(NAME)?;
+        let holder = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(SHARE_READ_WRITE)
+                .open(fixture.vault.join(NAME))?
+        };
+
+        let started = Instant::now();
+        let error = vault
+            .edit_note(NAME, base.revision(), 0..base.source().len(), PROPOSED)
+            .unwrap_err();
+        // The retries take about 1.6 s before the save gives up.
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        assert_eq!(error.code(), "permission_denied", "{error:?}");
+        drop(holder);
+
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, BASE);
+        assert!(vault.recovery_reports()?.is_empty());
+        // Only the batch store's lock file may remain; no record, proposal,
+        // or link is left.
+        for entry in fs::read_dir(&fixture.state)? {
+            let name = entry?.file_name();
+            assert!(
+                name.to_string_lossy().ends_with(".lock"),
+                "leftover {name:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_volume_without_hard_links_refuses_recovery() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let fixture = Fixture::new()?;
+        windows::refuse_hard_links(true);
+        let opened = fixture.open();
+        windows::refuse_hard_links(false);
+        assert!(matches!(opened, Err(VaultError::RecoveryUnavailable)));
+        // The probe is removed again; nothing else was written.
+        let names: Vec<_> = fs::read_dir(&fixture.state)?
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(names.is_empty(), "{names:?}");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_record_binds_file_ids_not_names() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let prepared = fixture.prepared(&vault)?;
+        let id = prepared.id.clone();
+        let (directory, name) = vault.note_location(Path::new(NAME))?;
+        let (_, live) = read_entry(&directory, name)?;
+        windows::hard_link(&live, &prepared.directory, OsStr::new(EXCHANGE))?;
+        drop(live);
+        windows::replace_across(&prepared.directory, OsStr::new(STAGED), &directory, name)?;
+        drop(prepared);
+        drop(vault);
+        assert_eq!(fixture.report()?.status, RecoveryStatus::Applied);
+
+        // The same name, bytes, and metadata, but another file object: the
+        // record must not count it as the applied proposal.
+        fixture.replace(PROPOSED)?;
+        let report = fixture.report()?;
+        assert_eq!(report.id, id);
+        assert_eq!(report.status, RecoveryStatus::NeedsReview);
+        assert_source(report.displaced.as_ref().unwrap(), BASE);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_startup_reads_applied_from_file_id() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let prepared = fixture.prepared(&vault)?;
+        // The original file object is live: the proposal is not applied.
+        assert_eq!(fixture.report()?.status, RecoveryStatus::Prepared);
+
+        // Simulate the link and the move, then a restart before the marker:
+        // the proposal's file object is live, so the record is applied.
+        let (directory, name) = vault.note_location(Path::new(NAME))?;
+        let (_, live) = read_entry(&directory, name)?;
+        windows::hard_link(&live, &prepared.directory, OsStr::new(EXCHANGE))?;
+        drop(live);
+        windows::replace_across(&prepared.directory, OsStr::new(STAGED), &directory, name)?;
+        drop(prepared);
+        drop(vault);
+
+        let report = fixture.report()?;
+        assert_eq!(report.status, RecoveryStatus::Applied);
+        assert_source(&report.live, PROPOSED);
+        assert_source(report.displaced.as_ref().unwrap(), BASE);
         Ok(())
     }
 }

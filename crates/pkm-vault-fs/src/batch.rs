@@ -962,7 +962,7 @@ impl Vault {
         _hash: &str,
         _index: usize,
     ) -> Option<String> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if self.recovery.is_some() && matches!(_prepared, Prepared::Edit { .. }) {
             let fingerprint = Note::from_source(format!("{_journal}:{_hash}:{_index}"))
                 .revision()
@@ -978,7 +978,7 @@ impl Vault {
         _revision: &str,
         _id: &str,
     ) -> Result<Option<BatchOutcome>, VaultError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(store) = &self.recovery {
             return Ok(store.report(self, _id)?.map(|report| {
                 if report.status == crate::RecoveryStatus::Applied {
@@ -1243,7 +1243,7 @@ impl Vault {
     ) -> Result<Option<String>, VaultError> {
         match prepared {
             Prepared::Create(note, create_folders) => {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 if let Some(recovery) = &self.recovery {
                     recovery.ensure_reviewed(self, Path::new(path))?;
                 }

@@ -34,7 +34,7 @@ mod linux_metadata;
 mod listing;
 mod moves;
 mod note_info;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod recovery;
 mod recovery_report;
 mod rename;
@@ -209,7 +209,9 @@ impl fmt::Display for VaultError {
             Self::BatchIdReused => {
                 formatter.write_str("batch ID was already used with a different request")
             }
-            Self::RecoveryUnavailable => formatter.write_str("Linux test recovery is unavailable"),
+            Self::RecoveryUnavailable => formatter.write_str(
+                "test recovery is unavailable: this platform or volume cannot hard link (NTFS or ext4 required)",
+            ),
             Self::RecoveryNotFound => formatter.write_str("recovery record was not found"),
             Self::RecoveryChanged => {
                 formatter.write_str("recovery versions changed; review them again")
@@ -362,7 +364,7 @@ pub struct Vault {
     tag_cache: Arc<tag_tree::TagCache>,
     /// The vault profile for typed creates; see [`Vault::set_profile`].
     profile: Arc<pkm_profile::Profile>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     recovery: Option<recovery::RecoveryStore>,
 }
 
@@ -387,7 +389,7 @@ impl Vault {
             sync_hashes: Arc::clone(&self.sync_hashes),
             tag_cache: Arc::clone(&self.tag_cache),
             profile: Arc::clone(&self.profile),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             recovery: self
                 .recovery
                 .as_ref()
@@ -432,7 +434,7 @@ impl Vault {
             sync_hashes: Arc::default(),
             tag_cache: Arc::default(),
             profile: Arc::new(typed::default_profile()),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             recovery: None,
         })
     }
@@ -556,7 +558,7 @@ impl Vault {
         replacement: &str,
         _recovery_id: Option<String>,
     ) -> Result<EditReceipt, VaultError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(recovery) = &self.recovery {
             return recovery.edit(
                 self,
