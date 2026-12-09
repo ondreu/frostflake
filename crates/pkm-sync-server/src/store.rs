@@ -1616,12 +1616,15 @@ impl Store {
                     .map(|b| format!("{b:02x}"))
                     .collect::<String>()
             ));
-            let result = (|| {
+            let result = (|| -> io::Result<()> {
                 let mut file = File::create_new(&staged)?;
                 file.write_all(bytes)?;
                 file.sync_all()?;
                 fs::rename(&staged, &path)?;
-                File::open(directory)?.sync_all()
+                // Windows cannot open a directory as a file to flush it.
+                #[cfg(unix)]
+                File::open(directory)?.sync_all()?;
+                Ok(())
             })();
             if result.is_err() {
                 let _ = fs::remove_file(&staged);

@@ -124,7 +124,8 @@ impl Registry {
         // Written beside, then renamed over: a crash leaves the old list.
         let staged = self.dir.join(format!(".{FILE}.{}.tmp", std::process::id()));
         fs::write(&staged, bytes)?;
-        fs::File::open(&staged)?.sync_all()?;
+        // Opened for writing: Windows refuses to flush a read-only handle.
+        fs::OpenOptions::new().write(true).open(&staged)?.sync_all()?;
         fs::rename(&staged, self.dir.join(FILE))
     }
 }

@@ -99,6 +99,7 @@ impl MeshConfig {
     /// file and 0700 for a folder this creates.
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
         let parent = parent_of(file);
+        #[cfg(unix)]
         let existed = parent.exists();
         fs::create_dir_all(parent)?;
         #[cfg(unix)]
@@ -122,10 +123,9 @@ impl MeshConfig {
             handle.write_all(b"\n")?;
             handle.sync_all()?;
             drop(handle);
-            #[cfg(windows)]
-            if file.exists() {
-                fs::remove_file(file)?;
-            }
+            // `fs::rename` replaces an existing file on Windows too (one
+            // `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` or POSIX rename);
+            // removing the old file first would leave none after a crash.
             fs::rename(&temp, file)?;
             #[cfg(unix)]
             fs::File::open(parent)?.sync_all()?;

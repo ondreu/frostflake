@@ -566,6 +566,15 @@ impl Vault {
         path: &'path Path,
         extensions: &[&str],
     ) -> Result<(Dir, &'path OsStr), VaultError> {
+        // On Windows a name such as `note.md:x`, `nul.md`, or `note.md.`
+        // would open an alternate data stream, a device, or another file.
+        #[cfg(windows)]
+        if path
+            .to_str()
+            .is_none_or(|path| pkm_core::portable::check_relative_path(path).is_err())
+        {
+            return Err(VaultError::InvalidNotePath);
+        }
         let mut components = path.components();
         let Some(Component::Normal(name)) = components.next_back() else {
             return Err(VaultError::InvalidNotePath);
