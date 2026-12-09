@@ -26,3 +26,13 @@ fn a_rename_keeps_nfd_bytes_outside_the_tag() {
         "Before cafe\u{301} and #tea after cafe\u{301}.\n"
     );
 }
+
+#[test]
+fn tags_inside_a_mid_line_math_block_are_not_tags() {
+    assert_eq!(tags("text $$\na #x\n$$\n\nAfter #y\n"), ["y"]);
+}
+
+#[test]
+fn tags_inside_a_mid_line_math_block_in_a_list_are_not_tags() {
+    assert_eq!(tags("- item $$\n  a #x\n  $$\n\nAfter #y\n"), ["y"]);
+}

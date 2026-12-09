@@ -444,4 +444,38 @@ mod range_tests {
             .unwrap();
         assert_eq!(ranged, whole);
     }
+
+    fn kinds_at(source: &str) -> Vec<(Kind, std::ops::Range<usize>)> {
+        let tree = parse(source);
+        tree.nodes()
+            .map(|id| (tree.kind(id), tree.range(id)))
+            .collect()
+    }
+
+    #[test]
+    fn a_math_block_opening_mid_line_starts_at_the_dollars() {
+        let found = kinds_at("text $$\na\n$$\n");
+        assert!(found.contains(&(Kind::Paragraph, 0..5)), "{found:?}");
+        assert!(found.contains(&(Kind::MathBlock, 5..12)), "{found:?}");
+    }
+
+    #[test]
+    fn a_math_block_opening_mid_line_ends_the_open_paragraph() {
+        let found = kinds_at("Para one\nmore $$\na\n$$\n");
+        assert!(
+            found.contains(&(Kind::Paragraph, 0..14)),
+            "the paragraph must end before the opener: {found:?}"
+        );
+        assert!(found.contains(&(Kind::MathBlock, 14..21)), "{found:?}");
+    }
+
+    #[test]
+    fn a_mid_line_dollars_pair_without_a_later_fence_stays_prose() {
+        let found = kinds_at("text $$\na\n");
+        assert!(
+            !found.iter().any(|(kind, _)| *kind == Kind::MathBlock),
+            "{found:?}"
+        );
+        assert!(found.contains(&(Kind::Paragraph, 0..9)), "{found:?}");
+    }
 }

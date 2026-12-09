@@ -205,6 +205,55 @@ pub(crate) fn is_math_block_fence(line: &str) -> bool {
             .all(|&b| strings::is_space_or_tab(b) || strings::is_line_end_byte(b))
 }
 
+/// Whether the byte at `at` follows an odd number of backslashes.
+fn is_escaped(bytes: &[u8], at: usize) -> bool {
+    let mut count = 0;
+    let mut index = at;
+    while index > 0 && bytes[index - 1] == b'\\' {
+        count += 1;
+        index -= 1;
+    }
+    count % 2 == 1
+}
+
+/// The byte offset of a `$$` that opens display math in the middle of `line`,
+/// starting at `from`. A `$$` pair on one line is inline math, so only the
+/// last unpaired, unescaped pair counts; a longer run of dollars never opens a
+/// block.
+fn math_block_opener(line: &str, from: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut opener = None;
+    let mut index = from;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b'$'
+            && bytes[index + 1] == b'$'
+            && bytes.get(index.wrapping_sub(1)) != Some(&b'$')
+            && bytes.get(index + 2) != Some(&b'$')
+            && !is_escaped(bytes, index)
+        {
+            opener = if opener.is_some() { None } else { Some(index) };
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    opener
+}
+
+/// The 1-based offset within `rest` of the first later line that can close a
+/// math block, or `None`. Block quote markers and up to three spaces of
+/// indentation precede the fence on a line of its container.
+fn later_math_fence(rest: &str) -> Option<usize> {
+    rest.lines().enumerate().find_map(|(index, line)| {
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let mut text = &line[indent..];
+        while let Some(after) = text.strip_prefix('>') {
+            text = after.trim_start_matches([' ', '\t']);
+        }
+        (indent <= 3 && is_math_block_fence(text)).then_some(index + 1)
+    })
+}
+
 /// Convert all byte-based column values in the AST's sourcepos to char-based.
 fn convert_sourcepos_columns_to_chars(
     document: Node<'_>,
@@ -349,6 +398,11 @@ pub struct Parser<'a: 'd, 'o, 'c, 'd> {
     last_content_line_end: nodes::LineColumn,
     pending_callout_titles: Vec<Node<'a>>,
     inline_comment: Option<Node<'a>>,
+    /// The first line from which a lookahead found no closing math fence, so
+    /// later openers fail without scanning to the end again.
+    math_fence_absent_from: Option<usize>,
+    /// The line of a closing math fence found by an earlier lookahead.
+    math_fence_ahead: Option<usize>,
     #[cfg(feature = "phoenix_heex")]
     heex_block_depth: usize,
     #[cfg(feature = "phoenix_heex")]
@@ -435,6 +489,8 @@ where
             last_content_line_end: nodes::LineColumn::default(),
             pending_callout_titles: Vec::new(),
             inline_comment: None,
+            math_fence_absent_from: None,
+            math_fence_ahead: None,
             #[cfg(feature = "phoenix_heex")]
             heex_block_depth: 0,
             #[cfg(feature = "phoenix_heex")]
@@ -488,7 +544,7 @@ where
                 }
             }
 
-            self.process_line(&s[ix..eol], 0);
+            self.process_line(&s[ix..eol], 0, &s[eol..]);
 
             ix = eol;
             matches.advance_to(ix);
@@ -531,7 +587,7 @@ where
         self.last_line_length = last_line_length;
     }
 
-    fn process_line(&mut self, line: &str, column: usize) {
+    fn process_line(&mut self, line: &str, column: usize, rest: &str) {
         let bytes = line.as_bytes();
 
         self.curline_len = line.len();
@@ -593,7 +649,7 @@ where
             } else {
                 self.inline_comment = None;
                 let lazy_callout = self.lazy_callout_candidate(all_matched);
-                self.open_new_blocks(&mut container, line, all_matched, lazy_callout.is_some());
+                self.open_new_blocks(&mut container, line, all_matched, lazy_callout.is_some(), rest);
                 self.add_text_to_container(container, line, lazy_callout);
             }
 
@@ -1055,6 +1111,7 @@ where
         line: &str,
         all_matched: bool,
         allow_lazy_callout: bool,
+        rest: &str,
     ) {
         let mut maybe_lazy =
             node_matches!(self.current, NodeValue::Paragraph) || allow_lazy_callout;
@@ -1112,7 +1169,8 @@ where
                 || self.handle_list(container, line, indented)
                 || self.handle_code_block(container, line, indented, maybe_lazy)
                 || self.handle_grid_table(container, line, indented, maybe_lazy)
-                || self.handle_table(container, line, indented))
+                || self.handle_table(container, line, indented)
+                || self.handle_mid_line_math_block(container, line, rest))
             {
                 break;
             }
@@ -1496,6 +1554,7 @@ where
             fence_offset: self.indent,
             literal: String::new(),
             closed: false,
+            mid_line: false,
         };
         *container = self.add_child(
             container,
@@ -1505,6 +1564,80 @@ where
         container.data_mut().sourcepos.end = (self.line_number, self.curline_end_col).into();
         self.advance_offset(line, self.first_nonspace + 2 - self.offset, false);
 
+        true
+    }
+
+    /// Obsidian opens display math when `$$` follows prose on the same line
+    /// and a closing fence line follows (`text $$` ... `$$`). Tried after
+    /// every other block opener so a list marker, heading, fence, or table on
+    /// the same line keeps its meaning. Without a closing fence the dollars
+    /// stay prose.
+    fn handle_mid_line_math_block(
+        &mut self,
+        container: &mut Node<'a>,
+        line: &str,
+        rest: &str,
+    ) -> bool {
+        if !(self.options.extension.math_dollars && self.options.extension.math_dollars_block)
+            || self.indent > 3
+        {
+            return false;
+        }
+        if self
+            .math_fence_absent_from
+            .is_some_and(|line| self.line_number >= line)
+        {
+            return false;
+        }
+        let Some(opener) = math_block_opener(line, self.first_nonspace) else {
+            return false;
+        };
+        if self
+            .math_fence_ahead
+            .is_none_or(|fence| fence <= self.line_number)
+        {
+            match later_math_fence(rest) {
+                Some(offset) => self.math_fence_ahead = Some(self.line_number + offset),
+                None => {
+                    self.math_fence_absent_from = Some(self.line_number);
+                    return false;
+                }
+            }
+        }
+
+        // The prose before the opener becomes (or ends) a paragraph, so the
+        // block starts at the dollars; the rest of the line is its first
+        // content line.
+        let parent = if node_matches!(self.current, NodeValue::Paragraph) {
+            let paragraph = self.current;
+            self.advance_offset(line, self.first_nonspace - self.offset, false);
+            self.add_line(paragraph, &line[..opener]);
+            let parent = self.finalize(paragraph).unwrap();
+            paragraph.data_mut().sourcepos.end = (self.line_number, opener).into();
+            self.current = parent;
+            parent
+        } else if opener > self.first_nonspace {
+            let parent = *container;
+            let paragraph = self.add_child(parent, NodeValue::Paragraph, self.first_nonspace + 1);
+            self.advance_offset(line, self.first_nonspace - self.offset, false);
+            self.add_line(paragraph, &line[..opener]);
+            self.current = self.finalize(paragraph).unwrap();
+            paragraph.data_mut().sourcepos.end = (self.line_number, opener).into();
+            parent
+        } else {
+            *container
+        };
+        self.last_matched_container = parent;
+
+        let nmb = NodeMathBlock {
+            fence_offset: self.indent,
+            literal: String::new(),
+            closed: false,
+            mid_line: true,
+        };
+        *container = self.add_child(parent, NodeValue::MathBlock(Box::new(nmb)), opener + 1);
+        container.data_mut().sourcepos.end = (self.line_number, self.curline_end_col).into();
+        self.advance_offset(line, opener + 2 - self.offset, false);
         true
     }
 
@@ -2448,7 +2581,7 @@ where
                             return;
                         }
                         self.last_matched_container = container;
-                        self.open_new_blocks(&mut container, line, true, false);
+                        self.open_new_blocks(&mut container, line, true, false, "");
                         self.add_text_to_container(container, line, None);
                         return;
                     } else {
@@ -2788,8 +2921,18 @@ where
                 if !nmb.closed {
                     ast.sourcepos.end = last_content_end;
                 }
-                let first_line_end = content.find('\n').map_or(content.len(), |pos| pos + 1);
-                strings::remove_from_start(content, first_line_end);
+                if nmb.mid_line {
+                    // The opener shared its line with prose: keep whatever
+                    // followed `$$`, dropping only a bare line ending.
+                    if content.starts_with("\r\n") {
+                        strings::remove_from_start(content, 2);
+                    } else if content.starts_with(['\r', '\n']) {
+                        strings::remove_from_start(content, 1);
+                    }
+                } else {
+                    let first_line_end = content.find('\n').map_or(content.len(), |pos| pos + 1);
+                    strings::remove_from_start(content, first_line_end);
+                }
                 nmb.literal = self.take_content(content);
             }
             NodeValue::HtmlBlock(ref mut nhb) => {

@@ -974,6 +974,10 @@ pub struct NodeMathBlock {
 
     /// Whether this math block was explicitly closed by a closing fence.
     pub closed: bool,
+
+    /// Whether the opening `$$` shared its line with prose, as Obsidian
+    /// allows. The content then starts on the opener line.
+    pub mid_line: bool,
 }
 
 impl NodeMathBlock {
@@ -983,6 +987,7 @@ impl NodeMathBlock {
             fence_offset: 0,
             literal: literal.into(),
             closed: true,
+            mid_line: false,
         }
     }
 }
