@@ -290,6 +290,7 @@ impl VaultError {
             Self::Canvas(error) => error.code(),
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
+            Self::Edit(EditError::OverlappingPatches) => "overlapping_patches",
             Self::Io(error) if sealed::is_damaged(error) => "damaged_state",
             Self::Io(error) if durable::is_sync_failed(error) => "sync_failed",
             Self::Io(error) => match error.kind() {
@@ -494,6 +495,34 @@ impl Vault {
             || self.edit_locked(path, expected_revision, range.clone(), replacement, None),
             |receipt| receipt.recovery_id.clone(),
         )
+    }
+
+    /// Applies a sorted, non-overlapping patch list as one revision-checked
+    /// write: every patch or none. The patches are folded into a single
+    /// replacement over the current bytes (the bytes between patches copied
+    /// as they are), so the durable write, recovery, batching, and audit
+    /// paths are those of [`Vault::edit_note_with_reason`]. The fold reads
+    /// the note first; the write re-checks the revision under the save
+    /// lock, so a change between the two is refused as a conflict.
+    pub fn edit_note_patches(
+        &self,
+        path: impl AsRef<Path>,
+        expected_revision: Revision,
+        patches: &[pkm_core::transaction::Patch],
+        reason: Option<&str>,
+    ) -> Result<EditReceipt, VaultError> {
+        let path = path.as_ref();
+        self.check_write(path)?;
+        let current = self.read_note(path)?;
+        match current.compose_patches(expected_revision, patches)? {
+            Some((range, replacement)) => {
+                self.edit_note_with_reason(path, expected_revision, range, &replacement, reason)
+            }
+            None => Ok(EditReceipt {
+                note: current,
+                recovery_id: None,
+            }),
+        }
     }
 
     fn edit_locked(

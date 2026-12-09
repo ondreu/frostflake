@@ -7,6 +7,7 @@ pub mod paths;
 pub mod sheet;
 pub mod table;
 pub mod table_recalc;
+pub mod transaction;
 
 pub use file_kind::{FileKind, SNIFF_LEN, classify, classify_name};
 
@@ -63,8 +64,12 @@ impl fmt::Display for Revision {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum EditError {
-    StaleRevision { actual: Revision },
+    StaleRevision {
+        actual: Revision,
+    },
     InvalidRange,
+    /// A patch list is not sorted, or two patches overlap.
+    OverlappingPatches,
 }
 
 impl fmt::Display for EditError {
@@ -74,6 +79,9 @@ impl fmt::Display for EditError {
                 write!(formatter, "current note revision is {actual}")
             }
             Self::InvalidRange => formatter.write_str("edit range is outside UTF-8 boundaries"),
+            Self::OverlappingPatches => {
+                formatter.write_str("patches must be sorted and must not overlap")
+            }
         }
     }
 }
@@ -124,6 +132,37 @@ impl Note {
         let mut source = self.source.clone();
         source.replace_range(range, replacement);
         Ok(Self::from_source(source))
+    }
+
+    /// Applies sorted, non-overlapping patches at once after validating the
+    /// revision: all of them or none. Bytes outside the patches are kept.
+    pub fn apply_patches(
+        &self,
+        expected_revision: Revision,
+        patches: &[transaction::Patch],
+    ) -> Result<Self, EditError> {
+        match self.compose_patches(expected_revision, patches)? {
+            Some((range, replacement)) => self.apply_edit(expected_revision, range, &replacement),
+            None => Ok(Self::from_source(self.source.clone())),
+        }
+    }
+
+    /// The single edit equal to `patches` (see [`transaction::compose`])
+    /// after validating the revision; `None` when the list is empty.
+    pub fn compose_patches(
+        &self,
+        expected_revision: Revision,
+        patches: &[transaction::Patch],
+    ) -> Result<Option<(Range<usize>, String)>, EditError> {
+        if expected_revision != self.revision {
+            return Err(EditError::StaleRevision {
+                actual: self.revision,
+            });
+        }
+        transaction::compose(&self.source, patches).map_err(|error| match error {
+            transaction::PatchError::InvalidRange => EditError::InvalidRange,
+            transaction::PatchError::Overlap => EditError::OverlappingPatches,
+        })
     }
 }
 
