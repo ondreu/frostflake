@@ -4007,6 +4007,7 @@ dependencies = [
  "pkm-sync-keys",
  "pkm-sync-setup",
  "pkm-vault-fs",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
