@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, DailyNote, DailyNotePage, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, CreateObjectRequest, DailyNote, DailyNotePage, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -89,6 +89,8 @@ export const tauriHost: NoteHost = {
       "list_daily_notes", { cursor: cursor ?? null, limit: limit ?? null });
     return page.next ? { notes: page.notes, next: page.next } : { notes: page.notes };
   },
+  objectTypes: () => invoke<ObjectTypes>("object_types"),
+  createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   queryBase: (base, view) => invoke<BaseResult>("query_base", {
     base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),

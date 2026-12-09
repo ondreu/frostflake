@@ -33,6 +33,9 @@ pub mod status {
     pub const OVERLAP: i32 = 8;
     /// A daily-note call was refused (result: `{"code", "message"}`).
     pub const DAILY_ERROR: i32 = 9;
+    /// An object-type or object-create call was refused (result:
+    /// `{"code", "message"}`).
+    pub const OBJECT_ERROR: i32 = 10;
 }
 
 /// Result of an edit, independent of the WebAssembly ABI.
@@ -1725,6 +1728,221 @@ pub unsafe extern "C" fn pkm_daily_dates(ptr: *const u8, len: usize) -> i32 {
     let (code, json) = daily_dates(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
+}
+
+/// The object types in a `.frostflake/types.json` text: `{"json": text}`, or
+/// `null` when the vault has none. Result `{"version", "types"}` or
+/// `{"code", "message"}`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObjectTypesRequest {
+    #[serde(default)]
+    json: Option<String>,
+}
+
+/// One object to plan: the types text, its type, the title, the property
+/// values as text, the template note's source, and the caller's local time.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObjectCreateRequest {
+    types: String,
+    #[serde(rename = "type")]
+    type_name: String,
+    title: String,
+    #[serde(default)]
+    properties: std::collections::BTreeMap<String, String>,
+    template: String,
+    now: ObjectNow,
+}
+
+/// The caller's local wall-clock fields, as `newNote` takes them.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObjectNow {
+    year: u16,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+}
+
+fn object_error(code: &str, message: String) -> (i32, String) {
+    (
+        status::OBJECT_ERROR,
+        serde_json::json!({"code": code, "message": message}).to_string(),
+    )
+}
+
+/// The vault's object types ([`pkm_objects::TypeSet::parse`]); no file is no
+/// types, not an error for a reader.
+pub fn object_types(request: &[u8]) -> (i32, String) {
+    let request = match serde_json::from_slice::<ObjectTypesRequest>(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
+    };
+    let Some(json) = request.json else {
+        return (
+            status::OK,
+            serde_json::json!({"version": pkm_objects::VERSION, "types": []}).to_string(),
+        );
+    };
+    match pkm_objects::TypeSet::parse(&json) {
+        Ok(set) => match serde_json::to_string(&set) {
+            Ok(text) => (status::OK, text),
+            Err(error) => object_error("invalid_json", error.to_string()),
+        },
+        Err(error) => object_error(error.code(), error.to_string()),
+    }
+}
+
+/// The object to write ([`pkm_objects::plan_object`]): its path and source,
+/// and the type's base path and generated source. The browser host reads the
+/// template, writes both files, and reports the base status itself.
+pub fn create_object(request: &[u8]) -> (i32, String) {
+    let request = match serde_json::from_slice::<ObjectCreateRequest>(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
+    };
+    let set = match pkm_objects::TypeSet::parse(&request.types) {
+        Ok(set) => set,
+        Err(error) => return object_error(error.code(), error.to_string()),
+    };
+    let Some(kind) = set.get(&request.type_name) else {
+        return object_error(
+            "unknown_type",
+            format!("no object type is called {:?}", request.type_name),
+        );
+    };
+    let now = pkm_template::LocalTime {
+        year: request.now.year,
+        month: request.now.month,
+        day: request.now.day,
+        hour: request.now.hour,
+        minute: request.now.minute,
+    };
+    let template = pkm_objects::ObjectTemplate {
+        kind,
+        source: &request.template,
+    };
+    match pkm_objects::plan_object(template, &request.title, now, &request.properties) {
+        Ok(plan) => (
+            status::OK,
+            serde_json::json!({
+                "path": plan.path,
+                "source": plan.source,
+                "base": {
+                    "path": kind.base,
+                    "source": pkm_objects::plan_type_base(kind),
+                },
+            })
+            .to_string(),
+        ),
+        Err(error) => object_error(error.code(), error.to_string()),
+    }
+}
+
+/// [`object_types`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_object_types(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = object_types(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// [`create_object`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_create_object(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = create_object(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+#[cfg(test)]
+mod object_tests {
+    use super::*;
+
+    const TYPES: &str = r#"{"version": 1, "types": [{
+        "name": "Person",
+        "folder": "People",
+        "template": "Templates/Person.md",
+        "properties": [{"key": "company", "kind": "text"}]
+    }]}"#;
+
+    fn json(output: &(i32, String)) -> serde_json::Value {
+        serde_json::from_str(&output.1).unwrap()
+    }
+
+    #[test]
+    fn object_types_export_fills_defaults_and_reports_codes() {
+        let request = serde_json::json!({"json": TYPES}).to_string();
+        let (code, output) = object_types(request.as_bytes());
+        assert_eq!(code, status::OK);
+        let value = json(&(code, output));
+        assert_eq!(value["version"], 1);
+        assert_eq!(value["types"][0]["name"], "Person");
+        assert_eq!(value["types"][0]["icon"], "file");
+        assert_eq!(value["types"][0]["file_name"], "{{title}}");
+        assert_eq!(value["types"][0]["base"], "Person.base");
+        assert_eq!(value["types"][0]["view"]["kind"], "table");
+
+        let (code, _) = object_types(br#"{"json": null}"#);
+        assert_eq!(code, status::OK);
+
+        let (code, output) = object_types(br#"{"json": "{oops"}"#);
+        assert_eq!(code, status::OBJECT_ERROR);
+        assert_eq!(json(&(code, output))["code"], "invalid_json");
+
+        let (code, _) = object_types(b"not json");
+        assert_eq!(code, status::INVALID_REQUEST);
+    }
+
+    #[test]
+    fn create_object_export_plans_the_note_and_the_base() {
+        let request = serde_json::json!({
+            "types": TYPES,
+            "type": "Person",
+            "title": "Ada Lovelace",
+            "properties": {"company": "Analytical Engines"},
+            "template": "---\ncompany:\n---\n\nNotes.\n",
+            "now": {"year": 2026, "month": 12, "day": 9, "hour": 9, "minute": 5},
+        })
+        .to_string();
+        let (code, output) = create_object(request.as_bytes());
+        assert_eq!(code, status::OK, "{}", output);
+        let value = json(&(code, output));
+        assert_eq!(value["path"], "People/Ada Lovelace.md");
+        let source = value["source"].as_str().unwrap();
+        assert!(source.contains("type: Person"), "{source}");
+        assert!(source.contains("# Ada Lovelace"), "{source}");
+        assert_eq!(value["base"]["path"], "Person.base");
+        assert!(
+            value["base"]["source"]
+                .as_str()
+                .unwrap()
+                .starts_with("filters: 'type == \"Person\""),
+            "{value}"
+        );
+
+        let missing = serde_json::json!({
+            "types": TYPES,
+            "type": "Project",
+            "title": "Apollo",
+            "template": "x",
+            "now": {"year": 2026, "month": 12, "day": 9, "hour": 9, "minute": 5},
+        })
+        .to_string();
+        let (code, output) = create_object(missing.as_bytes());
+        assert_eq!(code, status::OBJECT_ERROR);
+        assert_eq!(json(&(code, output))["code"], "unknown_type");
+    }
 }
 
 #[cfg(test)]

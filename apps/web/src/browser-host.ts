@@ -1,5 +1,5 @@
-import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type DailySettings, type FileKind, type NoteHost, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
-import type { Core } from "./core.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type DailySettings, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
+import { localNow, type Core } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
 
@@ -41,6 +41,46 @@ export type AttachmentSource = {
  * in `Daily/`, no template, no carry-over.
  */
 const DEFAULT_DAILY: DailySettings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false };
+
+/** Where a Frostflake vault keeps its object types (docs/objects.md). */
+const TYPES_PATH = ".frostflake/types.json";
+
+/** The vault's `.frostflake/types.json` text, or null when it has none. */
+async function typesText(store: NoteStore): Promise<string | null> {
+  const bytes = await store.readBytes(TYPES_PATH);
+  if (bytes === null) return null;
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
+/** A path key that treats case and Unicode form as one name, as case-insensitive disks do. */
+function sameNameKey(path: string): string {
+  return path.normalize("NFC").toLowerCase();
+}
+
+/** A core `{code, message}` refusal as the host's failed command error. */
+function shapedObject(error: unknown): CommandError {
+  const shaped = error as { code?: string; message?: string } | null;
+  return failed(shaped?.code ?? "object_failed", shaped?.message ?? describe(error));
+}
+
+/**
+ * Writes the type's base when it is missing. A base that differs is the
+ * user's file: reported as base_modified, never overwritten.
+ */
+async function writeBase(store: NoteStore, core: Core, path: string, source: string): Promise<ObjectBase> {
+  const bytes = new TextEncoder().encode(source);
+  const current = await store.readBytes(path);
+  if (current !== null) {
+    const same = current.length === bytes.length && current.every((byte, index) => byte === bytes[index]);
+    return same ? { status: "unchanged", path } : { status: "base_modified", path };
+  }
+  try {
+    await store.writeIf(path, bytes, null);
+  } catch (error) {
+    return { status: "failed", path, message: describe(error) };
+  }
+  return { status: "created", path, revision: core.revision(bytes) };
+}
 
 /** Largest attachment the browser loads into a blob URL, as the desktop does. */
 const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
@@ -495,6 +535,66 @@ export function browserHost(
         ? `${last.date}\t${last.path}`
         : undefined;
       return next === undefined ? { notes: page } : { notes: page, next };
+    },
+    async objectTypes() {
+      try {
+        return core.objectTypes(await typesText(store));
+      } catch (error) {
+        throw shapedObject(error);
+      }
+    },
+    async createObject(request) {
+      const types = await typesText(store);
+      if (types === null) {
+        throw failed("unknown_type", "This vault declares no object types: .frostflake/types.json is missing.");
+      }
+      let set: ObjectTypes;
+      try {
+        set = core.objectTypes(types);
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      const type = set.types.find((candidate) => candidate.name === request.type);
+      if (type === undefined) {
+        throw failed("unknown_type", `This vault has no object type called ${request.type}.`);
+      }
+      const template = await store.readBytes(type.template);
+      if (template === null) {
+        throw failed("missing_template", `The template note ${type.template} is not in this vault.`);
+      }
+      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(template);
+      let plan: { path: string; source: string; base: { path: string; source: string } };
+      try {
+        plan = core.createObject({
+          types,
+          type: type.name,
+          title: request.title,
+          properties: request.properties ?? {},
+          template: source,
+          now: localNow(),
+        });
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      // A name that differs only by case or Unicode form is the same note on
+      // a case-insensitive disk; the store itself compares exact bytes.
+      const wanted = sameNameKey(plan.path);
+      const clash = (await store.list()).find((path) => sameNameKey(path) === wanted);
+      if (clash !== undefined) {
+        throw clash === plan.path
+          ? failed("exists", `${plan.path} is already in this vault.`)
+          : failed("equivalent_exists", `${plan.path} collides with ${clash}.`);
+      }
+      const bytes = new TextEncoder().encode(plan.source);
+      try {
+        // The store's create: the file must not exist, as the sync import writes.
+        await store.writeIf(plan.path, bytes, null);
+      } catch (error) {
+        throw failed("storage_failed", `The browser could not save the object. ${describe(error)}`);
+      }
+      const base = await writeBase(store, core, plan.base.path, plan.base.source);
+      onWrite();
+      return { path: plan.path, revision: core.revision(bytes), base };
     },
     async queryBase(base, view) {
       // Every file the browser stores outside hidden folders: notes read as

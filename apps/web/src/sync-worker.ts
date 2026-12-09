@@ -15,6 +15,12 @@ const noCore: Core = {
   dailyDates() {
     throw new Error("the sync worker does not list daily notes");
   },
+  objectTypes() {
+    throw new Error("the sync worker does not create objects");
+  },
+  createObject() {
+    throw new Error("the sync worker does not create objects");
+  },
   revision() {
     throw new Error("the sync worker does not edit notes");
   },
