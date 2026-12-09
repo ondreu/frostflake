@@ -13,7 +13,7 @@
 // given as the first argument.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
@@ -145,6 +145,8 @@ await mkdir(join(laptop, "Inbox"), { recursive: true });
 await mkdir(join(laptop, "Attachments"), { recursive: true });
 await writeFile(join(laptop, "Inbox", "BOM note.md"), bom);
 await writeFile(join(laptop, "Attachments", "map.png"), picture);
+const huge = Buffer.from(Array.from({ length: 2 * 1024 * 1024 }, (_, index) => (index * 17) % 256));
+await writeFile(join(laptop, "Attachments", "huge.bin"), huge);
 await writeFile(join(laptop, "Plain.md"), "# Plain\n\nLinks to [[BOM note]]. #garden\n");
 // Attachments in the session: a 1x1 GIF embed shows, and a `.png` that is not an image shows its fallback.
 await writeFile(join(laptop, "Attachments", "dot.gif"), Buffer.from("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", "base64"));
@@ -169,6 +171,7 @@ const context = await browser.newContext();
 await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
 const consoleText = [];
 const syncRequests = [];
+const blobGets = () => syncRequests.filter((request) => request.startsWith("GET ") && request.includes("/blobs/")).length;
 /** The bearer tokens the page sent to the sync server, in order. */
 const authorizations = [];
 context.on("request", (request) => {
@@ -294,7 +297,7 @@ async function scanOrigin(page) {
 let failed = true;
 try {
   // 1. Open, search, edit, and sync, with exact bytes both ways.
-  const { page, grant, readyMs } = await openSession();
+  const { page, grant, readyMs } = await openSession({ query: "&budget=68157440" });
   assert.match(grant.device_id, /\S/);
   assert.ok(grant.expires_at > Date.now() / 1000 + 8 * 3600 - 120, "the default lease is not 8 hours");
   console.log(`open: session ready in ${readyMs} ms`);
@@ -326,6 +329,44 @@ try {
   assert.equal((await violations(page)).length, 0, `storage APIs were used with an embed: ${(await violations(page)).join(", ")}`);
   // Opening the embed went through objectUrl and materialized the declared PNG.
   assertBytes(await bytesIn(page, "Attachments/map.png"), picture, "the lazy attachment after opening");
+
+  // A lazy attachment that would exceed the session budget is refused before
+  // any blob request; the typed error is what the host shows.
+  const beforeRefusal = blobGets();
+  const refusal = await page.evaluate(async () => {
+    try {
+      await window.frostflakeServer.objectUrl("Attachments/huge.bin", "application/octet-stream");
+      return null;
+    } catch (error) {
+      return { kind: error.kind, code: error.code, message: error.message };
+    }
+  });
+  assert.deepEqual(refusal, {
+    kind: "failed", code: "too_large", message: "This file is too large to open in this session.",
+  });
+  assert.equal(await bytesIn(page, "Attachments/huge.bin"), null, "the refused attachment was written");
+  assert.equal(blobGets(), beforeRefusal, "the refused attachment fetched a blob");
+
+  // Rename and delete an unopened lazy attachment: the laptop sees both, and
+  // neither operation fetches the attachment blob.
+  const renamed = "Attachments/huge-renamed.bin";
+  const beforeRename = blobGets();
+  await page.evaluate(() => window.frostflakeServer.store.renameIf(
+    "Attachments/huge.bin", "Attachments/huge-renamed.bin", "",
+  ));
+  await waitSaved(page);
+  laptopSync();
+  assert.equal(await stat(join(laptop, renamed)).then(() => true, () => false), true, "the rename did not reach the laptop");
+  assert.equal(await stat(join(laptop, "Attachments/huge.bin")).then(() => true, () => false), false, "the old name stayed on the laptop");
+  assert.equal(await bytesIn(page, renamed), null, "the renamed attachment was materialized");
+  assert.equal(blobGets(), beforeRename, "the rename fetched a blob");
+
+  await page.evaluate(() => window.frostflakeServer.store.removeIf("Attachments/huge-renamed.bin", ""));
+  await waitSaved(page);
+  laptopSync();
+  assert.equal(await stat(join(laptop, renamed)).then(() => true, () => false), false, "the delete did not reach the laptop");
+  assert.equal(await bytesIn(page, "Attachments/huge-renamed.bin"), null, "the deleted attachment stayed in the tab");
+  assert.equal(blobGets(), beforeRename, "the delete fetched a blob");
 
   await appendInTab(page, "Inbox/BOM note.md", "Edited in the web session.\r\n");
   const saving = await sessionState(page);

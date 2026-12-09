@@ -5,7 +5,9 @@
 // page sees notes, typed results, and errors with the token removed.
 // Nothing here touches OPFS, IndexedDB, localStorage, or the Cache API.
 
-import init, { SetupSession, estimateVault, materializeOnce, newWrappingKey, wrappingPublic } from "./generated/pkm_sync_web.js";
+import init, {
+  SetupSession, deleteLazyOnce, estimateVault, materializeOnce, newWrappingKey, renameLazyOnce, wrappingPublic,
+} from "./generated/pkm_sync_web.js";
 import { MemoryStore, MemorySyncState } from "./memory-store.ts";
 import { localRunner, syncHost, type SyncRunner } from "./sync.ts";
 
@@ -36,6 +38,9 @@ export type ServerWorkerRequest =
   | { id: number; op: "usage" }
   | { id: number; op: "materialize"; path: string }
   | { id: number; op: "lazyPaths" }
+  | { id: number; op: "lazySize"; path: string }
+  | { id: number; op: "renameLazy"; from: string; to: string }
+  | { id: number; op: "deleteLazy"; path: string }
   | { id: number; op: "logout" }
   | { id: number; op: "wipe" };
 
@@ -279,6 +284,24 @@ async function handle(request: ServerWorkerRequest): Promise<unknown> {
         console.error("materialize failed", errorMessage(error));
         throw error;
       }
+    }
+    case "renameLazy": {
+      if (!settingsJson || !vault || !state) throw new Error("No session is open.");
+      return JSON.parse(await renameLazyOnce(settingsJson, syncHost(vault, state, null), request.from, request.to));
+    }
+    case "deleteLazy": {
+      if (!settingsJson || !vault || !state) throw new Error("No session is open.");
+      return JSON.parse(await deleteLazyOnce(settingsJson, syncHost(vault, state, null), request.path));
+    }
+    case "lazySize": {
+      if (!state) return null;
+      const bytes = await state.read(null, "state.json");
+      if (!bytes) return null;
+      const saved = JSON.parse(new TextDecoder().decode(bytes)) as {
+        files?: Record<string, { path?: string; deleted?: boolean; materialized?: boolean; size?: number }>;
+      };
+      const file = Object.values(saved.files ?? {}).find((item) => item.path === request.path);
+      return file && !file.deleted && !file.materialized ? file.size ?? null : null;
     }
     case "lazyPaths": {
       if (!state) return [];

@@ -275,9 +275,10 @@ each entry).
   audio/video player.
 - **Lazy attachments in web server mode.** The session keeps attachment
   metadata and materializes the bytes when a view opens the file; notes,
-  bases, and canvases remain eager. The pre-lazy attachment baseline was not
-  measured, per-attachment budget enforcement is still open, and browser lazy
-  rename is not wired to a UI action.
+  bases, and canvases remain eager. `objectUrl` refuses a file that would
+  exceed the session memory budget with a typed `too_large` error, and browser
+  rename/delete of an unopened file goes through the engine without fetching
+  its blob. The pre-lazy attachment baseline was not measured.
 - **Lazy attachments in web server mode are out of scope.** The session still
   loads every file at start.
 - **Android CSV** was not exercised in this run (optional).

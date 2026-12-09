@@ -973,9 +973,16 @@ the lazy engine tests (counting transport, external update, unopened delete),
 and the large-vault harness with one 70 KB attachment: 2,000 notes ready in
 6.9 s (native 3.8 s), 5,000 notes ready in 18.0 s (native 11.6 s).
 
-Open items: the pre-lazy attachment baseline was not measured; the memory
-budget is not enforced per materialized attachment yet; and browser lazy
-rename is not wired to a UI action (the engine method is present).
+The memory budget is now enforced before fetch in `objectUrl`: a file that
+would take the session's note-based peak plus the opened attachment bytes past
+the bootstrap budget throws a typed `too_large` error ("This file is too large
+to open in this session") and no blob is fetched or written. Browser rename
+and delete of an unopened lazy path route to `Engine::rename_lazy` and
+`delete_lazy`; the next round carries the metadata-only change, and neither
+operation fetches an attachment blob. `web_server_mode.mjs` checks a 2 MB
+attachment under a 65 MiB budget is refused before any blob request, then
+renames and deletes the unopened file and sees both actions on the laptop.
+The pre-lazy attachment baseline remains unmeasured.
 
 ### Blocked
 - **Semantic search warm-up** (decision 3 of December 8) is not built; full-

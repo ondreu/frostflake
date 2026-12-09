@@ -98,8 +98,14 @@ class RemoteStore implements NoteStore {
 
   async remove(path: string) {
     this.writable();
-    await this.client.call({ op: "remove", path });
+    if (await this.isLazy(path)) await this.client.call({ op: "deleteLazy", path });
+    else await this.client.call({ op: "remove", path });
     this.wrote(path);
+  }
+
+  /** A path the session knows from its head but has not materialized. */
+  private async isLazy(path: string) {
+    return (await this.client.call<string[]>({ op: "lazyPaths" })).includes(path);
   }
 
   async writeIf(path: string, bytes: Uint8Array, expected: string | null) {
@@ -110,14 +116,16 @@ class RemoteStore implements NoteStore {
 
   async renameIf(from: string, to: string, expected: string) {
     this.writable();
-    await this.client.call({ op: "renameIf", from, to, expected });
+    if (await this.isLazy(from)) await this.client.call({ op: "renameLazy", from, to });
+    else await this.client.call({ op: "renameIf", from, to, expected });
     this.wrote(from);
     this.wrote(to);
   }
 
   async removeIf(path: string, expected: string) {
     this.writable();
-    await this.client.call({ op: "removeIf", path, expected });
+    if (await this.isLazy(path)) await this.client.call({ op: "deleteLazy", path });
+    else await this.client.call({ op: "removeIf", path, expected });
     this.wrote(path);
   }
 
@@ -130,6 +138,17 @@ class RemoteStore implements NoteStore {
     );
     if (result.ok) await this.writeIf(request.path, result.bytes, current.revision);
     return result;
+  }
+}
+
+/** A typed refusal the host shows as a plain attachment error. */
+export class AttachmentTooLargeError extends Error {
+  readonly kind = "failed";
+  readonly code = "too_large";
+
+  constructor() {
+    super("This file is too large to open in this session.");
+    this.name = "AttachmentTooLargeError";
   }
 }
 
@@ -167,6 +186,10 @@ export class ServerSession {
   private urls = new Set<string>();
   private now: () => number;
   private ended = false;
+  private budget: number | null = null;
+  private basePeak = 0;
+  private openedBytes = 0;
+  private opened = new Map<string, number>();
   /**
    * Set when an extension starts with unsent edits: the new sync has not
    * pushed them yet, so its "nothing pending" does not clear them until it has
@@ -221,6 +244,10 @@ export class ServerSession {
     const peak = estimatePeak(result.ok);
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
     const budget = memoryBudget(memory, this.options.budget ?? null);
+    this.budget = budget;
+    this.basePeak = peak;
+    this.openedBytes = 0;
+    this.opened.clear();
     if (peak > budget) {
       // Refused before any note body is downloaded; end the session too.
       await this.client.call({ op: "logout" });
@@ -427,10 +454,25 @@ export class ServerSession {
 
   /** A blob URL for an attachment, revoked when the session ends. */
   async objectUrl(path: string, type = "application/octet-stream"): Promise<string | null> {
+    const alreadyOpen = this.opened.get(path);
+    let size = alreadyOpen;
+    if (size === undefined) {
+      const lazySize = await this.client.call<number | null>({ op: "lazySize", path });
+      if (lazySize !== null) {
+        if (this.budget !== null && this.basePeak + this.openedBytes + lazySize > this.budget) {
+          throw new AttachmentTooLargeError();
+        }
+        size = lazySize;
+      }
+    }
     const materialized = await this.client.call<{ ok: boolean; code?: string }>({ op: "materialize", path });
     if (!materialized.ok) return null;
     const bytes = await this.store.readBytes(path);
     if (!bytes) return null;
+    if (alreadyOpen === undefined) {
+      this.opened.set(path, size ?? bytes.length);
+      this.openedBytes += size ?? bytes.length;
+    }
     const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
     this.urls.add(url);
     return url;

@@ -391,6 +391,17 @@ fn a_lazy_attachment_is_fetched_only_when_opened() {
             .map(Vec::as_slice),
         Some(bytes.as_slice())
     );
+    {
+        let state = phone.state.state.borrow();
+        let lazy = state
+            .as_ref()
+            .unwrap()
+            .files
+            .values()
+            .find(|file| file.path == attachment)
+            .unwrap();
+        assert_eq!(lazy.size, bytes.len() as u64);
+    }
 
     let engine = Engine {
         vault: world.vault,
@@ -464,6 +475,49 @@ fn deleting_an_unopened_lazy_attachment_reaches_the_other_device() {
     phone.sync();
     laptop.sync();
     assert_eq!(laptop.replica.text(attachment), None);
+}
+
+#[test]
+fn renaming_an_unopened_lazy_attachment_reaches_the_other_device() {
+    let world = World::new();
+    let laptop = world.device("X13");
+    let mut phone = world.device("Phone");
+    phone.lazy = true;
+    let attachment = "Research/pump.bin";
+    let renamed = "Research/pump-renamed.bin";
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert(attachment.into(), vec![9; 4096]);
+    laptop.sync();
+    phone.sync();
+    phone.transport.blob_gets.set(0);
+    let engine = Engine {
+        vault: world.vault,
+        keys: &world.key,
+        device: "Phone".into(),
+        now_ms: 0,
+        transport: &phone.transport,
+        replica: &phone.replica,
+        store: &phone.state,
+        lazy: Some(is_lazy_test),
+    };
+    assert!(block_on(engine.rename_lazy(attachment, renamed)).unwrap());
+    phone.sync();
+    laptop.sync();
+    assert_eq!(phone.replica.text(attachment), None);
+    assert_eq!(phone.replica.text(renamed), None);
+    assert_eq!(phone.transport.blob_gets.get(), 0);
+    assert_eq!(
+        laptop
+            .replica
+            .files
+            .borrow()
+            .get(renamed)
+            .map(Vec::as_slice),
+        Some(vec![9; 4096].as_slice()),
+    );
 }
 
 #[test]

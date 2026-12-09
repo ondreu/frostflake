@@ -151,6 +151,10 @@ pub struct FileState {
     /// intentionally not downloaded yet.
     #[serde(default = "default_true")]
     pub materialized: bool,
+    /// The size the head recorded, so a lazy open can be checked against the
+    /// session memory budget before any blob is fetched.
+    #[serde(default)]
+    pub size: u64,
     /// The head's content reference, kept for [`Engine::materialize`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<LazyContent>,
@@ -375,7 +379,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     pending.push.versions.iter().zip(&pending.records).zip(seqs)
                 {
                     state.advance(seq, version.version_id);
-                    let created = state.files.get(&version.file_id).map_or(seq, |f| f.created);
+                    let previous = state.files.get(&version.file_id).cloned();
+                    let created = previous.as_ref().map_or(seq, |f| f.created);
+                    let deleted = version.content == Content::Tombstone;
+                    // A lazy rename has no bytes of its own: keep its
+                    // unmaterialized state and content reference, otherwise
+                    // the next scan would mistake the absent replica file for
+                    // a delete.
+                    let materialized = previous.as_ref().is_none_or(|f| f.materialized);
                     state.files.insert(
                         version.file_id,
                         FileState {
@@ -383,10 +394,15 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             version: version.version_id,
                             revision: revision.clone(),
                             created,
-                            deleted: version.content == Content::Tombstone,
+                            deleted,
                             pushed: true,
-                            materialized: true,
-                            content: None,
+                            materialized,
+                            size: previous.as_ref().map_or(0, |f| f.size),
+                            content: if deleted || materialized {
+                                None
+                            } else {
+                                previous.and_then(|f| f.content)
+                            },
                         },
                     );
                 }
@@ -524,6 +540,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 deleted: false,
                 pushed: false,
                 materialized: file.materialized,
+                size: metadata.size,
                 content: file.content.clone(),
             };
         }
@@ -833,6 +850,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         deleted: false,
                         pushed: false,
                         materialized: false,
+                        size: metadata.size,
                         content: Some(content),
                     },
                 );
@@ -923,6 +941,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 deleted,
                 pushed: false,
                 materialized: true,
+                size: metadata.size,
                 content: None,
             },
         );

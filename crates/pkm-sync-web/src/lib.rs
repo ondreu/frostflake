@@ -534,6 +534,109 @@ pub async fn materialize_once(
     Ok(serde_json::json!({"ok": false, "code": "not_lazy"}).to_string())
 }
 
+/// Renames an unopened lazy attachment by changing only its metadata; no blob
+/// is fetched. The server and other devices see the rename on the next round.
+#[wasm_bindgen(js_name = renameLazyOnce)]
+pub async fn rename_lazy_once(
+    settings_json: String,
+    host: SyncHost,
+    from: String,
+    to: String,
+) -> Result<String, JsError> {
+    let device = settings(&settings_json)?;
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    if !device.lazy {
+        return Ok(serde_json::json!({"ok": false, "code": "not_lazy"}).to_string());
+    }
+    let keys = match &device.wrapping {
+        Some(wrapping) => match transport.epochs().await {
+            Ok(epochs) => {
+                match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                    Ok(keys) => keys,
+                    Err(error) => {
+                        return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                    }
+                }
+            }
+            Err(error) => return Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+        },
+        None => KeyRing::single(device.key.clone()),
+    };
+    let replica = HostReplica(&host);
+    let store = HostState(&host);
+    let engine = Engine {
+        vault: device.vault,
+        keys: &keys,
+        device: device.device,
+        now_ms: 0,
+        transport: &transport,
+        replica: &replica,
+        store: &store,
+        lazy: Some(lazy_attachment),
+    };
+    match engine.rename_lazy(&from, &to).await {
+        Ok(true) => Ok(serde_json::json!({"ok": true}).to_string()),
+        Ok(false) => Ok(serde_json::json!({"ok": false, "code": "not_lazy"}).to_string()),
+        Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+    }
+}
+
+/// Deletes an unopened lazy attachment without fetching its blob. The server
+/// records a tombstone that the other devices pull as a delete.
+#[wasm_bindgen(js_name = deleteLazyOnce)]
+pub async fn delete_lazy_once(
+    settings_json: String,
+    host: SyncHost,
+    path: String,
+) -> Result<String, JsError> {
+    let device = settings(&settings_json)?;
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    if !device.lazy {
+        return Ok(serde_json::json!({"ok": false, "code": "not_lazy"}).to_string());
+    }
+    let keys = match &device.wrapping {
+        Some(wrapping) => match transport.epochs().await {
+            Ok(epochs) => {
+                match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                    Ok(keys) => keys,
+                    Err(error) => {
+                        return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                    }
+                }
+            }
+            Err(error) => return Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+        },
+        None => KeyRing::single(device.key.clone()),
+    };
+    let replica = HostReplica(&host);
+    let store = HostState(&host);
+    let engine = Engine {
+        vault: device.vault,
+        keys: &keys,
+        device: device.device,
+        now_ms: 0,
+        transport: &transport,
+        replica: &replica,
+        store: &store,
+        lazy: Some(lazy_attachment),
+    };
+    match engine.delete_lazy(&path).await {
+        Ok(true) => Ok(serde_json::json!({"ok": true}).to_string()),
+        Ok(false) => Ok(serde_json::json!({"ok": false, "code": "not_lazy"}).to_string()),
+        Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+    }
+}
+
 /// Waits up to `seconds` for versions after `after` on the server, and
 /// tells whether there are any (or the history was rewound): a cheap way to
 /// learn when to sync. Rejects on network and HTTP errors.
