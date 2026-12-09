@@ -13,7 +13,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
-const playwright = createRequire(import.meta.url)("playwright");
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bin = resolve(process.argv[2] ?? "target/debug");
 const dist = join(root, "apps/web/dist");
@@ -292,6 +292,49 @@ try {
   }, 60_000);
   assertBytes(await browserBytes(page, "Inbox/BOM note.md"), Buffer.from(bom), "the BOM note in the browser");
   assertBytes(await browserBytes(page, "Attachments/map.png"), attachment, "the attachment in the browser");
+
+  // The browser is a rotation recipient: settle its sync, let the native
+  // laptop rotate the vault key, then read both the old and new notes and
+  // write a note that must be sealed under the new canonical epoch.
+  await waitIdle(page);
+  const rotated = execFileSync(clientBinary, ["rotate", "--state", nativeState,
+    "--server", serverUrl, "--vault-id", fields.vault_id, "--token-file", tokenFile,
+    "--key-file", keyFile], { encoding: "utf8" }).trim();
+  const rotation = JSON.parse(rotated);
+  assert.equal(rotation.done, true, `rotation did not finish: ${rotated}`);
+  console.log("rotate: native laptop moved the heads to", rotation.epoch);
+  nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile);
+  await page.reload();
+  await until("the reloaded web app after rotation", () => page.evaluate(() => Boolean(window.pkmSpike)));
+  await until("the reloaded sync engine after rotation", () => page.evaluate(() => Boolean(window.pkmSpike.sync)), 30_000);
+
+  // The old note was present before the rotation and must survive; the
+  // browser pulls the re-encrypted head without losing its exact bytes.
+  assertBytes(await browserBytes(page, "Inbox/BOM note.md"), Buffer.from(bom),
+    "the pre-rotation note in the browser after rotation");
+  await waitIdle(page);
+  assertBytes(await browserBytes(page, "Attachments/map.png"), attachment,
+    "the pre-rotation attachment in the browser after rotation");
+
+  await page.evaluate(async () => {
+    const { store, sync } = window.pkmSpike;
+    const path = "From laptop.md";
+    const note = await store.read(path);
+    const source = new TextDecoder("utf-8", { ignoreBOM: true }).decode(note.bytes);
+    const start = new TextEncoder().encode(source).length;
+    const result = await store.edit({
+      path, expectedRevision: note.revision, startByte: start, endByte: start,
+      replacement: "Browser after rotation.\n",
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    sync.notifyWrite();
+  });
+  await waitIdle(page);
+  nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile);
+  const afterRotation = await readFile(join(laptop, "From laptop.md"));
+  assert.ok(afterRotation.toString().includes("Browser after rotation."),
+    "the browser's post-rotation write did not reach the native vault");
+  console.log("rotate: browser read old and new bytes and wrote under the new epoch");
 
   console.log("reload: before"); await page.reload();
   await until("the reloaded web app", () => page.evaluate(() => Boolean(window.pkmSpike)));

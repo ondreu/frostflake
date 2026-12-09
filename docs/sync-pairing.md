@@ -134,7 +134,7 @@ rendering of this progress belongs to the UI pass.
    copies access, as with any signed-in app; this is documented.
 5. **One recovery kit** covers both mesh and server, through derived keys.
    A lost kit means a new server key; existing devices keep syncing.
-6. **Removal** in the prototype is token revocation with honest wording.
+6. **Removal** in the prototype is token revocation with honest wording. The kit is the user's ultimate authority: a removed device that kept the kit words can derive the recovery key and read future epochs; revocation cannot revoke the owner's kit.
    The rotation job and its desktop trigger make the content-key epoch
    available; the 2b cleanup work is still required before calling every
    removal path secure.

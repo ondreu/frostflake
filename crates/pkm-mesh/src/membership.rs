@@ -159,6 +159,24 @@ impl RecoveryKit {
         let seed = self.0.to_seed(passphrase);
         pkm_pairing::derive_server_content_key(&seed)
     }
+
+    /// The deterministic X25519 secret for epoch recovery wraps. The public
+    /// half is stored with the server vault; a recovery device derives the
+    /// private half from the words and opens every canonical epoch.
+    pub fn recovery_wrapping_secret(&self, passphrase: &str) -> [u8; 32] {
+        let seed = self.0.to_seed(passphrase);
+        pkm_pairing::keys::derive_recovery_wrapping_secret(&seed)
+    }
+
+    /// The public half of the recovery wrapping key, 64 lowercase hex digits.
+    pub fn recovery_public(&self, passphrase: &str) -> String {
+        let secret = x25519_dalek::StaticSecret::from(self.recovery_wrapping_secret(passphrase));
+        x25519_dalek::PublicKey::from(&secret)
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
 }
 
 /// A membership change.

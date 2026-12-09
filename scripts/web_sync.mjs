@@ -32,7 +32,7 @@ const { values: options, positionals } = parseArgs({
     store: { type: "string", default: "opfs" },
   },
 });
-const playwright = createRequire(import.meta.url)("playwright");
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const storeKind = options.store;
 assert.ok(storeKind === "opfs" || storeKind === "indexeddb", `unknown store ${storeKind}`);

@@ -239,20 +239,29 @@ pub fn first_device(
     device_name: &str,
     kit: &RecoveryKit,
 ) -> Result<ServerCredentials, SetupError> {
-    first_device_with_key(server, setup_code, device_name, kit.server_content_key(""))
+    first_device_with_key(
+        server,
+        setup_code,
+        device_name,
+        kit.server_content_key(""),
+        Some(kit.recovery_public("")),
+    )
 }
 
 /// Like [`first_device`], for a caller that already holds the server content
-/// key (for example a device that joined earlier).
+/// key (for example a device that joined earlier). `recovery_public` is the
+/// kit's X25519 recovery public key, if this setup has the kit.
 pub fn first_device_with_key(
     server: &str,
     setup_code: &str,
     device_name: &str,
     key: [u8; 32],
+    recovery_public: Option<String>,
 ) -> Result<ServerCredentials, SetupError> {
     let client = Client::new(server)?;
     let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
-    let state = SetupState::claim(server, setup_code, device_name, key).map_err(core_error)?;
+    let state = SetupState::claim(server, setup_code, device_name, key, recovery_public)
+        .map_err(core_error)?;
     match drive(state, &client)? {
         SetupResult::Claimed(found) => Ok(credentials(client.base, found, wrapping_key)),
         _ => Err(SetupError::Protocol),

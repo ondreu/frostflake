@@ -168,6 +168,34 @@ pub fn keyring_from_epochs(
     Ok(ring)
 }
 
+/// Builds a keyring from the recovery-kit wraps. A kit holder can read every
+/// canonical epoch; a missing recovery wrap stops with a clear error rather
+/// than silently serving only the initial epoch.
+pub fn keyring_from_recovery(
+    kit: &pkm_mesh::RecoveryKit,
+    initial: VaultKey,
+    epochs: &Epochs,
+) -> Result<KeyRing, SyncError> {
+    let wrapping = WrappingKey::from_bytes(kit.recovery_wrapping_secret(""));
+    let mut ring = KeyRing::single(initial);
+    let mut current = None;
+    for info in &epochs.epochs {
+        let sealed = info.recovery.as_deref().ok_or_else(|| {
+            SyncError::Envelope("the recovery kit has no wrap for a canonical epoch".into())
+        })?;
+        let key = wrapping
+            .unwrap(sealed, info.epoch)
+            .map_err(|error| SyncError::Envelope(error.to_string()))?;
+        ring.insert(info.epoch, key);
+        current = Some(info.epoch);
+    }
+    if let Some(epoch) = current {
+        ring.set_current(epoch)
+            .map_err(|_| SyncError::Envelope("the current epoch has no key".into()))?;
+    }
+    Ok(ring)
+}
+
 fn public_from_hex(text: &str) -> Result<PublicKey, String> {
     if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("invalid wrapping public key".into());

@@ -292,6 +292,8 @@ async fn about() -> Json<serde_json::Value> {
 struct SetupRequest {
     setup_code: String,
     device_name: String,
+    #[serde(default)]
+    recovery_public: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -390,7 +392,11 @@ async fn setup(
     }
     let code = request.setup_code;
     let name = request.device_name;
-    let result = blocking(&server, move |store| store.setup_vault(&code, &name)).await;
+    let recovery = request.recovery_public;
+    let result = blocking(&server, move |store| {
+        store.setup_vault(&code, &name, recovery.as_deref())
+    })
+    .await;
     match result {
         Ok((vault_id, device_id, token)) => Json(SetupResponse {
             vault_id,

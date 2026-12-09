@@ -113,7 +113,8 @@ pub struct Store {
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS vaults (
     vault_id TEXT PRIMARY KEY,
-    sequence INTEGER NOT NULL
+    sequence INTEGER NOT NULL,
+    recovery_public TEXT
 ) STRICT;
 CREATE TABLE IF NOT EXISTS devices (
     token_sha256 TEXT PRIMARY KEY,
@@ -155,6 +156,7 @@ CREATE TABLE IF NOT EXISTS epochs (
     created_by TEXT NOT NULL,
     canonical INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL,
+    recovery TEXT,
     PRIMARY KEY (vault_id, epoch)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS epoch_wraps (
@@ -225,6 +227,34 @@ impl Store {
         Ok(vault)
     }
 
+    /// Stores the recovery kit's public wrapping key with the vault. It is
+    /// public material; the server never receives the kit or a private key.
+    pub fn set_recovery_public(&self, vault: VaultId, public: &str) -> Result<()> {
+        if public.len() != 64 || !public.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let changed = self.database().execute(
+            "UPDATE vaults SET recovery_public = ?1 WHERE vault_id = ?2",
+            params![public.to_ascii_lowercase(), vault.to_string()],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    pub fn recovery_public(&self, vault: VaultId) -> Result<Option<String>> {
+        let found = self
+            .database()
+            .query_row(
+                "SELECT recovery_public FROM vaults WHERE vault_id = ?1",
+                [vault.to_string()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(found.flatten())
+    }
+
     /// Adds a device and returns its new token, shown once; only its digest
     /// is stored.
     pub fn add_device(&self, vault: VaultId, name: &str) -> Result<(DeviceId, String)> {
@@ -277,7 +307,17 @@ impl Store {
 
     /// Uses a setup code once: creates a vault and its first device. The
     /// caller keeps the key locally; the server never receives it.
-    pub fn setup_vault(&self, code: &str, name: &str) -> Result<(VaultId, DeviceId, String)> {
+    pub fn setup_vault(
+        &self,
+        code: &str,
+        name: &str,
+        recovery_public: Option<&str>,
+    ) -> Result<(VaultId, DeviceId, String)> {
+        if let Some(public) = recovery_public
+            && (public.len() != 64 || !public.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            return Err(StoreError::InvalidEpoch);
+        }
         let hash = digest(code);
         let mut database = self.database();
         let transaction = database.transaction()?;
@@ -293,8 +333,11 @@ impl Store {
         }
         let vault = VaultId::random().map_err(random_error)?;
         transaction.execute(
-            "INSERT INTO vaults (vault_id, sequence) VALUES (?1, 0)",
-            [vault.to_string()],
+            "INSERT INTO vaults (vault_id, sequence, recovery_public) VALUES (?1, 0, ?2)",
+            params![
+                vault.to_string(),
+                recovery_public.map(str::to_ascii_lowercase)
+            ],
         )?;
         let (device, token) = insert_device(&transaction, vault, name)?;
         transaction.execute("DELETE FROM setup_codes WHERE code_sha256 = ?1", [&hash])?;
@@ -770,8 +813,27 @@ impl Store {
                 return Err(StoreError::InvalidEpoch);
             }
         }
+        if let Some(recovery) = &publish.recovery {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(recovery)
+                .map_err(|_| StoreError::InvalidEpoch)?;
+            if bytes.is_empty() || bytes.len() > 8 << 10 {
+                return Err(StoreError::InvalidEpoch);
+            }
+        }
         let mut database = self.database();
         let transaction = database.transaction()?;
+        let recovery_public: Option<String> = transaction
+            .query_row(
+                "SELECT recovery_public FROM vaults WHERE vault_id = ?1",
+                [vault.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if recovery_public.is_some() && publish.recovery.is_none() {
+            return Err(StoreError::InvalidEpoch);
+        }
         let active: Vec<DeviceId> = {
             let mut statement = transaction
                 .prepare("SELECT device_id FROM devices WHERE vault_id = ?1 AND revoked = 0")?;
@@ -835,6 +897,17 @@ impl Store {
                 transaction.commit()?;
                 return Ok(EpochPublishResult::Lost { canonical: winner });
             }
+            let stored_recovery: Option<String> = transaction
+                .query_row(
+                    "SELECT recovery FROM epochs WHERE vault_id = ?1 AND epoch = ?2",
+                    params![vault.to_string(), publish.epoch.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            if stored_recovery.as_deref() != publish.recovery.as_deref() {
+                return Err(StoreError::InvalidEpoch);
+            }
             let stored: Vec<(String, String)> = {
                 let mut statement = transaction.prepare(
                     "SELECT device_id, sealed FROM epoch_wraps
@@ -895,14 +968,15 @@ impl Store {
             )?;
         }
         transaction.execute(
-            "INSERT INTO epochs (vault_id, epoch, parent, created_by, canonical, created_at)
-             VALUES (?1, ?2, ?3, ?4, 1, ?5)",
+            "INSERT INTO epochs (vault_id, epoch, parent, created_by, canonical, created_at, recovery)
+             VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6)",
             params![
                 vault.to_string(),
                 publish.epoch.to_string(),
                 publish.parent.map(|parent| parent.to_string()),
                 device.to_string(),
-                now() as i64
+                now() as i64,
+                publish.recovery
             ],
         )?;
         for wrap in &publish.wraps {
@@ -926,8 +1000,16 @@ impl Store {
     /// Canonical epochs visible to a device, with only its own wrapped key.
     pub fn epochs_for(&self, vault: VaultId, device: DeviceId) -> Result<Epochs> {
         let database = self.database();
+        let recovery_public: Option<String> = database
+            .query_row(
+                "SELECT recovery_public FROM vaults WHERE vault_id = ?1",
+                [vault.to_string()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
         let mut statement = database.prepare(
-            "SELECT e.epoch, e.parent, w.sealed
+            "SELECT e.epoch, e.parent, w.sealed, e.recovery
              FROM epochs e
              LEFT JOIN epoch_wraps w
                ON w.vault_id = e.vault_id AND w.epoch = e.epoch AND w.device_id = ?2
@@ -939,20 +1021,25 @@ impl Store {
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
             ))
         })?;
         let mut epochs = Vec::new();
         for row in rows {
-            let (epoch, parent, wrapped) = row?;
+            let (epoch, parent, wrapped, recovery) = row?;
             epochs.push(EpochInfo {
                 epoch: epoch.parse().map_err(|_| StoreError::InvalidEpoch)?,
                 parent: parent
                     .map(|parent| parent.parse().map_err(|_| StoreError::InvalidEpoch))
                     .transpose()?,
                 wrapped,
+                recovery,
             });
         }
-        Ok(Epochs { epochs })
+        Ok(Epochs {
+            epochs,
+            recovery_public,
+        })
     }
 
     /// Whether this active device has a wrapped key for an epoch.
@@ -1229,8 +1316,10 @@ impl Store {
         device: Option<DeviceId>,
         blobs: &[(BlobId, KeyEpoch)],
     ) -> Result<Vec<(BlobId, KeyEpoch)>> {
-        let database = self.database();
-        sequence(&database, vault)?;
+        // Do not hold the database lock while checking epoch access: that
+        // check takes the same lock. The browser's new-epoch push calls this
+        // endpoint, so a nested lock here hangs the sync round silently.
+        sequence(&self.database(), vault)?;
         if let Some(device) = device {
             for (_, epoch) in blobs {
                 if !self.device_has_epoch(vault, device, *epoch)? {
@@ -1238,6 +1327,7 @@ impl Store {
                 }
             }
         }
+        let database = self.database();
         let mut absent = Vec::new();
         for (blob, epoch) in blobs {
             let found: Option<i64> = database

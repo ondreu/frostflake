@@ -120,6 +120,7 @@ async fn epoch_endpoints_publish_and_list_over_http() {
                 sealed: "BAUG".into(),
             },
         ],
+        recovery: None,
     };
     let (status, bytes) = call(
         &agent(),

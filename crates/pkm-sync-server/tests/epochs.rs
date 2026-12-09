@@ -1,7 +1,7 @@
 //! Server-side key epochs: publish tie-break and wrapped-key access.
 
 use pkm_sync::{
-    Content, DeviceId, EpochPublish, EpochPublishResult, FileId, KeyEpoch, KeyRing, Push,
+    BlobId, Content, DeviceId, EpochPublish, EpochPublishResult, FileId, KeyEpoch, KeyRing, Push,
     PushResult, VaultId, VaultKey, Version, VersionId, WrappedKey, protocol::seal_content,
 };
 use pkm_sync_server::store::Store;
@@ -54,6 +54,7 @@ fn publish(
                 epoch,
                 parent: None,
                 wraps,
+                recovery: None,
             },
         )
         .unwrap()
@@ -98,6 +99,7 @@ fn publish_settles_on_the_lowest_epoch_and_resumes_after_reopen() {
                 epoch: low,
                 parent: None,
                 wraps: both,
+                recovery: None,
             },
         )
         .unwrap();
@@ -262,4 +264,32 @@ fn a_displaced_epoch_takes_no_versions_and_reports_the_winner() {
         publish(&world, b, lower, both),
         EpochPublishResult::Lost { canonical: low }
     );
+}
+
+#[test]
+fn missing_blobs_for_a_new_epoch_does_not_deadlock() {
+    let world = std::sync::Arc::new(World::new());
+    let (a, _) = world.device("Laptop");
+    let (b, _) = world.device("Phone");
+    let epoch = KeyEpoch::from_bytes([9; 16]);
+    assert_eq!(
+        publish(&world, a, epoch, wraps(&[a, b])),
+        EpochPublishResult::Accepted { epoch }
+    );
+    let blob = BlobId::of(b"not stored yet");
+    let vault = world.vault;
+    let store = std::sync::Arc::clone(&world);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        tx.send(
+            store
+                .store
+                .missing_blobs_for(vault, Some(a), &[(blob, epoch)]),
+        )
+        .unwrap();
+    });
+    let result = rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("missing_blobs_for held the database lock while checking the epoch");
+    assert_eq!(result.unwrap(), vec![(blob, epoch)]);
 }

@@ -1,7 +1,7 @@
 // Server setup in a dedicated worker: the WASM setup session and the wrapped
 // token/key never reach the page. The worker performs every fetch itself.
 
-import init, { SetupKit, SetupSession } from "./generated/pkm_sync_web.js";
+import init, { SetupKit, SetupSession, newWrappingKey, wrappingPublic } from "./generated/pkm_sync_web.js";
 import { sealSecret, useSecret } from "./server-keys.ts";
 
 type Request =
@@ -51,16 +51,18 @@ function encode(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function loadSecrets(stateKey: string): Promise<{ token: string; key: string }> {
+async function loadSecrets(stateKey: string): Promise<{ token: string; key: string; wrapping?: string }> {
   const token = await useSecret(stateKey, "token", (value) => new TextDecoder().decode(value));
   const key = await useSecret(stateKey, "key", (value) => new TextDecoder().decode(value));
   if (token === null || key === null) throw new Error("This browser has no saved server credentials.");
-  return { token, key };
+  const wrapping = await useSecret(stateKey, "wrapping", (value) => new TextDecoder().decode(value));
+  return { token, key, ...(wrapping === null ? {} : { wrapping }) };
 }
 
-async function storeSecrets(stateKey: string, token: string, key: string): Promise<void> {
+async function storeSecrets(stateKey: string, token: string, key: string, wrapping: string): Promise<void> {
   await sealSecret(stateKey, "token", new TextEncoder().encode(token) as Uint8Array<ArrayBuffer>);
   await sealSecret(stateKey, "key", new TextEncoder().encode(key) as Uint8Array<ArrayBuffer>);
+  await sealSecret(stateKey, "wrapping", new TextEncoder().encode(wrapping) as Uint8Array<ArrayBuffer>);
 }
 
 function requestJson(session: SetupSession): Record<string, unknown> {
@@ -150,9 +152,11 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         if (request.answers && !kit.confirms(request.answers)) {
           throw new Error("Those words do not match the recovery kit. Check them and try again.");
         }
-        const session = SetupSession.claim(request.server, request.code, request.name, kit.serverKey());
+        const wrapping = newWrappingKey();
+        const session = SetupSession.claim(request.server, request.code, request.name,
+          kit.serverKey(), kit.recoveryPublic(), wrappingPublic(wrapping));
         const done = doneResult(await finish(session, request.server));
-        await storeSecrets(request.stateKey, String(done.token), String(done.key));
+        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping);
         kit = null;
         value = {
           server: done.server,
@@ -163,12 +167,13 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         break;
       }
       case "join": {
-        const session = SetupSession.join(request.address, request.code, request.name);
+        const wrapping = newWrappingKey();
+        const session = SetupSession.join(request.address, request.code, request.name, wrappingPublic(wrapping));
         const base = request.address.includes("/v1/pairing/")
           ? request.address.slice(0, request.address.indexOf("/v1/pairing/"))
           : request.address;
         const done = doneResult(await finish(session, base));
-        await storeSecrets(request.stateKey, String(done.token), String(done.key));
+        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping);
         value = {
           server: done.server,
           vault_id: done.vault_id,

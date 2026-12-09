@@ -317,6 +317,19 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
                 .unwrap(),
         })
         .collect();
+    // The vault was claimed with a recovery kit, so every epoch also carries
+    // a wrap sealed to the kit's recovery public key.
+    let recovery_public = store
+        .epochs_for(first.vault_id, first.device_id.unwrap())
+        .unwrap()
+        .recovery_public
+        .expect("a vault claimed with a kit has a recovery public key");
+    let recovery = Some(
+        first
+            .wrapping_key
+            .wrap_for(&recovery_public, epoch, epoch_key.as_bytes())
+            .unwrap(),
+    );
     store
         .publish_epoch(
             first.vault_id,
@@ -325,6 +338,7 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
                 epoch,
                 parent: None,
                 wraps,
+                recovery,
             },
         )
         .unwrap();
@@ -389,6 +403,7 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
                 epoch: bad_epoch,
                 parent: Some(epoch),
                 wraps: bad_wraps,
+                recovery: Some("AAAA".into()),
             },
         )
         .unwrap();

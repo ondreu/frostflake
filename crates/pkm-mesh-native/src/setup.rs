@@ -77,6 +77,12 @@ impl KitDraft {
         self.kit.server_content_key("")
     }
 
+    /// The public half of the kit's recovery wrapping key, stored with the
+    /// server vault so every rotation can seal an epoch to the kit.
+    pub fn recovery_public(&self) -> String {
+        self.kit.recovery_public("")
+    }
+
     /// Whether `answers` (in challenge order) match, ignoring case and
     /// surrounding spaces.
     pub fn confirms(&self, answers: &[String]) -> bool {

@@ -11,6 +11,8 @@ export type StoredSyncConfig = {
   device: string;
   token: string;
   key: string;
+  /** Present after server setup; older manual settings may omit it. */
+  wrapping?: string;
 };
 
 type PublicConfig = Pick<StoredSyncConfig, "server" | "vault_id" | "device">;
@@ -28,6 +30,9 @@ export async function saveSyncConfig(key: string, settings: StoredSyncConfig): P
   };
   await sealSecret(key, "token", new TextEncoder().encode(settings.token.trim()));
   await sealSecret(key, "key", new TextEncoder().encode(settings.key.trim()));
+  if (settings.wrapping) {
+    await sealSecret(key, "wrapping", new TextEncoder().encode(settings.wrapping.trim()));
+  }
   localStorage.setItem(publicKey(key), JSON.stringify(publicPart));
 }
 
@@ -44,7 +49,8 @@ export async function loadSyncConfig(key: string): Promise<StoredSyncConfig | nu
   const token = await useSecret(key, "token", (value) => new TextDecoder().decode(value));
   const contentKey = await useSecret(key, "key", (value) => new TextDecoder().decode(value));
   if (token === null || contentKey === null) return null;
-  return { ...publicPart, token, key: contentKey };
+  const wrapping = await useSecret(key, "wrapping", (value) => new TextDecoder().decode(value));
+  return { ...publicPart, token, key: contentKey, ...(wrapping === null ? {} : { wrapping }) };
 }
 
 /** Removes the public settings and both wrapped secrets. */

@@ -228,6 +228,7 @@ struct Claim {
     code: String,
     name: String,
     key: [u8; 32],
+    recovery_public: Option<String>,
 }
 
 struct Join {
@@ -375,10 +376,16 @@ impl SetupState {
         setup_code: &str,
         name: &str,
         key: [u8; 32],
+        recovery_public: Option<String>,
     ) -> Result<Self, SetupError> {
         let code = setup_code.trim();
         if code.is_empty() {
             return Err(SetupError::InvalidSetupCode);
+        }
+        if let Some(public) = &recovery_public
+            && (public.len() != 64 || !public.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
+            return Err(SetupError::Protocol);
         }
         Ok(Self {
             inner: Inner::Claim(Claim {
@@ -386,6 +393,7 @@ impl SetupState {
                 code: code.to_owned(),
                 name: name.to_owned(),
                 key,
+                recovery_public,
             }),
         })
     }
@@ -601,7 +609,7 @@ impl SetupState {
         match &self.inner {
             Inner::Claim(claim) => Ok(HttpRequest {
                 method: "POST", path: "/v1/setup".into(), headers: Vec::new(),
-                body: Some(serde_json::to_vec(&serde_json::json!({"setup_code": claim.code, "device_name": claim.name})).map_err(|_| SetupError::Protocol)?),
+                body: Some(serde_json::to_vec(&serde_json::json!({"setup_code": claim.code, "device_name": claim.name, "recovery_public": claim.recovery_public})).map_err(|_| SetupError::Protocol)?),
             }),
             Inner::Join(join) => match join.phase {
                 JoinPhase::Discover => Ok(HttpRequest { method: "GET", path: "/v1/pairing".into(), headers: Vec::new(), body: None }),
@@ -1022,8 +1030,14 @@ mod tests {
 
     #[test]
     fn a_marker_secret_is_absent_from_debug_errors_and_requests() {
-        let mut state =
-            SetupState::claim("http://127.0.0.1:1", "marker-secret-code", "Desk", [7; 32]).unwrap();
+        let mut state = SetupState::claim(
+            "http://127.0.0.1:1",
+            "marker-secret-code",
+            "Desk",
+            [7; 32],
+            None,
+        )
+        .unwrap();
         let request = state.build_request().unwrap();
         let debug = format!("{request:?}");
         assert!(!debug.contains("marker-secret-code"));
@@ -1073,7 +1087,8 @@ mod tests {
         let key = [7u8; 32];
         let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
 
-        let mut claim = SetupState::claim("http://server", "setup-code", "Desk", key).unwrap();
+        let mut claim =
+            SetupState::claim("http://server", "setup-code", "Desk", key, None).unwrap();
         assert_eq!(claim.build_request().unwrap().path, "/v1/setup");
         let claimed = claim.handle_response(200, &[], br#"{"vault_id":"11111111111111111111111111111111","device_id":"22222222222222222222222222222222","token":"claim-token"}"#);
         assert!(

@@ -119,11 +119,20 @@ async fn publish<H: Http>(
         return Ok(ring);
     }
     let device_wraps = wraps(transport, wrapping, checkpoint.epoch, &key).await?;
+    let recovery = match published.recovery_public.as_deref() {
+        Some(public) => Some(
+            wrapping
+                .wrap_for(public, checkpoint.epoch, key.as_bytes())
+                .map_err(SyncError::Envelope)?,
+        ),
+        None => None,
+    };
     let result = transport
         .publish_epoch(&EpochPublish {
             epoch: checkpoint.epoch,
             parent: checkpoint.parent,
             wraps: device_wraps,
+            recovery,
         })
         .await?;
     let canonical = match result {

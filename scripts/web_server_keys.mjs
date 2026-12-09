@@ -6,7 +6,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const playwright = require("playwright");
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const webRequire = createRequire(new URL("../apps/web/package.json", import.meta.url));
 let transform;
 try {

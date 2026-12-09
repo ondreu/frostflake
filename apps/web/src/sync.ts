@@ -14,6 +14,8 @@ export type SyncSettings = {
   token: string;
   /** The vault key, 64 hex digits. */
   key: string;
+  /** The persistent device X25519 wrapping secret, when setup created one. */
+  wrapping?: string;
 };
 
 /** Mirrors `pkm_sync_native::SyncStatus`, so the sync panels can share one shape. */
@@ -475,7 +477,9 @@ export class WebSync {
         });
         const at = Date.now();
         this.conflicts = [...this.conflicts, ...round.conflicts.map((conflict) => ({ ...conflict, at }))].slice(-20);
-        if (!round.converged) next = 0;
+        // An unfinished push is not a reason to wait for the next 30 s tick:
+        // retry now, and keep the error path visible if the server refuses it.
+        if (!round.converged || round.pending) next = 0;
       } else if (outcome.error.kind === "transport" || outcome.error.kind === "replica") {
         this.status.state = "retrying";
         this.status.last_error = outcome.error.message;

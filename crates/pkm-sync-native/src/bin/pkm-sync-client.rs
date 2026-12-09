@@ -3,6 +3,8 @@
 //!   pkm-sync-client new-key KEY_FILE
 //!   pkm-sync-client kit-key KIT_FILE
 //!   pkm-sync-client join ADDRESS CODE NAME
+//!   pkm-sync-client rotate --state DIR --server URL --vault-id ID
+//!       --token-file FILE --key-file FILE [--ca-file PEM]
 //!   pkm-sync-client VAULT --state DIR --server URL --vault-id ID
 //!       --token-file FILE --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]
 //!
@@ -31,6 +33,8 @@ fn usage() -> ExitCode {
         "usage: pkm-sync-client new-key KEY_FILE\n       \
          pkm-sync-client kit-key KIT_FILE\n       \
          pkm-sync-client join ADDRESS CODE NAME\n       \
+         pkm-sync-client rotate --state DIR --server URL --vault-id ID \
+         --token-file FILE --key-file FILE [--ca-file PEM]\n       \
          pkm-sync-client VAULT --state DIR --server URL --vault-id ID --token-file FILE \
          --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]"
     );
@@ -111,8 +115,105 @@ fn options(arguments: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
+struct RotateOptions {
+    state: PathBuf,
+    server: String,
+    vault_id: VaultId,
+    token: String,
+    key: VaultKey,
+    ca_pem: Option<Vec<u8>>,
+}
+
+fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
+    let mut values = std::collections::BTreeMap::new();
+    let mut rest = arguments.iter();
+    while let Some(flag) = rest.next() {
+        let value = rest.next().ok_or(format!("{flag} needs a value"))?;
+        values.insert(flag.as_str(), value.clone());
+    }
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let options = RotateOptions {
+        state: take("--state")?.into(),
+        server: take("--server")?,
+        vault_id: take("--vault-id")?
+            .parse()
+            .map_err(|_| "invalid --vault-id")?,
+        token: read_private(Path::new(&take("--token-file")?))?,
+        key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
+        ca_pem: match values.remove("--ca-file") {
+            Some(path) => Some(std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?),
+            None => None,
+        },
+    };
+    if let Some(flag) = values.keys().next() {
+        return Err(format!("unknown option {flag}"));
+    }
+    Ok(options)
+}
+
+fn rotate_main(arguments: &[String]) -> ExitCode {
+    let options = match rotate_options(arguments) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("pkm-sync-client: {message}");
+            return usage();
+        }
+    };
+    let state = match FileStateStore::open_owned(&options.state) {
+        Ok(state) => state,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {}: {error}", options.state.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let wrapping = match state.wrapping_key() {
+        Ok(key) => key,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let transport = match http_transport(
+        &options.server,
+        options.vault_id,
+        &options.token,
+        options.ca_pem.as_deref(),
+    ) {
+        Ok(transport) => transport,
+        Err(message) => {
+            eprintln!("pkm-sync-client: --ca-file: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match futures_executor::block_on(pkm_sync_native::rotation::rotate_fresh(
+        &transport,
+        options.vault_id,
+        &wrapping,
+        options.key,
+        &state,
+        None,
+    )) {
+        Ok(report) => {
+            println!(
+                "{{\"epoch\":\"{}\",\"rotated\":{},\"skipped\":{},\"done\":{}}}",
+                report.epoch, report.rotated, report.skipped, report.done
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("pkm-sync-client: rotation failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((command, rest)) = arguments.split_first()
+        && command == "rotate"
+    {
+        return rotate_main(rest);
+    }
     if let [command, path] = arguments.as_slice()
         && command == "new-key"
     {

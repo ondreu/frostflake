@@ -19,6 +19,8 @@ use pkm_sync::{
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
+mod wrapping;
+
 #[wasm_bindgen(typescript_custom_section)]
 const HOST: &str = r#"
 /** Storage and network for one vault, supplied by the page. Methods
@@ -115,12 +117,17 @@ struct Settings {
     token: String,
     /// The vault key, 64 hex digits.
     key: String,
+    /// The persistent device X25519 wrapping secret, 64 hex digits. Older
+    /// manual settings may omit it; setup always writes one.
+    #[serde(default)]
+    wrapping: Option<String>,
 }
 
 struct Device {
     vault: VaultId,
     device: String,
     key: VaultKey,
+    wrapping: Option<wrapping::WrappingKey>,
     server: String,
     token: String,
 }
@@ -139,10 +146,19 @@ fn settings(json: &str) -> Result<Device, JsError> {
         .map_err(|_| JsError::new("invalid vault_id"))?;
     let key =
         parse_key(&settings.key).ok_or_else(|| JsError::new("the key must be 64 hex digits"))?;
+    let wrapping = settings
+        .wrapping
+        .as_deref()
+        .map(|text| {
+            wrapping::WrappingKey::from_hex(text)
+                .ok_or_else(|| JsError::new("the wrapping key must be 64 hex digits"))
+        })
+        .transpose()?;
     Ok(Device {
         vault,
         device: settings.device,
         key,
+        wrapping,
         server: settings.server,
         token: settings.token,
     })
@@ -171,6 +187,23 @@ fn parse_key(text: &str) -> Option<VaultKey> {
         *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
     }
     Some(VaultKey::from_bytes(bytes))
+}
+
+/// A new random device wrapping secret, 64 hex digits. The browser stores it
+/// only in its wrapped secret store and registers its public half.
+#[wasm_bindgen(js_name = newWrappingKey)]
+pub fn new_wrapping_key() -> Result<String, JsError> {
+    wrapping::WrappingKey::generate()
+        .map(|key| key.to_hex())
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The X25519 public half of a wrapping secret, 64 hex digits.
+#[wasm_bindgen(js_name = wrappingPublic)]
+pub fn wrapping_public(secret: &str) -> Result<String, JsError> {
+    wrapping::WrappingKey::from_hex(secret)
+        .map(|key| key.public_hex())
+        .ok_or_else(|| JsError::new("the wrapping key must be 64 hex digits"))
 }
 
 /// A new random vault key, 64 hex digits, for the first device of a vault.
@@ -245,7 +278,30 @@ pub async fn sync_once(
     let transport = ApiTransport::new(Fetch(&host), &device.server, device.vault, &device.token);
     let replica = HostReplica(&host);
     let store = HostState(&host);
-    let keys = KeyRing::single(device.key.clone());
+    let keys = match &device.wrapping {
+        Some(wrapping) => {
+            if let Err(error) = transport.register_wrapping(&wrapping.public_hex()).await {
+                return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+            }
+            match transport.epochs().await {
+                Ok(epochs) => {
+                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                        Ok(keys) => keys,
+                        Err(error) => {
+                            return Ok(serde_json::to_string(&error_outcome(
+                                error,
+                                &device.token,
+                            ))?);
+                        }
+                    }
+                }
+                Err(error) => {
+                    return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                }
+            }
+        }
+        None => KeyRing::single(device.key.clone()),
+    };
     let engine = Engine {
         vault: device.vault,
         keys: &keys,
@@ -648,16 +704,30 @@ impl SetupSession {
         setup_code: &str,
         name: &str,
         key: &str,
+        recovery_public: &str,
+        wrapping_public: &str,
     ) -> Result<SetupSession, JsError> {
         let key = parse_key(key).ok_or_else(|| JsError::new("the key must be 64 hex digits"))?;
-        let state = SetupState::claim(server, setup_code, name, *key.as_bytes())
-            .map_err(|error| JsError::new(&error.to_string()))?;
+        let state = SetupState::claim(
+            server,
+            setup_code,
+            name,
+            *key.as_bytes(),
+            Some(recovery_public.to_owned()),
+        )
+        .map_err(|error| JsError::new(&error.to_string()))?;
+        let _ = wrapping_public;
         Ok(Self { state: Some(state) })
     }
 
     #[wasm_bindgen(js_name = join)]
-    pub fn join(address: &str, code: &str, name: &str) -> Result<SetupSession, JsError> {
-        let state = SetupState::join_with_rng(address, code, name, &mut SystemRng)
+    pub fn join(
+        address: &str,
+        code: &str,
+        name: &str,
+        wrapping_public: &str,
+    ) -> Result<SetupSession, JsError> {
+        let state = SetupState::join_with_public(address, code, name, wrapping_public.to_owned())
             .map_err(|error| JsError::new(&error.to_string()))?;
         Ok(Self { state: Some(state) })
     }
@@ -810,6 +880,8 @@ mod setup_tests {
             "123456",
             "Browser",
             "1111111111111111111111111111111111111111111111111111111111111111",
+            "2222222222222222222222222222222222222222222222222222222222222222",
+            "3333333333333333333333333333333333333333333333333333333333333333",
         )
         .unwrap();
         let value: serde_json::Value = serde_json::from_str(&session.next().unwrap()).unwrap();
@@ -821,9 +893,13 @@ mod setup_tests {
 
     #[test]
     fn join_builds_a_mailbox_request() {
-        let session =
-            SetupSession::join("http://127.0.0.1:1/v1/pairing/slot-a", "123456", "Browser")
-                .unwrap();
+        let session = SetupSession::join(
+            "http://127.0.0.1:1/v1/pairing/slot-a",
+            "123456",
+            "Browser",
+            "3333333333333333333333333333333333333333333333333333333333333333",
+        )
+        .unwrap();
         let value: serde_json::Value = serde_json::from_str(&session.next().unwrap()).unwrap();
         assert_eq!(value["method"], "POST");
         assert_eq!(value["path"], "/v1/pairing/slot-a/messages");
@@ -929,6 +1005,12 @@ impl SetupKit {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+
+    /// The recovery X25519 public key stored with the vault.
+    #[wasm_bindgen(js_name = recoveryPublic)]
+    pub fn recovery_public(&self) -> String {
+        self.kit.recovery_public("")
     }
 }
 

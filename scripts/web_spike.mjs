@@ -24,7 +24,7 @@ const { values: options, positionals } = parseArgs({
   options: { browser: { type: "string", default: "chromium" } },
 });
 // Playwright is preinstalled globally in some environments, so resolve it like require().
-const playwright = createRequire(import.meta.url)("playwright");
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const browserType = playwright[options.browser];
 assert.ok(browserType, `Unknown browser ${options.browser}`);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");

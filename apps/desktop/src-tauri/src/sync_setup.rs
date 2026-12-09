@@ -424,8 +424,8 @@ pub async fn server_setup(
         if open.sync().is_some() || files.has_server() {
             return Err(failed("sync_exists", "This vault already has a server setup."));
         }
-        let key = match stored_server_key(&files.id)? {
-            Some(key) => key,
+        let (key, recovery_public) = match stored_server_key(&files.id)? {
+            Some(key) => (key, None),
             None => {
                 let setup = lock(&open.setup);
                 let kit = setup.kit.as_ref().ok_or_else(|| {
@@ -443,12 +443,19 @@ pub async fn server_setup(
                     ));
                 }
                 let key = kit.server_content_key();
+                let recovery_public = kit.recovery_public();
                 drop(setup);
                 save_server_key(&files.id, key)?;
-                key
+                (key, Some(recovery_public))
             }
         };
-        let credentials = server_setup::first_device_with_key(&server, &setup_code, &name, key)
+        let credentials = server_setup::first_device_with_key(
+            &server,
+            &setup_code,
+            &name,
+            key,
+            recovery_public,
+        )
             .map_err(|error| failed("server_setup_failed", error.to_string()))?;
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.

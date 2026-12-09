@@ -1,0 +1,234 @@
+//! The device's long-term X25519 key for wrapping epoch keys.
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{Aead, Payload},
+};
+use getrandom::Error;
+use pkm_sync::{Epochs, KeyEpoch, KeyRing, VaultKey, engine::SyncError};
+use sha2::{Digest, Sha256};
+use x25519_dalek::{PublicKey, StaticSecret};
+
+const WRAP_LABEL: &[u8] = b"pkm-sync/wrap/v1\0";
+const WRAP_OVERHEAD: usize = 32 + 24 + 32 + 16;
+
+/// A device wrapping secret. It has no `Debug` or `Display`, so it cannot be
+/// printed by accident.
+#[derive(Clone)]
+pub struct WrappingKey {
+    secret: [u8; 32],
+}
+
+impl WrappingKey {
+    pub fn generate() -> Result<Self, Error> {
+        let mut secret = [0u8; 32];
+        getrandom::fill(&mut secret)?;
+        Ok(Self { secret })
+    }
+
+    #[allow(dead_code)]
+    pub fn from_bytes(secret: [u8; 32]) -> Self {
+        Self { secret }
+    }
+
+    pub fn to_hex(&self) -> String {
+        self.secret
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    pub fn from_hex(text: &str) -> Option<Self> {
+        if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut secret = [0u8; 32];
+        for (index, byte) in secret.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+        }
+        Some(Self { secret })
+    }
+
+    pub fn public_hex(&self) -> String {
+        let secret = StaticSecret::from(self.secret);
+        PublicKey::from(&secret)
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// Wraps a 32-byte epoch key for `recipient_public_hex`, bound to `epoch`.
+    /// The result is ephemeral public, nonce, and ciphertext, base64.
+    #[allow(dead_code)]
+    pub fn wrap_for(
+        &self,
+        recipient_public_hex: &str,
+        epoch: KeyEpoch,
+        epoch_key: &[u8; 32],
+    ) -> Result<String, String> {
+        let recipient = public_from_hex(recipient_public_hex)?;
+        let mut seed = [0u8; 32];
+        getrandom::fill(&mut seed).map_err(|error| error.to_string())?;
+        let ephemeral = StaticSecret::from(seed);
+        let ephemeral_public = PublicKey::from(&ephemeral);
+        let shared = ephemeral.diffie_hellman(&recipient);
+        let key = derive_key(
+            shared.as_bytes(),
+            ephemeral_public.as_bytes(),
+            recipient.as_bytes(),
+            epoch,
+        );
+        let mut nonce = [0u8; 24];
+        getrandom::fill(&mut nonce).map_err(|error| error.to_string())?;
+        let cipher = XChaCha20Poly1305::new_from_slice(&key)
+            .map_err(|_| "wrapping key length".to_string())?;
+        let aad = aad(epoch);
+        let sealed = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: epoch_key,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| "wrapping failed".to_string())?;
+        let mut out = Vec::with_capacity(WRAP_OVERHEAD);
+        out.extend_from_slice(ephemeral_public.as_bytes());
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&sealed);
+        Ok(STANDARD.encode(out))
+    }
+
+    /// Opens a wrap made for this device. A wrong device, epoch, or damaged
+    /// bytes fail with one plain error, never a panic.
+    pub fn unwrap(&self, sealed: &str, epoch: KeyEpoch) -> Result<VaultKey, String> {
+        let bytes = STANDARD
+            .decode(sealed)
+            .map_err(|_| "invalid wrap".to_string())?;
+        if bytes.len() < WRAP_OVERHEAD || bytes.len() > WRAP_OVERHEAD + 32 {
+            return Err("invalid wrap".into());
+        }
+        let ephemeral_bytes: [u8; 32] = bytes[..32]
+            .try_into()
+            .map_err(|_| "invalid wrap".to_string())?;
+        let nonce: [u8; 24] = bytes[32..56]
+            .try_into()
+            .map_err(|_| "invalid wrap".to_string())?;
+        let ephemeral = PublicKey::from(ephemeral_bytes);
+        let secret = StaticSecret::from(self.secret);
+        let shared = secret.diffie_hellman(&ephemeral);
+        let own_public = PublicKey::from(&secret);
+        let key = derive_key(
+            shared.as_bytes(),
+            ephemeral.as_bytes(),
+            own_public.as_bytes(),
+            epoch,
+        );
+        let cipher =
+            XChaCha20Poly1305::new_from_slice(&key).map_err(|_| "invalid wrap".to_string())?;
+        let aad = aad(epoch);
+        let opened = cipher
+            .decrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: &bytes[56..],
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| "the wrap is not for this device or epoch".to_string())?;
+        let key: [u8; 32] = opened.try_into().map_err(|_| "invalid wrap".to_string())?;
+        Ok(VaultKey::from_bytes(key))
+    }
+}
+
+/// Builds a keyring from the epochs the server returned. Epochs without a
+/// wrap for this device are skipped; a wrapped key that does not open is an
+/// envelope error, never silently ignored.
+pub fn keyring_from_epochs(
+    wrapping: &WrappingKey,
+    initial: VaultKey,
+    epochs: &Epochs,
+) -> Result<KeyRing, SyncError> {
+    let mut ring = KeyRing::single(initial);
+    let mut current = None;
+    for info in &epochs.epochs {
+        let Some(sealed) = &info.wrapped else {
+            continue;
+        };
+        let key = wrapping
+            .unwrap(sealed, info.epoch)
+            .map_err(|error| SyncError::Envelope(error.to_string()))?;
+        ring.insert(info.epoch, key);
+        current = Some(info.epoch);
+    }
+    if let Some(epoch) = current {
+        ring.set_current(epoch)
+            .map_err(|_| SyncError::Envelope("the current epoch has no key".into()))?;
+    }
+    Ok(ring)
+}
+
+/// Builds a keyring from the recovery-kit wraps. A kit holder can read every
+/// canonical epoch; a missing recovery wrap stops with a clear error rather
+/// than silently serving only the initial epoch.
+#[allow(dead_code)]
+pub fn keyring_from_recovery(
+    kit: &pkm_mesh::RecoveryKit,
+    initial: VaultKey,
+    epochs: &Epochs,
+) -> Result<KeyRing, SyncError> {
+    let wrapping = WrappingKey::from_bytes(kit.recovery_wrapping_secret(""));
+    let mut ring = KeyRing::single(initial);
+    let mut current = None;
+    for info in &epochs.epochs {
+        let sealed = info.recovery.as_deref().ok_or_else(|| {
+            SyncError::Envelope("the recovery kit has no wrap for a canonical epoch".into())
+        })?;
+        let key = wrapping
+            .unwrap(sealed, info.epoch)
+            .map_err(|error| SyncError::Envelope(error.to_string()))?;
+        ring.insert(info.epoch, key);
+        current = Some(info.epoch);
+    }
+    if let Some(epoch) = current {
+        ring.set_current(epoch)
+            .map_err(|_| SyncError::Envelope("the current epoch has no key".into()))?;
+    }
+    Ok(ring)
+}
+
+#[allow(dead_code)]
+fn public_from_hex(text: &str) -> Result<PublicKey, String> {
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("invalid wrapping public key".into());
+    }
+    let mut bytes = [0u8; 32];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
+            .map_err(|_| "invalid wrapping public key".to_string())?;
+    }
+    Ok(PublicKey::from(bytes))
+}
+
+fn aad(epoch: KeyEpoch) -> Vec<u8> {
+    let mut aad = WRAP_LABEL.to_vec();
+    aad.extend_from_slice(epoch.as_bytes());
+    aad
+}
+
+fn derive_key(
+    shared: &[u8; 32],
+    ephemeral_public: &[u8; 32],
+    recipient_public: &[u8; 32],
+    epoch: KeyEpoch,
+) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(WRAP_LABEL);
+    hash.update(shared);
+    hash.update(ephemeral_public);
+    hash.update(recipient_public);
+    hash.update(epoch.as_bytes());
+    hash.finalize().into()
+}

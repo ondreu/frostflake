@@ -20,7 +20,7 @@ import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-c
 import { createStarter, type SyncStarter } from "./sync-start.ts";
 import { webSetupHost } from "./setup-host.ts";
 
-const SYNC_FIELDS: { name: keyof SyncSettings; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
+const SYNC_FIELDS: { name: "server" | "vault_id" | "device" | "token" | "key"; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
   { name: "server", label: "Server address", hint: "The address of your sync server.", placeholder: "https://sync.example.com" },
   { name: "vault_id", label: "Vault ID", hint: "From the server's add-device step." },
   { name: "device", label: "Device name", hint: "How this browser appears to your other devices.", placeholder: "Browser" },

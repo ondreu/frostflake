@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pkm_mesh::RecoveryKit;
 use pkm_sync::engine::Transport;
 use pkm_sync::{
     Content, FileId, KeyEpoch, KeyRing, Push, VaultId, VaultKey, Version, VersionId,
@@ -15,8 +16,8 @@ use pkm_sync::{
 };
 use pkm_sync_native::{
     FileStateStore, WrappingKey,
-    rotation::{RotationReport, rotate},
-    wrapping::keyring_from_epochs,
+    rotation::{RotationReport, rotate, rotate_fresh},
+    wrapping::{keyring_from_epochs, keyring_from_recovery},
 };
 use pkm_sync_server::{
     api::{Server, router},
@@ -40,6 +41,7 @@ struct Fixture {
     a: Device,
     b: Device,
     c: Device,
+    notes: Vec<Vec<u8>>,
 }
 
 impl Fixture {
@@ -65,10 +67,12 @@ impl Fixture {
         let b = devices.remove(0);
         let c = devices.remove(0);
         let ring = KeyRing::single(key.clone());
+        let mut note_bytes = Vec::new();
         for index in 0..notes {
             let file = FileId::random().unwrap();
             let version_id = VersionId::random().unwrap();
             let body = format!("note {index}\n").into_bytes();
+            note_bytes.push(body.clone());
             let blobs =
                 seal_content(&ring, vault, file, version_id, KeyEpoch::INITIAL, &body).unwrap();
             for (id, blob) in &blobs {
@@ -118,6 +122,7 @@ impl Fixture {
             a,
             b,
             c,
+            notes: note_bytes,
         }
     }
 
@@ -145,6 +150,19 @@ impl Fixture {
             self.key.clone(),
             state,
             max_heads,
+        ))
+        .unwrap()
+    }
+
+    fn rotate_fresh(&self, device: &Device, state: &FileStateStore) -> RotationReport {
+        let transport = self.transport(device);
+        futures_executor::block_on(rotate_fresh(
+            &transport,
+            self.vault,
+            &device.wrapping,
+            self.key.clone(),
+            state,
+            None,
         ))
         .unwrap()
     }
@@ -378,6 +396,69 @@ async fn a_write_during_rotation_is_rotated_too() {
     assert_eq!(open_content(&ring, vault, head, &sealed).unwrap(), edited);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recovery_kit_reads_every_note_after_two_rotations() {
+    let fixture = Fixture::new(2).await;
+    let kit = RecoveryKit::generate();
+    fixture
+        .server
+        .store()
+        .set_recovery_public(fixture.vault, &kit.recovery_public(""))
+        .unwrap();
+    let state_root = tempfile::tempdir().unwrap();
+    let state = FileStateStore::open(state_root.path()).unwrap();
+    state.save_wrapping_key(&fixture.a.wrapping).unwrap();
+    let first = fixture.rotate(&fixture.a, &state, None);
+    assert!(first.done);
+    let second = fixture.rotate_fresh(&fixture.a, &state);
+    assert!(second.done);
+    assert_ne!(first.epoch, second.epoch);
+
+    // A fresh device has a token but no device wrap at all. The kit alone
+    // must recover every canonical epoch and every note.
+    let (_, token) = fixture
+        .server
+        .store()
+        .add_device(fixture.vault, "Recovered")
+        .unwrap();
+    let transport =
+        pkm_sync_native::http_transport(&fixture.base, fixture.vault, &token, None).unwrap();
+    let epochs = futures_executor::block_on(transport.epochs()).unwrap();
+    assert_eq!(epochs.epochs.len(), 2);
+    assert_eq!(
+        epochs.recovery_public.as_deref(),
+        Some(kit.recovery_public("").as_str())
+    );
+    let ring = keyring_from_recovery(&kit, fixture.key.clone(), &epochs).unwrap();
+    let heads = fixture.server.store().heads(fixture.vault).unwrap();
+    let mut recovered = Vec::new();
+    for head in &heads.heads {
+        let pkm_sync::Content::Chunks { blobs } = &head.version.content else {
+            panic!("not chunks")
+        };
+        // The fresh token can list the recovery wraps, but normal blob
+        // access is per-device. Fetch the opaque ciphertext without a device
+        // wrap: the kit is the only thing that opens it.
+        let sealed: Vec<_> = blobs
+            .iter()
+            .map(|id| {
+                fixture
+                    .server
+                    .store()
+                    .get_blob_for(fixture.vault, None, *id, head.version.key_epoch)
+                    .unwrap()
+            })
+            .collect();
+        recovered.push(
+            pkm_sync::protocol::open_content(&ring, fixture.vault, &head.version, &sealed).unwrap(),
+        );
+    }
+    recovered.sort();
+    let mut expected = fixture.notes.clone();
+    expected.sort();
+    assert_eq!(recovered, expected);
+}
+
 #[test]
 fn reports_and_status_contain_no_key_material() {
     let report = RotationReport {
@@ -449,6 +530,7 @@ async fn a_rotation_that_loses_the_epoch_race_adopts_the_winner() {
                 epoch: low,
                 parent: None,
                 wraps,
+                recovery: None,
             },
         )
         .unwrap();

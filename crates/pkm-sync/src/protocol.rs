@@ -143,6 +143,10 @@ pub struct EpochPublish {
     /// The canonical epoch this candidate replaces; absent for the root.
     pub parent: Option<KeyEpoch>,
     pub wraps: Vec<WrappedKey>,
+    /// The epoch key sealed to the vault's recovery-kit public key. The
+    /// server stores it opaquely; a kit holder can open every canonical epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
 }
 
 /// The outcome of a candidate publish.
@@ -165,6 +169,9 @@ pub struct EpochInfo {
     pub parent: Option<KeyEpoch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped: Option<String>,
+    /// The epoch key sealed to the recovery kit, when the vault has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
 }
 
 /// One active device's X25519 wrapping public key, as the rotation job sees
@@ -186,6 +193,9 @@ pub struct WrappingKeys {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Epochs {
     pub epochs: Vec<EpochInfo>,
+    /// The vault's recovery-kit public key, if it was created with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_public: Option<String>,
 }
 
 /// The outcome of a push, for all its versions together.
