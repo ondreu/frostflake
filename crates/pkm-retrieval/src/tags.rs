@@ -767,7 +767,8 @@ mod tests {
     fn targets_must_read_back_as_one_inline_tag() {
         assert_eq!(TagRename::new("a", "2026"), Err("invalid_tag"));
         assert_eq!(TagRename::new("a", "two words"), Err("invalid_tag"));
-        assert_eq!(TagRename::new("a", "🙂"), Err("invalid_tag"));
+        assert!(TagRename::new("a", "🙂").is_ok());
+        assert!(TagRename::new("a", "🎉").is_ok());
         assert_eq!(TagRename::new("", "b"), Err("invalid_tag"));
         assert_eq!(TagRename::new("a", "#/"), Err("invalid_tag"));
         let rename = TagRename::new("#A", "#Area//Home/").unwrap();

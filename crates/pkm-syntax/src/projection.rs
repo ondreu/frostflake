@@ -1,5 +1,49 @@
 use super::*;
 use unicode_normalization::char::is_combining_mark;
+use unicode_properties::UnicodeEmoji;
+use unicode_properties::emoji::{
+    is_emoji_presentation_selector, is_regional_indicator,
+    is_tag_character as is_unicode_tag_character, is_text_presentation_selector, is_zwj,
+};
+
+/// A character that may continue an inline tag. Emoji components are kept
+/// together, including ZWJ sequences, selectors, skin tones, and keycaps.
+fn is_tag_character(ch: char) -> bool {
+    ch.is_alphanumeric()
+        || is_combining_mark(ch)
+        || matches!(ch, '/' | '_' | '-')
+        || ch.is_emoji_char_or_emoji_component()
+        || is_emoji_presentation_selector(ch)
+        || is_text_presentation_selector(ch)
+        || is_zwj(ch)
+        || is_regional_indicator(ch)
+        || is_unicode_tag_character(ch)
+        || ch == '\u{20E3}'
+}
+
+/// Whether a tag name has an emoji that stands on its own. A keycap sequence
+/// (`1️⃣`, `#️⃣`, `*️⃣`) counts as a whole; a bare keycap base does not.
+fn tag_has_emoji(tag: &str) -> bool {
+    let mut chars = tag.chars().peekable();
+    while let Some(ch) = chars.next() {
+        // Digits, `#`, and `*` are emoji components for keycaps, not
+        // standalone pictographs; only a complete keycap sequence counts.
+        if matches!(ch, '#' | '*' | '0'..='9') {
+            let rest: String = chars.clone().take(2).collect();
+            if rest == "\u{FE0F}\u{20E3}" || rest.starts_with('\u{20E3}') {
+                return true;
+            }
+            continue;
+        }
+        if (ch.is_emoji_char() && !ch.is_emoji_component())
+            || is_regional_indicator(ch)
+            || is_unicode_tag_character(ch)
+        {
+            return true;
+        }
+    }
+    false
+}
 
 pub(crate) struct Lines {
     starts: Vec<usize>,
@@ -405,21 +449,19 @@ impl Projection<'_> {
                     let previous = self.source[..start].chars().next_back();
                     let tag = &rest[1..];
                     let width = tag
-                        .find(|ch: char| {
-                            !(ch.is_alphanumeric()
-                                || is_combining_mark(ch)
-                                || matches!(ch, '/' | '_' | '-'))
-                        })
+                        .find(|ch: char| !is_tag_character(ch))
                         .unwrap_or(tag.len());
                     let tag = tag[..width].trim_end_matches('/');
                     // A slash makes a numeric nested tag such as 2026/12
                     // valid, as Obsidian does; a bare number, including a
-                    // hyphenated date, is not a tag.
+                    // hyphenated date, is not a tag. An emoji or emoji-only
+                    // tag is valid, including a complete keycap sequence.
                     (previous.is_none_or(|ch| {
                         !ch.is_alphanumeric() && !matches!(ch, '_' | '#' | '\\' | '/')
-                    }) && tag
+                    }) && (tag
                         .chars()
-                        .any(|ch| ch.is_alphabetic() || matches!(ch, '_' | '/')))
+                        .any(|ch| ch.is_alphabetic() || matches!(ch, '_' | '/'))
+                        || tag_has_emoji(tag)))
                     .then_some((Kind::Tag, tag.len() + 1))
                 }
                 '$' if self.dialect == Dialect::Note => {
