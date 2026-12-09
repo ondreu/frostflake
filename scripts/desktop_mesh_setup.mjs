@@ -189,7 +189,7 @@ async function createVault(window, name) {
 }
 
 async function openSync(window) {
-  await window.click(await window.css(".side-foot button.row"));
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
   await window.until("return document.querySelector('dialog.settings[open]') !== null");
   await window.run(`[...document.querySelectorAll('dialog.settings .set-nav button')]
     .find((button) => button.textContent === 'Sync').click()`);
