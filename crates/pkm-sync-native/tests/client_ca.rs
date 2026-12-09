@@ -229,6 +229,55 @@ async fn a_private_ca_is_added_to_the_public_roots() {
     ));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ssl_cert_file_is_used_when_ca_file_is_absent() {
+    let (harness, ca_pem) = TlsHarness::new().await;
+    let kit = RecoveryKit::generate();
+    let first =
+        setup::first_device_with_ca(&harness.base, &harness.code, "Desktop", &kit, Some(&ca_pem))
+            .unwrap();
+    let (host, offer) = setup::open_pairing_with_ca(
+        &harness.base,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        None,
+        Some(&ca_pem),
+    )
+    .unwrap();
+    let ca_file = harness._root.path().join("environment-ca.pem");
+    std::fs::write(&ca_file, &ca_pem).unwrap();
+    let address = format!("{}/v1/pairing/{}", harness.base, offer.slot);
+    let code = offer.code.clone();
+    let ca_path = ca_file.clone();
+    let joiner = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_pkm-sync-client"))
+            .arg("join")
+            .arg(&address)
+            .arg(&code)
+            .arg("Env CA")
+            .env("SSL_CERT_FILE", &ca_path)
+            .output()
+            .unwrap()
+    });
+    let approved = wait_for(&host, |status| {
+        matches!(status, MemberStatus::Approve { .. })
+    });
+    assert!(matches!(approved, MemberStatus::Approve { .. }));
+    host.answer(true);
+    let output = joiner.await.unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("vault_id="));
+    assert!(matches!(
+        wait_for(&host, |status| matches!(status, MemberStatus::Added { .. })),
+        MemberStatus::Added { .. }
+    ));
+}
+
 #[test]
 fn the_error_never_echoes_the_ca_file() {
     let directory = tempfile::tempdir().unwrap();
