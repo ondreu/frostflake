@@ -299,7 +299,7 @@ async function start() {
     current: () => syncStore.sync(),
     create: (saved) => new WebSync(saved, workerRunner({
       kind: store.kind === "memory" ? "opfs" : store.kind, vault: store.name, state: `${statePrefix}${saved.vault_id}`,
-      maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+      maxFileBytes: DEFAULT_MAX_FILE_BYTES, secrets: statePrefix,
     }), rotationTiming(location.search)),
     set: (sync) => syncStore.set(sync),
     start: (sync) => sync.start(),

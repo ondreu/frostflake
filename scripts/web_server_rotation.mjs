@@ -270,6 +270,33 @@ try {
   const round = JSON.parse(laptopSync().trim().split("\n").pop());
   for (const [path, bytes] of expected) assertBytes(await readFile(join(laptop, path)).catch(() => null), bytes, path);
   console.log(`rotate: the browser published epoch ${epochAfter.slice(0, 8)}; ${heads.length} heads under it; the laptop's one-shot sync read them (${JSON.stringify(round)})`);
+  // The checkpoint holds the epoch key: sealed in the secret store, never a
+  // plain file in the private state folder.
+  const stored = await durable.evaluate(async () => {
+    const files = [];
+    const walk = async (directory, prefix) => {
+      for await (const [name, entry] of directory.entries()) {
+        if (entry.kind === "directory") await walk(entry, `${prefix}${name}/`);
+        else files.push(`${prefix}${name}`);
+      }
+    };
+    await walk(await navigator.storage.getDirectory(), "");
+    const names = await new Promise((resolve, reject) => {
+      const open = indexedDB.open("rust-pkm-server-secrets");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const request = open.result.transaction("secrets", "readonly").objectStore("secrets").getAll();
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          resolve(request.result.map((record) => ({ name: record.name, sealed: record.ciphertext instanceof Uint8Array })));
+          open.result.close();
+        };
+      };
+    });
+    return { files, names };
+  });
+  assert.ok(!stored.files.some((file) => /rotation/i.test(file)), `a plain rotation checkpoint in OPFS: ${stored.files.join(", ")}`);
+  assert.ok(stored.names.some((record) => record.name === "rotation" && record.sealed), "the rotation checkpoint is not in the sealed secret store");
 
   // d. The ended session has no wrap for the new epoch; the live devices do. The session never published an epoch.
   const db = new DatabaseSync(join(state, "sync.sqlite3"), { readOnly: true });

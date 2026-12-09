@@ -5,6 +5,7 @@
 
 import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, type SyncHost } from "./generated/pkm_sync_web.js";
 import { IndexedDbStore, type NoteStore, sha256 } from "./storage.ts";
+import { sealSecret, useSecret } from "./server-keys.ts";
 import { nextBackoffMs, parseRetryAfter, planRotation, retryDelayMs } from "./rotation-plan.ts";
 
 /** One device's settings. The token and the vault key stay in this browser's storage. */
@@ -210,7 +211,7 @@ function checkName(name: string) {
 
 /** The engine's view of this browser: the vault, the state folder, and fetch. */
 export function syncHost(
-  vault: NoteStore, state: SyncState, maxFileBytes: number | null,
+  vault: NoteStore, state: SyncState, maxFileBytes: number | null, secrets: string | null = null,
 ): SyncHost & { takeReads(): number } {
   let reads = 0;
   let oversized: string[] = [];
@@ -272,9 +273,14 @@ export function syncHost(
       return bytes === null ? null : text.decode(bytes);
     },
     saveState: (json) => state.write(null, "state.json", new TextEncoder().encode(json)),
-    // The rotation checkpoint holds an epoch key: it stays in the state folder, never in logs.
-    loadRotation: () => state.read(null, "rotation.json"),
-    saveRotation: (bytes) => state.write(null, "rotation.json", bytes),
+    // The rotation checkpoint holds an epoch key, so it is sealed like the
+    // token and the content key (server-keys.ts), never stored in plain text.
+    // A host without a secrets scope (a web session) keeps no checkpoint.
+    loadRotation: async () => secrets === null ? null : useSecret(secrets, "rotation", (value) => value.slice()),
+    async saveRotation(bytes) {
+      if (secrets === null) throw new Error("This device keeps no rotation checkpoint.");
+      await sealSecret(secrets, "rotation", bytes.slice());
+    },
     saveBase: (revision, bytes) => state.write("bases", checkName(revision), bytes),
     loadBase: (revision) => state.read("bases", checkName(revision)),
     saveOutgoing: (blob, bytes) => state.write("outgoing", checkName(blob), bytes),
@@ -335,7 +341,11 @@ export function localRunner(host: SyncHost & { takeReads(): number }): SyncRunne
 }
 
 /** Where the vault and its sync state live in OPFS. */
-export type SyncLocation = { kind: "opfs" | "indexeddb"; vault: string; state: string; maxFileBytes: number | null };
+export type SyncLocation = {
+  kind: "opfs" | "indexeddb"; vault: string; state: string; maxFileBytes: number | null;
+  /** The scope of this device's sealed secrets (server-keys.ts); the rotation checkpoint is sealed there. */
+  secrets: string | null;
+};
 
 /**
  * Runs the engine in a dedicated worker (`sync-worker.ts`), so hashing,
