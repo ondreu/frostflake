@@ -124,9 +124,10 @@ try {
   assert.equal(await page.locator(".phone-list").count(), 1, "the phone shell starts on the list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
 
-  // The dock: Home and Agent here (this host has no tasks, Inbox, or Daily).
+  // The dock: Home, Tasks (the web host lists tasks), and Agent; Inbox and
+  // Daily are not in the phone dock yet.
   const dock = page.getByRole("navigation", { name: "Main" });
-  assert.deepEqual(await dock.getByRole("button").allTextContents(), ["Home", "Agent"]);
+  assert.deepEqual(await dock.getByRole("button").allTextContents(), ["Home", "Tasks", "Agent"]);
   await dock.getByRole("button", { name: "Agent" }).click();
   await page.getByText("Agents connect over MCP (coming)").waitFor();
   assert.equal(await dock.getByRole("button", { name: "Agent" }).getAttribute("aria-current"), "page");
