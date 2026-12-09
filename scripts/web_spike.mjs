@@ -425,11 +425,6 @@ async function scenario(kind, url, workspace) {
   // first, as in this fixture note) shows that heading once, in Preview
   // only; in Source the page heading is back above the raw Markdown.
   assert.equal(await page.locator(".note-header h1").textContent(), "2026-12-05");
-  await openNote(page, "Research/Café sources.md", "preview");
-  assert.equal(await page.locator(".note-header h1").count(), 0);
-  assert.equal((await page.locator(".preview h1").first().textContent()).trim(), "Café sources");
-  await openNote(page, "Research/Café sources.md", "source");
-  assert.equal(await page.locator(".note-header h1").textContent(), "Café sources");
   await openNote(page, DAILY, "preview");
   await previewEdit(page, "Met Zoë", " Then lunch.");
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
@@ -1320,6 +1315,15 @@ async function scenario(kind, url, workspace) {
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor();
   assert.equal(await graphView.count(), 0);
+  // A note whose first H1 repeats its file name (properties first, as in this
+  // fixture note) shows that heading once, in Preview only; in Source the
+  // page heading is back above the raw Markdown. (Checked here, where no
+  // edit of the daily note is pending, so switching notes is allowed.)
+  await openNote(page, "Research/Café sources.md", "preview");
+  assert.equal(await page.locator(".note-header h1").count(), 0);
+  assert.equal((await page.locator(".preview h1").first().textContent()).trim(), "Café sources");
+  await openNote(page, "Research/Café sources.md", "source");
+  assert.equal(await page.locator(".note-header h1").textContent(), "Café sources");
   const beforeRace = encode(current);
   await openNote(page, DAILY);
 
