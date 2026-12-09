@@ -205,7 +205,7 @@ test("the graph layout is deterministic, inside the frame, and keeps links short
 
 test("color schemes set the base colors and derive the rest", async () => {
   const { themeVariables } = await import("../src/theme.ts");
-  const base = { accent: "teal", canvas: "dirty", shadows: true, bodySize: 16, lineWidth: 760 };
+  const base = { accent: "frost", canvas: "dirty", shadows: true, bodySize: 16, lineWidth: 760 };
   // The default look sets no colors at all, from either spelling.
   for (const settings of [base, { ...base, theme: "default", accent: "theme", canvas: "theme" }]) {
     const vars = themeVariables(settings, false);

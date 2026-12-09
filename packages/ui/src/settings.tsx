@@ -26,7 +26,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  mode: "system", theme: "default", accent: "teal", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
+  mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
   loadRemote: true,
 };
 

@@ -20,8 +20,9 @@ const LIMITS = { side: [200, 360], ctx: [240, 440] } as const;
 const clamp = (value: number, [low, high]: readonly [number, number]) => Math.min(high, Math.max(low, value));
 
 export type ShellProps = {
-  /** The top bar after the brand mark: the vault's name and state. */
+  /** The sidebar header: the vault's mark, name, and state. */
   top: ReactNode;
+  /** The sidebar footer, before theme and settings: sync at a glance. */
   topRight?: ReactNode;
   sidebar: ReactNode;
   /** The document panel's header row (tabs, actions). */
@@ -42,8 +43,9 @@ export type ShellProps = {
 };
 
 /**
- * The four-panel shell: top bar, sidebar, document, and context, as
- * separate rounded panels with gaps. The gaps resize the side panels (mouse
+ * The shell of docs/ui-spec.md: sidebar (with the vault header), document,
+ * and context with the agent dock under it, as separate rounded panels with
+ * gaps and no top bar. The gaps resize the side panels (mouse
  * or arrow keys), the sidebar collapses to a rail, and the context panel
  * closes and reopens. The layout is kept on this device; the theme and
  * other settings live in the settings dialog (see settings.tsx).
@@ -68,7 +70,7 @@ export function Shell(props: ShellProps) {
 }
 
 function Frame({ top, topRight, sidebar, docHead, children, context, contextTitle = "Context" }: ShellProps) {
-  const { open: openSettings } = useSettings();
+  const { open: openSettings, update, settings } = useSettings();
   const [layout, setLayout] = useState<Layout>(() =>
     stored<Layout>(LAYOUT_KEY, { side: 246, ctx: 320, rail: false, context: true }));
   const main = useRef<HTMLDivElement>(null);
@@ -106,54 +108,66 @@ function Frame({ top, topRight, sidebar, docHead, children, context, contextTitl
   }
 
   const showContext = context !== undefined && layout.context;
+  const dark = settings.mode === "dark" ||
+    (settings.mode === "system" && typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches);
   return (
     <div className="app" style={{ ["--side-w" as string]: `${layout.side}px`, ["--ctx-w" as string]: `${layout.ctx}px` }}>
-      <header className="topbar panel">
-        <div className="mark" aria-hidden="true">R</div>
-        <button type="button" className="icobtn" aria-label={layout.rail ? "Expand sidebar" : "Collapse sidebar"}
-          aria-pressed={layout.rail} onClick={() => setLayout({ ...layout, rail: !layout.rail })}>
-          <Icon name="panel" />
-        </button>
-        {top}
-        <div className="top-right">
+      <nav className={layout.rail ? "side panel rail" : "side panel"} aria-label="Vault">
+        <header className="vault-row">
+          {top}
+          <button type="button" className="icobtn" aria-label={layout.rail ? "Expand sidebar" : "Collapse sidebar"}
+            aria-pressed={layout.rail} onClick={() => setLayout({ ...layout, rail: !layout.rail })}>
+            <Icon name="panel" />
+          </button>
+        </header>
+        <div className="side-scroll">{sidebar}</div>
+        <div className="side-foot">
           {topRight}
+          <span className="grow" />
+          <button type="button" className="icobtn" aria-label={dark ? "Light theme" : "Dark theme"}
+            title={dark ? "Light theme" : "Dark theme"} onClick={() => update({ mode: dark ? "light" : "dark" })}>
+            <Icon name={dark ? "sun" : "moon"} />
+          </button>
+          <button type="button" className="icobtn" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
+            <Icon name="gear" />
+          </button>
+        </div>
+        <button type="button" className="grip" aria-label="Resize sidebar"
+          onPointerDown={(event) => drag("side", event)} onKeyDown={(event) => nudge("side", event)} />
+      </nav>
+      <main className="doc panel">
+        <div className="doc-head">
+          {docHead}
           {context !== undefined && !layout.context && (
-            <button type="button" className="secondary" onClick={() => setLayout({ ...layout, context: true })}>
-              <Icon name="sidebar" />{contextTitle}
+            <button type="button" className="icobtn ctx-open" aria-label={`Show ${contextTitle.toLowerCase()}`}
+              title={contextTitle} onClick={() => setLayout({ ...layout, context: true })}>
+              <Icon name="sidebar" />
             </button>
           )}
         </div>
-      </header>
-      <div className="main" ref={main}>
-        <nav className={layout.rail ? "side panel rail" : "side panel"} aria-label="Vault">
-          <div className="side-scroll">{sidebar}</div>
-          <div className="side-foot">
-            <button type="button" className="row" onClick={() => openSettings()}>
-              <Icon name="gear" /><span>Settings</span>
-            </button>
-          </div>
-          <button type="button" className="grip" aria-label="Resize sidebar"
-            onPointerDown={(event) => drag("side", event)} onKeyDown={(event) => nudge("side", event)} />
-        </nav>
-        <main className="doc panel">
-          {docHead && <div className="doc-head">{docHead}</div>}
-          <div className="doc-scroll"><div className="doc-inner">{children}</div></div>
-        </main>
-        {showContext && (
+        <div className="doc-scroll"><div className="doc-inner">{children}</div></div>
+      </main>
+      {showContext && (
+        <div className="right-col">
           <aside className="ctx panel" aria-label={contextTitle}>
             <div className="ctx-head">
               <h2>{contextTitle}</h2>
               <button type="button" className="icobtn" aria-label={`Close ${contextTitle.toLowerCase()}`}
                 onClick={() => setLayout({ ...layout, context: false })}>
-                <Icon name="x" />
+                <Icon name="chevron" />
               </button>
             </div>
             <div className="ctx-scroll">{context}</div>
             <button type="button" className="grip" aria-label="Resize context panel"
               onPointerDown={(event) => drag("ctx", event)} onKeyDown={(event) => nudge("ctx", event)} />
           </aside>
-        )}
-      </div>
+          <div className="agent-dock panel" role="status">
+            <span className="agent-mark" aria-hidden="true">A</span>
+            <span className="agent-meta"><b>Agent</b><small>Agents connect over MCP (coming)</small></span>
+            <span className="agent-state">Not connected</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

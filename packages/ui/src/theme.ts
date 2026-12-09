@@ -16,8 +16,8 @@ export type ThemePreset = { id: string; name: string; light: BaseColors; dark: B
 export const THEMES: ThemePreset[] = [
   {
     id: "default", name: "Default",
-    light: { accent: "#127A72", canvas: "#E8E5DF" },
-    dark: { accent: "#5CC2B4", canvas: "#17181A" },
+    light: { accent: "#6E9DCB", canvas: "#EAE8E3" },
+    dark: { accent: "#8AB8E8", canvas: "#080A0D" },
   },
   {
     // Catppuccin Latte and Mocha (MIT): mauve on crust, base panels.
@@ -34,6 +34,7 @@ export const THEMES: ThemePreset[] = [
 ];
 
 export const ACCENTS: { id: string; name: string; light: string; dark: string }[] = [
+  { id: "frost", name: "Frost", light: "#6E9DCB", dark: "#8AB8E8" },
   { id: "teal", name: "Teal", light: "#127A72", dark: "#5CC2B4" },
   { id: "moss", name: "Moss", light: "#5C7A4A", dark: "#9BC184" },
   { id: "sand", name: "Sand", light: "#A97A45", dark: "#DDB07A" },
@@ -42,7 +43,7 @@ export const ACCENTS: { id: string; name: string; light: string; dark: string }[
 ];
 
 export const CANVASES: { id: string; name: string; light: string; dark: string }[] = [
-  { id: "dirty", name: "Dirty white", light: "#E8E5DF", dark: "#17181A" },
+  { id: "dirty", name: "Dirty white", light: "#EAE8E3", dark: "#080A0D" },
   { id: "paper", name: "Paper", light: "#EEEDEA", dark: "#1A1A1A" },
   { id: "gray", name: "Gray", light: "#E3E4E6", dark: "#151719" },
 ];
@@ -72,7 +73,7 @@ export function themeVariables(settings: ThemeSettings, dark: boolean): Record<s
   const swatch = ACCENTS.find((accent) => accent.id === settings.accent);
   let accent: string | null = null;
   let exact = true;
-  if (swatch && !(swatch.id === "teal" && !base)) accent = dark ? swatch.dark : swatch.light;
+  if (swatch && !(swatch.id === "frost" && !base)) accent = dark ? swatch.dark : swatch.light;
   else if (HEX.test(settings.accent)) { accent = settings.accent; exact = false; }
   else if (base && settings.accent === "theme") accent = base.accent;
   if (accent) {

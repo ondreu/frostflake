@@ -1,5 +1,5 @@
 /* Design tokens from docs/ui-first-draft: grey canvas, dirty-white panels,
-   one teal accent, rounded panels with gaps instead of border lines, light
+   one icy-blue accent, rounded panels with gaps instead of border lines, light
    and dark themes. Fonts are local (SIL OFL, see ../fonts), so the apps work
    offline and under the web app's Content Security Policy. */
 
@@ -19,35 +19,39 @@
 
 :root {
   color-scheme: light;
-  --bg: #E8E5DF; --panel: #FBFAF7; --panel-2: #F3F0EA; --panel-3: #EBE7DF;
-  --ink: #211F1B; --ink-2: #3D3A34; --muted: #6E6961; --faint: #777167;
-  --line: rgba(33, 31, 27, .07); --line-2: rgba(33, 31, 27, .13);
-  --accent: #127A72; --accent-ink: #0C5B55; --on-accent: #FFFFFF;
-  --green: #2F8B7C; --green-soft: #DFEFEA;
+  --bg: #EAE8E3; --bg-deep: #E2DFD8;
+  --panel: #FAF9F6; --panel-2: #F3F1EC; --panel-3: #ECE9E2; --panel-4: #E4E0D7;
+  --ink: #1A1D22; --ink-2: #343A43; --muted: #707783; --faint: #8A919C;
+  --line: rgba(26, 29, 34, .075); --line-2: rgba(26, 29, 34, .14);
+  --accent: #6E9DCB; --accent-strong: #3F739F; --accent-ink: #2F618F; --on-accent: #FBFDFF;
+  --frost: #D7E6F3; --sky: #F5F9FD; --sky-2: #E6F0F9;
+  --green: #5D8C77; --green-soft: #E2EEE8;
   --moss: #5C7A4A; --moss-soft: #E7EFDF;
   --slate: #5C7590; --slate-soft: #E7EDF3;
   --sand: #A97A45; --sand-soft: #F5EBDD;
   --clay: #A4606C; --clay-soft: #F4E4E6;
-  --shadow: 0 1px 2px rgba(30, 28, 24, .05), 0 10px 30px rgba(30, 28, 24, .07);
-  --shadow-lg: 0 2px 6px rgba(30, 28, 24, .05), 0 24px 60px rgba(30, 28, 24, .11);
-  --r-panel: 18px; --r-card: 12px; --r-ctrl: 10px; --pill: 999px;
+  --shadow: 0 1px 2px rgba(27, 34, 44, .05), 0 12px 34px rgba(27, 34, 44, .07);
+  --shadow-lg: 0 2px 4px rgba(27, 34, 44, .05), 0 28px 80px rgba(27, 34, 44, .12);
+  --r-panel: 18px; --r-card: 12px; --r-ctrl: 9px; --pill: 999px;
   --font: Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --accent-soft: color-mix(in srgb, var(--accent) 13%, var(--panel));
-  --accent-softer: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  --accent-softer: color-mix(in srgb, var(--accent) 8%, var(--panel));
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #17181A; --panel: #232529; --panel-2: #2A2D31; --panel-3: #32353A;
-  --ink: #EDEEEF; --ink-2: #CFD2D6; --muted: #9A9FA6; --faint: #8E949C;
-  --line: rgba(255, 255, 255, .07); --line-2: rgba(255, 255, 255, .13);
-  --accent: #5CC2B4; --accent-ink: #8AD8CC; --on-accent: #0F1B19;
-  --green: #5CC2B4; --green-soft: rgba(92, 194, 180, .14);
+  --bg: #080A0D; --bg-deep: #050609;
+  --panel: #12151A; --panel-2: #171B22; --panel-3: #1D222B; --panel-4: #252B36;
+  --ink: #E9EDF3; --ink-2: #C4CBD6; --muted: #8A94A1; --faint: #7A8492;
+  --line: rgba(233, 237, 243, .075); --line-2: rgba(233, 237, 243, .14);
+  --accent: #8AB8E8; --accent-strong: #6FA5DC; --accent-ink: #B6D4F2; --on-accent: #0A1119;
+  --frost: #5C7F9F; --sky: #070A0F; --sky-2: #0C1118;
+  --green: #78A58F; --green-soft: rgba(120, 165, 143, .14);
   --moss: #9BC184; --moss-soft: rgba(155, 193, 132, .14);
   --slate: #9DB4CF; --slate-soft: rgba(157, 180, 207, .14);
   --sand: #DDB07A; --sand-soft: rgba(221, 176, 122, .14);
-  --clay: #D89AA6; --clay-soft: rgba(216, 154, 166, .14);
-  --shadow: 0 1px 0 rgba(255, 255, 255, .03), 0 10px 30px rgba(0, 0, 0, .30);
-  --shadow-lg: 0 1px 0 rgba(255, 255, 255, .04), 0 24px 60px rgba(0, 0, 0, .45);
+  --clay: #C98A96; --clay-soft: rgba(201, 138, 150, .12);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 18px 50px rgba(0, 0, 0, .35);
+  --shadow-lg: 0 2px 4px rgba(0, 0, 0, .45), 0 34px 100px rgba(0, 0, 0, .55);
 }

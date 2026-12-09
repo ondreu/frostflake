@@ -77,6 +77,20 @@ function DocHeader({ path, name }: { path: string; name: string }) {
   );
 }
 
+/** The context panel's card for the open note: kind, title, path, size, and revision. */
+function NoteCard({ note }: { note: Snapshot }) {
+  const folder = note.path.includes("/") ? note.path.split("/").slice(0, -1).join(" / ") : "Vault";
+  const words = note.source.split(/\s+/).filter(Boolean).length;
+  return (
+    <section className="ctx-card" aria-label="Open note">
+      <p className="ctx-kicker">{folder} · {isCanvas(note.path) ? "Canvas" : isSheet(note.path) ? "Table" : "Note"}</p>
+      <h3>{noteName(note.path)}</h3>
+      <p className="ctx-path">{note.path}</p>
+      <p className="ctx-meta"><span>{words} words</span><span>rev {note.revision.slice(0, 7)}</span></p>
+    </section>
+  );
+}
+
 export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: statusSlot, settings, onShare }: EditorProps) {
   const [recent, setRecent] = useState<string[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities>({
@@ -270,15 +284,13 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : null)}
       mobilePanels={phonePanels}
       top={(
-        <>
-          <div className="brand">
-            <div className="who">
-              <b>Frostflake</b>
-              <p>{canWrite ? "Test writes enabled" : "Read-only"}</p>
-            </div>
+        <div className="brand">
+          <span className="vault-mark" aria-hidden="true">{(subtitle?.trim()[0] ?? "F").toUpperCase()}</span>
+          <div className="who">
+            <b className="subtitle" title={subtitle}>{subtitle || "Frostflake"}</b>
+            <p>{canWrite ? "Test writes enabled" : "Read-only"}</p>
           </div>
-          {subtitle && <p className="subtitle" title={subtitle}>{subtitle}</p>}
-        </>
+        </div>
       )}
       sidebar={(
         <>
@@ -290,10 +302,6 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
             <QuickSwitcher host={host} recent={recent} onClose={() => setSwitching(false)}
               onOpen={(next) => void openPath(next)} />
           )}
-          <button type="button" className="row graph-open" aria-current={graphOn}
-            onClick={() => { setBase(null); setGraphOn(true); }}>
-            <Icon name="graph" /><span>Graph</span>
-          </button>
           <BasesNav host={host} current={base} refresh={filesVersion}
             onTarget={(next) => { setGraphOn(false); setBase(next); }} />
           <Explorer host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
@@ -311,6 +319,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
             </section>
           )}
           {sidebar?.(context)}
+          <button type="button" className="row graph-open" aria-current={graphOn}
+            onClick={() => { setBase(null); setGraphOn(true); }}>
+            <Icon name="graph" /><span>Graph</span>
+          </button>
         </>
       )}
       docHead={(
@@ -349,7 +361,12 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
           )}
         </>
       )}
-      context={panels?.(context)}
+      context={(
+        <>
+          {note && !base && !graphOn && !shownAttachment && <NoteCard note={note} />}
+          {panels?.(context)}
+        </>
+      )}
       topRight={statusSlot?.(context)}
       settingsSections={settings?.(context)}
     >

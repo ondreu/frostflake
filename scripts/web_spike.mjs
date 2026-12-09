@@ -307,7 +307,7 @@ async function scenario(kind, url, workspace) {
       return { mode, scheme, accent, relativeDates, theme: document.documentElement.dataset.theme,
         bg: document.documentElement.style.getPropertyValue("--bg") };
     }),
-    { mode: "light", scheme: "default", accent: "teal", relativeDates: true, theme: "light", bg: "" });
+    { mode: "light", scheme: "default", accent: "frost", relativeDates: true, theme: "light", bg: "" });
 
   // Every note renders in the live preview without writing anything.
   for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path, "preview");

@@ -1,0 +1,176 @@
+# UI spec
+
+What every view and control of the UI does. The look comes from the
+prototypes in [`docs/ui-first-draft`](ui-first-draft/README.md) (`desktop.html`,
+`mobile.html`, `components.html`, December 9, 2026); this file says what they
+mean. The user answered the open questions on December 9, 2026; where this file
+decides something the user left open, it says so. Screens the prototypes do
+not show (first run, loading, empty and error states, web server mode,
+recovery-kit entry, attachment viewers) follow the same look; conflict review
+uses the component in `components.html`.
+
+Every view is a view over plain files. Nothing a view shows lives only in the
+app: tasks are Markdown checkboxes, the inbox and object views are bases,
+daily notes are notes, canvases are JSON Canvas files. A vault opened in
+Obsidian keeps working.
+
+## Vault kinds
+
+| Kind | What the app adds |
+| --- | --- |
+| Frostflake vault (created by the app) | Inbox, Tasks, Daily, and object types, configured in Settings; their bases and templates are files in the vault. |
+| Other people's vaults (opened, Obsidian or plain Markdown) | Nothing is created or written for these views. The sidebar shows the vault's own bases (all of them, or those in a folder the user picks) instead of Inbox and object views. Tasks and Daily work only when the user turns them on and points them at the vault's conventions. |
+
+## Desktop shell
+
+Four separate rounded panels with gaps, no top bar: sidebar, document (with
+tabs), context, and the agent dock under the context panel.
+
+### Sidebar
+
+| Control | Function |
+| --- | --- |
+| Vault switcher (mark, name, kind) | Switch or add vaults; the second line says local, synced, or read-only. |
+| Collapse | Sidebar becomes a rail of icons. |
+| **New object** | Create a note from a template. In a vault without object types it creates a plain note. The arrow beside it lists the object types (Settings → Objects). |
+| Search (magnifier) | Command palette (Ctrl/⌘ K): go to a file, run a command, create. Deep search of note content is a separate view, opened from the palette ("Search notes for ...") and from its own shortcut. |
+| Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
+| Tasks | The tasks view, with the open count. |
+| Daily | Today's daily note, with today's date. |
+| Pinned | Pinned notes; stored in the vault (`.frostflake/` settings) so they sync. |
+| Explorer: Files / Objects / Tags | Files is the folder tree. Objects lists object types, each opening its base. Tags is the nested tag tree. Bases are also ordinary files in the tree, so Obsidian sees them. |
+| Graph | Opens the graph view in a tab. |
+| Theme, Settings | Light/dark toggle; Settings. The sync pill sits here too. |
+
+### Document panel
+
+- **Tabs.** Notes, canvases, bases, the graph, tasks, settings, and the
+  agent chat open as tabs. Open tabs are per device.
+- **Editor toolbar** (notes): block type, bold, italic, strikethrough,
+  inline code; H2, H3, quote; list, task, task query; link, table, image,
+  Mermaid diagram; undo, redo; full screen; more.
+- **Table "Grid" button** opens the table in the full-screen grid.
+
+### Context panel
+
+Follows what the document shows: for a note its card (type, title, path,
+words, revision, sync state), properties (frontmatter, editable), backlinks,
+and similar notes (from the local embedding index, with the score). For other
+views it explains and filters that view (graph legend and filters, canvas
+counts, task details, inbox view settings). It collapses to the right edge.
+
+### Agent
+
+The dock under the context panel ("Ask anything", connection state) opens the
+chat. The chat can also open as a tab, big and central; the user prefers that
+for longer work. Two kinds of agent:
+
+1. **An agent connected over MCP** (for example Iris on the NAS). The app talks
+   to it; the agent reads and writes the vault through Frostflake's MCP server,
+   so every write is a reviewable batch like any other MCP write. On the phone
+   this works the same way when the agent is reachable on the network, for
+   example through the same host as the sync server.
+2. **A built-in assistant**, later. Same chat, same write path.
+
+The chat shows scopes (which notes or folders it may see), the conversation,
+and quick actions; it picks its own tools.
+
+## Views
+
+### Inbox
+
+A base over notes marked as captures, newest first. The default filter is
+the frontmatter property `inbox` (`inbox: agent`, `inbox: mobile`,
+`inbox: webclip`, ...) without `processed: true`. Settings → Inbox changes the
+filter or turns the inbox off and hides it. Processing a capture sets
+`processed` (or moves it, if the user chose a folder rule). Captures come from
+agents now, and later from a phone quick-capture (in the app and as a widget)
+and a web clipper.
+
+### Tasks
+
+The Obsidian Tasks plugin's model, in its Dataview format: a task is a
+checkbox line that carries the global filter (default `#task`), so ordinary
+checkboxes stay checkboxes. Dates, priority, and recurrence are Dataview-style
+inline fields (`[due:: 2026-12-12]`, `[priority:: high]`, `[repeat:: every
+week]`, `[completion:: ...]`), as the Tasks plugin writes them in Dataview
+mode. The app never shows the raw fields: it renders a checkbox, the text, and
+chips for due date, priority, and tags; editing a chip rewrites the field.
+
+- **List**: Overdue, Today, Next 7 days, No date; filters Open, Today, Next 7
+  days, Done.
+- **Board**: columns by status (Todo, In progress, Done); `[status:: ...]` is
+  our decision, as the Tasks plugin's custom statuses map to it.
+- **Matrix**: Eisenhower; important = priority high or highest, urgent = due
+  within 2 days or overdue. Our decision; adjustable in Settings → Tasks.
+- **Task query block** in a note: a `tasks` code block (the Tasks plugin's
+  query syntax) rendered as a live list.
+
+### Daily
+
+One note per day (`Daily/YYYY-MM-DD.md` by default, a template from
+Settings). The header has previous, today, next.
+
+- **Editor** (default): one day.
+- **Outliner** (optional, Settings → Daily notes): every daily note in one
+  column, newest on top, each day editable in place. This is the "chain of
+  daily notes"; a block outliner with folding and zoom is not planned now.
+- **Carry-over** (optional, off by default): unfinished tasks of the last
+  daily note are copied into today's note when it is created.
+
+### Graph
+
+Notes as dots, wikilinks as solid lines, and semantic links from the RAG
+index as faint lines whose strength follows the similarity score (only above
+the similarity floor in the filters). All notes or local (around the current
+note). Hovering a dot shows its title, path, and link count; clicking opens
+the note in the context panel, and the graph stays. Filters: scope, folders,
+similarity floor.
+
+### Canvas
+
+JSON Canvas files (`.canvas`), as Obsidian reads them: file, text, link, and
+group nodes, labelled edges between side ports. Tools: select, pan, connect,
+add file, add group, add text. Clicking a card edits its note in the context
+panel.
+
+### Objects
+
+An object is a note created from a template with frontmatter (like
+Capacities), for vaults organized around object types (Person, Project,
+Source, ...). Settings → Objects defines each type: name, folder, template,
+properties. Each type has a base listing its objects, created from the
+settings and kept as a `.base` file in the vault, so it is visible in the file
+explorer and in Obsidian.
+
+### Settings
+
+Categories: Appearance, Editor, Vault, Objects, Inbox, Tasks, Daily notes,
+Sync & devices (with the device graph), Agents, Keyboard, About.
+
+## Mobile
+
+One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
+
+- **Home**: explorer (Files / Tags / Objects), Graph pill, sync pill,
+  settings, search, and a floating new-object button.
+- **Editor**: a floating top pill (back, title, sync, more) and a bottom
+  toolbar. The toolbar has three states: compact (default, the important
+  tools), half open (swipe up), full open (swipe up again). The left edge
+  tab of the prototype is dropped; back is the top pill's button. Vertical
+  tabs may come later.
+- **Graph, Canvas**: full screen from Home.
+- **Agent**: full-screen chat.
+- **Settings**: category list, each a nested page.
+
+## Delivery order
+
+1. Tokens and the desktop shell (this file's look: four panels, no top bar,
+   sidebar structure, context panel, agent dock placeholder).
+2. Context panel content (card, properties, backlinks, similar).
+3. Tasks (parser for the Tasks plugin's Dataview format in the core, then
+   list, board, matrix, query block).
+4. Daily (editor, outliner, carry-over) and Inbox (base and settings).
+5. Objects (settings, templates, bases).
+6. Mobile dock and toolbar states.
+7. Agent chat over MCP.
