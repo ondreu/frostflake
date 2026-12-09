@@ -172,32 +172,82 @@ impl SyncState {
 /// means someone else changed the replica, so the caller lists it again.
 struct LocalView {
     revisions: BTreeMap<String, String>,
+    /// The first path (in byte order) for each case- and normalization-folded
+    /// key, so a new remote path finds an occupant without scanning the vault.
+    by_key: BTreeMap<String, String>,
 }
 
 impl LocalView {
     fn new(revisions: BTreeMap<String, String>) -> Self {
-        Self { revisions }
+        let mut by_key = BTreeMap::new();
+        for path in revisions.keys() {
+            by_key.entry(path_key(path)).or_insert_with(|| path.clone());
+        }
+        Self { revisions, by_key }
     }
 
     fn get(&self, path: &str) -> Option<&String> {
         self.revisions.get(path)
     }
 
+    fn occupant(&self, key: &str) -> Option<(String, String)> {
+        let path = self.by_key.get(key)?;
+        Some((path.clone(), self.revisions.get(path)?.clone()))
+    }
+
+    fn has_key(&self, key: &str) -> bool {
+        self.by_key.contains_key(key)
+    }
+
     fn taken(&self) -> BTreeSet<String> {
-        self.revisions.keys().map(|path| path_key(path)).collect()
+        self.by_key.keys().cloned().collect()
     }
 
     fn wrote(&mut self, path: &str, bytes: &[u8]) {
         self.revisions.insert(path.to_owned(), revision_of(bytes));
+        let key = path_key(path);
+        match self.by_key.get(&key) {
+            None => {
+                self.by_key.insert(key, path.to_owned());
+            }
+            Some(old) if old.as_str() > path => {
+                self.by_key.insert(key, path.to_owned());
+            }
+            Some(_) => {}
+        }
     }
 
     fn removed(&mut self, path: &str) {
         self.revisions.remove(path);
+        let key = path_key(path);
+        if self.by_key.get(&key).is_some_and(|old| old == path) {
+            self.by_key.remove(&key);
+            if let Some(next) = self
+                .revisions
+                .keys()
+                .find(|candidate| path_key(candidate) == key)
+            {
+                self.by_key.insert(key, next.clone());
+            }
+        }
     }
 
     fn renamed(&mut self, from: &str, to: &str) {
         if let Some(revision) = self.revisions.remove(from) {
             self.revisions.insert(to.to_owned(), revision);
+        }
+        self.removed(from);
+        if self.revisions.contains_key(to) {
+            let key = path_key(to);
+            match self.by_key.get(&key) {
+                None => {
+                    self.by_key.insert(key, to.to_owned());
+                }
+                Some(old) if old.as_str() > to => {
+                    self.by_key.insert(key, to.to_owned());
+                }
+                Some(_) => {}
+            }
         }
     }
 }
@@ -576,23 +626,19 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         match known.filter(|file| !file.deleted) {
             None => {
                 let key = path_key(&metadata.path);
-                let occupant = local
-                    .revisions
-                    .iter()
-                    .find(|(path, _)| path_key(path) == key);
-                let tracked = occupant.is_some_and(|(path, _)| {
+                let occupant = local.occupant(&key);
+                let tracked = occupant.as_ref().is_some_and(|(path, _)| {
                     state.files.values().any(|file| {
-                        !file.deleted && path_key(&file.path) == key && file.path == **path
+                        !file.deleted && path_key(&file.path) == key && file.path == *path
                     })
                 });
-                let same = occupant.is_some_and(|(path, current)| {
+                let same = occupant.as_ref().is_some_and(|(path, current)| {
                     *path == metadata.path && *current == metadata.revision
                 });
                 if !deleted && !tracked && !same {
                     // An untracked local file in the way keeps its bytes
                     // under a free name; the next scan pushes it.
                     if let Some((path, current)) = occupant {
-                        let (path, current) = (path.clone(), current.clone());
                         let aside = free_numbered(&path, &local.taken());
                         self.replica.rename(&path, &aside, &current).await?;
                         local.renamed(&path, &aside);
@@ -759,11 +805,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 .min_by_key(|placed| (placed.created, placed.file))
                 .map(|placed| state.files[&placed.file].clone())
                 .expect("a collision has a winner");
-            if !local
-                .revisions
-                .keys()
-                .any(|path| path_key(path) == path_key(&to))
-            {
+            if !local.has_key(&path_key(&to)) {
                 let bytes = self.collision_base(&lost.revision).await?;
                 self.replica.write(&to, &bytes, None).await?;
                 local.wrote(&to, &bytes);
