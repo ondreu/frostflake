@@ -14,6 +14,8 @@
 
 use std::collections::BTreeMap;
 
+pub use pkm_template::{LocalTime, VARIABLES, Value, file_name_part};
+use pkm_template::{Vars, render, yaml_key, yaml_scalar};
 use serde::{Deserialize, Serialize};
 
 /// The starting point the setup step offers.
@@ -93,14 +95,6 @@ fn default_file_name() -> String {
     "{{title}}".into()
 }
 
-/// A property value: text, or a list of texts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Value {
-    Text(String),
-    List(Vec<String>),
-}
-
 /// Which navigation the apps show for a profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Navigation {
@@ -108,17 +102,6 @@ pub struct Navigation {
     pub explorer: bool,
     /// Saved views over metadata (filtered lists and tables).
     pub views: bool,
-}
-
-/// The local date and time the note is created at; the caller converts
-/// from its clock and time zone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-pub struct LocalTime {
-    pub year: u16,
-    pub month: u8,
-    pub day: u8,
-    pub hour: u8,
-    pub minute: u8,
 }
 
 /// A note to create.
@@ -248,11 +231,6 @@ impl std::fmt::Display for ProfileError {
 }
 
 impl std::error::Error for ProfileError {}
-
-/// The variables patterns may use.
-pub const VARIABLES: [&str; 8] = [
-    "title", "type", "date", "year", "month", "day", "time", "datetime",
-];
 
 impl Preset {
     pub const ALL: [Preset; 4] = [
@@ -456,12 +434,8 @@ impl Profile {
         if !file_name_part(title).chars().any(char::is_alphanumeric) {
             return Err(ProfileError::EmptyTitle);
         }
-        let variables = Variables {
-            title,
-            kind: &kind.name,
-            now,
-        };
-        let folder = expand(&kind.folder, &variables, file_name_part)?;
+        let variables = Vars::new(title, &kind.name, now);
+        let folder = render(&kind.folder, &variables, file_name_part)?;
         let folder = folder.trim_matches('/');
         if !folder.is_empty()
             && folder
@@ -471,7 +445,7 @@ impl Profile {
             return Err(ProfileError::InvalidFolder(folder.into()));
         }
 
-        let name = file_name_part(&expand(&kind.file_name, &variables, |value| {
+        let name = file_name_part(&render(&kind.file_name, &variables, |value| {
             file_name_part(value)
         })?);
         if name.is_empty() {
@@ -487,11 +461,11 @@ impl Profile {
         let mut metadata: Vec<(String, Value)> = Vec::with_capacity(kind.metadata.len());
         for (key, value) in &kind.metadata {
             let value = match value {
-                Value::Text(pattern) => Value::Text(expand(pattern, &variables, str::to_owned)?),
+                Value::Text(pattern) => Value::Text(render(pattern, &variables, str::to_owned)?),
                 Value::List(items) => Value::List(
                     items
                         .iter()
-                        .map(|item| expand(item, &variables, str::to_owned))
+                        .map(|item| render(item, &variables, str::to_owned))
                         .collect::<Result<_, _>>()?,
                 ),
             };
@@ -539,7 +513,7 @@ impl Profile {
         } else {
             frontmatter_block(&metadata)
         };
-        let template = expand(&kind.template, &variables, str::to_owned)?;
+        let template = render(&kind.template, &variables, str::to_owned)?;
         // A template that opens with its own title heading replaces the
         // generated one, so the title never appears twice.
         if template.starts_with("# ") {
@@ -620,32 +594,13 @@ pub fn frontmatter_block(metadata: &[(String, Value)]) -> String {
     block
 }
 
-struct Variables<'a> {
-    title: &'a str,
-    kind: &'a str,
-    now: LocalTime,
-}
-
-impl Variables<'_> {
-    fn get(&self, name: &str) -> Option<String> {
-        let LocalTime {
-            year,
-            month,
-            day,
-            hour,
-            minute,
-        } = self.now;
-        Some(match name {
-            "title" => self.title.to_owned(),
-            "type" => self.kind.to_owned(),
-            "date" => format!("{year:04}-{month:02}-{day:02}"),
-            "year" => format!("{year:04}"),
-            "month" => format!("{month:02}"),
-            "day" => format!("{day:02}"),
-            "time" => format!("{hour:02}.{minute:02}"),
-            "datetime" => format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}"),
-            _ => return None,
-        })
+impl From<pkm_template::TemplateError> for ProfileError {
+    fn from(error: pkm_template::TemplateError) -> Self {
+        match error {
+            pkm_template::TemplateError::UnknownVariable(name) => Self::UnknownVariable(name),
+            pkm_template::TemplateError::Unclosed(pattern) => Self::Unclosed(pattern),
+            pkm_template::TemplateError::InvalidVariableName(name) => Self::InvalidMetadata(name),
+        }
     }
 }
 
@@ -657,124 +612,7 @@ fn check_pattern(pattern: &str) -> Result<(), ProfileError> {
         hour: 0,
         minute: 0,
     };
-    let variables = Variables {
-        title: "t",
-        kind: "t",
-        now,
-    };
-    expand(pattern, &variables, str::to_owned).map(|_| ())
-}
-
-/// Replaces `{{name}}` (spaces inside allowed) with `escape(value)`.
-fn expand(
-    pattern: &str,
-    variables: &Variables,
-    escape: impl Fn(&str) -> String,
-) -> Result<String, ProfileError> {
-    let mut output = String::with_capacity(pattern.len());
-    let mut rest = pattern;
-    while let Some(start) = rest.find("{{") {
-        output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let end = after
-            .find("}}")
-            .ok_or_else(|| ProfileError::Unclosed(pattern.into()))?;
-        let name = after[..end].trim();
-        let value = variables
-            .get(name)
-            .ok_or_else(|| ProfileError::UnknownVariable(name.into()))?;
-        output.push_str(&escape(&value));
-        rest = &after[end + 2..];
-    }
-    output.push_str(rest);
-    Ok(output)
-}
-
-/// `text` made safe as one path segment on Linux, Windows, Android, and in
-/// browser storage: no separators or characters Windows refuses, no control
-/// characters, no leading dot (hidden files), no trailing dots or spaces,
-/// not a reserved device name, and at most 120 bytes.
-pub fn file_name_part(text: &str) -> String {
-    let mut name: String = text
-        .chars()
-        .map(|character| match character {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
-            '#' | '^' | '[' | ']' => ' ',
-            character if character.is_control() => ' ',
-            character => character,
-        })
-        .collect();
-    name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = name
-        .trim_start_matches(['.', ' '])
-        .trim_end_matches(['.', ' ']);
-    let mut name = trimmed.to_owned();
-    if name.len() > 120 {
-        let mut end = 120;
-        while !name.is_char_boundary(end) {
-            end -= 1;
-        }
-        name.truncate(end);
-        name = name.trim_end_matches(['.', ' ']).to_owned();
-    }
-    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
-    if reserved {
-        name.insert(0, '_');
-    }
-    name
-}
-
-fn yaml_key(key: &str) -> String {
-    if !key.is_empty()
-        && key
-            .chars()
-            .all(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
-    {
-        key.to_owned()
-    } else {
-        serde_json::to_string(key).expect("a string serializes")
-    }
-}
-
-/// Plain when YAML reads it back as the same text (or as the date it
-/// spells, which Obsidian shows as a date), double-quoted otherwise.
-fn yaml_scalar(value: &str) -> String {
-    let lower = value.to_ascii_lowercase();
-    let keyword = matches!(
-        lower.as_str(),
-        "true" | "false" | "yes" | "no" | "on" | "off" | "null" | "~" | "y" | "n"
-    );
-    let number = value.parse::<f64>().is_ok() && !is_date(value);
-    let plain = !keyword
-        && !number
-        && value
-            .chars()
-            .next()
-            .is_some_and(|first| first.is_alphanumeric())
-        && !value.ends_with(' ')
-        && !value.contains(": ")
-        && !value.contains(" #")
-        && value
-            .chars()
-            .all(|character| character.is_alphanumeric() || " _-./:,()'".contains(character));
-    if plain {
-        value.to_owned()
-    } else {
-        serde_json::to_string(value).expect("a string serializes")
-    }
-}
-
-fn is_date(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 10
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+    let vars = Vars::new("t", "t", now);
+    render(pattern, &vars, str::to_owned).map(|_| ())?;
+    Ok(())
 }

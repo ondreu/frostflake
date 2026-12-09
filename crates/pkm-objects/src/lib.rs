@@ -1,0 +1,789 @@
+//! Object types: templated notes with frontmatter, the Capacities model.
+//!
+//! A vault declares its types in `.frostflake/types.json` (see
+//! `docs/objects.md`). This crate reads and validates that file, plans one
+//! object from a type and its template note, and renders the type's `.base`
+//! view. It does no I/O: the vault layer reads the files and writes through
+//! its batch path, so the same rules serve desktop, web, Android, and MCP.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use pkm_template::{LocalTime, VARIABLES, Vars, file_name_part, render, yaml_scalar};
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+
+/// The one `version` this reader supports.
+pub const VERSION: u32 = 1;
+
+/// One vault's object types, as `.frostflake/types.json` declares them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypeSet {
+    pub version: u32,
+    pub types: Vec<ObjectType>,
+}
+
+/// One object type.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectType {
+    pub name: String,
+    #[serde(default = "default_icon")]
+    pub icon: String,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default = "default_file_name")]
+    pub file_name: String,
+    pub template: String,
+    /// Resolved at parse time: the declared path, or `<name>.base`.
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub properties: Vec<Property>,
+    #[serde(default)]
+    pub view: BaseView,
+}
+
+/// One declared property.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Property {
+    pub key: String,
+    pub kind: PropertyKind,
+    /// The declared type a `link` property points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Json>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PropertyKind {
+    Text,
+    Number,
+    Date,
+    Checkbox,
+    List,
+    Link,
+}
+
+/// The base view a type's `.base` file starts with.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaseView {
+    #[serde(default)]
+    pub kind: ViewKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Resolved at parse time: the declared columns, or every declared
+    /// property when the type declares none.
+    #[serde(default)]
+    pub columns: Vec<String>,
+    #[serde(default = "default_sort")]
+    pub sort: Vec<Sort>,
+}
+
+impl Default for BaseView {
+    fn default() -> Self {
+        Self {
+            kind: ViewKind::Table,
+            name: None,
+            columns: Vec::new(),
+            sort: default_sort(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewKind {
+    #[default]
+    Table,
+    List,
+    Cards,
+}
+
+impl ViewKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Table => "table",
+            Self::List => "list",
+            Self::Cards => "cards",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sort {
+    pub property: String,
+    #[serde(default)]
+    pub descending: bool,
+}
+
+fn default_icon() -> String {
+    "file".into()
+}
+
+fn default_file_name() -> String {
+    "{{title}}".into()
+}
+
+fn default_sort() -> Vec<Sort> {
+    vec![Sort {
+        property: "file.name".into(),
+        descending: false,
+    }]
+}
+
+/// A type and the bytes of its template note; the vault reads the file.
+pub struct ObjectTemplate<'a> {
+    pub kind: &'a ObjectType,
+    pub source: &'a str,
+}
+
+/// A planned object: its vault path and the note's bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedObject {
+    pub path: String,
+    pub source: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TypeSetError {
+    InvalidJson(String),
+    UnsupportedVersion(u32),
+    InvalidType {
+        type_name: String,
+        field: &'static str,
+        message: String,
+    },
+}
+
+impl TypeSetError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidJson(_) => "invalid_json",
+            Self::UnsupportedVersion(_) => "unsupported_version",
+            Self::InvalidType { .. } => "invalid_type",
+        }
+    }
+}
+
+impl std::fmt::Display for TypeSetError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidJson(message) => write!(formatter, "types.json: {message}"),
+            Self::UnsupportedVersion(version) => {
+                write!(formatter, "types.json version {version} is not supported")
+            }
+            Self::InvalidType {
+                type_name,
+                field,
+                message,
+            } => write!(formatter, "type {type_name:?}, {field}: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for TypeSetError {}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ObjectError {
+    Template(pkm_template::TemplateError),
+    EmptyTitle,
+    UnsafePath(String),
+    InvalidTemplate(String),
+}
+
+impl ObjectError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Template(_) | Self::InvalidTemplate(_) => "invalid_template",
+            Self::EmptyTitle => "invalid_title",
+            Self::UnsafePath(_) => "unsafe_path",
+        }
+    }
+}
+
+impl std::fmt::Display for ObjectError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Template(error) => std::fmt::Display::fmt(error, formatter),
+            Self::EmptyTitle => {
+                formatter.write_str("the title has no characters a file name can use")
+            }
+            Self::UnsafePath(path) => write!(formatter, "{path:?} is not a path in the vault"),
+            Self::InvalidTemplate(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for ObjectError {}
+
+fn invalid(type_name: &str, field: &'static str, message: impl Into<String>) -> TypeSetError {
+    TypeSetError::InvalidType {
+        type_name: type_name.to_owned(),
+        field,
+        message: message.into(),
+    }
+}
+
+/// A type name is shown everywhere and ends up in a base filter: plain text,
+/// no quotes, slashes, backslashes, controls, or leading/trailing space.
+fn valid_type_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= 80
+        && !name.starts_with('.')
+        && !name.starts_with(' ')
+        && !name.ends_with(' ')
+        && name.chars().all(|character| {
+            character.is_alphanumeric()
+                || matches!(
+                    character,
+                    ' ' | '-' | '_' | '.' | ',' | '(' | ')' | '&' | '+'
+                )
+        })
+}
+
+/// A property key is a plain YAML and base column name.
+fn valid_property_key(key: &str) -> bool {
+    let mut characters = key.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && characters
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+}
+
+fn valid_icon(icon: &str) -> bool {
+    !icon.is_empty()
+        && icon.len() <= 64
+        && icon
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+}
+
+fn is_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+}
+
+/// A vault-relative path pattern: no absolute paths, `..`, hidden segments,
+/// backslashes, colons, or control characters. Variables may sit anywhere.
+fn valid_path(pattern: &str) -> bool {
+    !pattern.starts_with('/')
+        && !pattern.contains('\\')
+        && !pattern.contains(':')
+        && !pattern.chars().any(char::is_control)
+        && pattern.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && !segment.starts_with('.')
+                && !segment.ends_with(' ')
+        })
+}
+
+fn extension_is(path: &str, extension: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|found| found.eq_ignore_ascii_case(extension))
+}
+
+fn check_default(kind: PropertyKind, default: &Json) -> bool {
+    match kind {
+        PropertyKind::Text | PropertyKind::Link => default.is_string(),
+        PropertyKind::Number => default.is_number(),
+        PropertyKind::Date => default.as_str().is_some_and(is_date),
+        PropertyKind::Checkbox => default.is_boolean(),
+        PropertyKind::List => default
+            .as_array()
+            .is_some_and(|items| items.iter().all(Json::is_string)),
+    }
+}
+
+impl TypeSet {
+    /// Reads and checks `.frostflake/types.json`, filling defaults.
+    pub fn parse(json: &str) -> Result<Self, TypeSetError> {
+        let mut set: Self = serde_json::from_str(json)
+            .map_err(|error| TypeSetError::InvalidJson(error.to_string()))?;
+        if set.version != VERSION {
+            return Err(TypeSetError::UnsupportedVersion(set.version));
+        }
+        let mut names = BTreeSet::new();
+        for kind in &set.types {
+            if !valid_type_name(&kind.name) {
+                return Err(invalid(&kind.name, "name", "not a usable type name"));
+            }
+            if !names.insert(kind.name.clone()) {
+                return Err(invalid(
+                    &kind.name,
+                    "name",
+                    "two types have this name; names must be unique",
+                ));
+            }
+        }
+        for kind in &mut set.types {
+            if !valid_icon(&kind.icon) {
+                return Err(invalid(&kind.name, "icon", "not a usable icon token"));
+            }
+            if !kind.folder.is_empty() && !valid_path(&kind.folder) {
+                return Err(invalid(
+                    &kind.name,
+                    "folder",
+                    format!("{:?} is not a vault folder", kind.folder),
+                ));
+            }
+            if kind.template.is_empty()
+                || !valid_path(&kind.template)
+                || !extension_is(&kind.template, "md")
+            {
+                return Err(invalid(
+                    &kind.name,
+                    "template",
+                    format!("{:?} is not a vault-relative .md path", kind.template),
+                ));
+            }
+            if kind.base.is_empty() {
+                kind.base = format!("{}.base", kind.name);
+            } else if !valid_path(&kind.base) || !extension_is(&kind.base, "base") {
+                return Err(invalid(
+                    &kind.name,
+                    "base",
+                    format!("{:?} is not a vault-relative .base path", kind.base),
+                ));
+            }
+            let mut keys = BTreeSet::new();
+            for property in &kind.properties {
+                if !valid_property_key(&property.key) {
+                    return Err(invalid(
+                        &kind.name,
+                        "properties",
+                        format!("{:?} is not a plain property key", property.key),
+                    ));
+                }
+                if VARIABLES.contains(&property.key.as_str()) {
+                    return Err(invalid(
+                        &kind.name,
+                        "properties",
+                        format!("{:?} is reserved", property.key),
+                    ));
+                }
+                if !keys.insert(property.key.clone()) {
+                    return Err(invalid(
+                        &kind.name,
+                        "properties",
+                        format!("the property {:?} is declared twice", property.key),
+                    ));
+                }
+                match property.kind {
+                    PropertyKind::Link => {
+                        let Some(target) = property.target.as_deref() else {
+                            return Err(invalid(
+                                &kind.name,
+                                "properties",
+                                format!("the link {:?} has no target type", property.key),
+                            ));
+                        };
+                        if !names.contains(target) {
+                            return Err(invalid(
+                                &kind.name,
+                                "properties",
+                                format!(
+                                    "the link {:?} points at {target:?}, which is not a declared type",
+                                    property.key
+                                ),
+                            ));
+                        }
+                    }
+                    _ if property.target.is_some() => {
+                        return Err(invalid(
+                            &kind.name,
+                            "properties",
+                            format!("only a link names a target type ({:?})", property.key),
+                        ));
+                    }
+                    _ => {}
+                }
+                if let Some(default) = &property.default
+                    && !check_default(property.kind, default)
+                {
+                    return Err(invalid(
+                        &kind.name,
+                        "properties",
+                        format!(
+                            "the default of {:?} is not a {} value",
+                            property.key,
+                            match property.kind {
+                                PropertyKind::Text => "text",
+                                PropertyKind::Number => "number",
+                                PropertyKind::Date => "date (YYYY-MM-DD)",
+                                PropertyKind::Checkbox => "true or false",
+                                PropertyKind::List => "list of text",
+                                PropertyKind::Link => "text",
+                            }
+                        ),
+                    ));
+                }
+            }
+            for column in &kind.view.columns {
+                if column != "file.name" && !keys.contains(column) {
+                    return Err(invalid(
+                        &kind.name,
+                        "view",
+                        format!("the column {column:?} is not a declared property"),
+                    ));
+                }
+            }
+            for sort in &kind.view.sort {
+                if sort.property != "file.name" && !keys.contains(&sort.property) {
+                    return Err(invalid(
+                        &kind.name,
+                        "view",
+                        format!("the sort {sort:?} is not a declared property"),
+                    ));
+                }
+            }
+            if let Some(name) = &kind.view.name
+                && (name.trim().is_empty() || name.chars().any(char::is_control))
+            {
+                return Err(invalid(
+                    &kind.name,
+                    "view",
+                    "the view name is empty or unsafe",
+                ));
+            }
+            if kind.view.columns.is_empty() {
+                kind.view.columns = kind
+                    .properties
+                    .iter()
+                    .map(|property| property.key.clone())
+                    .collect();
+            }
+        }
+        Ok(set)
+    }
+
+    pub fn types(&self) -> &[ObjectType] {
+        &self.types
+    }
+
+    pub fn get(&self, name: &str) -> Option<&ObjectType> {
+        self.types.iter().find(|kind| kind.name == name)
+    }
+}
+
+/// The path and bytes of one object of `template.kind` called `title`.
+pub fn plan_object(
+    template: ObjectTemplate<'_>,
+    title: &str,
+    now: LocalTime,
+    caller: &BTreeMap<String, String>,
+) -> Result<PlannedObject, ObjectError> {
+    let kind = template.kind;
+    // One line: a title never breaks the heading or the frontmatter.
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !file_name_part(&title).chars().any(char::is_alphanumeric) {
+        return Err(ObjectError::EmptyTitle);
+    }
+    // A template may use any declared property, filled from the caller, its
+    // default, or the empty value of its kind, besides the caller's own
+    // variables.
+    let mut values: BTreeMap<String, String> = kind
+        .properties
+        .iter()
+        .map(|property| {
+            let value = caller
+                .get(&property.key)
+                .cloned()
+                .or_else(|| property.default.as_ref().map(json_text))
+                .unwrap_or_else(|| empty_text(property.kind).to_owned());
+            (property.key.clone(), value)
+        })
+        .collect();
+    values.extend(
+        caller
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone())),
+    );
+    let vars = Vars::new(&title, &kind.name, now)
+        .with_extra(&values)
+        .map_err(ObjectError::Template)?;
+    let folder = render(&kind.folder, &vars, file_name_part).map_err(ObjectError::Template)?;
+    let folder = folder.trim_matches('/');
+    if !folder.is_empty()
+        && folder.split('/').any(|segment| {
+            segment.is_empty() || segment == "." || segment == ".." || segment.starts_with('.')
+        })
+    {
+        return Err(ObjectError::UnsafePath(folder.into()));
+    }
+    let name = file_name_part(
+        &render(&kind.file_name, &vars, file_name_part).map_err(ObjectError::Template)?,
+    );
+    if name.is_empty() {
+        return Err(ObjectError::EmptyTitle);
+    }
+    let path = if folder.is_empty() {
+        format!("{name}.md")
+    } else {
+        format!("{folder}/{name}.md")
+    };
+    let text = render(template.source, &vars, str::to_owned).map_err(ObjectError::Template)?;
+    let source = assemble(kind, &title, &text, caller)?;
+    Ok(PlannedObject { path, source })
+}
+
+/// The note around a rendered template: its frontmatter, with the type set
+/// and missing properties added, and a title heading unless the template
+/// opens with its own.
+fn assemble(
+    kind: &ObjectType,
+    title: &str,
+    text: &str,
+    caller: &BTreeMap<String, String>,
+) -> Result<String, ObjectError> {
+    let (bom, rest) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", text),
+    };
+    let (eol, open) = if rest.starts_with("---\r\n") {
+        ("\r\n", 5)
+    } else if rest.starts_with("---\n") {
+        ("\n", 4)
+    } else {
+        ("\n", 0)
+    };
+    let (frontmatter, body) = if open > 0 {
+        let close = closing_line(rest, open).ok_or_else(|| {
+            ObjectError::InvalidTemplate(
+                "the template's frontmatter has no closing --- line".into(),
+            )
+        })?;
+        (&rest[open..close.0], &rest[close.1..])
+    } else {
+        ("", rest)
+    };
+    let mut keys = frontmatter_keys(frontmatter)?;
+    let mut kept = String::new();
+    for (start, end) in line_spans(frontmatter) {
+        let line = &frontmatter[start..end];
+        let content = line.trim_end_matches(['\r', '\n']);
+        if is_key_line(content, "type") {
+            continue;
+        }
+        kept.push_str(line);
+    }
+    if !kept.is_empty() && !kept.ends_with('\n') {
+        kept.push_str(eol);
+    }
+    let mut written = format!("type: {}{eol}", yaml_scalar(&kind.name));
+    written.push_str(&kept);
+    keys.remove("type");
+    for property in &kind.properties {
+        if keys.contains(&property.key) {
+            continue;
+        }
+        let from_caller = caller
+            .get(&property.key)
+            .map(|value| Json::String(value.clone()));
+        match from_caller.as_ref().or(property.default.as_ref()) {
+            Some(value) => written.push_str(&yaml_line(&property.key, value, eol)),
+            None => written.push_str(&empty_line(&property.key, property.kind, eol)),
+        }
+    }
+    // The added lines must still read as one YAML mapping.
+    frontmatter_keys(&written).map_err(|_| {
+        ObjectError::InvalidTemplate(
+            "the template's frontmatter is not YAML after the type and properties are set".into(),
+        )
+    })?;
+    let mut source = String::new();
+    source.push_str(bom);
+    source.push_str("---");
+    source.push_str(eol);
+    source.push_str(&written);
+    source.push_str("---");
+    source.push_str(eol);
+    if !body.trim_start_matches(['\r', '\n']).starts_with("# ") {
+        source.push_str("# ");
+        source.push_str(title);
+        source.push_str(eol);
+        source.push_str(eol);
+    }
+    source.push_str(body);
+    Ok(source)
+}
+
+/// The frontmatter's closing `---` line: (start, end after its newline).
+fn closing_line(text: &str, open: usize) -> Option<(usize, usize)> {
+    let mut start = open;
+    while start <= text.len() {
+        let end = text[start..].find('\n')? + start;
+        if text[start..end].trim_end_matches('\r') == "---" {
+            return Some((start, end + 1));
+        }
+        start = end + 1;
+    }
+    None
+}
+
+/// Byte spans of each line, including its ending.
+fn line_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            spans.push((start, index + 1));
+            start = index + 1;
+        }
+    }
+    if start < text.len() {
+        spans.push((start, text.len()));
+    }
+    spans
+}
+
+fn is_key_line(content: &str, key: &str) -> bool {
+    content
+        .strip_prefix(key)
+        .is_some_and(|rest| rest.starts_with(':'))
+}
+
+/// The top-level keys of a frontmatter block; empty text has none.
+fn frontmatter_keys(frontmatter: &str) -> Result<BTreeSet<String>, ObjectError> {
+    let trimmed = frontmatter.trim_start_matches(['\r', '\n']);
+    if trimmed.trim().is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let documents = yaml_rust2::YamlLoader::load_from_str(frontmatter).map_err(|error| {
+        ObjectError::InvalidTemplate(format!("the template's frontmatter is not YAML: {error}"))
+    })?;
+    match documents.first() {
+        None => Ok(BTreeSet::new()),
+        Some(yaml_rust2::Yaml::Hash(hash)) => Ok(hash
+            .keys()
+            .filter_map(|key| key.as_str().map(str::to_owned))
+            .collect()),
+        Some(_) => Err(ObjectError::InvalidTemplate(
+            "the template's frontmatter is not a set of keys".into(),
+        )),
+    }
+}
+
+fn empty_text(kind: PropertyKind) -> &'static str {
+    match kind {
+        PropertyKind::Checkbox => "false",
+        _ => "",
+    }
+}
+
+fn json_text(value: &Json) -> String {
+    match value {
+        Json::String(text) => text.clone(),
+        Json::Number(number) => number.to_string(),
+        Json::Bool(flag) => flag.to_string(),
+        Json::Array(items) => items.iter().map(json_text).collect::<Vec<_>>().join(", "),
+        Json::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn empty_line(key: &str, kind: PropertyKind, eol: &str) -> String {
+    match kind {
+        PropertyKind::Checkbox => format!("{key}: false{eol}"),
+        PropertyKind::List => format!("{key}: []{eol}"),
+        _ => format!("{key}:{eol}"),
+    }
+}
+
+fn yaml_line(key: &str, value: &Json, eol: &str) -> String {
+    let mut line = String::new();
+    line.push_str(key);
+    line.push(':');
+    match value {
+        Json::String(text) => {
+            line.push(' ');
+            line.push_str(&yaml_scalar(text));
+            line.push_str(eol);
+        }
+        Json::Number(number) => {
+            line.push(' ');
+            line.push_str(&number.to_string());
+            line.push_str(eol);
+        }
+        Json::Bool(flag) => {
+            line.push_str(if *flag { " true" } else { " false" });
+            line.push_str(eol);
+        }
+        Json::Array(items) if items.is_empty() => {
+            line.push_str(" []");
+            line.push_str(eol);
+        }
+        Json::Array(items) => {
+            line.push_str(eol);
+            for item in items {
+                line.push_str("  - ");
+                match item {
+                    Json::String(text) => line.push_str(&yaml_scalar(text)),
+                    other => line.push_str(&other.to_string()),
+                }
+                line.push_str(eol);
+            }
+        }
+        Json::Null => line.push_str(eol),
+        other => {
+            line.push(' ');
+            line.push_str(&yaml_scalar(&other.to_string()));
+            line.push_str(eol);
+        }
+    }
+    line
+}
+
+/// The `.base` file a type starts with: one table of its objects, their
+/// declared properties as columns, and the type's sort.
+pub fn plan_type_base(kind: &ObjectType) -> String {
+    let mut out = String::new();
+    let filter = format!("type == \"{}\" && file.ext == \"md\"", kind.name);
+    out.push_str("filters: '");
+    out.push_str(&filter.replace('\'', "''"));
+    out.push_str("'\n");
+    out.push_str("views:\n");
+    out.push_str("  - type: ");
+    out.push_str(kind.view.kind.as_str());
+    out.push('\n');
+    out.push_str("    name: ");
+    out.push_str(&yaml_scalar(
+        kind.view.name.as_deref().unwrap_or(&kind.name),
+    ));
+    out.push('\n');
+    out.push_str("    order:\n      - file.name\n");
+    for column in &kind.view.columns {
+        out.push_str("      - ");
+        out.push_str(&yaml_scalar(column));
+        out.push('\n');
+    }
+    if kind.view.sort.is_empty() {
+        out.push_str("    sort: []\n");
+    } else {
+        out.push_str("    sort:\n");
+        for sort in &kind.view.sort {
+            out.push_str("      - property: ");
+            out.push_str(&yaml_scalar(&sort.property));
+            out.push('\n');
+            out.push_str("        direction: ");
+            out.push_str(if sort.descending { "DESC" } else { "ASC" });
+            out.push('\n');
+        }
+    }
+    out
+}
