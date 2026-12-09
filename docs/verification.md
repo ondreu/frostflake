@@ -885,3 +885,18 @@ message. On the old code both handshakes fail with `WouldBlock`; with the fix
 the test passes. The existing process test is unchanged. Full
 `scripts/check.sh` passed on the code commit `c0a4fc7`; this section is the
 documentation record.
+
+## Web server mode engine (December 9, 2026)
+
+Branch `claude/web-server-mode`, session container, rustc 1.100.1,
+Playwright Chromium. `scripts/check.sh` exit 0 ("All checks passed.") and
+`scripts/web_checks.sh` exit 0 on the code commit `3cdafaf`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Server web sessions | `cargo test -p pkm-sync-server --test web_session` (in `check.sh`) | 8 passed: lease then `session_expired`, lease and kind validation, no administration but self-removal, read-only refusals, `DELETE /devices/self`, one wrap per epoch at approval, `rotation_due`, long poll ending with the lease |
+| Pairing, rotation, heads | `cargo test -p pkm-sync-native --test setup --test rotation`, `pkm-pairing`, `pkm-sync-setup` unit tests | Passed: a session approved after a rotation gets a lease and every epoch key; a host dropped right after approval still lets the joiner finish (failed before the fix); `rotation_due` starts one spaced rotation; 2,000 heads read through pages (failed with the 8 MiB single response); a head written between pages arrives with the changes, never twice (failed before) |
+| Memory store, storage guard, session rules | `node --experimental-strip-types --test apps/web/tests/*.test.ts` (in `check.sh`) | Passed: exact bytes and revisions, one winner of concurrent conditional writes, zero-filled wipe; storage APIs in memory or blocked and recorded; service worker refusal; budget, peak estimate, error mapping |
+| No-trace browser check | `scripts/web_server_mode.mjs` (in `web_checks.sh`) | Passed with 4 sessions: open in 0.3 s, search, edit with "Saving…" before "Saved", exact bytes both ways (BOM, CRLF, 70 KB attachment), a rotation during the session, logout to `signed-out.html` with `Clear-Site-Data` and `no-store` on every response, nothing in localStorage, sessionStorage, IndexedDB, OPFS, Cache Storage, or service workers, no token, key, or code in the DOM or console, the device gone from the server and `rotation_due` set; a 20 s lease shows the 5-minute warning and countdown, expires, wipes, and the server reports `expired`; removal from the laptop wipes the tab; with the server down an edit shows "Not saved" and the banner, logout asks first, no storage API is touched, and the edit reaches the laptop after reconnecting |
+| Memory limit, large vault | `scripts/web_server_large.mjs --notes N` (2,000 in `web_checks.sh`) | Refused at a 1 MB budget with no request for note bodies. Ready (and search ready) / peak browser RSS (over baseline): 1,000 notes 6.3 s / 623 MiB (+167); 2,000 notes 17.6 s / 732 MiB (+271); 3,000 notes 46.9 s / 732 MiB (+276); 5,000 notes 166.6 s / 858 MiB (+402). A fresh native debug device: 10.0 s, 31.5 s, 79.9 s for 1,000, 2,000, 3,000. The growth is quadratic in the shared engine (see Blocked in `docs/web-server-mode.md`) |
+| Module size | `wasm-size.mjs` | 529,292 Brotli bytes under rustc 1.100.1 (527,758 under 1.97 with the same code); cap 530,000 |
