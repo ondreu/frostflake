@@ -501,7 +501,10 @@ pub async fn materialize_once(
                     match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
                         Ok(keys) => keys,
                         Err(error) => {
-                            return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                            return Ok(serde_json::to_string(&error_outcome(
+                                error,
+                                &device.token,
+                            ))?);
                         }
                     }
                 }
