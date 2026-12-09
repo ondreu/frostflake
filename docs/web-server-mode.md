@@ -892,11 +892,15 @@ that the request is a web session (`MemberStatus::Approve { session: true }`).
     (`rotation-plan.ts`, pure and unit-tested). The duplicated
     `wrapping.rs` of native and web is now one file.
 
-### Attachments on open: design (not built)
+### Attachments on open (built December 9, 2026)
 
-Attachments still arrive with the bootstrap (decision 7). A server-mode-only
-lazy fetch in the worker cannot be built without the engine, checked on
-December 9 against `crates/pkm-sync/src/engine.rs` as of 11e9477:
+Web server mode now pulls attachment metadata and content references only;
+the bytes are fetched by `Engine::materialize` when `ServerSession.objectUrl`
+opens the file. Notes, bases, and canvases stay eager. Native, Android, and
+local-first web keep `materialized: true` and behave exactly as before.
+
+The earlier design notes, checked against the engine before the linear first
+pull:
 
 - `Engine::apply` calls `content()` for every pulled head before it writes the
   replica, and `content()` downloads, decrypts, and checks the bytes against
@@ -963,12 +967,17 @@ The Rust listing-count test pulls 12 notes into an empty replica: main lists
 are in `scripts/web_server_large.mjs` (`PKM_PROFILE=1`) and
 `apps/web/tests/index-batch.test.ts`.
 
+The built path was checked by `web_server_mode.mjs` (an attachment is absent
+before opening, then byte-identical after the Gallery view materializes it),
+the lazy engine tests (counting transport, external update, unopened delete),
+and the large-vault harness with one 70 KB attachment: 2,000 notes ready in
+6.9 s (native 3.8 s), 5,000 notes ready in 18.0 s (native 11.6 s).
+
+Open items: the pre-lazy attachment baseline was not measured; the memory
+budget is not enforced per materialized attachment yet; and browser lazy
+rename is not wired to a UI action (the engine method is present).
+
 ### Blocked
-- **Attachments on open.** Needs an engine state for a file known from its
-  head but not downloaded, materialized on open; until then attachments come
-  with the bootstrap (decision 7). Design:
-  [Attachments on open](#attachments-on-open-design-not-built). Waits for the
-  linear first pull, which another change is making to the same code.
 - **Semantic search warm-up** (decision 3 of December 8) is not built; full-
   text search is.
 - **Browsers:** only Chromium ran here. Firefox and WebKit runs of
@@ -1007,7 +1016,7 @@ are in `scripts/web_server_large.mjs` (`PKM_PROFILE=1`) and
 - **The sync server exposes `Retry-After`** to allowed origins
   (`Access-Control-Expose-Headers`); without it the browser could not read the
   wait.
-- **Attachments on open** are designed, not built; see above.
+- **Attachments on open** are built; the remaining limits are listed above.
 
 Tests: `web_server_mode.mjs` scenario 7 (extension from `ready` with an edit
 held back by aborted pushes, and from `expired` with an unsent edit; the edit

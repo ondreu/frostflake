@@ -497,11 +497,17 @@ pub async fn materialize_once(
     if device.lazy {
         let keys = match &device.wrapping {
             Some(wrapping) => match transport.epochs().await {
-                Ok(epochs) => match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
-                    Ok(keys) => keys,
-                    Err(error) => return Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
-                },
-                Err(error) => return Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+                Ok(epochs) => {
+                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                        Ok(keys) => keys,
+                        Err(error) => {
+                            return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                        }
+                    }
+                }
+                Err(error) => {
+                    return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                }
             },
             None => KeyRing::single(device.key.clone()),
         };
