@@ -37,11 +37,11 @@ from pathlib import Path
 manifest, activity, activity_dir = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 
 text = Path(manifest).read_text()
-if "androidx.core.content.FileProvider" not in text:
+if 'android:authorities="${applicationId}.open"' not in text:
     provider = '''
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.files"
+            android:authorities="${applicationId}.open"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
@@ -105,7 +105,7 @@ class FrostflakeOpener(private val activity: Activity) {{
             val folder = File(activity.cacheDir, "open").apply {{ mkdirs() }}
             val copy = File(folder, source.name)
             source.copyTo(copy, overwrite = true)
-            val uri = FileProvider.getUriForFile(activity, activity.packageName + ".files", copy)
+            val uri = FileProvider.getUriForFile(activity, activity.packageName + ".open", copy)
             startOnUiThread(uri, mime)
         }} catch (error: IOException) {{
             false

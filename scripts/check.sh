@@ -55,6 +55,7 @@ cargo metadata --locked --format-version 1 --manifest-path "$docker_context/Carg
 rm -rf "$docker_context"
 step "check-script asserts"
 node scripts/assert_lint.mjs
+scripts/android_open_intent_test.sh
 step "format"
 cargo fmt --all -- --check
 step "clippy"
