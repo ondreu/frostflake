@@ -168,6 +168,8 @@ export interface NoteHost {
   openExternal(path: string): Promise<"opened" | "downloaded">;
   /** The label of the openExternal button: "Open with default app" (desktop), "Open with another app" (Android), "Download" (browser). */
   readonly openExternalLabel: string;
+  /** Opens an http(s) address outside the app: desktop and Android the system browser, web a new tab. Rejects other schemes with {kind:"failed", code:"bad_url"}. */
+  openUrl(url: string): Promise<void>;
   /** Whether a file can also open in a new browser tab (browser only, for PDFs and audio or video). */
   readonly canOpenInTab: boolean;
   /** Desktop only: shows the file in the system file manager; null when the host has none. */

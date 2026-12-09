@@ -197,7 +197,8 @@ function App() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <SettingsProvider>
+  // Server mode keeps remote content off until the user turns it on: each session starts fresh.
+  <SettingsProvider defaults={{ loadRemote: false }}>
     <App />
   </SettingsProvider>,
 );

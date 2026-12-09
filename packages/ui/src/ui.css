@@ -583,6 +583,11 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .canvas-edge:focus { outline: none; color: var(--accent); }
 .canvas-edge:focus path { stroke-width: 4; }
 .canvas-node.connecting { outline: 2px dashed var(--accent); outline-offset: 3px; }
+.web-embed-frame { width: 100%; min-height: 320px; border: 0; display: block; }
+.web-embed-frame.inert { pointer-events: none; }
+.canvas-web { height: 100%; display: flex; flex-direction: column; margin: 0; }
+.canvas-web .web-embed-frame { flex: 1; min-height: 0; }
+.web-embed-bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .scheme-dots { display: inline-flex; margin-right: 6px; }
 .scheme-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line-2); }
 .scheme-dots i + i { margin-left: -4px; }

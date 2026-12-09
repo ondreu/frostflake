@@ -207,6 +207,19 @@ export function browserHost(
       return "downloaded";
     },
     openExternalLabel: "Download",
+    async openUrl(url) {
+      // Only web addresses: the URL is parsed first, so a relative or odd string fails here.
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw failed("bad_url", "Only web addresses open in the browser.");
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw failed("bad_url", "Only web addresses open in the browser.");
+      }
+      window.open(parsed.href, "_blank", "noopener,noreferrer");
+    },
     canOpenInTab: true,
     revealInFolder: null,
     async properties(source) {
