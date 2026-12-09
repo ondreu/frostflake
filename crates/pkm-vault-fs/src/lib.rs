@@ -34,6 +34,7 @@ mod linux_metadata;
 mod listing;
 mod moves;
 mod note_info;
+mod objects;
 #[cfg(any(target_os = "linux", windows))]
 mod recovery;
 mod recovery_report;
@@ -73,6 +74,7 @@ pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use pkm_daily::{DailyError, DailySettings};
+pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};
 pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
 pub use recovery_report::{
@@ -162,6 +164,13 @@ pub enum VaultError {
     /// The shared write path refused a daily-note create; the message names
     /// the batch item's reason.
     DailyRejected(String),
+    /// An object could not be created from a vault type; the message is in
+    /// words, and `code` is stable for hosts. Nothing was written.
+    Object {
+        code: &'static str,
+        message: String,
+        related_path: Option<String>,
+    },
     /// A `.base` file that cannot be read as a base; the message is in words.
     InvalidBase(String),
     /// A `.csv` file that cannot be read as a sheet, or a cell outside it;
@@ -232,6 +241,17 @@ impl fmt::Display for VaultError {
             Self::NoteType {
                 item_id, message, ..
             } => write!(formatter, "item {item_id}: {message}; nothing was written"),
+            Self::Object {
+                message,
+                related_path,
+                ..
+            } => {
+                write!(formatter, "{message}")?;
+                if let Some(path) = related_path {
+                    write!(formatter, " ({path})")?;
+                }
+                Ok(())
+            }
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
             Self::Daily(error) => fmt::Display::fmt(error, formatter),
@@ -308,6 +328,7 @@ impl VaultError {
             Self::ReadOnly => "read_only",
             Self::Daily(error) => error.code(),
             Self::DailyRejected(_) => "daily_refused",
+            Self::Object { code, .. } => code,
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",
             Self::TooLarge { .. } => "too_large",
