@@ -19,6 +19,10 @@ const paths = {
   table: "M4 5h16v14H4z M4 10h16 M4 15h16 M10 5v14",
   canvas: "M3 4h7v6H3z M14 14h7v6h-7z M10 7h4a3 3 0 0 1 3 3v4",
   graph: "M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M18 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M10 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M7 16.3l2.3-8.5 M11.8 7l4.4 2 M7.7 17l8.6-6",
+  tasks: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M8 12l3 3 5-6",
+  list: "M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01",
+  board: "M4 5h4.5v14H4z M9.8 5h4.5v9H9.8z M15.5 5H20v12h-4.5z",
+  matrix: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   refresh: "M20 11a8 8 0 0 0-14.3-4.9L4 8 M4 4v4h4 M4 13a8 8 0 0 0 14.3 4.9L20 16 M20 20v-4h-4",
 } as const;
 

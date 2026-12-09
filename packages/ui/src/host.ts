@@ -72,6 +72,35 @@ export type SyntaxResult =
 /** A URL the webview can load (a blob: URL) and its release; release is idempotent. */
 export type AttachmentUrl = { url: string; release: () => void };
 
+/** A task's status; custom statuses of other vaults arrive as other strings. */
+export type TaskStatus = "open" | "in_progress" | "done" | "cancelled" | string;
+export type TaskPriority = "highest" | "high" | "medium" | "low" | "lowest";
+
+/** A checkbox task found in a note by the shared core (see docs/ui-spec.md, "Tasks contract"). */
+export type VaultTask = {
+  /** The note and its revision when read. */
+  path: string; revision: string;
+  line: number; start_byte: number; end_byte: number;
+  status: TaskStatus;
+  /** Display text: fields, the global filter, and the checkbox removed. */
+  text: string;
+  /** Normalized, the global filter excluded. */
+  tags: string[];
+  /** YYYY-MM-DD. */
+  due?: string; scheduled?: string; start?: string;
+  created?: string; completion?: string;
+  priority?: TaskPriority;
+  repeat?: string;
+};
+
+/** `globalFilter: null` lists every checkbox. */
+export type TaskFilter = { globalFilter: string | null };
+
+/** What to change on one task; the core plans it as a byte patch. */
+export type TaskEdit =
+  | { kind: "status"; status: TaskStatus; today: string }
+  | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null };
+
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
@@ -100,6 +129,16 @@ export interface NoteHost {
    * Throws `{code}`.
    */
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
+  /** Every task in the notes this app may read, found by the shared core. Hosts without tasks leave it out, and the Tasks view is hidden. */
+  listTasks?(filter: TaskFilter): Promise<VaultTask[]>;
+  /**
+   * The byte patch for a task edit, planned by the shared core against
+   * `source` (the note at the task's revision); null when nothing changes.
+   * Done adds `[completion:: today]`, reopening removes it. Throws `{code}`.
+   */
+  planTaskEdit?(
+    source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit,
+  ): Promise<Patch | null>;
   /** A folder's direct children (`""` is the vault root): folders first, then notes, by name. */
   listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */

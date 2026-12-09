@@ -1,0 +1,387 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { errorMessage, type NoteHost, type VaultTask } from "./host";
+import { Icon } from "./icons";
+import {
+  FILTER_CHIPS, GLOBAL_FILTER, boardColumns, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
+  listGroups, localDate, matrixQuadrants, openCount, setTaskStatus, taskKey, toggledStatus,
+  type FilterChip,
+} from "./tasks-model";
+
+// The Tasks view: every checkbox task of the vault as a list, a board, or an
+// Eisenhower matrix. The core finds the tasks and plans each edit as a byte
+// patch (host.listTasks, host.planTaskEdit); this file only shows them and
+// asks for status changes against the note revision the list was read at.
+
+export type TaskMode = "list" | "board" | "matrix";
+
+const MODES: { id: TaskMode; label: string; icon: "list" | "board" | "matrix" }[] = [
+  { id: "list", label: "List", icon: "list" },
+  { id: "board", label: "Board", icon: "board" },
+  { id: "matrix", label: "Matrix", icon: "matrix" },
+];
+
+const STATUSES: { id: string; label: string }[] = [
+  { id: "open", label: "Todo" },
+  { id: "in_progress", label: "In progress" },
+  { id: "done", label: "Done" },
+  { id: "cancelled", label: "Cancelled" },
+];
+
+const PRIORITY_LABEL: Record<string, string> = {
+  highest: "Highest", high: "High", medium: "Medium", low: "Low", lowest: "Lowest",
+};
+
+function noteName(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+}
+
+export type TasksState = {
+  /** Whether the host lists tasks at all. */
+  enabled: boolean;
+  /** Null until the first load. */
+  tasks: VaultTask[] | null;
+  error: string;
+  notice: string;
+  /** Local calendar day, refreshed with every load. */
+  today: string;
+  /** The task being saved, by key. */
+  pending: string | null;
+  selected: VaultTask | null;
+  select: (task: VaultTask | null) => void;
+  reload: () => Promise<void>;
+  /** Sets one task's status (a conflict reloads the list and says so). */
+  setStatus: (task: VaultTask, status: string) => Promise<void>;
+};
+
+/**
+ * Loads the vault's tasks (again when `refresh` changes) and applies status
+ * edits. The editor owns it, so the sidebar count and the context panel see
+ * the same list as the view. `onSaved` gets the note a save changed.
+ */
+export function useTasks(host: NoteHost, refresh: number, onSaved?: (path: string) => void): TasksState {
+  const enabled = typeof host.listTasks === "function" && typeof host.planTaskEdit === "function";
+  const [tasks, setTasks] = useState<VaultTask[] | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [today, setToday] = useState(() => localDate(new Date()));
+  const [pending, setPending] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<VaultTask | null>(null);
+  const latest = useRef(0);
+  const saved = useRef(onSaved);
+  saved.current = onSaved;
+
+  const reload = useCallback(async () => {
+    if (!host.listTasks) return;
+    const run = ++latest.current;
+    try {
+      const next = await host.listTasks({ globalFilter: GLOBAL_FILTER });
+      if (run !== latest.current) return;
+      setTasks(next);
+      setToday(localDate(new Date()));
+      setError("");
+    } catch (problem) {
+      if (run === latest.current) setError(errorMessage(problem));
+    }
+  }, [host]);
+
+  useEffect(() => { if (enabled) void reload(); }, [enabled, reload, refresh]);
+
+  // The selected task as the newest list shows it (its note may have moved it).
+  const selected = useMemo(() => {
+    if (!chosen || !tasks) return null;
+    return tasks.find((task) => taskKey(task) === taskKey(chosen) && task.text === chosen.text) ?? findTask(tasks, chosen);
+  }, [chosen, tasks]);
+
+  const setStatus = useCallback(async (task: VaultTask, status: string) => {
+    setPending(taskKey(task));
+    setNotice("");
+    try {
+      const outcome = await setTaskStatus(host, task, status, localDate(new Date()));
+      if (outcome === "conflict") {
+        setNotice("The note changed since the list was loaded, so nothing was saved. The list is up to date again; try once more.");
+      } else if (outcome === "saved") {
+        saved.current?.(task.path);
+      }
+      await reload();
+    } catch (problem) {
+      setNotice(errorMessage(problem));
+    } finally {
+      setPending(null);
+    }
+  }, [host, reload]);
+
+  return { enabled, tasks, error, notice, today, pending, selected, select: setChosen, reload, setStatus };
+}
+
+/** The status mark: a box, half-filled while in progress, ticked when done, struck when cancelled. */
+function Check({ task, canWrite, busy, onToggle }: {
+  task: VaultTask; canWrite: boolean; busy: boolean; onToggle: () => void;
+}) {
+  const kind = isDone(task) ? "done" : isCancelled(task) ? "cancelled" : task.status === "in_progress" ? "progress" : "open";
+  const label = { done: "Done", cancelled: "Cancelled", progress: "In progress", open: "Open" }[kind];
+  if (!canWrite) {
+    return <span className={`tcheck ${kind} static`} role="img" aria-label={label} />;
+  }
+  return (
+    <button type="button" className={`tcheck ${kind}`} role="checkbox" aria-checked={kind === "done"}
+      aria-label={`${task.text}: ${label}`} disabled={busy}
+      onClick={(event) => { event.stopPropagation(); onToggle(); }} />
+  );
+}
+
+function Chips({ task }: { task: VaultTask }) {
+  const priority = task.priority && task.priority !== "medium" ? task.priority : null;
+  return (
+    <>
+      {priority && <span className={`tprio ${priority}`} title={`Priority: ${PRIORITY_LABEL[priority]}`}>{PRIORITY_LABEL[priority]}</span>}
+      {task.tags.map((tag) => <span key={tag} className="u-tag ttag">{tag}</span>)}
+      {task.repeat && <span className="tprio" title={`Repeats ${task.repeat}`}>Repeats</span>}
+    </>
+  );
+}
+
+function DueChip({ task, today }: { task: VaultTask; today: string }) {
+  if (isDone(task) && task.completion) {
+    return <span className="tdue" title={`Completed ${task.completion}`}>Done {dateLabel(task.completion, today)}</span>;
+  }
+  if (!task.due) return null;
+  const late = isOpen(task) && (daysFrom(today, task.due) ?? 0) < 0;
+  return <span className={late ? "tdue late" : "tdue"} title={task.due}>{dateLabel(task.due, today)}</span>;
+}
+
+function Row({ task, today, canWrite, selected, busy, onSelect, onToggle, onOpen }: {
+  task: VaultTask; today: string; canWrite: boolean; selected: boolean; busy: boolean;
+  onSelect: () => void; onToggle: () => void; onOpen: () => void;
+}) {
+  const closed = isDone(task) || isCancelled(task);
+  return (
+    <li className="trow" data-selected={selected} onClick={onSelect}>
+      <Check task={task} canWrite={canWrite} busy={busy} onToggle={onToggle} />
+      <button type="button" className={closed ? "ttl done" : "ttl"} title={`${task.path}, line ${task.line}`}
+        onClick={(event) => { event.stopPropagation(); onSelect(); onOpen(); }}>{task.text}</button>
+      <Chips task={task} />
+      <DueChip task={task} today={today} />
+      <span className="tsrc">{noteName(task.path)}</span>
+    </li>
+  );
+}
+
+function Card({ task, today, selected, onSelect, onOpen }: {
+  task: VaultTask; today: string; selected: boolean; onSelect: () => void; onOpen: () => void;
+}) {
+  const closed = isDone(task) || isCancelled(task);
+  return (
+    <button type="button" className="tcard" data-selected={selected} onClick={onSelect} onDoubleClick={onOpen}
+      title={`${task.path}, line ${task.line}. Double-click to open.`}>
+      <b className={closed ? "done" : undefined}>{task.text}</b>
+      <span className="tc-meta">
+        <DueChip task={task} today={today} />
+        <Chips task={task} />
+      </span>
+    </button>
+  );
+}
+
+const EMPTY: Record<FilterChip, string> = {
+  open: "No open tasks. Nice.",
+  today: "Nothing is due today or overdue.",
+  week: "Nothing is due in the next 7 days.",
+  done: "No finished tasks yet.",
+};
+
+type BoardProps = {
+  tasks: VaultTask[];
+  today: string;
+  canWrite: boolean;
+  selected: VaultTask | null;
+  /** The task being saved, by key. */
+  pending: string | null;
+  onSelect: (task: VaultTask) => void;
+  onToggle: (task: VaultTask) => void;
+  /** Opens the note at the task's line. */
+  onOpen: (task: VaultTask) => void;
+  initialMode?: TaskMode;
+  initialChip?: FilterChip;
+};
+
+/** The view itself: head, filters, and List, Board, or Matrix. Presentational: it holds only which of them is shown. */
+export function TasksBoard({
+  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen, initialMode = "list", initialChip = "open",
+}: BoardProps) {
+  const [mode, setMode] = useState<TaskMode>(initialMode);
+  const [chip, setChip] = useState<FilterChip>(initialChip);
+  const [showCancelled, setShowCancelled] = useState(false);
+  const open = openCount(tasks);
+  const doneThisWeek = tasks.filter((task) => isDone(task) && task.completion
+    && (daysFrom(today, task.completion) ?? -99) >= -6).length;
+  const selectedKey = selected ? taskKey(selected) : null;
+  const card = (task: VaultTask) => (
+    <Card key={taskKey(task)} task={task} today={today} selected={taskKey(task) === selectedKey}
+      onSelect={() => onSelect(task)} onOpen={() => onOpen(task)} />
+  );
+
+  return (
+    <section className="tasks-view" aria-label="Tasks">
+      <header className="tasks-top">
+        <div className="tasks-head">
+          <h2>Tasks</h2>
+          <span className="tsub">{open} open{doneThisWeek ? ` · ${doneThisWeek} done this week` : ""}</span>
+          <span className="grow" />
+          {mode === "board" && (
+            <label className="tcancelled">
+              <input type="checkbox" checked={showCancelled} onChange={(event) => setShowCancelled(event.currentTarget.checked)} />
+              Show cancelled
+            </label>
+          )}
+          <div className="seg" role="group" aria-label="Tasks view">
+            {MODES.map((entry) => (
+              <button key={entry.id} type="button" aria-pressed={mode === entry.id} onClick={() => setMode(entry.id)}>
+                <Icon name={entry.icon} />{entry.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {mode === "list" && (
+          <div className="tfilter-row" role="group" aria-label="Task filter">
+            {FILTER_CHIPS.map((entry) => (
+              <button key={entry.id} type="button" className="tfilter" aria-pressed={chip === entry.id}
+                onClick={() => setChip(entry.id)}>{entry.label}</button>
+            ))}
+          </div>
+        )}
+      </header>
+
+      {tasks.length === 0 && (
+        <div className="tasks-empty">
+          <p><b>No tasks yet.</b></p>
+          <p>A task is a checkbox line that carries the tag <code>{GLOBAL_FILTER}</code>, for example
+            {" "}<code>- [ ] Call the plumber {GLOBAL_FILTER} [due:: 2026-12-12]</code>.</p>
+        </div>
+      )}
+
+      {tasks.length > 0 && mode === "list" && (() => {
+        const groups = listGroups(tasks, chip, today);
+        if (!groups.length) return <p className="tasks-empty">{EMPTY[chip]}</p>;
+        return (
+          <div className="tasks-body">
+            {groups.map((group) => (
+              <section key={group.key} className="tgroup" aria-label={group.title}>
+                <h3 className={group.key === "overdue" ? "tgroup-head overdue" : "tgroup-head"}>
+                  {group.title}<span className="n">{group.tasks.length}</span>
+                </h3>
+                <ul className="tlist">
+                  {group.tasks.map((task) => (
+                    <Row key={taskKey(task)} task={task} today={today} canWrite={canWrite}
+                      selected={taskKey(task) === selectedKey} busy={pending === taskKey(task)}
+                      onSelect={() => onSelect(task)} onToggle={() => onToggle(task)} onOpen={() => onOpen(task)} />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        );
+      })()}
+
+      {tasks.length > 0 && mode === "board" && (
+        <div className="tasks-body">
+          <div className="tboard" data-columns={showCancelled ? 4 : 3}>
+            {boardColumns(tasks, showCancelled).map((column) => (
+              <section key={column.key} className="tcol" aria-label={column.title}>
+                <h3 className="tcol-head"><i className={column.key} />{column.title}<span className="n">{column.tasks.length}</span></h3>
+                {column.tasks.map(card)}
+                {column.tasks.length === 0 && <p className="tcol-empty">Nothing here.</p>}
+              </section>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tasks.length > 0 && mode === "matrix" && (
+        <div className="tasks-body">
+          <div className="tmatrix">
+            {matrixQuadrants(tasks, today).map((quadrant) => (
+              <section key={quadrant.key} className={`tquad ${quadrant.key}`} aria-label={quadrant.title}>
+                <header><b>{quadrant.title}</b><span>{quadrant.hint}</span><span className="n">{quadrant.tasks.length}</span></header>
+                {quadrant.tasks.map(card)}
+                {quadrant.tasks.length === 0 && <p className="tcol-empty">Nothing here.</p>}
+              </section>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The Tasks view of the document panel, over the editor's task state. */
+export function TasksView({ state, canWrite, onOpen }: {
+  state: TasksState;
+  canWrite: boolean;
+  /** Opens a note, at the byte where the task starts. */
+  onOpen: (task: VaultTask) => void;
+}) {
+  const { tasks, error, notice } = state;
+  return (
+    <div className="tasks-host">
+      {error && <p className="banner" role="alert">{error}</p>}
+      {notice && <p className="banner" role="status">{notice}</p>}
+      {!tasks && !error && <p className="instruction">Loading tasks…</p>}
+      {tasks && (
+        <TasksBoard tasks={tasks} today={state.today} canWrite={canWrite} selected={state.selected} pending={state.pending}
+          onSelect={state.select} onOpen={onOpen}
+          onToggle={(task) => void state.setStatus(task, toggledStatus(task))} />
+      )}
+    </div>
+  );
+}
+
+/** The context panel's details of the selected task. */
+export function TaskDetails({ task, today, canWrite, busy, onStatus, onOpen }: {
+  task: VaultTask; today: string; canWrite: boolean; busy: boolean;
+  onStatus: (status: string) => void; onOpen: () => void;
+}) {
+  const known = STATUSES.some((status) => status.id === task.status);
+  const fields: [string, string | undefined][] = [
+    ["Due", task.due ? `${dateLabel(task.due, today)} · ${task.due}` : undefined],
+    ["Scheduled", task.scheduled], ["Start", task.start],
+    ["Priority", task.priority ? PRIORITY_LABEL[task.priority] : undefined],
+    ["Repeat", task.repeat], ["Created", task.created], ["Completed", task.completion],
+  ];
+  return (
+    <>
+      <section className="ctx-card" aria-label="Task">
+        <p className="ctx-kicker">Task</p>
+        <h3>{task.text}</h3>
+        <p className="ctx-path">{task.path}</p>
+        <p className="ctx-meta">
+          <span>{task.due ? `Due ${dateLabel(task.due, today).toLowerCase()}` : "No date"}</span>
+          <span>{STATUSES.find((status) => status.id === task.status)?.label ?? task.status}</span>
+        </p>
+      </section>
+      <div className="ctx-section task-details" role="group" aria-label="Task details">
+        <h4>Details</h4>
+        {canWrite && (
+          <div className="seg task-status" role="group" aria-label="Status">
+            {STATUSES.map((status) => (
+              <button key={status.id} type="button" aria-pressed={task.status === status.id}
+                disabled={busy || task.status === status.id} onClick={() => onStatus(status.id)}>{status.label}</button>
+            ))}
+          </div>
+        )}
+        {canWrite && !known && <p className="ctx-hint">Custom status “{task.status}”.</p>}
+        <dl>
+          <dt>Source</dt><dd>{noteName(task.path)}</dd>
+          <dt>Line</dt><dd className="mono">{task.line}</dd>
+          {fields.filter(([, value]) => value).map(([name, value]) => (
+            <Fragment key={name}><dt>{name}</dt><dd>{value}</dd></Fragment>
+          ))}
+          {task.tags.length > 0 && (
+            <><dt>Tags</dt><dd className="chips">{task.tags.map((tag) => <span key={tag} className="u-tag">{tag}</span>)}</dd></>
+          )}
+        </dl>
+        <button type="button" className="secondary" onClick={onOpen}>Open note at this line</button>
+        <p className="ctx-hint">Tasks are checkboxes in notes. This view lists them; a base cannot see individual checklist items.</p>
+      </div>
+    </>
+  );
+}

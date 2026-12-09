@@ -49,7 +49,8 @@ export type PreviewProps = {
 };
 
 /** A place in a note: a heading, or a block (`^id`). */
-export type Anchor = { heading?: string; block?: string };
+/** Where to go in a note: a heading, a block id, or the unit that holds a byte offset (a task's start). */
+export type Anchor = { heading?: string; block?: string; byte?: number };
 
 /** Heading text compared as Obsidian does: case, spacing, and markup ignored. */
 function headingKey(text: string) {
@@ -269,7 +270,10 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         && headingKey(block.textContent ?? "") === headingKey(anchor.heading!))
       : anchor.block
         ? blocks.find((block) => new RegExp(`\\^${anchor.block!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`).test(block.textContent ?? ""))
-        : undefined;
+        : anchor.byte !== undefined
+          // The last unit that starts at or before the byte.
+          ? blocks.filter((block) => Number(block.dataset.start) <= anchor.byte!).pop()
+          : undefined;
     if (!target) {
       if (anchor.heading || anchor.block) {
         onStatus(anchor.heading ? `The heading “${anchor.heading}” is not in this note.` : "That block is not in this note.");

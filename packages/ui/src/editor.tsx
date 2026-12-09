@@ -18,6 +18,8 @@ import { Shell } from "./shell";
 import { SheetView } from "./sheet";
 import { QuickSwitcher } from "./switcher";
 import { GraphView } from "./graph";
+import { TaskDetails, TasksView, useTasks } from "./tasks-view";
+import { openCount } from "./tasks-model";
 import type { SettingsSection } from "./settings";
 
 export type PanelContext = {
@@ -101,6 +103,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   const [queue, setQueue] = useState<DraftItem[]>([]);
   /** Whether the graph is shown instead of the note. */
   const [graphOn, setGraphOn] = useState(false);
+  /** Whether the Tasks view is shown instead of the note. */
+  const [tasksOn, setTasksOn] = useState(false);
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   const [note, setNote] = useState<Snapshot>();
@@ -117,6 +121,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   const [base, setBase] = useState<BaseTarget | null>(null);
   /** Where in the opened note to go: a heading or block a link named. */
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
+  /** The vault's tasks, shared by the sidebar count, the Tasks view, and its details; a saved task edit reloads the open note. */
+  const tasks = useTasks(host, filesVersion, (saved) => { if (note?.path === saved) void loadNote(saved); });
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -174,6 +180,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
 
   async function openPath(nextPath: string, at?: Anchor) {
     setGraphOn(false);
+    setTasksOn(false);
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
     const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
     if (hash && !at) {
@@ -184,7 +191,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       await openAttachment(nextPath);
       return;
     }
-    setAnchor(at?.heading || at?.block ? { ...at, nonce: Date.now() } : undefined);
+    setAnchor(at?.heading || at?.block || at?.byte !== undefined ? { ...at, nonce: Date.now() } : undefined);
     if (nextPath === note?.path && at && !base && !attachment) {
       setView("preview");
       return;
@@ -260,8 +267,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   openPathRef.current = openPath;
   useEffect(() => onShare?.((path) => void openPathRef.current(path)), [onShare]);
 
-  /** The attachment shown now, or null while a base or the graph is shown. */
-  const shownAttachment = attachment && !base && !graphOn ? attachment : null;
+  /** Whether the graph or the Tasks view replaces the note. */
+  const overlay = graphOn || tasksOn;
+  /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
+  const shownAttachment = attachment && !base && !overlay ? attachment : null;
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
     refreshFiles: () => setFilesVersion((version) => version + 1),
@@ -281,8 +290,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   ];
   return (
     <Shell
-      mobileTitle={shownAttachment ? baseName(shownAttachment.path) : note && !base && !graphOn ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : null)}
+      mobileTitle={shownAttachment ? baseName(shownAttachment.path) : note && !base && !overlay ? noteName(note.path) : "Frostflake"}
+      mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : null)}
       mobilePanels={phonePanels}
       top={(
         <div className="brand">
@@ -303,8 +312,15 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
             <QuickSwitcher host={host} recent={recent} onClose={() => setSwitching(false)}
               onOpen={(next) => void openPath(next)} />
           )}
+          {tasks.enabled && (
+            <button type="button" className="row tasks-open" aria-current={tasksOn}
+              onClick={() => { setBase(null); setGraphOn(false); setTasksOn(true); void tasks.reload(); }}>
+              <Icon name="tasks" /><span>Tasks</span>
+              {tasks.tasks && <em className="count" aria-label={`${openCount(tasks.tasks)} open`}>{openCount(tasks.tasks)}</em>}
+            </button>
+          )}
           <BasesNav host={host} current={base} refresh={filesVersion}
-            onTarget={(next) => { setGraphOn(false); setBase(next); }} />
+            onTarget={(next) => { setGraphOn(false); setTasksOn(false); setBase(next); }} />
           <Explorer host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             open={(next) => void openPath(next)} />
           {recent.length > 0 && (
@@ -321,7 +337,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
           )}
           {sidebar?.(context)}
           <button type="button" className="row graph-open" aria-current={graphOn}
-            onClick={() => { setBase(null); setGraphOn(true); }}>
+            onClick={() => { setBase(null); setTasksOn(false); setGraphOn(true); }}>
             <Icon name="graph" /><span>Graph</span>
           </button>
         </>
@@ -331,12 +347,15 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
           {graphOn && (
             <span className="row" aria-current="true"><Icon name="graph" /><span>Graph</span></span>
           )}
-          {base && !graphOn && (
+          {tasksOn && !graphOn && (
+            <span className="row" aria-current="true"><Icon name="tasks" /><span>Tasks</span></span>
+          )}
+          {base && !overlay && (
             <span className="row" aria-current="true">
               <Icon name="table" /><span>{base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views"}</span>
             </span>
           )}
-          {note && !base && !graphOn && !attachment && (
+          {note && !base && !overlay && !attachment && (
             <span className="row" aria-current="true" title={note.path}>
               <Icon name="file" /><span>{noteName(note.path)}</span>
             </span>
@@ -348,7 +367,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
           )}
           <span className="grow" />
           {!base && <p className="status" role="status">{status}</p>}
-          {note && !base && !graphOn && !shownAttachment && (
+          {note && !base && !overlay && !shownAttachment && (
             <>
               <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
                 onClick={() => void loadNote(note.path)}>
@@ -364,10 +383,15 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       )}
       context={(
         <>
-          {note && !base && !graphOn && !shownAttachment && <NoteCard note={note} />}
-          {note && !base && !graphOn && !shownAttachment && (
+          {note && !base && !overlay && !shownAttachment && <NoteCard note={note} />}
+          {note && !base && !overlay && !shownAttachment && (
             <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)} />
+          )}
+          {tasksOn && tasks.selected && (
+            <TaskDetails task={tasks.selected} today={tasks.today} canWrite={canWrite}
+              busy={tasks.pending !== null} onStatus={(status) => void tasks.setStatus(tasks.selected!, status)}
+              onOpen={() => void openPath(tasks.selected!.path, { byte: tasks.selected!.start_byte })} />
           )}
           {panels?.(context)}
         </>
@@ -377,15 +401,19 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
     >
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
+      {tasksOn && !graphOn && (
+        <TasksView state={tasks} canWrite={canWrite}
+          onOpen={(task) => void openPath(task.path, { byte: task.start_byte })} />
+      )}
       {graphOn && (
         <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} />
       )}
-      {base && !graphOn && (
+      {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase} />
       )}
-      {!note && !base && !graphOn && (
+      {!note && !base && !overlay && (
         <p className="instruction">Open a note from the sidebar.</p>
       )}
       {shownAttachment && (
@@ -402,7 +430,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
           )}
         </section>
       )}
-      {note && !base && !graphOn && !shownAttachment && (
+      {note && !base && !overlay && !shownAttachment && (
         <section>
           <DocHeader path={note.path} name={noteName(note.path)} />
           {view === "preview" && isSheet(note.path) && (
