@@ -1,0 +1,180 @@
+# Web embeds
+
+Status: built on branch `claude/web-embeds` (December 9, 2026). User
+requirements of December 9: websites can be embedded in notes and on canvas;
+remote content (images from the internet and web embeds) loads by default,
+with one setting to turn it off. This reverses decision 1 of
+[attachments.md](attachments.md).
+
+## What Obsidian does
+
+`help.obsidian.md` was not reachable from the build session (its host is not
+in the session's network allowlist), so the list below is from the Obsidian
+Help pages as known before this work, not re-read today. It should be checked
+against "Embed web pages" (`help.obsidian.md/embed-web-pages`), "Embed files"
+and "Canvas" before the user relies on it.
+
+| Obsidian | Source | Frostflake |
+| --- | --- | --- |
+| A raw `<iframe src="https://...">` in a note renders the page (Reading view and Live Preview). Some sites refuse to be embedded. | Embed web pages | Rendered through `WebEmbed`; only `src`, `width`, `height`, `title` are kept. |
+| `![](https://www.youtube.com/watch?v=ID)` embeds the video. | Embed web pages | Rewritten to `youtube-nocookie.com/embed/ID` (also `youtu.be`, `shorts`, `live`, `embed`, `m.`, `music.`), `t=`/`start=` kept as `start`. |
+| `![](https://twitter.com/user/status/ID)` embeds the post. | Embed web pages | `twitter.com`, `x.com`, `mobile.` rewritten to `platform.twitter.com/embed/Tweet.html?id=ID&dnt=true`. The rendering of that page was not seen (no network). |
+| `![alt](https://host/image.png)` shows a remote image. | Embed files ("external images") | Loaded when the setting is on. |
+| `![](https://example.com/page)` for a page that is not an image or a known provider: shown as a broken image, not as a page. | Behavior, not documented | Kept as an image (alt text when it fails), as in Obsidian. Use `<iframe>` or a canvas link card for a page. |
+| Canvas "Add web page" makes a link card (`"type": "link"`) that shows the page in a frame; the page takes input once the card is selected. | Canvas | Same, see "Canvas" below. |
+
+## Design
+
+- `packages/ui/src/web-embed-url.ts` (pure, tested with `node --test`):
+  `safeWebUrl`, `youtubeEmbed`, `xEmbed`, `embedForUrl`, `markdownImageEmbed`,
+  `iframeEmbed`. This is the only gate for what a frame or a remote image may
+  load.
+- `packages/ui/src/web-embed.tsx`: the `WebEmbed` component (bar, frame,
+  placeholder).
+- Notes (`preview.tsx`): an HTML block that is exactly one `<iframe>` becomes
+  an embed; a refused `src` shows "This embed's address is not allowed" and
+  the raw text. Any other HTML block is still shown as raw text. A Markdown
+  image to YouTube or X becomes an embed; any other remote image is an `<img>`
+  with `referrerpolicy="no-referrer"` and `loading="lazy"` when the setting is
+  on, and alt text plus a link when it is off.
+- Canvas (`canvas-view.tsx`): a link card renders `WebEmbed` sized to the card.
+- Hosts: `NoteHost.openUrl(url)` opens an http(s) address outside the app:
+  desktop and Android through the `open_url` command (Rust re-checks the
+  scheme, then the opener plugin opens the system browser); the web opens a
+  new tab with `noopener,noreferrer`.
+
+### The frame
+
+```
+<iframe src=… sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+  allow="fullscreen; autoplay; encrypted-media" allowfullscreen
+  referrerpolicy="no-referrer" loading="lazy" title=…>
+```
+
+- `allow-scripts allow-same-origin`: most embeddable pages (YouTube, X, maps)
+  need scripts and their own cookies or storage. Together the two let a
+  same-origin page remove its own sandbox, so they are safe only because the
+  frame is never the app's origin: `safeWebUrl` refuses the app's origin
+  (compared as URL origins, a trailing dot ignored), the Tauri hosts
+  `ipc.localhost`, `tauri.localhost`, `asset.localhost`, and every scheme but
+  http and https. Per host: the web app's origin is its own `https://` host
+  (refused by the origin check); the desktop app is `tauri://localhost` on
+  Linux and macOS (not http, so never matched) and `http://tauri.localhost` on
+  Windows and Android (refused by host). The browser check asserts from inside
+  the frame that it cannot reach the app's storage, DOM, or globals.
+- `allow-popups`: links with `target=_blank` and "Watch on YouTube" work.
+  Popups inherit the sandbox (no `allow-popups-to-escape-sandbox`), so some
+  pages opened that way may misbehave; the bar's "Open in browser" is the
+  dependable way out.
+- `allow-forms`: search boxes and logins inside embedded pages.
+- Not granted: `allow-top-navigation` (and `-by-user-activation`), so the page
+  can never navigate the app; `allow-modals`, `allow-downloads`,
+  `allow-storage-access-by-user-activation`; camera, microphone, geolocation
+  (the `allow` attribute names only fullscreen, autoplay, encrypted-media).
+- Alternatives considered: `sandbox="allow-scripts"` alone (opaque origin):
+  safer, but YouTube and most sites fail without their own storage. No
+  sandbox: rejected, since the frame could then navigate the app.
+
+### Sites that refuse framing
+
+A page that sends `X-Frame-Options` or `frame-ancestors` shows an empty or
+error frame, and a cross-origin page cannot tell the app which (the `load`
+event fires either way). So every embed has a bar with the title (or host)
+and "Open in browser". **Decision: no load-timeout heuristic.** A timeout
+would misreport slow pages and still miss refused ones. Alternative: a
+server-side probe of the headers, which would leak the read to our server.
+
+### Remote content setting
+
+"Load remote content (images and web embeds)", a checkbox in Settings →
+Editor, default on. It is an app setting kept on the device (localStorage key
+`pkm-settings`, like the other settings), not a vault or profile setting: it is
+about what this device sends over the network. When off: images show alt text
+and a link; embeds show "Web embed from HOST not loaded." with a **Load**
+button that loads that one embed for this view. Read by preview images, note
+embeds, and canvas link cards.
+
+### Canvas interaction
+
+The frame has `pointer-events: none` (class `inert`) until its card is active,
+so dragging cards, panning, and wheel zoom work over it. A card is active
+while it is selected (focused, with writes on) or, read-only, after a click on
+it; a click on the background or Escape makes it inert again. Alternatives:
+always interactive (breaks panning over large cards, which is the common case),
+or an explicit "Interact" button (one more control; may come with the
+redesign).
+
+### Content Security Policy
+
+- Web (`apps/web/vite.config.ts`, a meta tag in the built page): adds
+  `frame-src https: http:` and `img-src … https: http:`. `https:` also matches
+  the app's own origin, so the URL check, not the CSP, keeps the app out of a
+  frame. `http:` frames are still blocked as mixed content on an https page;
+  they are kept for loopback tests and local servers.
+- `deploy/web/Caddyfile`: the header stays `frame-ancestors 'none'` (a meta
+  tag cannot set it); the page's meta CSP carries the rest.
+- Desktop (`tauri.conf.json`): `frame-src https: http:` and the same `img-src`.
+  The desktop app has no capability files and no `remote` URLs, so no remote
+  origin is granted IPC. The desktop check asserts that a framed page has no
+  `__TAURI_INTERNALS__` and that its IPC calls fail.
+
+### Web server mode
+
+The session origin's CSP is the same built page, so embeds are allowed by
+policy. **Decision: remote content is off by default in web server mode**
+(`SettingsProvider defaults={{ loadRemote: false }}`; its settings are in
+memory, so every session starts off). The mode's promise is that the
+borrowed browser keeps no trace of the vault; a third-party page in a frame
+keeps its own cookies and storage under its own origin (partitioned by the
+top-level site in current browsers), and the mode cannot control or clear a
+third-party site's cookies (`Clear-Site-Data` covers only the session origin).
+Each remote load also tells the third party that the vault was read, when,
+and from which IP. The user can still turn it on for the session or press
+Load on one embed. Alternative: follow the normal default (on), which the user
+may prefer; it is one line to change. The storage guard is unaffected: a
+framed page's storage is not the session origin's.
+
+## Decisions made without the user
+
+1. Embed parsing is in TypeScript, not in the Rust projection (pkm-syntax).
+   The core already marks the block as `html` and the image as `image`; the
+   URL rules are UI policy and change with providers. This keeps
+   `pkm_web.wasm` unchanged in size. Alternative: an `embed` node in the core
+   projection, shared with MCP, at a size cost.
+2. The raw iframe is tokenized without a DOM, and only an HTML block that is
+   exactly one iframe becomes an embed (an allowlist of one element and four
+   attributes, as mermaid-view drops elements). The user's HTML never reaches
+   any DOM. Alternative: DOMParser, as mermaid-view does; it would accept more
+   shapes (an iframe inside a div) at the cost of parsing untrusted HTML.
+3. Only YouTube and X are rewritten, as in Obsidian. Vimeo and others work
+   through a raw iframe with their embed URL.
+4. Sandbox, no timeout heuristic, canvas interaction, the setting's scope,
+   and server mode's default: above.
+5. `![](https://example.com/page)` stays an image, as in Obsidian (to be
+   confirmed against Obsidian Help).
+
+## UI hooks
+
+For the redesign; markup is unstyled and reuses existing classes.
+
+- `figure.web-embed[data-web-embed=HOST]`, plus `canvas-web` on canvas.
+- `.web-embed-bar` with a `span` (title or host) and
+  `button.secondary` "Open in browser".
+- `iframe.web-embed-frame`, `.inert` while it ignores the pointer.
+- `.web-embed-off` with a `p` and a "Load" `button`.
+- `img.att-markdown[data-remote-image]` for a loaded remote image;
+  `span.att-remote` with a link when remote content is off.
+- `p.diagram-note` "This embed's address is not allowed: …" above the raw
+  block.
+- Settings → Editor: "Load remote content (images and web embeds)".
+
+## Verification
+
+See [verification.md](verification.md) and the dated entry in `plan.md`.
+
+## Not verified
+
+- Obsidian Help was not reachable; the Obsidian column above is from memory.
+- Real YouTube and X pages were not loaded (no network in the checks; the
+  checks assert the frame URL only).
+- Popups from a framed page on desktop (WebKitGTK) and Android.
