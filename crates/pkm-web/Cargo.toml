@@ -14,9 +14,11 @@ bench = []
 [dependencies]
 pkm-core = { path = "../pkm-core" }
 pkm-daily = { path = "../pkm-daily" }
+pkm-objects = { path = "../pkm-objects" }
 pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
 pkm-syntax = { path = "../pkm-syntax" }
+pkm-template = { path = "../pkm-template" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

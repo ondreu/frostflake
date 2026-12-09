@@ -39,8 +39,59 @@ export type DailyNote = { path: string; created: boolean };
 export type DailyNoteEntry = { date: string; path: string };
 /** Daily notes, newest first; `next` continues after the last note. */
 export type DailyNotePage = { notes: DailyNoteEntry[]; next?: string };
+
+/** One declared property of an object type: text, number, date, checkbox, list, or a link to another type. */
+export type ObjectProperty = {
+  key: string;
+  kind: "text" | "number" | "date" | "checkbox" | "list" | "link";
+  /** The type a `link` property points at. */
+  target?: string;
+  /** The value a property takes when the caller and the template set none. */
+  default?: Json;
+};
+
+/** The base view a type's `.base` file starts with. */
+export type ObjectBaseView = {
+  kind: "table" | "list" | "cards";
+  name?: string;
+  columns: string[];
+  sort: { property: string; descending: boolean }[];
+};
+
+/** One object type from `.frostflake/types.json`. */
+export type ObjectType = {
+  name: string;
+  icon: string;
+  /** The vault folder the type's notes go in (a pattern with variables). */
+  folder: string;
+  /** The file name pattern, rendered and made safe on every platform. */
+  file_name: string;
+  /** The vault-relative template note. */
+  template: string;
+  /** The vault-relative `.base` view the type writes. */
+  base: string;
+  properties: ObjectProperty[];
+  view: ObjectBaseView;
+};
+
+/** The vault's object types; `types` is empty when the vault declares none. */
+export type ObjectTypes = { version: number; types: ObjectType[] };
+
 /**
- * Daily-notes settings: the folder, a moment-style path format (YYYY, MM, DD,
+ * What happened to the type's base when an object was created: written,
+ * already identical, left alone because the user edited it (`base_modified`),
+ * or failed with a message (the object itself was still created).
+ */
+export type ObjectBaseStatus = "created" | "unchanged" | "base_modified" | "failed";
+export type ObjectBase = { status: ObjectBaseStatus; path: string; revision?: string; message?: string };
+
+/** A created object: its vault path, its revision, and what happened to the type's base. */
+export type ObjectReceipt = { path: string; revision: string; base: ObjectBase };
+
+/** What `createObject` asks for: the type, the title, and declared property values as text. */
+export type CreateObjectRequest = { type: string; title: string; properties?: Record<string, string> };
+
+/** Daily-notes settings: the folder, a moment-style path format (YYYY, MM, DD,
  * ddd, dddd, MMM, MMMM), a template note path, and carry-over of unfinished
  * tasks.
  */
@@ -171,6 +222,19 @@ export interface NoteHost {
   dailyNote?(date: string): Promise<DailyNote>;
   /** The vault's daily notes, newest first, `limit` per page. Optional like `dailyNote`. */
   listDailyNotes?(cursor?: string, limit?: number): Promise<DailyNotePage>;
+  /**
+   * The vault's object types from `.frostflake/types.json`; `types` is empty
+   * when the vault declares none. Optional: a host without objects leaves it
+   * out, and object creation is hidden.
+   */
+  objectTypes?(): Promise<ObjectTypes>;
+  /**
+   * Creates an object of `type` through the shared core: the note at the
+   * type's folder and file name, its properties, and the type's base.
+   * Throws `{code}`: unknown_type, exists, equivalent_exists, out_of_scope,
+   * missing_template, invalid_template, invalid_title, unsafe_path.
+   */
+  createObject?(request: CreateObjectRequest): Promise<ObjectReceipt>;
   /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
   graph(center: string | null, depth: number): Promise<GraphData>;
   /** Notes similar to `path`, best first, when the host has an embedding index. */

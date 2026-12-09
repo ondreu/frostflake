@@ -43,6 +43,8 @@ type Exports = {
   pkm_daily_path(ptr: number, len: number): number;
   pkm_daily_plan(ptr: number, len: number): number;
   pkm_daily_dates(ptr: number, len: number): number;
+  pkm_object_types(ptr: number, len: number): number;
+  pkm_create_object(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -76,7 +78,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { DailySettings, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+import type { DailySettings, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
 
 /** How the apps open a vault file: defined once in the shared UI (host.ts). */
 export type { FileKind };
@@ -172,6 +174,23 @@ export type Core = {
   }): { path: string; source: string; carried: number };
   /** The daily notes among `paths`, in order; other files are skipped. Throws `{code, message}`. */
   dailyDates(settings: DailySettings, paths: string[]): { date: string; path: string }[];
+  /**
+   * The vault's object types from the `.frostflake/types.json` text (`null`
+   * when the vault has none). Throws `{code, message}`: invalid_json,
+   * unsupported_version, invalid_type.
+   */
+  objectTypes(typesJson: string | null): ObjectTypes;
+  /**
+   * The object to write: its path and source, and the type's base path and
+   * source, planned from the types text, the template note's source, and the
+   * caller's local wall-clock time. The host writes both files itself.
+   * Throws `{code, message}`: unknown_type, missing_template,
+   * invalid_template, invalid_title, unsafe_path.
+   */
+  createObject(request: {
+    types: string; type: string; title: string; properties?: Record<string, string>;
+    template: string; now: NewNoteRequest["now"];
+  }): { path: string; source: string; base: { path: string; source: string } };
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -468,6 +487,20 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily notes could not be listed." };
       return output.notes as { date: string; path: string }[];
+    },
+    objectTypes(typesJson) {
+      const request = new TextEncoder().encode(JSON.stringify({ json: typesJson }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_object_types(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_json", message: output?.message ?? "The object types could not be read." };
+      return output as ObjectTypes;
+    },
+    createObject(request) {
+      const input = new TextEncoder().encode(JSON.stringify(request));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_create_object(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_template", message: output?.message ?? "The object could not be planned." };
+      return output as { path: string; source: string; base: { path: string; source: string } };
     },
   };
 }
