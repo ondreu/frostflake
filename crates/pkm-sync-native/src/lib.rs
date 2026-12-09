@@ -22,6 +22,9 @@ pub mod config;
 pub mod rotation;
 pub mod service;
 pub mod setup;
+
+/// The wrapping keys live in the shared `pkm-sync-keys` crate, so the
+/// browser and the native clients share one copy of the code.
 pub use pkm_sync_keys::wrapping;
 
 pub use config::SyncConfig;
@@ -260,11 +263,7 @@ impl FileStateStore {
 
     pub fn rotation_pending(&self) -> bool {
         match self.load_rotation() {
-            Ok(Some(bytes)) => {
-                serde_json::from_slice::<crate::rotation::RotationCheckpoint>(&bytes)
-                    .map(|checkpoint| !checkpoint.done)
-                    .unwrap_or(false)
-            }
+            Ok(Some(bytes)) => rotation::checkpoint_pending(&bytes),
             _ => false,
         }
     }

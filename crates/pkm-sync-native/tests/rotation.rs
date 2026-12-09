@@ -14,6 +14,7 @@ use pkm_sync::{
     Content, FileId, KeyEpoch, KeyRing, Push, VaultId, VaultKey, Version, VersionId,
     protocol::{open_content, seal_content, seal_metadata},
 };
+use pkm_sync_keys::rotation::{self as shared, CheckpointStore, MemoryCheckpoint};
 use pkm_sync_native::{
     FileStateStore, WrappingKey,
     rotation::{RotationReport, rotate, rotate_fresh},
@@ -21,7 +22,7 @@ use pkm_sync_native::{
 };
 use pkm_sync_server::{
     api::{Server, router},
-    store::Store,
+    store::{Approval, Store},
 };
 use tempfile::TempDir;
 
@@ -888,4 +889,292 @@ async fn a_head_written_between_pages_arrives_with_the_changes() {
             .iter()
             .any(|version| version.version.file_id == file)
     );
+}
+
+/// The epoch key `device` holds for `epoch`, opened with its wrapping key.
+fn epoch_key(fixture: &Fixture, device: &Device, epoch: KeyEpoch) -> VaultKey {
+    let epochs = fixture
+        .server
+        .store()
+        .epochs_for(fixture.vault, device.id)
+        .unwrap();
+    let info = epochs
+        .epochs
+        .iter()
+        .find(|info| info.epoch == epoch)
+        .expect("the epoch is canonical");
+    let sealed = info.wrapped.as_deref().expect("the device holds a wrap");
+    device.wrapping.unwrap(sealed, epoch).unwrap()
+}
+
+/// Approves a web session through the store's pairing flow, as the
+/// browser's join does, with one wrap for `epoch` made by `approver`.
+fn approve_session(
+    fixture: &Fixture,
+    approver: &Device,
+    epoch: KeyEpoch,
+    key: &VaultKey,
+    lease_seconds: u64,
+) -> Device {
+    let store = fixture.server.store();
+    let slot = store
+        .create_pairing(fixture.vault, approver.id, 300)
+        .unwrap()
+        .slot;
+    let (_, secret) = store
+        .append_pairing_message(&slot, "new", b"\x01", 1024, 8, None)
+        .unwrap();
+    let secret = secret.expect("the first joiner frame returns the joiner secret");
+    store
+        .append_pairing_message(&slot, "new", b"\x02", 1024, 8, Some(&secret))
+        .unwrap();
+    let wrapping = WrappingKey::generate().unwrap();
+    let sealed = approver
+        .wrapping
+        .wrap_for(&wrapping.public_hex(), epoch, key.as_bytes())
+        .unwrap();
+    let (id, token, _) = store
+        .approve_pairing(
+            &slot,
+            fixture.vault,
+            "Browser",
+            &wrapping.public_hex(),
+            &Approval {
+                lease_seconds: Some(lease_seconds),
+                read_only: false,
+                wraps: vec![(epoch, sealed)],
+            },
+        )
+        .unwrap();
+    Device {
+        id,
+        token,
+        wrapping,
+    }
+}
+
+/// Every note as device `device` reads it at the current heads, sorted.
+fn read_all_notes(fixture: &Fixture, device: &Device) -> Vec<Vec<u8>> {
+    let ring = fixture.keyring(device);
+    let transport = fixture.transport(device);
+    let heads = futures_executor::block_on(transport.heads()).unwrap();
+    let mut notes = Vec::new();
+    for head in &heads.heads {
+        let Content::Chunks { blobs } = &head.version.content else {
+            panic!("not chunks")
+        };
+        let sealed: Vec<_> = blobs
+            .iter()
+            .map(|id| {
+                futures_executor::block_on(transport.get_blob(*id, head.version.key_epoch)).unwrap()
+            })
+            .collect();
+        notes.push(open_content(&ring, fixture.vault, &head.version, &sealed).unwrap());
+    }
+    notes.sort();
+    notes
+}
+
+/// An ended web session makes a remaining device's rotation due. The shared
+/// job, run with an in-memory checkpoint as the browser runs it, rotates every
+/// head out of the session's reach, and the session's key opens nothing new.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_web_session_is_rotated_out_by_the_shared_job() {
+    let fixture = Fixture::new(2).await;
+    let transport_a = fixture.transport(&fixture.a);
+    let first = futures_executor::block_on(shared::rotate(
+        &transport_a,
+        fixture.vault,
+        &fixture.a.wrapping,
+        fixture.key.clone(),
+        &MemoryCheckpoint::default(),
+        None,
+    ))
+    .unwrap();
+    assert!(first.done);
+    // A session approved after a rotation holds a wrap of the current epoch.
+    let key_one = epoch_key(&fixture, &fixture.a, first.epoch);
+    let session = approve_session(&fixture, &fixture.a, first.epoch, &key_one, 3600);
+    let transport_s = fixture.transport(&session);
+    let epochs = futures_executor::block_on(transport_s.epochs()).unwrap();
+    let ring = keyring_from_epochs(&session.wrapping, fixture.key.clone(), &epochs).unwrap();
+    assert_eq!(ring.current_epoch(), first.epoch);
+
+    fixture
+        .server
+        .store()
+        .revoke_device_in_vault(fixture.vault, session.id)
+        .unwrap();
+    assert!(
+        futures_executor::block_on(transport_a.epochs())
+            .unwrap()
+            .rotation_due
+    );
+    assert!(futures_executor::block_on(transport_s.epochs()).is_err());
+
+    let second = futures_executor::block_on(shared::rotate(
+        &transport_a,
+        fixture.vault,
+        &fixture.a.wrapping,
+        fixture.key.clone(),
+        &MemoryCheckpoint::default(),
+        None,
+    ))
+    .unwrap();
+    assert!(second.done);
+    assert_ne!(second.epoch, first.epoch);
+    assert!(
+        !futures_executor::block_on(transport_a.epochs())
+            .unwrap()
+            .rotation_due
+    );
+
+    let heads = fixture.server.store().heads(fixture.vault).unwrap();
+    assert_eq!(heads.heads.len(), 2);
+    assert!(
+        heads
+            .heads
+            .iter()
+            .all(|head| head.version.key_epoch == second.epoch)
+    );
+    let mut expected = fixture.notes.clone();
+    expected.sort();
+    assert_eq!(read_all_notes(&fixture, &fixture.a), expected);
+    assert_eq!(read_all_notes(&fixture, &fixture.b), expected);
+    assert_eq!(read_all_notes(&fixture, &fixture.c), expected);
+
+    // The ended session has no wrap for the new epoch, and another device's
+    // wrap does not open with the session's key.
+    let session_epochs = fixture
+        .server
+        .store()
+        .epochs_for(fixture.vault, session.id)
+        .unwrap();
+    let new_for_session = session_epochs
+        .epochs
+        .iter()
+        .find(|info| info.epoch == second.epoch)
+        .unwrap();
+    assert!(new_for_session.wrapped.is_none());
+    let b_epochs = fixture
+        .server
+        .store()
+        .epochs_for(fixture.vault, fixture.b.id)
+        .unwrap();
+    let b_wrap = b_epochs
+        .epochs
+        .iter()
+        .find(|info| info.epoch == second.epoch)
+        .unwrap()
+        .wrapped
+        .as_deref()
+        .unwrap();
+    assert!(session.wrapping.unwrap(b_wrap, second.epoch).is_err());
+}
+
+/// A web session may read and sync, but the rotation's device-list and epoch
+/// publish routes refuse it: it fails before any epoch is published.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_web_session_cannot_start_a_rotation() {
+    let fixture = Fixture::new(1).await;
+    let transport_a = fixture.transport(&fixture.a);
+    let first = futures_executor::block_on(shared::rotate(
+        &transport_a,
+        fixture.vault,
+        &fixture.a.wrapping,
+        fixture.key.clone(),
+        &MemoryCheckpoint::default(),
+        None,
+    ))
+    .unwrap();
+    let key_one = epoch_key(&fixture, &fixture.a, first.epoch);
+    let session = approve_session(&fixture, &fixture.a, first.epoch, &key_one, 3600);
+    let transport_s = fixture.transport(&session);
+    let error = futures_executor::block_on(shared::rotate_fresh(
+        &transport_s,
+        fixture.vault,
+        &session.wrapping,
+        fixture.key.clone(),
+        &MemoryCheckpoint::default(),
+        None,
+    ))
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("HTTP 403 forbidden_for_session"),
+        "{error}"
+    );
+    let epochs = fixture
+        .server
+        .store()
+        .epochs_for(fixture.vault, fixture.a.id)
+        .unwrap();
+    assert_eq!(epochs.epochs.len(), 1);
+}
+
+/// A fresh rotation right after a completed one is refused by the publish
+/// interval. Its checkpoint stays behind, and a later call resumes that same
+/// epoch rather than starting another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rate_limited_fresh_rotation_leaves_a_checkpoint_that_resumes() {
+    let fixture = Fixture::new(2).await;
+    let transport_a = fixture.transport(&fixture.a);
+    let checkpoint = MemoryCheckpoint::default();
+    let first = futures_executor::block_on(shared::rotate_fresh(
+        &transport_a,
+        fixture.vault,
+        &fixture.a.wrapping,
+        fixture.key.clone(),
+        &checkpoint,
+        None,
+    ))
+    .unwrap();
+    assert!(first.done);
+
+    fixture
+        .server
+        .set_epoch_min_interval(Duration::from_secs(300));
+    let error = futures_executor::block_on(shared::rotate_fresh(
+        &transport_a,
+        fixture.vault,
+        &fixture.a.wrapping,
+        fixture.key.clone(),
+        &checkpoint,
+        None,
+    ))
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("HTTP 429 epoch_rate_limited"),
+        "{error}"
+    );
+    let saved = futures_executor::block_on(checkpoint.load_checkpoint())
+        .unwrap()
+        .expect("the refused rotation saved its checkpoint");
+    assert!(shared::checkpoint_pending(&saved));
+    let pending_epoch = serde_json::from_slice::<shared::RotationCheckpoint>(&saved)
+        .unwrap()
+        .epoch;
+    assert_ne!(pending_epoch, first.epoch);
+
+    fixture.server.set_epoch_min_interval(Duration::ZERO);
+    let resumed = futures_executor::block_on(shared::rotate(
+        &transport_a,
+        fixture.vault,
+        &fixture.a.wrapping,
+        fixture.key.clone(),
+        &checkpoint,
+        None,
+    ))
+    .unwrap();
+    assert!(resumed.done);
+    assert_eq!(resumed.epoch, pending_epoch);
+    let heads = fixture.server.store().heads(fixture.vault).unwrap();
+    assert!(
+        heads
+            .heads
+            .iter()
+            .all(|head| head.version.key_epoch == pending_epoch)
+    );
+    let mut expected = fixture.notes.clone();
+    expected.sort();
+    assert_eq!(read_all_notes(&fixture, &fixture.b), expected);
 }
