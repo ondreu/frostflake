@@ -23,7 +23,7 @@ use crate::{
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct SkippedNote {
     pub path: String,
-    /// `out_of_write_scope`, `combining_mark`, `frontmatter_unsupported`, or
+    /// `out_of_write_scope`, `frontmatter_unsupported`, or
     /// `unexpected_result`.
     pub reason: String,
 }

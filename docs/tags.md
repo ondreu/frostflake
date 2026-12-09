@@ -38,8 +38,10 @@ A tag that normalizes to the empty string is no tag.
 
 A segment is the text between two `/`, after normalization. It is never
 empty, and any character the source allows may appear in it. Inline tags
-allow letters, digits, `_`, `-`, and `/` (the pkm-syntax rule). Frontmatter
-allows any text. Every proper prefix of segments is an ancestor:
+allow letters, digits, `_`, `-`, `/`, and Unicode combining marks after a tag
+character (the pkm-syntax rule). A tag needs a letter or `_`, or a `/`; a bare
+number and a hyphen-only numeric date are not tags. Frontmatter allows any
+text. Every proper prefix of segments is an ancestor:
 `a/b/c` has the ancestors `a/b` and `a`. An ancestor exists in the tree even
 when no note carries it directly.
 
@@ -62,8 +64,8 @@ not filter by tag.
 | `#a//b` | `a/b`, for the same reason. A rename replaces only the matched prefix: renaming `a` to `q` gives `#q//b`. |
 | `tags: [a/]`, `[/b]` | `a`, `b`. |
 | `#Project`, `#PROJECT` | Both are `project`. The tree shows the normalized name. A rename writes the target exactly as typed. |
-| NFC `#café` and NFD `#café` | Frontmatter: both are `café`. Inline NFD: the tree stops before the combining mark and reads `cafe` (see *Blocked*). A rename skips such a note rather than splitting the character. |
-| `#2026/12` | Not a tag inline: the tree refuses tags made only of digits and `/` (see *Blocked*). In frontmatter, `2026/12` is a tag. `#123` and `tags: [123]` are not tags. `#a/1` and `#2026/q4` are tags. |
+| NFC `#café` and NFD `#café` | Both read as `café`. The tree keeps the combining mark, normalization composes it, and a rename rewrites only the tag bytes; NFD text outside the tag stays byte for byte. |
+| `#2026/12` | A tag inline because of the `/`; `#123`, `#2026`, and `#2026-12-07` are not tags. `#12/a` and `#a/2026` are tags. In frontmatter, `2026/12` is a tag. |
 | `#a.b`, `#a:b`, `#a,b` | `a`, followed by text (tree rule). |
 | `[#tag](url)` | The link text holds a tag and the target does not. A rename changes the text only. |
 | `[[Note#tag]]`, `[x](n.md#tag)`, `http://x/#tag` | Not tags. |
@@ -178,18 +180,48 @@ finishes the remaining notes and changes nothing twice.
 - **Recovery test mode refuses `rename_tag`** (`rename_tag_unavailable`), as
   it refuses moves, because a multi-note write has no single recovery ID.
 
+### Obsidian tag findings (December 9, 2026)
+
+- **Numeric nested tags.** Obsidian's Help lists letters, numbers, `_`, `-`,
+  `/`, and Unicode characters, then says a tag must contain at least one
+  non-numerical character; `#1984` is invalid and `#y1984` is valid
+  ([Tags](https://help.obsidian.md/tags)). A forum report says purely numeric
+  tags are not supported, then demonstrates that nested numeric dates work:
+  "I am using numerical tags for dates and it works great e.g.
+  #2022/02/28" ([Numbers not handled in
+  tags](https://forum.obsidian.md/t/numbers-not-handled-in-tags-only-when-tag-starts-with-numbers/583)).
+  The same thread's earlier answers explain the workaround `#Date/2021/3/16`,
+  and another says numbers are allowed "as long as the tag is not purely
+  numeric" ([tag with a
+  space](https://forum.obsidian.md/t/how-do-i-create-a-tag-that-has-a-space/21801)).
+  This is why the implementation accepts `#2026/12` (the slash is the
+  non-numeric character) and `#12/a` / `#a/2026` (they contain a letter), but
+  not `#2026` or a hyphen-only `#2026-12-07`. There is no separate forum
+  example for the two mixed forms; they follow the documented
+  "at least one non-numerical character" rule.
+- **Combining marks.** Unicode tags are documented generally, and Obsidian
+  already stores NFC names and links. This change keeps an NFD combining mark
+  in the tag stride and normalizes it with the existing NFC rule, so NFD and
+  NFC are one tag. The byte-preservation test covers NFD text outside the
+  tag.
+- **Emoji.** Obsidian's current Help explicitly includes "commonly accepted
+  Unicode characters, including emojis and other symbols" in the tag format
+  ([Tags](https://help.obsidian.md/tags)). Forum reports show emoji tags
+  appearing in the tag pane, with some click/search problems attributed to
+  the Emoji Toolbar plugin, not the tag parser
+  ([emoji tags in reading
+  mode](https://forum.obsidian.md/t/tags-with-emoticons-not-work-in-reading-mode/46493),
+  [metadata emoji
+  tags](https://forum.obsidian.md/t/metadata-emoji-tags-dissapear-from-the-html-when-not-in-active-line/80483)).
+  `pkm-syntax` still ends an inline tag at the first emoji, as recorded in the
+  edge table; changing that is left to the user's decision.
+
 ### Blocked / needs follow-up (pkm-syntax, not edited here)
 
-- `#2026/12` is not a tag inline, because the tree requires a character other
-  than digits and `/`. Recommendation: accept it when it contains `/`, as
-  Obsidian does, and verify that against Obsidian first.
-- An NFD combining mark ends an inline tag (`#café` reads as `cafe`).
-  Recommendation: accept combining marks (Unicode `M*`) inside tags. Until
-  then, `rename_tag` skips such notes (`combining_mark`).
 - `$$` that opens mid-line and spans lines is not math in the tree.
   Recommendation: decide with the Obsidian behaviour in mind.
-- Emoji end an inline tag. Obsidian allows some emoji in tags. Needs a
-  decision.
+- Emoji end an inline tag. Obsidian's Help allows emoji in tags; the code was
+  deliberately not changed in this slice. Needs a user decision.
 
 ### Blocked / needs follow-up (web module size cap)
 
