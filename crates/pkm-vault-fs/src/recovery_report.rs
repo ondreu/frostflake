@@ -141,7 +141,7 @@ impl Vault {
         _reason: Option<&str>,
     ) -> Result<PruneReport, VaultError> {
         crate::audit::valid_reason(_reason)?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(store) = &self.recovery {
             let _guard = crate::SAVE_LOCK
                 .lock()
@@ -165,9 +165,9 @@ impl Vault {
             )
             .into()),
             (None, Some(_state)) => {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 return Self::open_with_recovery(root, _state);
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(any(target_os = "linux", windows)))]
                 return Err(VaultError::RecoveryUnavailable);
             }
             (Some(state), None) => Self::open_with_batch_state(root, state),
@@ -176,17 +176,17 @@ impl Vault {
     }
 
     pub fn can_recover(&self) -> bool {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
             self.recovery.is_some()
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         false
     }
 
     /// Lists saved versions without changing the note or recovery records.
     pub fn recovery_reports(&self) -> Result<Vec<RecoveryReport>, VaultError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(store) = &self.recovery {
             let _guard = self.batch_store.as_ref().unwrap().lock_for_reading()?;
             return store.reports(self);
@@ -203,7 +203,7 @@ impl Vault {
     }
 
     pub fn recovery_report(&self, _id: &str) -> Result<RecoveryReport, VaultError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(store) = &self.recovery {
             let _guard = self.batch_store.as_ref().unwrap().lock_for_reading()?;
             return store.report(self, _id)?.ok_or(VaultError::RecoveryNotFound);
@@ -217,7 +217,7 @@ impl Vault {
         _id: &str,
         _review_revision: &str,
     ) -> Result<RecoveryReport, VaultError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(store) = &self.recovery {
             let _guard = self.batch_store.as_ref().unwrap().lock()?;
             return store.acknowledge(self, _id, _review_revision);

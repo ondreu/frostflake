@@ -347,7 +347,7 @@ impl Vault {
         self.check_write(Path::new(from))?;
         self.check_write(Path::new(to))?;
         valid_sync_path(to)?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if self.recovery.is_some() {
             return Err(VaultError::MoveUnavailable);
         }
@@ -386,7 +386,7 @@ impl Vault {
     /// Deletes a note whose revision is still `expected`.
     pub fn sync_delete(&self, path: &str, expected: Revision) -> Result<(), VaultError> {
         self.check_write(Path::new(path))?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if self.recovery.is_some() {
             return Err(VaultError::MoveUnavailable);
         }
