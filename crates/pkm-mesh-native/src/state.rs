@@ -113,6 +113,21 @@ impl Save for Log {
     }
 }
 
+/// Opens the log for appending. On Windows an append-only handle has no
+/// write-data access, so `set_len` (cutting a torn record) and the flush
+/// would be refused: the log is opened for writing at its end instead. Only
+/// the owner of the state folder writes it.
+fn open_log(path: &Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        let mut file = OpenOptions::new().write(true).open(path)?;
+        io::Seek::seek(&mut file, io::SeekFrom::End(0))?;
+        Ok(file)
+    }
+    #[cfg(not(windows))]
+    OpenOptions::new().append(true).open(path)
+}
+
 fn private_folder(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -201,7 +216,7 @@ impl MeshState {
         create_private(&dir.join(KEY), &device.key.secret())?;
         create_private(&dir.join(LOG), &[])?;
         sync_folder(dir)?;
-        let file = OpenOptions::new().append(true).open(dir.join(LOG))?;
+        let file = open_log(&dir.join(LOG))?;
         let mut state = Self {
             dir: dir.to_owned(),
             _owner: owner,
@@ -223,10 +238,13 @@ impl MeshState {
         let key = Arc::new(DeviceKey::from_secret(secret));
         let bytes = fs::read(dir.join(LOG))?;
         let (device, kept) = Device::open(key, &bytes).map_err(StateError::Open)?;
-        let file = OpenOptions::new().append(true).open(dir.join(LOG))?;
+        let file = open_log(&dir.join(LOG))?;
         if kept < bytes.len() {
             file.set_len(kept as u64)?;
             file.sync_all()?;
+            // A handle that is not append-only writes at its position.
+            #[cfg(windows)]
+            io::Seek::seek(&mut &file, io::SeekFrom::End(0))?;
         }
         let applied = match fs::read(dir.join(APPLIED)) {
             Ok(bytes) => Applied::from_bytes(&bytes).unwrap_or_default(),
