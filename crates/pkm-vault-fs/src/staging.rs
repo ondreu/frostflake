@@ -4,9 +4,11 @@
 //! names it with `linkat` when it is committed. Android's SELinux policy denies
 //! `link` for app data files, so the commit fails with a permission error after
 //! the file was written. Android therefore always stages under a unique hidden
-//! name created with `create_new` and commits with `rename`. The named file is
-//! removed if it is dropped before the commit. A crash can leave a
-//! `.pkm-staging-*.tmp` file behind.
+//! name created with `create_new` and commits with `rename`. Windows stages
+//! the same way and commits with a write-through `MoveFileExW` (see
+//! `windows.rs`). The named file is removed if it is dropped before the
+//! commit. A crash can leave a `.pkm-staging-*.tmp` file behind; it is
+//! hidden, never listed or read as a note, and never taken for one.
 
 use std::{
     collections::hash_map::RandomState,
@@ -86,6 +88,13 @@ impl<'dir> StagedFile<'dir> {
                     .name
                     .take()
                     .expect("a named staged file keeps its name");
+                #[cfg(windows)]
+                let result = crate::windows::replace(
+                    named.directory,
+                    OsStr::new(&name),
+                    destination.as_ref(),
+                );
+                #[cfg(not(windows))]
                 let result = named
                     .directory
                     .rename(&name, named.directory, destination.as_ref());
@@ -164,12 +173,12 @@ thread_local! {
 
 #[cfg(test)]
 fn use_named() -> bool {
-    cfg!(target_os = "android") || FORCE_NAMED.with(std::cell::Cell::get)
+    cfg!(any(target_os = "android", windows)) || FORCE_NAMED.with(std::cell::Cell::get)
 }
 
 #[cfg(not(test))]
 fn use_named() -> bool {
-    cfg!(target_os = "android")
+    cfg!(any(target_os = "android", windows))
 }
 
 /// Uses named staging on this thread while the guard lives, as on Android.

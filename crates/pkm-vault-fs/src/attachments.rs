@@ -168,6 +168,7 @@ mod tests {
         root
     }
 
+    #[cfg(unix)]
     fn outside() -> tempfile::TempDir {
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("passwd"), "outside the vault").unwrap();

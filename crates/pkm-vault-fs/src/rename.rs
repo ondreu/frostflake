@@ -7,8 +7,9 @@ use cap_std::fs::Dir;
 /// Moves `from` in `from_dir` to `to` in `to_dir`, failing with
 /// `AlreadyExists` when the target exists. On Linux this is one
 /// `renameat2(RENAME_NOREPLACE)`; on macOS and iOS one
-/// `renameatx_np(RENAME_EXCL)`. Elsewhere (Windows, or a filesystem without
-/// the flag) it links the target and then
+/// `renameatx_np(RENAME_EXCL)`; on Windows one write-through `MoveFileExW`
+/// without `MOVEFILE_REPLACE_EXISTING`. Elsewhere (a filesystem without the
+/// flag) it links the target and then
 /// removes the source, so the target is never overwritten but a crash can
 /// leave both names; the caller's audit intent records which move it was.
 pub(crate) fn rename_no_replace(
@@ -29,8 +30,15 @@ pub(crate) fn rename_no_replace(
             Err(error) => return Err(error.into()),
         }
     }
-    from_dir.hard_link(from, to_dir, to)?;
-    from_dir.remove_file(from)
+    #[cfg(windows)]
+    {
+        crate::windows::rename_no_replace(from_dir, from, to_dir, to)
+    }
+    #[cfg(not(windows))]
+    {
+        from_dir.hard_link(from, to_dir, to)?;
+        from_dir.remove_file(from)
+    }
 }
 
 #[cfg(test)]
