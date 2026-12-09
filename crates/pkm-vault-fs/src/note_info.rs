@@ -48,15 +48,6 @@ pub struct NoteRange {
 pub(crate) use pkm_retrieval::links::{LinkResolver, join};
 
 impl Vault {
-    fn note_paths(&self) -> Result<Vec<String>, VaultError> {
-        let mut paths = Vec::new();
-        visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
-            paths.push(path.to_owned());
-            Ok(())
-        })?;
-        Ok(paths)
-    }
-
     /// Frontmatter, tags, and outgoing links of a note, with each link
     /// resolved against the current vault.
     pub fn note_metadata(&self, path: &str) -> Result<NoteMetadata, VaultError> {
