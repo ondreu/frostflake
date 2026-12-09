@@ -8,6 +8,7 @@ import type { Core, EditResult } from "./core.ts";
 import type { EditRequest, NoteStore, StoredNote } from "./storage.ts";
 import { WebSync, type SyncRunner, type SyncStatus, type Timing, TIMING } from "./sync.ts";
 import { SearchIndexWorker } from "./search-index.ts";
+import { readIndexNotes } from "./index-batch.ts";
 import type { SessionGrant, ServerWorkerMessage, ServerWorkerRequest } from "./server-worker.ts";
 import type { SearchPage } from "../../../packages/ui/src/host.ts";
 import {
@@ -291,7 +292,7 @@ export class ServerSession {
       this.indexQueue.set(path, kind);
       this.indexing ??= this.feedIndex();
     }
-    if (this.state.kind === "bootstrapping") {
+    if (this.state.kind === "bootstrapping" && (this.received === this.expected || this.received % 25 === 0)) {
       this.set({ kind: "bootstrapping", received: this.received, expected: this.expected });
     }
   }
@@ -304,18 +305,7 @@ export class ServerSession {
         for (const [path] of batch) this.indexQueue.delete(path);
         const removed = batch.filter(([, kind]) => kind === "remove").map(([path]) => path);
         if (removed.length) await this.index.remove(removed);
-        const notes = [];
-        for (const [path, kind] of batch) {
-          if (kind !== "write") continue;
-          const note = await this.store.read(path).catch(() => null);
-          if (!note) continue;
-          try {
-            const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(note.bytes);
-            notes.push({ path, source, revision: note.revision });
-          } catch {
-            // Not UTF-8: native search skips it too.
-          }
-        }
+        const notes = await readIndexNotes(this.store, batch);
         if (notes.length) await this.index.upsert(notes);
       }
     } catch {
