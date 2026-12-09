@@ -852,6 +852,52 @@ that the request is a web session (`MemberStatus::Approve { session: true }`).
     of December 8) travels in the grant, at most 4 KiB, and the page receives
     it; applying it to the shared UI waits for the redesign's settings model.
 
+### Attachments on open: design (not built)
+
+Attachments still arrive with the bootstrap (decision 7). A server-mode-only
+lazy fetch in the worker cannot be built without the engine, checked on
+December 9 against `crates/pkm-sync/src/engine.rs` as of 11e9477:
+
+- `Engine::apply` calls `content()` for every pulled head before it writes the
+  replica, and `content()` downloads, decrypts, and checks the bytes against
+  the metadata's revision. The worker only sees the finished write, so the
+  download has already happened; a wrapping transport cannot hand the engine
+  a placeholder, because the content is authenticated and revision-checked.
+- If the worker dropped the body or stored a placeholder instead, the next
+  `scan` would read the placeholder's revision as a local edit and push it
+  (data loss on every device), or read the missing file as a local delete.
+  The `oversized()` exemption only covers `scan`; `apply` still downloads.
+
+The design for the engine change, for its own reviewed pass after the linear
+first pull lands:
+
+1. `FileState` gains `materialized: bool` (default true) and keeps the head's
+   content reference (blobs, epoch, or the inherited source) for a file that
+   is known but not downloaded.
+2. `Engine` gains an option `lazy: fn(&Metadata) -> bool`, set only by web
+   server mode (attachments: any path that is not `.md`, `.base`, or
+   `.canvas`). In `apply`, a lazy file with no local bytes and no tracked
+   occupant records its `FileState` with the metadata's revision and
+   `materialized: false` and skips `content()`. A remote update of a lazy file
+   only replaces the stored reference.
+3. `scan` treats a non-materialized file that is absent from the replica as
+   unchanged, never as a delete or a rename source.
+4. `Engine::materialize(path)` fetches the stored reference, opens and checks
+   it against the revision, writes it with `expected: None`, and marks the
+   file materialized. The page's `objectUrl(path)` calls it through the
+   worker on open. A local delete or rename of a lazy file is an explicit
+   engine call that needs no bytes (a tombstone, or a metadata-only version
+   with `Content::Inherit`).
+5. The memory estimate (decision 8) then counts note bytes only, plus the
+   attachments actually opened; `objectUrl` refuses an attachment that would
+   pass the budget.
+
+Tests for that change: a session opens a vault with a 70 KB attachment and
+fetches no attachment blob until `objectUrl`; the attachment then matches byte
+for byte; a native device's update of an unopened attachment is not pulled; a
+session that never opens it pushes nothing for it, and the laptop keeps it;
+deleting it unopened reaches the laptop as a delete.
+
 ### Blocked
 
 - **Start time grows quadratically with the vault (engine, every client).**
