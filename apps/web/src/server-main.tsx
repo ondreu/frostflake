@@ -181,6 +181,7 @@ function App() {
   switch (state.kind) {
     case "login": return <Login problemText={state.problem} />;
     case "pairing": return <p data-testid="server-pairing">{COPY.enterCode}</p>;
+    case "extending": return <p data-testid="server-extending">{COPY.enterCode}</p>;
     case "estimating": return <p data-testid="server-estimating">Checking the vault size…</p>;
     case "too_large": return <p role="alert" data-testid="server-too-large">{COPY.tooLarge}</p>;
     case "bootstrapping":
@@ -205,6 +206,7 @@ Object.assign(window, {
     grant: () => (session.grant ? { device_id: session.grant.device_id, expires_at: session.grant.expires_at,
       read_only: session.grant.read_only } : null),
     start: (address: string, code: string) => session.start(address, code),
+    extend: (address: string, code: string) => session.extend(address, code),
     logout: (force = false) => session.logout(force),
     discard: () => session.discard(),
     retryNow: () => session.retryNow(),

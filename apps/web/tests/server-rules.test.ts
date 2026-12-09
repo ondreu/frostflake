@@ -1,6 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GIB, HARD_CEILING, classifyError, estimatePeak, memoryBudget } from "../src/server-rules.ts";
+import { GIB, HARD_CEILING, canExtend, classifyError, estimatePeak, memoryBudget, type ServerState } from "../src/server-rules.ts";
+
+const ready: ServerState = {
+  kind: "ready", expiresAt: 0, secondsLeft: 60, warning: null, save: "saved", connection: "online",
+  readOnly: false, searchReady: true, lastError: null,
+};
+
+test("a session can be extended from ready, and from expired only while unsent edits are held", () => {
+  assert.equal(canExtend(ready, true), true);
+  assert.equal(canExtend(ready, false), false, "a wiped tab cannot be extended");
+  assert.equal(canExtend({ kind: "expired", pending: ["Plain.md"] }, true), true);
+  assert.equal(canExtend({ kind: "expired", pending: [] }, true), false, "expiry without edits wipes the tab");
+  assert.equal(canExtend({ kind: "expired", pending: ["Plain.md"] }, false), false);
+  assert.equal(canExtend({ kind: "removed", pending: ["Plain.md"] }, true), false, "a removed session cannot be extended");
+  assert.equal(canExtend({ kind: "extending", pending: [] }, true), false, "an extension is not extended again");
+  assert.equal(canExtend({ kind: "logged_out", revoked: true }, true), false);
+});
 
 test("the memory budget is 1.5 GiB or half the device memory, never above 2 GiB, and a hook only lowers it", () => {
   assert.equal(memoryBudget(undefined), 1.5 * GIB);

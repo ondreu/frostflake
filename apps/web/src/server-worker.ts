@@ -20,6 +20,7 @@ export type SessionGrant = {
 
 export type ServerWorkerRequest =
   | { id: number; op: "pair"; address: string; code: string; name: string }
+  | { id: number; op: "extend"; address: string; code: string; name: string }
   | { id: number; op: "estimate" }
   | { id: number; op: "round"; nowMs: number }
   | { id: number; op: "wait"; after: number; seconds: number }
@@ -49,6 +50,10 @@ let settingsJson: string | null = null;
 let vault: MemoryStore | null = null;
 let state: MemorySyncState | null = null;
 let runner: SyncRunner | null = null;
+/** Every token and key this worker has ever held; errors are redacted against all of them. */
+const held = new Set<string>();
+/** Sync rounds and waits in progress; an extension waits for them to finish. */
+const inflight = new Set<Promise<unknown>>();
 
 const DEVICE = "Web session";
 
@@ -56,8 +61,26 @@ function post(message: ServerWorkerMessage) {
   self.postMessage(message);
 }
 
+function remember(...values: string[]) {
+  for (const value of values) if (value) held.add(value);
+}
+
 function redact(message: string): string {
-  return secrets ? message.split(secrets.token).join("[token]").split(secrets.key).join("[key]") : message;
+  let text = message;
+  for (const value of held) text = text.split(value).join("[redacted]");
+  return text;
+}
+
+function track<T>(work: Promise<T>): Promise<T> {
+  inflight.add(work);
+  const done = () => inflight.delete(work);
+  work.then(done, done);
+  return work;
+}
+
+function engine(): [MemoryStore, MemorySyncState] {
+  if (!vault || !state) throw new Error("No session is open.");
+  return [vault, state];
 }
 
 function errorMessage(error: unknown): string {
@@ -102,9 +125,10 @@ function requireVault(): MemoryStore {
   return vault;
 }
 
-async function pair(address: string, code: string, name: string): Promise<SessionGrant> {
-  if (secrets) throw new Error("A session is already open in this tab.");
+/** Pairs a new web-session device and returns its credentials; installs nothing. */
+async function pairing(address: string, code: string, name: string): Promise<{ secrets: Secrets; grant: SessionGrant }> {
   const wrapping = newWrappingKey();
+  remember(wrapping);
   const session = SetupSession.joinSession(address, code, name, wrappingPublic(wrapping));
   const server = address.includes("/v1/pairing/") ? address.slice(0, address.indexOf("/v1/pairing/")) : address;
   let done: Record<string, unknown>;
@@ -119,33 +143,82 @@ async function pair(address: string, code: string, name: string): Promise<Sessio
   }
   const grant = done.session as { device_id: string; expires_at: number; read_only: boolean; bootstrap: string | null } | null;
   if (done.kind !== "done" || !grant) throw new Error("The pairing did not finish.");
-  secrets = {
+  const credentials: Secrets = {
     server: String(done.server), vault_id: String(done.vault_id), device: DEVICE,
     token: String(done.token), key: String(done.key), wrapping,
   };
-  settingsJson = JSON.stringify(secrets);
+  remember(credentials.token, credentials.key);
+  return {
+    secrets: credentials,
+    grant: {
+      server: credentials.server, vault_id: credentials.vault_id, device_id: grant.device_id,
+      expires_at: grant.expires_at, read_only: grant.read_only, bootstrap: grant.bootstrap ?? null,
+    },
+  };
+}
+
+/** Makes these credentials the session's. The vault and the sync state are not touched. */
+function install(next: Secrets) {
+  const [store, sync] = engine();
+  remember(next.token, next.key, next.wrapping);
+  secrets = next;
+  settingsJson = JSON.stringify(next);
+  runner = localRunner(syncHost(store, sync, null));
+}
+
+async function pair(address: string, code: string, name: string): Promise<SessionGrant> {
+  if (secrets) throw new Error("A session is already open in this tab.");
+  const paired = await pairing(address, code, name);
   vault = new MemoryStore("server-session");
   state = new MemorySyncState();
   vault.onChange((event) => post({ event: "change", ...event }));
-  runner = localRunner(syncHost(vault, state, null));
-  return {
-    server: secrets.server, vault_id: secrets.vault_id, device_id: grant.device_id,
-    expires_at: grant.expires_at, read_only: grant.read_only, bootstrap: grant.bootstrap ?? null,
-  };
+  install(paired.secrets);
+  return paired.grant;
+}
+
+/**
+ * Pairs a new device for the open session, keeps the vault and the sync state,
+ * and revokes the old device. Unsent edits stay in the sync state and push
+ * under the new token as ordinary successors of their base.
+ */
+async function extend(address: string, code: string, name: string): Promise<{ grant: SessionGrant; revokedOld: boolean }> {
+  engine();
+  const current = secrets;
+  if (!current) throw new Error("No session is open.");
+  // The page has stopped its sync; a round already in a long poll finishes on the old token first.
+  while (inflight.size > 0) await Promise.allSettled([...inflight]);
+  const paired = await pairing(address, code, name);
+  if (paired.grant.vault_id !== current.vault_id) {
+    await revoke(paired.secrets);
+    throw new Error("The approval is for a different vault.");
+  }
+  if (!secrets) {
+    // The tab was wiped while the approval was pending.
+    await revoke(paired.secrets);
+    throw new Error("The session ended.");
+  }
+  install(paired.secrets);
+  const revokedOld = await revoke(current);
+  return { grant: paired.grant, revokedOld };
+}
+
+/** Ends one device on the server with its own token. False when the server did not confirm. */
+async function revoke(credentials: Secrets): Promise<boolean> {
+  try {
+    const response = await fetch(`${credentials.server.replace(/\/$/, "")}/v1/vaults/${credentials.vault_id}/devices/self`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${credentials.token}` },
+      cache: "no-store", credentials: "omit", redirect: "error",
+    });
+    return response.status === 204 || response.status === 404 || response.status === 401;
+  } catch {
+    return false;
+  }
 }
 
 /** Revokes this session on the server. A failure still lets the page wipe. */
 async function logout(): Promise<{ revoked: boolean }> {
   if (!secrets) return { revoked: false };
-  try {
-    const response = await fetch(`${secrets.server.replace(/\/$/, "")}/v1/vaults/${secrets.vault_id}/devices/self`, {
-      method: "DELETE", headers: { Authorization: `Bearer ${secrets.token}` },
-      cache: "no-store", credentials: "omit", redirect: "error",
-    });
-    return { revoked: response.status === 204 || response.status === 404 || response.status === 401 };
-  } catch {
-    return { revoked: false };
-  }
+  return { revoked: await revoke(secrets) };
 }
 
 function wipe() {
@@ -163,17 +236,18 @@ async function handle(request: ServerWorkerRequest): Promise<unknown> {
   await ready;
   switch (request.op) {
     case "pair": return pair(request.address, request.code, request.name);
+    case "extend": return extend(request.address, request.code, request.name);
     case "estimate": {
       if (!settingsJson || !vault || !state) throw new Error("No session is open.");
       return JSON.parse(await estimateVault(settingsJson, syncHost(vault, state, null)));
     }
     case "round": {
       if (!runner || !settingsJson) throw new Error("No session is open.");
-      return runner.round(settingsJson, request.nowMs);
+      return track(runner.round(settingsJson, request.nowMs));
     }
     case "wait": {
       if (!runner || !settingsJson) throw new Error("No session is open.");
-      return runner.wait(settingsJson, request.after, request.seconds);
+      return track(runner.wait(settingsJson, request.after, request.seconds));
     }
     case "list": return requireVault().list();
     case "files": return requireVault().files();
