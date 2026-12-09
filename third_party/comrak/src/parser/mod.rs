@@ -649,7 +649,13 @@ where
             } else {
                 self.inline_comment = None;
                 let lazy_callout = self.lazy_callout_candidate(all_matched);
-                self.open_new_blocks(&mut container, line, all_matched, lazy_callout.is_some(), rest);
+                self.open_new_blocks(
+                    &mut container,
+                    line,
+                    all_matched,
+                    lazy_callout.is_some(),
+                    rest,
+                );
                 self.add_text_to_container(container, line, lazy_callout);
             }
 
