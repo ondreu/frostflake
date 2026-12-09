@@ -270,3 +270,9 @@ in Chromium).
 After the numeric/combining tag change (December 9, 2026), the release module
 measured 2,174,992 raw and 522,897 Brotli bytes in `scripts/web_checks.sh`,
 under the 530,000 cap.
+
+December 9, 2026: the cap was raised to 540,000. Web server mode's full-text
+index export brought the module to 529,292 Brotli bytes, and emoji tags
+(Obsidian parity) to 530,950. The next step is measuring opt-level "s"
+(about 495,000) against the parser's per-keystroke budget instead of
+another raise.

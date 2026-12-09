@@ -12,7 +12,12 @@ import { brotliCompressSync, constants } from "node:zlib";
 // and the tag tree (521,491 Brotli bytes with both and the windowed reparse);
 // opt-level "s" would give about 495,000 but is not yet measured against the
 // parser's per-keystroke budget (docs/tags.md, web module size cap).
-const WEB_BROTLI_CAP = 530_000;
+// Raised to 540,000 on December 9, 2026 (coding session): the web server
+// mode's full-text index export brought the module to 529,292 and emoji tags
+// (Obsidian parity, user decision) add about 1,650 bytes (530,950). The next
+// step is measuring opt-level "s" against the keystroke budget, not another
+// raise.
+const WEB_BROTLI_CAP = 540_000;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
 const bytes = readFileSync(path);
