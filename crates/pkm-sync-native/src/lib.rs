@@ -22,7 +22,7 @@ pub mod config;
 pub mod rotation;
 pub mod service;
 pub mod setup;
-pub mod wrapping;
+pub use pkm_sync_keys::wrapping;
 
 pub use config::SyncConfig;
 pub use service::{SyncService, SyncStatus};

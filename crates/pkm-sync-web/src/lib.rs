@@ -19,7 +19,7 @@ use pkm_sync::{
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
-mod wrapping;
+use pkm_sync_keys::wrapping;
 
 #[wasm_bindgen(typescript_custom_section)]
 const HOST: &str = r#"
