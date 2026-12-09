@@ -178,6 +178,9 @@ properties. Each type has a base listing its objects, created from the
 settings and kept as a `.base` file in the vault, so it is visible in the file
 explorer and in Obsidian.
 
+The core design — where definitions live, the schema, creation, base
+generation, and errors — is in [objects.md](objects.md).
+
 ### Settings
 
 Categories: Appearance, Editor, Vault, Objects, Inbox, Tasks, Daily notes,
