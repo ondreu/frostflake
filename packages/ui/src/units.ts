@@ -230,6 +230,8 @@ export type Inline =
   | { t: "strong" | "em" | "del" | "mark"; children: Inline[]; start: number; end: number }
   | { t: "link"; href: string; children: Inline[]; start: number; end: number }
   | { t: "wikilink"; target: string; label: string; start: number; end: number }
+  | { t: "embed"; target: string; label: string; width?: number; height?: number; start: number; end: number }
+  | { t: "image"; src: string; alt: string; start: number; end: number }
   | { t: "tag"; tag: string; start: number; end: number }
   | { t: "field"; key: string; value: string; start: number; end: number }
   | { t: "comment"; text: string; start: number; end: number }

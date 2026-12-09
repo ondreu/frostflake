@@ -574,6 +574,9 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
             </button>
           );
         }
+        // Temporary: minimal rendering until the embed and image views land.
+        case "embed": return <span key={index} className="wikilink">!{node.label}</span>;
+        case "image": return <span key={index} className="link-local" title={node.src}>{node.alt}</span>;
         case "link": {
           const href = safeHref(node.href);
           return href

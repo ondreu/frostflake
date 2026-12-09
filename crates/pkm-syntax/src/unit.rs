@@ -54,6 +54,26 @@ pub enum Inline {
         start: usize,
         end: usize,
     },
+    /// `![[target]]`, `![[target|label]]`, `![[target|300]]`, `![[target|300x200]]`,
+    /// `![[target|alt|300]]`. `start` is the `!`.
+    Embed {
+        target: String,
+        label: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        width: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        height: Option<u32>,
+        start: usize,
+        end: usize,
+    },
+    /// `![alt](src "title")`: `src` is the node's link detail, `alt` the plain
+    /// text of its children.
+    Image {
+        src: String,
+        alt: String,
+        start: usize,
+        end: usize,
+    },
     Tag {
         tag: String,
         start: usize,
@@ -155,6 +175,7 @@ fn is_token(kind: Kind) -> bool {
             | Kind::Strikethrough
             | Kind::Highlight
             | Kind::Link
+            | Kind::Image
             | Kind::Wikilink
             | Kind::Embed
             | Kind::Tag
@@ -212,13 +233,24 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
             start,
             end,
         }),
-        Kind::Wikilink | Kind::Embed => {
-            if tree.kind(id) == Kind::Embed {
-                push_text(out, "!", start, start + 1);
-            }
+        Kind::Embed => {
             let inner = raw
                 .strip_prefix("![[")
-                .or_else(|| raw.strip_prefix("[["))
+                .and_then(|inner| inner.strip_suffix("]]"))
+                .unwrap_or(raw);
+            let embed = parse_embed(inner);
+            out.push(Inline::Embed {
+                target: embed.target,
+                label: embed.label,
+                width: embed.width,
+                height: embed.height,
+                start,
+                end,
+            });
+        }
+        Kind::Wikilink => {
+            let inner = raw
+                .strip_prefix("[[")
                 .and_then(|inner| inner.strip_suffix("]]"))
                 .unwrap_or(raw);
             let (target, label) = match inner.split_once('|') {
@@ -232,6 +264,12 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
                 end,
             });
         }
+        Kind::Image => out.push(Inline::Image {
+            src: tree.detail(id).unwrap_or_default().to_owned(),
+            alt: plain_text(source, tree, id),
+            start,
+            end,
+        }),
         Kind::Tag => out.push(Inline::Tag {
             tag: raw.trim_start_matches('#').to_owned(),
             start,
@@ -262,6 +300,90 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
         Kind::InlineMath | Kind::HtmlInline => push_text(out, raw, start, end),
         _ => push_text(out, raw, start, end),
     }
+}
+
+/// The parts of an embed's inner text (between `![[` and `]]`).
+struct EmbedParts {
+    target: String,
+    label: String,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+/// Splits `target|label|300x200` as Obsidian reads it. A trailing size part
+/// is removed from the label; the parts between target and size, joined by
+/// `|`, are the label. With no label, the target is the label.
+fn parse_embed(inner: &str) -> EmbedParts {
+    let parts: Vec<&str> = inner.split('|').collect();
+    let target = parts[0].trim();
+    let (size, tail) = match parts.last() {
+        Some(last) if parts.len() >= 2 => match parse_size(last.trim()) {
+            Some(size) => (size, &parts[1..parts.len() - 1]),
+            None => ((None, None), &parts[1..]),
+        },
+        _ => ((None, None), &parts[1..]),
+    };
+    let label = if tail.is_empty() {
+        target.to_owned()
+    } else {
+        tail.iter()
+            .map(|part| part.trim())
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    EmbedParts {
+        target: target.to_owned(),
+        label,
+        width: size.0,
+        height: size.1,
+    }
+}
+
+/// `300` gives a width, `300x200` a width and a height. Zero and values above
+/// 100000 are not sizes; a part that is not a size returns `None`.
+fn parse_size(part: &str) -> Option<(Option<u32>, Option<u32>)> {
+    fn number(text: &str) -> Option<u32> {
+        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let value: u32 = text.parse().ok()?;
+        (1..=100_000).contains(&value).then_some(value)
+    }
+    match part.split_once('x') {
+        Some((width, height)) => Some((Some(number(width)?), Some(number(height)?))),
+        None => number(part).map(|width| (Some(width), None)),
+    }
+}
+
+/// The plain text of a node's children: text, code text, and the text inside
+/// emphasis and other nested spans. Breaks become spaces.
+fn plain_text(source: &str, tree: &Tree, id: NodeId) -> String {
+    let mut nodes: Vec<NodeId> = tree.children(id).collect();
+    nodes.sort_by_key(|child| tree.range(*child).start);
+    let mut out = String::new();
+    let mut at = None;
+    for child in nodes {
+        let range = tree.range(child);
+        // Source between sibling nodes is not a node of its own; keep it.
+        if let Some(previous) = at.filter(|previous| *previous < range.start) {
+            out.push_str(&source[previous..range.start]);
+        }
+        at = Some(range.end);
+        let raw = &source[range.clone()];
+        match tree.kind(child) {
+            Kind::Text | Kind::Entity | Kind::Whitespace => out.push_str(raw),
+            Kind::Escape => out.push_str(raw.strip_prefix('\\').unwrap_or(raw)),
+            // The `![` and `](src)` delimiters are not alt text.
+            Kind::LinkTail => {}
+            Kind::CodeSpan => {
+                let ticks = raw.chars().take_while(|c| *c == '`').count();
+                out.push_str(&raw[ticks..raw.len().saturating_sub(ticks)]);
+            }
+            Kind::SoftBreak | Kind::HardBreak => out.push(' '),
+            _ => out.push_str(&plain_text(source, tree, child)),
+        }
+    }
+    out.replace('\n', " ").trim().to_owned()
 }
 
 fn children(source: &str, tree: &Tree, id: NodeId) -> Vec<Inline> {
@@ -460,6 +582,8 @@ mod unit_tests {
                     | Inline::Mark { start, end, .. }
                     | Inline::Link { start, end, .. }
                     | Inline::Wikilink { start, end, .. }
+                    | Inline::Embed { start, end, .. }
+                    | Inline::Image { start, end, .. }
                     | Inline::Tag { start, end, .. }
                     | Inline::Field { start, end, .. }
                     | Inline::Comment { start, end, .. }
@@ -479,6 +603,8 @@ mod unit_tests {
                     Inline::Link { children, .. } => walk(source, children),
                     Inline::Code { .. } => assert!(source[start..end].starts_with('`')),
                     Inline::Wikilink { .. } => assert!(source[start..end].starts_with("[[")),
+                    Inline::Embed { .. } => assert!(source[start..end].starts_with("![[")),
+                    Inline::Image { .. } => assert!(source[start..end].starts_with("![")),
                     _ => {}
                 }
             }
@@ -500,5 +626,218 @@ mod unit_tests {
         assert_eq!(data.cells.len(), 2);
         assert_eq!(data.aligns, [None, None]);
         assert!(data.cells[0][1].inline.iter().any(|node| matches!(node, Inline::Text { text, .. } if text.contains("b | c") || text.contains("b \\| c"))));
+    }
+
+    /// The only inline span of a paragraph that is one span long.
+    fn only(source: &str) -> Inline {
+        let tree = parse(source);
+        let mut spans = unit_data(source, &tree, 0..source.len()).inline;
+        assert_eq!(spans.len(), 1, "{source}: {spans:?}");
+        spans.remove(0)
+    }
+
+    #[test]
+    fn embeds_split_target_label_and_size() {
+        // (source, target, label, width, height)
+        type Case = (
+            &'static str,
+            &'static str,
+            &'static str,
+            Option<u32>,
+            Option<u32>,
+        );
+        let cases: [Case; 6] = [
+            ("![[x.png]]", "x.png", "x.png", None, None),
+            ("![[x.png|300]]", "x.png", "x.png", Some(300), None),
+            ("![[x.png|300x200]]", "x.png", "x.png", Some(300), Some(200)),
+            ("![[x.png|A cat]]", "x.png", "A cat", None, None),
+            (
+                "![[Note#Heading]]",
+                "Note#Heading",
+                "Note#Heading",
+                None,
+                None,
+            ),
+            // Zero is not a size, so the part is the label.
+            ("![[x.png|0]]", "x.png", "0", None, None),
+        ];
+        for (source, target, label, width, height) in cases {
+            match only(source) {
+                Inline::Embed {
+                    target: t,
+                    label: l,
+                    width: w,
+                    height: h,
+                    start,
+                    end,
+                } => {
+                    assert_eq!(
+                        (t.as_str(), l.as_str(), w, h),
+                        (target, label, width, height),
+                        "{source}"
+                    );
+                    assert_eq!((start, end), (0, source.len()), "{source}");
+                }
+                other => panic!("{source}: {other:?}"),
+            }
+        }
+    }
+
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<u32>,
+        Option<u32>,
+    );
+
+    /// The three-part rule, applied to the inner text directly. The vendored
+    /// parser only matches one `|`, so these never reach a tree today.
+    #[test]
+    fn embed_parts_with_a_label_and_a_size() {
+        let cases: [Case; 4] = [
+            ("x.png|A cat|300", "x.png", "A cat", Some(300), None),
+            (
+                "x.png|A cat|300x200",
+                "x.png",
+                "A cat",
+                Some(300),
+                Some(200),
+            ),
+            ("x.png|A|B|300", "x.png", "A|B", Some(300), None),
+            ("x.png|A cat|0", "x.png", "A cat|0", None, None),
+        ];
+        for (inner, target, label, width, height) in cases {
+            let parts = parse_embed(inner);
+            assert_eq!(
+                (
+                    parts.target.as_str(),
+                    parts.label.as_str(),
+                    parts.width,
+                    parts.height
+                ),
+                (target, label, width, height),
+                "{inner}"
+            );
+        }
+        // Sizes above 100000 are not sizes.
+        let parts = parse_embed("x.png|100001");
+        assert_eq!((parts.label.as_str(), parts.width), ("100001", None));
+    }
+
+    #[test]
+    fn embed_starts_at_its_bang_and_drops_the_bang_text() {
+        let source = "see ![[x.png|300]] now";
+        let tree = parse(source);
+        let spans = unit_data(source, &tree, 0..source.len()).inline;
+        assert_eq!(spans.len(), 3, "{spans:?}");
+        assert!(matches!(&spans[0], Inline::Text { text, .. } if text == "see "));
+        match &spans[1] {
+            Inline::Embed { start, end, .. } => assert_eq!(&source[*start..*end], "![[x.png|300]]"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(&spans[2], Inline::Text { text, .. } if text == " now"));
+    }
+
+    #[test]
+    fn embed_size_serializes_only_when_present() {
+        let with_size = serde_json::to_value(only("![[x.png|300x200]]")).unwrap();
+        assert_eq!(with_size["t"], "embed");
+        assert_eq!(
+            (with_size["width"].clone(), with_size["height"].clone()),
+            (300.into(), 200.into())
+        );
+        let without = serde_json::to_value(only("![[x.png]]")).unwrap();
+        assert!(
+            without.get("width").is_none() && without.get("height").is_none(),
+            "{without}"
+        );
+    }
+
+    #[test]
+    fn markdown_image_keeps_src_as_the_link_gives_it_and_plain_alt() {
+        let source = "![alt *text*](img/a%20b.png \"t\")";
+        let link = only("[alt](img/a%20b.png \"t\")");
+        let Inline::Link { href, .. } = link else {
+            panic!("expected a link");
+        };
+        match only(source) {
+            Inline::Image {
+                src,
+                alt,
+                start,
+                end,
+            } => {
+                assert_eq!(src, href);
+                assert_eq!(alt, "alt text");
+                assert_eq!((start, end), (0, source.len()));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn markdown_image_without_alt_or_with_remote_src() {
+        let source = "![](https://example.com/a.png)";
+        match only(source) {
+            Inline::Image {
+                src,
+                alt,
+                start,
+                end,
+            } => {
+                assert_eq!(src, "https://example.com/a.png");
+                assert_eq!(alt, "");
+                assert_eq!(&source[start..end], source);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn image_inside_a_link_nests_in_its_children() {
+        let source = "[![a](b.png)](https://x)";
+        match only(source) {
+            Inline::Link {
+                href,
+                children,
+                start,
+                end,
+            } => {
+                assert_eq!(href, "https://x");
+                assert_eq!((start, end), (0, source.len()));
+                match children.as_slice() {
+                    [
+                        Inline::Image {
+                            src,
+                            alt,
+                            start,
+                            end,
+                        },
+                    ] => {
+                        assert_eq!((src.as_str(), alt.as_str()), ("b.png", "a"));
+                        assert_eq!(&source[*start..*end], "![a](b.png)");
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn plain_wikilink_is_still_a_wikilink() {
+        match only("[[Note]]") {
+            Inline::Wikilink {
+                target,
+                label,
+                start,
+                end,
+            } => {
+                assert_eq!((target.as_str(), label.as_str()), ("Note", "Note"));
+                assert_eq!((start, end), (0, 8));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }
