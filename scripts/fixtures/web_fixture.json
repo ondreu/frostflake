@@ -4,6 +4,7 @@
     "Research/Caf\u00e9 sources.md": "---\naliases: [Cafe sources]\n---\n\n# Caf\u00e9 sources\n\nThe na\u00efve survey reports a r\u00e9sum\u00e9 of 12 interviews. ^block-a1\n\nUnknown syntax stays as is: {{embed:survey}} ==highlight== [x-import:: preserve]\n",
     "Inbox/Decomposed accents.md": "# Decomposed accents\n\nThis line spells Cafe\u0301 with a combining acute accent.\nFamily emoji: \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 end.\n",
     "Archive/Old survey.md": "---\nupdated: 2025-03-14\nstatus: archived\n---\n\n# Old survey\n\n## Method\n\nThe earlier survey covered 8 interviews.\n",
+    "Tasks fixture.md": "# Tasks fixture\n\n- [ ] Write the spike note #task [due:: 2026-12-12] [priority:: high]\n- [/] Review the fixture #task [due:: 2026-12-09]\n- [x] Import the fixture #task [completion:: 2026-12-08]\n- [ ] Ordinary checkbox\n",
     ".obsidian/app.json": "{\"promptDelete\": false}\n"
   }
 }

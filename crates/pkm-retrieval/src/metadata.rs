@@ -815,13 +815,17 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                     occurrences.iter().map(|occ| occ.start..occ.end).collect();
                 if let Some(filter) = &filter {
                     removals.extend(tags.iter().filter_map(|tag| {
-                        (tag.range.start >= marker.range.end
+                        if tag.range.start >= marker.range.end
                             && tag.range.end <= end
-                            && normalize_tag(&tag.name) == *filter)
-                            .then_some(
+                            && normalize_tag(&tag.name) == *filter
+                        {
+                            Some(
                                 (tag.range.start - marker.range.end)
                                     ..(tag.range.end - marker.range.end),
                             )
+                        } else {
+                            None
+                        }
                     }));
                     task_tags.retain(|tag| tag != filter);
                 }
@@ -2190,11 +2194,11 @@ mod tests {
     #[test]
     fn plan_task_edit_marking_done_appends_completion_before_block_id() {
         let source = "- [ ] Call Novak #task ^call1\nnext\n";
-        let patch = plan_on(&source, &status("done", "2026-12-09"))
+        let patch = plan_on(source, &status("done", "2026-12-09"))
             .unwrap()
             .unwrap();
         assert_eq!(
-            applied(&source, &patch),
+            applied(source, &patch),
             "- [x] Call Novak #task [completion:: 2026-12-09] ^call1\nnext\n"
         );
     }
@@ -2202,15 +2206,15 @@ mod tests {
     #[test]
     fn plan_task_edit_reopening_removes_completion() {
         let source = "- [x] Call Novak [completion:: 2026-12-09]\n";
-        let patch = plan_on(&source, &status("open", "2026-12-09"))
+        let patch = plan_on(source, &status("open", "2026-12-09"))
             .unwrap()
             .unwrap();
-        assert_eq!(applied(&source, &patch), "- [ ] Call Novak\n");
+        assert_eq!(applied(source, &patch), "- [ ] Call Novak\n");
 
-        let patch = plan_on(&source, &status("in_progress", "2026-12-09"))
+        let patch = plan_on(source, &status("in_progress", "2026-12-09"))
             .unwrap()
             .unwrap();
-        assert_eq!(applied(&source, &patch), "- [/] Call Novak\n");
+        assert_eq!(applied(source, &patch), "- [/] Call Novak\n");
     }
 
     #[test]
@@ -2229,10 +2233,10 @@ mod tests {
     #[test]
     fn plan_task_edit_preserves_bytes_outside_line_in_crlf_frontmatter_note() {
         let source = "---\ntitle: x\n---\nbefore\n- [ ] Call #task\r\nafter\r\n";
-        let patch = plan_on(&source, &status("done", "2026-12-09"))
+        let patch = plan_on(source, &status("done", "2026-12-09"))
             .unwrap()
             .unwrap();
-        let result = applied(&source, &patch);
+        let result = applied(source, &patch);
         assert!(result.starts_with(&source[..patch.start_byte]));
         assert!(result.ends_with(&source[patch.end_byte..]));
         assert!(result.contains("\r\nafter\r\n"), "{result:?}");
@@ -2279,19 +2283,19 @@ mod tests {
     #[test]
     fn plan_task_edit_field_inserts_dataview_before_block_id() {
         let source = "- [ ] A #task ^id1\n";
-        let patch = plan_on(&source, &field(TaskField::Scheduled, Some("2026-12-10")))
+        let patch = plan_on(source, &field(TaskField::Scheduled, Some("2026-12-10")))
             .unwrap()
             .unwrap();
         assert_eq!(
-            applied(&source, &patch),
+            applied(source, &patch),
             "- [ ] A #task [scheduled:: 2026-12-10] ^id1\n"
         );
 
         let source = "- [ ] A\n";
-        let patch = plan_on(&source, &field(TaskField::Priority, Some("high")))
+        let patch = plan_on(source, &field(TaskField::Priority, Some("high")))
             .unwrap()
             .unwrap();
-        assert_eq!(applied(&source, &patch), "- [ ] A [priority:: high]\n");
+        assert_eq!(applied(source, &patch), "- [ ] A [priority:: high]\n");
     }
 
     #[test]
@@ -2314,23 +2318,23 @@ mod tests {
     fn plan_task_edit_refuses_bad_status_date_value_and_range() {
         let source = "- [ ] A\n";
         assert_eq!(
-            plan_on(&source, &status("doing stuff", "2026-12-09")),
+            plan_on(source, &status("doing stuff", "2026-12-09")),
             Err("invalid_status")
         );
         assert_eq!(
-            plan_on(&source, &status("done", "tomorrow")),
+            plan_on(source, &status("done", "tomorrow")),
             Err("invalid_date")
         );
         assert_eq!(
-            plan_on(&source, &field(TaskField::Due, Some("next week"))),
+            plan_on(source, &field(TaskField::Due, Some("next week"))),
             Err("invalid_value")
         );
         assert_eq!(
-            plan_on(&source, &field(TaskField::Priority, Some("urgent"))),
+            plan_on(source, &field(TaskField::Priority, Some("urgent"))),
             Err("invalid_value")
         );
         assert_eq!(
-            plan_on(&source, &field(TaskField::Repeat, Some("every ] week"))),
+            plan_on(source, &field(TaskField::Repeat, Some("every ] week"))),
             Err("invalid_value")
         );
         let plain = "- [ ] A\nplain\n";
@@ -2344,10 +2348,10 @@ mod tests {
             Err("invalid_task")
         );
         // A one-character custom status is the mark itself.
-        let patch = plan_on(&source, &status("?", "2026-12-09"))
+        let patch = plan_on(source, &status("?", "2026-12-09"))
             .unwrap()
             .unwrap();
-        assert_eq!(applied(&source, &patch), "- [?] A\n");
+        assert_eq!(applied(source, &patch), "- [?] A\n");
     }
 
     #[test]
@@ -2358,13 +2362,13 @@ mod tests {
         let request = format!(
             "{{\"start_byte\":{start},\"end_byte\":{end},\"edit\":{{\"kind\":\"field\",\"field\":\"due\",\"value\":null}}}}"
         );
-        let json = task_edit_json(&source, &request).unwrap();
+        let json = task_edit_json(source, &request).unwrap();
         let patch: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(patch["start_byte"], start);
         assert_eq!(patch["end_byte"], end);
         assert_eq!(patch["replacement"], "- [ ] A");
         assert_eq!(
-            task_edit_json(&source, "{\"start_byte\":0}"),
+            task_edit_json(source, "{\"start_byte\":0}"),
             Err("invalid_request")
         );
     }
