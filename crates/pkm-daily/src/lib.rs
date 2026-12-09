@@ -8,6 +8,10 @@
 use serde::{Deserialize, Serialize};
 
 use pkm_retrieval::metadata;
+use pkm_template::{
+    DateFormatError, DatePart, LocalTime, Vars, date_parts, format_date as moment_date,
+    format_parts, parse_date, parse_parts, render_keeping_unknown,
+};
 
 /// Where daily notes live when the settings name no folder.
 pub const DEFAULT_FOLDER: &str = "Daily";
@@ -16,35 +20,6 @@ pub const DEFAULT_FOLDER: &str = "Daily";
 pub const DEFAULT_FORMAT: &str = "YYYY-MM-DD";
 /// The heading the carried-over tasks go under.
 pub const CARRIED_OVER_HEADING: &str = "## Carried over";
-
-const MONTHS_SHORT: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const MONTHS_LONG: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-/// Sunday first, as moment numbers its weekdays.
-const WEEKDAYS_SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const WEEKDAYS_LONG: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
 
 /// The daily-notes settings, as the UI stores and passes them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,79 +110,14 @@ pub struct DailyPlan {
     pub carried: usize,
 }
 
-/// One piece of a format: a literal character run or one date token.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Part {
-    Literal(String),
-    Year,
-    Month,
-    Day,
-    WeekdayShort,
-    WeekdayLong,
-    MonthShort,
-    MonthLong,
-}
-
-/// The date tokens, longest first, so `MMMM` wins over `MMM` and `MM`.
-const TOKENS: [&str; 7] = ["YYYY", "MMMM", "dddd", "MMM", "ddd", "MM", "DD"];
-
-fn part_of(token: &str) -> Part {
-    match token {
-        "YYYY" => Part::Year,
-        "MMMM" => Part::MonthLong,
-        "dddd" => Part::WeekdayLong,
-        "MMM" => Part::MonthShort,
-        "ddd" => Part::WeekdayShort,
-        "MM" => Part::Month,
-        "DD" => Part::Day,
-        _ => unreachable!("only tokens are passed"),
-    }
-}
-
-/// Splits a moment-style format into literal runs and date tokens, longest
-/// token first at every position. A letter that starts no token is refused,
-/// and so are brackets: moment reads `[text]` as a literal, and a format that
-/// means something else there would silently write the wrong path.
-fn tokenize(format: &str) -> Result<Vec<Part>, DailyError> {
-    if format.is_empty() {
-        return Err(DailyError::InvalidSettings(
-            "the date format is empty".into(),
-        ));
-    }
-    let mut parts = Vec::new();
-    let mut literal = String::new();
-    let mut rest = format;
-    while let Some(character) = rest.chars().next() {
-        if let Some(token) = TOKENS.iter().find(|token| rest.starts_with(**token)) {
-            if !literal.is_empty() {
-                parts.push(Part::Literal(std::mem::take(&mut literal)));
-            }
-            parts.push(part_of(token));
-            rest = &rest[token.len()..];
-        } else if character.is_ascii_alphabetic() {
-            return Err(DailyError::InvalidSettings(format!(
-                "the date format has {rest:?}; only YYYY, MM, DD, ddd, dddd, MMM, and MMMM are supported"
-            )));
-        } else if character == '[' || character == ']' {
-            return Err(DailyError::InvalidSettings(format!(
-                "the date format has {rest:?}; bracketed literals are not supported"
-            )));
-        } else {
-            literal.push(character);
-            rest = &rest[character.len_utf8()..];
-        }
-    }
-    if !literal.is_empty() {
-        parts.push(Part::Literal(literal));
-    }
-    Ok(parts)
-}
-
 /// A format that names one note per day: a year, a month, and a day.
-fn parse_format(format: &str) -> Result<Vec<Part>, DailyError> {
-    let parts = tokenize(format)?;
-    let has = |wanted: &Part| parts.contains(wanted);
-    if !(has(&Part::Year) && has(&Part::Month) && has(&Part::Day)) {
+fn parse_format(format: &str) -> Result<Vec<DatePart>, DailyError> {
+    let parts = date_parts(format).map_err(|error| match error {
+        DateFormatError::InvalidFormat(message) => DailyError::InvalidSettings(message),
+        DateFormatError::InvalidDate(date) => DailyError::InvalidDate(date),
+    })?;
+    let has = |wanted: &DatePart| parts.contains(wanted);
+    if !(has(&DatePart::Year) && has(&DatePart::Month) && has(&DatePart::Day)) {
         return Err(DailyError::InvalidSettings(format!(
             "{format:?} must name a year (YYYY), a month (MM), and a day (DD)"
         )));
@@ -215,118 +125,13 @@ fn parse_format(format: &str) -> Result<Vec<Part>, DailyError> {
     Ok(parts)
 }
 
-fn days_in_month(year: i32, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
-        2 => 28,
-        _ => 0,
-    }
-}
-
-/// The date as `(year, month, day)`, or `None` when it is not a real date
-/// written as `YYYY-MM-DD`.
-fn parse_date(date: &str) -> Option<(i32, u32, u32)> {
-    let bytes = date.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    let number = |range: std::ops::Range<usize>| -> Option<u32> {
-        let text = date.get(range)?;
-        if !text.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        text.parse().ok()
-    };
-    let year = number(0..4)?;
-    let month = number(5..7)?;
-    let day = number(8..10)?;
-    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year as i32, month) {
-        return None;
-    }
-    Some((year as i32, month, day))
-}
-
-/// The weekday of a date, 0 for Sunday (moment numbers its weekdays so).
-fn weekday(year: i32, month: u32, day: u32) -> usize {
-    const SHIFT: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let year = if month < 3 { year - 1 } else { year };
-    let index =
-        (year + year / 4 - year / 100 + year / 400 + SHIFT[(month - 1) as usize] + day as i32) % 7;
-    usize::try_from(index).expect("the remainder is not negative")
-}
-
-fn format_parts(date: (i32, u32, u32), parts: &[Part]) -> String {
-    let (year, month, day) = date;
-    let mut output = String::with_capacity(24);
-    for part in parts {
-        match part {
-            Part::Literal(text) => output.push_str(text),
-            Part::Year => output.push_str(&format!("{year:04}")),
-            Part::Month => output.push_str(&format!("{month:02}")),
-            Part::Day => output.push_str(&format!("{day:02}")),
-            Part::WeekdayShort => output.push_str(WEEKDAYS_SHORT[weekday(year, month, day)]),
-            Part::WeekdayLong => output.push_str(WEEKDAYS_LONG[weekday(year, month, day)]),
-            Part::MonthShort => output.push_str(MONTHS_SHORT[(month - 1) as usize]),
-            Part::MonthLong => output.push_str(MONTHS_LONG[(month - 1) as usize]),
-        }
-    }
-    output
-}
-
-fn take_digits(text: &str, count: usize) -> Option<(&str, u32)> {
-    let head = text.get(..count)?;
-    if !head.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    Some((&text[count..], head.parse().ok()?))
-}
-
-fn take_name<'a>(text: &'a str, names: &[&str]) -> Option<&'a str> {
-    names
-        .iter()
-        .find(|name| text.starts_with(**name))
-        .map(|name| &text[name.len()..])
-}
-
-/// The date a path's name stands for: every token and literal must match,
-/// and the names have to agree with the numbers.
-fn parse_parts(name: &str, parts: &[Part]) -> Option<(i32, u32, u32)> {
-    let mut rest = name;
-    let mut year = None;
-    let mut month = None;
-    let mut day = None;
-    for part in parts {
-        match part {
-            Part::Literal(text) => rest = rest.strip_prefix(text.as_str())?,
-            Part::Year => {
-                let (left, value) = take_digits(rest, 4)?;
-                year = Some(value as i32);
-                rest = left;
-            }
-            Part::Month => {
-                let (left, value) = take_digits(rest, 2)?;
-                month = Some(value);
-                rest = left;
-            }
-            Part::Day => {
-                let (left, value) = take_digits(rest, 2)?;
-                day = Some(value);
-                rest = left;
-            }
-            Part::WeekdayShort => rest = take_name(rest, &WEEKDAYS_SHORT)?,
-            Part::WeekdayLong => rest = take_name(rest, &WEEKDAYS_LONG)?,
-            Part::MonthShort => rest = take_name(rest, &MONTHS_SHORT)?,
-            Part::MonthLong => rest = take_name(rest, &MONTHS_LONG)?,
-        }
-    }
-    if !rest.is_empty() {
-        return None;
-    }
-    let date = (year?, month?, day?);
-    parse_date(&format!("{:04}-{:02}-{:02}", date.0, date.1, date.2))?;
-    Some(date)
+/// `date` (a calendar date in `YYYY-MM-DD` form) written with a moment-style
+/// format: `YYYY`, `MM`, `DD`, `ddd`, `dddd`, `MMM`, and `MMMM`.
+pub fn format_date(date: &str, format: &str) -> Result<String, DailyError> {
+    moment_date(date, format).map_err(|error| match error {
+        DateFormatError::InvalidDate(date) => DailyError::InvalidDate(date),
+        DateFormatError::InvalidFormat(message) => DailyError::InvalidSettings(message),
+    })
 }
 
 /// The folder of the settings, validated: `""` (the vault root) or a
@@ -404,16 +209,6 @@ pub fn daily_date(path: &str, settings: &DailySettings) -> Option<String> {
     Some(format!("{:04}-{:02}-{:02}", date.0, date.1, date.2))
 }
 
-/// `date` (a calendar date in `YYYY-MM-DD` form) written with a moment-style
-/// format: `YYYY`, `MM`, `DD`, `ddd`, `dddd`, `MMM`, and `MMMM`.
-pub fn format_date(date: &str, format: &str) -> Result<String, DailyError> {
-    let parts = tokenize(format)?;
-    let Some(date) = parse_date(date) else {
-        return Err(DailyError::InvalidDate(date.to_owned()));
-    };
-    Ok(format_parts(date, &parts))
-}
-
 /// A template with Obsidian's daily-note variables: `{{date}}`,
 /// `{{date:FORMAT}}`, `{{title}}`, and `{{time}}`. Other variables stay as
 /// written.
@@ -423,47 +218,29 @@ pub fn render_template(
     time: &str,
     title: &str,
 ) -> Result<String, DailyError> {
-    if parse_date(date).is_none() {
+    let Some((year, month, day)) = parse_date(date) else {
         return Err(DailyError::InvalidDate(date.to_owned()));
-    }
-    let mut output = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            output.push_str(&rest[start..]);
-            return Ok(output);
-        };
-        let inner = &after[..end];
-        let name = inner.trim();
-        let replacement = if name == "date" {
-            Some(date.to_owned())
-        } else if let Some(format) = name.strip_prefix("date:") {
-            if format.is_empty() {
-                None
-            } else {
-                Some(format_date(date, format)?)
+    };
+    let vars = Vars::new(
+        title,
+        "",
+        LocalTime {
+            year: u16::try_from(year).unwrap_or(0),
+            month: month as u8,
+            day: day as u8,
+            hour: 0,
+            minute: 0,
+        },
+    )
+    .with_time(time);
+    render_keeping_unknown(template, &vars, &["date", "title", "time"], str::to_owned).map_err(
+        |error| match error {
+            pkm_template::TemplateError::InvalidFormat(message) => {
+                DailyError::InvalidSettings(message)
             }
-        } else if name == "title" {
-            Some(title.to_owned())
-        } else if name == "time" {
-            Some(time.to_owned())
-        } else {
-            None
-        };
-        match replacement {
-            Some(value) => output.push_str(&value),
-            None => {
-                output.push_str("{{");
-                output.push_str(inner);
-                output.push_str("}}");
-            }
-        }
-        rest = &after[end + 2..];
-    }
-    output.push_str(rest);
-    Ok(output)
+            other => DailyError::InvalidSettings(other.to_string()),
+        },
+    )
 }
 
 /// The plan for the daily note of `date`: its path, its source (the template
