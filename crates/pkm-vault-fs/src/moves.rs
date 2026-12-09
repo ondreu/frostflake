@@ -69,6 +69,24 @@ fn is_not_found(error: &VaultError) -> bool {
 }
 
 impl Vault {
+    /// Whether two vault paths of movable files name one file (same device
+    /// and inode, or volume and file ID on Windows).
+    fn same_file(&self, left: &Path, right: &Path) -> Result<bool, VaultError> {
+        use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
+        let identity = |path: &Path| -> Result<(u64, u64), VaultError> {
+            let (directory, name) = self.movable_location(path)?;
+            let file = directory.open_with(
+                name,
+                cap_std::fs::OpenOptions::new()
+                    .read(true)
+                    .follow(FollowSymlinks::No),
+            )?;
+            let metadata = file.metadata()?;
+            Ok((metadata.dev(), metadata.ino()))
+        };
+        Ok(identity(left)? == identity(right)?)
+    }
+
     /// Validates a move and plans its link updates. `read` returns the note
     /// or canvas a path holds before the move; the moved file itself and
     /// the target are read with [`Vault::read_movable`], which also reads a
@@ -122,6 +140,12 @@ impl Vault {
             ));
         }
         match self.read_movable(target) {
+            // On a case-insensitive volume (Windows, macOS) a case-only
+            // rename finds the moved file itself at the target.
+            Ok(_)
+                if self
+                    .same_file(Path::new(&item.path), target)
+                    .map_err(|error| item.failure(error))? => {}
             Ok(_) => return Err(item.rejected("exists", None, Some(to.to_owned()))),
             Err(error) if is_not_found(&error) => {}
             Err(error) => return Err(item.failure(error)),
@@ -130,12 +154,12 @@ impl Vault {
         // form is the same file on Windows and macOS, so the move would give
         // the vault two names for one file. The moved file itself is no
         // collision.
-        if let Some(related) = self
+        if let Some((related, reason)) = self
             .case_collision(target, Some(&item.path))
             .map_err(|error| item.failure(error))?
         {
             let visible = self.access.can_read(&related).then_some(related);
-            return Err(item.rejected("case_collision", None, visible));
+            return Err(item.rejected(reason, None, visible));
         }
         // Moving without renaming adds no name to the vault, so an existing
         // file of the same kind and name elsewhere is no reason to refuse.

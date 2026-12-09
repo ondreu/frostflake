@@ -1054,6 +1054,17 @@ impl Vault {
         if crate::sheets::is_not_markdown_path(&item.path) {
             return Err(item.rejected("not_a_note", None, None));
         }
+        // Before the folder is opened: a case-insensitive volume would open
+        // a folder spelled differently, and on Linux the answer would be a
+        // missing folder instead of the folder that is there.
+        if let BatchOperation::Create { .. } = &item.operation
+            && let Some((related, reason)) = self
+                .case_collision(path, None)
+                .map_err(|error| item.failure(error))?
+        {
+            let visible = self.access.can_read(&related).then_some(related);
+            return Err(item.rejected(reason, None, visible));
+        }
         let name = match &item.operation {
             BatchOperation::Create {
                 create_folders: true,
@@ -1090,13 +1101,6 @@ impl Vault {
                     // Name a related note only when this client may read it.
                     let visible = self.access.can_read(&related.path).then_some(related.path);
                     return Err(item.rejected(related.reason, None, visible));
-                }
-                if let Some(related) = self
-                    .case_collision(path, None)
-                    .map_err(|error| item.failure(error))?
-                {
-                    let visible = self.access.can_read(&related).then_some(related);
-                    return Err(item.rejected("case_collision", None, visible));
                 }
                 if planned_exists(&item.path) {
                     return Err(item.rejected("exists", None, Some(item.path.clone())));
@@ -1299,14 +1303,18 @@ impl Vault {
     }
 
     /// The path of an entry in the folder of `path` whose name equals the
-    /// file name of `path` up to case and Unicode form, other than `except`.
-    /// On Windows and macOS two such names are one file, so a batch never
-    /// creates or moves into one. A folder that does not exist holds no entry.
+    /// file name of `path` up to case and Unicode form, other than `except`,
+    /// with the reason `case_collision`. On Windows and macOS two such names
+    /// are one file, so a batch never creates or moves into one. A folder that
+    /// does not exist holds no entry. An existing folder on the way spelled
+    /// differently on disk (`meetings` for `Meetings`, which a
+    /// case-insensitive volume opens anyway) is `equivalent_folder_exists`,
+    /// as a missing folder named like an existing one is on Linux.
     pub(crate) fn case_collision(
         &self,
         path: &Path,
         except: Option<&str>,
-    ) -> Result<Option<String>, VaultError> {
+    ) -> Result<Option<(String, &'static str)>, VaultError> {
         let name = path
             .file_name()
             .and_then(OsStr::to_str)
@@ -1322,6 +1330,21 @@ impl Vault {
         let mut directory = self.root.try_clone()?;
         let mut prefix = String::new();
         for folder in components {
+            let spelled = folder.to_str().ok_or(VaultError::InvalidNotePath)?;
+            let folder_key = pkm_core::paths::path_key(spelled);
+            for entry in directory.entries()? {
+                let entry = entry?;
+                if let Some(on_disk) = entry.file_name().to_str()
+                    && on_disk != spelled
+                    && pkm_core::paths::path_key(on_disk) == folder_key
+                    && entry.file_type()?.is_dir()
+                {
+                    return Ok(Some((
+                        format!("{prefix}{on_disk}"),
+                        "equivalent_folder_exists",
+                    )));
+                }
+            }
             match directory.open_dir_nofollow(folder) {
                 Ok(next) => directory = next,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -1340,7 +1363,7 @@ impl Vault {
             }
             let related = format!("{prefix}{entry_name}");
             if except != Some(related.as_str()) {
-                return Ok(Some(related));
+                return Ok(Some((related, "case_collision")));
             }
         }
         Ok(None)
@@ -2229,8 +2252,42 @@ mod tests {
             },
         );
         assert_eq!(rejected_reason(&vault, &request), "case_collision");
-        assert!(!root.path().join("Notes/Plan.md").exists());
+        // Listed, not probed: a case-insensitive volume finds the folder
+        // under either spelling.
+        let names: Vec<_> = fs::read_dir(root.path().join("Notes"))?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<Result<_, _>>()?;
+        assert_eq!(names, ["plan.md"]);
         assert!(root.path().join("Notes/plan.md").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_create_through_a_folder_spelled_differently_on_disk_is_refused()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join("meetings/2026"))?;
+        let vault = Vault::open(root.path())?;
+        // A case-insensitive volume would open `meetings` for `Meetings`
+        // and file the note under a path spelled unlike the request.
+        let request = single_item(
+            "Meetings/2026/Standup.md",
+            BatchOperation::Create {
+                create_folders: false,
+                source: "Body\n".into(),
+            },
+        );
+        assert_eq!(
+            rejected_reason(&vault, &request),
+            "equivalent_folder_exists"
+        );
+        let preview = serde_json::to_value(vault.preview_batch(&request)?)?;
+        assert_eq!(preview["items"][0]["related_path"], "meetings");
+        assert!(
+            fs::read_dir(root.path().join("meetings/2026"))?
+                .next()
+                .is_none()
+        );
         Ok(())
     }
 
