@@ -5,12 +5,14 @@
 // bytes both ways; a key rotation during the session; logout, then a scan of
 // every browser storage API, the DOM, and the console; the session device is
 // removed on the server; expiry with a short lease; remote removal; and
-// connection loss with an unsaved edit.
+// connection loss with an unsaved edit; an extension of an open session (a new
+// approval replaces the device, keeps the vault and an unsent edit, and revokes
+// the old token), and an extension from an expired session with an unsent edit.
 // Requires a built apps/web/dist and the native binaries in the directory
 // given as the first argument.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createRequire } from "node:module";
@@ -150,18 +152,19 @@ const context = await browser.newContext();
 await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
 const consoleText = [];
 const syncRequests = [];
+/** The bearer tokens the page sent to the sync server, in order. */
+const authorizations = [];
 context.on("request", (request) => {
-  if (request.url().startsWith(serverUrl)) syncRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+  if (!request.url().startsWith(serverUrl)) return;
+  syncRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+  const authorization = request.headers().authorization;
+  if (authorization) authorizations.push(authorization);
 });
 const needles = [laptopToken, vaultKey];
 let sessions = 0;
 
-/** Opens a session tab approved by the laptop; returns the page and the grant. */
-async function openSession({ lease = null, query = "" } = {}) {
-  sessions += 1;
-  const page = await context.newPage();
-  page.on("console", (message) => consoleText.push(message.text()));
-  page.on("pageerror", (error) => consoleText.push(String(error)));
+/** Starts an approval on the laptop; resolves with the code and link it printed. */
+async function approveSession({ lease = null } = {}) {
   const args = ["add-session", "--state", laptopState, ...common];
   if (lease !== null) args.push("--lease-seconds", String(lease));
   const host = spawn(clientBinary, args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -175,27 +178,51 @@ async function openSession({ lease = null, query = "" } = {}) {
     return code && url ? { code, url } : null;
   }, 20_000);
   needles.push(fields.code);
+  return { code: fields.code, url: fields.url, host, out: () => out, err: () => err };
+}
+
+/** Waits for an approval to finish approving; it must have approved a web session. */
+async function finishApproval(approval) {
+  await until("the native host to finish", () => approval.host.exitCode !== null, 20_000);
+  assert.equal(approval.host.exitCode, 0, `add-session failed: ${approval.out()} ${approval.err()}`);
+  assert.match(approval.out(), /request name=.* session=true/);
+}
+
+/** Opens a session tab approved by the laptop; returns the page and the grant. */
+async function openSession({ lease = null, query = "" } = {}) {
+  sessions += 1;
+  const page = await context.newPage();
+  page.on("console", (message) => consoleText.push(message.text()));
+  page.on("pageerror", (error) => consoleText.push(String(error)));
+  const approval = await approveSession({ lease });
   await page.goto(`${origin}/?mode=server${query}`);
   await until("the session page", () => page.evaluate(() => Boolean(window.frostflakeServer)));
   assert.equal(await page.getByTestId("server-login").count(), 1, "the login form is missing");
-  await page.locator("input[name=address]").fill(fields.url);
-  await page.locator("input[name=code]").fill(fields.code.replace(/\s/g, ""));
+  await page.locator("input[name=address]").fill(approval.url);
+  await page.locator("input[name=code]").fill(approval.code.replace(/\s/g, ""));
   const started = Date.now();
   await page.getByRole("button", { name: "Start a session" }).click();
   try {
     await until("the ready session", () => page.evaluate(() => window.frostflakeServer.state().kind === "ready"), 60_000);
   } catch (error) {
     console.log("STATE:", JSON.stringify(await page.evaluate(() => window.frostflakeServer.state())));
-    console.log("HOST:", out, err);
+    console.log("HOST:", approval.out(), approval.err());
     throw error;
   }
   const readyMs = Date.now() - started;
-  await until("the native host to finish", () => host.exitCode !== null, 20_000);
-  assert.equal(host.exitCode, 0, `add-session failed: ${out} ${err}`);
-  assert.match(out, /request name=.* session=true/);
+  await finishApproval(approval);
   const grant = await page.evaluate(() => window.frostflakeServer.grant());
   return { page, grant, readyMs };
 }
+
+/** Pushes are the version POST and the blob upload PUT; the test fails them to hold edits. */
+const SYNC_API = `${serverUrl}/v1/vaults/**`;
+const isPush = (request) => {
+  const path = new URL(request.url()).pathname;
+  return (request.method() === "POST" && /^\/v1\/vaults\/[^/]+\/versions$/.test(path)) ||
+    (request.method() === "PUT" && /^\/v1\/vaults\/[^/]+\/blobs\//.test(path));
+};
+const failPushes = (route) => (isPush(route.request()) ? route.abort() : route.continue());
 
 async function bytesIn(page, path) {
   const bytes = await page.evaluate(async (path) => {
@@ -380,9 +407,87 @@ try {
   await offline.page.close();
   console.log("offline: Not saved while disconnected, logout asked first, reconnect flushed the edit");
 
+  // 7. Extension: a new approval replaces the device; the vault and an unsent
+  // edit stay in the tab, the edit reaches the laptop under the new token, and
+  // the old token is revoked on the server.
+  const beforeExtension = new Set(authorizations);
+  const extending = await openSession({ query: "&fast=1" });
+  const oldGrant = extending.grant;
+  const oldAuth = await until("the old session's token", () => authorizations.find((value) => !beforeExtension.has(value)) ?? null, 10_000);
+  needles.push(oldAuth.replace(/^Bearer /, ""));
+  const plainBefore = await bytesIn(extending.page, "Plain.md");
+  assert.ok(plainBefore, "Plain.md is missing in the tab");
+  await context.route(SYNC_API, failPushes);
+  const written = "Written before the extension.\n";
+  await appendInTab(extending.page, "Plain.md", written);
+  await until("the edit to be not saved", async () => (await sessionState(extending.page)).save === "not_saved", 30_000);
+  const approval = await approveSession();
+  const extendCall = extending.page.evaluate(({ address, code }) => window.frostflakeServer.extend(address, code),
+    { address: approval.url, code: approval.code });
+  // The old device has stopped; the new one may push as soon as it is paired.
+  await context.unroute(SYNC_API, failPushes);
+  const extended = await extendCall;
+  assert.deepEqual(extended, { ok: true }, `extend: ${JSON.stringify(extended)}`);
+  await finishApproval(approval);
+  assert.equal((await sessionState(extending.page)).kind, "ready", "the session is not ready after the extension");
+  const newGrant = await extending.page.evaluate(() => window.frostflakeServer.grant());
+  assert.notEqual(newGrant.device_id, oldGrant.device_id, "the extension kept the old device");
+  const newAuth = await until("the new session's token", () =>
+    authorizations.find((value) => !beforeExtension.has(value) && value !== oldAuth) ?? null, 10_000);
+  needles.push(newAuth.replace(/^Bearer /, ""));
+  assert.notEqual(newAuth, oldAuth, "the extension kept the old token");
+  await waitSaved(extending.page);
+  laptopSync();
+  assertBytes(await readFile(join(laptop, "Plain.md")), Buffer.concat([plainBefore, Buffer.from(written)]),
+    "the edit made before the extension");
+  const copies = (await readdir(laptop)).filter((name) => /^Plain/.test(name));
+  assert.deepEqual(copies, ["Plain.md"], `conflict copies on the laptop: ${copies.join(", ")}`);
+  const oldStatus = await fetch(`${serverUrl}/v1/vaults/${vault}/epochs`, { headers: { Authorization: oldAuth } });
+  // An ended device answers 404 not_found (store Gone), which the page treats as removed.
+  assert.equal(oldStatus.status, 404, `the old session token still works after the extension: ${oldStatus.status}`);
+  const newStatus = await fetch(`${serverUrl}/v1/vaults/${vault}/epochs`, { headers: { Authorization: newAuth } });
+  assert.equal(newStatus.status, 200, "the new session token does not work");
+  const listedAfter = await devices();
+  assert.ok(!listedAfter.some((device) => device.device === oldGrant.device_id), "the old session device is still listed");
+  assert.ok(listedAfter.some((device) => device.device === newGrant.device_id), "the new session device is not listed");
+  assert.equal((await violations(extending.page)).length, 0, `storage APIs were used: ${(await violations(extending.page)).join(", ")}`);
+  const domExtended = await extending.page.evaluate(() => document.documentElement.outerHTML);
+  for (const needle of needles) assert.ok(!domExtended.includes(needle), "a secret is in the DOM after the extension");
+  await extending.page.evaluate(() => window.frostflakeServer.logout(false));
+  await extending.page.waitForURL(/signed-out\.html$/, { timeout: 15_000 });
+  await extending.page.close();
+  console.log("extend: new approval, same vault and edit, edit reached the laptop, old token refused (404 not_found), no conflict copy");
+
+  // 7b. Extension from an expired session: the unsent edit is still held in the
+  // tab, so the user can reconnect and the edit reaches the laptop.
+  const expiredHeld = await openSession({ lease: 20, query: "&fast=1" });
+  const plainHeld = await bytesIn(expiredHeld.page, "Plain.md");
+  await context.route(SYNC_API, failPushes);
+  const heldText = "Written after the lease ran out.\n";
+  await appendInTab(expiredHeld.page, "Plain.md", heldText);
+  await until("the expiry with the edit held", async () => {
+    const value = await sessionState(expiredHeld.page);
+    return value.kind === "expired" && value.pending.join(",") === "Plain.md";
+  }, 60_000);
+  const reconnect = await approveSession();
+  const reconnectCall = expiredHeld.page.evaluate(({ address, code }) => window.frostflakeServer.extend(address, code),
+    { address: reconnect.url, code: reconnect.code });
+  await context.unroute(SYNC_API, failPushes);
+  const reconnected = await reconnectCall;
+  assert.deepEqual(reconnected, { ok: true }, `extend from expired: ${JSON.stringify(reconnected)}`);
+  await finishApproval(reconnect);
+  await waitSaved(expiredHeld.page);
+  laptopSync();
+  assertBytes(await readFile(join(laptop, "Plain.md")), Buffer.concat([plainHeld, Buffer.from(heldText)]),
+    "the edit held through the expiry");
+  await expiredHeld.page.evaluate(() => window.frostflakeServer.logout(false));
+  await expiredHeld.page.waitForURL(/signed-out\.html$/, { timeout: 15_000 });
+  await expiredHeld.page.close();
+  console.log("extend from expired: the held edit reached the laptop after a new approval");
+
   for (const text of consoleText) for (const needle of needles) assert.ok(!text.includes(needle), "a secret in the console");
   failed = false;
-  console.log(`Web server mode passed: ${sessions} sessions; open, search, edit, exact bytes both ways, rotation, logout with no storage left and the device removed, expiry, remote removal, connection loss.`);
+  console.log(`Web server mode passed: ${sessions} sessions; open, search, edit, exact bytes both ways, rotation, logout with no storage left and the device removed, expiry, remote removal, connection loss, extension from ready and from expired with unsent edits.`);
 } finally {
   if (failed) console.log("CONSOLE:", consoleText.slice(-20).join("\n"));
   await browser.close();
