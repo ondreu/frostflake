@@ -117,7 +117,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
-            "list_tags", "rename_tag", "daily_note", "list_daily_notes"}, tools
+            "list_tags", "rename_tag", "daily_note", "list_daily_notes",
+            "list_object_types"}, tools
         # recalculate_table and rename_tag write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions.
