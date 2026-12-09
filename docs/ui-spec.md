@@ -107,6 +107,38 @@ chips for due date, priority, and tags; editing a chip rewrites the field.
 - **Task query block** in a note: a `tasks` code block (the Tasks plugin's
   query syntax) rendered as a live list.
 
+#### Tasks contract (core and hosts)
+
+The core parses tasks and plans every edit as a byte patch; the UI never
+edits task text itself. Hosts (desktop, web, MCP) expose:
+
+```ts
+type TaskStatus = "open" | "in_progress" | "done" | "cancelled" | string;
+type TaskPriority = "highest" | "high" | "medium" | "low" | "lowest";
+type VaultTask = {
+  path: string; revision: string;          // the note and its revision when read
+  line: number; start_byte: number; end_byte: number;
+  status: TaskStatus;
+  text: string;                            // display text: fields, global filter, and the checkbox removed
+  tags: string[];                          // normalized, the global filter excluded
+  due?: string; scheduled?: string; start?: string;
+  created?: string; completion?: string;   // YYYY-MM-DD
+  priority?: TaskPriority;
+  repeat?: string;
+};
+type TaskFilter = { globalFilter: string | null };   // default "#task"; null = every checkbox
+listTasks(filter: TaskFilter): Promise<VaultTask[]>;
+planTaskEdit(source: string, task: { start_byte: number; end_byte: number },
+  edit: { kind: "status"; status: TaskStatus; today: string }      // done adds [completion:: today], reopening removes it
+      | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null },
+): Promise<Patch | null>;
+```
+
+Fields are read in Dataview form (`[due:: 2026-12-12]`, also `(due:: ...)`)
+and, for vaults that use them, the Tasks plugin's emoji form (`📅 2026-12-12`,
+`⏫`); edits write the Dataview form. A UI host without `listTasks` hides the
+Tasks view.
+
 ### Daily
 
 One note per day (`Daily/YYYY-MM-DD.md` by default, a template from
