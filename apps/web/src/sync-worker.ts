@@ -36,6 +36,9 @@ const noCore: Core = {
   queryBase() {
     throw new Error("the sync worker does not evaluate bases");
   },
+  fileKind() {
+    throw new Error("the sync worker does not open attachments");
+  },
   planPropertyEdit() {
     throw new Error("the sync worker does not edit notes");
   },

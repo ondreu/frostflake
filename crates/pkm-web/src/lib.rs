@@ -1293,6 +1293,34 @@ pub unsafe extern "C" fn pkm_compare(
     code
 }
 
+/// The kind of a vault file as JSON (see `pkm_core::FileKind`): the path is
+/// UTF-8 and the head holds the file's first bytes. Status `INVALID_UTF8`
+/// with an empty result when the path is not UTF-8.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_file_kind(
+    path_ptr: *const u8,
+    path_len: usize,
+    head_ptr: *const u8,
+    head_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (path, head) = unsafe { (input(path_ptr, path_len), input(head_ptr, head_len)) };
+    match std::str::from_utf8(path) {
+        Ok(path) => {
+            let kind = pkm_core::classify(path, head);
+            set_result(serde_json::to_vec(&kind).unwrap_or_default());
+            status::OK
+        }
+        Err(_) => {
+            set_result(Vec::new());
+            status::INVALID_UTF8
+        }
+    }
+}
+
 #[cfg(test)]
 mod index_tests {
     use super::*;

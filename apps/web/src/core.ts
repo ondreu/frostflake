@@ -37,6 +37,7 @@ type Exports = {
   pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
   pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
   pkm_moved_note(headerPtr: number, headerLen: number, bytesPtr: number, bytesLen: number): number;
+  pkm_file_kind(pathPtr: number, pathLen: number, headPtr: number, headLen: number): number;
 };
 
 export type EditResult =
@@ -71,6 +72,12 @@ export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
 import type { BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
+
+/** How the apps open a vault file (the same classification as `pkm_core::FileKind`). */
+export type FileKind =
+  | { kind: "note" } | { kind: "base" } | { kind: "sheet" } | { kind: "canvas" }
+  | { kind: "image"; mime: string } | { kind: "text"; language: string }
+  | { kind: "pdf" } | { kind: "media"; mime: string } | { kind: "other"; mime: string };
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
@@ -134,6 +141,8 @@ export type Core = {
   kinship(note: Uint8Array, copy: Uint8Array): "related" | "unrelated" | "unknown";
   /** Among `candidates`, the note an orphan copy's note was probably renamed to. */
   movedNote(copy: string, bytes: Uint8Array, candidates: [string, Uint8Array][]): string | null;
+  /** The kind of a vault file from its path and its first bytes (at most 512 are used). */
+  fileKind(path: string, head: Uint8Array): FileKind;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -363,6 +372,12 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.message ?? "The canvas could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    fileKind(path, head) {
+      const inputs = [new TextEncoder().encode(path), head];
+      const status = withInputs(inputs, ([pp, pl, hp, hl]) => wasm.pkm_file_kind(pp, pl, hp, hl));
+      if (status !== 0) throw new Error("The path is not valid UTF-8.");
+      return JSON.parse(ascii.decode(result())) as FileKind;
     },
   };
 }
