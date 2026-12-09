@@ -461,8 +461,10 @@ async function scenario(kind, url, workspace) {
   const grid = page.locator("table.base-grid");
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
-    [DAILY, "Research/Café sources.md", "Inbox/Decomposed accents.md", "Archive/Old survey.md"]);
-  assert.deepEqual(await grid.locator("thead th").allTextContents(), ["Name", "status", "aliases", "tags", "updated"]);
+    [DAILY, "Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Inbox/Already handled.md",
+      "Research/Café sources.md", "Inbox/Decomposed accents.md", "Inbox/Mobile capture.md", "Archive/Old survey.md"]);
+  assert.deepEqual(await grid.locator("thead th").allTextContents(),
+    ["Name", "created", "inbox", "status", "aliases", "processed", "tags", "updated"]);
   const OLD = "Archive/Old survey.md";
   const oldBytes = (await exportStore(page))[OLD];
   await grid.getByLabel(`Edit status of ${OLD}`).focus();
@@ -508,6 +510,33 @@ async function scenario(kind, url, workspace) {
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // Inbox: the captures grouped by source, newest first; the processed one missing.
+  // Selecting one shows it in the context panel; processing (the default flag
+  // mode) adds only the processed line, every other byte kept.
+  await page.getByRole("button", { name: "Inbox, 3 unprocessed" }).waitFor();
+  await page.getByRole("button", { name: "Inbox, 3 unprocessed" }).click();
+  const inbox = page.locator("section.inbox-view");
+  await inbox.getByText("3 captures").waitFor();
+  assert.deepEqual(await inbox.locator(".inbox-row").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
+    ["Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Inbox/Mobile capture.md"]);
+  assert.deepEqual(await inbox.locator(".inbox-chip").allTextContents(), ["agent", "mobile"]);
+  assert.equal(await inbox.locator('.inbox-row[data-path="Inbox/Already handled.md"]').count(), 0);
+  assert.equal(await inbox.getByText("Already handled").count(), 0);
+  await inbox.locator('.inbox-row[data-path="Inbox/Mobile capture.md"] .inbox-preview').click();
+  await page.locator(".ctx-card", { hasText: "Inbox/Mobile capture.md" }).waitFor();
+  const ONE = "Inbox/Agent capture one.md";
+  const oneOriginal = fixture[ONE];
+  const inserted = "created: 2026-12-09\nprocessed: true\n";
+  const oneExpected = oneOriginal.replace("created: 2026-12-09\n", inserted);
+  await inbox.locator(`.inbox-row[data-path="${ONE}"]`).getByRole("button", { name: "Process Agent capture one" }).click();
+  await waitForBytes(page, ONE, encode(oneExpected));
+  const oneStored = Buffer.from((await exportStore(page))[ONE]);
+  assert.deepEqual(oneStored, encode(oneExpected));
+  const cut = oneOriginal.indexOf("created: 2026-12-09\n") + "created: 2026-12-09\n".length;
+  assert.equal(oneStored.subarray(0, cut).toString("utf8"), oneOriginal.slice(0, cut), "bytes before the inserted line");
+  assert.equal(oneStored.subarray(cut + "processed: true\n".length).toString("utf8"), oneOriginal.slice(cut), "bytes after the inserted line");
+  await inbox.getByText("2 captures").waitFor();
+  assert.equal(await inbox.locator(`.inbox-row[data-path="${ONE}"]`).count(), 0);
   // A CSV file opens as a grid; a cell edit is one patch, every other byte kept.
   const SHEET = "Data/Parts.csv";
   const sheetText = "\ufeffItem;Qty;Note\r\nValve;2;\"Use \"\"new\"\" seals\"\r\nPump;1;\r\n";
@@ -1267,7 +1296,7 @@ async function scenario(kind, url, workspace) {
     [DAILY, "Research/Café sources.md"]);
   assert.equal(await graphView.locator("svg.graph line").count(), 1);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
-  await graphView.getByText("4 notes").waitFor();
+  await graphView.getByText("8 notes").waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor();
   assert.equal(await graphView.count(), 0);
