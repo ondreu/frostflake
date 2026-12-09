@@ -958,9 +958,9 @@ Guide gaps fixed in `docs/self-hosting.md`:
   now documented.
 - The Caddy root-certificate copy command and the browser trust/headless
   distinction are now explicit.
-- The native CLI `join` has no CA option and does not honor `SSL_CERT_FILE`.
-  With `tls internal` it reports “The sync server could not be reached”. The
-  run used a temporary local patch; this is recorded as a code gap, not shipped.
+- The native CLI `join` needed a CA option at the time of this run; it is now
+  implemented with `--ca-file` and `SSL_CERT_FILE` on branch
+  `iris/client-ca-file`.
 - The status text and “not re-run” notes were stale; they now record the
   December 9 NAS run.
 - The guide’s default ports 80/443 were occupied by UGOS; ports
@@ -1013,3 +1013,38 @@ per AGENTS.md, tauri-driver 2.2.0).
 | Unit tests | In `check.sh`: `pkm-core` file kinds, `pkm-syntax` embed and image spans, `pkm-vault-fs` attachment reads, listing and `external_path` refusals (`..`, absolute, hidden, scope, directory, symlinks in and out), `pkm-image` conversions and budgets, desktop resolution and attachment link targets. |
 | Android APK with `scripts/android_open_intent.sh` | Not run: no Android SDK in the container. Commands for Iris in [attachments.md](attachments.md#not-verified). |
 | Windows open with default app | Not run (`\\?\` paths from `canonicalize` unchecked with the opener). |
+## Wasm profile opt-level measurement (December 9, 2026)
+
+Branch `iris/wasm-opt-s`. Measured on the Bazzite desktop (AMD Ryzen 5 5500,
+12 hardware threads, Chromium 159.0.8154.6) with the same `[profile.wasm]`,
+the same `wasm-size.mjs` and the same `syntax_bench.py` harness for each
+variant. The native release profile was not involved.
+
+| `[profile.wasm]` opt-level | Raw bytes | Brotli bytes (q11) | Imports |
+| --- | ---: | ---: | ---: |
+| default (release-effective 3) | 2,213,109 | 531,483 | 0 |
+| `s` | 2,279,298 | 507,195 | 0 |
+| `z` | 2,376,171 | 486,835 | 0 |
+
+Timings on the documented 5,000-line synthetic note (317,780 bytes); the
+windowed reparse is `crates/pkm-core/tests/reparse_bench.rs`, and the parse
+rows are the documented gate cases through `syntax_bench.py` in Chromium.
+p50/p95 in milliseconds:
+
+| Harness / case | default | `s` | `z` |
+| --- | ---: | ---: | ---: |
+| Windowed reparse, native | 2.372 / 2.498 | 3.175 / 3.391 | 5.609 / 5.815 |
+| Parse normal-1mb, native | 56.786 / 60.553 | 66.558 / 68.180 | not measured |
+| Parse pathological-1mb, native | 85.691 / 114.833 | 93.055 / 124.008 | not measured |
+| Parse depth-256-1mb, native | 116.249 / 118.845 | 124.589 / 126.418 | not measured |
+| Parse normal-1mb, WASM | 35.600 / 36.600 | 44.500 / 46.200 | not measured |
+| Parse pathological-1mb, WASM | 63.800 / 64.600 | 80.600 / 81.400 | not measured |
+| Parse depth-256-1mb, WASM | 43.600 / 44.800 | 60.700 / 61.300 | not measured |
+
+The native windowed-reparse budget is p95 ≤ 4 ms; `s` measures 3.391 ms, a
+0.609 ms (15.2%) margin, and a repeat measured 3.369 ms. `z` measures
+5.815 ms and fails the reparse budget, so it is rejected. Normal-1mb WASM
+parse is p95 46.2 ms against the 150 ms gate; native parse is 68.2 ms against
+100 ms. `[profile.wasm]` now uses `opt-level = "s"`; the cap is 532,500 Brotli
+bytes, which is the measured `s` size plus 4.99%. The cap and decision are in
+[tags.md](tags.md#blocked--needs-follow-up-web-module-size-cap).

@@ -273,6 +273,42 @@ under the 530,000 cap.
 
 December 9, 2026: the cap was raised to 540,000. Web server mode's full-text
 index export brought the module to 529,292 Brotli bytes, and emoji tags
-(Obsidian parity) to 530,950. The next step is measuring opt-level "s"
-(about 495,000) against the parser's per-keystroke budget instead of
-another raise.
+(Obsidian parity) to 530,950. The next step was measuring opt-level "s"
+against the parser's per-keystroke budget instead of another raise.
+
+**Decision (December 9, 2026, branch `iris/wasm-opt-s`):** use
+`opt-level = "s"` for `[profile.wasm]`, keep the native release profile
+unchanged, and lower the cap to **532,500** Brotli bytes. This is the measured
+"`s`" size plus 4.99% (532,555 rounded down), not another open-ended raise.
+
+Measured on the Bazzite desktop (AMD Ryzen 5 5500, 12 hardware threads,
+Chromium 159.0.8154.6) with the same `[profile.wasm]` and the same harness for
+each variant. Sizes are Brotli quality 11; all three modules have zero WASM
+imports:
+
+| `[profile.wasm]` opt-level | Raw bytes | Brotli bytes | Imports |
+| --- | ---: | ---: | ---: |
+| default (release, effectively 3) | 2,213,109 | 531,483 | 0 |
+| `s` | 2,279,298 | 507,195 | 0 |
+| `z` | 2,376,171 | 486,835 | 0 |
+
+Timings use the documented 5,000-line synthetic note (317,780 bytes). The
+windowed reparse is `crates/pkm-core/tests/reparse_bench.rs`; the parse rows
+are from the standalone release probe with the same `syntax_bench.py` cases
+and Chromium harness. p50/p95 in milliseconds:
+
+| Harness / case | default p50 / p95 | `s` p50 / p95 | `z` p50 / p95 |
+| --- | ---: | ---: | ---: |
+| Windowed reparse, native | 2.372 / 2.498 | 3.175 / 3.391 | 5.609 / 5.815 |
+| Parse normal-1mb, native | 56.786 / 60.553 | 66.558 / 68.180 | not measured |
+| Parse pathological-1mb, native | 85.691 / 114.833 | 93.055 / 124.008 | not measured |
+| Parse depth-256-1mb, native | 116.249 / 118.845 | 124.589 / 126.418 | not measured |
+| Parse normal-1mb, WASM | 35.600 / 36.600 | 44.500 / 46.200 | not measured |
+| Parse pathological-1mb, WASM | 63.800 / 64.600 | 80.600 / 81.400 | not measured |
+| Parse depth-256-1mb, WASM | 43.600 / 44.800 | 60.700 / 61.300 | not measured |
+
+The budget is p95 ≤ 4 ms for native windowed reparse and ≤ 150 ms for normal
+1 MB WASM parse. `s` leaves 0.609 ms (15.2%) of reparse headroom and remains
+well inside the parse gates; `z` is smaller but its 5.815 ms reparse p95 breaks
+the 4 ms budget, so it is not selected. A second `s` run measured p95
+3.369 ms, confirming the margin is stable. The selected cap is 532,500.

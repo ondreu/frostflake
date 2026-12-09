@@ -10,14 +10,19 @@ import { brotliCompressSync, constants } from "node:zlib";
 // Raised to 530,000 on December 8, 2026 (coding session, after the nested
 // tags review): the core grew towards the old cap through table formulas
 // and the tag tree (521,491 Brotli bytes with both and the windowed reparse);
-// opt-level "s" would give about 495,000 but is not yet measured against the
-// parser's per-keystroke budget (docs/tags.md, web module size cap).
+// opt-level "s" was then unmeasured; it is measured below.
 // Raised to 540,000 on December 9, 2026 (coding session): the web server
 // mode's full-text index export brought the module to 529,292 and emoji tags
-// (Obsidian parity, user decision) add about 1,650 bytes (530,950). The next
-// step is measuring opt-level "s" against the keystroke budget, not another
-// raise.
-const WEB_BROTLI_CAP = 540_000;
+// (Obsidian parity, user decision) add about 1,650 bytes (530,950).
+// Measured on the Bazzite desktop (Ryzen 5 5500, Chromium 159) on December 9,
+// 2026: profile.wasm at the default release opt-level was 2,213,109 raw /
+// 531,483 Brotli; opt-level "s" was 2,279,298 raw / 507,195 Brotli; "z" was
+// 2,376,171 raw / 486,835 Brotli, with zero imports in all three. Native
+// windowed-reparse p95 was 2.498 ms at the default, 3.391 ms at "s" and
+// 5.815 ms at "z" (4 ms budget); native normal-1mb parse p95 was 60.553 ms
+// and 68.180 ms for the first two. "s" is the selected profile: it leaves
+// 0.609 ms of reparse headroom and 532,500 is its measured size plus 4.99%.
+const WEB_BROTLI_CAP = 532_500;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
 const bytes = readFileSync(path);
