@@ -3,5 +3,6 @@
 //! library: the caller supplies the transport, the checkpoint storage, and
 //! the time, so the same code compiles for `wasm32-unknown-unknown`.
 
+pub mod due;
 pub mod rotation;
 pub mod wrapping;
