@@ -3964,6 +3964,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-core",
  "pkm-retrieval",
+ "pkm-template",
  "serde",
 ]
 
@@ -4048,6 +4049,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-objects"
+version = "0.1.0"
+dependencies = [
+ "pkm-template",
+ "serde",
+ "serde_json",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "pkm-pairing"
 version = "0.1.0"
 dependencies = [
@@ -4065,6 +4076,7 @@ dependencies = [
 name = "pkm-profile"
 version = "0.1.0"
 dependencies = [
+ "pkm-template",
  "serde",
  "serde_json",
 ]
@@ -4159,6 +4171,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-template"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-vault-fs"
 version = "0.1.0"
 dependencies = [
@@ -4168,6 +4188,7 @@ dependencies = [
  "jiff 1.1.0",
  "pkm-core",
  "pkm-daily",
+ "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
  "rustix",

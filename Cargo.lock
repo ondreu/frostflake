@@ -3773,6 +3773,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-core",
  "pkm-retrieval",
+ "pkm-template",
  "serde",
 ]
 
@@ -4063,6 +4064,7 @@ dependencies = [
  "jiff",
  "pkm-core",
  "pkm-daily",
+ "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
  "rustix",
