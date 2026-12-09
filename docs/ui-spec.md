@@ -82,8 +82,9 @@ and quick actions; it picks its own tools.
 A base over notes marked as captures, newest first. The default filter is
 the frontmatter property `inbox` (`inbox: agent`, `inbox: mobile`,
 `inbox: webclip`, ...) without `processed: true`. Settings → Inbox changes the
-filter or turns the inbox off and hides it. Processing a capture sets
-`processed` (or moves it, if the user chose a folder rule). Captures come from
+filter or turns the inbox off and hides it. Processing a capture follows a
+setting: add `processed: true` (default; keeps the source in `inbox`),
+replace the source with `inbox: processed`, or move the note to a folder. Captures come from
 agents now, and later from a phone quick-capture (in the app and as a widget)
 and a web clipper.
 

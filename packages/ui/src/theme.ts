@@ -16,8 +16,8 @@ export type ThemePreset = { id: string; name: string; light: BaseColors; dark: B
 export const THEMES: ThemePreset[] = [
   {
     id: "default", name: "Default",
-    light: { accent: "#6E9DCB", canvas: "#EAE8E3" },
-    dark: { accent: "#8AB8E8", canvas: "#080A0D" },
+    light: { accent: "#3F739F", canvas: "#EAE8E3" },
+    dark: { accent: "#6FA5DC", canvas: "#080A0D" },
   },
   {
     // Catppuccin Latte and Mocha (MIT): mauve on crust, base panels.
@@ -34,7 +34,7 @@ export const THEMES: ThemePreset[] = [
 ];
 
 export const ACCENTS: { id: string; name: string; light: string; dark: string }[] = [
-  { id: "frost", name: "Frost", light: "#6E9DCB", dark: "#8AB8E8" },
+  { id: "frost", name: "Frost", light: "#3F739F", dark: "#6FA5DC" },
   { id: "teal", name: "Teal", light: "#127A72", dark: "#5CC2B4" },
   { id: "moss", name: "Moss", light: "#5C7A4A", dark: "#9BC184" },
   { id: "sand", name: "Sand", light: "#A97A45", dark: "#DDB07A" },
