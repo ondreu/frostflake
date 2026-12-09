@@ -3959,6 +3959,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-daily"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-retrieval",
+ "serde",
+]
+
+[[package]]
 name = "pkm-desktop"
 version = "0.1.0"
 dependencies = [
@@ -4158,6 +4167,7 @@ dependencies = [
  "cap-tempfile",
  "jiff 1.1.0",
  "pkm-core",
+ "pkm-daily",
  "pkm-profile",
  "pkm-retrieval",
  "rustix",
