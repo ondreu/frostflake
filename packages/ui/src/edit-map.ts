@@ -1,0 +1,1000 @@
+// Maps editor positions inside one unit to note bytes, and turns the editor's
+// changes into steps that the core plans into byte patches. It never parses
+// Markdown: it aligns the core's inline text with the raw bytes of the note.
+//
+// Self-contained (no imports) so `node --experimental-strip-types --test` runs
+// it directly. Only type syntax that type stripping supports is used here.
+
+/** The inline tree of a unit, as the core sends it (see units.ts). */
+type Inline =
+  | { t: "text"; text: string; start: number; end: number }
+  | { t: "code"; text: string; start: number; end: number }
+  | { t: "strong" | "em" | "del" | "mark"; children: Inline[]; start: number; end: number }
+  | { t: "link"; href: string; children: Inline[]; start: number; end: number }
+  | { t: "wikilink"; target: string; label: string; start: number; end: number }
+  | { t: "embed"; target: string; label: string; width?: number; height?: number; start: number; end: number }
+  | { t: "image"; src: string; alt: string; start: number; end: number }
+  | { t: "tag"; tag: string; start: number; end: number }
+  | { t: "field"; key: string; value: string; start: number; end: number }
+  | { t: "comment"; text: string; start: number; end: number }
+  | { t: "br"; start: number; end: number };
+
+/** The parts of a unit this module reads. */
+type UnitLike = {
+  kind: string;
+  start: number;
+  end: number;
+  content_start: number;
+  content_end: number;
+  hash: string;
+  inline: Inline[];
+  ordered?: boolean;
+  task?: { offset: number; checked: boolean } | null;
+};
+
+/** One editor step: replace `startUtf16..endUtf16` of the visible text inside the unit `unitHash`. */
+export type Step = { unitHash: string; startUtf16: number; endUtf16: number; text: string };
+
+/** One byte patch, as the core applies it. */
+export type Patch = { startByte: number; endByte: number; replacement: string };
+
+/** The editor's character for one inline atom (U+FFFC). */
+export const ATOM = "￼";
+
+/** The mark key of an atom: never equal to the key of any text. */
+export const ATOM_KEY = "\u0000atom";
+
+/** One mark on a run of text. */
+export type MarkSpec = { type: "strong" | "em" | "del" | "mark" | "code" | "link"; href?: string };
+
+/** A run of text with its marks, or one inline atom that the editor shows read-only. */
+export type Piece =
+  | { kind: "text"; text: string; marks: MarkSpec[] }
+  | { kind: "atom"; node: Inline };
+
+/** The char span `[from, to)` and byte span `[start, end)` of one mark node. */
+export type Container = { from: number; to: number; start: number; end: number };
+
+/**
+ * The positions of one unit's text. `text` has one UTF-16 unit per character
+ * (an atom is `ATOM`); `left[p]` and `right[p]` are the bytes around position
+ * `p` (`NaN` inside a surrogate pair).
+ */
+export type CharMap = {
+  text: string;
+  marks: string[];
+  left: number[];
+  right: number[];
+  containers: Container[];
+};
+
+/** Error codes of this module. */
+export class EditMapError extends Error {
+  code: "invalid_offset" | "atom_inserted" | "overlap";
+
+  constructor(code: "invalid_offset" | "atom_inserted" | "overlap") {
+    super(code);
+    this.code = code;
+  }
+}
+
+const CR = 0x0d;
+const LF = 0x0a;
+const SPACE = 0x20;
+const EDIT_LIMIT = 1500;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/** Decodes the UTF-8 bytes `start..end` (a BOM is kept). */
+function decode(bytes: Uint8Array, start: number, end: number): string {
+  return decoder.decode(bytes.subarray(start, end));
+}
+
+/** The byte length of the UTF-8 sequence that starts with `lead`. */
+function seqLength(lead: number): number {
+  if (lead < 0x80) return 1;
+  if (lead < 0xe0) return 2;
+  if (lead < 0xf0) return 3;
+  return 4;
+}
+
+/** The code point of the UTF-8 sequence of `len` bytes at `i`. */
+function codePointAt(bytes: Uint8Array, i: number, len: number): number {
+  const b0 = bytes[i];
+  if (len === 1) return b0;
+  if (len === 2) return ((b0 & 0x1f) << 6) | (bytes[i + 1] & 0x3f);
+  if (len === 3) return ((b0 & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f);
+  return ((b0 & 0x07) << 18) | ((bytes[i + 1] & 0x3f) << 12) | ((bytes[i + 2] & 0x3f) << 6) | (bytes[i + 3] & 0x3f);
+}
+
+function isHigh(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLow(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/** The canonical key of a set of marks: sorted by type, joined with `+`; `""` for none. */
+export function markKey(marks: MarkSpec[]): string {
+  return [...marks]
+    .sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0))
+    .map((mark) => (mark.type === "link" ? `link:${mark.href ?? ""}` : mark.type))
+    .join("+");
+}
+
+/**
+ * The editor position (UTF-16 units of the visible text, `\r\n` as one unit)
+ * of a byte offset of the note. Throws `invalid_offset` past the end, inside
+ * a UTF-8 sequence, or between `\r` and `\n`.
+ */
+export function utf16At(bytes: Uint8Array, byte: number): number {
+  if (!Number.isInteger(byte) || byte < 0 || byte > bytes.length) throw new EditMapError("invalid_offset");
+  let i = 0;
+  let units = 0;
+  while (i < byte) {
+    if (bytes[i] === CR && bytes[i + 1] === LF) {
+      i += 2;
+      units += 1;
+    } else {
+      const len = seqLength(bytes[i]);
+      units += len === 4 ? 2 : 1;
+      i += len;
+    }
+  }
+  if (i !== byte) throw new EditMapError("invalid_offset");
+  return units;
+}
+
+/**
+ * The byte offset of an editor position (the inverse of `utf16At`). Throws
+ * `invalid_offset` past the end or inside a surrogate pair.
+ */
+export function byteAt(bytes: Uint8Array, utf16: number): number {
+  if (!Number.isInteger(utf16) || utf16 < 0) throw new EditMapError("invalid_offset");
+  let i = 0;
+  let units = 0;
+  while (units < utf16 && i < bytes.length) {
+    if (bytes[i] === CR && bytes[i + 1] === LF) {
+      i += 2;
+      units += 1;
+    } else {
+      const len = seqLength(bytes[i]);
+      units += len === 4 ? 2 : 1;
+      i += len;
+    }
+  }
+  if (units !== utf16) throw new EditMapError("invalid_offset");
+  return i;
+}
+
+/** One raw character of a byte range: a UTF-16 unit with its bytes (`h`: 1 or 2 for a surrogate half). */
+type Raw = { ch: string; s: number; e: number; h: 0 | 1 | 2 };
+
+/** The raw characters of bytes `start..end`, one per UTF-16 unit; `\r\n` is one item. */
+function rawItems(bytes: Uint8Array, start: number, end: number): Raw[] {
+  const out: Raw[] = [];
+  let i = start;
+  while (i < end) {
+    if (bytes[i] === CR && i + 1 < end && bytes[i + 1] === LF) {
+      out.push({ ch: "\r\n", s: i, e: i + 2, h: 0 });
+      i += 2;
+      continue;
+    }
+    const len = seqLength(bytes[i]);
+    const e = i + len;
+    const cp = codePointAt(bytes, i, len);
+    if (len === 4) {
+      const v = cp - 0x10000;
+      out.push({ ch: String.fromCharCode(0xd800 + (v >> 10)), s: i, e, h: 1 });
+      out.push({ ch: String.fromCharCode(0xdc00 + (v & 0x3ff)), s: i, e, h: 2 });
+    } else {
+      out.push({ ch: String.fromCharCode(cp), s: i, e, h: 0 });
+    }
+    i = e;
+  }
+  return out;
+}
+
+/** The bytes one text unit covers. */
+type Seg = { s: number; e: number; h: 0 | 1 | 2 };
+
+/**
+ * Aligns `text` with the raw bytes `start..end`, one segment per text unit, or
+ * null when the text cannot be found in the raw bytes (in order).
+ */
+function align(bytes: Uint8Array, start: number, end: number, text: string): Seg[] | null {
+  const raw = rawItems(bytes, start, end);
+  const out: Seg[] = [];
+  let i = 0;
+  let j = 0;
+  while (j < text.length) {
+    if (i >= raw.length) return null;
+    const want = text[j];
+    const here = raw[i];
+    if (here.ch === want) {
+      out.push({ s: here.s, e: here.e, h: here.h });
+      i += 1;
+    } else if (here.ch === "\\" && i + 1 < raw.length && raw[i + 1].ch === want) {
+      out.push({ s: here.s, e: raw[i + 1].e, h: raw[i + 1].h });
+      i += 2;
+    } else if (want === " " && (here.ch === "\n" || here.ch === "\r\n")) {
+      out.push({ s: here.s, e: here.e, h: 0 });
+      i += 1;
+    } else {
+      // A raw character with no text: layout or syntax, skipped.
+      i += 1;
+      continue;
+    }
+    j += 1;
+  }
+  return out;
+}
+
+/** The accumulated char arrays of a map under construction. */
+type Builder = {
+  bytes: Uint8Array;
+  pieces: Piece[];
+  text: string[];
+  marks: string[];
+  right: number[];
+  leftAfter: number[];
+  containers: Container[];
+};
+
+/** An empty builder over `bytes`. */
+function newBuilder(bytes: Uint8Array): Builder {
+  return { bytes, pieces: [], text: [], marks: [], right: [], leftAfter: [], containers: [] };
+}
+
+/** Adds one atom character covering the node's bytes. */
+function addAtom(b: Builder, node: Inline): void {
+  b.pieces.push({ kind: "atom", node });
+  b.text.push(ATOM);
+  b.marks.push(ATOM_KEY);
+  b.right.push(node.start);
+  b.leftAfter.push(node.end);
+}
+
+/** Adds a text or code node: its aligned characters, or one atom when it cannot be aligned. */
+function addText(b: Builder, node: Extract<Inline, { t: "text" | "code" }>, marks: MarkSpec[]): void {
+  const segs = align(b.bytes, node.start, node.end, node.text);
+  if (!segs) {
+    addAtom(b, node);
+    return;
+  }
+  if (node.text.length > 0) b.pieces.push({ kind: "text", text: node.text, marks: marks.slice() });
+  const key = markKey(marks);
+  for (let j = 0; j < node.text.length; j += 1) {
+    b.text.push(node.text[j]);
+    b.marks.push(key);
+    b.right.push(segs[j].h === 2 ? NaN : segs[j].s);
+    b.leftAfter.push(segs[j].h === 1 ? NaN : segs[j].e);
+  }
+}
+
+/** Opens a container at the current char position; `close` sets its end. */
+function open(b: Builder, node: Inline): number {
+  b.containers.push({ from: b.text.length, to: b.text.length, start: node.start, end: node.end });
+  return b.containers.length - 1;
+}
+
+/** Closes the container opened at `index` at the current char position. */
+function close(b: Builder, index: number): void {
+  b.containers[index].to = b.text.length;
+}
+
+/** Walks inline nodes in order, adding pieces, characters and containers. */
+function walk(b: Builder, nodes: Inline[], marks: MarkSpec[]): void {
+  for (const node of nodes) {
+    switch (node.t) {
+      case "text":
+        addText(b, node, marks);
+        break;
+      case "code": {
+        const index = open(b, node);
+        addText(b, node, [...marks, { type: "code" }]);
+        close(b, index);
+        break;
+      }
+      case "strong":
+      case "em":
+      case "del":
+      case "mark": {
+        const index = open(b, node);
+        walk(b, node.children, [...marks, { type: node.t }]);
+        close(b, index);
+        break;
+      }
+      case "link": {
+        const index = open(b, node);
+        walk(b, node.children, [...marks, { type: "link", href: node.href }]);
+        close(b, index);
+        break;
+      }
+      default:
+        addAtom(b, node);
+    }
+  }
+}
+
+/** Turns a builder into pieces and a map; `left[0]` and `right[n]` are the range ends. */
+function finish(b: Builder, rangeStart: number, rangeEnd: number): { pieces: Piece[]; map: CharMap } {
+  return {
+    pieces: b.pieces,
+    map: {
+      text: b.text.join(""),
+      marks: b.marks,
+      left: [rangeStart, ...b.leftAfter],
+      right: [...b.right, rangeEnd],
+      containers: b.containers,
+    },
+  };
+}
+
+/**
+ * The editor pieces and the position map of one unit's inline tree. Text is
+ * aligned with the raw bytes; a text node that cannot be aligned becomes one
+ * read-only atom.
+ */
+export function buildUnit(bytes: Uint8Array, unit: UnitLike): { pieces: Piece[]; map: CharMap } {
+  const b = newBuilder(bytes);
+  walk(b, unit.inline, []);
+  return finish(b, unit.content_start, unit.content_end);
+}
+
+/**
+ * The opening fence, info string and body of a fence unit, as the preview
+ * reads them: the body ends where a closing fence line starts, if the last line
+ * is one. Byte offsets.
+ */
+export function fenceBody(
+  bytes: Uint8Array,
+  unit: UnitLike,
+): { start: number; end: number; info: string; closed: boolean } {
+  const cs = unit.content_start;
+  const ce = unit.content_end;
+  let firstLf = -1;
+  for (let i = cs; i < ce; i += 1) {
+    if (bytes[i] === LF) {
+      firstLf = i;
+      break;
+    }
+  }
+  if (firstLf < 0) {
+    const info = decode(bytes, cs, ce).replace(/^\s*(`{3,}|~{3,})/, "").trim();
+    return { start: ce, end: ce, info, closed: false };
+  }
+  const info = decode(bytes, cs, firstLf).replace(/^\s*(`{3,}|~{3,})/, "").trim();
+  let lastLf = -1;
+  for (let i = ce - 1; i >= cs; i -= 1) {
+    if (bytes[i] === LF) {
+      lastLf = i;
+      break;
+    }
+  }
+  const bodyStart = firstLf + 1;
+  const lastLine = decode(bytes, lastLf + 1, ce);
+  const closed = /^\s*(`{3,}|~{3,})\s*$/.test(lastLine);
+  if (closed) return { start: bodyStart, end: lastLf + 1, info, closed: true };
+  return { start: bodyStart, end: ce, info, closed: false };
+}
+
+/**
+ * The plain-text map of raw bytes `start..end`: one character per character,
+ * `\r\n` as one `\n`, no marks. Used for code block bodies.
+ */
+export function buildPlain(bytes: Uint8Array, start: number, end: number): { pieces: Piece[]; map: CharMap } {
+  const b = newBuilder(bytes);
+  for (const item of rawItems(bytes, start, end)) {
+    b.text.push(item.ch === "\r\n" ? "\n" : item.ch);
+    b.marks.push("");
+    b.right.push(item.h === 2 ? NaN : item.s);
+    b.leftAfter.push(item.h === 1 ? NaN : item.e);
+  }
+  const result = finish(b, start, end);
+  if (b.text.length > 0) result.pieces.push({ kind: "text", text: result.map.text, marks: [] });
+  return result;
+}
+
+/**
+ * The byte where text with mark key `key` typed at position `p` goes: inside
+ * a run with that key, else after one, else at the container edge. Throws
+ * `invalid_offset` when no byte fits.
+ */
+export function insertByte(map: CharMap, p: number, key: string): number {
+  const n = map.text.length;
+  if (!Number.isInteger(p) || p < 0 || p > n) throw new EditMapError("invalid_offset");
+  let at: number;
+  if (p < n && map.marks[p] === key) {
+    at = map.right[p];
+  } else if (p > 0 && map.marks[p - 1] === key) {
+    at = map.left[p];
+  } else {
+    at = map.left[p];
+    for (const c of map.containers) {
+      if (c.to === p && c.from < p && c.end > at) at = c.end;
+    }
+    at = Math.min(at, map.right[p]);
+  }
+  if (Number.isNaN(at)) throw new EditMapError("invalid_offset");
+  return at;
+}
+
+/**
+ * The bytes a deletion of positions `[from, to)` removes: the characters'
+ * bytes, a line layout gap inside one run, and the delimiters of every mark
+ * node whose text is wholly deleted. Throws `invalid_offset` on a split
+ * surrogate pair or a bad range.
+ */
+export function deleteBytes(map: CharMap, from: number, to: number): [number, number] {
+  const n = map.text.length;
+  if (!(Number.isInteger(from) && Number.isInteger(to) && 0 <= from && from < to && to <= n)) {
+    throw new EditMapError("invalid_offset");
+  }
+  let start = map.right[from];
+  let end = map.left[to];
+  if (to < n && map.marks[to - 1] === map.marks[to] && map.marks[to] !== ATOM_KEY) end = map.right[to];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const c of map.containers) {
+      if (from <= c.from && c.to <= to && c.from < c.to && (c.start < start || c.end > end)) {
+        start = Math.min(start, c.start);
+        end = Math.max(end, c.end);
+        changed = true;
+      }
+    }
+  }
+  if (Number.isNaN(start) || Number.isNaN(end)) throw new EditMapError("invalid_offset");
+  return [start, end];
+}
+
+/** A changed hunk: `[from, to)` of the old text becomes `[newFrom, newTo)` of the new. */
+export type Change = { from: number; to: number; newFrom: number; newTo: number };
+
+/**
+ * Myers' edit script over two token arrays, as hunks `[x0, x1, y0, y1)`.
+ * Above EDIT_LIMIT edits it gives one hunk over the changed middle.
+ */
+function edits(a: Int32Array, b: Int32Array): [number, number, number, number][] {
+  const n = a.length;
+  const m = b.length;
+  if (n === 0 && m === 0) return [];
+  const max = Math.min(n + m, EDIT_LIMIT);
+  const offset = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  const trace: Int32Array[] = [];
+  let found = -1;
+  for (let d = 0; d <= max && found < 0; d += 1) {
+    trace.push(v.slice());
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) {
+        x += 1;
+        y += 1;
+      }
+      v[offset + k] = x;
+      if (x >= n && y >= m) {
+        found = d;
+        break;
+      }
+    }
+  }
+  if (found < 0) return [[0, n, 0, m]];
+  // Walk back through the trace to the matched runs [x, y, length].
+  const common: [number, number, number][] = [];
+  let x = n;
+  let y = m;
+  for (let d = found; d > 0; d -= 1) {
+    const prev = trace[d];
+    const k = x - y;
+    const down = k === -d || (k !== d && prev[offset + k - 1] < prev[offset + k + 1]);
+    const prevK = down ? k + 1 : k - 1;
+    const prevX = prev[offset + prevK];
+    const prevY = prevX - prevK;
+    const startX = down ? prevX : prevX + 1;
+    const startY = down ? prevY + 1 : prevY;
+    if (x > startX) common.push([startX, startY, x - startX]);
+    x = prevX;
+    y = prevY;
+  }
+  if (x > 0) common.push([0, 0, x]);
+  common.reverse();
+  const out: [number, number, number, number][] = [];
+  let ax = 0;
+  let by = 0;
+  for (const [cx, cy, length] of [...common, [n, m, 0] as [number, number, number]]) {
+    if (cx > ax || cy > by) out.push([ax, cx, by, cy]);
+    ax = cx + length;
+    by = cy + length;
+  }
+  return out;
+}
+
+/**
+ * The changed hunks from `oldText` (with marks) to `newText` (with marks), in
+ * order and non-overlapping. Marks count: a mark-only difference is a change.
+ * A hunk never splits a surrogate pair; hunks that touch are merged.
+ */
+export function changes(oldText: string, oldMarks: string[], newText: string, newMarks: string[]): Change[] {
+  const ids = new Map<string, number>();
+  const tokens = (text: string, marks: string[]): Int32Array => {
+    const out = new Int32Array(text.length);
+    for (let i = 0; i < text.length; i += 1) {
+      const key = `${text.charCodeAt(i)}\u0000${marks[i]}`;
+      let id = ids.get(key);
+      if (id === undefined) {
+        id = ids.size;
+        ids.set(key, id);
+      }
+      out[i] = id;
+    }
+    return out;
+  };
+  const a = tokens(oldText, oldMarks);
+  const b = tokens(newText, newMarks);
+  const limit = Math.min(a.length, b.length);
+  let pre = 0;
+  while (pre < limit && a[pre] === b[pre]) pre += 1;
+  let suf = 0;
+  while (suf < limit - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf += 1;
+  const middle = edits(a.subarray(pre, a.length - suf), b.subarray(pre, b.length - suf));
+
+  const out: Change[] = [];
+  for (const [x0, x1, y0, y1] of middle) {
+    let from = x0 + pre;
+    let to = x1 + pre;
+    let newFrom = y0 + pre;
+    let newTo = y1 + pre;
+    // Keep surrogate pairs whole: widen over the common unit on each side.
+    if (from > 0 && isLow(oldText.charCodeAt(from)) && isHigh(oldText.charCodeAt(from - 1))) {
+      from -= 1;
+      newFrom -= 1;
+    }
+    if (to > 0 && to < oldText.length && isHigh(oldText.charCodeAt(to - 1)) && isLow(oldText.charCodeAt(to))) {
+      to += 1;
+      newTo += 1;
+    }
+    const last = out[out.length - 1];
+    if (last && from <= last.to) {
+      last.to = Math.max(last.to, to);
+      last.newTo = Math.max(last.newTo, newTo);
+    } else {
+      out.push({ from, to, newFrom, newTo });
+    }
+  }
+  return out;
+}
+
+/** One change with its bytes in the old note, its inserted text and its mark key. */
+export type Planned = { change: Change; startByte: number; endByte: number; text: string; key: string };
+
+/**
+ * The steps that turn the unit's old text into `newText` (with `newMarks`).
+ * Each change deletes its bytes (`deleteBytes`) or inserts at `insertByte`.
+ * Throws `atom_inserted` for an inserted atom and `overlap` for ranges that
+ * overlap. Two insertions at one byte become one step.
+ */
+export function planUnit(
+  bytes: Uint8Array,
+  unitHash: string,
+  map: CharMap,
+  newText: string,
+  newMarks: string[],
+): { steps: Step[]; planned: Planned[] } {
+  const planned: Planned[] = [];
+  for (const change of changes(map.text, map.marks, newText, newMarks)) {
+    const inserted = newText.slice(change.newFrom, change.newTo);
+    if (inserted.includes(ATOM)) throw new EditMapError("atom_inserted");
+    const key = newMarks[change.newFrom] ?? "";
+    let startByte: number;
+    let endByte: number;
+    if (change.to > change.from) {
+      [startByte, endByte] = deleteBytes(map, change.from, change.to);
+    } else {
+      startByte = insertByte(map, change.from, key);
+      endByte = startByte;
+    }
+    planned.push({ change, startByte, endByte, text: inserted, key });
+  }
+  for (let i = 1; i < planned.length; i += 1) {
+    if (planned[i].startByte < planned[i - 1].endByte) throw new EditMapError("overlap");
+  }
+  const merged: { startByte: number; endByte: number; text: string }[] = [];
+  for (const p of planned) {
+    const last = merged[merged.length - 1];
+    if (last && last.startByte === last.endByte && p.startByte === p.endByte && last.startByte === p.startByte) {
+      last.text += p.text;
+    } else {
+      merged.push({ startByte: p.startByte, endByte: p.endByte, text: p.text });
+    }
+  }
+  const steps = merged.map((m) => stepAt(bytes, unitHash, m.startByte, m.endByte, m.text));
+  return { steps, planned };
+}
+
+/**
+ * The map of the new text after `planned` was written (each change's text with
+ * every `\n` as `eol`). Unchanged characters keep their bytes, shifted by the
+ * earlier changes; inserted characters get consecutive bytes from the change's
+ * start. Containers follow the rules of the byte ranges they enclose or precede.
+ */
+export function rebaseMap(map: CharMap, planned: Planned[], newMarks: string[], eol: "\n" | "\r\n"): CharMap {
+  const n = map.text.length;
+  const text: string[] = [];
+  const right: number[] = [];
+  const leftAfter: number[] = [];
+  const deltas: number[] = planned.map(() => 0);
+  let shift = 0;
+  let next = 0;
+  let skipUntil = 0;
+
+  const emit = (index: number): void => {
+    const p = planned[index];
+    let at = p.startByte + shift;
+    const startAt = at;
+    const t = p.text;
+    for (let j = 0; j < t.length; j += 1) {
+      const c = t.charCodeAt(j);
+      if (c === LF) {
+        text.push("\n");
+        right.push(at);
+        at += eol.length;
+        leftAfter.push(at);
+      } else if (isHigh(c) && j + 1 < t.length && isLow(t.charCodeAt(j + 1))) {
+        text.push(t[j]);
+        right.push(at);
+        leftAfter.push(NaN);
+        text.push(t[j + 1]);
+        right.push(NaN);
+        at += 4;
+        leftAfter.push(at);
+        j += 1;
+      } else {
+        const len = c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+        text.push(t[j]);
+        right.push(at);
+        at += len;
+        leftAfter.push(at);
+      }
+    }
+    deltas[index] = at - startAt - (p.endByte - p.startByte);
+    shift += deltas[index];
+  };
+
+  for (let p = 0; p < n; p += 1) {
+    while (next < planned.length && planned[next].change.from <= p) {
+      emit(next);
+      skipUntil = Math.max(skipUntil, planned[next].change.to);
+      next += 1;
+    }
+    if (p < skipUntil) continue;
+    text.push(map.text[p]);
+    right.push(map.right[p] + shift);
+    leftAfter.push(map.left[p + 1] + shift);
+  }
+  while (next < planned.length) {
+    emit(next);
+    next += 1;
+  }
+
+  const containers: Container[] = [];
+  for (const c of map.containers) {
+    let ok = true;
+    let shiftStart = 0;
+    let shiftEnd = 0;
+    let fromShift = 0;
+    let toShift = 0;
+    for (let i = 0; i < planned.length; i += 1) {
+      const pl = planned[i];
+      const charDelta = pl.text.length - (pl.change.to - pl.change.from);
+      if (c.end <= pl.startByte) continue;
+      if (pl.endByte <= c.start) {
+        shiftStart += deltas[i];
+        shiftEnd += deltas[i];
+        fromShift += charDelta;
+        toShift += charDelta;
+        continue;
+      }
+      if (c.start < pl.startByte && pl.endByte < c.end) {
+        shiftEnd += deltas[i];
+        toShift += charDelta;
+        continue;
+      }
+      ok = false;
+      break;
+    }
+    if (!ok) continue;
+    const from = c.from + fromShift;
+    containers.push({
+      from,
+      to: Math.max(from, c.to + toShift),
+      start: c.start + shiftStart,
+      end: Math.max(c.start + shiftStart, c.end + shiftEnd),
+    });
+  }
+
+  return {
+    text: text.join(""),
+    marks: newMarks.slice(),
+    left: [map.left[0], ...leftAfter],
+    right: [...right, map.right[n] + shift],
+    containers,
+  };
+}
+
+/** The map with every byte moved by `delta`. */
+export function shiftMap(map: CharMap, delta: number): CharMap {
+  return {
+    text: map.text,
+    marks: map.marks,
+    left: map.left.map((v) => v + delta),
+    right: map.right.map((v) => v + delta),
+    containers: map.containers.map((c) => ({ from: c.from, to: c.to, start: c.start + delta, end: c.end + delta })),
+  };
+}
+
+/**
+ * The list prefix of a new item after an item whose prefix is `prefix`: the
+ * indentation and bullet are kept, an ordered number goes up by one, and a task
+ * box becomes unchecked (`[ ]`). Separators are kept as they were.
+ */
+export function continuation(prefix: string): string {
+  const match = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)(?:\[[ xX]\]([ \t]*))?/.exec(prefix);
+  if (!match) return "- ";
+  const [, indent, marker, separator, afterTask] = match;
+  const digits = /^\d+/.exec(marker);
+  const bullet = digits ? `${Number(digits[0]) + 1}${marker.slice(digits[0].length)}` : marker;
+  const task = afterTask !== undefined ? `[ ]${afterTask}` : "";
+  return `${indent}${bullet}${separator}${task}`;
+}
+
+/** A step over the bytes `start..end` of a unit. */
+function stepAt(bytes: Uint8Array, unitHash: string, start: number, end: number, text: string): Step {
+  return { unitHash, startUtf16: utf16At(bytes, start), endUtf16: utf16At(bytes, end), text };
+}
+
+/**
+ * The step for Enter at position `p` of a text unit: a new list item, a quote
+ * line, or a new paragraph.
+ */
+export function enterStep(bytes: Uint8Array, unit: UnitLike, map: CharMap, p: number, key: string): Step {
+  const at = insertByte(map, p, key);
+  let text: string;
+  if (unit.kind === "list_item") text = `\n${continuation(decode(bytes, unit.start, unit.content_start))}`;
+  else if (unit.kind === "quote") text = "\n> ";
+  else text = "\n\n";
+  return stepAt(bytes, unit.hash, at, at, text);
+}
+
+/**
+ * The steps for Backspace at the start of `units[index]`: join it to the nearest
+ * text unit before it (across blank units), or delete its prefix. Null when
+ * neither applies.
+ */
+export function joinSteps(
+  bytes: Uint8Array,
+  units: UnitLike[],
+  index: number,
+  isText: (unit: UnitLike) => boolean,
+): Step[] | null {
+  const unit = units[index];
+  let prevIndex = index - 1;
+  while (prevIndex >= 0 && units[prevIndex].kind === "blank") prevIndex -= 1;
+  if (prevIndex >= 0 && isText(units[prevIndex])) {
+    const prev = units[prevIndex];
+    const ranges: [UnitLike, number, number][] = [[prev, prev.content_end, prev.end]];
+    for (let i = prevIndex + 1; i < index; i += 1) ranges.push([units[i], units[i].start, units[i].end]);
+    ranges.push([unit, unit.start, unit.content_start]);
+    return ranges
+      .filter(([, s, e]) => e > s)
+      .map(([u, s, e]) => stepAt(bytes, u.hash, s, e, ""));
+  }
+  if (unit.content_start > unit.start) {
+    return [stepAt(bytes, unit.hash, unit.start, unit.content_start, "")];
+  }
+  return null;
+}
+
+/**
+ * The steps for Delete at the end of `units[index]`: join the next non-blank
+ * unit into it when that unit is text. Null otherwise.
+ */
+export function joinNextSteps(
+  bytes: Uint8Array,
+  units: UnitLike[],
+  index: number,
+  isText: (unit: UnitLike) => boolean,
+): Step[] | null {
+  const unit = units[index];
+  let nextIndex = index + 1;
+  while (nextIndex < units.length && units[nextIndex].kind === "blank") nextIndex += 1;
+  if (nextIndex >= units.length || !isText(units[nextIndex])) return null;
+  const next = units[nextIndex];
+  const ranges: [UnitLike, number, number][] = [[unit, unit.content_end, unit.end]];
+  for (let i = index + 1; i < nextIndex; i += 1) ranges.push([units[i], units[i].start, units[i].end]);
+  ranges.push([next, next.start, next.content_start]);
+  return ranges
+    .filter(([, s, e]) => e > s)
+    .map(([u, s, e]) => stepAt(bytes, u.hash, s, e, ""));
+}
+
+/** The visible text of bytes `start..end`: CRLF as `\n`, and a BOM at the start of the note dropped. */
+function visibleText(bytes: Uint8Array, start: number, end: number): string {
+  let text = decode(bytes, start, end);
+  if (start === 0 && text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  return text.replace(/\r\n/g, "\n");
+}
+
+/** The note's first line ending: CRLF when its first line break is CRLF, else LF. */
+function firstLineEnding(bytes: Uint8Array): "\n" | "\r\n" {
+  for (let i = 0; i < bytes.length; i += 1) {
+    if (bytes[i] === LF) return i > 0 && bytes[i - 1] === CR ? "\r\n" : "\n";
+  }
+  return "\n";
+}
+
+/**
+ * A new paragraph typed after unit `after` (or at the end of the note). Blank
+ * lines are added around it so it stands alone. A step inside a unit, else a
+ * patch at the end of the note.
+ */
+export function appendEdit(
+  bytes: Uint8Array,
+  units: UnitLike[],
+  after: UnitLike | null,
+  typed: string,
+): { step: Step } | { patch: Patch } {
+  const at = after ? after.end : bytes.length;
+  const before = visibleText(bytes, 0, at);
+  const lead = before === "" || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+  const rest = visibleText(bytes, at, bytes.length);
+  const tail = rest === "" || rest.startsWith("\n") ? "\n" : "\n\n";
+  const text = lead + typed + tail;
+
+  let target: UnitLike | null = null;
+  if (after && after.kind !== "bom" && after.kind !== "frontmatter") {
+    target = after;
+  } else {
+    for (let i = units.length - 1; i >= 0; i -= 1) {
+      const u = units[i];
+      if (u.kind !== "bom" && u.kind !== "frontmatter" && u.start <= at && at <= u.end) {
+        target = u;
+        break;
+      }
+    }
+  }
+  if (target) return { step: stepAt(bytes, target.hash, at, at, text) };
+  return { patch: { startByte: at, endByte: at, replacement: text.replace(/\n/g, firstLineEnding(bytes)) } };
+}
+
+/** A table operation. `row` is a cell row index (0 is the header); `column` a column index. */
+export type TableOp =
+  | { kind: "addRow" }
+  | { kind: "addColumn" }
+  | { kind: "removeRow"; row: number }
+  | { kind: "removeColumn"; column: number };
+
+/**
+ * The step that writes a table cell. An empty cell's start is the byte after
+ * its opening `|`; when a space sits there, the value goes after that space.
+ */
+export function cellStep(bytes: Uint8Array, unit: UnitLike, cell: { start: number; end: number }, value: string): Step {
+  let start = cell.start;
+  let end = cell.end;
+  if (start === end && bytes[start] === SPACE) {
+    start += 1;
+    end += 1;
+  }
+  return stepAt(bytes, unit.hash, start, end, value);
+}
+
+/** The trimmed cell ranges of a delimiter row, relative to the line (ASCII only). */
+function delimiterCells(line: string): { start: number; end: number }[] {
+  const body = line.replace(/\r?\n$/, "");
+  const bounds = [-1];
+  for (let i = 0; i < body.length; i += 1) if (body[i] === "|") bounds.push(i);
+  bounds.push(body.length);
+  const segments: { from: number; to: number }[] = [];
+  for (let s = 0; s + 1 < bounds.length; s += 1) segments.push({ from: bounds[s] + 1, to: bounds[s + 1] });
+  if (body.trimStart().startsWith("|")) segments.shift();
+  if (body.trimEnd().endsWith("|")) segments.pop();
+  return segments.map(({ from, to }) => {
+    let start = from;
+    let end = to;
+    while (start < end && body[start] === " ") start += 1;
+    while (end > start && body[end - 1] === " ") end -= 1;
+    return { start, end };
+  });
+}
+
+/**
+ * The step that replaces a whole table unit after a structural edit: add a body
+ * row, remove a body row, add a column, or remove a column. Line endings are
+ * kept. Null when nothing changes or the operation does not apply.
+ */
+export function tableStep(
+  bytes: Uint8Array,
+  unit: UnitLike & { cells: { start: number; end: number }[][] },
+  op: TableOp,
+): Step | null {
+  const raw = decode(bytes, unit.start, unit.end);
+  const lines: string[] = raw.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  if (lines.length < 2) return null;
+  const eol = lines[0].endsWith("\r\n") ? "\r\n" : "\n";
+  let text: string;
+  switch (op.kind) {
+    case "addRow": {
+      const columns = unit.cells[0]?.length ?? 0;
+      if (columns === 0) return null;
+      const next = lines.slice();
+      const row = `|${"   |".repeat(columns)}`;
+      if (next[next.length - 1].endsWith("\n")) {
+        next.push(`${row}${eol}`);
+      } else {
+        next[next.length - 1] += eol;
+        next.push(row);
+      }
+      text = next.join("");
+      break;
+    }
+    case "removeRow": {
+      if (!Number.isInteger(op.row) || op.row < 1 || op.row >= unit.cells.length) return null;
+      const line = op.row + 1;
+      if (line >= lines.length) return null;
+      text = lines.filter((_, i) => i !== line).join("");
+      break;
+    }
+    case "addColumn": {
+      text = lines
+        .map((line, i) => {
+          const ending = /\r?\n$/.exec(line)?.[0] ?? "";
+          const body = line.slice(0, line.length - ending.length);
+          const endsWithPipe = body.replace(/\s+$/, "").endsWith("|");
+          let suffix: string;
+          if (i === 1) suffix = endsWithPipe ? " --- |" : " | --- |";
+          else suffix = endsWithPipe ? "   |" : " |   |";
+          return `${body}${suffix}${ending}`;
+        })
+        .join("");
+      break;
+    }
+    case "removeColumn": {
+      const columns = unit.cells[0]?.length ?? 0;
+      if (columns < 2 || !Number.isInteger(op.column) || op.column < 0 || op.column >= columns) return null;
+      const column = op.column;
+      const offset = (abs: number): number => decode(bytes, unit.start, abs).length;
+      const cuts: [number, number][] = [];
+      for (const row of unit.cells) {
+        if (column > 0) {
+          const prev = row[column - 1];
+          const cur = row[column];
+          if (prev && cur) cuts.push([offset(prev.end), offset(cur.end)]);
+        } else if (row[0] && row[1]) {
+          cuts.push([offset(row[0].start), offset(row[1].start)]);
+        }
+      }
+      const base = lines[0].length;
+      const delimiter = delimiterCells(lines[1]);
+      if (column > 0) {
+        if (delimiter[column - 1] && delimiter[column]) {
+          cuts.push([base + delimiter[column - 1].end, base + delimiter[column].end]);
+        }
+      } else if (delimiter[0] && delimiter[1]) {
+        cuts.push([base + delimiter[0].start, base + delimiter[1].start]);
+      }
+      cuts.sort((x, y) => y[0] - x[0]);
+      let out = raw;
+      for (const [s, e] of cuts) out = out.slice(0, s) + out.slice(e);
+      text = out;
+      break;
+    }
+    default:
+      return null;
+  }
+  if (text === raw) return null;
+  return stepAt(bytes, unit.hash, unit.start, unit.end, text);
+}

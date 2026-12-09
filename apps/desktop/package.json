@@ -10,6 +10,9 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/react": "^3.35.2",
     "pele": "1.13.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

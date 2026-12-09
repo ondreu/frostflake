@@ -430,6 +430,8 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 
 /* Live preview: units render formatted; the unit being edited shows its Markdown. */
 .preview { display: grid; gap: 2px; padding-bottom: 24px; color: var(--ink-2); font-size: var(--body-size, 16px); line-height: 1.72; }
+.preview .ProseMirror { outline: none; white-space: pre-wrap; display: grid; gap: 2px; }
+.preview .ProseMirror .unit:hover { background: var(--panel-2); }
 .unit { position: relative; margin: 0 -10px; padding: 2px 10px; border-radius: var(--r-ctrl); overflow-wrap: anywhere; }
 .unit[tabindex]:hover { background: var(--panel-2); cursor: text; }
 .unit[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }

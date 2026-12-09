@@ -1,0 +1,1556 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Editor, Extension, Mark, Node } from "@tiptap/core";
+import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
+import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
+import { ReplaceStep } from "@tiptap/pm/transform";
+import type { EditorView } from "@tiptap/pm/view";
+import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
+import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
+import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { PropertiesCard } from "./properties";
+import { findUnit, lineEnding, safeHref, visible, type Inline, type Patch, type Unit } from "./units";
+import { useSettings } from "./settings";
+import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
+import {
+  ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, continuation, fenceBody,
+  joinNextSteps, joinSteps, markKey, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
+  type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
+} from "./edit-map";
+import type { Anchor, PreviewProps } from "./preview";
+
+// The live-preview editor. The note's units become a ProseMirror document with
+// one top-level node per shown unit; the core plans every write as byte patches
+// (see docs/syntax-tree.md, "Editor contract"). This module never parses
+// Markdown and never edits a string except through patches.
+
+/** One top-level node of the document, aligned with `entries[i]`. */
+type Entry = {
+  kind: "text" | "code" | "atom" | "pending";
+  unit: Unit | null;
+  map: CharMap | null;
+  baseText: string;
+  baseMarks: string[];
+  /** Pending nodes only: the unit the new paragraph follows (null: the end of the note). */
+  after?: Unit | null;
+};
+
+/** A node whose text the editor changed and the note has not yet got. */
+type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[] };
+
+/** The note the entries describe: the editor's base. */
+type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
+
+type SaveOptions = { restore?: { entry: Entry; position: number } };
+type SyncOptions = { restoreByte?: number; discard?: Set<Entry> };
+
+/** What the React shell passes in on every render. */
+type Env = {
+  host: NoteHost;
+  canWrite: boolean;
+  onNote: (note: Snapshot) => void;
+  onStatus: (text: string) => void;
+  onRecovery: (id: string) => void;
+  /** Adds text to the "Your text was not saved" banner. */
+  lost: (text: string) => void;
+  /** The document or the entries changed: redraw. */
+  changed: () => void;
+};
+
+const SAVE_AFTER_MS = 700;
+const TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item", "quote"]);
+const BLOCK_KINDS = new Set(["fence", "indented_code", "html", "reference", "rule"]);
+const PENDING_ATTRS = { kind: "paragraph", level: 0, hash: "", checked: null, marker: "", ordered: false };
+const PROPERTY_ERRORS: Record<string, string> = {
+  invalid_frontmatter: "The properties can't be read, so nothing was changed. Fix them in the Source view.",
+  duplicate_key: "This property appears twice, so nothing was changed. Fix it in the Source view.",
+  invalid_key: "A property name can't be empty, start or end with a space, or span lines.",
+  unrepresentable: "This value can't be stored as a property, so nothing was changed.",
+};
+const CONFLICT_TASK = "The note changed elsewhere. The latest version is shown; tick the task again if it still applies.";
+const CONFLICT_CELL = "The note changed elsewhere. The latest version is shown; change the cell again if it still applies.";
+const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is shown; try the table change again if it still applies.";
+const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
+const CHANGED_ELSEWHERE = "This part of the note changed elsewhere. The latest version is shown; your text is below.";
+const RECOVERY = "Review the saved recovery versions before editing again.";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/** Heading text compared as Obsidian does: case, spacing, and markup ignored. */
+function headingKey(text: string) {
+  return text.normalize("NFC").replace(/[*_`~=[\]#]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Decodes the note bytes `start..end`, visible (`\n` line endings). */
+function visibleOf(bytes: Uint8Array, start: number, end: number): string {
+  return visible(decoder.decode(bytes.subarray(start, end)));
+}
+
+/** A unit that the editor shows as a node (not blank, BOM, or frontmatter). */
+function isShown(unit: Unit): boolean {
+  return unit.kind !== "bom" && unit.kind !== "blank" && unit.kind !== "frontmatter";
+}
+
+function sameList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+/** The text and mark keys of a text or code node, one per UTF-16 unit (atoms are `ATOM`). */
+function textAndMarks(node: PMNode): { text: string; marks: string[] } {
+  let text = "";
+  const marks: string[] = [];
+  node.forEach((child) => {
+    if (child.isText) {
+      const key = markKey(child.marks.map(markSpec));
+      const value = child.text ?? "";
+      for (let i = 0; i < value.length; i += 1) marks.push(key);
+      text += value;
+    } else if (child.type.name === "inlineAtom") {
+      text += ATOM;
+      marks.push(ATOM_KEY);
+    }
+  });
+  return { text, marks };
+}
+
+function markSpec(mark: PMMark): MarkSpec {
+  return { type: mark.type.name as MarkSpec["type"], href: mark.attrs.href as string | undefined };
+}
+
+/** An inline node JSON with its byte ranges removed, as the `inlineAtom` attribute stores it. */
+function stripRanges(node: Inline): Record<string, unknown> {
+  const { start: _start, end: _end, ...rest } = node as Inline & Record<string, unknown>;
+  void _start;
+  void _end;
+  if (Array.isArray(rest.children)) rest.children = (rest.children as Inline[]).map(stripRanges);
+  return rest;
+}
+
+/** The last index whose unit starts at or before `byte` (-1 when none). */
+function lastAtOrBefore(units: Unit[], byte: number): number {
+  let found = -1;
+  units.forEach((unit, i) => {
+    if (unit.start <= byte) found = i;
+  });
+  return found;
+}
+
+/**
+ * The shown units a dirty node covers: its first unit (holding the start of its
+ * text) and its last (holding the end). Null when the text is in no unit.
+ */
+function trackSpan(units: Unit[], map: CharMap): { first: number; last: number } | null {
+  const left = map.left[0];
+  const right = map.right[map.text.length];
+  let first = lastAtOrBefore(units, left);
+  if (first < 0) return null;
+  while (first < units.length && !isShown(units[first])) first += 1;
+  if (first >= units.length) return null;
+  let last = first;
+  for (let i = first + 1; i < units.length && units[i].start < right; i += 1) last = i;
+  return { first, last };
+}
+
+/** The unit whose text a just-saved paragraph became: the first one, after `minByte`, with the same visible text. */
+function matchPending(bytes: Uint8Array, units: Unit[], text: string, minByte: number): { unit: Unit; map: CharMap } | null {
+  for (const unit of units) {
+    if (unit.start < minByte || !isShown(unit) || !TEXT_KINDS.has(unit.kind)) continue;
+    const built = buildUnit(bytes, unit);
+    if (built.map.text === text) return { unit, map: built.map };
+  }
+  return null;
+}
+
+/** The document-level position of the node at `index`. */
+function offsetOf(doc: PMNode, index: number): number {
+  let pos = 0;
+  for (let i = 0; i < index; i += 1) pos += doc.child(i).nodeSize;
+  return pos;
+}
+
+/** The editor's list indentation for list kinds (today's inline style). */
+function indentFor(kind: string, level: number): string {
+  return `calc(10px + ${Math.min(level, 16) * 0.5 + (kind === "list_paragraph" ? 1.6 : 0)}em)`;
+}
+
+/** A text unit's node view: today's markup, with the content hole where the text goes. */
+class TextUnitView implements NodeView {
+  readonly dom: HTMLElement;
+  readonly contentDOM: HTMLElement;
+  private node: PMNode;
+  private box: HTMLInputElement | null = null;
+  private marker: HTMLElement | null = null;
+  private textSpan: HTMLElement | null = null;
+
+  constructor(node: PMNode, private readonly ctl: NoteController, private readonly getPos: () => number | undefined) {
+    this.node = node;
+    const kind = String(node.attrs.kind);
+    const level = Number(node.attrs.level);
+    const outer = document.createElement("div");
+    outer.className = `unit k-${kind}`;
+    outer.dataset.unit = kind;
+    if (kind === "list_item" || kind === "list_paragraph") outer.style.paddingLeft = indentFor(kind, level);
+    if (kind === "heading") {
+      const heading = document.createElement(`h${Math.min(6, Math.max(1, level))}`);
+      heading.className = "u-heading";
+      outer.append(heading);
+      this.contentDOM = heading;
+    } else if (kind === "list_item") {
+      const item = document.createElement("div");
+      item.className = "u-item";
+      const wrap = document.createElement("span");
+      wrap.contentEditable = "false";
+      wrap.style.display = "contents";
+      if (node.attrs.checked !== null) {
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.addEventListener("change", () => this.toggle(box));
+        this.box = box;
+        wrap.append(box);
+        ctl.boxes.add(box);
+      } else {
+        const marker = document.createElement("span");
+        marker.className = "u-marker";
+        marker.setAttribute("aria-hidden", "true");
+        this.marker = marker;
+        wrap.append(marker);
+      }
+      const textSpan = document.createElement("span");
+      this.textSpan = textSpan;
+      item.append(wrap, textSpan);
+      outer.append(item);
+      this.contentDOM = textSpan;
+    } else if (kind === "quote") {
+      const quote = document.createElement("blockquote");
+      outer.append(quote);
+      this.contentDOM = quote;
+    } else {
+      const paragraph = document.createElement("p");
+      outer.append(paragraph);
+      this.contentDOM = paragraph;
+    }
+    this.dom = outer;
+    this.paint();
+  }
+
+  /** Sets the checkbox, marker, and done style from the node's attributes. */
+  private paint(): void {
+    const attrs = this.node.attrs;
+    const checked = attrs.checked === true;
+    if (this.box) {
+      this.box.checked = checked;
+      this.box.disabled = !this.ctl.env.canWrite;
+      this.box.setAttribute("aria-label", checked ? "Done; reopen the task" : "Mark the task done");
+    }
+    if (this.marker) this.marker.textContent = attrs.ordered ? String(attrs.marker) : "•";
+    if (this.textSpan) this.textSpan.className = checked ? "u-text done" : "u-text";
+  }
+
+  private toggle(box: HTMLInputElement): void {
+    // The checkbox shows the note's state until the write lands.
+    box.checked = this.node.attrs.checked === true;
+    this.ctl.toggleTaskAt(this.getPos());
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type !== this.node.type) return false;
+    if (node.attrs.kind !== this.node.attrs.kind || node.attrs.level !== this.node.attrs.level) return false;
+    if ((node.attrs.checked === null) !== (this.node.attrs.checked === null)) return false;
+    this.node = node;
+    this.paint();
+    return true;
+  }
+
+  stopEvent(event: Event): boolean {
+    return this.box !== null && event.target === this.box;
+  }
+
+  ignoreMutation(mutation: ViewMutationRecord): boolean {
+    if (mutation.type === "selection") return false;
+    return !this.contentDOM.contains(mutation.target);
+  }
+
+  destroy(): void {
+    if (this.box) this.ctl.boxes.delete(this.box);
+  }
+}
+
+/** A code unit's node view: a figure with the info string and the text in `code`. */
+class CodeUnitView implements NodeView {
+  readonly dom: HTMLElement;
+  readonly contentDOM: HTMLElement;
+  private node: PMNode;
+
+  constructor(node: PMNode) {
+    this.node = node;
+    const outer = document.createElement("div");
+    outer.className = "unit k-fence";
+    outer.dataset.unit = "fence";
+    const figure = document.createElement("figure");
+    figure.className = "u-code";
+    const info = String(node.attrs.info ?? "");
+    if (info) {
+      const caption = document.createElement("figcaption");
+      caption.contentEditable = "false";
+      caption.textContent = info;
+      figure.append(caption);
+    }
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    pre.append(code);
+    figure.append(pre);
+    outer.append(figure);
+    this.dom = outer;
+    this.contentDOM = code;
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type !== this.node.type || node.attrs.info !== this.node.attrs.info) return false;
+    this.node = node;
+    return true;
+  }
+
+  ignoreMutation(mutation: ViewMutationRecord): boolean {
+    if (mutation.type === "selection") return false;
+    return !this.contentDOM.contains(mutation.target);
+  }
+}
+
+/** What the atom views need from the note view: the latest units and source, and the write handlers. */
+type ViewState = {
+  units: Unit[];
+  bytes: Uint8Array;
+  canWrite: boolean;
+  parts: PartsContext;
+  unitAt: (pos: number | undefined) => Unit | null;
+  editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
+  structure: (unit: Unit, op: TableOp) => void;
+};
+
+const ViewContext = createContext<ViewState | null>(null);
+
+/** A block that is not text or code: a table, a diagram, raw HTML, and the rest. Read-only. */
+function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
+  const view = useContext(ViewContext);
+  const kind = String(node.attrs.kind);
+  if (!view) return <NodeViewWrapper className={`unit k-${kind}`} data-unit={kind} />;
+  const unit = view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && u.kind === kind) ?? null;
+  const text = (start: number, end: number) => visibleOf(view.bytes, start, end);
+  let body: ReactNode = null;
+  if (unit) {
+    if (kind === "table") {
+      body = (
+        <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
+          canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
+          onStructure={view.canWrite ? view.structure : undefined} />
+      );
+    } else if (BLOCK_KINDS.has(kind)) {
+      body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
+    } else {
+      body = <pre className="u-raw">{text(unit.start, unit.end)}</pre>;
+    }
+  }
+  return (
+    <NodeViewWrapper className={`unit k-${kind}`} data-unit={kind}>
+      {body}
+    </NodeViewWrapper>
+  );
+}
+
+/** Read-only inline atom: a wikilink, embed, image, tag, field, comment, or break, or text that could not be aligned. */
+function InlineAtomNode({ node }: ReactNodeViewProps) {
+  const view = useContext(ViewContext);
+  const inline = node.attrs.node as Inline;
+  let content: ReactNode;
+  if (inline.t === "text") content = inline.text;
+  else if (inline.t === "code") content = <code>{inline.text}</code>;
+  else content = view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
+  return <NodeViewWrapper as="span">{content}</NodeViewWrapper>;
+}
+
+const schemaMarks = [
+  Mark.create({ name: "strong", renderHTML: () => ["strong", 0] }),
+  Mark.create({ name: "em", renderHTML: () => ["em", 0] }),
+  Mark.create({ name: "del", renderHTML: () => ["del", 0] }),
+  Mark.create({ name: "mark", renderHTML: () => ["mark", 0] }),
+  Mark.create({ name: "code", inclusive: false, renderHTML: () => ["code", 0] }),
+  Mark.create({
+    name: "link",
+    inclusive: false,
+    addAttributes() {
+      return { href: { default: "", rendered: false } };
+    },
+    renderHTML({ mark }) {
+      const href = String(mark.attrs.href ?? "");
+      const safe = safeHref(href);
+      return safe
+        ? ["a", { href: safe, target: "_blank", rel: "noreferrer noopener" }, 0]
+        : ["span", { class: "link-local", title: href }, 0];
+    },
+  }),
+];
+
+/**
+ * The note editor's controller: owns the Tiptap editor, the entries, the base
+ * note, and the one write queue. React only renders what it reports.
+ */
+class NoteController {
+  readonly editor: Editor;
+  env: Env;
+  base: Base | null = null;
+  entries: Entry[] = [];
+  /** Checkboxes of the text units, kept in step with `canWrite`. */
+  readonly boxes = new Set<HTMLInputElement>();
+  private queue: Promise<unknown> = Promise.resolve();
+  private timer: number | undefined;
+  private generation = 0;
+  private rejectedNotice = false;
+
+  constructor(env: Env) {
+    this.env = env;
+    this.editor = new Editor({
+      extensions: this.extensions(),
+      editable: env.canWrite,
+      editorProps: {
+        attributes: { "aria-label": "Note text", role: "textbox", "aria-multiline": "true" },
+        handlePaste: (view, event) => this.paste(view, event),
+        handleDrop: () => true,
+        handleDOMEvents: {
+          pointerdown: () => { this.rejectedNotice = false; return false; },
+          keyup: () => { this.rejectedNotice = false; return false; },
+        },
+      },
+      onUpdate: ({ transaction }) => {
+        if (!transaction.getMeta("frostflake")) this.scheduleSave();
+      },
+      onBlur: () => { void this.flush(); },
+    });
+  }
+
+  /** The schema (nodes and marks) and the editing extensions. */
+  private extensions() {
+    const ctl = this;
+    const doc = Node.create({ name: "doc", topNode: true, content: "block*" });
+    const text = Node.create({ name: "text", group: "inline", inline: true });
+    const textUnit = Node.create({
+      name: "textUnit",
+      group: "block",
+      content: "inline*",
+      addAttributes() {
+        return {
+          kind: { default: "paragraph", rendered: false },
+          level: { default: 0, rendered: false },
+          hash: { default: "", rendered: false },
+          checked: { default: null, rendered: false },
+          marker: { default: "", rendered: false },
+          ordered: { default: false, rendered: false },
+        };
+      },
+      addNodeView() {
+        return ({ node, getPos }) => new TextUnitView(node, ctl, getPos);
+      },
+    });
+    const codeUnit = Node.create({
+      name: "codeUnit",
+      group: "block",
+      content: "text*",
+      marks: "",
+      code: true,
+      addAttributes() {
+        return { hash: { default: "", rendered: false }, info: { default: "", rendered: false } };
+      },
+      addNodeView() {
+        return ({ node }) => new CodeUnitView(node);
+      },
+    });
+    const atomUnit = Node.create({
+      name: "atomUnit",
+      group: "block",
+      atom: true,
+      addAttributes() {
+        return { kind: { default: "", rendered: false }, hash: { default: "", rendered: false } };
+      },
+      addNodeView() {
+        return ReactNodeViewRenderer(AtomUnitNode, { stopEvent: () => true });
+      },
+    });
+    const inlineAtom = Node.create({
+      name: "inlineAtom",
+      group: "inline",
+      inline: true,
+      atom: true,
+      addAttributes() {
+        return { node: { default: null, rendered: false } };
+      },
+      addNodeView() {
+        return ReactNodeViewRenderer(InlineAtomNode, { stopEvent: () => true });
+      },
+    });
+    const keys = Extension.create({
+      name: "frostflakeKeys",
+      priority: 1000,
+      addKeyboardShortcuts() {
+        // Slice 5: undo and redo, and IME composition, hook in here.
+        return {
+          Enter: () => ctl.enter(),
+          Backspace: () => ctl.backspace(),
+          Delete: () => ctl.deleteForward(),
+          Escape: () => ctl.escape(),
+        };
+      },
+    });
+    const guard = Extension.create({
+      name: "frostflakeGuard",
+      addProseMirrorPlugins() {
+        return [ctl.guard()];
+      },
+    });
+    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard];
+  }
+
+  /** Rejects every user change that is not a plain inline edit inside one text or code unit. */
+  private guard(): Plugin {
+    return new Plugin({
+      filterTransaction: (tr) => {
+        if (!tr.docChanged || tr.getMeta("frostflake")) return true;
+        const allowed = tr.steps.every((step, i) => {
+          if (!(step instanceof ReplaceStep)) return false;
+          const doc = tr.docs[i];
+          const $from = doc.resolve(step.from);
+          const $to = doc.resolve(step.to);
+          if ($from.depth < 1 || !$from.sameParent($to)) return false;
+          const name = $from.parent.type.name;
+          if (name !== "textUnit" && name !== "codeUnit") return false;
+          if (step.slice.openStart !== 0 || step.slice.openEnd !== 0) return false;
+          let inline = true;
+          step.slice.content.forEach((node) => { if (!node.isInline) inline = false; });
+          return inline;
+        });
+        if (!allowed) this.notifyRejected();
+        return allowed;
+      },
+    });
+  }
+
+  private notifyRejected(): void {
+    if (this.rejectedNotice) return;
+    this.rejectedNotice = true;
+    this.env.onStatus("Edit one block at a time for now.");
+  }
+
+  /** Paste inserts the plain text into one text or code unit; anything else is ignored. */
+  private paste(view: EditorView, event: ClipboardEvent): boolean {
+    const { state } = view;
+    const sel = state.selection;
+    if (!this.inOneBlock(sel)) return true;
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    if (text) view.dispatch(state.tr.insertText(text, sel.from, sel.to));
+    return true;
+  }
+
+  private inOneBlock(sel: Selection): boolean {
+    const { $from } = sel;
+    if ($from.depth !== 1 || !$from.sameParent(sel.$to)) return false;
+    const name = $from.parent.type.name;
+    return name === "textUnit" || name === "codeUnit";
+  }
+
+  /** Points the controller at the latest environment and applies the editability. */
+  setWritable(): void {
+    this.editor.setEditable(this.env.canWrite);
+    for (const box of this.boxes) box.disabled = !this.env.canWrite;
+  }
+
+  hasPending(): boolean {
+    return this.entries.some((entry) => entry.kind === "pending");
+  }
+
+  /** The entry index of the unit that holds `byte` (the last unit starting at or before it). */
+  indexAtByte(byte: number): number {
+    let found = -1;
+    this.entries.forEach((entry, i) => {
+      if (entry.unit && entry.unit.start <= byte) found = i;
+    });
+    return found;
+  }
+
+  /** The DOM of the node at `index` (its node view's element). */
+  domAt(index: number): HTMLElement | null {
+    const doc = this.editor.state.doc;
+    if (index < 0 || index >= doc.childCount) return null;
+    return this.editor.view.nodeDOM(offsetOf(doc, index)) as HTMLElement | null;
+  }
+
+  /** The unit of the node at a document position (a node view's `getPos`). */
+  unitAt(pos: number | undefined): Unit | null {
+    if (pos === undefined) return null;
+    const doc = this.editor.state.doc;
+    if (pos < 0 || pos > doc.content.size) return null;
+    const index = doc.resolve(pos).index(0);
+    return this.entries[index]?.unit ?? null;
+  }
+
+  // ---- Building nodes and syncing the document -----------------------------
+
+  private build(unit: Unit, bytes: Uint8Array): { node: PMNode; entry: Entry } | null {
+    const schema = this.editor.schema;
+    if (unit.kind === "bom" || unit.kind === "blank" || unit.kind === "frontmatter") return null;
+    if (TEXT_KINDS.has(unit.kind)) {
+      const built = buildUnit(bytes, unit);
+      const marker = unit.kind === "list_item"
+        ? /^\s*(\d+[.)]|[-*+])/.exec(visibleOf(bytes, unit.start, unit.content_start))?.[1] ?? "-"
+        : "";
+      const node = schema.nodes.textUnit.create({
+        kind: unit.kind,
+        level: unit.level,
+        hash: unit.hash,
+        checked: unit.task?.checked ?? null,
+        marker,
+        ordered: unit.ordered,
+      }, this.contentNodes(built.pieces));
+      return {
+        node,
+        entry: { kind: "text", unit, map: built.map, baseText: built.map.text, baseMarks: built.map.marks },
+      };
+    }
+    if (unit.kind === "fence") {
+      const body = fenceBody(bytes, unit);
+      if (!/^(mermaid|artefact)\b/i.test(body.info)) {
+        const built = buildPlain(bytes, body.start, body.end);
+        const content = built.map.text ? [schema.text(built.map.text)] : [];
+        const node = schema.nodes.codeUnit.create({ hash: unit.hash, info: body.info }, content);
+        return {
+          node,
+          entry: { kind: "code", unit, map: built.map, baseText: built.map.text, baseMarks: built.map.marks },
+        };
+      }
+    }
+    return {
+      node: schema.nodes.atomUnit.create({ kind: unit.kind, hash: unit.hash }),
+      entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
+    };
+  }
+
+  /** Inline nodes for a text unit's pieces: text with marks, and atoms. */
+  private contentNodes(pieces: Piece[]): PMNode[] {
+    const schema = this.editor.schema;
+    return pieces.map((piece) => {
+      if (piece.kind === "atom") return schema.nodes.inlineAtom.create({ node: stripRanges(piece.node) });
+      const marks = piece.marks.map((mark) => schema.marks[mark.type].create(
+        mark.type === "link" ? { href: mark.href ?? "" } : null,
+      ));
+      return schema.text(piece.text, marks);
+    });
+  }
+
+  /** Dirty text and code nodes, and non-empty pending nodes, with their current text. */
+  private capture(): Captured[] {
+    const out: Captured[] = [];
+    this.editor.state.doc.forEach((node, _offset, index) => {
+      const entry = this.entries[index];
+      if (!entry) return;
+      if (entry.kind === "pending") {
+        const { text, marks } = textAndMarks(node);
+        if (text.length > 0) out.push({ entry, text, marks, planned: [] });
+        return;
+      }
+      if (entry.kind !== "text" && entry.kind !== "code") return;
+      const { text, marks } = textAndMarks(node);
+      if (text !== entry.baseText || !sameList(marks, entry.baseMarks)) {
+        out.push({ entry, text, marks, planned: [] });
+      }
+    });
+    return out;
+  }
+
+  /**
+   * Moves the dirty entries (and pending nodes) onto a newer note: each one
+   * follows its unit by hash, shifted by how far the unit moved. A unit that
+   * changed or vanished takes its entry out (`discard`); its text is returned.
+   */
+  private relocate(units: Unit[], discard: Set<Entry>, skip: Set<Entry> = new Set()): string[] {
+    const lost: string[] = [];
+    for (const captured of this.capture()) {
+      const { entry } = captured;
+      if (skip.has(entry) || discard.has(entry)) continue;
+      if (entry.kind === "pending") {
+        if (entry.after) entry.after = findUnit(units, entry.after.hash, entry.after.start);
+        continue;
+      }
+      const found = findUnit(units, entry.unit!.hash, entry.unit!.start);
+      if (found) {
+        entry.map = shiftMap(entry.map!, found.start - entry.unit!.start);
+        entry.unit = found;
+      } else {
+        lost.push(captured.text);
+        discard.add(entry);
+      }
+    }
+    return lost;
+  }
+
+  /**
+   * Makes the document show `units` of `snapshot`: rebuilds only the nodes that
+   * changed (the common prefix and suffix of equal nodes stay), keeps dirty and
+   * non-empty pending nodes where they are tracked, and places the cursor.
+   */
+  private sync(snapshot: Snapshot, units: Unit[], options: SyncOptions = {}): void {
+    this.generation += 1;
+    const { editor } = this;
+    const bytes = encoder.encode(snapshot.source);
+    const oldDoc = editor.state.doc;
+    const oldNodes: PMNode[] = [];
+    oldDoc.forEach((node) => { oldNodes.push(node); });
+    const oldEntries = this.entries;
+    const discard = options.discard ?? new Set<Entry>();
+    this.base = { path: snapshot.path, source: snapshot.source, revision: snapshot.revision, bytes, units };
+
+    // Dirty nodes and non-empty pending nodes are the editor's own text: they stay.
+    const kept = new Map<number, { node: PMNode; entry: Entry; last: number }>();
+    const pendings: { node: PMNode; entry: Entry }[] = [];
+    oldNodes.forEach((node, i) => {
+      const entry = oldEntries[i];
+      if (!entry || discard.has(entry)) return;
+      if (entry.kind === "pending") {
+        if (textAndMarks(node).text.length > 0) pendings.push({ node, entry });
+        return;
+      }
+      if (entry.kind !== "text" && entry.kind !== "code") return;
+      const { text, marks } = textAndMarks(node);
+      if (text === entry.baseText && sameList(marks, entry.baseMarks)) return;
+      const span = entry.map ? trackSpan(units, entry.map) : null;
+      if (!span) {
+        this.env.lost(text);
+        return;
+      }
+      kept.set(span.first, { node, entry, last: span.last });
+    });
+    const absorbed = new Set<number>();
+    for (const [first, keep] of kept) {
+      for (let u = first + 1; u <= keep.last; u += 1) if (isShown(units[u])) absorbed.add(u);
+    }
+
+    type Slot = { node: PMNode; entry: Entry; first: number; last: number; pendings: { node: PMNode; entry: Entry }[] };
+    const slots: Slot[] = [];
+    units.forEach((unit, u) => {
+      if (!isShown(unit) || absorbed.has(u)) return;
+      const keep = kept.get(u);
+      if (keep) {
+        keep.entry.unit = unit;
+        slots.push({ node: keep.node, entry: keep.entry, first: u, last: keep.last, pendings: [] });
+        return;
+      }
+      const made = this.build(unit, bytes);
+      if (made) slots.push({ node: made.node, entry: made.entry, first: u, last: u, pendings: [] });
+    });
+
+    // A pending node follows its unit; without one (or a vanished one) it goes last.
+    const tail: { node: PMNode; entry: Entry }[] = [];
+    for (const pending of pendings) {
+      const after = pending.entry.after;
+      const index = after ? units.findIndex((u) => u.hash === after.hash && u.start === after.start) : -1;
+      const slot = index >= 0 ? slots.find((s) => s.first <= index && index <= s.last) : undefined;
+      if (slot) slot.pendings.push(pending);
+      else tail.push(pending);
+    }
+    const newNodes: PMNode[] = [];
+    const newEntries: Entry[] = [];
+    for (const slot of slots) {
+      newNodes.push(slot.node);
+      newEntries.push(slot.entry);
+      for (const p of slot.pendings) {
+        newNodes.push(p.node);
+        newEntries.push(p.entry);
+      }
+    }
+    for (const p of tail) {
+      newNodes.push(p.node);
+      newEntries.push(p.entry);
+    }
+
+    // Replace only the changed middle, so later nodes keep their DOM.
+    const limit = Math.min(oldNodes.length, newNodes.length);
+    let prefix = 0;
+    while (prefix < limit && oldNodes[prefix].eq(newNodes[prefix])) prefix += 1;
+    let suffix = 0;
+    while (suffix < limit - prefix && oldNodes[oldNodes.length - 1 - suffix].eq(newNodes[newNodes.length - 1 - suffix])) {
+      suffix += 1;
+    }
+    const starts: number[] = [];
+    let total = 0;
+    for (const node of oldNodes) {
+      starts.push(total);
+      total += node.nodeSize;
+    }
+    const startOf = (index: number) => (index < oldNodes.length ? starts[index] : total);
+    const from = startOf(prefix);
+    const to = startOf(oldNodes.length - suffix);
+    const middle = newNodes.slice(prefix, newNodes.length - suffix);
+
+    // Where the cursor was, in bytes, before the nodes change.
+    const { state } = editor;
+    const sel = state.selection;
+    const oldIndex = sel.$from.depth >= 1 ? sel.$from.index(0) : -1;
+    const replaced = oldIndex >= prefix && oldIndex < oldNodes.length - suffix;
+    let byte = options.restoreByte;
+    if (byte === undefined && replaced) byte = this.cursorByte(oldEntries[oldIndex], sel.$from.parentOffset, units);
+
+    this.entries = newEntries;
+    let tr = state.tr;
+    if (from !== to || middle.length > 0) tr = tr.replaceWith(from, to, middle);
+    const at = byte !== undefined ? positionAt(tr.doc, newEntries, byte, bytes) : null;
+    if (at !== null) {
+      tr = tr.setSelection(TextSelection.create(tr.doc, at));
+    } else if (replaced || options.restoreByte !== undefined) {
+      const mapped = Math.min(tr.mapping.map(sel.from), tr.doc.content.size);
+      tr = tr.setSelection(Selection.near(tr.doc.resolve(mapped)));
+    }
+    if (tr.selection.$from.depth === 0) {
+      tr = tr.setSelection(Selection.near(tr.doc.resolve(Math.min(tr.selection.from, tr.doc.content.size))));
+    }
+    if (tr.docChanged || tr.selectionSet) {
+      editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
+    }
+    this.env.changed();
+  }
+
+  /** The byte under the cursor of a node that is about to be replaced, moved with its unit. */
+  private cursorByte(entry: Entry | undefined, offset: number, units: Unit[]): number | undefined {
+    if (!entry?.map || !entry.unit) return undefined;
+    const q = Math.min(offset, entry.map.text.length);
+    let byte = entry.map.right[q];
+    if (Number.isNaN(byte)) byte = entry.map.left[q];
+    if (Number.isNaN(byte)) return undefined;
+    const found = findUnit(units, entry.unit.hash, entry.unit.start);
+    return found ? byte + (found.start - entry.unit.start) : undefined;
+  }
+
+  /** Applies a newer note from outside: an edit that is open follows its unit, or its text is kept below. */
+  async follow(snapshot: Snapshot): Promise<void> {
+    const seen = this.generation;
+    let next: Unit[];
+    try {
+      next = await this.env.host.blocks(snapshot.source);
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+      return;
+    }
+    if (seen !== this.generation) return;
+    const discard = new Set<Entry>();
+    const lost = this.base ? this.relocate(next, discard) : [];
+    this.sync(snapshot, next, { discard });
+    if (lost.length > 0) {
+      this.env.lost(lost.join("\n\n"));
+      this.env.onStatus(CHANGED_ELSEWHERE);
+    }
+  }
+
+  /** Applies a note this editor just wrote (or re-read) and tells the parent. */
+  private async adopt(snapshot: Snapshot, options: SyncOptions = {}): Promise<void> {
+    const next = await this.env.host.blocks(snapshot.source);
+    const discard = options.discard ?? new Set<Entry>();
+    const lost = this.base ? this.relocate(next, discard) : [];
+    this.sync(snapshot, next, { ...options, discard });
+    this.env.onNote(snapshot);
+    if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
+    if (lost.length > 0) {
+      this.env.lost(lost.join("\n\n"));
+      this.env.onStatus(CHANGED_ELSEWHERE);
+    }
+  }
+
+  // ---- Writes ---------------------------------------------------------------
+
+  /** Runs one job after the earlier writes; a failed job reports its error and the queue goes on. */
+  private enqueue<T>(job: () => Promise<T>): Promise<T | undefined> {
+    const run = this.queue.then(job).catch((error) => {
+      this.env.onStatus(errorMessage(error));
+      return undefined;
+    });
+    this.queue = run;
+    return run;
+  }
+
+  /** Saves the open edits now. */
+  flush(options: SaveOptions = {}): Promise<unknown> {
+    window.clearTimeout(this.timer);
+    return this.enqueue(() => this.save(options));
+  }
+
+  private scheduleSave(): void {
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
+      // Slice 5: an IME composition is saved only once it ends.
+      if (this.editor.view.composing) {
+        this.scheduleSave();
+        return;
+      }
+      void this.flush();
+    }, SAVE_AFTER_MS);
+  }
+
+  /** Saves the editor's changes as one write of byte patches; see the save contract in plan.md. */
+  private async save(options: SaveOptions = {}, attempt = 0): Promise<void> {
+    const base = this.base;
+    if (!base) return;
+    const captured = this.capture();
+    if (captured.length === 0) return;
+    const { host } = this.env;
+    const steps: Step[] = [];
+    const direct: Patch[] = [];
+    const live: Captured[] = [];
+    const discard = new Set<Entry>();
+    const failed: string[] = [];
+    for (const c of captured) {
+      if (c.entry.kind === "pending") {
+        const edit = appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
+        if ("step" in edit) steps.push(edit.step);
+        else direct.push(edit.patch);
+        live.push(c);
+        continue;
+      }
+      try {
+        const planned = planUnit(base.bytes, c.entry.unit!.hash, c.entry.map!, c.text, c.marks);
+        steps.push(...planned.steps);
+        c.planned = planned.planned;
+        live.push(c);
+      } catch (error) {
+        if (!(error instanceof EditMapError)) throw error;
+        discard.add(c.entry);
+        failed.push(c.text);
+      }
+    }
+    if (failed.length > 0) {
+      this.env.lost(failed.join("\n\n"));
+      this.env.onStatus("This edit can't be mapped to the note; your text is below.");
+    }
+
+    let patches: Patch[] = [];
+    if (steps.length > 0) {
+      try {
+        patches = await host.planTransaction(base.source, steps);
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === "stale_unit" && attempt === 0) {
+          await this.reload(options, attempt, discard);
+          return;
+        }
+        this.env.onStatus(errorMessage(error));
+        this.env.lost(live.map((c) => c.text).join("\n\n"));
+        for (const c of live) discard.add(c.entry);
+        this.syncUnchanged(discard);
+        return;
+      }
+    }
+    patches = [...patches, ...direct].sort((a, b) => a.startByte - b.startByte);
+
+    let snapshot: Snapshot = { path: base.path, source: base.source, revision: base.revision };
+    let next = base.units;
+    const wrote = patches.length > 0;
+    if (wrote) {
+      try {
+        snapshot = await host.editNote({ path: base.path, revision: base.revision, patches });
+      } catch (error) {
+        const result = error as { kind?: string; recovery_id?: string } | null;
+        if (result?.kind === "recovery_required" && result.recovery_id) {
+          this.env.onRecovery(result.recovery_id);
+          this.env.onStatus(`${RECOVERY} Your text is kept below.`);
+          this.env.lost(live.map((c) => c.text).join("\n\n"));
+          this.syncUnchanged(discard);
+          return;
+        }
+        if (result?.kind === "conflict" && attempt === 0) {
+          await this.reload(options, attempt, discard);
+          return;
+        }
+        this.env.onStatus(errorMessage(error));
+        this.env.lost(live.map((c) => c.text).join("\n\n"));
+        this.syncUnchanged(discard);
+        return;
+      }
+      next = await host.blocks(snapshot.source);
+    }
+
+    // The saved text: dirty nodes now follow the new bytes exactly.
+    const bytesNow = encoder.encode(snapshot.source);
+    const rebased = new Set<Entry>();
+    const eolOf = (unit: Unit) => lineEnding(visibleRaw(base.bytes, unit.start, unit.end), lineEnding(base.source));
+    for (const c of live) {
+      const { entry } = c;
+      if (entry.kind === "pending") {
+        const anchor = entry.after ? findUnit(next, entry.after.hash, entry.after.start) : null;
+        const minByte = anchor ? anchor.end : entry.after ? entry.after.end : 0;
+        const match = matchPending(bytesNow, next, c.text, minByte);
+        if (match) {
+          entry.kind = "text";
+          entry.unit = match.unit;
+          entry.map = match.map;
+          entry.baseText = match.map.text;
+          entry.baseMarks = match.map.marks;
+          entry.after = undefined;
+          rebased.add(entry);
+        } else {
+          discard.add(entry);
+        }
+        continue;
+      }
+      entry.map = rebaseMap(entry.map!, c.planned, c.marks, eolOf(entry.unit!));
+      entry.baseText = c.text;
+      entry.baseMarks = c.marks;
+      rebased.add(entry);
+      const found = trackSpan(next, entry.map);
+      if (found) entry.unit = next[found.first];
+      else discard.add(entry);
+    }
+    let restoreByte: number | undefined;
+    const restore = options.restore;
+    if (restore && rebased.has(restore.entry) && !discard.has(restore.entry)) {
+      const byte = restore.entry.map?.right[restore.position];
+      if (byte !== undefined && !Number.isNaN(byte)) restoreByte = byte;
+    }
+    const lost = this.relocate(next, discard, rebased);
+    this.sync(snapshot, next, { restoreByte, discard });
+    if (wrote) {
+      this.env.onNote(snapshot);
+      if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
+      this.env.onStatus("Saved.");
+    }
+    if (lost.length > 0) {
+      this.env.lost(lost.join("\n\n"));
+      this.env.onStatus(CONFLICT_SAVE);
+    }
+  }
+
+  /** Re-reads the note after a conflict, relocates the open edits, and saves once more when they all followed. */
+  private async reload(options: SaveOptions, attempt: number, discard: Set<Entry>): Promise<void> {
+    const base = this.base;
+    if (!base) return;
+    let latest: Snapshot;
+    let next: Unit[];
+    try {
+      latest = await this.env.host.readNote(base.path);
+      next = await this.env.host.blocks(latest.source);
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+      return;
+    }
+    const lost = this.relocate(next, discard);
+    this.sync(latest, next, { discard });
+    this.env.onNote(latest);
+    if (lost.length > 0) {
+      this.env.lost(lost.join("\n\n"));
+      this.env.onStatus(CONFLICT_SAVE);
+      return;
+    }
+    if (attempt === 0) await this.save(options, attempt + 1);
+  }
+
+  /** Rebuilds the discarded nodes from the base without a write. */
+  private syncUnchanged(discard: Set<Entry>): void {
+    if (!this.base || discard.size === 0) return;
+    this.sync({ path: this.base.path, source: this.base.source, revision: this.base.revision }, this.base.units, { discard });
+  }
+
+  /** Writes one step list atomically and applies the note that results; false when it did not write. */
+  private async commit(steps: Step[], conflict: string, restoreByte?: number): Promise<boolean> {
+    const base = this.base;
+    if (!base) return false;
+    try {
+      const patches = await this.env.host.planTransaction(base.source, steps);
+      const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches });
+      await this.adopt(saved, { restoreByte });
+      return true;
+    } catch (error) {
+      const result = error as { kind?: string; recovery_id?: string; code?: string } | null;
+      if (result?.kind === "conflict" || result?.code === "stale_unit") {
+        const latest = await this.env.host.readNote(base.path);
+        await this.adopt(latest);
+        this.env.onStatus(conflict);
+      } else if (result?.kind === "recovery_required" && result.recovery_id) {
+        this.env.onRecovery(result.recovery_id);
+        this.env.onStatus(RECOVERY);
+      } else {
+        this.env.onStatus(errorMessage(error));
+      }
+      return false;
+    }
+  }
+
+  /** Ticks or unticks the task of the list item at a node position. */
+  toggleTaskAt(pos: number | undefined): void {
+    if (pos === undefined || !this.env.canWrite) return;
+    const unit = this.unitAt(pos);
+    if (!unit) return;
+    const { hash, start } = unit;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base) return;
+      const current = findUnit(base.units, hash, start);
+      if (!current?.task) return;
+      const { offset, checked } = current.task;
+      const step: Step = {
+        unitHash: current.hash,
+        startUtf16: utf16At(base.bytes, offset),
+        endUtf16: utf16At(base.bytes, offset + 1),
+        text: checked ? " " : "x",
+      };
+      if (await this.commit([step], CONFLICT_TASK)) {
+        this.env.onStatus(checked ? "Task reopened." : "Task done.");
+      }
+    });
+  }
+
+  /** Writes one table cell. */
+  editCell(unit: Unit, row: number, column: number, value: string): Promise<void> {
+    if (!this.env.canWrite) return Promise.resolve();
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base) return;
+      const current = findUnit(base.units, unit.hash, unit.start);
+      const cell = current?.cells[row]?.[column];
+      if (!current || !cell) return;
+      if (decoder.decode(base.bytes.subarray(cell.start, cell.end)) === value) return;
+      if (await this.commit([cellStep(base.bytes, current, cell, value)], CONFLICT_CELL)) {
+        this.env.onStatus("Saved.");
+      }
+    }).then(() => undefined);
+  }
+
+  /** Adds or removes a table row or column. */
+  structure(unit: Unit, op: TableOp): void {
+    if (!this.env.canWrite) return;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base) return;
+      const current = findUnit(base.units, unit.hash, unit.start);
+      if (!current) return;
+      const step = tableStep(base.bytes, current, op);
+      if (!step) return;
+      if (await this.commit([step], CONFLICT_STRUCTURE)) this.env.onStatus("Saved.");
+    });
+  }
+
+  /**
+   * A property edit: the core plans the byte patch from the latest source,
+   * after any open text edit; a stale revision is planned again on the latest
+   * version (a property edit says what to set, not where).
+   */
+  editProperties(edit: PropertyEdit): Promise<boolean> {
+    if (!this.env.canWrite) return Promise.resolve(false);
+    return this.enqueue(async () => {
+      await this.save();
+      const { host } = this.env;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const latest = this.base;
+        if (!latest) return false;
+        let patch: Patch | null;
+        try {
+          patch = await host.planPropertyEdit(latest.source, edit);
+        } catch (error) {
+          this.env.onStatus(PROPERTY_ERRORS[(error as { code?: string })?.code ?? ""] ?? errorMessage(error));
+          return false;
+        }
+        if (!patch) return true;
+        try {
+          const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
+          await this.adopt(saved);
+          this.env.onStatus("Saved.");
+          return true;
+        } catch (error) {
+          const result = error as { kind?: string; recovery_id?: string } | null;
+          if (result?.kind === "conflict") {
+            await this.adopt(await host.readNote(latest.path));
+            continue;
+          }
+          if (result?.kind === "recovery_required" && result.recovery_id) {
+            this.env.onRecovery(result.recovery_id);
+            this.env.onStatus(RECOVERY);
+          } else {
+            this.env.onStatus(errorMessage(error));
+          }
+          return false;
+        }
+      }
+      this.env.onStatus("The note kept changing elsewhere, so the property was not saved. Try again.");
+      return false;
+    }).then((result) => result ?? false);
+  }
+
+  // ---- Local structure edits ------------------------------------------------
+
+  /** Inserts a new, empty paragraph node at entry index `at`; it is not written until text is typed. */
+  private insertPendingAt(at: number, after: Unit | null): void {
+    const { state } = this.editor;
+    const index = Math.min(at, this.entries.length);
+    const pos = index < state.doc.childCount ? offsetOf(state.doc, index) : state.doc.content.size;
+    const node = this.editor.schema.nodes.textUnit.create(PENDING_ATTRS);
+    this.entries.splice(index, 0, { kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], after });
+    const tr = state.tr.insert(pos, node).setMeta("frostflake", "local");
+    tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+    this.editor.view.dispatch(tr);
+    this.env.changed();
+  }
+
+  /** The "Add text" button: a pending paragraph at the end, focused. */
+  addAtEnd(): void {
+    if (!this.env.canWrite || this.hasPending()) return;
+    const last = this.entries[this.entries.length - 1];
+    this.insertPendingAt(this.entries.length, last?.unit ?? null);
+    this.editor.view.focus();
+  }
+
+  private removePending(index: number): void {
+    const { state } = this.editor;
+    const pos = offsetOf(state.doc, index);
+    const size = state.doc.child(index).nodeSize;
+    this.entries.splice(index, 1);
+    const tr = state.tr.delete(pos, pos + size).setMeta("frostflake", "local");
+    const at = Math.min(index > 0 ? pos - 1 : pos, tr.doc.content.size);
+    tr.setSelection(Selection.near(tr.doc.resolve(at)));
+    this.editor.view.dispatch(tr);
+    this.env.changed();
+  }
+
+  /** Enter on an empty list item: the item's prefix goes, and a paragraph follows the unit before it. */
+  private exitList(index: number): void {
+    const unit = this.entries[index]?.unit;
+    if (!unit) return;
+    const { hash, start } = unit;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base) return;
+      const current = findUnit(base.units, hash, start);
+      if (!current) return;
+      const step: Step = {
+        unitHash: current.hash,
+        startUtf16: utf16At(base.bytes, current.start),
+        endUtf16: utf16At(base.bytes, current.content_start),
+        text: "",
+      };
+      if (!(await this.commit([step], CONFLICT_SAVE))) return;
+      const previous = this.entries[index - 1]?.unit;
+      if (previous) this.insertPendingAt(index, previous);
+      this.editor.view.focus();
+    });
+  }
+
+  // ---- Keys -----------------------------------------------------------------
+
+  private selectionAt(edge: "start" | "end" | "any"): { index: number; kind: string; unit: Unit | null } | null {
+    const sel = this.editor.state.selection;
+    if (!(sel instanceof TextSelection) || !sel.empty) return null;
+    const { $from } = sel;
+    if ($from.depth !== 1 || $from.parent.type.name !== "textUnit") return null;
+    const size = $from.parent.content.size;
+    if (edge === "start" && $from.parentOffset !== 0) return null;
+    if (edge === "end" && $from.parentOffset !== size) return null;
+    const index = $from.index(0);
+    return { index, kind: String($from.parent.attrs.kind), unit: this.entries[index]?.unit ?? null };
+  }
+
+  enter(): boolean {
+    if (!this.editor.isEditable) return false;
+    const { state } = this.editor;
+    const sel = state.selection;
+    if (!(sel instanceof TextSelection) || !sel.empty) return false;
+    const { $from } = sel;
+    if ($from.depth !== 1) return false;
+    const type = $from.parent.type.name;
+    if (type === "codeUnit") {
+      this.editor.view.dispatch(state.tr.insert(sel.from, state.schema.text("\n")));
+      return true;
+    }
+    if (type !== "textUnit") return false;
+    const index = $from.index(0);
+    const entry = this.entries[index];
+    if (!entry) return false;
+    const kind = String($from.parent.attrs.kind);
+    const p = $from.parentOffset;
+    const n = $from.parent.content.size;
+    const unit = entry.unit;
+    if (kind === "list_item" && n === 0 && unit) {
+      this.exitList(index);
+      return true;
+    }
+    if (p === n && kind !== "list_item") {
+      this.insertPendingAt(index + 1, unit ?? entry.after ?? null);
+      return true;
+    }
+    let typed: string;
+    if (kind === "list_item" && unit && this.base) {
+      typed = `\n${continuation(visibleOf(this.base.bytes, unit.start, unit.content_start))}`;
+    } else if (kind === "quote") {
+      typed = "\n> ";
+    } else {
+      typed = "\n\n";
+    }
+    // The text is typed without marks, so a split never carries emphasis into the new block.
+    this.editor.view.dispatch(state.tr.insert(sel.from, state.schema.text(typed)));
+    void this.flush({ restore: { entry, position: p + typed.length } });
+    return true;
+  }
+
+  backspace(): boolean {
+    if (!this.editor.isEditable) return false;
+    const found = this.selectionAt("start");
+    if (!found) return false;
+    const entry = this.entries[found.index];
+    if (entry?.kind === "pending" && this.editor.state.doc.child(found.index).content.size === 0) {
+      this.removePending(found.index);
+      return true;
+    }
+    void this.flush().then(() => this.join("start"));
+    return true;
+  }
+
+  deleteForward(): boolean {
+    if (!this.editor.isEditable) return false;
+    const found = this.selectionAt("end");
+    if (!found) return false;
+    const entry = this.entries[found.index];
+    if (entry?.kind === "pending" && this.editor.state.doc.child(found.index).content.size === 0) return true;
+    void this.flush().then(() => this.join("end"));
+    return true;
+  }
+
+  /** Joins the unit under the cursor with its neighbour (or drops its prefix), once the open edit is saved. */
+  private join(edge: "start" | "end"): void {
+    const found = this.selectionAt(edge);
+    const unit = found?.unit;
+    if (!found || !unit) return;
+    const { hash, start } = unit;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base) return;
+      const current = findUnit(base.units, hash, start);
+      if (!current) return;
+      const index = base.units.indexOf(current);
+      const isText = (u: { kind: string }) => TEXT_KINDS.has(u.kind);
+      if (edge === "start") {
+        const steps = joinSteps(base.bytes, base.units, index, isText);
+        if (!steps || steps.length === 0) return;
+        let prev = index - 1;
+        while (prev >= 0 && base.units[prev].kind === "blank") prev -= 1;
+        const restoreByte = prev >= 0 && isText(base.units[prev]) ? base.units[prev].content_end : current.start;
+        await this.commit(steps, CONFLICT_SAVE, restoreByte);
+      } else {
+        const steps = joinNextSteps(base.bytes, base.units, index, isText);
+        if (!steps || steps.length === 0) return;
+        await this.commit(steps, CONFLICT_SAVE, current.content_end);
+      }
+    });
+  }
+
+  escape(): boolean {
+    void this.flush();
+    this.editor.view.dom.blur();
+    return true;
+  }
+
+  /** Saves what is open and drops the editor (after the queue is empty). */
+  dispose(): void {
+    window.clearTimeout(this.timer);
+    void this.flush().then(() => this.editor.destroy());
+  }
+}
+
+/** The raw text `start..end` of the note bytes (line endings kept). */
+function visibleRaw(bytes: Uint8Array, start: number, end: number): string {
+  return decoder.decode(bytes.subarray(start, end));
+}
+
+/** The document position for `byte` in a node's text (the first character whose map reaches it), or null. */
+function positionAt(doc: PMNode, entries: Entry[], byte: number, bytes: Uint8Array): number | null {
+  let offset = 0;
+  for (let i = 0; i < doc.childCount; i += 1) {
+    const node = doc.child(i);
+    const entry = entries[i];
+    if (entry && (entry.kind === "text" || entry.kind === "code") && entry.unit && entry.map) {
+      const range = entry.kind === "code"
+        ? fenceBody(bytes, entry.unit)
+        : { start: entry.unit.content_start, end: entry.unit.content_end };
+      if (range.start <= byte && byte <= range.end) {
+        const map = entry.map;
+        let q = map.text.length;
+        for (let k = 0; k <= map.text.length; k += 1) {
+          if (map.right[k] >= byte) {
+            q = k;
+            break;
+          }
+        }
+        return offset + 1 + Math.min(q, node.content.size);
+      }
+    }
+    offset += node.nodeSize;
+  }
+  return null;
+}
+
+/** The anchor's target among the rendered units: a heading or a block id, else the unit at a byte. */
+function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anchor): HTMLElement | null {
+  if (anchor.heading) {
+    const key = headingKey(anchor.heading);
+    return Array.from(root.querySelectorAll<HTMLElement>(".unit"))
+      .find((block) => block.dataset.unit === "heading" && headingKey(block.textContent ?? "") === key) ?? null;
+  }
+  if (anchor.block) {
+    const pattern = new RegExp(`\\^${anchor.block.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
+    return Array.from(root.querySelectorAll<HTMLElement>(".unit"))
+      .find((block) => pattern.test(block.textContent ?? "")) ?? null;
+  }
+  if (anchor.byte !== undefined) {
+    const dom = controller.domAt(controller.indexAtByte(anchor.byte));
+    if (!dom) return null;
+    return dom.classList.contains("unit") ? dom : dom.querySelector<HTMLElement>(".unit") ?? dom;
+  }
+  return null;
+}
+
+/** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
+export default function RichEditor(props: PreviewProps) {
+  const { settings } = useSettings();
+  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor } = props;
+  const [version, setVersion] = useState(0);
+  const [lost, setLost] = useState<string | null>(null);
+  const [properties, setProperties] = useState<Properties | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  /** The last jump shown, so later redraws (after edits) do not jump again. */
+  const jumped = useRef<number | null>(null);
+
+  const env: Env = {
+    host, canWrite, onNote, onStatus, onRecovery,
+    lost: (text) => setLost((previous) => (previous ? `${previous}\n\n${text}` : text)),
+    changed: () => setVersion((value) => value + 1),
+  };
+  const [controller] = useState(() => new NoteController(env));
+  controller.env = env;
+
+  /** Follows a wikilink as the core resolves it: by name, path, heading, or block. */
+  async function follow(target: string) {
+    try {
+      const found = await host.resolveLink(note.path, target);
+      if (!found) {
+        onStatus(`No file named “${target.split("#")[0] || target}” yet.`);
+        return;
+      }
+      openPath(found.path, { heading: found.heading, block: found.block });
+    } catch (error) {
+      onStatus(errorMessage(error));
+    }
+  }
+
+  // Keeps the editor's editability and checkboxes in step with `canWrite`.
+  useEffect(() => {
+    controller.setWritable();
+  }, [controller, canWrite]);
+
+  // The note changed (on load, or from outside): the editor follows it.
+  useEffect(() => {
+    if (controller.base?.revision === note.revision) return;
+    void controller.follow(note);
+  }, [controller, note]);
+
+  useEffect(() => {
+    let live = true;
+    host.properties(note.source).then((next) => live && setProperties(next), (error) => onStatus(errorMessage(error)));
+    return () => { live = false; };
+  }, [host, note.source, onStatus]);
+
+  // Saves on close, reload, or switching away; the editor is dropped after its last save.
+  useEffect(() => {
+    const save = () => { void controller.flush(); };
+    const hidden = () => { if (document.visibilityState === "hidden") save(); };
+    window.addEventListener("beforeunload", save);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("beforeunload", save);
+      document.removeEventListener("visibilitychange", hidden);
+      controller.dispose();
+    };
+  }, [controller]);
+
+  // Shows the heading, block, or unit a link pointed at, once the note is drawn.
+  useEffect(() => {
+    if (!anchor || !controller.base || !root.current || jumped.current === anchor.nonce) return;
+    jumped.current = anchor.nonce;
+    const target = anchorTarget(root.current, controller, anchor);
+    if (!target) {
+      if (anchor.heading || anchor.block) {
+        onStatus(anchor.heading ? `The heading “${anchor.heading}” is not in this note.` : "That block is not in this note.");
+      }
+      return;
+    }
+    target.scrollIntoView({ block: "start" });
+    target.classList.add("anchored");
+    const timer = window.setTimeout(() => target.classList.remove("anchored"), 1600);
+    return () => {
+      window.clearTimeout(timer);
+      target.classList.remove("anchored");
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor?.nonce, version]);
+
+  const base = controller.base;
+  const view = useMemo<ViewState>(() => ({
+    units: base?.units ?? [],
+    bytes: base?.bytes ?? new Uint8Array(),
+    canWrite,
+    parts: {
+      host,
+      notePath: note.path,
+      settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
+      follow: (target) => void follow(target),
+      openPath: (path) => openPath(path),
+    },
+    unitAt: (pos) => controller.unitAt(pos),
+    editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
+    structure: (unit, op) => controller.structure(unit, op),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath]);
+
+  const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
+  // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
+  const showCard = base !== null && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
+  const empty = base !== null && base.units.every((unit) => unit.kind === "bom" || unit.kind === "blank")
+    && !controller.hasPending();
+
+  return (
+    <div className="preview" ref={root}>
+      {lost !== null && (
+        <div className="banner" role="alert">
+          <p>Your text was not saved:</p>
+          <pre>{lost}</pre>
+          <div className="actions">
+            <button type="button" className="secondary"
+              onClick={() => void navigator.clipboard?.writeText(lost).then(() => onStatus("Copied."))}>
+              Copy my text
+            </button>
+            <button type="button" className="secondary" onClick={() => setLost(null)}>Dismiss</button>
+          </div>
+        </div>
+      )}
+      {base === null && <p className="instruction">Reading the note…</p>}
+      {showCard && (
+        <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
+          {properties && (
+            <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
+              onEdit={(edit) => controller.editProperties(edit)} />
+          )}
+        </div>
+      )}
+      <ViewContext.Provider value={view}>
+        <EditorContent editor={controller.editor} />
+      </ViewContext.Provider>
+      {empty && <p className="instruction">This note is empty.</p>}
+      {canWrite && base !== null && !controller.hasPending() && (
+        <button type="button" className="secondary add-text" onClick={() => controller.addAtEnd()}>
+          Add text
+        </button>
+      )}
+    </div>
+  );
+}
