@@ -890,7 +890,9 @@ documentation record.
 
 Branch `claude/web-server-mode`, session container, rustc 1.100.1,
 Playwright Chromium. `scripts/check.sh` exit 0 ("All checks passed.") and
-`scripts/web_checks.sh` exit 0 on the code commit `3cdafaf`.
+`scripts/web_checks.sh` exit 0 on the code commit `3cdafaf`. The CI
+workflow dispatched on the branch at `3cdafaf` (run 48237757892) passed all
+four jobs: check, web, desktop, docker.
 
 | Check | Command | Result |
 | --- | --- | --- |
