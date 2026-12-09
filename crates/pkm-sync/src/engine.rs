@@ -1114,7 +1114,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 missing.push((*id, file));
                 continue;
             }
-            if !file.materialized && local.get(&file.path).is_none() {
+            if !file.materialized && !local.contains_key(&file.path) {
                 // A lazy attachment that was never opened is not a local
                 // delete or rename; it is simply still on the server.
                 continue;
