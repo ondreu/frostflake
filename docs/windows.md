@@ -109,6 +109,13 @@ Known deviations from the sketch above, found while porting:
 - Pruning closes the record's handle before the folder is moved aside, then
   loads and checks the record again from the moved folder, as Linux does
   through its open handle.
+- No atomic exchange means one window Linux does not have: if another
+  program replaces the note after the final check and before the move, the
+  move overwrites that version, and the record keeps only the version it
+  checked. On Linux the exchange moves whatever is at the path into the
+  record, so a last-instant external replacement survives there. The window
+  is the time between the check and `MoveFileExW`, a few milliseconds without
+  busy retries.
 
 Without hard links (FAT-family volumes, or a link that fails as unsupported),
 `open_with_recovery` probes the state directory and returns
@@ -140,7 +147,7 @@ in a child process, as on Linux.
 | Staging on Windows | always named (`.pkm-staging-*.tmp`), like Android | `cap-tempfile` names (`.tmp<random>`): not recognized by `check_state`. |
 | Scan stamps | open each file to read file ID and change time | Size and mtime only: misses edits that keep both. `cap-std`'s `symlink_metadata` opens the file on Windows anyway, so the cost is one more handle per scanned file whose stamp is checked. |
 | Portable names | refused on every platform for scopes, attachments (and `openExternal`), creates, and move targets; on Windows also for sync writes | Refuse only on Windows: a vault edited on Linux could then hold names its Windows devices cannot write. Refuse for reads of existing notes too: would hide files that already exist on Linux vaults. |
-| Recovery store | Linux-only, refused on Windows | Port with hard links (sketched above) without a Windows machine to verify crash behavior. |
+| Recovery store | Ported with a hard link to the original and a write-through `MoveFileExW` (see **Recovery**); refused with `recovery_unavailable` on volumes without hard links | Copy the displaced version instead of linking it (would work on FAT, but a copy is a new file: records could no longer bind to the original file ID, and a late write through an open handle would be lost); keep recovery Linux-only (refused on Windows). Crash behavior on real NTFS still needs the VM checklist. |
 | CI | see **CI** below | |
 
 ## Portable path rule
@@ -293,8 +300,16 @@ which steps Iris ran.
     `system_reset`) 10 times mid-run; after each boot every note is the old
     or the new version, never empty or torn, and `--check` reports at most
     leftover staging files.
-14. `PKM_TEST_RECOVERY_STATE` set: `pkm-mcp` refuses to start with
-    `recovery_unavailable` and writes nothing.
+14. Recovery (`PKM_TEST_RECOVERY_STATE` on a private folder on the vault's
+    NTFS volume): desktop and `pkm-mcp --allow-write` on one synthetic vault;
+    an edit returns a recovery ID, and the record shows the displaced
+    version. With `PKM_TEST_CRASH_AT=recovery_prepared` and then
+    `recovery_exchanged` (debug build), the note is the old or the new
+    version after the abort, and the record reports Prepared or Applied and
+    can be acknowledged. With a note held open as in step 6, the edit fails
+    with `permission_denied` and leaves no record. Prune an acknowledged
+    record. Repeat the open on a FAT32 or exFAT stick: both clients refuse
+    to start with `recovery_unavailable` and write nothing.
 15. Append-only handles: `cargo test -p pkm-mesh-native` and
    `cargo test -p pkm-sync-server`. The audit log failed on real NTFS
    because an append-only handle cannot be locked, and Wine did not notice.
