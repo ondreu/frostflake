@@ -4,6 +4,7 @@ pub mod compare;
 pub mod file_kind;
 pub mod merge;
 pub mod paths;
+pub mod portable;
 pub mod sheet;
 pub mod table;
 pub mod table_recalc;
