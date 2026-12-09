@@ -88,8 +88,11 @@ exchange; it works like this:
    `windows::replace` runs `MoveFileExW(MOVEFILE_REPLACE_EXISTING |
    MOVEFILE_WRITE_THROUGH)` from `staged.md` over the live path, with busy
    retries. On failure the record's link to the note is removed first, and
-   then the record. If the link is still held by another process, the record
-   is kept as Prepared for review and `recovery_required` is reported.
+   then the record. If the link cannot be removed, the record is kept as
+   Prepared for review and `recovery_required` is reported. Wine refuses
+   that removal while another handle holds the note without delete sharing;
+   real NTFS allowed it in the CI `windows` job, so there a held note leaves
+   no record behind.
 3. After the move the live note has the staged file ID, and the record holds
    the displaced version through its hard link. Status: **Applied**, marked
    as Linux does.
@@ -220,6 +223,17 @@ The CI `windows` job (real NTFS) then found one failure Wine passed:
   `move_files` tests). The log is now opened for writing and each append
   seeks to the end under the lock; `audit::tests::two_logs_on_one_file_append_after_each_other`
   fails without the fix on Windows.
+
+On the recovery branch (`claude/windows-recovery`, run 48368720042 on
+`6704d42`), the CI `windows` job found one more difference from Wine:
+
+- `windows_failed_move_with_a_held_link_leaves_a_reviewable_record`
+  expected that a note held without delete sharing keeps the record's link
+  to it from being deleted. Wine refuses that deletion; real NTFS deleted the
+  link, so the rollback removed the record and the test's other branch never
+  ran. The code was right on both. The test now forces the refusal with a
+  test seam (`LINK_REMOVAL_REFUSED`, like `refuse_hard_links`), and it still
+  fails without the link-first rollback (checked under Wine).
 
 What Wine cannot show: NTFS write-through and crash atomicity, POSIX rename
 semantics, sharing modes of real antivirus and indexer processes,
