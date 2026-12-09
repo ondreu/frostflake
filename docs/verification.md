@@ -1274,3 +1274,4 @@ math handler was never reached; the opener is now detected where paragraph
 continuation is decided, with the cached closing-fence lookahead. Rule and
 forum evidence: [tags.md](tags.md) and [syntax-tree.md](syntax-tree.md).
 | Mid-line math and object bindings | `26a2e34` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; `pkm-mcp` tests 36 passed; WASM 566,622 Brotli bytes |
+| Web module size (strip, abort) | `23e9a3d` | `check.sh`, `web_checks.sh` exit 0 on that commit; 494,555 Brotli bytes, 0 imports |
