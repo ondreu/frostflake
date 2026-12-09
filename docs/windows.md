@@ -164,6 +164,15 @@ failed under Wine before the fix:
   (`notices_external_save_after_staging` was a test artifact; the save paths
   now close their own handles first).
 
+The CI `windows` job (real NTFS) then found one failure Wine passed:
+
+- The audit log was opened append-only, and on Windows an append-only
+  handle has neither read nor write-data access, so `LockFileEx` refused
+  it and every audited write was rejected as `audit_unavailable` (five
+  `move_files` tests). The log is now opened for writing and each append
+  seeks to the end under the lock; `audit::tests::two_logs_on_one_file_append_after_each_other`
+  fails without the fix on Windows.
+
 What Wine cannot show: NTFS write-through and crash atomicity, POSIX rename
 semantics, sharing modes of real antivirus and indexer processes,
 alternate data streams (Wine reports none; the stream half of
@@ -241,4 +250,11 @@ which steps Iris ran.
     leftover staging files.
 14. `PKM_TEST_RECOVERY_STATE` set: `pkm-mcp` refuses to start with
     `recovery_unavailable` and writes nothing.
-15. Delete the VM's synthetic vaults and build output when done.
+15. Append-only handles: `cargo test -p pkm-mesh-native` and
+   `cargo test -p pkm-sync-server`. The audit log failed on real NTFS
+   because an append-only handle cannot be locked, and Wine did not notice.
+   The mesh state log had the same pattern (`set_len` to cut a torn record,
+   `sync_all`) and now opens for writing at its end on Windows, like the
+   audit log; `a_record_torn_by_a_crash_is_cut_off_when_opening` covers it
+   but is not in the CI job (time limit), so it has only run under Wine.
+16. Delete the VM's synthetic vaults and build output when done.
