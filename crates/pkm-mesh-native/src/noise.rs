@@ -53,6 +53,10 @@ impl NoiseConn {
     /// Runs the Noise handshake on a connected stream. `initiator` is the
     /// side that opened the connection.
     pub fn handshake(mut stream: TcpStream, initiator: bool) -> io::Result<Self> {
+        // A listener's non-blocking flag can be inherited by an accepted
+        // socket. The session protocol is blocking, so clear it explicitly
+        // instead of turning EAGAIN into a failed session.
+        stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
         // A peer that stops answering does not hold the device forever.
         stream.set_read_timeout(Some(Duration::from_secs(60)))?;
@@ -141,5 +145,46 @@ impl Conn for NoiseConn {
 
     fn binding(&self) -> [u8; 32] {
         self.binding
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn handshake_and_session_work_when_an_accepted_stream_is_nonblocking() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (client_done, wait) = mpsc::channel();
+        let client = thread::spawn(move || {
+            let stream = TcpStream::connect(address).unwrap();
+            stream.set_nonblocking(true).unwrap();
+            let result = NoiseConn::handshake(stream, true);
+            let _ = client_done.send(());
+            result
+        });
+        let (stream, _) = loop {
+            match listener.accept() {
+                Ok(accepted) => break accepted,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("accept: {error}"),
+            }
+        };
+        stream.set_nonblocking(true).unwrap();
+        let server = NoiseConn::handshake(stream, false);
+        let _ = wait.recv_timeout(Duration::from_secs(5));
+        let client = client.join().unwrap();
+        let mut server = server.expect("server handshake must clear O_NONBLOCK");
+        let mut client = client.expect("client handshake must clear O_NONBLOCK");
+        server.send(b"one").unwrap();
+        assert_eq!(client.recv().unwrap(), b"one");
     }
 }
