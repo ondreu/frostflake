@@ -325,9 +325,7 @@ fn parse_parts(name: &str, parts: &[Part]) -> Option<(i32, u32, u32)> {
         return None;
     }
     let date = (year?, month?, day?);
-    if parse_date(&format!("{:04}-{:02}-{:02}", date.0, date.1, date.2)).is_none() {
-        return None;
-    }
+    parse_date(&format!("{:04}-{:02}-{:02}", date.0, date.1, date.2))?;
     Some(date)
 }
 
