@@ -1013,6 +1013,20 @@ per AGENTS.md, tauri-driver 2.2.0).
 | Unit tests | In `check.sh`: `pkm-core` file kinds, `pkm-syntax` embed and image spans, `pkm-vault-fs` attachment reads, listing and `external_path` refusals (`..`, absolute, hidden, scope, directory, symlinks in and out), `pkm-image` conversions and budgets, desktop resolution and attachment link targets. |
 | Android APK with `scripts/android_open_intent.sh` | Not run: no Android SDK in the container. Commands for Iris in [attachments.md](attachments.md#not-verified). |
 | Windows open with default app | Not run (`\\?\` paths from `canonicalize` unchecked with the opener). |
+## Web embeds (December 9, 2026)
+
+Branch `claude/web-embeds`; design in [web-embeds.md](web-embeds.md). Runs in
+the session container (4 cores, Ubuntu 24.04, WebKitGTK 2.52, tauri-driver
+2.2.0, Chromium 158).
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | `dcc1a7c`: `All checks passed.`, exit 0 (also at `da43ba7`). Includes `web-embed-url.test.ts` (17 tests: iframe allowlist, refused `javascript:`/`data:`/`file:`/`blob:`/`about:`/`tauri:`/Tauri hosts (with a trailing dot)/credentials/own origin, YouTube nocookie with `start=42`, X, image URLs stay images). |
+| `scripts/web_checks.sh` (Chromium, `NODE_OPTIONS=--max-old-space-size=4096`) | `dcc1a7c`: exit 0. `pkm_web.wasm` 511,256 Brotli bytes (unchanged: no core change; cap 532,500). `web_embeds.mjs` passed: frame attributes, isolation asserted inside the frame (parent storage, DOM, globals throw; own storage empty), refused `javascript:` src, YouTube rewrite, remote image loads, canvas link frame inert, setting off: no request until Load. `web_attachments.mjs`: its remote route now really matches (it never did), image loads by default. `web_server_mode.mjs`: embed off by default, Load works, its own storage trips no guard; 6 sessions passed. `web_spike.mjs`: CSP watcher probe is now a refused stylesheet. At `da43ba7` the spike failed on the old image probe (fixed in `dcc1a7c`). |
+| `scripts/desktop_checks.sh` | `da43ba7`: exit 0, every step (the later commit changes `web_spike.mjs` only). `desktop_embeds.mjs`: framed page has no `__TAURI_INTERNALS__`/`__TAURI__`/`ipc`, parent access throws, IPC probes `http://ipc.localhost` rejected and `ipc://localhost` unanswered (Tauri drops a wrong invoke key), canvas frame inert, no request with the setting off. `desktop_attachments.mjs`: remote image loads from a local server by default. |
+| GitHub CI | Dispatched for `dcc1a7c` (CI runs automatically only on `main`). |
+| Real YouTube, X, Android, Windows | Not run (no network to those hosts; no Android SDK; no Windows host). |
+
 ## Wasm profile opt-level measurement (December 9, 2026)
 
 Branch `iris/wasm-opt-s`. Measured on the Bazzite desktop (AMD Ryzen 5 5500,
