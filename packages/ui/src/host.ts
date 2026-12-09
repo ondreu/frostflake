@@ -33,6 +33,19 @@ export type Capabilities = { write: boolean; batch: boolean; recover: boolean; s
 export type SearchHit = { path: string; title: string; excerpt: string };
 export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
 
+/** A daily note: its vault path, and whether this call created it. */
+export type DailyNote = { path: string; created: boolean };
+/** One daily note of a page: the day it stands for and its vault path. */
+export type DailyNoteEntry = { date: string; path: string };
+/** Daily notes, newest first; `next` continues after the last note. */
+export type DailyNotePage = { notes: DailyNoteEntry[]; next?: string };
+/**
+ * Daily-notes settings: the folder, a moment-style path format (YYYY, MM, DD,
+ * ddd, dddd, MMM, MMMM), a template note path, and carry-over of unfinished
+ * tasks.
+ */
+export type DailySettings = { folder: string; format: string; template: string | null; carryOver: boolean };
+
 /** Errors are thrown with the same shape on every host. */
 export type CommandError =
   | { kind: "conflict"; current_revision: string }
@@ -150,6 +163,14 @@ export interface NoteHost {
   listPaths(): Promise<string[]>;
   /** Full-text search, by note title and body, like the desktop's search panel. */
   search(query: string, cursor?: string | null): Promise<SearchPage>;
+  /**
+   * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
+   * daily-notes settings when it does not exist. Optional: a host without
+   * daily notes leaves it out.
+   */
+  dailyNote?(date: string): Promise<DailyNote>;
+  /** The vault's daily notes, newest first, `limit` per page. Optional like `dailyNote`. */
+  listDailyNotes?(cursor?: string, limit?: number): Promise<DailyNotePage>;
   /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
   graph(center: string | null, depth: number): Promise<GraphData>;
   /** Notes similar to `path`, best first, when the host has an embedding index. */

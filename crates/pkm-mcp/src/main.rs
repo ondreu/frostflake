@@ -847,11 +847,13 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            vault.list_daily_notes(
-                &input.settings.settings(),
-                input.cursor.as_deref(),
-                input.limit.unwrap_or(100),
-            )
+            vault
+                .list_daily_notes(
+                    &input.settings.settings(),
+                    input.cursor.as_deref(),
+                    input.limit.unwrap_or(100),
+                )
+                .map(|page| json!({"paths": page.paths(), "next": page.next}))
         })
         .await
         .map_err(|_| ErrorData::internal_error("Daily note list task failed", None))?;

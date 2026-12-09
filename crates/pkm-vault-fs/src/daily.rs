@@ -25,12 +25,26 @@ pub struct DailyNoteReceipt {
     pub created: bool,
 }
 
+/// One daily note of a page: its date and vault path.
+#[derive(Debug, Serialize)]
+pub struct DailyNoteEntry {
+    pub date: String,
+    pub path: String,
+}
+
 /// A page of daily notes, newest first.
 #[derive(Debug, Serialize)]
 pub struct DailyNotePage {
-    pub paths: Vec<String>,
-    /// Pass back to continue after the last path; `null` on the last page.
+    pub notes: Vec<DailyNoteEntry>,
+    /// Pass back to continue after the last note; `null` on the last page.
     pub next: Option<String>,
+}
+
+impl DailyNotePage {
+    /// The page's vault paths, in order.
+    pub fn paths(&self) -> Vec<String> {
+        self.notes.iter().map(|note| note.path.clone()).collect()
+    }
 }
 
 /// A daily-note page cursor: the date and path of the last returned note.
@@ -123,7 +137,13 @@ impl Vault {
             format!("{date}\t{path}")
         });
         Ok(DailyNotePage {
-            paths: page.iter().map(|(_, path)| path.clone()).collect(),
+            notes: page
+                .iter()
+                .map(|(date, path)| DailyNoteEntry {
+                    date: date.clone(),
+                    path: path.clone(),
+                })
+                .collect(),
             next,
         })
     }

@@ -177,12 +177,16 @@ fn lists_daily_notes_newest_first_and_skips_other_files() -> Result<()> {
     }
     let page = vault.list_daily_notes(&DailySettings::default(), None, 2)?;
     assert_eq!(
-        page.paths,
+        page.paths(),
         ["Daily/2026-12-09.md", "Daily/2026-12-08.md"]
+    );
+    assert_eq!(
+        page.notes.iter().map(|note| note.date.as_str()).collect::<Vec<_>>(),
+        ["2026-12-09", "2026-12-08"]
     );
     let next = page.next.expect("a second page");
     let page = vault.list_daily_notes(&DailySettings::default(), Some(&next), 2)?;
-    assert_eq!(page.paths, ["Daily/2026-12-07.md"]);
+    assert_eq!(page.paths(), ["Daily/2026-12-07.md"]);
     assert_eq!(page.next, None);
 
     let error = vault
@@ -196,7 +200,7 @@ fn lists_daily_notes_newest_first_and_skips_other_files() -> Result<()> {
 fn listing_a_missing_folder_is_empty() -> Result<()> {
     let (_root, _state, vault) = fixture()?;
     let page = vault.list_daily_notes(&DailySettings::default(), None, 100)?;
-    assert!(page.paths.is_empty());
+    assert!(page.notes.is_empty());
     assert_eq!(page.next, None);
     Ok(())
 }

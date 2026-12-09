@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, DailyNote, DailyNotePage, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -81,6 +81,14 @@ export const tauriHost: NoteHost = {
     return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null } satisfies SearchPage;
   },
   graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
+  async dailyNote(date) {
+    return invoke<DailyNote>("daily_note", { date });
+  },
+  async listDailyNotes(cursor, limit) {
+    const page = await invoke<{ notes: DailyNotePage["notes"]; next?: string | null }>(
+      "list_daily_notes", { cursor: cursor ?? null, limit: limit ?? null });
+    return page.next ? { notes: page.notes, next: page.next } : { notes: page.notes };
+  },
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   queryBase: (base, view) => invoke<BaseResult>("query_base", {
     base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),

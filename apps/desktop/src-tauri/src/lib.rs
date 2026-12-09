@@ -385,6 +385,46 @@ async fn save_shared_text(
     })
 }
 
+/// The daily note of `date` (YYYY-MM-DD), opened or created through the shared
+/// write path with the default daily-notes settings.
+#[tauri::command]
+async fn daily_note(
+    session: tauri::State<'_, Session>,
+    date: String,
+) -> Result<pkm_vault_fs::DailyNoteReceipt, CommandError> {
+    let session = session.current()?;
+    let writable = session.allow_write;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault.daily_note(&date, &pkm_vault_fs::DailySettings::default(), None, writable)
+    })
+    .await;
+    if result.as_ref().is_ok_and(|receipt| receipt.created) {
+        session.wrote();
+    }
+    result
+}
+
+/// The daily notes of the open vault, newest first, with the default
+/// daily-notes settings.
+#[tauri::command]
+async fn list_daily_notes(
+    session: tauri::State<'_, Session>,
+    cursor: Option<String>,
+    limit: Option<usize>,
+) -> Result<pkm_vault_fs::DailyNotePage, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        vault.list_daily_notes(
+            &pkm_vault_fs::DailySettings::default(),
+            cursor.as_deref(),
+            limit.unwrap_or(100),
+        )
+    })
+    .await
+}
+
 #[tauri::command]
 async fn apply_batch(
     session: tauri::State<'_, Session>,
@@ -1527,6 +1567,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         preview_batch,
         save_shared_text,
         apply_batch,
+        daily_note,
+        list_daily_notes,
         note_types,
         note_blocks,
         offset,
