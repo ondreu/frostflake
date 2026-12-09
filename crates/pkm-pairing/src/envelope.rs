@@ -22,7 +22,28 @@ pub struct PairingSecrets {
     pub vault_id: String,
     pub server_content_key: [u8; 32],
     pub device_token: String,
+    /// Present when the member approved a web session (web server mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionGrant>,
 }
+
+/// What a web session learns about itself at approval. The lease is the
+/// server's; the bootstrap is the member's vault profile and appearance
+/// settings, so the session needs nothing from browser storage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionGrant {
+    pub device_id: String,
+    /// Unix seconds, as the server set it.
+    pub expires_at: u64,
+    pub read_only: bool,
+    /// Opaque JSON, at most [`MAX_BOOTSTRAP`] bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bootstrap: Option<String>,
+}
+
+/// The largest session bootstrap: the whole envelope must fit one pairing
+/// mailbox message (8 KiB on the server).
+pub const MAX_BOOTSTRAP: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvelopeError {

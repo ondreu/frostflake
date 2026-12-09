@@ -7,7 +7,7 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -37,6 +37,14 @@ pub enum StoreError {
     InvalidEpoch,
     /// A blob's bytes do not hash to its id, or it is too large.
     BadBlob,
+    /// The token belongs to a web session whose lease has ended.
+    SessionExpired,
+    /// An approval names an invalid device kind or read-only flag.
+    InvalidKind,
+    /// A web-session approval has no lease, or one outside 1..=8 hours.
+    InvalidLease,
+    /// An approval's epoch wraps do not match the canonical epochs.
+    InvalidWraps,
     Database(rusqlite::Error),
     Io(io::Error),
 }
@@ -50,6 +58,10 @@ impl std::fmt::Display for StoreError {
             Self::TooMany => formatter.write_str("too many"),
             Self::InvalidEpoch => formatter.write_str("invalid epoch"),
             Self::BadBlob => formatter.write_str("blob does not match its id"),
+            Self::SessionExpired => formatter.write_str("session expired"),
+            Self::InvalidKind => formatter.write_str("invalid device kind"),
+            Self::InvalidLease => formatter.write_str("invalid session lease"),
+            Self::InvalidWraps => formatter.write_str("invalid epoch wraps"),
             Self::Database(error) => write!(formatter, "database: {error}"),
             Self::Io(error) => write!(formatter, "storage: {error}"),
         }
@@ -81,13 +93,76 @@ pub const SETUP_FILE: &str = "setup-code";
 /// One SPAKE2 frame plus one key-confirmation frame from the joiner.
 const MAX_NEW_FRAMES: i64 = 2;
 
+/// The longest lease a web session may get: 8 hours.
+pub const MAX_SESSION_SECONDS: u64 = 8 * 60 * 60;
+
+/// What kind of device a token belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceKind {
+    /// A durable device with a token that does not expire.
+    Device,
+    /// A temporary browser session with an absolute lease (web server mode).
+    WebSession,
+}
+
+impl DeviceKind {
+    fn as_sql(self) -> &'static str {
+        match self {
+            Self::Device => "device",
+            Self::WebSession => "web-session",
+        }
+    }
+
+    fn from_sql(text: &str) -> Self {
+        if text == "web-session" {
+            Self::WebSession
+        } else {
+            Self::Device
+        }
+    }
+}
+
+/// The device behind an accepted token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Authenticated {
+    pub device: DeviceId,
+    pub kind: DeviceKind,
+    pub read_only: bool,
+    /// Unix seconds; `None` for a durable device.
+    pub expires_at: Option<u64>,
+}
+
+/// How an approved pairing becomes a device.
+#[derive(Clone, Debug, Default)]
+pub struct Approval {
+    /// `None` approves a durable device; `Some(seconds)` a web session.
+    pub lease_seconds: Option<u64>,
+    pub read_only: bool,
+    /// One sealed key per non-root canonical epoch, for the new device.
+    pub wraps: Vec<(KeyEpoch, String)>,
+}
+
 /// A device shown in Settings → Sync. It never contains a token or key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DeviceInfo {
     pub device: DeviceId,
     pub name: String,
     pub revoked: bool,
+    pub kind: DeviceKind,
+    pub read_only: bool,
+    pub expires_at: Option<u64>,
+    pub created_at: u64,
+    pub ended_at: Option<u64>,
+    /// `active`, `expired` (a session past its lease), or `removed`.
+    pub state: &'static str,
 }
+
+/// Reads "now" in unix seconds; replaceable in tests.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// The SQL condition for a device that may still sync, with `?now` bound.
+const ACTIVE: &str = "revoked = 0 AND (expires_at IS NULL OR expires_at > ?now)";
 
 /// A short-lived pairing slot. Its id is a capability for the new device.
 #[derive(Clone, Debug)]
@@ -108,6 +183,7 @@ pub struct PairingFrame {
 pub struct Store {
     database: Mutex<Connection>,
     root: PathBuf,
+    clock: RwLock<Option<Clock>>,
 }
 
 const SCHEMA: &str = "
@@ -122,7 +198,12 @@ CREATE TABLE IF NOT EXISTS devices (
     vault_id TEXT NOT NULL REFERENCES vaults,
     name TEXT NOT NULL,
     revoked INTEGER NOT NULL DEFAULT 0,
-    wrapping_public TEXT
+    wrapping_public TEXT,
+    kind TEXT NOT NULL DEFAULT 'device' CHECK (kind IN ('device', 'web-session')),
+    read_only INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    ended_at INTEGER
 ) STRICT;
 CREATE TABLE IF NOT EXISTS versions (
     vault_id TEXT NOT NULL REFERENCES vaults,
@@ -209,7 +290,28 @@ impl Store {
         Ok(Self {
             database: Mutex::new(connection),
             root: root.to_owned(),
+            clock: RwLock::new(None),
         })
+    }
+
+    /// Replaces the clock (unix seconds), for tests of session expiry.
+    pub fn set_clock(&self, clock: Clock) {
+        *self
+            .clock
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(clock);
+    }
+
+    /// The store's current time in unix seconds.
+    pub fn now(&self) -> u64 {
+        match &*self
+            .clock
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+        {
+            Some(clock) => clock(),
+            None => now(),
+        }
     }
 
     fn database(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -260,7 +362,7 @@ impl Store {
     pub fn add_device(&self, vault: VaultId, name: &str) -> Result<(DeviceId, String)> {
         let mut database = self.database();
         let transaction = database.transaction()?;
-        let device = insert_device(&transaction, vault, name)?;
+        let device = insert_device(&transaction, vault, name, &NewDevice::durable(self.now()))?;
         transaction.commit()?;
         Ok(device)
     }
@@ -339,7 +441,8 @@ impl Store {
                 recovery_public.map(str::to_ascii_lowercase)
             ],
         )?;
-        let (device, token) = insert_device(&transaction, vault, name)?;
+        let (device, token) =
+            insert_device(&transaction, vault, name, &NewDevice::durable(self.now()))?;
         transaction.execute("DELETE FROM setup_codes WHERE code_sha256 = ?1", [&hash])?;
         transaction.commit()?;
         let _ = fs::remove_file(self.root.join(SETUP_FILE));
@@ -352,8 +455,8 @@ impl Store {
 
     pub fn revoke_device(&self, device: DeviceId) -> Result<()> {
         let changed = self.database().execute(
-            "UPDATE devices SET revoked = 1 WHERE device_id = ?1",
-            [device.to_string()],
+            "UPDATE devices SET revoked = 1, ended_at = COALESCE(ended_at, ?2) WHERE device_id = ?1",
+            params![device.to_string(), to_sql(self.now())],
         )?;
         if changed == 0 {
             return Err(StoreError::NotFound);
@@ -364,8 +467,9 @@ impl Store {
     /// Revokes a device only if it belongs to `vault`.
     pub fn revoke_device_in_vault(&self, vault: VaultId, device: DeviceId) -> Result<()> {
         let changed = self.database().execute(
-            "UPDATE devices SET revoked = 1 WHERE device_id = ?1 AND vault_id = ?2",
-            params![device.to_string(), vault.to_string()],
+            "UPDATE devices SET revoked = 1, ended_at = COALESCE(ended_at, ?3)
+             WHERE device_id = ?1 AND vault_id = ?2",
+            params![device.to_string(), vault.to_string(), to_sql(self.now())],
         )?;
         if changed == 0 {
             return Err(StoreError::NotFound);
@@ -417,11 +521,12 @@ impl Store {
     /// rotation. A device without one has `public: None`.
     pub fn wrapping_keys(&self, vault: VaultId) -> Result<WrappingKeys> {
         let database = self.database();
-        let mut statement = database.prepare(
+        let mut statement = database.prepare(&format!(
             "SELECT device_id, wrapping_public FROM devices
-             WHERE vault_id = ?1 AND revoked = 0 ORDER BY device_id",
-        )?;
-        let rows = statement.query_map([vault.to_string()], |row| {
+             WHERE vault_id = ?1 AND {} ORDER BY device_id",
+            ACTIVE.replace("?now", "?2")
+        ))?;
+        let rows = statement.query_map(params![vault.to_string(), to_sql(self.now())], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
         })?;
         let mut devices = Vec::new();
@@ -433,30 +538,53 @@ impl Store {
         Ok(WrappingKeys { devices })
     }
 
-    /// The device list for Settings → Sync, without tokens.
+    /// The device list for Settings → Sync, without tokens. Removed devices
+    /// are not listed; a session past its lease is listed as `expired`.
     pub fn devices(&self, vault: VaultId) -> Result<Vec<DeviceInfo>> {
+        let now = self.now();
         let database = self.database();
         let mut statement = database.prepare(
-            "SELECT device_id, name, revoked FROM devices
-             WHERE vault_id = ?1 AND revoked = 0 ORDER BY name, device_id",
+            "SELECT device_id, name, revoked, kind, read_only, expires_at, created_at, ended_at
+             FROM devices WHERE vault_id = ?1 AND revoked = 0 ORDER BY name, device_id",
         )?;
         let rows = statement.query_map([vault.to_string()], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<i64>>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, Option<i64>>(7)?,
             ))
         })?;
         let mut devices = Vec::new();
         for row in rows {
-            let (device, name, revoked) = row?;
+            let (device, name, revoked, kind, read_only, expires_at, created_at, ended_at) = row?;
             let Ok(device) = device.parse() else {
                 continue;
             };
+            let expires_at = expires_at.map(from_sql);
+            let expired = expires_at.is_some_and(|at| at <= now);
             devices.push(DeviceInfo {
                 device,
                 name,
                 revoked: revoked != 0,
+                kind: DeviceKind::from_sql(&kind),
+                read_only: read_only != 0,
+                expires_at,
+                created_at: from_sql(created_at),
+                ended_at: ended_at
+                    .map(from_sql)
+                    .or(if expired { expires_at } else { None }),
+                state: if revoked != 0 {
+                    "removed"
+                } else if expired {
+                    "expired"
+                } else {
+                    "active"
+                },
             });
         }
         Ok(devices)
@@ -732,7 +860,30 @@ impl Store {
         vault: VaultId,
         name: &str,
         device_public: &str,
-    ) -> Result<(DeviceId, String)> {
+        approval: &Approval,
+    ) -> Result<(DeviceId, String, Option<u64>)> {
+        let now = self.now();
+        let new_device = match approval.lease_seconds {
+            None if approval.read_only => return Err(StoreError::InvalidKind),
+            None => NewDevice::durable(now),
+            Some(lease) if lease == 0 || lease > MAX_SESSION_SECONDS => {
+                return Err(StoreError::InvalidLease);
+            }
+            Some(lease) => NewDevice {
+                kind: DeviceKind::WebSession,
+                read_only: approval.read_only,
+                expires_at: Some(now + lease),
+                created_at: now,
+            },
+        };
+        for (_, sealed) in &approval.wraps {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(sealed)
+                .map_err(|_| StoreError::InvalidWraps)?;
+            if bytes.is_empty() || bytes.len() > 8 << 10 {
+                return Err(StoreError::InvalidWraps);
+            }
+        }
         self.pairing(slot)?;
         let mut database = self.database();
         let transaction = database.transaction()?;
@@ -757,7 +908,29 @@ impl Store {
         if new_messages < 2 {
             return Err(StoreError::Gone);
         }
-        let (device, token) = insert_device(&transaction, vault, name)?;
+        // Every stored canonical epoch (the root is never stored) needs exactly one wrap, so a device
+        // approved after a rotation can read the current epoch.
+        let canonical: std::collections::BTreeSet<String> = {
+            let mut statement = transaction
+                .prepare("SELECT epoch FROM epochs WHERE vault_id = ?1 AND canonical = 1")?;
+            let rows = statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let offered: std::collections::BTreeSet<String> = approval
+            .wraps
+            .iter()
+            .map(|(epoch, _)| epoch.to_string())
+            .collect();
+        if offered.len() != approval.wraps.len() || offered != canonical {
+            return Err(StoreError::InvalidWraps);
+        }
+        let (device, token) = insert_device(&transaction, vault, name, &new_device)?;
+        for (epoch, sealed) in &approval.wraps {
+            transaction.execute(
+                "INSERT INTO epoch_wraps (vault_id, epoch, device_id, sealed) VALUES (?1, ?2, ?3, ?4)",
+                params![vault.to_string(), epoch.to_string(), device.to_string(), sealed],
+            )?;
+        }
         transaction.execute(
             "UPDATE pairings
              SET state = 'approved', approved_device = ?1, device_public = ?2, device_name = ?3
@@ -774,7 +947,7 @@ impl Store {
             ],
         )?;
         transaction.commit()?;
-        Ok((device, token))
+        Ok((device, token, new_device.expires_at))
     }
 
     /// Cancels a slot from either side. The messages are removed.
@@ -835,9 +1008,14 @@ impl Store {
             return Err(StoreError::InvalidEpoch);
         }
         let active: Vec<DeviceId> = {
-            let mut statement = transaction
-                .prepare("SELECT device_id FROM devices WHERE vault_id = ?1 AND revoked = 0")?;
-            let rows = statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
+            let mut statement = transaction.prepare(&format!(
+                "SELECT device_id FROM devices WHERE vault_id = ?1 AND {}",
+                ACTIVE.replace("?now", "?2")
+            ))?;
+            let rows = statement
+                .query_map(params![vault.to_string(), to_sql(self.now())], |row| {
+                    row.get::<_, String>(0)
+                })?;
             let mut devices = Vec::new();
             for row in rows {
                 let text = row?;
@@ -975,7 +1153,7 @@ impl Store {
                 publish.epoch.to_string(),
                 publish.parent.map(|parent| parent.to_string()),
                 device.to_string(),
-                now() as i64,
+                to_sql(self.now()),
                 publish.recovery
             ],
         )?;
@@ -1036,9 +1214,12 @@ impl Store {
                 recovery,
             });
         }
+        drop(statement);
+        let rotation_due = rotation_due(&database, vault, self.now())?;
         Ok(Epochs {
             epochs,
             recovery_public,
+            rotation_due,
         })
     }
 
@@ -1065,18 +1246,44 @@ impl Store {
 
     /// The device a token belongs to, if it may use `vault`.
     pub fn authenticate(&self, vault: VaultId, token: &str) -> Result<DeviceId> {
-        let device: Option<String> = self
-            .database()
+        self.authenticate_device(vault, token)
+            .map(|authenticated| authenticated.device)
+    }
+
+    /// The device a token belongs to with its kind and lease. An unknown or
+    /// revoked token is `NotFound`; a session past its lease is
+    /// `SessionExpired`, and the first such answer records when it ended.
+    pub fn authenticate_device(&self, vault: VaultId, token: &str) -> Result<Authenticated> {
+        let now = self.now();
+        let database = self.database();
+        let row: Option<(String, String, i64, Option<i64>)> = database
             .query_row(
-                "SELECT device_id FROM devices
+                "SELECT device_id, kind, read_only, expires_at FROM devices
                  WHERE token_sha256 = ?1 AND vault_id = ?2 AND revoked = 0",
                 params![digest(token), vault.to_string()],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        device
-            .and_then(|device| device.parse().ok())
-            .ok_or(StoreError::NotFound)
+        let Some((device_text, kind, read_only, expires_at)) = row else {
+            return Err(StoreError::NotFound);
+        };
+        let device: DeviceId = device_text.parse().map_err(|_| StoreError::NotFound)?;
+        let expires_at = expires_at.map(from_sql);
+        if let Some(at) = expires_at
+            && at <= now
+        {
+            database.execute(
+                "UPDATE devices SET ended_at = ?1 WHERE device_id = ?2 AND ended_at IS NULL",
+                params![to_sql(at), device_text],
+            )?;
+            return Err(StoreError::SessionExpired);
+        }
+        Ok(Authenticated {
+            device,
+            kind: DeviceKind::from_sql(&kind),
+            read_only: read_only != 0,
+            expires_at,
+        })
     }
 
     pub fn sequence(&self, vault: VaultId) -> Result<u64> {
@@ -1084,20 +1291,37 @@ impl Store {
     }
 
     pub fn heads(&self, vault: VaultId) -> Result<Heads> {
+        self.heads_page(vault, 0, usize::MAX)
+    }
+
+    /// The heads with a sequence above `after`, at most `limit`, in sequence
+    /// order; `more` tells whether others follow. `sequence` is the vault's
+    /// sequence when the page was read.
+    pub fn heads_page(&self, vault: VaultId, after: u64, limit: usize) -> Result<Heads> {
+        let limit = limit.max(1);
         let mut database = self.database();
         let transaction = database.transaction()?;
         let sequence = sequence(&transaction, vault)?;
-        let heads = query_versions(
+        let mut heads = query_versions(
             &transaction,
             "SELECT h.seq, h.created_seq, v.body FROM heads h
              JOIN versions v ON v.vault_id = h.vault_id AND v.seq = h.seq
-             WHERE h.vault_id = ?1 ORDER BY h.seq",
-            params![vault.to_string()],
+             WHERE h.vault_id = ?1 AND h.seq > ?2 ORDER BY h.seq LIMIT ?3",
+            params![
+                vault.to_string(),
+                to_sql(after),
+                i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX)
+            ],
         )?;
-        let mut heads = heads;
+        let more = heads.len() > limit;
+        heads.truncate(limit);
         with_sources(&transaction, vault, &mut heads)?;
         transaction.commit()?;
-        Ok(Heads { sequence, heads })
+        Ok(Heads {
+            sequence,
+            heads,
+            more,
+        })
     }
 
     /// Versions after `after`, at most `limit` (raised to finish a group).
@@ -1562,19 +1786,88 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
     file.sync_all()
 }
 
+/// The kind and lease of a device being inserted.
+struct NewDevice {
+    kind: DeviceKind,
+    read_only: bool,
+    expires_at: Option<u64>,
+    created_at: u64,
+}
+
+impl NewDevice {
+    fn durable(now: u64) -> Self {
+        Self {
+            kind: DeviceKind::Device,
+            read_only: false,
+            expires_at: None,
+            created_at: now,
+        }
+    }
+}
+
+/// Whether a device that has ended (revoked, or a session past its lease)
+/// still holds the current canonical epoch key, so a remaining device should
+/// rotate. At the root epoch every device ever paired holds the key; after a
+/// rotation only the devices with a wrap for the current epoch do.
+fn rotation_due(connection: &Connection, vault: VaultId, now: u64) -> Result<bool> {
+    let current: Option<String> = connection
+        .query_row(
+            "SELECT e.epoch FROM epochs e WHERE e.vault_id = ?1 AND e.canonical = 1
+               AND NOT EXISTS (SELECT 1 FROM epochs c WHERE c.vault_id = e.vault_id
+                               AND c.canonical = 1 AND c.parent = e.epoch)
+             ORDER BY e.epoch LIMIT 1",
+            [vault.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let ended = "(d.revoked = 1 OR (d.expires_at IS NOT NULL AND d.expires_at <= ?2))";
+    let found: Option<i64> = match current {
+        None => connection
+            .query_row(
+                &format!("SELECT 1 FROM devices d WHERE d.vault_id = ?1 AND {ended} LIMIT 1"),
+                params![vault.to_string(), to_sql(now)],
+                |row| row.get(0),
+            )
+            .optional()?,
+        Some(epoch) => connection
+            .query_row(
+                &format!(
+                    "SELECT 1 FROM devices d JOIN epoch_wraps w
+                       ON w.vault_id = d.vault_id AND w.device_id = d.device_id AND w.epoch = ?3
+                     WHERE d.vault_id = ?1 AND {ended} LIMIT 1"
+                ),
+                params![vault.to_string(), to_sql(now), epoch],
+                |row| row.get(0),
+            )
+            .optional()?,
+    };
+    Ok(found.is_some())
+}
+
 fn insert_device(
     transaction: &Transaction<'_>,
     vault: VaultId,
     name: &str,
+    new: &NewDevice,
 ) -> Result<(DeviceId, String)> {
     let device = DeviceId::random().map_err(random_error)?;
     let mut secret = [0u8; 32];
     getrandom::fill(&mut secret).map_err(random_error)?;
     let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
     let changed = transaction.execute(
-        "INSERT INTO devices (token_sha256, device_id, vault_id, name)
-         SELECT ?1, ?2, vault_id, ?3 FROM vaults WHERE vault_id = ?4",
-        params![digest(&token), device.to_string(), name, vault.to_string()],
+        "INSERT INTO devices
+             (token_sha256, device_id, vault_id, name, kind, read_only, expires_at, created_at)
+         SELECT ?1, ?2, vault_id, ?3, ?5, ?6, ?7, ?8 FROM vaults WHERE vault_id = ?4",
+        params![
+            digest(&token),
+            device.to_string(),
+            name,
+            vault.to_string(),
+            new.kind.as_sql(),
+            i64::from(new.read_only),
+            new.expires_at.map(to_sql),
+            to_sql(new.created_at)
+        ],
     )?;
     if changed == 0 {
         return Err(StoreError::NotFound);

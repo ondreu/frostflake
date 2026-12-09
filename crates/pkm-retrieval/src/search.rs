@@ -2,12 +2,18 @@
 //! passage template, BM25 ranking, deduplication, excerpt and cursor as the
 //! native `pkm-vault-fs` search. The web host passes saved notes in; desktop
 //! and MCP read them from the vault.
+//!
+//! [`search_notes`] parses every note on each call. [`SearchIndex`] keeps the
+//! parsed passages and their terms, so a host can update notes incrementally
+//! and answer many queries. Both run the same [`rank`] function, so they return
+//! the same pages for the same notes.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Bm25, LEXICAL_VERSION, NoteMeta, Passage, duplicate_key, parse_note};
+use crate::{Bm25, LEXICAL_VERSION, NoteMeta, Passage, TermCounts, duplicate_key, parse_note};
 
 /// Results beyond this rank are not returned, as in the native search.
 pub const MAX_RESULTS: usize = 50;
@@ -55,17 +61,39 @@ pub enum SearchError {
     CursorExpired,
 }
 
-struct Candidate<'a> {
-    path: &'a str,
-    revision: &'a str,
-    meta: NoteMeta,
+/// One passage with its BM25 terms, computed once when the note is parsed.
+struct Chunk {
     passage: Passage,
-    chunk: String,
+    counts: Arc<TermCounts>,
 }
 
-impl Candidate<'_> {
-    fn id(&self) -> String {
-        format!("{}:{}", self.path, self.passage.line)
+/// A parsed note, ready to rank: its passages and their terms.
+struct Entry {
+    path: String,
+    revision: String,
+    meta: NoteMeta,
+    chunks: Vec<Chunk>,
+}
+
+impl Entry {
+    fn new(path: &str, source: &str, revision: &str) -> Self {
+        let parsed = parse_note(path, source);
+        let counts: Vec<Arc<TermCounts>> = parsed
+            .passages
+            .iter()
+            .map(|passage| Arc::new(TermCounts::new(&parsed.chunk_text(passage))))
+            .collect();
+        Self {
+            path: path.to_owned(),
+            revision: revision.to_owned(),
+            meta: parsed.meta,
+            chunks: parsed
+                .passages
+                .into_iter()
+                .zip(counts)
+                .map(|(passage, counts)| Chunk { passage, counts })
+                .collect(),
+        }
     }
 }
 
@@ -78,22 +106,81 @@ pub fn search_notes(
     cursor: Option<&str>,
     limit: usize,
 ) -> Result<SearchPage, SearchError> {
-    let limit = limit.clamp(1, 20);
-    let mut candidates = Vec::new();
-    for note in notes {
-        let parsed = parse_note(note.path, note.source);
-        for passage in &parsed.passages {
-            let chunk = parsed.chunk_text(passage);
-            candidates.push(Candidate {
-                path: note.path,
-                revision: note.revision,
-                meta: parsed.meta.clone(),
-                passage: passage.clone(),
-                chunk,
-            });
-        }
+    let entries: Vec<Entry> = notes
+        .iter()
+        .map(|note| Entry::new(note.path, note.source, note.revision))
+        .collect();
+    let entries: Vec<&Entry> = entries.iter().collect();
+    rank(&entries, query, cursor, limit)
+}
+
+/// A persistent lexical index keyed by note path. Parsing and term counting
+/// happen once per [`SearchIndex::upsert`]; [`SearchIndex::search`] returns the
+/// same page as [`search_notes`] over the notes currently in the index.
+#[derive(Default)]
+pub struct SearchIndex {
+    notes: BTreeMap<String, Entry>,
+}
+
+impl SearchIndex {
+    pub fn new() -> Self {
+        Self::default()
     }
-    let index = Bm25::new(candidates.iter().map(|candidate| candidate.chunk.as_str()));
+
+    /// Adds a note, or replaces the note at `path`.
+    pub fn upsert(&mut self, path: &str, source: &str, revision: &str) {
+        self.notes
+            .insert(path.to_owned(), Entry::new(path, source, revision));
+    }
+
+    /// Drops the note at `path`, if any.
+    pub fn remove(&mut self, path: &str) {
+        self.notes.remove(path);
+    }
+
+    pub fn clear(&mut self) {
+        self.notes.clear();
+    }
+
+    /// The number of indexed notes.
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    /// Searches the indexed notes; see [`search_notes`] for the contract.
+    pub fn search(
+        &self,
+        query: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<SearchPage, SearchError> {
+        let entries: Vec<&Entry> = self.notes.values().collect();
+        rank(&entries, query, cursor, limit)
+    }
+}
+
+/// Ranks the passages of `entries`: BM25, deduplication, excerpts, and the
+/// cursor page. The only ranking code; every search path calls it.
+fn rank(
+    entries: &[&Entry],
+    query: &str,
+    cursor: Option<&str>,
+    limit: usize,
+) -> Result<SearchPage, SearchError> {
+    let limit = limit.clamp(1, 20);
+    let candidates: Vec<(&Entry, &Chunk)> = entries
+        .iter()
+        .flat_map(|entry| entry.chunks.iter().map(move |chunk| (*entry, chunk)))
+        .collect();
+    let index = Bm25::from_counts(
+        candidates
+            .iter()
+            .map(|(_, chunk)| Arc::clone(&chunk.counts)),
+    );
     let keyword = index.scores(query);
     let mut scored: Vec<(f64, usize)> = keyword
         .iter()
@@ -101,33 +188,36 @@ pub fn search_notes(
         .filter(|(_, score)| **score > 0.0)
         .map(|(index, score)| (*score, index))
         .collect();
-    let ids: Vec<String> = candidates.iter().map(Candidate::id).collect();
+    let ids: Vec<String> = candidates
+        .iter()
+        .map(|(entry, chunk)| format!("{}:{}", entry.path, chunk.passage.line))
+        .collect();
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| ids[a.1].cmp(&ids[b.1])));
     let mut seen = HashSet::new();
     let hits: Vec<SearchHit> = scored
         .into_iter()
-        .filter(|(_, index)| seen.insert(duplicate_key(&candidates[*index].passage.text)))
+        .filter(|(_, index)| seen.insert(duplicate_key(&candidates[*index].1.passage.text)))
         .take(MAX_RESULTS)
         .map(|(score, index)| {
-            let candidate = &candidates[index];
-            let text = &candidate.passage.text;
+            let (entry, chunk) = candidates[index];
+            let text = &chunk.passage.text;
             let mut cut = text.len().min(MAX_EXCERPT_BYTES);
             while !text.is_char_boundary(cut) {
                 cut -= 1;
             }
             SearchHit {
                 citation: Citation {
-                    path: candidate.path.to_owned(),
-                    revision: candidate.revision.to_owned(),
-                    start_byte: candidate.passage.start,
-                    end_byte: candidate.passage.start + cut,
+                    path: entry.path.clone(),
+                    revision: entry.revision.clone(),
+                    start_byte: chunk.passage.start,
+                    end_byte: chunk.passage.start + cut,
                 },
                 excerpt: text[..cut].to_owned(),
                 score: (score * 1e6).round() / 1e6,
-                title: candidate.meta.title.clone(),
-                heading_path: candidate.passage.headings.clone(),
-                note_updated: candidate.meta.updated.clone(),
-                note_archived: candidate.meta.archived,
+                title: entry.meta.title.clone(),
+                heading_path: chunk.passage.headings.clone(),
+                note_updated: entry.meta.updated.clone(),
+                note_archived: entry.meta.archived,
             }
         })
         .collect();
@@ -160,4 +250,359 @@ pub fn search_notes(
         hits: page,
         next_cursor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small deterministic generator, so the tests need no extra crate.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self, bound: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 33) as usize) % bound
+        }
+
+        fn shuffle<T>(&mut self, items: &mut [T]) {
+            for index in (1..items.len()).rev() {
+                items.swap(index, self.next(index + 1));
+            }
+        }
+    }
+
+    const WORDS: &[&str] = &[
+        "pump",
+        "freezer",
+        "blue",
+        "hatch",
+        "Café",
+        "résumé",
+        "Straße",
+        "logger",
+        "box",
+        "frz-0082-b",
+        "OPS-41",
+        "the",
+        "and",
+        "backup",
+        "naïve",
+        "東京",
+        "noise",
+        "pump",
+    ];
+
+    /// A note body: headings, frontmatter, blank lines, code fences, and
+    /// repeated lines, so duplicates and headings both matter.
+    fn body(rng: &mut Lcg) -> String {
+        let mut text = String::new();
+        if rng.next(3) == 0 {
+            text.push_str("\u{feff}---\nupdated: 2026-12-0");
+            text.push_str(&(1 + rng.next(9)).to_string());
+            text.push_str("\nstatus: archived\n---\n");
+        }
+        if rng.next(4) == 0 {
+            text.push_str("# Pump log\n");
+        }
+        for _ in 0..rng.next(9) {
+            match rng.next(7) {
+                0 => text.push_str("\n## Section\n"),
+                1 => text.push_str("### Detail\n"),
+                2 => text.push('\n'),
+                3 => text.push_str("The pump is noisy.\n"),
+                _ => {
+                    for _ in 0..1 + rng.next(6) {
+                        text.push_str(WORDS[rng.next(WORDS.len())]);
+                        text.push(' ');
+                    }
+                    text.push('\n');
+                }
+            }
+        }
+        text
+    }
+
+    /// Paths for live notes; some under `Archive/` to exercise archived metadata.
+    fn path(index: usize) -> String {
+        if index % 5 == 4 {
+            format!("Archive/Old {index}.md")
+        } else {
+            format!("Ops/Note {index}.md")
+        }
+    }
+
+    const QUERIES: &[&str] = &[
+        "pump",
+        "blue hatch",
+        "café",
+        "frz-0082-b",
+        "the",
+        "noisy pump",
+        "logger box backup",
+        "東京",
+        "absent words",
+    ];
+
+    /// The page as JSON, or the error's name, for comparing results.
+    fn render(result: &Result<SearchPage, SearchError>) -> String {
+        match result {
+            Ok(page) => serde_json::to_string(page).unwrap(),
+            Err(error) => format!("{error:?}"),
+        }
+    }
+
+    /// An independent oracle: the search as it was before `SearchIndex`
+    /// existed, kept verbatim. It builds BM25 from the chunk strings with
+    /// `Bm25::new` and shares no ranking code with `rank`, so a regression in
+    /// the shared code shows up as a difference from it.
+    fn reference_search(
+        notes: &[SearchNote<'_>],
+        query: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<SearchPage, SearchError> {
+        struct Candidate<'a> {
+            path: &'a str,
+            revision: &'a str,
+            meta: NoteMeta,
+            passage: Passage,
+            chunk: String,
+        }
+        let limit = limit.clamp(1, 20);
+        let mut candidates = Vec::new();
+        for note in notes {
+            let parsed = parse_note(note.path, note.source);
+            for passage in &parsed.passages {
+                let chunk = parsed.chunk_text(passage);
+                candidates.push(Candidate {
+                    path: note.path,
+                    revision: note.revision,
+                    meta: parsed.meta.clone(),
+                    passage: passage.clone(),
+                    chunk,
+                });
+            }
+        }
+        let index = Bm25::new(candidates.iter().map(|candidate| candidate.chunk.as_str()));
+        let keyword = index.scores(query);
+        let mut scored: Vec<(f64, usize)> = keyword
+            .iter()
+            .enumerate()
+            .filter(|(_, score)| **score > 0.0)
+            .map(|(index, score)| (*score, index))
+            .collect();
+        let ids: Vec<String> = candidates
+            .iter()
+            .map(|c| format!("{}:{}", c.path, c.passage.line))
+            .collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| ids[a.1].cmp(&ids[b.1])));
+        let mut seen = HashSet::new();
+        let hits: Vec<SearchHit> = scored
+            .into_iter()
+            .filter(|(_, index)| seen.insert(duplicate_key(&candidates[*index].passage.text)))
+            .take(MAX_RESULTS)
+            .map(|(score, index)| {
+                let candidate = &candidates[index];
+                let text = &candidate.passage.text;
+                let mut cut = text.len().min(MAX_EXCERPT_BYTES);
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                SearchHit {
+                    citation: Citation {
+                        path: candidate.path.to_owned(),
+                        revision: candidate.revision.to_owned(),
+                        start_byte: candidate.passage.start,
+                        end_byte: candidate.passage.start + cut,
+                    },
+                    excerpt: text[..cut].to_owned(),
+                    score: (score * 1e6).round() / 1e6,
+                    title: candidate.meta.title.clone(),
+                    heading_path: candidate.passage.headings.clone(),
+                    note_updated: candidate.meta.updated.clone(),
+                    note_archived: candidate.meta.archived,
+                }
+            })
+            .collect();
+        let ranking = format!("bm25-{LEXICAL_VERSION}");
+        let snapshot = serde_json::to_string(&(
+            &ranking,
+            query,
+            Option::<&str>::None,
+            Vec::<String>::new(),
+            &hits,
+        ))
+        .map_err(|_| SearchError::InvalidCursor)?;
+        let revision = pkm_core::Note::from_source(snapshot).revision().to_string();
+        let offset = match cursor {
+            None => 0,
+            Some(cursor) => {
+                let (fingerprint, offset) =
+                    cursor.split_once(':').ok_or(SearchError::InvalidCursor)?;
+                if fingerprint != revision {
+                    return Err(SearchError::CursorExpired);
+                }
+                offset.parse().map_err(|_| SearchError::InvalidCursor)?
+            }
+        };
+        let mut page: Vec<_> = hits.into_iter().skip(offset).take(limit + 1).collect();
+        let next_cursor = (page.len() > limit).then(|| format!("{revision}:{}", offset + limit));
+        page.truncate(limit);
+        Ok(SearchPage {
+            ranking,
+            hits: page,
+            next_cursor,
+        })
+    }
+
+    /// Searches with the index, `search_notes` and the oracle, and asserts
+    /// identical pages, following cursors.
+    fn assert_same_pages(index: &SearchIndex, notes: &[(String, String, String)]) {
+        let borrowed: Vec<SearchNote<'_>> = notes
+            .iter()
+            .map(|(path, source, revision)| SearchNote {
+                path,
+                source,
+                revision,
+            })
+            .collect();
+        for query in QUERIES {
+            for limit in [1, 3, 20] {
+                let mut cursor: Option<String> = None;
+                loop {
+                    let expected = reference_search(&borrowed, query, cursor.as_deref(), limit);
+                    let via_notes = search_notes(&borrowed, query, cursor.as_deref(), limit);
+                    let actual = index.search(query, cursor.as_deref(), limit);
+                    assert_eq!(
+                        render(&via_notes),
+                        render(&expected),
+                        "search_notes: query {query:?}, limit {limit}, cursor {cursor:?}"
+                    );
+                    assert_eq!(
+                        render(&actual),
+                        render(&expected),
+                        "SearchIndex: query {query:?}, limit {limit}, cursor {cursor:?}"
+                    );
+                    match expected {
+                        Ok(page) => match page.next_cursor {
+                            Some(next) => cursor = Some(next),
+                            None => break,
+                        },
+                        Err(_) => break,
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn index_matches_search_notes_over_shuffled_upserts_and_removals() {
+        let mut total_hits = 0;
+        for seed in 0..12 {
+            let mut rng = Lcg(seed + 1);
+            let live = 6 + rng.next(10);
+            let mut final_notes = Vec::new();
+            let mut groups: Vec<Vec<Op>> = Vec::new();
+            for index in 0..live {
+                let path = path(index);
+                let final_source = body(&mut rng);
+                let revision = format!("rev-{seed}-{index}");
+                let mut group = Vec::new();
+                if rng.next(2) == 0 {
+                    // An earlier version, replaced by the final text below.
+                    group.push(Op::Upsert(path.clone(), body(&mut rng), "stale".to_owned()));
+                }
+                group.push(Op::Upsert(
+                    path.clone(),
+                    final_source.clone(),
+                    revision.clone(),
+                ));
+                if rng.next(4) == 0 {
+                    // Removed, then restored with the final text.
+                    group.insert(
+                        0,
+                        Op::Upsert(path.clone(), body(&mut rng), "gone".to_owned()),
+                    );
+                    group.insert(1, Op::Remove(path.clone()));
+                }
+                groups.push(group);
+                final_notes.push((path, final_source, revision));
+            }
+            for index in 0..3 {
+                // Notes that end removed, and a removal for a path never added.
+                let path = format!("Ops/Removed {index}.md");
+                groups.push(vec![
+                    Op::Upsert(path.clone(), body(&mut rng), "x".to_owned()),
+                    Op::Remove(path),
+                ]);
+            }
+            groups.push(vec![Op::Remove("Never/Added.md".to_owned())]);
+            rng.shuffle(&mut groups);
+
+            let mut index = SearchIndex::new();
+            for op in groups.iter().flatten() {
+                match op {
+                    Op::Upsert(path, source, revision) => index.upsert(path, source, revision),
+                    Op::Remove(path) => index.remove(path),
+                }
+            }
+            assert_eq!(index.len(), final_notes.len(), "seed {seed}");
+            assert_same_pages(&index, &final_notes);
+
+            let borrowed: Vec<SearchNote<'_>> = final_notes
+                .iter()
+                .map(|(path, source, revision)| SearchNote {
+                    path,
+                    source,
+                    revision,
+                })
+                .collect();
+            total_hits += search_notes(&borrowed, "pump", None, 20)
+                .map(|page| page.hits.len())
+                .unwrap_or(0);
+        }
+        assert!(total_hits > 100, "the generated notes must produce hits");
+    }
+
+    #[derive(Clone)]
+    enum Op {
+        Upsert(String, String, String),
+        Remove(String),
+    }
+
+    #[test]
+    fn remove_drops_a_note_from_results() {
+        let mut index = SearchIndex::new();
+        index.upsert("Ops/a.md", "# A\npump in the basement\n", "ra");
+        index.upsert("Ops/b.md", "# B\npump in the attic\n", "rb");
+        assert_eq!(index.len(), 2);
+        let before = index.search("pump", None, 20).unwrap();
+        assert_eq!(before.hits.len(), 2);
+
+        index.remove("Ops/a.md");
+        index.remove("Ops/never.md");
+        assert_eq!(index.len(), 1);
+        let after = index.search("pump", None, 20).unwrap();
+        assert_eq!(after.hits.len(), 1);
+        assert_eq!(after.hits[0].citation.path, "Ops/b.md");
+
+        index.clear();
+        assert!(index.is_empty());
+        assert!(index.search("pump", None, 20).unwrap().hits.is_empty());
+    }
+
+    #[test]
+    fn upsert_replaces_the_text_at_the_same_path() {
+        let mut index = SearchIndex::new();
+        index.upsert("Ops/a.md", "# A\nold freezer\n", "r1");
+        index.upsert("Ops/a.md", "# A\nnew pump\n", "r2");
+        assert_eq!(index.len(), 1);
+        assert!(index.search("freezer", None, 5).unwrap().hits.is_empty());
+        let page = index.search("pump", None, 5).unwrap();
+        assert_eq!(page.hits[0].citation.revision, "r2");
+    }
 }

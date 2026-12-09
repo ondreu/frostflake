@@ -350,6 +350,7 @@ fn start_server(
             min_backoff: Duration::from_millis(20),
             max_backoff: Duration::from_millis(200),
             poll_seconds: 1,
+            ..Default::default()
         })
         .unwrap_or_default();
     let service = SyncService::start_with(replica, config, store, timing);
@@ -591,7 +592,12 @@ pub async fn server_add_device(session: tauri::State<'_, Session>) -> Result<Mem
         if let Some(previous) = lock(&open.setup).server_pairing.take() {
             previous.cancel();
         }
-        let (host, _) = server_setup::open_pairing(&meta.server, vault, &token, &key)
+        // The wrapping key lets this device wrap every epoch key for the new
+        // device, so it can read a vault that has been rotated.
+        let wrapping = FileStateStore::open(files.dir.join(&meta.state))
+            .ok()
+            .and_then(|store| store.wrapping_key().ok());
+        let (host, _) = server_setup::open_pairing(&meta.server, vault, &token, &key, wrapping)
             .map_err(|error| failed("pairing_failed", error.to_string()))?;
         let status = host.status();
         lock(&open.setup).server_pairing = Some(host);

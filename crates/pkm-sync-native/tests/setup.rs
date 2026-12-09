@@ -83,7 +83,7 @@ fn add_device(
     name: &str,
     link: bool,
 ) -> setup::ServerCredentials {
-    let (host, offer) = setup::open_pairing(&h.base, vault, token, key).unwrap();
+    let (host, offer) = setup::open_pairing(&h.base, vault, token, key, None).unwrap();
     let address = if link {
         offer.join_url.clone()
     } else {
@@ -140,7 +140,7 @@ async fn a_wrong_code_fails_and_consumes_the_slot() {
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
     let (host, offer) =
-        setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key).unwrap();
+        setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key, None).unwrap();
     let wrong = if offer.code == "000000" {
         "111111"
     } else {
@@ -159,7 +159,7 @@ async fn a_wrong_code_fails_and_consumes_the_slot() {
     ));
     assert!(matches!(joiner.join().unwrap(), Err(SetupError::WrongCode)));
     host.cancel();
-    let again = setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key);
+    let again = setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key, None);
     assert!(again.is_ok(), "second open: {:?}", again.err());
 }
 
@@ -169,7 +169,7 @@ async fn an_expired_slot_refuses_a_joiner() {
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
     let (host, offer) =
-        setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key).unwrap();
+        setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key, None).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(matches!(
         setup::join(&offer.join_url, &offer.code, "Laptop"),
@@ -214,6 +214,7 @@ async fn a_revoked_device_sync_stops_with_the_plain_error() {
             min_backoff: Duration::from_millis(20),
             max_backoff: Duration::from_millis(100),
             poll_seconds: 1,
+            ..Default::default()
         },
     );
     let device: DeviceId = setup::devices(&h.base, first.vault_id, &first.token)
@@ -409,4 +410,168 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
         .unwrap();
     let epochs = futures_executor::block_on(transport.epochs()).unwrap();
     assert!(keyring_from_epochs(&second.wrapping_key, second.key.clone(), &epochs).is_err());
+}
+
+/// Rotates the vault key once from `credentials`, which registers its
+/// wrapping key first; returns the new epoch.
+fn rotate_once(
+    h: &Harness,
+    credentials: &setup::ServerCredentials,
+    state: &FileStateStore,
+) -> pkm_sync::KeyEpoch {
+    let transport =
+        pkm_sync_native::http_transport(&h.base, credentials.vault_id, &credentials.token, None)
+            .unwrap();
+    futures_executor::block_on(transport.register_wrapping(&credentials.wrapping_key.public_hex()))
+        .unwrap();
+    let report = futures_executor::block_on(pkm_sync_native::rotation::rotate_fresh(
+        &transport,
+        credentials.vault_id,
+        &credentials.wrapping_key,
+        credentials.key.clone(),
+        state,
+        None,
+    ))
+    .unwrap();
+    assert!(report.done);
+    report.epoch
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_key() {
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate();
+    let first = claim(&h, &kit);
+    let state_dir = tempfile::tempdir().unwrap();
+    let state = FileStateStore::open(state_dir.path()).unwrap();
+    state.save_wrapping_key(&first.wrapping_key).unwrap();
+    let epoch = tokio::task::block_in_place(|| rotate_once(&h, &first, &state));
+
+    // Without a wrapping key the member cannot hand the new epoch on, so the
+    // approval stops instead of creating a device that cannot read.
+    let (host, offer) =
+        setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key, None).unwrap();
+    let code = offer.code.clone();
+    let address = offer.join_url.clone();
+    let joiner = thread::spawn(move || setup::join_session(&address, &code, "Browser"));
+    let request = wait_for(&host, |status| {
+        matches!(status, MemberStatus::Approve { .. })
+    });
+    assert!(
+        matches!(request, MemberStatus::Approve { session: true, .. }),
+        "{request:?}"
+    );
+    host.answer(true);
+    let failed = wait_for(&host, |status| {
+        matches!(status, MemberStatus::Failed { .. })
+    });
+    assert!(
+        matches!(
+            failed,
+            MemberStatus::Failed {
+                code: "missing_epoch_key",
+                ..
+            }
+        ),
+        "{failed:?}"
+    );
+    assert!(joiner.join().unwrap().is_err());
+    host.cancel();
+
+    let (host, offer) = setup::open_pairing(
+        &h.base,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        Some(first.wrapping_key.clone()),
+    )
+    .unwrap();
+    let code = offer.code.clone();
+    let address = offer.join_url.clone();
+    let joiner = thread::spawn(move || setup::join_session(&address, &code, "Browser"));
+    wait_for(&host, |status| {
+        matches!(status, MemberStatus::Approve { session: true, .. })
+    });
+    host.answer_with(
+        true,
+        setup::SessionApproval {
+            lease_seconds: Some(600),
+            read_only: true,
+            bootstrap: Some(r#"{"profile":{"preset":"journal"}}"#.into()),
+        },
+    );
+    let session = joiner.join().unwrap().unwrap();
+    wait_for(&host, |status| matches!(status, MemberStatus::Added { .. }));
+    let grant = session.session.clone().expect("a session grant");
+    assert!(grant.read_only);
+    assert_eq!(
+        grant.bootstrap.as_deref(),
+        Some(r#"{"profile":{"preset":"journal"}}"#)
+    );
+    assert_eq!(
+        Some(grant.device_id.clone()),
+        session.device_id.map(|id| id.to_string())
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert!(grant.expires_at > now + 590 && grant.expires_at <= now + 601);
+
+    // The session can open the rotated epoch with its own wrapping key, and
+    // it gets the same key the member holds.
+    let transport =
+        pkm_sync_native::http_transport(&h.base, session.vault_id, &session.token, None).unwrap();
+    let epochs =
+        tokio::task::block_in_place(|| futures_executor::block_on(transport.epochs())).unwrap();
+    let ring = pkm_sync_native::wrapping::keyring_from_epochs(
+        &session.wrapping_key,
+        session.key.clone(),
+        &epochs,
+    )
+    .unwrap();
+    assert_eq!(ring.current_epoch(), epoch);
+    let member_transport =
+        pkm_sync_native::http_transport(&h.base, first.vault_id, &first.token, None).unwrap();
+    let member_epochs =
+        tokio::task::block_in_place(|| futures_executor::block_on(member_transport.epochs()))
+            .unwrap();
+    let member_ring = pkm_sync_native::wrapping::keyring_from_epochs(
+        &first.wrapping_key,
+        first.key.clone(),
+        &member_epochs,
+    )
+    .unwrap();
+    assert_eq!(ring.current().as_bytes(), member_ring.current().as_bytes());
+}
+
+/// A host that ends as soon as it has approved (the `add-session` command
+/// exits then) must leave the sealed envelope for the joiner: cancelling an
+/// approved pairing used to delete the slot before the joiner read it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_dropped_right_after_approval_still_lets_the_joiner_finish() {
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate();
+    let first = claim(&h, &kit);
+    for round in 0..3 {
+        let (host, offer) = setup::open_pairing(
+            &h.base,
+            first.vault_id,
+            &first.token,
+            &first.key,
+            Some(first.wrapping_key.clone()),
+        )
+        .unwrap();
+        let code = offer.code.clone();
+        let address = offer.join_url.clone();
+        let joiner = thread::spawn(move || setup::join_session(&address, &code, "Browser"));
+        wait_for(&host, |status| {
+            matches!(status, MemberStatus::Approve { session: true, .. })
+        });
+        host.answer_with(true, setup::SessionApproval::default());
+        wait_for(&host, |status| matches!(status, MemberStatus::Added { .. }));
+        drop(host);
+        let joined = tokio::task::block_in_place(|| joiner.join().unwrap());
+        assert!(joined.is_ok(), "round {round}: {:?}", joined.err());
+    }
 }

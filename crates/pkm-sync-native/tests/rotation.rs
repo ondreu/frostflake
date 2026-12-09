@@ -568,6 +568,7 @@ fn fast_sync_timing() -> pkm_sync_native::service::Timing {
         min_backoff: Duration::from_millis(10),
         max_backoff: Duration::from_millis(100),
         poll_seconds: 1,
+        ..Default::default()
     }
 }
 
@@ -668,5 +669,187 @@ async fn a_restart_resumes_a_pending_rotation() {
             .heads
             .iter()
             .all(|head| head.version.key_epoch == partial.epoch)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_device_reported_as_rotation_due_starts_one_spaced_rotation() {
+    let fixture = Fixture::new(2).await;
+    let state_root = tempfile::tempdir().unwrap();
+    let vault_root = tempfile::tempdir().unwrap();
+    let vault = pkm_vault_fs::Vault::open(vault_root.path()).unwrap();
+    let config = test_sync_config(&fixture, state_root.path());
+    let store = FileStateStore::open_owned(state_root.path()).unwrap();
+    store.save_wrapping_key(&fixture.a.wrapping).unwrap();
+    // C ends without anyone calling request_rotation, as a web session that
+    // logs out or expires does.
+    fixture
+        .server
+        .store()
+        .revoke_device_in_vault(fixture.vault, fixture.c.id)
+        .unwrap();
+    let timing = pkm_sync_native::service::Timing {
+        rotation_spacing: Duration::from_secs(3600),
+        ..fast_sync_timing()
+    };
+    let service = pkm_sync_native::SyncService::start_with(vault, config, store, timing);
+    let status = wait_for_rotation(&service);
+    let first = status.key_rotation.unwrap().epoch.unwrap();
+    let due = |fixture: &Fixture| {
+        fixture
+            .server
+            .store()
+            .epochs_for(fixture.vault, fixture.a.id)
+            .unwrap()
+            .rotation_due
+    };
+    assert!(!due(&fixture));
+
+    // B ends right after: due again, but the spacing makes it wait, so a
+    // burst of session ends does not rotate once per session.
+    fixture
+        .server
+        .store()
+        .revoke_device_in_vault(fixture.vault, fixture.b.id)
+        .unwrap();
+    assert!(due(&fixture));
+    std::thread::sleep(Duration::from_millis(600));
+    let status = service.status();
+    service.stop();
+    assert_eq!(status.key_rotation.unwrap().epoch.unwrap(), first);
+    assert!(due(&fixture));
+}
+
+/// Pushes an edit of the head at `index` (in sequence order) as device B.
+fn edit_head(
+    server: &Server,
+    vault: VaultId,
+    writer: pkm_sync::DeviceId,
+    key: &VaultKey,
+    index: usize,
+) -> FileId {
+    let head = server.store().heads(vault).unwrap().heads.remove(index);
+    let ring = KeyRing::single(key.clone());
+    let version_id = VersionId::random().unwrap();
+    let file = head.version.file_id;
+    let body = b"edited between pages\n";
+    let blobs = seal_content(&ring, vault, file, version_id, KeyEpoch::INITIAL, body).unwrap();
+    for (id, blob) in &blobs {
+        server.store().put_blob(vault, *id, blob).unwrap();
+    }
+    let mut version = Version {
+        version_id,
+        file_id: file,
+        key_epoch: KeyEpoch::INITIAL,
+        parent: Some(head.version.version_id),
+        group: None,
+        content: Content::Chunks {
+            blobs: blobs.iter().map(|(id, _)| *id).collect(),
+        },
+        metadata: String::new(),
+    };
+    version.metadata = seal_metadata(
+        &ring,
+        vault,
+        &version,
+        &pkm_sync::Metadata {
+            path: format!("Inbox/edited-{index}.md"),
+            revision: "1".repeat(64),
+            size: body.len() as u64,
+            device: "B".into(),
+            display_time_ms: 1,
+        },
+    )
+    .unwrap();
+    let result = server
+        .store()
+        .push(vault, writer, &Push::new(vec![version]))
+        .unwrap();
+    assert!(
+        matches!(result, pkm_sync::PushResult::Accepted { .. }),
+        "{result:?}"
+    );
+    file
+}
+
+/// A new device reads heads page by page: 2,000 heads are more than one
+/// response may carry (8 MiB), which stopped every new device, and web
+/// server mode, at about 1,500 files.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_device_reads_more_heads_than_one_response_holds() {
+    let fixture = Fixture::new(2000).await;
+    let heads = futures_executor::block_on(fixture.transport(&fixture.a).heads()).unwrap();
+    assert_eq!(heads.heads.len(), 2000);
+    assert_eq!(heads.sequence, 2000);
+    let files: std::collections::BTreeSet<_> = heads
+        .heads
+        .iter()
+        .map(|head| head.version.file_id)
+        .collect();
+    assert_eq!(files.len(), 2000);
+}
+
+struct EditAfterFirstPage {
+    inner: pkm_sync_native::UreqHttp,
+    after: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl pkm_sync::api::Http for EditAfterFirstPage {
+    async fn request(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), pkm_sync::engine::SyncError> {
+        let response = self.inner.request(method, url, headers, body).await;
+        if url.contains("/heads?after=0") {
+            let after = self.after.lock().unwrap().take();
+            if let Some(after) = after {
+                after();
+            }
+        }
+        response
+    }
+}
+
+/// A file edited while the pages are read is left out of the heads and
+/// arrives with the changes after the first page's sequence, so the result
+/// is the vault exactly at that sequence: no file twice, none lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_head_written_between_pages_arrives_with_the_changes() {
+    let fixture = Fixture::new(450).await;
+    let server = fixture.server.clone();
+    let vault = fixture.vault;
+    let writer = fixture.b.id;
+    let key = fixture.key.clone();
+    let edited = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = edited.clone();
+    let transport = pkm_sync::api::ApiTransport::new(
+        EditAfterFirstPage {
+            inner: pkm_sync_native::UreqHttp::new(None),
+            after: std::sync::Mutex::new(Some(Box::new(move || {
+                *slot.lock().unwrap() = Some(edit_head(&server, vault, writer, &key, 419));
+            }))),
+        },
+        &fixture.base,
+        vault,
+        &fixture.a.token,
+    );
+    let heads = futures_executor::block_on(transport.heads()).unwrap();
+    let file = edited
+        .lock()
+        .unwrap()
+        .expect("the edit ran after the first page");
+    assert_eq!(heads.sequence, 450);
+    assert_eq!(heads.heads.len(), 449);
+    assert!(heads.heads.iter().all(|head| head.seq <= 450));
+    assert!(!heads.heads.iter().any(|head| head.version.file_id == file));
+    let changes = futures_executor::block_on(transport.changes(heads.sequence, None)).unwrap();
+    assert!(
+        changes
+            .versions
+            .iter()
+            .any(|version| version.version.file_id == file)
     );
 }

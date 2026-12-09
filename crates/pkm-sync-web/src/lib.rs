@@ -207,6 +207,24 @@ pub fn wrapping_public(secret: &str) -> Result<String, JsError> {
 }
 
 /// A new random vault key, 64 hex digits, for the first device of a vault.
+/// Wraps every epoch key this device holds (from `GET /epochs`, as JSON) for
+/// a new device's wrapping public key; returns `[[epoch, sealed], ...]` as
+/// JSON for `SetupSession.approveWith`.
+#[wasm_bindgen(js_name = wrapEpochsFor)]
+pub fn wrap_epochs_for(
+    wrapping_secret: &str,
+    epochs_json: &str,
+    recipient_public: &str,
+) -> Result<String, JsError> {
+    let wrapping = wrapping::WrappingKey::from_hex(wrapping_secret)
+        .ok_or_else(|| JsError::new("the wrapping key must be 64 hex digits"))?;
+    let epochs: pkm_sync::Epochs =
+        serde_json::from_str(epochs_json).map_err(|_| JsError::new("invalid epochs"))?;
+    let wraps = wrapping::wraps_for_new_device(&wrapping, &epochs, recipient_public)
+        .map_err(|error| JsError::new(&error))?;
+    serde_json::to_string(&wraps).map_err(|error| JsError::new(&error.to_string()))
+}
+
 #[wasm_bindgen(js_name = newVaultKey)]
 pub fn new_vault_key() -> Result<String, JsError> {
     let mut bytes = [0u8; 32];
@@ -337,6 +355,72 @@ pub async fn sync_once(
         Err(error) => error_outcome(error, &device.token),
     };
     serde_json::to_string(&outcome).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// What a web session must hold in memory, from the heads' metadata only
+/// (web server mode): decrypted paths and sizes, before any note body is
+/// downloaded, so a vault too large for the tab is refused up front.
+#[derive(Serialize, Default)]
+struct Estimate {
+    files: u64,
+    notes: u64,
+    note_bytes: u64,
+    attachments: u64,
+    attachment_bytes: u64,
+    largest: u64,
+}
+
+/// Reads the heads and opens each head's metadata with the device's keyring;
+/// returns `{"ok": Estimate}` or `{"error": {kind, message}}` as JSON. No
+/// blob is fetched.
+#[wasm_bindgen(js_name = estimateVault)]
+pub async fn estimate_vault(settings_json: String, host: SyncHost) -> Result<String, JsError> {
+    use pkm_sync::engine::Transport as _;
+    let device = settings(&settings_json)?;
+    let transport = ApiTransport::new(Fetch(&host), &device.server, device.vault, &device.token);
+    let fail = |error: SyncError| -> Result<String, JsError> {
+        let Outcome::Error { kind, message } = error_outcome(error, &device.token) else {
+            unreachable!()
+        };
+        Ok(serde_json::json!({"error": {"kind": kind, "message": message}}).to_string())
+    };
+    let keys = match &device.wrapping {
+        Some(wrapping) => match transport.epochs().await {
+            Ok(epochs) => {
+                match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                    Ok(keys) => keys,
+                    Err(error) => return fail(error),
+                }
+            }
+            Err(error) => return fail(error),
+        },
+        None => KeyRing::single(device.key.clone()),
+    };
+    let heads = match transport.heads().await {
+        Ok(heads) => heads,
+        Err(error) => return fail(error),
+    };
+    let mut estimate = Estimate::default();
+    for head in &heads.heads {
+        if matches!(head.version.content, pkm_sync::Content::Tombstone) {
+            continue;
+        }
+        let metadata = match pkm_sync::protocol::open_metadata(&keys, device.vault, &head.version) {
+            Ok(metadata) => metadata,
+            Err(error) => return fail(SyncError::Envelope(error.to_string())),
+        };
+        estimate.files += 1;
+        estimate.largest = estimate.largest.max(metadata.size);
+        let lower = metadata.path.to_ascii_lowercase();
+        if lower.ends_with(".md") || lower.ends_with(".base") || lower.ends_with(".canvas") {
+            estimate.notes += 1;
+            estimate.note_bytes += metadata.size;
+        } else {
+            estimate.attachments += 1;
+            estimate.attachment_bytes += metadata.size;
+        }
+    }
+    Ok(serde_json::json!({"ok": estimate}).to_string())
 }
 
 /// Waits up to `seconds` for versions after `after` on the server, and
@@ -638,6 +722,12 @@ fn done_view(result: CoreSetupResult) -> serde_json::Value {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>(),
             "token": credentials.token,
+            "session": credentials.session.map(|grant| serde_json::json!({
+                "device_id": grant.device_id,
+                "expires_at": grant.expires_at,
+                "read_only": grant.read_only,
+                "bootstrap": grant.bootstrap,
+            })),
         })
     };
     match result {
@@ -677,8 +767,14 @@ fn next_view(next: CoreNext) -> serde_json::Value {
             "after_ms": after.as_millis() as u64,
             "request": request_view(&then),
         }),
-        CoreNext::NeedApproval { name, fingerprint } => serde_json::json!({
-            "kind": "approval", "name": name, "fingerprint": fingerprint
+        CoreNext::NeedApproval {
+            name,
+            fingerprint,
+            session,
+            public,
+        } => serde_json::json!({
+            "kind": "approval", "name": name, "fingerprint": fingerprint,
+            "session": session, "public": public
         }),
         CoreNext::Done(result) => done_view(result),
         CoreNext::Failed(error) => serde_json::json!({
@@ -728,6 +824,20 @@ impl SetupSession {
         wrapping_public: &str,
     ) -> Result<SetupSession, JsError> {
         let state = SetupState::join_with_public(address, code, name, wrapping_public.to_owned())
+            .map_err(|error| JsError::new(&error.to_string()))?;
+        Ok(Self { state: Some(state) })
+    }
+
+    /// Joins as a web session (web server mode). The result carries
+    /// `session: {device_id, expires_at, read_only, bootstrap}`.
+    #[wasm_bindgen(js_name = joinSession)]
+    pub fn join_session(
+        address: &str,
+        code: &str,
+        name: &str,
+        wrapping_public: &str,
+    ) -> Result<SetupSession, JsError> {
+        let state = SetupState::join_session(address, code, name, wrapping_public.to_owned())
             .map_err(|error| JsError::new(&error.to_string()))?;
         Ok(Self { state: Some(state) })
     }
@@ -841,6 +951,41 @@ impl SetupSession {
             .ok_or_else(|| JsError::new("the setup session is finished"))?;
         state
             .approve(approve)
+            .map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    /// Approves with options as JSON: `{lease_seconds?, read_only?,
+    /// bootstrap?, wraps: [[epoch, sealed], ...]}` (see `wrapEpochsFor`).
+    #[wasm_bindgen(js_name = approveWith)]
+    pub fn approve_with(&mut self, approve: bool, options: &str) -> Result<(), JsError> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Options {
+            #[serde(default)]
+            lease_seconds: Option<u64>,
+            #[serde(default)]
+            read_only: bool,
+            #[serde(default)]
+            bootstrap: Option<String>,
+            #[serde(default)]
+            wraps: Vec<(String, String)>,
+        }
+        let options: Options =
+            serde_json::from_str(options).map_err(|_| JsError::new("invalid approval options"))?;
+        let state = self
+            .state
+            .as_mut()
+            .ok_or_else(|| JsError::new("the setup session is finished"))?;
+        state
+            .approve_with(
+                approve,
+                pkm_sync_setup::ApproveOptions {
+                    lease_seconds: options.lease_seconds,
+                    read_only: options.read_only,
+                    wraps: options.wraps,
+                    bootstrap: options.bootstrap,
+                },
+            )
             .map_err(|error| JsError::new(&error.to_string()))
     }
 

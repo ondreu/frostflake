@@ -22,6 +22,10 @@ type Exports = {
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_query_base(ptr: number, len: number): number;
   pkm_search(ptr: number, len: number): number;
+  pkm_index_clear(): number;
+  pkm_index_upsert(ptr: number, len: number): number;
+  pkm_index_remove(ptr: number, len: number): number;
+  pkm_index_search(ptr: number, len: number): number;
   pkm_sheet(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -94,6 +98,14 @@ export type Core = {
   planPropertyEdit(source: string, edit: PropertyEdit): Patch | null;
   /** Full-text search over saved notes, with the native BM25 ranking. */
   search(notes: { path: string; source: string; revision: string }[], query: string, cursor?: string | null, limit?: number): SearchPage;
+  /** Empties the persistent search index. */
+  indexClear(): void;
+  /** Adds or replaces notes in the persistent index; all or nothing. Throws `{code}`. */
+  indexUpsert(notes: { path: string; source: string; revision: string }[]): void;
+  /** Removes the notes at these paths from the persistent index; unknown paths are ignored. */
+  indexRemove(paths: string[]): void;
+  /** Searches the persistent index with the same ranking and pages as `search`. Throws `{code}`. */
+  indexSearch(query: string, cursor?: string | null, limit?: number): SearchPage;
   /**
    * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
    * is the local wall-clock time. Throws `{message}` in words.
@@ -153,6 +165,27 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
 
   function result(): Uint8Array {
     return new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
+  }
+
+  // A search page from the module's JSON result, or a thrown `{code}`.
+  function toPage(status: number): SearchPage {
+    const output = JSON.parse(new TextDecoder().decode(result())) as {
+      hits?: { citation: { path: string }; title: string; excerpt: string }[];
+      next_cursor?: string | null;
+      code?: string;
+    };
+    if (status !== 0) throw { code: output.code ?? "invalid_request" };
+    return {
+      hits: (output.hits ?? []).map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })),
+      next_cursor: output.next_cursor ?? null,
+    } satisfies SearchPage;
+  }
+
+  // Throws `{code}` for a failed index call; index calls succeed silently.
+  function checkIndex(status: number): void {
+    if (status === 0) return;
+    const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string };
+    throw { code: output.code ?? "invalid_request" };
   }
 
   const ascii = new TextDecoder();
@@ -222,17 +255,22 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     },
     search(notes, query, cursor = null, limit = 5) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, query, cursor, limit }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_search(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result())) as {
-        hits?: { citation: { path: string }; title: string; excerpt: string }[];
-        next_cursor?: string | null;
-        code?: string;
-      };
-      if (status !== 0) throw { code: output.code ?? "invalid_request" };
-      return {
-        hits: (output.hits ?? []).map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })),
-        next_cursor: output.next_cursor ?? null,
-      } satisfies SearchPage;
+      return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_search(ptr, len)));
+    },
+    indexClear() {
+      checkIndex(wasm.pkm_index_clear());
+    },
+    indexUpsert(notes) {
+      const request = new TextEncoder().encode(JSON.stringify(notes));
+      checkIndex(withInputs([request], ([ptr, len]) => wasm.pkm_index_upsert(ptr, len)));
+    },
+    indexRemove(paths) {
+      const request = new TextEncoder().encode(JSON.stringify(paths));
+      checkIndex(withInputs([request], ([ptr, len]) => wasm.pkm_index_remove(ptr, len)));
+    },
+    indexSearch(query, cursor = null, limit = 5) {
+      const request = new TextEncoder().encode(JSON.stringify({ query, cursor, limit }));
+      return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_index_search(ptr, len)));
     },
     queryBase(base, view, nowMs, notes, path) {
       // `path` is the saved base's vault path, which `this` refers to; the

@@ -158,8 +158,30 @@ fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, SyncError> {
 }
 
 impl<H: Http> Transport for ApiTransport<H> {
+    /// Every head as of the first page's sequence `S`. Pages are read by
+    /// sequence; a head above `S` was written after the first page and is
+    /// left out, so the result is the vault exactly at `S`: a file changed
+    /// meanwhile arrives with the changes after `S`, as for any device.
     async fn heads(&self) -> Result<Heads, SyncError> {
-        json(&self.get("/heads").await?)
+        let mut page: Heads = json(&self.get("/heads?after=0&limit=200").await?)?;
+        let sequence = page.sequence;
+        let mut heads = Vec::new();
+        loop {
+            let last = page.heads.last().map(|head| head.seq);
+            let more = page.more;
+            heads.extend(page.heads.into_iter().filter(|head| head.seq <= sequence));
+            match last {
+                Some(last) if more && last < sequence => {
+                    page = json(&self.get(&format!("/heads?after={last}&limit=200")).await?)?;
+                }
+                _ => break,
+            }
+        }
+        Ok(Heads {
+            sequence,
+            heads,
+            more: false,
+        })
     }
 
     async fn changes(

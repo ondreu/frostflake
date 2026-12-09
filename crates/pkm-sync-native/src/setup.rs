@@ -111,6 +111,8 @@ pub struct ServerCredentials {
     /// The private half of the public key advertised at pairing. The caller
     /// saves it beside the other device secrets; it is never sent anywhere.
     pub wrapping_key: WrappingKey,
+    /// The lease and bootstrap when this joined as a web session.
+    pub session: Option<pkm_sync_setup::SessionGrant>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +232,7 @@ fn credentials(
         key: credentials.key,
         token: credentials.token,
         wrapping_key,
+        session: credentials.session,
     }
 }
 
@@ -270,11 +273,17 @@ pub fn first_device_with_key(
 
 /// Opens a pairing slot and starts the member worker. The returned offer is
 /// also available from [`PairingHost::offer`].
+///
+/// `wrapping` is this device's wrapping key: on approval the host wraps
+/// every epoch key it holds for the new device, so a device or web session
+/// approved after a rotation can read the current epoch. Without it,
+/// approval works only while the vault is at its root epoch.
 pub fn open_pairing(
     server: &str,
     vault: VaultId,
     token: &str,
     key: &VaultKey,
+    wrapping: Option<WrappingKey>,
 ) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
     let client = Client::new(server)?;
     let mut state = SetupState::add(
@@ -291,7 +300,14 @@ pub fn open_pairing(
     match state.handle_response(status, &[], &body) {
         Next::Wait { .. } => {
             let offer = state.offer().ok_or(SetupError::Protocol)?;
-            let host = PairingHost::start(client, state, offer.clone(), token.to_owned());
+            let host = PairingHost::start(
+                client,
+                state,
+                offer.clone(),
+                token.to_owned(),
+                vault,
+                wrapping,
+            );
             Ok((host, offer))
         }
         Next::Failed(error) => Err(core_error(error)),
@@ -305,22 +321,43 @@ pub struct PairingHost {
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// How the member answers a web-session request (web server mode).
+#[derive(Clone, Debug, Default)]
+pub struct SessionApproval {
+    /// `None`: the default 8 hours.
+    pub lease_seconds: Option<u64>,
+    pub read_only: bool,
+    /// The vault profile and appearance settings for the session, as JSON.
+    pub bootstrap: Option<String>,
+}
+
 struct HostShared {
     client: Client,
     token: String,
+    vault: VaultId,
+    wrapping: Option<WrappingKey>,
     status: Mutex<MemberStatus>,
     offer: Option<PairingOffer>,
-    answer: Mutex<Option<bool>>,
+    answer: Mutex<Option<(bool, SessionApproval)>>,
     changed: Condvar,
     cancelled: Arc<AtomicBool>,
 }
 
 impl PairingHost {
-    fn start(client: Client, state: SetupState, offer: PairingOffer, token: String) -> Arc<Self> {
+    fn start(
+        client: Client,
+        state: SetupState,
+        offer: PairingOffer,
+        token: String,
+        vault: VaultId,
+        wrapping: Option<WrappingKey>,
+    ) -> Arc<Self> {
         let status = state.status().unwrap_or(MemberStatus::Ended);
         let shared = Arc::new(HostShared {
             client: client.clone(),
             token,
+            vault,
+            wrapping,
             status: Mutex::new(status),
             offer: Some(offer),
             answer: Mutex::new(None),
@@ -348,9 +385,15 @@ impl PairingHost {
 
     /// Approves (`true`) or declines (`false`) the name shown by the worker.
     pub fn answer(&self, approve: bool) {
+        self.answer_with(approve, SessionApproval::default());
+    }
+
+    /// Approves or declines; `session` sets a web session's lease, read-only
+    /// flag, and bootstrap (ignored for a device request).
+    pub fn answer_with(&self, approve: bool, session: SessionApproval) {
         let status = lock(&self.shared.status);
         if matches!(*status, MemberStatus::Approve { .. }) {
-            *lock(&self.shared.answer) = Some(approve);
+            *lock(&self.shared.answer) = Some((approve, session));
             self.shared.changed.notify_all();
         }
     }
@@ -362,7 +405,10 @@ impl PairingHost {
         if let Some(worker) = worker {
             let _ = worker.join();
         }
-        if let Some(offer) = self.shared.offer.as_ref() {
+        // An approved pairing leaves its slot: the joiner still has to read
+        // the sealed envelope, and the server expires the slot on its own.
+        let approved = matches!(*lock(&self.shared.status), MemberStatus::Added { .. });
+        if let Some(offer) = self.shared.offer.as_ref().filter(|_| !approved) {
             let request = HttpRequest {
                 method: "DELETE",
                 path: format!("/v1/pairing/{}", offer.slot),
@@ -454,16 +500,52 @@ fn run_member_with(shared: Arc<HostShared>, state: &mut SetupState, client: &Cli
         match state.handle_response(status, &[], &body) {
             Next::Request(_) => {}
             Next::Wait { after, .. } => thread::sleep(after),
-            Next::NeedApproval { name, fingerprint } => {
-                set_status(&shared, MemberStatus::Approve { name, fingerprint });
-                let approved = match answer(&shared) {
+            Next::NeedApproval {
+                name,
+                fingerprint,
+                session,
+                public,
+            } => {
+                set_status(
+                    &shared,
+                    MemberStatus::Approve {
+                        name,
+                        fingerprint,
+                        session,
+                        public: public.clone(),
+                    },
+                );
+                let (approved, grant) = match answer(&shared) {
                     Some(answer) => answer,
                     None => {
                         set_status(&shared, MemberStatus::Ended);
                         return;
                     }
                 };
-                if state.approve(approved).is_err() {
+                let mut options = pkm_sync_setup::ApproveOptions::default();
+                if approved {
+                    match epoch_wraps(&shared, client, &public) {
+                        Ok(wraps) => options.wraps = wraps,
+                        Err(reason) => {
+                            set_status(
+                                &shared,
+                                MemberStatus::Failed {
+                                    code: "missing_epoch_key",
+                                    reason,
+                                },
+                            );
+                            let _ = state.approve(false);
+                            let _ = state.build_request().map(|request| client.send(&request));
+                            return;
+                        }
+                    }
+                    if session {
+                        options.lease_seconds = grant.lease_seconds;
+                        options.read_only = grant.read_only;
+                        options.bootstrap = grant.bootstrap;
+                    }
+                }
+                if state.approve_with(approved, options).is_err() {
                     set_status(&shared, MemberStatus::Ended);
                     return;
                 }
@@ -516,18 +598,47 @@ fn send_wrong_code(client: &Client, request: &HttpRequest) {
     let _ = client.send(&wrong);
 }
 
-fn answer(shared: &HostShared) -> Option<bool> {
+/// The approval wraps: every stored canonical epoch key, sealed to the
+/// joiner's wrapping public key.
+fn epoch_wraps(
+    shared: &HostShared,
+    client: &Client,
+    public: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let request = HttpRequest {
+        method: "GET",
+        path: format!("/v1/vaults/{}/epochs", shared.vault),
+        headers: vec![("Authorization".into(), format!("Bearer {}", shared.token))],
+        body: None,
+    };
+    let (status, body) = client.send(&request).map_err(|error| error.to_string())?;
+    if !(200..300).contains(&status) {
+        return Err(format!("the epochs could not be read (HTTP {status})"));
+    }
+    let epochs: pkm_sync::Epochs =
+        serde_json::from_slice(&body).map_err(|_| "the epochs are not valid".to_string())?;
+    if epochs.epochs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let wrapping = shared
+        .wrapping
+        .as_ref()
+        .ok_or_else(|| "this device has no wrapping key for the rotated vault key".to_string())?;
+    crate::wrapping::wraps_for_new_device(wrapping, &epochs, public)
+}
+
+fn answer(shared: &HostShared) -> Option<(bool, SessionApproval)> {
     let deadline = Instant::now() + ANSWER_WAIT;
     loop {
         if shared.cancelled.load(Ordering::SeqCst) {
             return None;
         }
-        if let Some(answer) = *lock(&shared.answer) {
+        if let Some(answer) = lock(&shared.answer).clone() {
             return Some(answer);
         }
         let now = Instant::now();
         if now >= deadline {
-            return Some(false);
+            return Some((false, SessionApproval::default()));
         }
         let wait = (deadline - now).min(Duration::from_millis(200));
         let guard = lock(&shared.answer);
@@ -543,6 +654,24 @@ fn failure(error: pkm_sync_setup::SetupError) -> (&'static str, String) {
         _ => "protocol",
     };
     (code, error.to_string())
+}
+
+/// Joins as a web session, as the browser does in web server mode. Native
+/// clients use it only in tests and tools; the credentials carry the grant.
+pub fn join_session(
+    input: &str,
+    code: &str,
+    device_name: &str,
+) -> Result<ServerCredentials, SetupError> {
+    let (base, _) = split_address(input)?;
+    let client = Client::new(&base)?;
+    let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
+    let state = SetupState::join_session(input, code, device_name, wrapping_key.public_hex())
+        .map_err(core_error)?;
+    match drive(state, &client)? {
+        SetupResult::Joined(found) => Ok(credentials(client.base, found, wrapping_key)),
+        _ => Err(SetupError::Protocol),
+    }
 }
 
 /// Joins a server vault from a link, or from a bare server address while

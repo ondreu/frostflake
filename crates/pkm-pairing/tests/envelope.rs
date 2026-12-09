@@ -61,6 +61,7 @@ fn secrets() -> PairingSecrets {
         vault_id: "vault-1".into(),
         server_content_key: [3; 32],
         device_token: "a".repeat(64),
+        session: None,
     }
 }
 
@@ -104,4 +105,28 @@ fn a_wrong_code_is_detected_at_the_tag_not_at_spake2() {
         Err(PakeError::WrongCode) => {}
         _ => panic!("a different code produced a valid tag"),
     }
+}
+
+#[test]
+fn a_session_grant_travels_inside_the_envelope() {
+    let (member, newcomer) = exchange(([7; 32], [7; 32]));
+    let mut granted = secrets();
+    granted.session = Some(pkm_pairing::SessionGrant {
+        device_id: "d".repeat(32),
+        expires_at: 1_800_028_800,
+        read_only: true,
+        bootstrap: Some(r#"{"profile":"journal"}"#.into()),
+    });
+    let sealed = member.seal_secrets(&granted).unwrap();
+    let opened = newcomer.open_secrets(&sealed).unwrap();
+    let session = opened.session.expect("the grant is kept");
+    assert_eq!(session.expires_at, 1_800_028_800);
+    assert!(session.read_only);
+    assert_eq!(
+        session.bootstrap.as_deref(),
+        Some(r#"{"profile":"journal"}"#)
+    );
+    // A durable device's envelope has no grant.
+    let plain = member.seal_secrets(&secrets()).unwrap();
+    assert!(newcomer.open_secrets(&plain).unwrap().session.is_none());
 }

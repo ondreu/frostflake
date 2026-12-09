@@ -9,6 +9,7 @@
 use std::cell::RefCell;
 
 use pkm_core::{EditError, Note, Revision};
+use pkm_retrieval::search::{SearchError, SearchIndex, SearchPage};
 
 /// Status codes returned by the exported operations.
 pub mod status {
@@ -874,13 +875,7 @@ pub struct SearchRequest {
 pub fn search(request: &[u8]) -> (i32, String) {
     let request: SearchRequest = match serde_json::from_slice(request) {
         Ok(request) => request,
-        Err(error) => {
-            return (
-                status::INVALID_REQUEST,
-                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
-                    .to_string(),
-            );
-        }
+        Err(error) => return invalid_request(error),
     };
     let notes: Vec<pkm_retrieval::search::SearchNote<'_>> = request
         .notes
@@ -891,22 +886,162 @@ pub fn search(request: &[u8]) -> (i32, String) {
             revision: &note.revision,
         })
         .collect();
-    match pkm_retrieval::search::search_notes(
+    page_result(pkm_retrieval::search::search_notes(
         &notes,
         &request.query,
         request.cursor.as_deref(),
         request.limit.unwrap_or(5),
-    ) {
+    ))
+}
+
+fn invalid_request(error: serde_json::Error) -> (i32, String) {
+    (
+        status::INVALID_REQUEST,
+        serde_json::json!({"code": "invalid_request", "message": error.to_string()}).to_string(),
+    )
+}
+
+/// A search page as JSON, or the cursor error's code.
+fn page_result(result: Result<SearchPage, SearchError>) -> (i32, String) {
+    match result {
         Ok(page) => (status::OK, serde_json::to_string(&page).unwrap_or_default()),
         Err(error) => (
             status::INVALID_REQUEST,
             serde_json::json!({"code": match error {
-                pkm_retrieval::search::SearchError::InvalidCursor => "invalid_cursor",
-                pkm_retrieval::search::SearchError::CursorExpired => "cursor_expired",
+                SearchError::InvalidCursor => "invalid_cursor",
+                SearchError::CursorExpired => "cursor_expired",
             }})
             .to_string(),
         ),
     }
+}
+
+thread_local! {
+    /// The persistent search index of this module instance; the search worker
+    /// holds the only instance that uses it.
+    static INDEX: RefCell<SearchIndex> = RefCell::new(SearchIndex::new());
+}
+
+/// Notes for the index: one `{"path","source","revision"}` object, or an array.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum IndexNotes {
+    One(SearchNote),
+    Many(Vec<SearchNote>),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexSearchRequest {
+    query: String,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// The index calls answer `{"indexed": n}`: the number of notes now indexed.
+fn indexed(count: usize) -> (i32, String) {
+    (
+        status::OK,
+        serde_json::json!({ "indexed": count }).to_string(),
+    )
+}
+
+/// Clears the index. Result: `{"indexed": 0}`.
+pub fn index_clear() -> (i32, String) {
+    INDEX.with(|index| index.borrow_mut().clear());
+    indexed(0)
+}
+
+/// Adds or replaces the notes in `request`. A request that does not parse
+/// changes nothing. Result: `{"indexed": n}`.
+pub fn index_upsert(request: &[u8]) -> (i32, String) {
+    let notes = match serde_json::from_slice(request) {
+        Ok(IndexNotes::One(note)) => vec![note],
+        Ok(IndexNotes::Many(notes)) => notes,
+        Err(error) => return invalid_request(error),
+    };
+    INDEX.with(|index| {
+        let mut index = index.borrow_mut();
+        for note in &notes {
+            index.upsert(&note.path, &note.source, &note.revision);
+        }
+        indexed(index.len())
+    })
+}
+
+/// Removes the notes at the JSON array of paths. Result: `{"indexed": n}`.
+pub fn index_remove(request: &[u8]) -> (i32, String) {
+    let paths: Vec<String> = match serde_json::from_slice(request) {
+        Ok(paths) => paths,
+        Err(error) => return invalid_request(error),
+    };
+    INDEX.with(|index| {
+        let mut index = index.borrow_mut();
+        for path in &paths {
+            index.remove(path);
+        }
+        indexed(index.len())
+    })
+}
+
+/// Searches the index with `{"query","cursor","limit"}`. The result is the
+/// same JSON as [`search`] over the same notes.
+pub fn index_search(request: &[u8]) -> (i32, String) {
+    let request: IndexSearchRequest = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
+    };
+    INDEX.with(|index| {
+        page_result(index.borrow().search(
+            &request.query,
+            request.cursor.as_deref(),
+            request.limit.unwrap_or(5),
+        ))
+    })
+}
+
+/// Stores a function's JSON result for the host and returns its status.
+fn reply((code, json): (i32, String)) -> i32 {
+    set_result(json.into_bytes());
+    code
+}
+
+/// Clears the persistent search index.
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_index_clear() -> i32 {
+    reply(index_clear())
+}
+
+/// Upserts notes into the persistent index from JSON; see [`index_upsert`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_index_upsert(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    reply(index_upsert(unsafe { input(ptr, len) }))
+}
+
+/// Removes notes from the persistent index from a JSON array of paths.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_index_remove(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    reply(index_remove(unsafe { input(ptr, len) }))
+}
+
+/// Searches the persistent index from JSON `{"query","cursor","limit"}`.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_index_search(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    reply(index_search(unsafe { input(ptr, len) }))
 }
 
 /// Full-text search over JSON `SearchRequest`; result as JSON.
@@ -1156,4 +1291,124 @@ pub unsafe extern "C" fn pkm_compare(
     let (code, json) = unsafe { compare(input(note_ptr, note_len), input(copy_ptr, copy_len)) };
     set_result(json.into_bytes());
     code
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    fn json(output: &(i32, String)) -> serde_json::Value {
+        serde_json::from_str(&output.1).unwrap()
+    }
+
+    fn note(path: &str, source: &str) -> serde_json::Value {
+        serde_json::json!({
+            "path": path,
+            "source": source,
+            "revision": Note::from_source(source.to_owned()).revision().to_string(),
+        })
+    }
+
+    fn search_json(query: &str, cursor: Option<&str>, limit: usize) -> Vec<u8> {
+        serde_json::json!({"query": query, "cursor": cursor, "limit": limit})
+            .to_string()
+            .into_bytes()
+    }
+
+    #[test]
+    fn index_search_matches_the_stateless_search_and_follows_remove() {
+        let notes = [
+            ("Ops/Pump.md", "# Pump\n\nThe pump is noisy.\n"),
+            ("Ops/Freezer.md", "# Freezer\n\nThe pump is fine.\n"),
+            ("Archive/Old.md", "# Old\n\nThe pump is archived.\n"),
+        ];
+        let array = serde_json::Value::Array(notes.iter().map(|(p, s)| note(p, s)).collect());
+        assert_eq!(json(&index_clear()), serde_json::json!({"indexed": 0}));
+        assert_eq!(index_upsert(array.to_string().as_bytes()).0, status::OK);
+        let extra = note("Ops/Extra.md", "# Extra\n\nA pump line.\n");
+        assert_eq!(
+            json(&index_upsert(extra.to_string().as_bytes())),
+            serde_json::json!({"indexed": 4})
+        );
+
+        let mut all: Vec<serde_json::Value> = notes.iter().map(|(p, s)| note(p, s)).collect();
+        all.push(extra);
+        for limit in [1, 2, 20] {
+            let mut cursor: Option<String> = None;
+            loop {
+                let indexed = index_search(&search_json("pump", cursor.as_deref(), limit));
+                let request = serde_json::json!({
+                    "notes": all, "query": "pump", "cursor": cursor, "limit": limit,
+                });
+                let stateless = search(request.to_string().as_bytes());
+                assert_eq!(indexed.0, stateless.0);
+                assert_eq!(
+                    json(&indexed),
+                    json(&stateless),
+                    "limit {limit}, cursor {cursor:?}"
+                );
+                match json(&indexed)["next_cursor"].as_str() {
+                    Some(next) => cursor = Some(next.to_owned()),
+                    None => break,
+                }
+            }
+        }
+
+        let removed = index_remove(br#"["Ops/Pump.md","Never.md"]"#);
+        assert_eq!(json(&removed), serde_json::json!({"indexed": 3}));
+        let page = json(&index_search(br#"{"query":"pump","limit":20}"#));
+        let paths: Vec<&str> = page["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["citation"]["path"].as_str().unwrap())
+            .collect();
+        assert!(!paths.contains(&"Ops/Pump.md"), "{paths:?}");
+        assert!(paths.contains(&"Ops/Freezer.md"), "{paths:?}");
+
+        assert_eq!(json(&index_clear()), serde_json::json!({"indexed": 0}));
+        assert_eq!(
+            json(&index_search(br#"{"query":"pump"}"#))["hits"],
+            serde_json::json!([])
+        );
+    }
+
+    #[test]
+    fn index_reports_bad_requests_and_an_upsert_that_fails_changes_nothing() {
+        index_clear();
+        index_upsert(note("Ops/A.md", "# A\nfreezer\n").to_string().as_bytes());
+        let bad = br#"[{"path":"Ops/B.md","source":"pump","revision":"r","extra":1}]"#;
+        let (code, output) = index_upsert(bad);
+        assert_eq!(code, status::INVALID_REQUEST);
+        assert!(output.contains("invalid_request"), "{output}");
+        assert_eq!(
+            json(&index_search(br#"{"query":"pump"}"#))["hits"],
+            serde_json::json!([])
+        );
+        assert_eq!(index_remove(b"not json").0, status::INVALID_REQUEST);
+        assert_eq!(
+            index_search(br#"{"query":"x","unknown":1}"#).0,
+            status::INVALID_REQUEST
+        );
+    }
+
+    #[test]
+    fn a_cursor_expires_when_an_indexed_note_changes() {
+        index_clear();
+        index_upsert(
+            br#"[{"path":"Ops/A.md","source":"pump one\npump two\n","revision":"r1"},
+                {"path":"Ops/B.md","source":"pump three\n","revision":"r2"}]"#,
+        );
+        let first = json(&index_search(&search_json("pump", None, 1)));
+        let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+        assert_eq!(
+            index_search(&search_json("pump", Some(&cursor), 1)).0,
+            status::OK
+        );
+
+        index_upsert(br#"{"path":"Ops/B.md","source":"pump three changed\n","revision":"r3"}"#);
+        let (code, output) = index_search(&search_json("pump", Some(&cursor), 1));
+        assert_eq!(code, status::INVALID_REQUEST);
+        assert!(output.contains("cursor_expired"), "{output}");
+    }
 }

@@ -22,3 +22,5 @@ node scripts/web_mobile.mjs "$@"
 node scripts/web_headers.mjs
 node scripts/web_server_keys.mjs
 node scripts/web_server_setup.mjs target/debug "$@"
+NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_mode.mjs target/debug
+NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_large.mjs target/debug --notes 2000

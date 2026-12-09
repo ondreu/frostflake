@@ -14,7 +14,7 @@ pub mod keys;
 pub mod pake;
 
 pub use conn::Conn;
-pub use envelope::{EnvelopeError, PairingSecrets};
+pub use envelope::{EnvelopeError, MAX_BOOTSTRAP, PairingSecrets, SessionGrant};
 pub use keys::derive_server_content_key;
 pub use pake::{
     AcceptedJoiner, JOINER, MAX_NAME, MEMBER, Pake, PakeError, PakeHost, PakeJoiner, SystemRng,

@@ -14,7 +14,7 @@ export type EditRequest = {
 };
 
 export interface NoteStore {
-  readonly kind: "opfs" | "indexeddb";
+  readonly kind: "opfs" | "indexeddb" | "memory";
   readonly name: string;
   list(): Promise<string[]>;
   read(path: string): Promise<StoredNote>;
