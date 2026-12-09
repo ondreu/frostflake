@@ -420,6 +420,17 @@ async function scenario(kind, url, workspace) {
   // unit is unchanged and keeps the text when it is not.
   let current = agentBytes.toString("utf8");
   await openNote(page, DAILY, "preview");
+  // Daily's first heading ("Thursday") is not its file name, so the page
+  // heading stays. A note whose first H1 repeats its file name (properties
+  // first, as in this fixture note) shows that heading once, in Preview
+  // only; in Source the page heading is back above the raw Markdown.
+  assert.equal(await page.locator(".note-header h1").textContent(), "2026-12-05");
+  await openNote(page, "Research/Café sources.md", "preview");
+  assert.equal(await page.locator(".note-header h1").count(), 0);
+  assert.equal((await page.locator(".preview h1").first().textContent()).trim(), "Café sources");
+  await openNote(page, "Research/Café sources.md", "source");
+  assert.equal(await page.locator(".note-header h1").textContent(), "Café sources");
+  await openNote(page, DAILY, "preview");
   await previewEdit(page, "Met Zoë", " Then lunch.");
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
   await waitForBytes(page, DAILY, encode(current));

@@ -14,6 +14,7 @@ import { DrawingView } from "./excalidraw-view";
 import { Icon } from "./icons";
 import { MobileSearch, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
+import { firstBlockIsTitleHeading } from "./note-title";
 import { Shell } from "./shell";
 import { SheetView } from "./sheet";
 import { QuickSwitcher } from "./switcher";
@@ -65,7 +66,7 @@ function noteName(path: string): string {
 }
 
 /** The folder crumbs and the name above a note or an attachment. */
-function DocHeader({ path, name }: { path: string; name: string }) {
+function DocHeader({ path, name, hideName = false }: { path: string; name: string; hideName?: boolean }) {
   return (
     <header className="note-header" data-path={path}>
       {path.includes("/") && (
@@ -75,7 +76,7 @@ function DocHeader({ path, name }: { path: string; name: string }) {
           ))}
         </p>
       )}
-      <h1>{name}</h1>
+      {!hideName && <h1>{name}</h1>}
     </header>
   );
 }
@@ -258,6 +259,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   const selectedText = selection ? source.slice(selection.start, selection.end) : "";
   // An Excalidraw drawing (an `.excalidraw.md` note) is read-only here.
   const drawing = !!note && /\.md$/i.test(note.path) && isDrawing(note.source);
+  // In Preview, a first H1 that repeats the file name is the title itself:
+  // the separate page heading would show the same words twice.
+  const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
+    && firstBlockIsTitleHeading(note.source, noteName(note.path));
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
   const canSave = canWriteSource && selection && !busy && !conflict &&
@@ -432,7 +437,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       )}
       {note && !base && !overlay && !shownAttachment && (
         <section>
-          <DocHeader path={note.path} name={noteName(note.path)} />
+          <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} />
           {view === "preview" && isSheet(note.path) && (
             <SheetView key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} />
