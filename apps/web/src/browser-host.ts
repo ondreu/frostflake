@@ -374,15 +374,15 @@ export function browserHost(
     },
     async dailyNote(date) {
       const settings = DEFAULT_DAILY;
-      const shape = (error: unknown, fallback: string): CommandError => {
+      const shape = (error: unknown): CommandError => {
         const shaped = error as { code?: string; message?: string } | null;
-        return failed(shaped?.code ?? "daily_failed", shaped?.message ?? describe(error) ?? fallback);
+        return failed(shaped?.code ?? "daily_failed", shaped?.message ?? describe(error));
       };
       let path: string;
       try {
         path = core.dailyPath(date, settings);
       } catch (error) {
-        throw shape(error, "The daily note path could not be made.");
+        throw shape(error);
       }
       try {
         await store.read(path);
@@ -429,7 +429,7 @@ export function browserHost(
       try {
         plan = core.dailyPlan({ date, time, settings, template, earlier });
       } catch (error) {
-        throw shape(error, "The daily note could not be planned.");
+        throw shape(error);
       }
       try {
         // The store's create: the file must not exist, as the sync import writes.

@@ -1533,22 +1533,12 @@ fn daily_error(error: pkm_daily::DailyError) -> (i32, String) {
     )
 }
 
-fn invalid_json(request: &[u8]) -> (i32, String) {
-    let message = serde_json::from_slice::<serde_json::Value>(request)
-        .err()
-        .map(|error| error.to_string())
-        .unwrap_or_default();
-    (
-        status::INVALID_REQUEST,
-        serde_json::json!({"code": "invalid_request", "message": message}).to_string(),
-    )
-}
-
 /// The vault path of the daily note for a date ([`pkm_daily::daily_path`]);
 /// result `{"path"}` or `{"code", "message"}`.
 pub fn daily_path(request: &[u8]) -> (i32, String) {
-    let Ok(request) = serde_json::from_slice::<DailyPathRequest>(request) else {
-        return invalid_json(request);
+    let request = match serde_json::from_slice::<DailyPathRequest>(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
     };
     match pkm_daily::daily_path(&request.date, &request.settings) {
         Ok(path) => (status::OK, serde_json::json!({"path": path}).to_string()),
@@ -1560,8 +1550,9 @@ pub fn daily_path(request: &[u8]) -> (i32, String) {
 /// and how many tasks were carried over. The browser host reads the template
 /// and the earlier notes and writes the result itself.
 pub fn daily_plan(request: &[u8]) -> (i32, String) {
-    let Ok(request) = serde_json::from_slice::<DailyPlanRequest>(request) else {
-        return invalid_json(request);
+    let request = match serde_json::from_slice::<DailyPlanRequest>(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
     };
     let earlier: Vec<(String, String)> = request
         .earlier
@@ -1591,8 +1582,9 @@ pub fn daily_plan(request: &[u8]) -> (i32, String) {
 /// The daily notes among the given paths, as `{"notes": [{"date", "path"}]}`
 /// in the order given; other files are skipped.
 pub fn daily_dates(request: &[u8]) -> (i32, String) {
-    let Ok(request) = serde_json::from_slice::<DailyDatesRequest>(request) else {
-        return invalid_json(request);
+    let request = match serde_json::from_slice::<DailyDatesRequest>(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
     };
     if let Err(error) = pkm_daily::validate(&request.settings) {
         return daily_error(error);

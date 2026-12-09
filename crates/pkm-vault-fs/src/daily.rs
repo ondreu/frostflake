@@ -153,9 +153,8 @@ impl Vault {
     fn daily_paths(&self, settings: &DailySettings) -> Result<Vec<(String, String)>, VaultError> {
         pkm_daily::validate(settings).map_err(VaultError::Daily)?;
         let folder = settings.folder.trim_end_matches('/');
-        let mut directory = self.root.try_clone()?;
-        let prefix = if folder.is_empty() {
-            String::new()
+        let (directory, prefix) = if folder.is_empty() {
+            (self.root.try_clone()?, String::new())
         } else {
             if !self.access.may_enter(folder) {
                 return Err(VaultError::OutOfScope);
@@ -173,8 +172,7 @@ impl Vault {
                     Err(error) => return Err(error.into()),
                 }
             }
-            directory = opened;
-            format!("{folder}/")
+            (opened, format!("{folder}/"))
         };
         let mut found = Vec::new();
         crate::search::visit_files(
