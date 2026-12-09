@@ -15,7 +15,7 @@ async function writeCell(host: NoteHost, note: Snapshot, at: Position, value: st
     const patch = await host.planCellEdit(latest.source, at.row, at.column, value);
     if (!patch) return latest;
     try {
-      return await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
+      return await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
     } catch (error) {
       if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
       latest = await host.readNote(latest.path);

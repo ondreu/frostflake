@@ -88,6 +88,9 @@ function rawIndex(raw: string, visibleIndex: number): number {
 
 export type Patch = { startByte: number; endByte: number; replacement: string };
 
+/** One editor step: replace `startUtf16..endUtf16` of the visible text inside the unit `unitHash`. */
+export type Step = { unitHash: string; startUtf16: number; endUtf16: number; text: string };
+
 /**
  * The changed ranges between two strings, from an exact character diff
  * (Myers): `[start, end)` of `before` becomes `text`. What lies between

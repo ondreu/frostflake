@@ -323,8 +323,8 @@ try {
     const source = new TextDecoder("utf-8", { ignoreBOM: true }).decode(note.bytes);
     const start = new TextEncoder().encode(source).length;
     const result = await store.edit({
-      path, expectedRevision: note.revision, startByte: start, endByte: start,
-      replacement: "Browser after rotation.\n",
+      path, expectedRevision: note.revision,
+      patches: [{ startByte: start, endByte: start, replacement: "Browser after rotation.\n" }],
     });
     if (!result.ok) throw new Error(JSON.stringify(result));
     sync.notifyWrite();

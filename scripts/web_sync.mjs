@@ -249,8 +249,8 @@ try {
     const note = await store.read(path);
     const source = new TextDecoder("utf-8", { ignoreBOM: true }).decode(note.bytes);
     const startByte = new TextEncoder().encode(source.slice(0, source.indexOf(find))).length;
-    const result = await store.edit({ path, expectedRevision: note.revision, startByte,
-      endByte: startByte + new TextEncoder().encode(find).length, replacement });
+    const result = await store.edit({ path, expectedRevision: note.revision, patches: [{ startByte,
+      endByte: startByte + new TextEncoder().encode(find).length, replacement }] });
     if (!result.ok) throw new Error(JSON.stringify(result));
     sync.notifyWrite();
   }, { path, find, replacement });
@@ -322,8 +322,8 @@ try {
     const note = await store.read(path);
     const source = new TextDecoder().decode(note.bytes);
     const startByte = new TextEncoder().encode(source).length;
-    const result = await store.edit({ path, expectedRevision: note.revision, startByte, endByte: startByte,
-      replacement: "- [ ] Written in a second tab\n" });
+    const result = await store.edit({ path, expectedRevision: note.revision, patches: [{ startByte, endByte: startByte,
+      replacement: "- [ ] Written in a second tab\n" }] });
     if (!result.ok) throw new Error(JSON.stringify(result));
     sync.notifyWrite();
   });

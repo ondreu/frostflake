@@ -7,12 +7,12 @@ type Exports = {
   pkm_result_ptr(): number;
   pkm_result_len(): number;
   pkm_revision(ptr: number, len: number): number;
-  pkm_apply_edit(
+  pkm_apply_patches(
     sourcePtr: number, sourceLen: number,
     revisionPtr: number, revisionLen: number,
-    start: number, end: number,
-    replacementPtr: number, replacementLen: number,
+    patchesPtr: number, patchesLen: number,
   ): number;
+  pkm_plan_transaction(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_new_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
   pkm_profile_presets(): number;
@@ -43,7 +43,7 @@ type Exports = {
 export type EditResult =
   | { ok: true; revision: string; bytes: Uint8Array }
   | { ok: false; error: "conflict"; current_revision: string }
-  | { ok: false; error: "invalid_range" | "invalid_utf8" | "invalid_revision" };
+  | { ok: false; error: "invalid_range" | "invalid_utf8" | "invalid_revision" | "overlapping_patches" };
 
 /** A property value: text, or a list of text (a YAML list). */
 export type PropertyValue = string | string[];
@@ -71,7 +71,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
+import type { FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
 
 /** How the apps open a vault file: defined once in the shared UI (host.ts). */
 export type { FileKind };
@@ -81,9 +81,10 @@ export type BaseNote = { path: string; size: number; mtime_ms: number | null; ct
 
 export type Core = {
   revision(bytes: Uint8Array): string;
-  applyEdit(
-    bytes: Uint8Array, expectedRevision: string, startByte: number, endByte: number, replacement: string,
-  ): EditResult;
+  /** Applies every patch or none, against `expectedRevision`. */
+  applyPatches(bytes: Uint8Array, expectedRevision: string, patches: Patch[]): EditResult;
+  /** The sorted, non-overlapping byte patches for an editor transaction; throws `{code}`. */
+  planTransaction(source: string, steps: Step[]): Patch[];
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
   /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
@@ -150,7 +151,7 @@ export function localNow(date = new Date()): NewNoteRequest["now"] {
   };
 }
 
-const ERRORS = { 2: "invalid_range", 3: "invalid_utf8", 4: "invalid_revision" } as const;
+const ERRORS = { 2: "invalid_range", 3: "invalid_utf8", 4: "invalid_revision", 8: "overlapping_patches" } as const;
 
 export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`): Promise<Core> {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -201,14 +202,22 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw new Error("The note is not valid UTF-8.");
       return ascii.decode(result());
     },
-    applyEdit(bytes, expectedRevision, startByte, endByte, replacement) {
-      const inputs = [bytes, new TextEncoder().encode(expectedRevision), new TextEncoder().encode(replacement)];
-      const status = withInputs(inputs, ([sp, sl, rp, rl, xp, xl]) =>
-        wasm.pkm_apply_edit(sp, sl, rp, rl, startByte, endByte, xp, xl));
+    applyPatches(bytes, expectedRevision, patches) {
+      const inputs = [bytes, new TextEncoder().encode(expectedRevision), new TextEncoder().encode(JSON.stringify(patches))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl, pp, pl]) =>
+        wasm.pkm_apply_patches(sp, sl, rp, rl, pp, pl));
       const output = result();
       if (status === 0) return { ok: true, revision: ascii.decode(output.subarray(0, 64)), bytes: output.slice(64) };
       if (status === 1) return { ok: false, error: "conflict", current_revision: ascii.decode(output) };
-      return { ok: false, error: ERRORS[status as 2 | 3 | 4] };
+      return { ok: false, error: ERRORS[status as 2 | 3 | 4 | 8] };
+    },
+    planTransaction(source, steps) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ steps }))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_plan_transaction(sp, sl, rp, rl));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      const output = JSON.parse(new TextDecoder().decode(result())) as { patches?: Patch[]; error?: string };
+      if (output.error !== undefined) throw { code: output.error };
+      return output.patches ?? [];
     },
     newNote(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));

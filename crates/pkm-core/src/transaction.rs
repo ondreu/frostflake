@@ -98,16 +98,19 @@ pub fn plan_unit_edit(
     text: &str,
 ) -> Result<Patch, PlanError> {
     let units = blocks(source);
-    plan_in(source, &units, unit_hash, start_utf16, end_utf16, text)
+    plan_in(source, &units, unit_hash, start_utf16, end_utf16, text).map(|(patch, _)| patch)
 }
 
 /// Plans a transaction: one patch per step, against the same source,
 /// sorted and non-overlapping. Steps that change nothing are dropped.
+/// Insertions at the boundary two units share (the end of one is the start
+/// of the next) are one patch, the earlier unit's text first; two steps in
+/// one unit that insert at one position, or any overlap, are refused.
 pub fn plan_transaction(source: &str, steps: &[Step]) -> Result<Vec<Patch>, PlanError> {
     let units = blocks(source);
-    let mut patches = Vec::with_capacity(steps.len());
+    let mut planned = Vec::with_capacity(steps.len());
     for step in steps {
-        let patch = plan_in(
+        let (patch, unit) = plan_in(
             source,
             &units,
             &step.unit_hash,
@@ -118,9 +121,25 @@ pub fn plan_transaction(source: &str, steps: &[Step]) -> Result<Vec<Patch>, Plan
         if patch.start_byte == patch.end_byte && patch.replacement.is_empty() {
             continue;
         }
+        planned.push((patch, unit));
+    }
+    planned.sort_by_key(|(patch, unit)| (patch.start_byte, patch.end_byte, *unit));
+    let mut patches: Vec<Patch> = Vec::with_capacity(planned.len());
+    let mut last_unit = usize::MAX;
+    for (patch, unit) in planned {
+        if let Some(previous) = patches.last_mut() {
+            let both_insert = previous.start_byte == previous.end_byte
+                && patch.start_byte == patch.end_byte
+                && previous.start_byte == patch.start_byte;
+            if both_insert && unit != last_unit {
+                previous.replacement.push_str(&patch.replacement);
+                last_unit = unit;
+                continue;
+            }
+        }
+        last_unit = unit;
         patches.push(patch);
     }
-    patches.sort_by_key(|patch| (patch.start_byte, patch.end_byte));
     check_order(&patches).map_err(|_| PlanError::Overlap)?;
     Ok(patches)
 }
@@ -132,11 +151,17 @@ fn plan_in(
     start_utf16: usize,
     end_utf16: usize,
     text: &str,
-) -> Result<Patch, PlanError> {
+) -> Result<(Patch, usize), PlanError> {
     // A unit may repeat (two identical paragraphs): the one that holds the
     // range is meant. Only units that hold it are hashed on the happy path.
-    let offsets = pkm_syntax::offset::byte_at(source, start_utf16)
-        .and_then(|start| Ok(start..pkm_syntax::offset::byte_at(source, end_utf16)?));
+    // The end is counted from the start (the start never splits a CRLF or
+    // a character, so the counts add up): one pass over the note, not two.
+    let offsets = pkm_syntax::offset::byte_at(source, start_utf16).and_then(|start| {
+        let rest = end_utf16
+            .checked_sub(start_utf16)
+            .ok_or(pkm_syntax::offset::OffsetError::InvalidOffset)?;
+        Ok(start..start + pkm_syntax::offset::byte_at(&source[start..], rest)?)
+    });
     let range = match offsets {
         Ok(range) if range.start <= range.end => Some(range),
         _ => None,
@@ -177,11 +202,14 @@ fn plan_in(
             replacement = cell_text(&replacement);
         }
     }
-    Ok(Patch {
-        start_byte: range.start,
-        end_byte: range.end,
-        replacement,
-    })
+    Ok((
+        Patch {
+            start_byte: range.start,
+            end_byte: range.end,
+            replacement,
+        },
+        unit.start,
+    ))
 }
 
 /// The line ending of the unit's lines (else the note's first one; LF when
@@ -508,6 +536,38 @@ mod tests {
         // Touching is fine.
         let e = step(source, BlockKind::Paragraph, 0, 5..6, "_");
         assert_eq!(plan_transaction(source, &[a, e]).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn insertions_at_a_shared_unit_boundary_are_one_patch() {
+        let source = "# One\nTwo.\n";
+        let boundary = source.find("Two").unwrap();
+        let first = Step {
+            unit_hash: hash_of(source, BlockKind::Heading, 0),
+            start_utf16: boundary,
+            end_utf16: boundary,
+            text: "end of one ".into(),
+        };
+        let second = Step {
+            unit_hash: hash_of(source, BlockKind::Paragraph, 0),
+            ..first.clone()
+        };
+        let second = Step {
+            text: "start of two ".into(),
+            ..second
+        };
+        // Either step order: the earlier unit's text comes first.
+        for steps in [[first.clone(), second.clone()], [second, first]] {
+            let patches = plan_transaction(source, &steps).unwrap();
+            assert_eq!(
+                patches,
+                vec![Patch {
+                    start_byte: boundary,
+                    end_byte: boundary,
+                    replacement: "end of one start of two ".into()
+                }]
+            );
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 
+use pkm_core::transaction::Patch;
 use pkm_core::{EditError, Note, Revision};
 use pkm_retrieval::search::{SearchError, SearchIndex, SearchPage};
 
@@ -24,6 +25,8 @@ pub mod status {
     pub const PROFILE_ERROR: i32 = 6;
     /// The result would exceed the operation's byte budget.
     pub const TOO_LARGE: i32 = 7;
+    /// Two patches touch the same bytes, or are not sorted.
+    pub const OVERLAP: i32 = 8;
 }
 
 /// Result of an edit, independent of the WebAssembly ABI.
@@ -41,6 +44,8 @@ pub enum EditOutcome {
     InvalidRange,
     InvalidUtf8,
     InvalidRevision,
+    /// The patches overlap; nothing is written.
+    Overlap,
 }
 
 pub fn revision(source: &[u8]) -> Option<String> {
@@ -48,17 +53,10 @@ pub fn revision(source: &[u8]) -> Option<String> {
     Some(Note::from_source(source.to_owned()).revision().to_string())
 }
 
-pub fn apply_edit(
-    source: &[u8],
-    expected_revision: &str,
-    start: usize,
-    end: usize,
-    replacement: &[u8],
-) -> EditOutcome {
-    let (Ok(source), Ok(replacement)) = (
-        std::str::from_utf8(source),
-        std::str::from_utf8(replacement),
-    ) else {
+/// Applies a list of byte patches (a JSON array of `{startByte, endByte,
+/// replacement}`) atomically: every patch or none.
+pub fn apply_patches(source: &[u8], expected_revision: &str, patches_json: &[u8]) -> EditOutcome {
+    let Ok(source) = std::str::from_utf8(source) else {
         return EditOutcome::InvalidUtf8;
     };
     // Revisions are lowercase hex everywhere else in the product.
@@ -71,11 +69,15 @@ pub fn apply_edit(
     let Ok(expected) = expected_revision.parse::<Revision>() else {
         return EditOutcome::InvalidRevision;
     };
-    if start > end {
-        return EditOutcome::InvalidRange;
-    }
+    let patches: Vec<Patch> = match std::str::from_utf8(patches_json) {
+        Ok(json) => match serde_json::from_str(json) {
+            Ok(patches) => patches,
+            Err(_) => return EditOutcome::InvalidRange,
+        },
+        Err(_) => return EditOutcome::InvalidUtf8,
+    };
     let note = Note::from_source(source.to_owned());
-    match note.apply_edit(expected, start..end, replacement) {
+    match note.apply_patches(expected, &patches) {
         Ok(edited) => EditOutcome::Applied {
             revision: edited.revision().to_string(),
             source: edited.into_source(),
@@ -84,6 +86,7 @@ pub fn apply_edit(
             current_revision: actual.to_string(),
         },
         Err(EditError::InvalidRange) => EditOutcome::InvalidRange,
+        Err(EditError::OverlappingPatches) => EditOutcome::Overlap,
     }
 }
 
@@ -628,7 +631,8 @@ pub unsafe extern "C" fn pkm_revision(ptr: *const u8, len: usize) -> i32 {
     }
 }
 
-/// Applies a revision-checked byte-range edit.
+/// Applies a revision-checked list of byte patches (a JSON array of
+/// `{"startByte", "endByte", "replacement"}`), all or none.
 ///
 /// On success the result holds the 64-digit new revision followed by the
 /// edited source. On a conflict it holds the current revision.
@@ -636,26 +640,24 @@ pub unsafe extern "C" fn pkm_revision(ptr: *const u8, len: usize) -> i32 {
 /// # Safety
 /// Every pointer must point to the given number of readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_apply_edit(
+pub unsafe extern "C" fn pkm_apply_patches(
     source_ptr: *const u8,
     source_len: usize,
     revision_ptr: *const u8,
     revision_len: usize,
-    start: usize,
-    end: usize,
-    replacement_ptr: *const u8,
-    replacement_len: usize,
+    patches_ptr: *const u8,
+    patches_len: usize,
 ) -> i32 {
     // SAFETY: guaranteed by the caller.
-    let (source, expected, replacement) = unsafe {
+    let (source, expected, patches) = unsafe {
         (
             input(source_ptr, source_len),
             input(revision_ptr, revision_len),
-            input(replacement_ptr, replacement_len),
+            input(patches_ptr, patches_len),
         )
     };
     let expected = std::str::from_utf8(expected).unwrap_or("");
-    let (code, bytes) = match apply_edit(source, expected, start, end, replacement) {
+    let (code, bytes) = match apply_patches(source, expected, patches) {
         EditOutcome::Applied { revision, source } => {
             let mut bytes = revision.into_bytes();
             bytes.extend_from_slice(source.as_bytes());
@@ -667,8 +669,46 @@ pub unsafe extern "C" fn pkm_apply_edit(
         EditOutcome::InvalidRange => (status::INVALID_RANGE, Vec::new()),
         EditOutcome::InvalidUtf8 => (status::INVALID_UTF8, Vec::new()),
         EditOutcome::InvalidRevision => (status::INVALID_REVISION, Vec::new()),
+        EditOutcome::Overlap => (status::OVERLAP, Vec::new()),
     };
     set_result(bytes);
+    code
+}
+
+/// Plans an editor transaction: the request is the JSON
+/// `{"steps": [...]}` and the answer `{"patches": [...]}` or
+/// `{"error": code}` ([`pkm_core::transaction::plan_transaction_json`]).
+pub fn plan_transaction(source: &[u8], request: &[u8]) -> (i32, String) {
+    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
+    else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (
+        status::OK,
+        pkm_core::transaction::plan_transaction_json(source, request),
+    )
+}
+
+/// Plans an editor transaction (see [`plan_transaction`]). The result is the
+/// answer JSON.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_transaction(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        plan_transaction(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
     code
 }
 

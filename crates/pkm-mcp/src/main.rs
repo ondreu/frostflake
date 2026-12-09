@@ -72,16 +72,29 @@ struct CreateNote {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct EditNote {
-    /// Path to an existing Markdown file relative to the vault root.
-    path: String,
-    /// Revision returned by read_note for the source being edited.
-    expected_revision: String,
+struct EditPatch {
     /// Inclusive UTF-8 byte offset in the returned source.
     start_byte: usize,
     /// Exclusive UTF-8 byte offset in the returned source.
     end_byte: usize,
     replacement: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditNote {
+    /// Path to an existing Markdown file relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the source being edited.
+    expected_revision: String,
+    /// Inclusive UTF-8 byte offset in the returned source. Give either this
+    /// range with end_byte and replacement, or patches.
+    start_byte: Option<usize>,
+    /// Exclusive UTF-8 byte offset in the returned source.
+    end_byte: Option<usize>,
+    replacement: Option<String>,
+    /// Sorted, non-overlapping byte ranges in the returned source; all are
+    /// applied or none. Give either patches or one range, not both.
+    patches: Option<Vec<EditPatch>>,
     /// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
@@ -985,7 +998,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Replace a UTF-8 byte range in an existing test-vault Markdown note (change a .csv sheet with set_cell). A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit. search_index tells whether hybrid search already has vectors for the note; search always reads the saved text, and pending passages only make the next hybrid search slower.",
+        description = "Replace a UTF-8 byte range in an existing test-vault Markdown note, or several ranges at once with patches: sorted, non-overlapping ranges in the returned source, all applied or none (overlapping_patches otherwise). Give either start_byte, end_byte and replacement, or patches. Change a .csv sheet with set_cell. A stale revision returns a conflict with the current revision. On conflict, read the note again before preparing a new edit. search_index tells whether hybrid search already has vectors for the note; search always reads the saved text, and pending passages only make the next hybrid search slower.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -1013,16 +1026,19 @@ impl Server {
                 json!({"error": "invalid_revision"}),
             ));
         };
+        let patches = match edit_patches(&edit) {
+            Ok(patches) => patches,
+            Err(message) => {
+                return Ok(CallToolResult::structured_error(json!({
+                    "error": "invalid_request",
+                    "message": message,
+                })));
+            }
+        };
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
-                .edit_note_with_reason(
-                    &edit.path,
-                    revision,
-                    edit.start_byte..edit.end_byte,
-                    &edit.replacement,
-                    edit.reason.as_deref(),
-                )
+                .edit_note_patches(&edit.path, revision, &patches, edit.reason.as_deref())
                 .map(|receipt| {
                     let status = index_after_write(&vault, vec![edit.path.clone()]);
                     let mut snapshot = NoteSnapshot::new(edit.path, receipt.note);
@@ -1559,6 +1575,32 @@ fn rejected_as_error(
         return Ok(CallToolResult::structured_error(value.clone()));
     }
     Ok(result)
+}
+
+/// The patches of one edit_note call: the single range as a one-element
+/// list, or the patch list. Exactly one form must be given.
+fn edit_patches(edit: &EditNote) -> Result<Vec<pkm_core::transaction::Patch>, String> {
+    let patch = |start_byte, end_byte, replacement: &str| pkm_core::transaction::Patch {
+        start_byte,
+        end_byte,
+        replacement: replacement.to_owned(),
+    };
+    match (
+        &edit.patches,
+        edit.start_byte,
+        edit.end_byte,
+        &edit.replacement,
+    ) {
+        (Some(patches), None, None, None) if !patches.is_empty() => Ok(patches
+            .iter()
+            .map(|item| patch(item.start_byte, item.end_byte, &item.replacement))
+            .collect()),
+        (Some(_), None, None, None) => Err("Give at least one patch.".to_owned()),
+        (None, Some(start), Some(end), Some(replacement)) => {
+            Ok(vec![patch(start, end, replacement)])
+        }
+        _ => Err("Give either patches, or start_byte, end_byte and replacement.".to_owned()),
+    }
 }
 
 fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolResult, ErrorData> {
@@ -2379,6 +2421,145 @@ mod tests {
 
     fn fs_write(path: &std::path::Path, text: &str) {
         std::fs::write(path, text).unwrap();
+    }
+
+    fn edit_request(value: serde_json::Value) -> Parameters<EditNote> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    /// The transaction fixture shared with desktop and web: its two patches
+    /// must write the same bytes through edit_note.
+    fn transaction_fixture() -> serde_json::Value {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pkm-core/tests/fixtures/transaction/two-unit.json"
+        );
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn edit_note_applies_the_transaction_fixture_as_one_write() {
+        let fixture = transaction_fixture();
+        let path = fixture["path"].as_str().unwrap();
+        let source = fixture["source"].as_str().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Transactions")).unwrap();
+        fs_write(&root.path().join(path), source);
+        let server = server(root.path(), true);
+        let patches: Vec<serde_json::Value> = fixture["patches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|patch| {
+                json!({
+                    "start_byte": patch["startByte"],
+                    "end_byte": patch["endByte"],
+                    "replacement": patch["replacement"],
+                })
+            })
+            .collect();
+        let result = server
+            .edit_note(edit_request(json!({
+                "path": path,
+                "expected_revision": Revision::of(source.as_bytes()).to_string(),
+                "patches": patches,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+
+        let bytes = std::fs::read(root.path().join(path)).unwrap();
+        assert_eq!(bytes, fixture["expected"].as_str().unwrap().as_bytes());
+        let digest: String = <sha2::Sha256 as sha2::Digest>::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(digest, fixture["expectedSha256"].as_str().unwrap());
+    }
+
+    #[tokio::test]
+    async fn edit_note_refuses_bad_patches_and_forms_without_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let text = "# Note\n\nAlpha beta.\n";
+        fs_write(&root.path().join("Note.md"), text);
+        let server = server(root.path(), true);
+        let revision = Revision::of(text.as_bytes()).to_string();
+
+        let overlap = server
+            .edit_note(edit_request(json!({
+                "path": "Note.md", "expected_revision": revision,
+                "patches": [
+                    {"start_byte": 2, "end_byte": 6, "replacement": "x"},
+                    {"start_byte": 4, "end_byte": 8, "replacement": "y"},
+                ],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(overlap.is_error, Some(true));
+        assert_eq!(
+            overlap.structured_content.unwrap()["error"],
+            "overlapping_patches"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            text
+        );
+
+        let bad_requests = [
+            json!({"start_byte": 0, "end_byte": 1, "replacement": "x", "patches": []}),
+            json!({"patches": []}),
+            json!({"patches": [{"start_byte": 0, "end_byte": 1, "replacement": "x"}], "start_byte": 0}),
+            json!({"start_byte": 0, "end_byte": 1}),
+            json!({}),
+        ];
+        for extra in bad_requests {
+            let mut request = json!({"path": "Note.md", "expected_revision": revision});
+            for (key, value) in extra.as_object().unwrap() {
+                request[key] = value.clone();
+            }
+            let result = server
+                .edit_note(edit_request(request.clone()))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(true), "{request}");
+            assert_eq!(
+                result.structured_content.unwrap()["error"],
+                "invalid_request",
+                "{request}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            text
+        );
+
+        let stale = server
+            .edit_note(edit_request(json!({
+                "path": "Note.md",
+                "expected_revision": Revision::of(b"other").to_string(),
+                "patches": [{"start_byte": 0, "end_byte": 1, "replacement": "x"}],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(stale.structured_content.unwrap()["error"], "conflict");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            text
+        );
+
+        // The single range is a one-element patch list: "#" becomes "x".
+        let changed = server
+            .edit_note(edit_request(json!({
+                "path": "Note.md", "expected_revision": revision,
+                "start_byte": 0, "end_byte": 1, "replacement": "x",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(changed.is_error, Some(true), "{changed:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            "x Note\n\nAlpha beta.\n"
+        );
     }
 
     #[tokio::test]

@@ -113,7 +113,7 @@ async function writeChanges(host: NoteHost, note: Snapshot, changes: CanvasChang
     const patch = await host.planCanvasChanges(latest.source, changes);
     if (!patch) return latest;
     try {
-      return await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
+      return await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
     } catch (error) {
       if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
       latest = await host.readNote(latest.path);

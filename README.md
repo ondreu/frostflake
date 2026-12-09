@@ -27,7 +27,7 @@ Last updated: December 7, 2026.
 | Editing core (units, revisions, byte patches) | `crates/pkm-core` | Operational | Shared by every client, also as WASM |
 | Vault files (durable writes, batches, recovery, moves) | `crates/pkm-vault-fs` | Operational | Moves update links; Linux recovery verified |
 | Syntax tree, phase A (lossless parser) | `crates/pkm-syntax`, `third_party/comrak` | Testing | Comrak 1.3.0 with a narrow patch; A2 done: fuzzed, benchmarked, background parsing; not yet consumed |
-| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | In progress (85%) | Old preview parsers removed; windowed incremental reparse done; the Tiptap contract next; 9–15 builder days |
+| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | In progress (88%) | Old preview parsers removed; windowed reparse and editor transactions (patch lists through one atomic `editNote`) done; reference-machine latency run and Tiptap node views next |
 | Search and retrieval (BM25 + dense hybrid) | `crates/pkm-retrieval` | Operational | Desktop and MCP; RAG evaluation set kept separate |
 | Nested tags (shared matching, tag tree, subtree rename) | `crates/pkm-retrieval/src/tags.rs`, `crates/pkm-vault-fs`, `crates/pkm-mcp` | Testing | Core, MCP (`list_tags`, `rename_tag`, `tag_match`), desktop command, and WASM export; Obsidian tag characters including emoji, keycaps, and NFC-normalized marks ([design](docs/tags.md)); the tag panel waits for the UI pass |
 | Bases (views over note properties) | `crates/pkm-retrieval/src/bases.rs` | Testing | Table, list, cards; formulas and functions |

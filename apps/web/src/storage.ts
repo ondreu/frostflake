@@ -2,15 +2,15 @@
 // shared core decides whether an edit applies to the current revision.
 
 import type { Core, EditResult } from "./core.ts";
+import type { Patch } from "../../../packages/ui/src/units.ts";
 
 export type StoredNote = { path: string; bytes: Uint8Array; revision: string };
 
+/** Every patch applies or none does, against `expectedRevision`. */
 export type EditRequest = {
   path: string;
   expectedRevision: string;
-  startByte: number;
-  endByte: number;
-  replacement: string;
+  patches: Patch[];
 };
 
 export interface NoteStore {
@@ -198,8 +198,8 @@ export class OpfsStore implements NoteStore {
   edit(request: EditRequest): Promise<EditResult> {
     return this.lock(request.path, async () => {
       const current = await this.readUnlocked(request.path);
-      const result = this.core.applyEdit(
-        current.bytes, request.expectedRevision, request.startByte, request.endByte, request.replacement,
+      const result = this.core.applyPatches(
+        current.bytes, request.expectedRevision, request.patches,
       );
       if (result.ok) await this.writeUnlocked(request.path, result.bytes);
       return result;
@@ -337,9 +337,9 @@ export class IndexedDbStore implements NoteStore {
       const get = store.get(request.path);
       get.onsuccess = () => {
         if (!(get.result instanceof ArrayBuffer)) return fail(new Error(`Note not found: ${request.path}`));
-        const result = this.core.applyEdit(
+        const result = this.core.applyPatches(
           new Uint8Array(get.result as ArrayBuffer),
-          request.expectedRevision, request.startByte, request.endByte, request.replacement,
+          request.expectedRevision, request.patches,
         );
         if (result.ok) store.put(result.bytes.slice().buffer, request.path);
         done(result);

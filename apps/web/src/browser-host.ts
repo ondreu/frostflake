@@ -7,6 +7,7 @@ const messages = {
   invalid_range: "The selection must start and end at character boundaries.",
   invalid_utf8: "The note is not valid UTF-8.",
   invalid_revision: "The revision is malformed.",
+  overlapping_patches: "The edits overlap, so none was saved.",
 };
 
 /** One worker per page; created on the first syntax request. */
@@ -100,10 +101,10 @@ export function browserHost(
         throw failed("not_found", `The note could not be read: ${describe(error)}`);
       }
     },
-    async editNote({ path, revision, startByte, endByte, replacement }) {
+    async editNote({ path, revision, patches }) {
       let result;
       try {
-        result = await store.edit({ path, expectedRevision: revision, startByte, endByte, replacement });
+        result = await store.edit({ path, expectedRevision: revision, patches });
       } catch (error) {
         throw failed("storage_failed", `The browser could not save the note. The draft is kept. ${describe(error)}`);
       }
@@ -116,6 +117,9 @@ export function browserHost(
     },
     async blocks(source) {
       return core.blocks(source);
+    },
+    async planTransaction(source, steps) {
+      return core.planTransaction(source, steps);
     },
     syntax(source, start, end, maxBytes) {
       syntaxReader ??= new SyntaxWorker();
