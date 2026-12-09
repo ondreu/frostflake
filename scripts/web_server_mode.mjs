@@ -23,6 +23,8 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+// PKM_BROWSER=firefox or webkit runs the same scenarios in another engine.
+const browserName = process.env.PKM_BROWSER ?? "chromium";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bin = resolve(process.argv[2] ?? "target/debug");
 const dist = join(root, "apps/web/dist");
@@ -166,9 +168,10 @@ await writeFile(join(laptop, "Gallery.md"),
   `# Gallery\n\n![[dot.gif]]\n\n![[map.png]]\n\n<iframe src="${embedUrl}" title="Synthetic embed"></iframe>\n`);
 laptopSync();
 
-const browser = await playwright.chromium.launch();
+const browser = await playwright[browserName].launch();
 const context = await browser.newContext();
-await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+// Only Chromium knows the clipboard permissions; the scenarios do not read the clipboard.
+if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
 const consoleText = [];
 const syncRequests = [];
 const blobGets = () => syncRequests.filter((request) => request.startsWith("GET ") && request.includes("/blobs/")).length;
@@ -281,17 +284,24 @@ async function violations(page) {
 /** Every browser storage API of the origin, read on a page without the guard. */
 async function scanOrigin(page) {
   await page.goto(`${origin}/signed-out.html`);
-  return page.evaluate(async () => {
+  return page.evaluate(async (browserName) => {
     const found = [];
     for (let index = 0; index < localStorage.length; index += 1) found.push(`localStorage ${localStorage.key(index)}`);
     for (let index = 0; index < sessionStorage.length; index += 1) found.push(`sessionStorage ${sessionStorage.key(index)}`);
     for (const info of await indexedDB.databases()) found.push(`IndexedDB ${info.name}`);
-    const opfs = await navigator.storage.getDirectory();
-    for await (const name of opfs.keys()) found.push(`OPFS ${name}`);
+    // WebKit under Playwright on Linux fails getDirectory() with a transient
+    // error even on an empty origin, so OPFS is reported as unverified there.
+    try {
+      const opfs = await navigator.storage.getDirectory();
+      for await (const name of opfs.keys()) found.push(`OPFS ${name}`);
+    } catch (error) {
+      if (browserName !== "webkit") throw error;
+      console.log(`OPFS not verified in WebKit: ${error.message}`);
+    }
     for (const name of await caches.keys()) found.push(`Cache Storage ${name}`);
     for (const registration of await navigator.serviceWorker.getRegistrations()) found.push(`service worker ${registration.scope}`);
     return found;
-  });
+  }, browserName);
 }
 
 let failed = true;

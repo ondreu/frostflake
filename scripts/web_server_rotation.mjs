@@ -31,6 +31,8 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+// PKM_BROWSER=firefox or webkit runs the same scenarios in another engine.
+const browserName = process.env.PKM_BROWSER ?? "chromium";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bin = resolve(process.argv[2] ?? "target/debug");
 const dist = join(root, "apps/web/dist");
@@ -112,7 +114,7 @@ let scenarioDone = false;
 
 try {
   // The durable browser: a persistent profile, as a real browser has, with the normal app.
-  const durableBrowser = await playwright.chromium.launchPersistentContext(join(workspace, "durable-profile"));
+  const durableBrowser = await playwright[browserName].launchPersistentContext(join(workspace, "durable-profile"));
   browserContexts.push(durableBrowser);
   // The test hook only shortens the spacing between fresh rotations (see sync.ts rotationTiming).
   const durable = await durableBrowser.newPage();
@@ -203,7 +205,7 @@ try {
 
   // A web session: approved by the laptop's add-session, in its own browser context.
   // A separate browser, so the session shares no storage with the durable device.
-  const sessionApp = await playwright.chromium.launch();
+  const sessionApp = await playwright[browserName].launch();
   browserContexts.push(sessionApp);
   const sessionBrowser = await sessionApp.newContext();
   browserContexts.push(sessionBrowser);

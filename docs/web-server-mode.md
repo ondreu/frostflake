@@ -987,8 +987,15 @@ The pre-lazy attachment baseline remains unmeasured.
 ### Blocked
 - **Semantic search warm-up** (decision 3 of December 8) is not built; full-
   text search is.
-- **Browsers:** only Chromium ran here. Firefox and WebKit runs of
-  `web_server_mode.mjs` are needed (decision 9 of December 8).
+- **Browsers (December 9):** Firefox 159.0 and WebKit 27.2 passed every
+  scenario of `web_server_mode.mjs` and `web_server_rotation.mjs` on the
+  Bazzite desktop (Iris, `2cad6ec`, `PKM_BROWSER=firefox|webkit`), including
+  logout with `Clear-Site-Data`, bfcache back-navigation without the vault,
+  and lazy attachments. One gap: WebKit under Playwright on Linux fails
+  `navigator.storage.getDirectory()` with a transient error even on an
+  empty origin, so OPFS emptiness after logout is unverified there; every
+  other storage API was empty. Real Safari on macOS or iOS is out of scope
+  (no Apple hardware).
 - **Native devices ignore `Retry-After`** on `429 epoch_rate_limited` and
   retry on their own backoff (the web honors it since part 2). Harmless (the
   server refuses early publishes) but noisier; a small change in
