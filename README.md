@@ -27,7 +27,7 @@ Last updated: December 7, 2026.
 | Editing core (units, revisions, byte patches) | `crates/pkm-core` | Operational | Shared by every client, also as WASM |
 | Vault files (durable writes, batches, recovery, moves) | `crates/pkm-vault-fs` | Operational | Moves update links; Linux recovery verified |
 | Syntax tree, phase A (lossless parser) | `crates/pkm-syntax`, `third_party/comrak` | Testing | Comrak 1.3.0 with a narrow patch; A2 done: fuzzed, benchmarked, background parsing; not yet consumed |
-| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | In progress (85%) | Old preview parsers removed; incremental reparse and the Tiptap contract next; 9–15 builder days |
+| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | In progress (85%) | Old preview parsers removed; windowed incremental reparse done; the Tiptap contract next; 9–15 builder days |
 | Search and retrieval (BM25 + dense hybrid) | `crates/pkm-retrieval` | Operational | Desktop and MCP; RAG evaluation set kept separate |
 | Nested tags (shared matching, tag tree, subtree rename) | `crates/pkm-retrieval/src/tags.rs`, `crates/pkm-vault-fs`, `crates/pkm-mcp` | Testing | Core, MCP (`list_tags`, `rename_tag`, `tag_match`), desktop command, and WASM export ([design](docs/tags.md)); the tag panel waits for the UI pass |
 | Bases (views over note properties) | `crates/pkm-retrieval/src/bases.rs` | Testing | Table, list, cards; formulas and functions |
@@ -53,8 +53,8 @@ Last updated: December 7, 2026.
 
 | Part | Where | Status | Notes |
 | --- | --- | --- | --- |
-| Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs; key epochs and wrapped keys; X25519 wrapping registration, client keyrings, rotation job and desktop trigger (2b cleanup next) |
-| Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, `pkm-sync-setup`, desktop | In progress (92%) | Native, desktop, and web setup worker/host done; the shared web recovery kit is bound; the browser setup test and existing-kit entry are next; Android and bridge later |
+| Sync server and client engine | `crates/pkm-sync*` | Testing | Encrypted; attachments, rewinds, power-cut runs; key epochs and wrapped keys; X25519 wrapping registration, client keyrings, rotation job and desktop trigger; recovery-kit wraps for every epoch, web multi-epoch read and write (2b cleanup next: old-blob GC, rate limit) |
+| Server pairing (setup code, join link, devices) | `crates/pkm-pairing`, `pkm-sync-server`, `pkm-sync-setup`, desktop | In progress (95%) | Native, desktop, and web setup worker/host done; the shared web recovery kit is bound; the browser setup check passes end to end; the existing-kit entry comes with the UI pass; Android and bridge later |
 | Device-to-device sync (mesh) | `crates/pkm-mesh*` | Testing | Signed membership, recovery kit, desktop setup |
 | Self-hosting guide | `docs/self-hosting.md` | Testing | Commands verified; image and Compose with Caddy pass in CI since 6e843dd; a run on the NAS as a self-hoster is pending |
 
