@@ -248,7 +248,9 @@ fn canvas_cards_follow_a_moved_note_and_keep_their_subpath() {
     let fixture = fixture();
     let vault = open(&fixture);
     let before = snapshot(fixture.root.path());
-    let to = "Archive/Spill \"kit\".md";
+    // A name with a double quote is not portable (Windows forbids it), so
+    // a move to it is refused; this move uses a plain name instead.
+    let to = "Archive/Spill kit.md";
 
     let item = previewed_move(&vault, "Research/Spills.md", SPILLS, to);
     let replacements: Vec<_> = updates_of(&item)
@@ -258,14 +260,14 @@ fn canvas_cards_follow_a_moved_note_and_keep_their_subpath() {
     assert_eq!(
         replacements,
         [
-            ("Daily/2026-12-07.md".into(), "Spill \"kit\"".into()),
+            ("Daily/2026-12-07.md".into(), "Spill kit".into()),
             (
                 "Maps/Plant.canvas".into(),
-                r#""Archive/Spill \"kit\".md""#.into()
+                r#""Archive/Spill kit.md""#.into()
             ),
             (
                 "Maps/Tabbed.canvas".into(),
-                r#""Archive/Spill \"kit\".md""#.into()
+                r#""Archive/Spill kit.md""#.into()
             ),
         ]
     );
@@ -276,15 +278,15 @@ fn canvas_cards_follow_a_moved_note_and_keep_their_subpath() {
     expected.insert(
         "Daily/2026-12-07.md".into(),
         DAILY
-            .replace("[[Spills#Steps]]", "[[Spill \"kit\"#Steps]]")
+            .replace("[[Spills#Steps]]", "[[Spill kit#Steps]]")
             .into_bytes(),
     );
-    // The value is JSON-escaped; the subpath and every other byte stay.
+    // The subpath and every other byte stay.
     let card = |canvas: &str| {
         canvas
             .replace(
                 "\"file\":\"Research/Spills.md\",\"subpath\":\"#Steps\"",
-                "\"file\":\"Archive/Spill \\\"kit\\\".md\",\"subpath\":\"#Steps\"",
+                "\"file\":\"Archive/Spill kit.md\",\"subpath\":\"#Steps\"",
             )
             .into_bytes()
     };

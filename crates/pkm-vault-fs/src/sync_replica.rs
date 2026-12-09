@@ -468,6 +468,13 @@ impl Vault {
 
 /// A path sync may use: names that are UTF-8 and not hidden, all the way.
 pub(crate) fn valid_sync_path(path: &str) -> Result<(), VaultError> {
+    // Windows only: a name such as `note.md:x` would write an alternate data
+    // stream, and a drive-relative or UNC name would leave the vault. Other
+    // platforms keep syncing such names; the sync engine decides about them.
+    #[cfg(windows)]
+    if pkm_core::portable::check_relative_path(path).is_err() {
+        return Err(VaultError::InvalidNotePath);
+    }
     let path = Path::new(path);
     let valid = path.components().next().is_some()
         && path.components().all(|component| {

@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
@@ -1016,6 +1016,22 @@ impl Vault {
                 .plan_tag_rename(item, from, to)
                 .map(Prepared::RenameTag);
         }
+        // A new name must be portable on every platform the vault may sync
+        // to. Edits of existing notes are not checked here: a file made on
+        // Linux may already carry such a name.
+        match &item.operation {
+            BatchOperation::Create { .. }
+                if pkm_core::portable::check_relative_path(&item.path).is_err() =>
+            {
+                return Err(item.rejected("unportable_path", None, None));
+            }
+            BatchOperation::Move { new_path, .. }
+                if pkm_core::portable::check_relative_path(new_path).is_err() =>
+            {
+                return Err(item.rejected("unportable_path", None, None));
+            }
+            _ => {}
+        }
         let path = Path::new(&item.path);
         self.check_write(path)
             .map_err(|error| item.failure(error))?;
@@ -1074,6 +1090,13 @@ impl Vault {
                     // Name a related note only when this client may read it.
                     let visible = self.access.can_read(&related.path).then_some(related.path);
                     return Err(item.rejected(related.reason, None, visible));
+                }
+                if let Some(related) = self
+                    .case_collision(path, None)
+                    .map_err(|error| item.failure(error))?
+                {
+                    let visible = self.access.can_read(&related).then_some(related);
+                    return Err(item.rejected("case_collision", None, visible));
                 }
                 if planned_exists(&item.path) {
                     return Err(item.rejected("exists", None, Some(item.path.clone())));
@@ -1273,6 +1296,54 @@ impl Vault {
 
     fn equivalent_path(&self, name: &OsStr) -> Result<Option<Related>, VaultError> {
         self.equivalent_path_except(name, None)
+    }
+
+    /// The path of an entry in the folder of `path` whose name equals the
+    /// file name of `path` up to case and Unicode form, other than `except`.
+    /// On Windows and macOS two such names are one file, so a batch never
+    /// creates or moves into one. A folder that does not exist holds no entry.
+    pub(crate) fn case_collision(
+        &self,
+        path: &Path,
+        except: Option<&str>,
+    ) -> Result<Option<String>, VaultError> {
+        let name = path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .ok_or(VaultError::InvalidNotePath)?;
+        let key = pkm_core::paths::path_key(name);
+        let mut components: Vec<&OsStr> = Vec::new();
+        for component in path.parent().unwrap_or(Path::new("")).components() {
+            match component {
+                std::path::Component::Normal(folder) => components.push(folder),
+                _ => return Err(VaultError::InvalidNotePath),
+            }
+        }
+        let mut directory = self.root.try_clone()?;
+        let mut prefix = String::new();
+        for folder in components {
+            match directory.open_dir_nofollow(folder) {
+                Ok(next) => directory = next,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error.into()),
+            }
+            prefix.push_str(folder.to_str().ok_or(VaultError::InvalidNotePath)?);
+            prefix.push('/');
+        }
+        for entry in directory.entries()? {
+            let entry = entry?;
+            let Some(entry_name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if pkm_core::paths::path_key(&entry_name) != key {
+                continue;
+            }
+            let related = format!("{prefix}{entry_name}");
+            if except != Some(related.as_str()) {
+                return Ok(Some(related));
+            }
+        }
+        Ok(None)
     }
 
     /// Like `equivalent_path`, ignoring the file at `except` (a file being
@@ -2086,6 +2157,145 @@ mod tests {
                 .join("Meetings/2020/2020-01-02 Review.md")
                 .is_file()
         );
+        Ok(())
+    }
+
+    fn single_item(path: &str, operation: BatchOperation) -> BatchRequest {
+        BatchRequest {
+            now: None,
+            time_zone: None,
+            batch_id: "portable".into(),
+            reason: None,
+            items: vec![BatchItem {
+                item_id: "item".into(),
+                path: path.into(),
+                operation,
+            }],
+        }
+    }
+
+    fn rejected_reason(vault: &Vault, request: &BatchRequest) -> String {
+        let preview = serde_json::to_value(vault.preview_batch(request).unwrap()).unwrap();
+        assert_eq!(preview["items"][0]["status"], "rejected", "{preview}");
+        preview["items"][0]["reason"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn creates_with_unportable_names_are_rejected_before_any_write()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("Notes"))?;
+        let vault = Vault::open(root.path())?;
+        for path in [
+            "Notes/CON.md",
+            "Notes/nul.md",
+            "Notes/Plan.md:stream",
+            "C:x.md",
+            "//server/share/x.md",
+            "Notes/Plan.md.",
+            "Notes/a<b.md",
+            "Notes/a\\b.md",
+        ] {
+            let request = single_item(
+                path,
+                BatchOperation::Create {
+                    create_folders: true,
+                    source: "Body\n".into(),
+                },
+            );
+            assert_eq!(
+                rejected_reason(&vault, &request),
+                "unportable_path",
+                "{path}"
+            );
+        }
+        assert_eq!(fs::read_dir(root.path().join("Notes"))?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_create_beside_a_folder_of_the_same_name_is_a_case_collision()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join("Notes/plan.md"))?;
+        let vault = Vault::open(root.path())?;
+        // Equivalent files are refused by the vault-wide check; a folder of
+        // the same name is not a file, so only the folder check sees it.
+        let request = single_item(
+            "Notes/Plan.md",
+            BatchOperation::Create {
+                create_folders: false,
+                source: "Body\n".into(),
+            },
+        );
+        assert_eq!(rejected_reason(&vault, &request), "case_collision");
+        assert!(!root.path().join("Notes/Plan.md").exists());
+        assert!(root.path().join("Notes/plan.md").is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn a_move_to_a_case_variant_of_a_file_in_its_folder_is_rejected()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join("A"))?;
+        fs::create_dir_all(root.path().join("B"))?;
+        let a_text = "# Moved\n";
+        let b_text = "# Target\n";
+        fs::write(root.path().join("A/Note.md"), a_text)?;
+        fs::write(root.path().join("B/note.md"), b_text)?;
+        // On a case-insensitive file system `B/Note.md` is the existing
+        // `B/note.md`, so the move would hit the `exists` check instead; the
+        // fixture then does not test this rule.
+        if root.path().join("B/Note.md").exists() {
+            return Ok(());
+        }
+        let vault = Vault::open(root.path())?;
+        let revision = vault.read_note("A/Note.md")?.revision().to_string();
+        let request = single_item(
+            "A/Note.md",
+            BatchOperation::Move {
+                expected_revision: revision,
+                new_path: "B/Note.md".into(),
+                link_updates: vec![],
+            },
+        );
+        assert_eq!(rejected_reason(&vault, &request), "case_collision");
+        assert_eq!(fs::read(root.path().join("A/Note.md"))?, a_text.as_bytes());
+        assert_eq!(fs::read(root.path().join("B/note.md"))?, b_text.as_bytes());
+        Ok(())
+    }
+
+    #[test]
+    fn a_move_to_an_unportable_name_is_rejected_and_a_case_rename_is_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join("A"))?;
+        let text = "# Note\n";
+        fs::write(root.path().join("A/Note.md"), text)?;
+        let vault = Vault::open(root.path())?;
+        let revision = vault.read_note("A/Note.md")?.revision().to_string();
+        let to_reserved = single_item(
+            "A/Note.md",
+            BatchOperation::Move {
+                expected_revision: revision.clone(),
+                new_path: "A/CON.md".into(),
+                link_updates: vec![],
+            },
+        );
+        assert_eq!(rejected_reason(&vault, &to_reserved), "unportable_path");
+        // Renaming only the case of the moved file itself is no collision.
+        let to_case = single_item(
+            "A/Note.md",
+            BatchOperation::Move {
+                expected_revision: revision,
+                new_path: "A/note.md".into(),
+                link_updates: vec![],
+            },
+        );
+        let preview = serde_json::to_value(vault.preview_batch(&to_case)?)?;
+        assert_ne!(preview["items"][0]["reason"], "case_collision", "{preview}");
+        assert_eq!(fs::read(root.path().join("A/Note.md"))?, text.as_bytes());
         Ok(())
     }
 }

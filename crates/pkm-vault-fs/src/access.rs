@@ -16,13 +16,20 @@ pub struct FolderScope {
     folders: Vec<Vec<String>>,
 }
 
+/// The components of a vault path, NFC-normalized, or `None` when the path
+/// is not one a client may name: it is hidden, holds a backslash or a colon
+/// (Windows alternate streams and drives), or has a segment that is not
+/// portable (a reserved device name, a trailing dot, and so on).
 fn components(path: &str) -> Option<Vec<String>> {
+    if path.contains(['\\', ':']) {
+        return None;
+    }
     let mut parts = Vec::new();
     for component in Path::new(path).components() {
         match component {
             Component::Normal(part) => {
                 let part = part.to_str()?;
-                if part.starts_with('.') {
+                if part.starts_with('.') || pkm_core::portable::check_segment(part).is_err() {
                     return None;
                 }
                 parts.push(part.nfc().collect());
@@ -40,7 +47,8 @@ fn starts_with(path: &[String], folder: &[String]) -> bool {
 
 impl FolderScope {
     /// Parses vault-relative folders such as `Projects/Alpha`. Rejects
-    /// absolute paths, `..`, and hidden folders.
+    /// absolute paths, `..`, hidden folders, and folders that are not
+    /// portable (see `pkm_core::portable`). The empty folder is the whole vault.
     pub fn new<S: AsRef<str>>(folders: &[S]) -> Result<Self, VaultError> {
         if folders.is_empty() {
             return Err(VaultError::InvalidScope);
@@ -49,6 +57,9 @@ impl FolderScope {
         for folder in folders {
             let folder = folder.as_ref().trim_end_matches('/');
             if folder.starts_with('/') {
+                return Err(VaultError::InvalidScope);
+            }
+            if !folder.is_empty() && pkm_core::portable::check_relative_path(folder).is_err() {
                 return Err(VaultError::InvalidScope);
             }
             parsed.push(components(folder).ok_or(VaultError::InvalidScope)?);
@@ -179,5 +190,37 @@ mod tests {
         let wide = FolderScope::new(&["Projects"]).unwrap();
         assert!(wide.covers(&FolderScope::new(&["Projects/Alpha/Notes"]).unwrap()));
         assert!(!scope.covers(&wide));
+    }
+
+    #[test]
+    fn scope_folders_must_be_portable() {
+        for bad in [
+            "CON",
+            "Projects/aux",
+            "a:b",
+            "C:foo",
+            "C:/foo",
+            "//srv/share",
+            "\\\\srv\\share",
+            "x.",
+            "x ",
+            "a\\b",
+        ] {
+            assert!(
+                matches!(FolderScope::new(&[bad]), Err(VaultError::InvalidScope)),
+                "{bad} accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn unportable_paths_are_outside_every_scope() {
+        let whole = FolderScope::new(&[""]).unwrap();
+        for path in ["Projects/CON.md", "nul.md", "a.md:stream", "C:x.md"] {
+            assert!(!whole.contains(path), "{path} contained");
+        }
+        assert!(whole.contains("Projects/Plan.md"));
+        assert!(!whole.may_enter("Projects/CON"));
+        assert!(whole.may_enter("Projects"));
     }
 }
