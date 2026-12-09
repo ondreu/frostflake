@@ -6,6 +6,15 @@ import { IndexedDbSyncState, OpfsSyncState, localRunner, syncHost, type SyncLoca
 
 // Sync reads and writes exact bytes; it never edits through the core.
 const noCore: Core = {
+  dailyPath() {
+    throw new Error("the sync worker does not create notes");
+  },
+  dailyPlan() {
+    throw new Error("the sync worker does not create notes");
+  },
+  dailyDates() {
+    throw new Error("the sync worker does not list daily notes");
+  },
   revision() {
     throw new Error("the sync worker does not edit notes");
   },

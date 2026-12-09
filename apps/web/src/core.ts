@@ -74,7 +74,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
+import type { DailySettings, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
 
 /** How the apps open a vault file: defined once in the shared UI (host.ts). */
 export type { FileKind };
