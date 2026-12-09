@@ -187,7 +187,11 @@ A `windows` job in `.github/workflows/check.yml` runs on `windows-latest`
 `core.autocrlf false` so fixtures keep their bytes, and a 15-minute limit.
 It is the first real-Windows run of the durable-write tests (including the
 alternate data stream copy and the lock test Wine cannot run). Its result on
-this branch is recorded in `docs/verification.md`.
+this branch is recorded in `docs/verification.md`: the first run (`812c0af`)
+found the audit-log lock failure above; after the fix (`803b5f3`) it passed
+in 12 minutes on a cold cache (251 passed, 0 failed), so with a warm cache it
+stays well under the 15-minute limit. `pkm-mesh-native` and the desktop are
+not in the job, to keep it under that limit.
 
 ## Checklist for a real Windows VM (Iris)
 

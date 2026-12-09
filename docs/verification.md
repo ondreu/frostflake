@@ -15,7 +15,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | --- | --- | --- |
 | Format, Clippy | `cargo fmt --check`, `cargo clippy -D warnings` | Style and lints |
 | Unit and integration tests | `cargo test --workspace` | Core edits and byte preservation, merge, sync engine (including server rewinds, lost pushes, and the size limit), sync store, vault writes, scopes, audit, batches, recovery, search |
-| WASM, Windows | `cargo check` for `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu` | Web and Windows builds keep compiling |
+| WASM, Windows | `cargo check` for `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu`; CI job `windows` (`windows-latest`, NTFS) runs `cargo test -p pkm-core -p pkm-vault-fs -p pkm-mcp` | Web and Windows builds keep compiling; durable writes, locks, sharing retries, and path rules on real Windows |
 | MCP smoke | `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Read-only mode, saves, external edits, batches and replay, moves, scopes and audit, recovery review |
 | MCP over HTTP | `scripts/smoke_mcp_http.py` | Tokens, Host and Origin checks, sessions, per-client scopes |
 | Crash points | `scripts/crash_mcp.py` | Process aborts at 9 points of a write; old-or-new bytes, `--check`, replay |
@@ -933,6 +933,24 @@ to be accepted.
 
 The web module measured 2,184,866 raw and 523,474 Brotli bytes in
 `scripts/web_checks.sh`, under the 530,000 cap; the browser checks passed.
+
+## Windows durability (December 9, 2026)
+
+Branch `claude/windows-durability`; design, audit, and the Iris checklist
+in [docs/windows.md](windows.md).
+
+| Check | Result |
+| --- | --- |
+| `scripts/check.sh` | Passed on `812c0af`, `803b5f3`, `db314cc`, and the commit that adds this section (exit 0). |
+| `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | Passed on `812c0af` (exit 0, `pkm_web.wasm` 510,876 Brotli bytes) and on the commit that adds this section. |
+| Wine 9.0, `x86_64-pc-windows-gnu` | All workspace crates except `pkm-mesh-iroh` (mingw cannot link it) pass; one failure is a Wine `LockFileEx` bug (`a_held_lock_skips_persistence_without_blocking`), which passes on real Windows. Per-crate table in `docs/windows.md`. |
+| CI `windows` job | `812c0af`: failed, 5 `move_files` tests rejected with `audit_unavailable` (an append-only audit-log handle cannot be locked on Windows; Wine passed it). `803b5f3` (fix): passed in 12 minutes on a cold cache, 251 passed, 0 failed, 2 ignored benchmarks, including `windows::tests` and the lock test. All other jobs (check, web, desktop, docker) green on both runs. |
+| Linux recovery | `scripts/check.sh` runs the recovery-state MCP smoke and crash points (`PKM_TEST_RECOVERY_STATE` flow); unchanged and passing. The Linux code paths are unchanged apart from `drop` of read handles before a replace. |
+
+Not run: any check on a Windows machine by hand, power cuts on NTFS, FAT or
+exFAT volumes, ReFS, antivirus holding files, and `pkm-mesh-native` on
+Windows (its state-log fix ran only under Wine). These are the Iris
+checklist.
 
 ## Self-hosting on the NAS
 
