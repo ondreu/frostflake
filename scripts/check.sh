@@ -24,6 +24,12 @@ for manifest in apps/desktop/src-tauri/Cargo.toml crates/pkm-syntax/harness/Carg
   crates/pkm-syntax/harness/fuzz/Cargo.toml crates/pkm-syntax/spike/Cargo.toml; do
   cargo metadata --locked --format-version 1 --manifest-path "$manifest" >/dev/null
 done
+
+step "syntax fixture catalogs"
+# CI runs the whole syntax harness with fetched specs; the catalog check needs
+# no specs and catches a duplicate fixture id before the push (December 9).
+cargo test --locked -q --manifest-path crates/pkm-syntax/harness/Cargo.toml \
+  --test harness fixture_and_agreement_catalogs_are_usable
 # The sync server image builds from the files .dockerignore lets through
 # (lines starting with "!"); the workspace must resolve from those alone, so a
 # path dependency outside them (such as third_party/comrak) fails here too.
