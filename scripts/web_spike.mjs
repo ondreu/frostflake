@@ -1330,7 +1330,7 @@ async function scenario(kind, url, workspace) {
     [DAILY, "Research/Café sources.md"]);
   assert.equal(await graphView.locator("svg.graph line").count(), 1);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
-  await graphView.getByText("8 notes").waitFor();
+  await graphView.getByText("9 notes").waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   assert.equal(await graphView.count(), 0);
