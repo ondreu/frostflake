@@ -226,6 +226,7 @@ dependencies = [
  "comrak",
  "serde",
  "serde_json",
+ "unicode-normalization",
  "yaml-rust2",
 ]
 
