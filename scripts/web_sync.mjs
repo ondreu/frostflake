@@ -221,12 +221,19 @@ try {
     // earlier round could finish first and its file reads would be counted
     // as this idle round's.
     while (sync.current().state !== "idle") await sleep(25);
-    const rounds = sync.current().rounds;
-    sync.notifyWrite();
-    while (sync.current().rounds === rounds || sync.current().state !== "idle") {
-      await sleep(25);
-    }
-    return sync.current();
+    // A file written within a few milliseconds of a listing is deliberately
+    // not cached, so the round after it reads that file once (seen on a slow
+    // CI runner, December 9). Settle with one round, then measure the next.
+    const once = async () => {
+      const rounds = sync.current().rounds;
+      sync.notifyWrite();
+      while (sync.current().rounds === rounds || sync.current().state !== "idle") {
+        await sleep(25);
+      }
+      return sync.current();
+    };
+    await once();
+    return once();
   });
   // IndexedDB has no per-file modification time to cache revisions by, so
   // its idle rounds reread files; OPFS still proves the zero-read cache.
