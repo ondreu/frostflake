@@ -207,3 +207,17 @@ One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
 5. Objects (settings, templates, bases).
 6. Mobile dock and toolbar states.
 7. Agent chat over MCP.
+
+## Fidelity backlog
+
+User decision, December 9: usable UI first, refinement later. After the
+feature slices land, each screen gets one pass against the prototypes with
+side-by-side screenshots. Known gaps so far:
+
+- Phone: pill shapes differ from `mobile.html`; Home lacks the Files / Tags /
+  Objects switch and the folder controls; some buttons and the toolbar are
+  too large.
+- Shared: control sizes and pill radii across the phone dock, toolbar and
+  pills (fix once in the shared styles).
+- Placeholders: controls whose feature is not built yet appear disabled so
+  the layout matches the draft.
