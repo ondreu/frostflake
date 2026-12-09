@@ -52,6 +52,21 @@ jobs:
           cargo build --locked --release -p pkm-web --example syntax_probe
           node crates/pkm-syntax/harness/wasm-parity.mjs target/release/examples/syntax_probe target/wasm32-unknown-unknown/wasm/pkm_web.wasm
 
+  windows:
+    # Core, vault, and MCP tests on a real Windows runner (NTFS): durable
+    # writes, sharing violations, alternate data streams, path rules. See
+    # docs/windows.md; keep it under 15 minutes.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      # Keep fixture bytes (LF, CRLF, BOM) exactly as committed.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Core, vault, and MCP tests
+        run: cargo test --locked -p pkm-core -p pkm-vault-fs -p pkm-mcp
+
   docker:
     # The self-hosting image and Compose file (scripts/docker_sync_server.py).
     runs-on: ubuntu-24.04
