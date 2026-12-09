@@ -158,20 +158,76 @@ body.col-resize, body.col-resize * { cursor: col-resize !important; user-select:
   .phone-icon .back-icon { transform: rotate(180deg); }
   .phone-shell .pill-status { min-height: 44px; }
   .phone-main { flex: 1; min-height: 0; display: flex; }
-  .phone-list, .phone-doc, .phone-panel {
+  .app.phone-shell { position: relative; }
+  .phone-list, .phone-doc, .phone-panel, .phone-tab {
     flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--panel);
   }
-  .phone-list { padding: 10px 10px 84px; }
-  .phone-list .side-foot { position: sticky; bottom: 0; padding-top: 8px; background: linear-gradient(to top, var(--panel) 78%, transparent); }
-  .phone-doc { display: flex; flex-direction: column; overflow: hidden; }
-  .phone-doc .doc-head { flex: none; min-height: 52px; }
-  .phone-doc .doc-scroll { flex: 1; overflow: auto; padding: 0 14px calc(96px + var(--keyboard-inset, 0px)); }
+  .phone-list { padding: 0 10px calc(92px + env(safe-area-inset-bottom)); }
+  /* Home: the dock and the search pill replace the entries the sidebar keeps for the desktop. */
+  .phone-list .tasks-open, .phone-list .switch-open { display: none; }
+  .phone-home {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: max(6px, env(safe-area-inset-top)) 0 0 6px;
+  }
+  .phone-home h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.03em; }
+  .phone-pills { display: flex; align-items: center; gap: 8px; padding: 4px 0 12px; }
+  .phone-search-pill {
+    flex: 1; min-width: 0; justify-content: flex-start; gap: 8px; padding: 0 14px;
+    border-radius: var(--pill); background: var(--panel-2); color: var(--muted); font-weight: 500;
+  }
+  .phone-search-pill:hover { background: var(--panel-3); filter: none; }
+  /* A task's checkbox keeps its drawn size; the touch target grows around it. */
+  .phone-shell button.tcheck { min-height: 0; }
+  .phone-shell button.tcheck::before { content: ""; position: absolute; inset: -14px; }
+  .phone-tab { padding: max(8px, env(safe-area-inset-top)) 12px calc(92px + env(safe-area-inset-bottom)); }
+  .phone-agent h2 { margin: 6px 0 12px; font-size: 24px; letter-spacing: -.03em; }
+  .phone-agent .agent-dock { box-shadow: none; background: var(--panel-2); }
+  .phone-dock {
+    position: absolute; left: 10px; right: 10px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 40;
+    height: 58px; display: flex; align-items: center; padding: 0 6px;
+    background: var(--panel); border-radius: 22px; border: 1px solid var(--line); box-shadow: var(--shadow-lg);
+  }
+  .phone-shell .phone-dock button {
+    position: relative; flex: 1; min-width: 0; height: 48px; flex-direction: column; gap: 2px; padding: 0;
+    border-radius: 16px; background: none; color: var(--muted); font-size: 10px; font-weight: 600;
+  }
+  .phone-dock button:hover { background: none; filter: none; }
+  .phone-dock button svg.icon { width: 19px; height: 19px; }
+  .phone-shell .phone-dock button[aria-current="page"] { color: var(--accent-ink); background: var(--accent-soft); }
+  .phone-dock .badge {
+    position: absolute; top: 4px; left: calc(50% + 6px); min-width: 15px; height: 15px; padding: 0 4px;
+    border-radius: var(--pill); background: var(--accent); color: var(--on-accent);
+    font: 700 9px/15px var(--font); text-align: center;
+  }
+  .phone-doc { position: relative; display: flex; flex-direction: column; overflow: hidden; padding-top: calc(64px + env(safe-area-inset-top)); }
+  .phone-pill {
+    position: absolute; z-index: 20; top: calc(8px + env(safe-area-inset-top)); left: 10px; right: 10px;
+    display: flex; align-items: center; gap: 2px; min-height: 48px; padding: 2px 4px;
+    background: var(--panel); border-radius: var(--pill); border: 1px solid var(--line); box-shadow: var(--shadow);
+  }
+  .phone-pill .phone-title { font-size: 14px; }
+  .phone-icon .dots-icon { stroke-width: 3.4; }
+  .phone-pill .pill-status { flex: none; padding: 0 8px; font-size: 11px; }
+  .phone-menu { position: relative; flex: none; }
+  .phone-menu-list {
+    position: absolute; right: 0; top: calc(100% + 10px); z-index: 30; min-width: 230px; display: grid; gap: 2px;
+    padding: 6px; background: var(--panel); border-radius: var(--r-card); box-shadow: var(--shadow-lg);
+  }
+  .phone-shell .phone-menu-list button {
+    justify-content: flex-start; gap: 10px; padding: 0 12px; border-radius: var(--r-ctrl);
+    background: none; color: var(--ink); font-weight: 500;
+  }
+  .phone-menu-list button:hover:not(:disabled) { background: var(--panel-2); filter: none; }
+  .phone-menu-list button:disabled { color: var(--faint); }
+  .phone-menu-list button > span:not(.menu-gap) { flex: 1; text-align: left; }
+  .phone-menu-list .menu-gap { width: 16px; flex: none; }
+  .phone-menu-list .menu-check { color: var(--accent-ink); }
+  .phone-status { flex: none; max-width: none; margin: 2px 16px 6px; white-space: normal; }
+  .phone-doc .doc-scroll { flex: 1; overflow: auto; padding: 0 14px calc(var(--toolbar-h, 0px) + 40px + var(--keyboard-inset, 0px)); }
   .phone-doc .doc-inner { max-width: none; }
-  .phone-doc .editor > label textarea { max-height: calc(100dvh - 230px - var(--keyboard-inset, 0px)); }
-  .phone-panel { padding: 12px 14px 84px; }
-  .phone-panel h2, .phone-panel-menu h2, .mobile-search h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: -.02em; }
-  .phone-panel-menu { display: grid; gap: 4px; }
-  .phone-panel-menu h2 { margin-bottom: 6px; }
+  .phone-doc .editor > label textarea { max-height: calc(100dvh - 166px - var(--toolbar-h, 64px) - var(--keyboard-inset, 0px)); }
+  .phone-panel { padding: 12px 14px calc(24px + env(safe-area-inset-bottom)); }
+  .phone-panel h2, .mobile-search h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: -.02em; }
   .mobile-sync { display: grid; gap: 10px; align-content: start; }
   .mobile-search { display: grid; gap: 10px; align-content: start; }
   .mobile-search label { gap: 8px; }
@@ -181,18 +237,32 @@ body.col-resize, body.col-resize * { cursor: col-resize !important; user-select:
   .mobile-search-hit { flex-wrap: wrap; align-items: baseline; }
   .mobile-search-title { font-weight: 600; }
   .mobile-search-excerpt { flex-basis: 100%; margin: 3px 0 0 26px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  /* The Markdown toolbar sheet: compact (one row), half (two rows), full (every tool in a grid). */
   .markdown-toolbar {
-    position: fixed; left: 8px; right: 8px; z-index: 60;
-    bottom: calc(8px + var(--keyboard-inset, 0px));
-    display: flex; align-items: center; gap: 1px; overflow-x: auto;
-    padding: 4px 6px; background: var(--panel); border-radius: var(--pill);
-    box-shadow: var(--shadow-lg);
+    position: fixed; left: 8px; right: 8px; z-index: 60; touch-action: none; user-select: none;
+    bottom: calc(8px + max(var(--keyboard-inset, 0px), env(safe-area-inset-bottom)));
+    display: flex; flex-direction: column; padding: 0 6px 4px;
+    background: var(--panel); border-radius: 22px; border: 1px solid var(--line); box-shadow: var(--shadow-lg);
   }
-  .markdown-toolbar button {
+  .phone-shell .markdown-toolbar .tool-handle {
+    min-height: 28px; height: 28px; width: 100%; padding: 0; background: none; border-radius: var(--pill);
+  }
+  .tool-handle i { display: block; width: 38px; height: 4px; border-radius: var(--pill); background: var(--line-2); }
+  .phone-shell .markdown-toolbar .tool-handle:hover { background: none; filter: none; }
+  .phone-shell .markdown-toolbar .tool-handle:hover i { background: var(--faint); }
+  .tool-rows { display: grid; gap: 2px; }
+  .tool-row { display: flex; align-items: center; gap: 1px; }
+  .markdown-toolbar .tool-row button {
     flex: 1; min-width: 44px; min-height: 44px; padding: 0; border-radius: var(--pill);
-    background: none; color: var(--ink-2); font-size: 12px; font-weight: 600;
+    background: none; color: var(--ink-2); font-size: 15px; font-weight: 650;
   }
-  .markdown-toolbar button:hover { background: var(--panel-2); filter: none; }
+  .markdown-toolbar .tool-row button:hover { background: var(--panel-2); filter: none; }
+  .markdown-toolbar[data-state="full"] .tool-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 2px 0 6px; }
+  .markdown-toolbar[data-state="full"] .tool-row button {
+    flex-direction: column; gap: 4px; min-height: 64px; border-radius: var(--r-card); background: var(--panel-2);
+  }
+  .markdown-toolbar[data-state="full"] .tool-row button b { font-size: 17px; }
+  .markdown-toolbar[data-state="full"] .tool-row small { font-size: 10.5px; font-weight: 500; color: var(--muted); }
 }
 
 /* ---------- controls ---------- */

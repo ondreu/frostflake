@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { AgentDock } from "./agent-dock";
 import { Icon } from "./icons";
-import { MobileShell, useIsMobile, type MobilePanel } from "./mobile";
+import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { SettingsProvider, useSettings, type SettingsSection } from "./settings";
 
 const LAYOUT_KEY = "pkm-layout";
@@ -38,6 +39,12 @@ export type ShellProps = {
   mobileDocPath?: string | null;
   /** Full-screen context views in the phone shell. */
   mobilePanels?: MobilePanel[];
+  /** Phone dock items besides Home and Agent (Tasks, and later Inbox and Daily); an item with `visible: false` is hidden. */
+  mobileDock?: MobileDockItem[];
+  /** Entries for the phone note screen's more menu (Preview and Source, reload). */
+  mobileMenu?: MobileMenuItem[];
+  /** The phone note screen's status line. */
+  mobileStatus?: string;
   /** Settings sections the app adds (Sync, ...). */
   settingsSections?: SettingsSection[];
 };
@@ -50,9 +57,9 @@ export type ShellProps = {
  * closes and reopens. The layout is kept on this device; the theme and
  * other settings live in the settings dialog (see settings.tsx).
  *
- * Below 820 px the phone shell replaces it: one main view at a time with a
- * compact top bar and history-backed navigation, while this desktop layout
- * stays exactly as it was above that width.
+ * Below 820 px the phone shell replaces it: a bottom dock, a note screen
+ * with a floating top pill and a toolbar, and history-backed navigation,
+ * while this desktop layout stays exactly as it was above that width.
  */
 export function Shell(props: ShellProps) {
   const mobile = useIsMobile();
@@ -60,8 +67,9 @@ export function Shell(props: ShellProps) {
     <SettingsProvider sections={props.settingsSections}>
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? "Frostflake"} docPath={props.mobileDocPath}
-          sidebar={props.sidebar} docHead={props.docHead} topRight={props.topRight}
-          panels={props.mobilePanels ?? []}>
+          sidebar={props.sidebar} topRight={props.topRight}
+          panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
+          status={props.mobileStatus}>
           {props.children}
         </MobileShell>
       ) : <Frame {...props} />}
@@ -161,11 +169,7 @@ function Frame({ top, topRight, sidebar, docHead, children, context, contextTitl
             <button type="button" className="grip" aria-label="Resize context panel"
               onPointerDown={(event) => drag("ctx", event)} onKeyDown={(event) => nudge("ctx", event)} />
           </aside>
-          <div className="agent-dock panel" role="status">
-            <span className="agent-mark" aria-hidden="true">A</span>
-            <span className="agent-meta"><b>Agent</b><small>Agents connect over MCP (coming)</small></span>
-            <span className="agent-state">Not connected</span>
-          </div>
+          <AgentDock />
         </div>
       )}
     </div>

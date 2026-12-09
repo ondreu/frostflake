@@ -12,7 +12,7 @@ import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { DrawingView } from "./excalidraw-view";
 import { Icon } from "./icons";
-import { MobileSearch, type MobilePanel } from "./mobile";
+import { MobileSearch, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
 import { Shell } from "./shell";
 import { SheetView } from "./sheet";
@@ -46,6 +46,8 @@ export type EditorProps = {
   panels?: (context: PanelContext) => ReactNode;
   /** More full-screen context views for the phone shell (desktop context panels stay as they are). */
   mobilePanels?: (context: PanelContext) => MobilePanel[];
+  /** More phone dock items (Inbox, Daily); none are shown until the app passes them. */
+  mobileDock?: MobileDockItem[];
   /** In the top bar, at the right: sync at a glance. */
   status?: (context: PanelContext) => ReactNode;
   /** Settings sections the app adds, such as Sync. */
@@ -94,7 +96,7 @@ function NoteCard({ note }: { note: Snapshot }) {
   );
 }
 
-export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: statusSlot, settings, onShare }: EditorProps) {
+export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDock, status: statusSlot, settings, onShare }: EditorProps) {
   const [recent, setRecent] = useState<string[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities>({
     write: false, batch: false, recover: false, search: false,
@@ -288,9 +290,33 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
     }] : []),
     ...(mobilePanels?.(context) ?? []),
   ];
+  const phoneNote = !!note && !base && !overlay && !shownAttachment;
+  const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
+  const phoneMenu: MobileMenuItem[] = phoneNote ? [
+    { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
+    { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
+    { id: "reload", label: "Reload latest version", icon: "refresh", disabled: busy, onSelect: () => void loadNote(note.path) },
+  ] : [];
+  const phoneDock: MobileDockItem[] = [
+    {
+      id: "tasks", label: "Tasks", icon: "tasks", visible: tasks.enabled,
+      badge: tasks.tasks ? openCount(tasks.tasks) : undefined,
+      onSelect: () => void tasks.reload(),
+      render: ({ showNote }) => (
+        <TasksView state={tasks} canWrite={canWrite}
+          onOpen={(task) => { void openPath(task.path, { byte: task.start_byte }); showNote(); }} />
+      ),
+    },
+    ...(mobileDock ?? []),
+  ];
   return (
     <Shell
-      mobileTitle={shownAttachment ? baseName(shownAttachment.path) : note && !base && !overlay ? noteName(note.path) : "Frostflake"}
+      mobileDock={phoneDock}
+      mobileMenu={phoneMenu}
+      mobileStatus={base ? "" : status}
+      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks"
+        : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
+        : shownAttachment ? baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
       mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : null)}
       mobilePanels={phonePanels}
       top={(

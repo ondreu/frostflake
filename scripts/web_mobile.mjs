@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Phone layout in Chromium: one-view navigation, Markdown toolbar, byte-safe
-// edit, search panel and history back. Screenshots go to test-results, not
+// Phone layout in Chromium: bottom dock, one-view navigation, the note's top
+// pill and its more menu, the three-state Markdown toolbar, byte-safe edit,
+// search panel and history back. Screenshots go to test-results, not
 // the repository.
 //
 //   npm --prefix apps/web run build
@@ -88,6 +89,14 @@ async function openNote(page) {
   await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor();
 }
 
+/** Chooses an entry of the note screen's more menu (the pill's three dots). */
+async function chooseMenu(page, role, name) {
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.click();
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  await page.getByRole("menu", { name: "More" }).getByRole(role, { name, exact: true }).click();
+}
+
 async function selectText(page, text, replacement) {
   const markdown = page.getByRole("textbox", { name: "Markdown", exact: true });
   await markdown.evaluate((field, text) => {
@@ -115,9 +124,20 @@ try {
   assert.equal(await page.locator(".phone-list").count(), 1, "the phone shell starts on the list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
 
+  // The dock: Home and Agent here (this host has no tasks, Inbox, or Daily).
+  const dock = page.getByRole("navigation", { name: "Main" });
+  assert.deepEqual(await dock.getByRole("button").allTextContents(), ["Home", "Agent"]);
+  await dock.getByRole("button", { name: "Agent" }).click();
+  await page.getByText("Agents connect over MCP (coming)").waitFor();
+  assert.equal(await dock.getByRole("button", { name: "Agent" }).getAttribute("aria-current"), "page");
+  assert.equal(await page.locator(".phone-list").count(), 0);
+  await dock.getByRole("button", { name: "Home" }).click();
+  await page.locator(".phone-list").waitFor();
+
   // List -> note -> list through the back button and history.
   await openNote(page);
   assert.equal(await page.locator(".phone-doc .note-header").count(), 1);
+  assert.equal(await page.getByRole("navigation", { name: "Main" }).count(), 0, "the note screen has no dock");
   await page.getByRole("button", { name: "Back" }).click();
   await page.locator(".phone-list").waitFor();
   await page.screenshot({ path: join(outDir, "phone-list-light.png") });
@@ -138,7 +158,9 @@ try {
 
   // List -> note -> search panel -> back to the note.
   await openNote(page);
-  await page.getByRole("button", { name: "Search" }).click();
+  // The pill has no Search button; Search is an entry of its more menu.
+  assert.equal(await page.getByRole("button", { name: "Search", exact: true }).count(), 0, "the note screen has no Search button");
+  await chooseMenu(page, "menuitem", "Search");
   await page.locator(".mobile-search").waitFor();
   await page.getByLabel("Search notes").fill("cafe");
   const accentHit = page.locator(".mobile-search-hit").first();
@@ -152,7 +174,7 @@ try {
   await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor();
 
   // Source mode: the toolbar appears with focus and does not overlap the field.
-  await page.getByRole("button", { name: "Source", exact: true }).click();
+  await chooseMenu(page, "menuitemradio", "Source");
   await page.getByRole("textbox", { name: "Markdown", exact: true }).focus();
   const toolbar = page.locator("[data-markdown-toolbar]");
   await toolbar.waitFor();
@@ -162,6 +184,47 @@ try {
     return { field: field.getBoundingClientRect().toJSON(), bar: bar.getBoundingClientRect().toJSON() };
   });
   assert.ok(metrics.bar.top >= metrics.field.bottom - 1, `toolbar overlaps the textarea: ${JSON.stringify(metrics)}`);
+
+  // The toolbar's three states: the handle opens one step and closes from
+  // full; a swipe up or down moves one step; a short drag changes nothing.
+  assert.equal(await toolbar.getAttribute("data-state"), "compact");
+  const handle = toolbar.getByRole("button", { name: /Show (more|all|fewer) tools/ });
+  assert.equal(await handle.getAttribute("aria-expanded"), "false");
+  const rowCount = () => toolbar.locator(".tool-row").count();
+  const toolCount = () => toolbar.locator(".tool-row button").count();
+  assert.equal(await rowCount(), 1);
+  const compactTools = await toolCount();
+  await handle.click();
+  assert.equal(await toolbar.getAttribute("data-state"), "half");
+  assert.equal(await handle.getAttribute("aria-expanded"), "true");
+  assert.equal(await rowCount(), 2);
+  assert.ok(await toolCount() > compactTools, "half shows more tools");
+  await handle.click();
+  assert.equal(await toolbar.getAttribute("data-state"), "full");
+  assert.equal(await rowCount(), 1, "full is one grid");
+  assert.equal(await toolCount(), 8, "full shows every tool");
+  await handle.click();
+  assert.equal(await toolbar.getAttribute("data-state"), "compact");
+  const swipe = async (dy) => {
+    const box = await toolbar.boundingBox();
+    const x = box.x + 40;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + dy / 2, { steps: 4 });
+    await page.mouse.move(x, y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  await swipe(-12);
+  assert.equal(await toolbar.getAttribute("data-state"), "compact", "a short drag changes nothing");
+  await swipe(-60);
+  assert.equal(await toolbar.getAttribute("data-state"), "half");
+  await swipe(-60);
+  assert.equal(await toolbar.getAttribute("data-state"), "full");
+  await swipe(60);
+  assert.equal(await toolbar.getAttribute("data-state"), "half");
+  await swipe(60);
+  assert.equal(await toolbar.getAttribute("data-state"), "compact");
 
   // Edit and save; every byte outside the replaced range stays identical.
   const before = await bytes(page, notePath);
