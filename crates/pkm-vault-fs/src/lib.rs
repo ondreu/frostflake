@@ -67,12 +67,12 @@ pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
-pub use pkm_daily::{DailyError, DailySettings};
 pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
+pub use pkm_daily::{DailyError, DailySettings};
 pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
 pub use recovery_report::{

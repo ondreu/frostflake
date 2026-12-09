@@ -3,7 +3,12 @@ mod secret_store;
 mod sync_setup;
 mod vaults;
 
-use std::{env, io, path::PathBuf, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
+use std::{
+    env, io,
+    path::PathBuf,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_mesh_native::{
@@ -13,9 +18,9 @@ use pkm_mesh_native::{
 };
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    BatchItem, BatchOperation, BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, ListKind,
-    ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage,
-    TagTree, Vault, VaultError,
+    BatchItem, BatchOperation, BatchPreview, BatchRequest, BatchResult, Citation, CitationResult,
+    ConflictCopy, ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution,
+    ResolveReceipt, SearchPage, TagTree, Vault, VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
@@ -360,7 +365,10 @@ async fn save_shared_text(
             message: "There is no text to save.".into(),
         });
     }
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_millis())
+        .unwrap_or(0);
     let path = format!("Shared {stamp}.md");
     let request = BatchRequest {
         batch_id: format!("share-{stamp}"),
@@ -379,10 +387,14 @@ async fn save_shared_text(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || vault.apply_batch(request)).await?;
     session.wrote();
-    result.items.first().map(|item| item.path.clone()).ok_or_else(|| CommandError::Failed {
-        code: "share_failed",
-        message: "The shared note was not created.".into(),
-    })
+    result
+        .items
+        .first()
+        .map(|item| item.path.clone())
+        .ok_or_else(|| CommandError::Failed {
+            code: "share_failed",
+            message: "The shared note was not created.".into(),
+        })
 }
 
 /// The daily note of `date` (YYYY-MM-DD), opened or created through the shared
@@ -396,7 +408,12 @@ async fn daily_note(
     let writable = session.allow_write;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
-        vault.daily_note(&date, &pkm_vault_fs::DailySettings::default(), None, writable)
+        vault.daily_note(
+            &date,
+            &pkm_vault_fs::DailySettings::default(),
+            None,
+            writable,
+        )
     })
     .await;
     if result.as_ref().is_ok_and(|receipt| receipt.created) {
@@ -730,10 +747,7 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
 /// mobile the vault lives in the app's private storage, so deleting it from
 /// the list also deletes its folder (the welcome screen asks first).
 #[tauri::command]
-fn forget_vault(
-    config: tauri::State<'_, AppConfig>,
-    folder: String,
-) -> Result<(), CommandError> {
+fn forget_vault(config: tauri::State<'_, AppConfig>, folder: String) -> Result<(), CommandError> {
     #[cfg(mobile)]
     {
         let path = pkm_vault_fs::vault_location(&config.data, &folder)
@@ -1725,23 +1739,23 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             .plugin(tauri_plugin_opener::init()),
     )
     .manage(session)
-        .setup(|app| {
-            use tauri::Manager;
-            // Known vaults live in app config beside the vault profiles
-            // (shared with MCP); tests point it elsewhere.
-            let dir = match pkm_vault_fs::app_config_dir() {
-                Some(dir) => dir,
-                None => app.path().app_config_dir()?,
-            };
-            let data = app.path().app_data_dir()?;
-            app.manage(AppConfig {
-                registry: Registry::new(dir.clone()),
-                dir,
-                data,
-            });
-            Ok(())
-        })
-        .run(tauri::generate_context!())?;
+    .setup(|app| {
+        use tauri::Manager;
+        // Known vaults live in app config beside the vault profiles
+        // (shared with MCP); tests point it elsewhere.
+        let dir = match pkm_vault_fs::app_config_dir() {
+            Some(dir) => dir,
+            None => app.path().app_config_dir()?,
+        };
+        let data = app.path().app_data_dir()?;
+        app.manage(AppConfig {
+            registry: Registry::new(dir.clone()),
+            dir,
+            data,
+        });
+        Ok(())
+    })
+    .run(tauri::generate_context!())?;
     Ok(())
 }
 

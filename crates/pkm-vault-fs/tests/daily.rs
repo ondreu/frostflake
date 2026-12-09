@@ -176,12 +176,12 @@ fn lists_daily_notes_newest_first_and_skips_other_files() -> Result<()> {
         write(&root, path, "# note\n")?;
     }
     let page = vault.list_daily_notes(&DailySettings::default(), None, 2)?;
+    assert_eq!(page.paths(), ["Daily/2026-12-09.md", "Daily/2026-12-08.md"]);
     assert_eq!(
-        page.paths(),
-        ["Daily/2026-12-09.md", "Daily/2026-12-08.md"]
-    );
-    assert_eq!(
-        page.notes.iter().map(|note| note.date.as_str()).collect::<Vec<_>>(),
+        page.notes
+            .iter()
+            .map(|note| note.date.as_str())
+            .collect::<Vec<_>>(),
         ["2026-12-09", "2026-12-08"]
     );
     let next = page.next.expect("a second page");
@@ -232,9 +232,7 @@ fn settings_and_dates_are_validated_before_anything_is_read() -> Result<()> {
         .daily_note("2026-12-09", &settings, None, true)
         .unwrap_err();
     assert_eq!(error.code(), "invalid_settings");
-    let error = vault
-        .list_daily_notes(&settings, None, 10)
-        .unwrap_err();
+    let error = vault.list_daily_notes(&settings, None, 10).unwrap_err();
     assert_eq!(error.code(), "invalid_settings");
     let error = vault
         .daily_note("2026-02-30", &DailySettings::default(), None, true)

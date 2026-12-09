@@ -1488,7 +1488,6 @@ pub unsafe extern "C" fn pkm_file_kind(
     }
 }
 
-
 /// A daily path from a date: `{"date": "2026-12-09", "settings": {...}}`.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]

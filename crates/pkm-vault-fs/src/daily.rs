@@ -49,9 +49,7 @@ impl DailyNotePage {
 
 /// A daily-note page cursor: the date and path of the last returned note.
 fn parse_cursor(cursor: &str, settings: &DailySettings) -> Result<(String, String), VaultError> {
-    let (date, path) = cursor
-        .split_once('\t')
-        .ok_or(VaultError::InvalidCursor)?;
+    let (date, path) = cursor.split_once('\t').ok_or(VaultError::InvalidCursor)?;
     if path.is_empty() || pkm_daily::daily_date(path, settings).as_deref() != Some(date) {
         return Err(VaultError::InvalidCursor);
     }
@@ -98,14 +96,8 @@ impl Vault {
         let now = crate::typed::resolve_now(now, None)?;
         let clock = crate::typed::local_time(&now)?;
         let time = format!("{:02}:{:02}", clock.hour, clock.minute);
-        let plan = pkm_daily::plan_daily_note(
-            settings,
-            date,
-            &time,
-            template.as_deref(),
-            &earlier,
-        )
-        .map_err(VaultError::Daily)?;
+        let plan = pkm_daily::plan_daily_note(settings, date, &time, template.as_deref(), &earlier)
+            .map_err(VaultError::Daily)?;
         let created = self.create_daily_note(&path, &plan.source)?;
         Ok(DailyNoteReceipt { path, created })
     }
@@ -120,7 +112,9 @@ impl Vault {
     ) -> Result<DailyNotePage, VaultError> {
         pkm_daily::validate(settings).map_err(VaultError::Daily)?;
         let limit = limit.clamp(1, MAX_DAILY_LIMIT);
-        let cursor = cursor.map(|cursor| parse_cursor(cursor, settings)).transpose()?;
+        let cursor = cursor
+            .map(|cursor| parse_cursor(cursor, settings))
+            .transpose()?;
         let mut found = self.daily_paths(settings)?;
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
         let after = |(date, path): &(String, String)| match &cursor {
@@ -199,7 +193,9 @@ impl Vault {
     ) -> Result<Vec<(String, String)>, VaultError> {
         let mut found = self.daily_paths(settings)?;
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-        let Some((_, path)) = found.iter().find(|(found_date, _)| found_date.as_str() < date)
+        let Some((_, path)) = found
+            .iter()
+            .find(|(found_date, _)| found_date.as_str() < date)
         else {
             return Ok(Vec::new());
         };
@@ -210,9 +206,7 @@ impl Vault {
     /// The template note's source; a missing folder or file is a typed error,
     /// never a crash.
     fn daily_template(&self, template: &str) -> Result<String, VaultError> {
-        let parent = template
-            .rsplit_once('/')
-            .map_or("", |(parent, _)| parent);
+        let parent = template.rsplit_once('/').map_or("", |(parent, _)| parent);
         if !self.daily_folder_exists(parent)? {
             return Err(VaultError::Daily(DailyError::TemplateFolderMissing(
                 parent.to_owned(),
@@ -220,11 +214,9 @@ impl Vault {
         }
         match self.read_note(template) {
             Ok(note) => Ok(note.into_source()),
-            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                Err(VaultError::Daily(DailyError::TemplateFileMissing(
-                    template.to_owned(),
-                )))
-            }
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => Err(
+                VaultError::Daily(DailyError::TemplateFileMissing(template.to_owned())),
+            ),
             Err(VaultError::NotRegularFile) => Err(VaultError::Daily(
                 DailyError::TemplateFileMissing(template.to_owned()),
             )),

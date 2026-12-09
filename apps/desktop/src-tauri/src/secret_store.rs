@@ -96,7 +96,9 @@ fn write_private(path: &Path, value: &str) -> std::io::Result<()> {
     }
     let temp = parent.join(format!(
         ".{}.{}.tmp",
-        path.file_name().and_then(|name| name.to_str()).unwrap_or("secret"),
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("secret"),
         std::process::id()
     ));
     let mut options = std::fs::OpenOptions::new();
@@ -162,9 +164,8 @@ impl SecretStore for KeyringStore {
 mod android {
     use super::{SecretError, SecretStore};
     use jni::{
-        JavaVM,
+        JNIEnv, JavaVM,
         objects::{JObject, JString, JValue, JValueOwned},
-        JNIEnv,
     };
 
     /// Keep this in sync with the package the Android helper script derives
@@ -177,7 +178,8 @@ mod android {
         work: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T, SecretError>,
     ) -> Result<T, SecretError> {
         let raw = ndk_context::android_context();
-        let vm = unsafe { JavaVM::from_raw(raw.vm().cast()) }.map_err(|_| SecretError::Unavailable)?;
+        let vm =
+            unsafe { JavaVM::from_raw(raw.vm().cast()) }.map_err(|_| SecretError::Unavailable)?;
         let mut env = vm
             .attach_current_thread()
             .map_err(|_| SecretError::Unavailable)?;
@@ -203,7 +205,9 @@ mod android {
     fn class<'local>(
         env: &mut JNIEnv<'local>,
     ) -> Result<jni::objects::JClass<'local>, SecretError> {
-        let class = env.find_class(CLASS).map_err(|_| SecretError::Unavailable)?;
+        let class = env
+            .find_class(CLASS)
+            .map_err(|_| SecretError::Unavailable)?;
         check(env)?;
         Ok(class)
     }
@@ -327,9 +331,15 @@ mod tests {
         let store = MemoryStore::default();
         assert_eq!(store.get("vault", "token").unwrap(), None);
         store.set("vault", "token", "first").unwrap();
-        assert_eq!(store.get("vault", "token").unwrap().as_deref(), Some("first"));
+        assert_eq!(
+            store.get("vault", "token").unwrap().as_deref(),
+            Some("first")
+        );
         store.set("vault", "token", "second").unwrap();
-        assert_eq!(store.get("vault", "token").unwrap().as_deref(), Some("second"));
+        assert_eq!(
+            store.get("vault", "token").unwrap().as_deref(),
+            Some("second")
+        );
         store.delete("vault", "token").unwrap();
         assert_eq!(store.get("vault", "token").unwrap(), None);
     }
@@ -339,7 +349,13 @@ mod tests {
         let store = MemoryStore::default();
         store.set("one", "key", "secret-one").unwrap();
         store.set("two", "key", "secret-two").unwrap();
-        assert_eq!(store.get("one", "key").unwrap().as_deref(), Some("secret-one"));
-        assert_eq!(store.get("two", "key").unwrap().as_deref(), Some("secret-two"));
+        assert_eq!(
+            store.get("one", "key").unwrap().as_deref(),
+            Some("secret-one")
+        );
+        assert_eq!(
+            store.get("two", "key").unwrap().as_deref(),
+            Some("secret-two")
+        );
     }
 }

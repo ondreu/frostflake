@@ -106,10 +106,16 @@ impl std::fmt::Display for DailyError {
         match self {
             Self::InvalidSettings(message) => formatter.write_str(message),
             Self::InvalidDate(date) => {
-                write!(formatter, "{date:?} is not a calendar date in YYYY-MM-DD form")
+                write!(
+                    formatter,
+                    "{date:?} is not a calendar date in YYYY-MM-DD form"
+                )
             }
             Self::TemplateFolderMissing(folder) => {
-                write!(formatter, "the template folder {folder:?} is not in the vault")
+                write!(
+                    formatter,
+                    "the template folder {folder:?} is not in the vault"
+                )
             }
             Self::TemplateFileMissing(path) => {
                 write!(formatter, "the template note {path:?} is not in the vault")
@@ -246,9 +252,8 @@ fn parse_date(date: &str) -> Option<(i32, u32, u32)> {
 fn weekday(year: i32, month: u32, day: u32) -> usize {
     const SHIFT: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let year = if month < 3 { year - 1 } else { year };
-    let index = (year + year / 4 - year / 100 + year / 400 + SHIFT[(month - 1) as usize]
-        + day as i32)
-        % 7;
+    let index =
+        (year + year / 4 - year / 100 + year / 400 + SHIFT[(month - 1) as usize] + day as i32) % 7;
     usize::try_from(index).expect("the remainder is not negative")
 }
 
@@ -533,7 +538,11 @@ pub fn carried_tasks(source: &str) -> Vec<String> {
     metadata::tasks(source)
         .into_iter()
         .filter(|task| task.state == "open" || task.state == "in_progress")
-        .filter_map(|task| source.get(task.start_byte..task.end_byte).map(str::to_owned))
+        .filter_map(|task| {
+            source
+                .get(task.start_byte..task.end_byte)
+                .map(str::to_owned)
+        })
         .collect()
 }
 
@@ -604,7 +613,13 @@ mod tests {
 
     #[test]
     fn an_impossible_date_is_refused() {
-        for date in ["2026-02-30", "2026-13-01", "2026-00-10", "09.12.2026", "2026-1-9"] {
+        for date in [
+            "2026-02-30",
+            "2026-13-01",
+            "2026-00-10",
+            "09.12.2026",
+            "2026-1-9",
+        ] {
             assert_eq!(
                 code(daily_path(date, &DailySettings::default()).unwrap_err()),
                 "invalid_date",
@@ -624,7 +639,10 @@ mod tests {
             daily_date("Daily/2026-12-09.md", &settings).as_deref(),
             Some("2026-12-09")
         );
-        assert_eq!(daily_date("Daily/2026-12-09.MD", &settings).as_deref(), Some("2026-12-09"));
+        assert_eq!(
+            daily_date("Daily/2026-12-09.MD", &settings).as_deref(),
+            Some("2026-12-09")
+        );
         for path in [
             "Daily/notes.md",
             "Daily/2026-12-09 extra.md",
@@ -663,7 +681,10 @@ mod tests {
             source,
             "# 2026-12-09\n\nDate: 2026-12-09 (Wednesday, December 09)\nTime: 14:05\n"
         );
-        assert_eq!(render_template("{{ date }}", "2026-12-09", "14:05", "x").unwrap(), "2026-12-09");
+        assert_eq!(
+            render_template("{{ date }}", "2026-12-09", "14:05", "x").unwrap(),
+            "2026-12-09"
+        );
     }
 
     #[test]
@@ -686,7 +707,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.carried, 3);
-        assert!(plan.source.starts_with("# Daily\n\n## Carried over\n\n- [ ] Open one\n"));
+        assert!(
+            plan.source
+                .starts_with("# Daily\n\n## Carried over\n\n- [ ] Open one\n")
+        );
         assert!(plan.source.ends_with("- [/] Working\n  - [ ] Nested\n"));
         assert!(plan.source.contains("## Carried over"));
         assert!(!plan.source.contains("- [x]"));
@@ -695,7 +719,8 @@ mod tests {
 
     #[test]
     fn carry_over_reads_crlf_and_bom_notes() {
-        let earlier = "\u{feff}---\r\ntags: [daily]\r\n---\r\n\r\n- [ ] Pump check\r\n- [x] Done\r\n";
+        let earlier =
+            "\u{feff}---\r\ntags: [daily]\r\n---\r\n\r\n- [ ] Pump check\r\n- [x] Done\r\n";
         let settings = carry_over_settings();
         let plan = plan_daily_note(
             &settings,
@@ -713,11 +738,26 @@ mod tests {
     fn carry_over_uses_the_most_recent_earlier_note_only() {
         let settings = carry_over_settings();
         let earlier = [
-            ("Daily/2026-12-07.md".to_owned(), "- [ ] From the seventh\n".to_owned()),
-            ("Daily/2026-12-08.md".to_owned(), "- [ ] From the eighth\n".to_owned()),
-            ("Daily/2026-12-09.md".to_owned(), "- [ ] From today\n".to_owned()),
-            ("Daily/2026-12-10.md".to_owned(), "- [ ] From tomorrow\n".to_owned()),
-            ("Daily/notes.md".to_owned(), "- [ ] Not a daily note\n".to_owned()),
+            (
+                "Daily/2026-12-07.md".to_owned(),
+                "- [ ] From the seventh\n".to_owned(),
+            ),
+            (
+                "Daily/2026-12-08.md".to_owned(),
+                "- [ ] From the eighth\n".to_owned(),
+            ),
+            (
+                "Daily/2026-12-09.md".to_owned(),
+                "- [ ] From today\n".to_owned(),
+            ),
+            (
+                "Daily/2026-12-10.md".to_owned(),
+                "- [ ] From tomorrow\n".to_owned(),
+            ),
+            (
+                "Daily/notes.md".to_owned(),
+                "- [ ] Not a daily note\n".to_owned(),
+            ),
         ];
         let plan = plan_daily_note(&settings, "2026-12-09", "08:00", None, &earlier).unwrap();
         assert_eq!(plan.source, "## Carried over\n\n- [ ] From the eighth\n");

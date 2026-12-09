@@ -29,8 +29,7 @@ use pkm_sync_native::{
     FileStateStore, SyncConfig, SyncService,
     service::Timing as SyncTiming,
     setup::{
-        self as server_setup, DeviceInfo as ServerDeviceInfo, MemberStatus,
-        ServerCredentials,
+        self as server_setup, DeviceInfo as ServerDeviceInfo, MemberStatus, ServerCredentials,
     },
 };
 use pkm_vault_fs::{FileAuditLog, Vault};
@@ -167,9 +166,13 @@ impl SyncFiles {
         options.write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut handle = options.open(&temporary).map_err(|error| error.to_string())?;
+        let mut handle = options
+            .open(&temporary)
+            .map_err(|error| error.to_string())?;
         use std::io::Write as _;
-        handle.write_all(&bytes).map_err(|error| error.to_string())?;
+        handle
+            .write_all(&bytes)
+            .map_err(|error| error.to_string())?;
         handle.sync_all().map_err(|error| error.to_string())?;
         drop(handle);
         std::fs::rename(&temporary, &file).map_err(|error| error.to_string())?;
@@ -193,12 +196,25 @@ struct ServerMeta {
 fn credentials_from_secret_store(vault: &str) -> Result<(VaultKey, String), CommandError> {
     let key = secret_store::secret_get(vault, "key")
         .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))?
-        .ok_or_else(|| failed("not_configured", "This vault has no server setup on this device."))?;
+        .ok_or_else(|| {
+            failed(
+                "not_configured",
+                "This vault has no server setup on this device.",
+            )
+        })?;
     let token = secret_store::secret_get(vault, "token")
         .map_err(|_| failed("secret_store_unavailable", secret_store::UNAVAILABLE))?
-        .ok_or_else(|| failed("not_configured", "This vault has no server setup on this device."))?;
+        .ok_or_else(|| {
+            failed(
+                "not_configured",
+                "This vault has no server setup on this device.",
+            )
+        })?;
     if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(failed("keyring_invalid", "The saved sync key is not valid."));
+        return Err(failed(
+            "keyring_invalid",
+            "The saved sync key is not valid.",
+        ));
     }
     let mut bytes = [0u8; 32];
     for (index, byte) in bytes.iter_mut().enumerate() {
@@ -215,7 +231,10 @@ fn stored_server_key(vault: &str) -> Result<Option<[u8; 32]>, CommandError> {
         return Ok(None);
     };
     if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(failed("keyring_invalid", "The saved server key is not valid."));
+        return Err(failed(
+            "keyring_invalid",
+            "The saved server key is not valid.",
+        ));
     }
     let mut bytes = [0u8; 32];
     for (index, byte) in bytes.iter_mut().enumerate() {
@@ -258,14 +277,14 @@ fn server_config(files: &SyncFiles, meta: &ServerMeta) -> Result<SyncConfig, Com
     })
 }
 
-fn start_server(
-    open: &Open,
-    files: &SyncFiles,
-    meta: &ServerMeta,
-) -> Result<(), CommandError> {
+fn start_server(open: &Open, files: &SyncFiles, meta: &ServerMeta) -> Result<(), CommandError> {
     let config = server_config(files, meta)?;
-    let store = FileStateStore::open_owned(&config.state)
-        .map_err(|error| failed("sync_state", format!("The sync state could not be opened: {error}")))?;
+    let store = FileStateStore::open_owned(&config.state).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The sync state could not be opened: {error}"),
+        )
+    })?;
     let mut replica = open.vault.view().map_err(CommandError::from)?;
     replica.set_scopes(None, None).map_err(CommandError::from)?;
     if let Some(log) = &open.audit {
@@ -314,7 +333,6 @@ fn store_server_secrets(credentials: &ServerCredentials) -> Result<(), CommandEr
     Ok(())
 }
 
-
 fn store_wrapping_key(
     files: &SyncFiles,
     meta: &ServerMeta,
@@ -326,9 +344,12 @@ fn store_wrapping_key(
             format!("The sync state could not be opened: {error}"),
         )
     })?;
-    store
-        .save_wrapping_key(key)
-        .map_err(|error| failed("sync_state", format!("The wrapping key could not be saved: {error}")))
+    store.save_wrapping_key(key).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The wrapping key could not be saved: {error}"),
+        )
+    })
 }
 /// Claims a server as its first device, derives the server content key from
 /// the recovery kit, and starts syncing.
@@ -353,7 +374,10 @@ pub async fn server_setup(
             .as_ref()
             .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
         if open.sync().is_some() || files.has_server() {
-            return Err(failed("sync_exists", "This vault already has a server setup."));
+            return Err(failed(
+                "sync_exists",
+                "This vault already has a server setup.",
+            ));
         }
         let (key, recovery_public) = match stored_server_key(&files.id)? {
             Some(key) => (key, None),
@@ -366,7 +390,9 @@ pub async fn server_setup(
                     )
                 })?;
                 let confirmed = setup.saved
-                    || answers.as_ref().is_some_and(|answers| kit.confirms(answers));
+                    || answers
+                        .as_ref()
+                        .is_some_and(|answers| kit.confirms(answers));
                 if !confirmed {
                     return Err(failed(
                         "kit_not_confirmed",
@@ -380,22 +406,20 @@ pub async fn server_setup(
                 (key, Some(recovery_public))
             }
         };
-        let credentials = server_setup::first_device_with_key(
-            &server,
-            &setup_code,
-            &name,
-            key,
-            recovery_public,
-        )
-            .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+        let credentials =
+            server_setup::first_device_with_key(&server, &setup_code, &name, key, recovery_public)
+                .map_err(|error| failed("server_setup_failed", error.to_string()))?;
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
         store_wrapping_key(files, &meta, &credentials.wrapping_key)?;
-        files
-            .save_server(&meta)
-            .map_err(|error| failed("config_failed", format!("The server settings could not be saved: {error}")))?;
+        files.save_server(&meta).map_err(|error| {
+            failed(
+                "config_failed",
+                format!("The server settings could not be saved: {error}"),
+            )
+        })?;
         {
             let mut setup = lock(&open.setup);
             setup.kit = None;
@@ -408,7 +432,9 @@ pub async fn server_setup(
 }
 
 /// Runs blocking work (secret store, sockets, HTTP) off Tauri's main thread.
-async fn run_blocking<T>(work: impl FnOnce() -> Result<T, CommandError> + Send + 'static) -> Result<T, CommandError>
+async fn run_blocking<T>(
+    work: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
+) -> Result<T, CommandError>
 where
     T: Send + 'static,
 {
@@ -429,10 +455,16 @@ pub async fn server_new_kit(session: tauri::State<'_, Session>) -> Result<KitVie
             .as_ref()
             .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
         if open.sync().is_some() || files.has_server() {
-            return Err(failed("sync_exists", "This vault already has a server setup."));
+            return Err(failed(
+                "sync_exists",
+                "This vault already has a server setup.",
+            ));
         }
         if !open.allow_write {
-            return Err(failed("sync_unavailable", "Sync needs a vault this app can edit."));
+            return Err(failed(
+                "sync_unavailable",
+                "Sync needs a vault this app can edit.",
+            ));
         }
         if stored_server_key(&files.id)?.is_some() {
             return Err(failed(
@@ -481,9 +513,12 @@ pub async fn server_join(
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
         store_wrapping_key(files, &meta, &credentials.wrapping_key)?;
-        files
-            .save_server(&meta)
-            .map_err(|error| failed("config_failed", format!("The server settings could not be saved: {error}")))?;
+        files.save_server(&meta).map_err(|error| {
+            failed(
+                "config_failed",
+                format!("The server settings could not be saved: {error}"),
+            )
+        })?;
         start_server(&open, files, &meta)
     })
     .await
@@ -503,7 +538,9 @@ pub fn server_is_configured(session: tauri::State<'_, Session>) -> bool {
 /// Opens a pairing window for a new server device and returns its join
 /// link and code.
 #[tauri::command]
-pub async fn server_add_device(session: tauri::State<'_, Session>) -> Result<MemberStatus, CommandError> {
+pub async fn server_add_device(
+    session: tauri::State<'_, Session>,
+) -> Result<MemberStatus, CommandError> {
     let open = session.current()?;
     run_blocking(move || {
         let files = open
@@ -513,7 +550,9 @@ pub async fn server_add_device(session: tauri::State<'_, Session>) -> Result<Mem
         if !files.has_server() {
             return Err(failed("sync_off", "Set up the sync server first."));
         }
-        let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+        let meta = files
+            .read_server()
+            .map_err(|error| failed("config_failed", error))?;
         let vault: VaultId = meta
             .vault_id
             .parse()
@@ -538,7 +577,10 @@ pub async fn server_add_device(session: tauri::State<'_, Session>) -> Result<Mem
 #[tauri::command]
 pub fn server_pairing(session: tauri::State<'_, Session>) -> Option<MemberStatus> {
     let open = session.get()?;
-    lock(&open.setup).server_pairing.as_ref().map(|host| host.status())
+    lock(&open.setup)
+        .server_pairing
+        .as_ref()
+        .map(|host| host.status())
 }
 
 #[tauri::command]
@@ -557,7 +599,9 @@ pub async fn server_pairing_answer(
 }
 #[tauri::command]
 pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
-    let Some(open) = session.get() else { return Ok(()) };
+    let Some(open) = session.get() else {
+        return Ok(());
+    };
     let host = lock(&open.setup).server_pairing.take();
     if let Some(host) = host {
         tauri::async_runtime::spawn_blocking(move || host.cancel())
@@ -568,14 +612,18 @@ pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result
 }
 
 #[tauri::command]
-pub async fn server_devices(session: tauri::State<'_, Session>) -> Result<Vec<ServerDeviceInfo>, CommandError> {
+pub async fn server_devices(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<ServerDeviceInfo>, CommandError> {
     let open = session.current()?;
     run_blocking(move || {
         let files = open
             .sync_files
             .as_ref()
             .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
-        let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+        let meta = files
+            .read_server()
+            .map_err(|error| failed("config_failed", error))?;
         let vault: VaultId = meta
             .vault_id
             .parse()
@@ -597,7 +645,9 @@ pub async fn server_remove_device(
             .sync_files
             .as_ref()
             .ok_or_else(|| failed("sync_unavailable", "This vault is not in the app's list."))?;
-        let meta = files.read_server().map_err(|error| failed("config_failed", error))?;
+        let meta = files
+            .read_server()
+            .map_err(|error| failed("config_failed", error))?;
         let vault: VaultId = meta
             .vault_id
             .parse()
@@ -800,7 +850,9 @@ pub fn sync_setup_state(session: tauri::State<'_, Session>) -> Result<SetupState
     let open = session.current()?;
     let reason = not_offered(&open);
     Ok(SetupState {
-        mode: if open.sync().is_some() || open.sync_files.as_ref().is_some_and(SyncFiles::has_server) {
+        mode: if open.sync().is_some()
+            || open.sync_files.as_ref().is_some_and(SyncFiles::has_server)
+        {
             "server"
         } else if open.mesh().is_some() {
             "mesh"
@@ -1010,7 +1062,9 @@ fn running(open: &Open) -> Result<Arc<MeshRun>, CommandError> {
 
 /// Opens a pairing window (ending one still open) and returns its code.
 #[tauri::command]
-pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<PairingStatus, CommandError> {
+pub async fn mesh_add_device(
+    session: tauri::State<'_, Session>,
+) -> Result<PairingStatus, CommandError> {
     let open = session.current()?;
     run_blocking(move || {
         let run = running(&open)?;
@@ -1133,24 +1187,18 @@ pub async fn mesh_join(
         if let Some(log) = &open.audit {
             replica.set_audit(log.clone(), "mesh", &pkm_vault_fs::vault_id(&open.path));
         }
-        let (state, server_key) = setup::join_group_with_server_key(
-            &files.state(),
-            &replica,
-            &address,
-            &code,
-            &name,
-        )
-        .map_err(|error| {
-                let code = match error {
-                    JoinError::Unreachable(_) => "unreachable",
-                    JoinError::WrongCode => "wrong_code",
-                    JoinError::Declined => "declined",
-                    JoinError::Exists => "sync_exists",
-                    JoinError::Failed(_) => "join_failed",
-                };
-                failed(code, error.to_string())
-            },
-        )?;
+        let (state, server_key) =
+            setup::join_group_with_server_key(&files.state(), &replica, &address, &code, &name)
+                .map_err(|error| {
+                    let code = match error {
+                        JoinError::Unreachable(_) => "unreachable",
+                        JoinError::WrongCode => "wrong_code",
+                        JoinError::Declined => "declined",
+                        JoinError::Exists => "sync_exists",
+                        JoinError::Failed(_) => "join_failed",
+                    };
+                    failed(code, error.to_string())
+                })?;
         if let (Some(id), Some(key)) = (&open.info.id, server_key) {
             save_server_key(id, key)?;
         }

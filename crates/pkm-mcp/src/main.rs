@@ -336,7 +336,6 @@ struct ListTasks {
     limit: Option<usize>,
 }
 
-
 /// The daily-notes settings of `daily_note` and `list_daily_notes`.
 #[derive(Deserialize, JsonSchema)]
 struct DailySettingsInput {
@@ -2873,7 +2872,10 @@ mod tests {
             "settings": {"template": "Templates/Daily.md"},
             "now": "2026-12-09T08:15:00+01:00",
         });
-        let result = server.daily_note(daily_settings(request.clone())).await.unwrap();
+        let result = server
+            .daily_note(daily_settings(request.clone()))
+            .await
+            .unwrap();
         assert_ne!(result.is_error, Some(true), "{result:?}");
         let created = result.structured_content.unwrap();
         assert_eq!(created["path"], "Daily/2026-12-09.md");
@@ -2897,7 +2899,9 @@ mod tests {
             None,
         );
         let result = server
-            .daily_note(daily_settings(json!({"date": "2026-12-09", "settings": {}})))
+            .daily_note(daily_settings(
+                json!({"date": "2026-12-09", "settings": {}}),
+            ))
             .await
             .unwrap();
         assert_eq!(result.is_error, Some(true));
@@ -2950,9 +2954,18 @@ mod tests {
         for word in ["template", "carry_over", "created", "read_only"] {
             assert!(description.contains(word), "{word}");
         }
-        assert_eq!(daily.annotations.as_ref().unwrap().read_only_hint, Some(false));
-        let list = tools.iter().find(|tool| tool.name == "list_daily_notes").unwrap();
-        assert_eq!(list.annotations.as_ref().unwrap().read_only_hint, Some(true));
+        assert_eq!(
+            daily.annotations.as_ref().unwrap().read_only_hint,
+            Some(false)
+        );
+        let list = tools
+            .iter()
+            .find(|tool| tool.name == "list_daily_notes")
+            .unwrap();
+        assert_eq!(
+            list.annotations.as_ref().unwrap().read_only_hint,
+            Some(true)
+        );
         let schema = serde_json::to_string(&list.input_schema).unwrap();
         for word in ["\"settings\"", "\"carry_over\"", "\"cursor\"", "\"format\""] {
             assert!(schema.contains(word), "{word}: {schema}");
