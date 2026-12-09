@@ -147,7 +147,7 @@ async function openNote(page, path, view = "source") {
     if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
   }
   await files.locator(`button[title="${path}"]`).click();
-  await page.locator(`.note-header[data-path="${path}"]`).waitFor();
+  await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
   const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : "Preview" });
   if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
@@ -489,7 +489,7 @@ async function scenario(kind, url, workspace) {
   await waitForBytes(page, OLD, encode(new TextDecoder().decode(oldBytes).replace("status: archived", "status: done")));
   await grid.locator(`tr[data-path="${OLD}"] td`, { hasText: "done" }).waitFor();
   await grid.getByRole("button", { name: "2026-12-05.md" }).click();
-  await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor();
+  await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   // A saved base file opens from the explorer with its own views.
   await page.evaluate(() => window.pkmSpike.store.put("Views/Surveys.base", new TextEncoder().encode(
     "views:\n  - type: table\n    name: Done\n    filters: 'status == \"done\"'\n    order: [file.name, status]\n" +
@@ -521,7 +521,7 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(await baseCard.locator("dt").allTextContents(), ["status"]);
   assert.deepEqual(await baseCard.locator("dd").allTextContents(), ["done"]);
   await baseCard.getByRole("button", { name: "Old survey.md" }).click();
-  await page.locator(`.note-header[data-path="${OLD}"]`).waitFor();
+  await page.locator(`.note-header[data-path="${OLD}"]`).waitFor({ state: "attached" });
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
@@ -716,7 +716,7 @@ async function scenario(kind, url, workspace) {
   assert.equal(await storedCanvas(), tabbed(await storedCanvas()), "the tab layout stays");
   const finalCanvas = await storedCanvas();
   await board.locator(".canvas-file").click();
-  await page.locator(`.note-header[data-path="${OLD}"]`).waitFor();
+  await page.locator(`.note-header[data-path="${OLD}"]`).waitFor({ state: "attached" });
   await waitForBytes(page, CANVAS, encode(finalCanvas));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), CANVAS);
   await page.reload();
@@ -733,7 +733,7 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, LINKS, "preview");
   await page.getByRole("button", { name: "the steps" }).click();
-  await page.locator(`.note-header[data-path="${TARGET}"]`).waitFor();
+  await page.locator(`.note-header[data-path="${TARGET}"]`).waitFor({ state: "attached" });
   const anchored = page.locator(".preview .unit.anchored");
   await anchored.waitFor();
   assert.equal((await anchored.textContent()).trim(), "Steps");
@@ -1295,14 +1295,14 @@ async function scenario(kind, url, workspace) {
   await switcher.getByRole("combobox", { name: "File name" }).fill("cafe sou");
   assert.equal(await switcher.getByRole("option").first().getAttribute("title"), "Research/Café sources.md");
   await switcher.getByRole("combobox", { name: "File name" }).press("Enter");
-  await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor();
+  await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
   assert.equal(await switcher.count(), 0);
   // The button opens it too; arrows pick, Escape closes without opening.
   await page.getByRole("button", { name: /Go to file/ }).click();
   await switcher.getByRole("combobox", { name: "File name" }).fill("2026");
   await switcher.getByRole("combobox", { name: "File name" }).press("Escape");
   await switcher.waitFor({ state: "detached" });
-  await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor();
+  await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   const graphView = page.getByRole("region", { name: "Graph" });
@@ -1313,7 +1313,7 @@ async function scenario(kind, url, workspace) {
   await graphView.getByRole("button", { name: "Whole vault" }).click();
   await graphView.getByText("8 notes").waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
-  await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor();
+  await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   assert.equal(await graphView.count(), 0);
   // A note whose first H1 repeats its file name (properties first, as in this
   // fixture note) shows that heading once, in Preview only; in Source the

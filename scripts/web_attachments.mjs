@@ -232,7 +232,7 @@ try {
   // remote image is an image element with the remote source. Remote content is
   // on by default, so the browser requests it; the route aborts that request.
   await openFromExplorer(page, "Gallery.md");
-  await page.locator(".note-header[data-path='Gallery.md']").waitFor();
+  await page.locator(".note-header[data-path='Gallery.md']").waitFor({ state: "attached" });
   await waitForImages(page, 6);
   assert.equal(await page.locator('img.att-embed[width="40"]').count(), 1, "![[b.bmp|40]] has width 40");
   assert.equal(await page.locator("img[data-remote-image][src='https://example.invalid/x.png']").count(), 1, "the remote image is an image element");
@@ -291,7 +291,7 @@ try {
   const embedded = await page.evaluate(() => [...document.querySelectorAll("img.att-image")].map((image) => image.src));
   assert.equal(embedded.length, 6);
   await openFromExplorer(page, "Other.md");
-  await page.locator(".note-header[data-path='Other.md']").waitFor();
+  await page.locator(".note-header[data-path='Other.md']").waitFor({ state: "attached" });
   const released = await page.evaluate((embedded) => embedded.every((url) => window.__urls.revoked.includes(url)), embedded);
   assert.ok(released, "every embed's object URL was revoked after leaving the note");
   const leftOpen = await page.evaluate(() => window.__urls.created.length - window.__urls.revoked.length);

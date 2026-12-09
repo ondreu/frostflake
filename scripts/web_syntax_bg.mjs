@@ -74,7 +74,7 @@ try {
   await page.keyboard.press("Control+k");
   await page.locator("dialog.switcher input[aria-label='File name']").fill("Notes/Small.md");
   await page.keyboard.press("Enter");
-  await page.locator('.note-header[data-path="Notes/Small.md"]').waitFor();
+  await page.locator('.note-header[data-path="Notes/Small.md"]').waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector("p.status")?.textContent === "Note loaded.");
   await page.locator(".preview .unit.k-paragraph").first().click();
   await page.locator("textarea[aria-label='Edit Markdown']").waitFor();

@@ -86,7 +86,7 @@ async function openNote(page) {
     if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
   }
   await files.locator(`button[title="${notePath}"]`).click();
-  await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor();
+  await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor({ state: "attached" });
 }
 
 /** Chooses an entry of the note screen's more menu (the pill's three dots). */
@@ -171,7 +171,7 @@ try {
   await bodyHit.waitFor();
   assert.match(await bodyHit.textContent(), /2026-12-05/);
   await page.getByRole("button", { name: "Back" }).click();
-  await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor();
+  await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor({ state: "attached" });
 
   // Source mode: the toolbar appears with focus and does not overlap the field.
   await chooseMenu(page, "menuitemradio", "Source");

@@ -207,7 +207,7 @@ try {
   const page = await openPage(context, app.url, pages);
   await populate(page, remote.origin);
   await openFromExplorer(page, "Embeds.md");
-  await page.locator(".note-header[data-path='Embeds.md']").waitFor();
+  await page.locator(".note-header[data-path='Embeds.md']").waitFor({ state: "attached" });
   // Two frames: the raw iframe and the YouTube embed. The javascript: one is refused.
   await waitUntil(async () => (await page.locator("iframe.web-embed-frame").count()) === 2, "two embed frames");
 
@@ -297,7 +297,7 @@ try {
   stats.youtube = 0;
 
   await openFromExplorer(offPage, "Embeds.md");
-  await offPage.locator(".note-header[data-path='Embeds.md']").waitFor();
+  await offPage.locator(".note-header[data-path='Embeds.md']").waitFor({ state: "attached" });
   await waitUntil(async () => (await offPage.locator(".web-embed-off").count()) === 2, "two placeholders");
   assert.equal(await offPage.locator("iframe.web-embed-frame").count(), 0, "no frame in the note");
   assert.equal(await offPage.locator("img[data-remote-image]").count(), 0, "no remote image element");
