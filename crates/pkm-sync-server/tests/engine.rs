@@ -93,6 +93,10 @@ struct Memory {
     /// Files longer than this are left out of `list`, as `VaultReplica`
     /// does with its size limit.
     limit: Cell<Option<usize>>,
+    /// How many times the engine listed the replica.
+    lists: Cell<usize>,
+    /// A file changed by someone else just before the engine's next write.
+    external_edits: RefCell<Vec<(String, String)>>,
 }
 
 impl Memory {
@@ -110,6 +114,14 @@ impl Memory {
     fn snapshot(&self) -> BTreeMap<String, Vec<u8>> {
         self.files.borrow().clone()
     }
+    fn lists(&self) -> usize {
+        self.lists.get()
+    }
+    fn edit_before_next_write(&self, path: &str, text: &str) {
+        self.external_edits
+            .borrow_mut()
+            .push((path.into(), text.into()));
+    }
     fn check(&self, path: &str, expected: Option<&str>) -> Result<(), SyncError> {
         let current = self
             .files
@@ -126,6 +138,7 @@ impl Memory {
 
 impl Replica for Memory {
     async fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
+        self.lists.set(self.lists.get() + 1);
         let limit = self.limit.get().unwrap_or(usize::MAX);
         Ok(self
             .files
@@ -158,6 +171,18 @@ impl Replica for Memory {
         bytes: &[u8],
         expected: Option<&str>,
     ) -> Result<(), SyncError> {
+        let injected = {
+            let mut pending = self.external_edits.borrow_mut();
+            pending
+                .iter()
+                .position(|(target, _)| target == path)
+                .map(|index| pending.remove(index).1)
+        };
+        if let Some(text) = injected {
+            self.files
+                .borrow_mut()
+                .insert(path.into(), text.into_bytes());
+        }
         self.check(path, expected)?;
         self.files.borrow_mut().insert(path.into(), bytes.to_vec());
         Ok(())
@@ -314,6 +339,55 @@ fn a_new_device_receives_the_vault() {
     assert_eq!(phone.replica.snapshot(), laptop.replica.snapshot());
     // Nothing more to do on either side.
     assert_eq!(laptop.sync().pushed + laptop.sync().pulled, 0);
+}
+
+#[test]
+fn pulling_many_versions_lists_the_replica_a_constant_number_of_times() {
+    let world = World::new();
+    let laptop = world.device("X13");
+    for index in 0..24 {
+        laptop.replica.put(
+            &format!("Notes/{index:02}.md"),
+            &format!("# Note {index}\n"),
+        );
+    }
+    laptop.sync();
+
+    let phone = world.device("Phone");
+    phone.sync();
+    assert_eq!(phone.replica.snapshot().len(), 24);
+    let lists = phone.replica.lists();
+    assert!(
+        lists <= 4,
+        "a first pull of 24 notes listed the replica {lists} times"
+    );
+}
+
+#[test]
+fn an_external_edit_during_a_pull_is_merged_like_one_before_it() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop.replica.put(DAILY, TEXT);
+    settle(&[&laptop, &phone]);
+
+    laptop.replica.put(DAILY, &TEXT.replace("pump", "valve"));
+    // The editor writes the phone's note after the engine listed it but
+    // before the engine's conditional write.
+    let external = format!("{TEXT}- [ ] Call the supplier\r\n");
+    phone.replica.edit_before_next_write(DAILY, &external);
+    laptop.sync();
+    let report = phone.sync();
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    assert_eq!(
+        phone.replica.text(DAILY).as_deref(),
+        Some(
+            format!(
+                "{}- [ ] Call the supplier\r\n",
+                TEXT.replace("pump", "valve")
+            )
+            .as_str()
+        )
+    );
 }
 
 #[test]
