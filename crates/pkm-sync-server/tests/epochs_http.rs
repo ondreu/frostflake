@@ -216,3 +216,37 @@ async fn a_second_epoch_publish_is_rate_limited() {
     assert_eq!(status, 429, "{}", String::from_utf8_lossy(&bytes));
     assert_eq!(json(&bytes)["error"], "epoch_rate_limited");
 }
+
+/// A browser on an allowed origin can read the rate limit's `Retry-After`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_allowed_origin_may_read_retry_after() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let vault = store.create_vault().unwrap();
+    let server = Server::with_origins(store, Vec::new(), vec!["http://app.example".into()]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router(server.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let response = agent()
+        .get(format!("http://{addr}/v1/vaults/{vault}/epochs"))
+        .header("Origin", "http://app.example")
+        .call()
+        .unwrap();
+    let headers = response.headers();
+    assert_eq!(
+        headers.get("access-control-allow-origin").unwrap(),
+        "http://app.example"
+    );
+    let exposed = headers
+        .get("access-control-expose-headers")
+        .expect("no exposed headers")
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase();
+    assert!(exposed.split(',').any(|name| name.trim() == "retry-after"));
+    server.stop_waiting();
+    task.abort();
+}

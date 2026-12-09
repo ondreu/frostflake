@@ -894,6 +894,12 @@ async fn check_host(State(server): State<Arc<Server>>, request: Request, next: N
         && let Ok(value) = HeaderValue::from_str(&origin)
     {
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+        // A browser reads `Retry-After` (epoch_rate_limited) only if it is
+        // exposed; without it the page retries on its own backoff.
+        headers.insert(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static("retry-after"),
+        );
     }
     if !server.allowed_origins.is_empty() {
         headers.insert(header::VARY, HeaderValue::from_static("origin"));
