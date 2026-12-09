@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<title>Frostflake – Hexafold</title>
+<g>
+<path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/>
+<path d="M64 10 88 24 64 45Z" fill="#89DCEB"/>
+<path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/>
+</g>
+<g transform="rotate(60 64 64)">
+<path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/>
+<path d="M64 10 88 24 64 45Z" fill="#89DCEB"/>
+<path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/>
+</g>
+<g transform="rotate(120 64 64)">
+<path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/>
+<path d="M64 10 88 24 64 45Z" fill="#89DCEB"/>
+<path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/>
+</g>
+<g transform="rotate(180 64 64)">
+<path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/>
+<path d="M64 10 88 24 64 45Z" fill="#89DCEB"/>
+<path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/>
+</g>
+<g transform="rotate(240 64 64)">
+<path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/>
+<path d="M64 10 88 24 64 45Z" fill="#89DCEB"/>
+<path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/>
+</g>
+<g transform="rotate(300 64 64)">
+<path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/>
+<path d="M64 10 88 24 64 45Z" fill="#89DCEB"/>
+<path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/>
+</g>
+</svg>

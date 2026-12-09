@@ -59,6 +59,9 @@ if [ "$BUILD" = 1 ]; then
     cd apps/desktop
     npx tauri android init --ci || npx tauri android init
   )
+  # The launcher icons (legacy, round, and adaptive with a padded foreground)
+  # come from the brand kit; see assets/brand/README.md.
+  cp -R apps/desktop/src-tauri/icons/android/. apps/desktop/src-tauri/gen/android/app/src/main/res/
   scripts/android_share_intent.sh
   scripts/android_open_intent.sh
   (
