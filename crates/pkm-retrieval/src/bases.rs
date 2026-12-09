@@ -1831,7 +1831,6 @@ impl Base {
                 }
             });
         }
-        drop(value_of);
         QueryResult {
             views: self
                 .views
