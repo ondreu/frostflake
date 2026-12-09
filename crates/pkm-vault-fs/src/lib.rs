@@ -73,8 +73,8 @@ pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
-pub use pkm_daily::{DailyError, DailySettings};
 pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};
+pub use pkm_daily::{DailyError, DailySettings};
 pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};
 pub use recovery_report::{

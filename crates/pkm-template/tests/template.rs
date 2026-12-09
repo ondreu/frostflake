@@ -121,7 +121,9 @@ fn moment_formats_render_and_parse_back() {
         "2026/12/09"
     );
     assert_eq!(
-        pkm_template::format_date("2023-02-29", "YYYY").unwrap_err().code(),
+        pkm_template::format_date("2023-02-29", "YYYY")
+            .unwrap_err()
+            .code(),
         "invalid_date"
     );
     let parts = pkm_template::date_parts("YYYY/MM/MMMM/dddd/YYYY-MM-DD").unwrap();
@@ -139,22 +141,16 @@ fn moment_formats_render_and_parse_back() {
 
 #[test]
 fn keeping_unknown_renders_date_formats_and_leaves_the_rest() {
-    let extra = BTreeMap::new();
-    let vars = Vars::new("2026-12-09", "", NOW)
-        .with_time("14:05");
+    let vars = Vars::new("2026-12-09", "", NOW).with_time("14:05");
     let recognized = ["date", "title", "time"];
     let pattern = "# {{title}}\nDate: {{date}} ({{date:dddd, MMMM DD}})\n{{weather}} {{date:}} {{time}}\n{{unclosed";
     assert_eq!(
         pkm_template::render_keeping_unknown(pattern, &vars, &recognized, str::to_owned).unwrap(),
         "# 2026-12-09\nDate: 2026-03-07 (Saturday, March 07)\n{{weather}} {{date:}} 14:05\n{{unclosed"
     );
-    let error = pkm_template::render_keeping_unknown(
-        "{{date:HH}}",
-        &vars,
-        &recognized,
-        str::to_owned,
-    )
-    .unwrap_err();
+    let error =
+        pkm_template::render_keeping_unknown("{{date:HH}}", &vars, &recognized, str::to_owned)
+            .unwrap_err();
     assert_eq!(error.code(), "invalid_template");
     // A built-in that the daily template does not recognize stays written.
     assert_eq!(
