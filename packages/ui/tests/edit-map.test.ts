@@ -244,10 +244,14 @@ test("buildUnit turns a text node that cannot be aligned into one atom piece", (
   assert.deepEqual(map.right, [0, 2]);
 });
 
-test("fenceBody reads the info string and a closed body", () => {
+test("fenceBody reads the info string and a closed body without the break before the closing fence", () => {
   const source = "```js\r\ncode\r\n```\r\n";
   const fence = unit({ kind: "fence", start: 0, end: 18, content_start: 0, content_end: 16 });
-  assert.deepEqual(fenceBody(bytesOf(source), fence), { start: 7, end: 13, info: "js", closed: true });
+  // "code" only: the CRLF before the closing fence is not part of the editable body.
+  assert.deepEqual(fenceBody(bytesOf(source), fence), { start: 7, end: 11, info: "js", closed: true });
+  const two = "```\nab\ncd\n```";
+  const twoFence = unit({ kind: "fence", start: 0, end: two.length, content_start: 0, content_end: two.length });
+  assert.deepEqual(fenceBody(bytesOf(two), twoFence), { start: 4, end: 9, info: "", closed: true });
 });
 
 test("fenceBody without a closing line runs to the end of the content", () => {

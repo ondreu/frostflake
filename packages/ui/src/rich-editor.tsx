@@ -127,6 +127,15 @@ function stripRanges(node: Inline): Record<string, unknown> {
 }
 
 /** The last index whose unit starts at or before `byte` (-1 when none). */
+/** The visible text of an inline atom, for copying (never written back). */
+function atomLabel(node: Record<string, unknown> | null): string {
+  if (!node) return "";
+  for (const key of ["label", "alt", "text"]) if (typeof node[key] === "string") return node[key] as string;
+  if (typeof node.tag === "string") return `#${node.tag}`;
+  if (typeof node.key === "string") return `${node.key}:: ${String(node.value ?? "")}`;
+  return node.t === "br" ? "\n" : "";
+}
+
 function lastAtOrBefore(units: Unit[], byte: number): number {
   let found = -1;
   units.forEach((unit, i) => {
@@ -446,6 +455,8 @@ class NoteController {
           ordered: { default: false, rendered: false },
         };
       },
+      // The node view draws the unit; this plain form is for copying and serialization.
+      renderHTML: ({ node }) => [node.attrs.kind === "heading" ? `h${Math.min(6, Math.max(1, node.attrs.level))}` : "p", 0],
       addNodeView() {
         return ({ node, getPos }) => new TextUnitView(node, ctl, getPos);
       },
@@ -459,6 +470,7 @@ class NoteController {
       addAttributes() {
         return { hash: { default: "", rendered: false }, info: { default: "", rendered: false } };
       },
+      renderHTML: () => ["pre", ["code", 0]],
       addNodeView() {
         return ({ node }) => new CodeUnitView(node);
       },
@@ -470,6 +482,7 @@ class NoteController {
       addAttributes() {
         return { kind: { default: "", rendered: false }, hash: { default: "", rendered: false } };
       },
+      renderHTML: ({ node }) => ["div", { "data-unit": node.attrs.kind }],
       addNodeView() {
         return ReactNodeViewRenderer(AtomUnitNode, { stopEvent: () => true });
       },
@@ -482,6 +495,8 @@ class NoteController {
       addAttributes() {
         return { node: { default: null, rendered: false } };
       },
+      renderHTML: ({ node }) => ["span", {}, atomLabel(node.attrs.node)],
+      renderText: ({ node }) => atomLabel(node.attrs.node),
       addNodeView() {
         return ReactNodeViewRenderer(InlineAtomNode, { stopEvent: () => true });
       },
@@ -1107,14 +1122,30 @@ class NoteController {
       await this.save();
       const base = this.base;
       if (!base) return;
-      const current = findUnit(base.units, unit.hash, unit.start);
+      const current = this.tableAt(base.units, unit);
       const cell = current?.cells[row]?.[column];
-      if (!current || !cell) return;
+      if (!current || !cell) {
+        this.env.onStatus(CONFLICT_CELL);
+        return;
+      }
       if (decoder.decode(base.bytes.subarray(cell.start, cell.end)) === value) return;
       if (await this.commit([cellStep(base.bytes, current, cell, value)], CONFLICT_CELL)) {
         this.env.onStatus("Saved.");
       }
     }).then(() => undefined);
+  }
+
+  /**
+   * The table a queued edit meant: the same bytes (hash), else the table at
+   * the same start. A cell's own earlier save in this queue changed the
+   * table's hash before the grid redrew, so a later queued edit still names
+   * the old hash. A table that only moved is found by its hash; one that
+   * changed and moved at once (an outside change) is not found, and the edit
+   * is refused with a message instead.
+   */
+  private tableAt(units: Unit[], unit: Unit): Unit | null {
+    return findUnit(units, unit.hash, unit.start)
+      ?? units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start) ?? null;
   }
 
   /** Adds or removes a table row or column. */
@@ -1124,8 +1155,11 @@ class NoteController {
       await this.save();
       const base = this.base;
       if (!base) return;
-      const current = findUnit(base.units, unit.hash, unit.start);
-      if (!current) return;
+      const current = this.tableAt(base.units, unit);
+      if (!current) {
+        this.env.onStatus(CONFLICT_STRUCTURE);
+        return;
+      }
       const step = tableStep(base.bytes, current, op);
       if (!step) return;
       if (await this.commit([step], CONFLICT_STRUCTURE)) this.env.onStatus("Saved.");

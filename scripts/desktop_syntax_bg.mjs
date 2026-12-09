@@ -88,7 +88,7 @@ function metrics(sample) {
 
 const INSTRUMENT = `
   window.__lat = { keys: [], frames: [] };
-  const edit = (target) => target && target.getAttribute && target.getAttribute("aria-label") === "Edit Markdown";
+  const edit = (target) => target && target.closest && target.closest("[aria-label='Note text']") !== null;
   document.addEventListener("keydown", (event) => {
     if (edit(event.target)) window.__lat.keys.push({ kind: "keydown", at: performance.now() });
   }, true);
@@ -130,8 +130,18 @@ try {
     await window.type(field, "Notes/Small.md\uE007");
     await window.until("return document.querySelector('.note-header[data-path=\"Notes/Small.md\"]') !== null");
     await window.until("return document.querySelector('p.status')?.textContent === 'Note loaded.'");
-    await window.run("document.querySelector('.preview .unit.k-paragraph').click(); return true");
-    await window.until("return document.querySelector(\"textarea[aria-label='Edit Markdown']\") !== null");
+    // The Tiptap editor: focus it with the caret at the end of the first paragraph.
+    await window.run(`
+      const root = document.querySelector(".preview .ProseMirror");
+      const text = document.querySelector(".preview .unit.k-paragraph p");
+      root.focus();
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      range.collapse(false);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return true`);
+    await window.until("return document.activeElement?.closest(\"[aria-label='Note text']\") != null");
 
     // Coalescing is covered by the web worker test; here the command itself is
     // one blocking request. A single call must return a full-document export.
@@ -147,7 +157,7 @@ try {
     await window.run(INSTRUMENT);
 
     const baseline = await (async () => {
-      await window.type(await window.css("textarea[aria-label='Edit Markdown']"), "Baseline typing only. ");
+      await window.type(await window.css(".preview .ProseMirror"), "Baseline typing only. ");
       await window.run(`
         let element = document.querySelector(".preview");
         while (element && element.scrollHeight <= element.clientHeight) element = element.parentElement;
@@ -196,7 +206,7 @@ try {
       window.__scrollRaf = requestAnimationFrame(step);
       return true;
     `);
-    await window.type(await window.css("textarea[aria-label='Edit Markdown']"),
+    await window.type(await window.css(".preview .ProseMirror"),
       "The quick brown fox jumps over the lazy dog. ");
     await new Promise((done) => setTimeout(done, 1200));
     await window.run("window.__scrollStop = true; cancelAnimationFrame(window.__scrollRaf); return true");

@@ -77,7 +77,8 @@ try {
   await page.locator('.note-header[data-path="Notes/Small.md"]').waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector("p.status")?.textContent === "Note loaded.");
   await page.locator(".preview .unit.k-paragraph").first().click();
-  await page.locator("textarea[aria-label='Edit Markdown']").waitFor();
+  // The Tiptap editor takes the keys: wait until it has focus.
+  await page.waitForFunction(() => document.activeElement?.closest?.("[aria-label='Note text']") != null);
 
   // Coalescing: three requests posted in one tick make the worker parse the
   // first and the latest, and answer the middle one `superseded`.
@@ -95,7 +96,7 @@ try {
   const instrument = async () => {
     await page.evaluate(() => {
       window.__lat = { keys: [], frames: [], raf: 0 };
-      const edit = (target) => target?.getAttribute?.("aria-label") === "Edit Markdown";
+      const edit = (target) => target?.closest?.("[aria-label='Note text']") != null;
       document.addEventListener("keydown", (event) => {
         if (edit(event.target)) window.__lat.keys.push({ kind: "keydown", at: performance.now() });
       }, true);

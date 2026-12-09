@@ -195,15 +195,30 @@ async function waitForStored(page, path, ready) {
   }
 }
 
-// The live preview: click a unit, type, finish with Escape.
+// The live preview (the Tiptap editor): click a unit, put the caret at the
+// end of its text, type, and finish with Escape (which saves).
 async function previewEdit(page, unitText, typed) {
-  await page.locator(".preview .unit", { hasText: unitText }).first().click();
-  const field = page.getByLabel("Edit Markdown");
-  await field.waitFor();
-  await field.press("Control+End");
-  await field.pressSequentially(typed);
-  await field.press("Escape");
-  await field.waitFor({ state: "detached" });
+  const unit = page.locator(".preview .unit", { hasText: unitText }).first();
+  await unit.click();
+  await caretToEnd(unit);
+  await page.keyboard.type(typed);
+  await page.keyboard.press("Escape");
+}
+
+// Puts the caret at the end of a unit's editable text, as End would on a
+// one-line unit (End stops at a wrapped line's end).
+async function caretToEnd(unit) {
+  await unit.evaluate((element) => {
+    const text = element.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote, pre code") ?? element;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  // ProseMirror reads the DOM selection on the next selectionchange event.
+  await unit.page().waitForTimeout(50);
 }
 
 async function importFixture(page) {
@@ -448,8 +463,8 @@ async function scenario(kind, url, workspace) {
   await page.locator(".preview .unit", { hasText: "Then dinner." }).waitFor();
   await page.getByRole("button", { name: "Dismiss" }).click();
   await page.getByRole("button", { name: "Add text" }).click();
-  await page.getByLabel("Edit Markdown").pressSequentially("Closing line.");
-  await page.getByLabel("Edit Markdown").press("Escape");
+  await page.keyboard.type("Closing line.");
+  await page.keyboard.press("Escape");
   current += "\r\nClosing line.\r\n";
   await waitForBytes(page, DAILY, encode(current));
   // Properties edit as typed fields: each change is one byte patch planned
@@ -955,6 +970,69 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), DIAGRAM);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  // The Tiptap editor on the core's units: typing, a task box, a table cell,
+  // Enter, Backspace, and a table row each write exactly the expected bytes
+  // (BOM and CRLF kept, nothing else touched).
+  const SLICE = "Data/Editor slice.md";
+  let slice = "\ufeff# Slice\r\n\r\nFirst para here.\r\n\r\n- [ ] Task one\r\n- [x] Task two\r\n\r\n"
+    + "| Part | Qty |\r\n|:--|--:|\r\n| Valve | 2 |\r\n\r\nLast para.\r\n";
+  await putExternal(page, SLICE, encode(slice));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, SLICE, "preview");
+  await previewEdit(page, "First para here.", " Typed.");
+  slice = slice.replace("First para here.", "First para here. Typed.");
+  await waitForBytes(page, SLICE, encode(slice));
+  await page.locator('.preview [data-unit="list_item"]', { hasText: "Task one" }).getByRole("checkbox").click();
+  slice = slice.replace("- [ ] Task one", "- [x] Task one");
+  await waitForBytes(page, SLICE, encode(slice));
+  await page.locator('.preview [data-cell="1:1"]').click();
+  await page.getByLabel("Row 1, column 2").fill("5");
+  await page.getByLabel("Row 1, column 2").press("Enter");
+  slice = slice.replace("| Valve | 2 |", "| Valve | 5 |");
+  await waitForBytes(page, SLICE, encode(slice));
+  // Enter splits the paragraph at the caret; typing goes on in the new one.
+  const first = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "First para" });
+  await first.click();
+  await first.evaluate((element) => {
+    const text = element.querySelector("p").firstChild;
+    const range = document.createRange();
+    range.setStart(text, "First ".length);
+    range.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+  });
+  await page.waitForTimeout(50);
+  await page.keyboard.press("Enter");
+  slice = slice.replace("First para here. Typed.", "First \r\n\r\npara here. Typed.");
+  await waitForBytes(page, SLICE, encode(slice));
+  await page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "para here" }).waitFor();
+  await page.keyboard.type("New ");
+  await page.keyboard.press("Escape");
+  slice = slice.replace("\r\npara here.", "\r\nNew para here.");
+  await waitForBytes(page, SLICE, encode(slice));
+  // Backspace at the start of a paragraph joins it to the one before.
+  const second = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "New para here" });
+  await second.click();
+  await second.evaluate((element) => {
+    const range = document.createRange();
+    range.setStart(element.querySelector("p").firstChild, 0);
+    range.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+  });
+  await page.waitForTimeout(50);
+  await page.keyboard.press("Backspace");
+  slice = slice.replace("First \r\n\r\nNew para here.", "First New para here.");
+  await waitForBytes(page, SLICE, encode(slice));
+  // A table row is a structural edit of the whole table unit.
+  await page.getByRole("button", { name: "Add row" }).click();
+  slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n|   |   |\r\n");
+  await waitForBytes(page, SLICE, encode(slice));
+  assert.equal(await page.locator(".preview textarea").count(), 0, "no Markdown text field");
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), SLICE);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   // A Markdown table in the preview: cells edit in place, one patch each.
   const TABLE = "Data/Table.md";
   const tableText = "\ufeff# Parts\r\n\r\n| Part | Qty |\r\n|:--|--:|\r\n| Valve | 2 |\r\n| Pump |  |\r\n\r\nAfter.\r\n";
@@ -1022,6 +1100,22 @@ async function scenario(kind, url, workspace) {
   assert.equal(await page.getByLabel("Row 1, column 2").inputValue(), "3", "the typed text survives the redraw");
   await page.getByLabel("Row 1, column 2").press("Enter");
   await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
+  // Both cells land when the second one is saved before the first save
+  // finishes: the second edit still names the table's old bytes (hash).
+  await page.evaluate(() => {
+    const store = window.pkmSpike.store;
+    const edit = Object.getPrototypeOf(store).edit.bind(store);
+    const held = new Promise((resolve) => { window.releaseEdit = resolve; });
+    store.edit = async (request) => { await held; return edit(request); };
+  });
+  await page.locator('.preview [data-cell="2:0"]').click();
+  await page.getByLabel("Row 2, column 1").fill("Pump big");
+  await page.getByLabel("Row 2, column 1").press("Tab");
+  await page.getByLabel("Row 2, column 2").fill("4");
+  await page.getByLabel("Row 2, column 2").press("Enter");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")
+    .replace("| Pump | 1 |", "| Pump big | 4 |")));
   await page.evaluate(async (path) => {
     delete window.pkmSpike.store.edit;
     await window.pkmSpike.store.remove(path);
@@ -1088,24 +1182,30 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, HELD_TEXT, "preview");
   await holdWrites(page);
-  const editor = page.getByLabel("Edit Markdown");
-  await page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "First paragraph." }).click();
-  await editor.fill("First paragraph, edited.");
+  // The editor shows the text, not its Markdown: the heading's "# " is not
+  // typed, and the paragraph is edited by keys at its end.
+  const paragraph = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "First paragraph" });
+  await paragraph.click();
+  await caretToEnd(paragraph);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type(", edited.");
   await page.waitForTimeout(900);
   await page.keyboard.type(" And more.");
   await page.evaluate(() => window.releaseEdit());
   await waitForStored(page, HELD_TEXT, (text) => text.includes("First paragraph, edited."));
-  assert.equal(await editor.inputValue(), "First paragraph, edited. And more.", "the typed paragraph survives the save");
+  assert.equal((await paragraph.textContent()).trim(), "First paragraph, edited. And more.", "the typed paragraph survives the save");
   await page.keyboard.press("Escape");
   await waitForBytes(page, HELD_TEXT, encode(heldTextSource.replace("First paragraph.", "First paragraph, edited. And more.")));
   await holdWrites(page);
-  await page.locator('.preview .unit[data-unit="heading"]').click();
-  await editor.fill("# Plan v2");
+  const heading = page.locator('.preview .unit[data-unit="heading"]');
+  await heading.click();
+  await caretToEnd(heading);
+  await page.keyboard.type(" v2");
   await page.waitForTimeout(900);
   await page.keyboard.type(" final");
   await page.evaluate(() => window.releaseEdit());
   await waitForStored(page, HELD_TEXT, (text) => text.includes("# Plan v2"));
-  assert.equal(await editor.inputValue(), "# Plan v2 final", "the typed heading survives the save");
+  assert.equal((await heading.textContent()).trim(), "Plan v2 final", "the typed heading survives the save");
   await page.keyboard.press("Escape");
   await waitForBytes(page, HELD_TEXT, encode(heldTextSource
     .replace("First paragraph.", "First paragraph, edited. And more.").replace("# Plan", "# Plan v2 final")));
