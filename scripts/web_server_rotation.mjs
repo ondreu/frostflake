@@ -238,7 +238,13 @@ try {
   // b. A session ends; the server reports that rotation is due.
   const first = await openSession();
   const epochBefore = await canonical();
-  await first.page.evaluate(() => window.frostflakeServer.logout(true));
+  // Logout navigates to the signed-out page, which can destroy the page's
+  // context before an awaited evaluate returns; wait for the URL instead.
+  await Promise.all([
+    first.page.waitForURL(/signed-out\.html$/, { timeout: 15_000 }),
+    first.page.evaluate(() => { void window.frostflakeServer.logout(true); })
+      .catch((error) => { if (!/Execution context was destroyed/.test(error.message)) throw error; }),
+  ]);
   assert.equal((await epochs()).rotation_due, true, "an ended session holding the current key must make rotation due");
   console.log(`session: ended a web session; rotation is due (epoch before: ${String(epochBefore).slice(0, 8)})`);
 
@@ -318,7 +324,13 @@ try {
 
   // e. A second session ends at once: the server refuses the browser's next fresh attempt.
   const second = await openSession();
-  await second.page.evaluate(() => window.frostflakeServer.logout(true));
+  // Logout navigates to the signed-out page, which can destroy the page's
+  // context before an awaited evaluate returns; wait for the URL instead.
+  await Promise.all([
+    second.page.waitForURL(/signed-out\.html$/, { timeout: 15_000 }),
+    second.page.evaluate(() => { void window.frostflakeServer.logout(true); })
+      .catch((error) => { if (!/Execution context was destroyed/.test(error.message)) throw error; }),
+  ]);
   assert.equal((await epochs()).rotation_due, true, "the second ended session must make rotation due");
   const refused = await until("the browser's refused attempt", async () => {
     await nudge();

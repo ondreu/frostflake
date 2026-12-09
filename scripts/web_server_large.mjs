@@ -546,7 +546,13 @@ try {
     assert.ok(Buffer.from(bytes).equals(expected), `${path}: the browser's bytes differ from the laptop's`);
   }
 
-  await page.evaluate(() => window.frostflakeServer.logout(true));
+  // Logout navigates to the signed-out page, which can destroy the page's
+  // context before an awaited evaluate returns; wait for the URL instead.
+  await Promise.all([
+    page.waitForURL(/signed-out\.html$/, { timeout: 15_000 }),
+    page.evaluate(() => { void window.frostflakeServer.logout(true); })
+      .catch((error) => { if (!/Execution context was destroyed/.test(error.message)) throw error; }),
+  ]);
   if (process.env.PKM_PROFILE) {
     for (const [path, stat] of [...requestStats].sort((a, b) => b[1].ms - a[1].ms).slice(0, 12)) {
       console.log(`request: ${stat.count}x ${path} total ${stat.ms} ms avg ${(stat.ms / stat.count).toFixed(1)} ms max ${stat.max} ms`);
