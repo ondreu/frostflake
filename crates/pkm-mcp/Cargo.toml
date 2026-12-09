@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 pkm-core = { path = "../pkm-core", features = ["schemars"] }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
+pkm-daily = { path = "../pkm-daily" }
 pkm-embed = { path = "../pkm-embed" }
 pkm-retrieval = { path = "../pkm-retrieval" }
 pkm-mesh = { path = "../pkm-mesh" }

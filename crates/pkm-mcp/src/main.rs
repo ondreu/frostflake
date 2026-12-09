@@ -336,6 +336,59 @@ struct ListTasks {
     limit: Option<usize>,
 }
 
+
+/// The daily-notes settings of `daily_note` and `list_daily_notes`.
+#[derive(Deserialize, JsonSchema)]
+struct DailySettingsInput {
+    /// Vault-relative folder for daily notes (default "Daily"); "" is the
+    /// vault root.
+    folder: Option<String>,
+    /// Moment-style path format with YYYY, MM, DD, ddd, dddd, MMM, and MMMM
+    /// (default "YYYY-MM-DD"); "/" creates subfolders.
+    format: Option<String>,
+    /// Vault path of the template note; omit or null for an empty note.
+    template: Option<String>,
+    /// Copy the unfinished tasks of the latest earlier daily note into a new
+    /// one, under "## Carried over" (default false).
+    carry_over: Option<bool>,
+}
+
+impl DailySettingsInput {
+    fn settings(self) -> pkm_daily::DailySettings {
+        pkm_daily::DailySettings {
+            folder: self
+                .folder
+                .unwrap_or_else(|| pkm_daily::DEFAULT_FOLDER.to_owned()),
+            format: self
+                .format
+                .unwrap_or_else(|| pkm_daily::DEFAULT_FORMAT.to_owned()),
+            template: self.template,
+            carry_over: self.carry_over.unwrap_or(false),
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DailyNoteInput {
+    /// The day, YYYY-MM-DD.
+    date: String,
+    /// Where daily notes live and how their paths are named.
+    settings: DailySettingsInput,
+    /// The time for {{time}} in the template, RFC 3339 with the UTC offset
+    /// (2026-12-09T08:15:00+01:00). Default: the server's local time.
+    now: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListDailyNotesInput {
+    /// Where daily notes live and how their paths are named.
+    settings: DailySettingsInput,
+    /// `next` from the previous page of the same settings.
+    cursor: Option<String>,
+    /// Paths per page, 1-100 (default 100).
+    limit: Option<usize>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct QueryBase {
     /// Vault-relative path of a .base file; omit for the automatic base (a
@@ -753,6 +806,55 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault task query failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Open the daily note of a day, creating it when it does not exist. date is YYYY-MM-DD; settings set the folder (default \"Daily\"), the moment-style path format (YYYY, MM, DD, ddd, dddd, MMM, MMMM; default \"YYYY-MM-DD\"), an optional template note path, and carry_over (the unfinished tasks of the latest earlier daily note are copied under \"## Carried over\"). Creation goes through the same shared batch write path as apply_batch and create_note; an existing note comes back with created false and is never changed. A missing template folder or file is a typed error (template_folder_missing, template_missing); without writes a missing note is read_only. Returns the note's path and whether it was created.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn daily_note(
+        &self,
+        Parameters(input): Parameters<DailyNoteInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let writable = self.allow_write;
+        let result = tokio::task::spawn_blocking(move || {
+            vault.daily_note(
+                &input.date,
+                &input.settings.settings(),
+                input.now.as_deref(),
+                writable,
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Daily note task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "List the daily notes of the daily-notes settings' folder, newest first, as vault paths. Files that are not daily notes of the format are skipped. Pass next from the previous page to continue; it marks a position, so added or removed notes do not invalidate it. Paths per page 1-100 (default 100).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_daily_notes(
+        &self,
+        Parameters(input): Parameters<ListDailyNotesInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.list_daily_notes(
+                &input.settings.settings(),
+                input.cursor.as_deref(),
+                input.limit.unwrap_or(100),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Daily note list task failed", None))?;
         vault_result(result)
     }
 
@@ -2740,5 +2842,118 @@ mod tests {
             .structured_content
             .unwrap();
         assert_eq!(stale["reason"], "tags_changed");
+    }
+
+    fn daily_settings(value: serde_json::Value) -> Parameters<DailyNoteInput> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn daily_list(value: serde_json::Value) -> Parameters<ListDailyNotesInput> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[tokio::test]
+    async fn daily_note_creates_through_the_shared_write_path_once() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("Templates")).unwrap();
+        fs_write(
+            &root.path().join("Templates/Daily.md"),
+            "# {{title}}\n\nDate: {{date:dddd}}\n",
+        );
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
+            true,
+            None,
+        );
+        let request = json!({
+            "date": "2026-12-09",
+            "settings": {"template": "Templates/Daily.md"},
+            "now": "2026-12-09T08:15:00+01:00",
+        });
+        let result = server.daily_note(daily_settings(request.clone())).await.unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let created = result.structured_content.unwrap();
+        assert_eq!(created["path"], "Daily/2026-12-09.md");
+        assert_eq!(created["created"], true);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Daily/2026-12-09.md")).unwrap(),
+            "# 2026-12-09\n\nDate: Wednesday\n"
+        );
+
+        let again = server.daily_note(daily_settings(request)).await.unwrap();
+        assert_eq!(again.structured_content.unwrap()["created"], false);
+    }
+
+    #[tokio::test]
+    async fn daily_note_without_writes_is_read_only_and_writes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
+            false,
+            None,
+        );
+        let result = server
+            .daily_note(daily_settings(json!({"date": "2026-12-09", "settings": {}})))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(result.structured_content.unwrap()["error"], "read_only");
+        assert!(!root.path().join("Daily/2026-12-09.md").exists());
+    }
+
+    #[tokio::test]
+    async fn list_daily_notes_is_newest_first_and_pages() {
+        let root = tempfile::tempdir().unwrap();
+        let server = server(root.path(), false);
+        for path in [
+            "Daily/2026-12-07.md",
+            "Daily/2026-12-09.md",
+            "Daily/2026-12-08.md",
+            "Daily/notes.md",
+        ] {
+            let full = root.path().join(path);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs_write(&full, "# note\n");
+        }
+        let first = server
+            .list_daily_notes(daily_list(json!({"settings": {}, "limit": 2})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(
+            first["paths"],
+            json!(["Daily/2026-12-09.md", "Daily/2026-12-08.md"])
+        );
+        let next = first["next"].as_str().unwrap().to_owned();
+        let second = server
+            .list_daily_notes(daily_list(json!({"settings": {}, "cursor": next})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(second["paths"], json!(["Daily/2026-12-07.md"]));
+        assert_eq!(second["next"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn daily_tools_are_described_and_annotated() {
+        let root = tempfile::tempdir().unwrap();
+        let server = server(root.path(), true);
+        let tools = server.tool_router.list_all();
+        let daily = tools.iter().find(|tool| tool.name == "daily_note").unwrap();
+        let description = daily.description.clone().unwrap_or_default();
+        for word in ["template", "carry_over", "created", "read_only"] {
+            assert!(description.contains(word), "{word}");
+        }
+        assert_eq!(daily.annotations.as_ref().unwrap().read_only_hint, Some(false));
+        let list = tools.iter().find(|tool| tool.name == "list_daily_notes").unwrap();
+        assert_eq!(list.annotations.as_ref().unwrap().read_only_hint, Some(true));
+        let schema = serde_json::to_string(&list.input_schema).unwrap();
+        for word in ["\"settings\"", "\"carry_over\"", "\"cursor\"", "\"format\""] {
+            assert!(schema.contains(word), "{word}: {schema}");
+        }
     }
 }

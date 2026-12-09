@@ -3768,6 +3768,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-daily"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-retrieval",
+ "serde",
+]
+
+[[package]]
 name = "pkm-embed"
 version = "0.1.0"
 dependencies = [
@@ -3799,6 +3808,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "pkm-core",
+ "pkm-daily",
  "pkm-embed",
  "pkm-mesh",
  "pkm-mesh-native",
@@ -4032,6 +4042,7 @@ dependencies = [
  "cap-tempfile",
  "jiff",
  "pkm-core",
+ "pkm-daily",
  "pkm-profile",
  "pkm-retrieval",
  "rustix",

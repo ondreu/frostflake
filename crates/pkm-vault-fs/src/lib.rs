@@ -26,6 +26,7 @@ mod busy;
 mod canvases;
 mod check;
 mod conflicts;
+mod daily;
 mod durable;
 mod link_update;
 #[cfg(target_os = "linux")]
@@ -65,6 +66,7 @@ pub use batch::{
 pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
+pub use daily::{DailyNotePage, DailyNoteReceipt};
 pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
@@ -151,6 +153,14 @@ pub enum VaultError {
         code: &'static str,
         message: String,
     },
+    /// The vault is open read-only, so a daily note that does not exist yet
+    /// is not created.
+    ReadOnly,
+    /// A daily-note setting or date is unusable.
+    Daily(pkm_daily::DailyError),
+    /// The shared write path refused a daily-note create; the message names
+    /// the batch item's reason.
+    DailyRejected(String),
     /// A `.base` file that cannot be read as a base; the message is in words.
     InvalidBase(String),
     /// A `.csv` file that cannot be read as a sheet, or a cell outside it;
@@ -220,6 +230,11 @@ impl fmt::Display for VaultError {
                 item_id, message, ..
             } => write!(formatter, "item {item_id}: {message}; nothing was written"),
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
+            Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
+            Self::Daily(error) => fmt::Display::fmt(error, formatter),
+            Self::DailyRejected(reason) => {
+                write!(formatter, "the daily note was not written: {reason}")
+            }
             Self::NotAConflictCopy => formatter
                 .write_str("this file is not a conflict copy; its name has no (conflict …) part"),
             Self::ConflictNoteMoved(path) => write!(
@@ -287,6 +302,9 @@ impl VaultError {
             Self::ConflictNoteMoved(_) => "conflict_note_moved",
             Self::ConflictNoteReplaced => "conflict_note_replaced",
             Self::NoteType { code, .. } => code,
+            Self::ReadOnly => "read_only",
+            Self::Daily(error) => error.code(),
+            Self::DailyRejected(_) => "daily_refused",
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",
             Self::TooLarge { .. } => "too_large",
