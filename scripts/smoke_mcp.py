@@ -23,6 +23,10 @@ RECALCULATED = ("# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n"
                 "| Valve | 2 | 10 | 20 %% =B2*C2 %% |\n| Sum | | | 20 %% =SUM(D2:D2) %% |\n\nEnd.\n")
 
 
+TRANSACTION_FIXTURE = (Path(__file__).resolve().parent.parent
+                       / "crates/pkm-core/tests/fixtures/transaction/two-unit.json")
+
+
 def find_tag(nodes, name):
     """The node named `name` in a list_tags tree, searching its children too."""
     for node in nodes:
@@ -372,6 +376,46 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert again["changed"] is False and again["patches"] == [], again
         assert formulas.read_bytes() == RECALCULATED.encode()
         formulas.unlink()
+
+
+async def transaction_smoke(command, root):
+    """Two patches of the shared transaction fixture write the same bytes as desktop and web."""
+    fixture = json.loads(TRANSACTION_FIXTURE.read_text(encoding="utf-8"))
+    path = fixture["path"]
+    note = root / path
+    note.parent.mkdir(parents=True)
+    original = fixture["source"].encode("utf-8")
+    note.write_bytes(original)
+    patches = [{"start_byte": patch["startByte"], "end_byte": patch["endByte"],
+                "replacement": patch["replacement"]} for patch in fixture["patches"]]
+    async with connect(command, root, writable=True) as client:
+        read = (await client.tool("read_note", {"path": path}))["structuredContent"]
+        revision = read["revision"]
+
+        # Overlapping patches are refused as a whole; the note keeps its bytes.
+        overlap = [patches[0], {"start_byte": patches[0]["end_byte"] - 1,
+                                "end_byte": patches[1]["end_byte"], "replacement": "x"}]
+        refused = await client.tool("edit_note", {
+            "path": path, "expected_revision": revision, "patches": overlap})
+        assert refused["isError"] is True, refused
+        assert refused["structuredContent"]["error"] == "overlapping_patches", refused
+        assert note.read_bytes() == original
+
+        edited = await client.tool("edit_note", {
+            "path": path, "expected_revision": revision, "patches": patches})
+        assert "error" not in edited["structuredContent"], edited
+        assert hashlib.sha256(note.read_bytes()).hexdigest() == fixture["expectedSha256"]
+        assert note.read_bytes() == fixture["expected"].encode("utf-8")
+        assert edited["structuredContent"]["source"] == fixture["expected"], edited
+
+        # The same patches on the revision before the write are a conflict.
+        stale = await client.tool("edit_note", {
+            "path": path, "expected_revision": revision, "patches": patches})
+        assert stale["isError"] is True, stale
+        assert stale["structuredContent"] == {
+            "error": "conflict", "current_revision": edited["structuredContent"]["revision"]
+        }, stale
+        assert hashlib.sha256(note.read_bytes()).hexdigest() == fixture["expectedSha256"]
 
 
 async def batch_smoke(command, root, *, recovery=False):
@@ -910,6 +954,9 @@ if __name__ == "__main__":
         command = [argument.replace("{state}", state) for argument in command]
         with TemporaryDirectory(prefix="pkm-mcp-") as directory:
             asyncio.run(smoke(command, Path(directory), batches=batches, recovery=recovery))
+        with TemporaryDirectory(prefix="pkm-mcp-transaction-") as directory:
+            asyncio.run(transaction_smoke(command, Path(directory)))
+        print("MCP transaction smoke passed: fixture patches as one write, overlap and stale revision refused")
         if batches:
             with TemporaryDirectory(prefix="pkm-mcp-batch-") as directory:
                 asyncio.run(batch_smoke(command, Path(directory), recovery=recovery))

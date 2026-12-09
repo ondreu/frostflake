@@ -1083,7 +1083,95 @@ parses Markdown and never edits a string other than through patches.
 2. Implement `reparse` windowing and splice, with a fuzz equivalence test
    against a full parse and the 5,000-line latency measurement.
 3. Add `plan_unit_edit`/`plan_transaction` and the atomic patch-list
-   `editNote`, with `stale_unit` and `outside_unit` tests.
+   `editNote`, with `stale_unit` and `outside_unit` tests. **Done December
+   9, 2026** (branch `claude/editor-transactions`; see **Slice 3 record**
+   below).
 4. Build the Tiptap node views on the units payload and the property form.
 5. Wire undo/redo, IME, and cross-unit selections at the editor layer, then
    measure p95 keystroke latency end to end.
+
+### Slice 3 record (December 9, 2026)
+
+Built: `pkm_core::transaction` (`Patch`, `Step`, `plan_unit_edit`,
+`plan_transaction`, `compose`, `apply_patches`, `plan_transaction_json`),
+`Note::apply_patches`, and `Vault::edit_note_patches`. The host
+`editNote({ path, revision, patches })` takes a patch list on desktop and
+Android (Tauri `edit_note`, new `plan_transaction` command), on the web
+(WASM `pkm_apply_patches`, which replaced `pkm_apply_edit`, and
+`pkm_plan_transaction`; the browser stores, web server mode's MemoryStore,
+and the server session all use it) and in MCP (`edit_note` takes one range
+or `patches`). `NoteHost.planTransaction(source, steps)` is new. No UI
+behavior changed; the Tiptap node views stay slice 4.
+
+Error codes: `stale_unit`, `outside_unit`, `invalid_offset` (surrogate or
+CRLF split, past the end, reversed), `read_only`, `overlap` from planning;
+`overlapping_patches` (WASM status 8) and `invalid_byte_range` from the
+write; `conflict` for a stale revision.
+
+Latency, release build, 5,000-line note (317,780 bytes), 6,621 one-character
+insertions (`crates/pkm-core/tests/transaction_bench.rs`): measured in the
+coding session's container (4 vCPU), **not** on the Ryzen 5 5500 reference.
+`plan_transaction` p50 0.751 ms, p95 0.886 ms; plan plus reparse p50
+4.901 ms, p95 6.031 ms. In the same run the reparse benchmark alone gave
+windowed p95 4.477 ms, against 2.678 ms on the reference machine, so this
+container is about 1.7 times slower and the 4 ms budget can be neither
+confirmed nor refuted here. Scaling by that ratio suggests about 3.6 ms on the
+reference machine; that is an estimate, and the measurement on the Bazzite
+desktop is open. Before two fixes in this slice, planning alone was p95
+2.627 ms: `byte_at` now walks bytes instead of decoding characters, and the
+end offset is counted from the start (one pass, not two). WASM latency: see
+`docs/verification.md` (planning only; reparse has no WASM export yet).
+
+Decisions made without the user (each with its alternative):
+
+1. **One write per transaction by folding.** `edit_note_patches` folds the
+   sorted patches into one replacement from the first patch's start to the
+   last one's end, copying the bytes between patches from the
+   revision-checked source, and hands that to the existing
+   `edit_note_with_reason`. The durable write, recovery, batching and audit
+   paths are unchanged, and atomicity is structural (one staged replace).
+   The audit record shows the covering range, not each patch. Alternative:
+   thread patch lists through `edit_locked`, the recovery exchange and the
+   audit schema, which records each patch but touches every write path.
+2. **Error type name.** The planning error is `PlanError`, not `EditError`,
+   because `pkm_core::EditError` already names the revision and range errors
+   of the write. The JSON codes are the contract's.
+3. **Line endings.** A line break in a step's text takes the unit's line
+   ending (CRLF in a CRLF unit, else the note's first line ending, else LF).
+   Alternative: write the editor's `\n` verbatim, which makes mixed line
+   endings in CRLF notes.
+4. **Table cells.** A step entirely inside one cell's trimmed range escapes
+   each unescaped `|` and turns line breaks into spaces. The text is not
+   trimmed (it replaces part of a cell). This is the partial-cell
+   counterpart of `table::escaped`, which trims whole values. A step in a
+   table unit that is not inside one cell is a structural edit and is
+   written verbatim. Alternative: refuse non-cell edits in tables.
+5. **Embeds and images.** An edit that cuts into an embed or image inline
+   node (overlapping it without covering it) is `read_only`. Inserting at
+   either edge, or replacing or deleting the whole node, is allowed.
+   Alternative: refuse any overlap, which makes deleting an embed
+   impossible through a transaction.
+6. **BOM and frontmatter units are `read_only`.** Frontmatter changes go
+   through `planPropertyEdit`.
+7. **Duplicate units.** When several units share a hash (identical
+   paragraphs), the one that holds the step's range is used. A hash that
+   exists but whose units do not hold the range is `outside_unit`. `stale_unit`
+   wins over an invalid offset, because the editor reloads either way.
+8. **Insertions at a shared unit boundary.** Two steps of different units
+   that insert at the byte where one unit ends and the next starts become
+   one patch with the earlier unit's text first. The property test found
+   that these were refused as `overlap` at first. Two insertions at one
+   position in the same unit stay `overlap`, because their order would be a
+   guess. Alternative: refuse both cases.
+9. **No-op steps** (empty range, empty text) are dropped from the plan.
+   MCP refuses an empty `patches` list as `invalid_request`, while the host
+   and vault APIs accept an empty list as a no-op (still revision-checked).
+10. **MCP keeps the single-range form** next to `patches` (exactly one form
+    per call): agents commonly edit one range, and both forms go through
+    the same atomic write. Alternative: patches only, which would churn
+    every MCP script and prompt.
+11. **Table-unit planning parses the whole note** (only for table units and
+    units containing `![`) to find cells and embeds. Alternative: let the
+    host pass its cached `Parsed`. This is a follow-up if table typing
+    shows up in the slice 5 latency measurement.
+

@@ -1268,7 +1268,7 @@ async function scenario(kind, url, workspace) {
   // Two tabs save against the same revision at once; exactly one wins.
   const racing = await Promise.all([page, otherTab].map((tab, index) => tab.evaluate(
     async ([path, revision, index]) => window.pkmSpike.store.edit({
-      path, expectedRevision: revision, startByte: 0, endByte: 0, replacement: `Race ${index}. `,
+      path, expectedRevision: revision, patches: [{ startByte: 0, endByte: 0, replacement: `Race ${index}. ` }],
     }).then((result) => (result.ok ? "applied" : result.error)),
     [DAILY, sha256(beforeRace), index],
   )));
@@ -1281,9 +1281,9 @@ async function scenario(kind, url, workspace) {
     const { store } = window.pkmSpike;
     const inside = (await store.read(path)).bytes.indexOf(0xf0) + 1;
     return [
-      (await store.edit({ path, expectedRevision: revision, startByte: inside, endByte: inside, replacement: "" })).error,
-      (await store.edit({ path, expectedRevision: revision.toUpperCase(), startByte: 0, endByte: 0, replacement: "" })).error,
-      (await store.edit({ path, expectedRevision: revision, startByte: 0, endByte: 1e9, replacement: "" })).error,
+      (await store.edit({ path, expectedRevision: revision, patches: [{ startByte: inside, endByte: inside, replacement: "" }] })).error,
+      (await store.edit({ path, expectedRevision: revision.toUpperCase(), patches: [{ startByte: 0, endByte: 0, replacement: "" }] })).error,
+      (await store.edit({ path, expectedRevision: revision, patches: [{ startByte: 0, endByte: 1e9, replacement: "" }] })).error,
     ];
   }, [DAILY, sha256(afterRace)]);
   assert.deepEqual(rejected, ["invalid_range", "invalid_revision", "invalid_range"]);
@@ -1297,7 +1297,7 @@ async function scenario(kind, url, workspace) {
     const outcome = (promise) => promise.then(() => "resolved", () => "rejected");
     return [
       await outcome(store.read("Missing.md")),
-      await outcome(store.edit({ path: "Missing.md", expectedRevision: "0".repeat(64), startByte: 0, endByte: 0, replacement: "" })),
+      await outcome(store.edit({ path: "Missing.md", expectedRevision: "0".repeat(64), patches: [{ startByte: 0, endByte: 0, replacement: "" }] })),
     ];
   });
   assert.deepEqual(missing, ["rejected", "rejected"]);

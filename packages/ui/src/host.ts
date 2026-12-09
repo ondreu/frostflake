@@ -2,12 +2,12 @@
 // desktop and mobile, browser storage on the web.
 
 import type { FileKind, FolderPage } from "./tree";
-import type { Patch, Unit } from "./units";
+import type { Patch, Step, Unit } from "./units";
 
 export type { FileKind, FolderEntry, FolderPage } from "./tree";
 export { folderPage, kindFromName } from "./tree";
 
-export type { Patch, Unit, UnitKind } from "./units";
+export type { Patch, Step, Unit, UnitKind } from "./units";
 
 /** A property value as the core reads it from YAML. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
@@ -20,12 +20,11 @@ export type PropertyEdit = { set?: Record<string, Json>; remove?: string[] };
 
 export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
 
+/** Applies every patch or none, against the revision the editor read. */
 export type EditRequest = {
   path: string;
   revision: string;
-  startByte: number;
-  endByte: number;
-  replacement: string;
+  patches: Patch[];
 };
 
 export type Capabilities = { write: boolean; batch: boolean; recover: boolean; search: boolean };
@@ -76,7 +75,14 @@ export type AttachmentUrl = { url: string; release: () => void };
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
+  /** Applies every patch of the request or none; a conflict or an invalid patch changes nothing. */
   editNote(request: EditRequest): Promise<Snapshot>;
+  /**
+   * The sorted, non-overlapping byte patches for an editor transaction,
+   * planned by the shared core. Throws `{code}`: stale_unit, outside_unit,
+   * invalid_offset, read_only, overlap.
+   */
+  planTransaction(source: string, steps: Step[]): Promise<Patch[]>;
   /** The note's edit units, computed by the shared core. */
   blocks(source: string): Promise<Unit[]>;
   /**

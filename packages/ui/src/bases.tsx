@@ -25,7 +25,7 @@ export async function writeProperty(host: NoteHost, path: string, edit: Property
     const patch = await host.planPropertyEdit(latest.source, edit);
     if (!patch) return;
     try {
-      await host.editNote({ path, revision: latest.revision, ...patch });
+      await host.editNote({ path, revision: latest.revision, patches: [patch] });
       return;
     } catch (error) {
       if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;

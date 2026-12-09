@@ -265,8 +265,8 @@ async function appendInTab(page, path, text) {
   await page.evaluate(async ({ path, text }) => {
     const { store } = window.frostflakeServer;
     const note = await store.read(path);
-    const result = await store.edit({ path, expectedRevision: note.revision, startByte: note.bytes.length,
-      endByte: note.bytes.length, replacement: text });
+    const result = await store.edit({ path, expectedRevision: note.revision,
+      patches: [{ startByte: note.bytes.length, endByte: note.bytes.length, replacement: text }] });
     if (!result.ok) throw new Error(JSON.stringify(result));
   }, { path, text });
 }

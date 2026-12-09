@@ -343,7 +343,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
     let latest = noteRef.current;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const saved = await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
+        const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
         // The session now starts from what was written.
         const base = applyPatch(current.base, start, patch);
         const live = sessionRef.current;
@@ -470,7 +470,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
     const patch: Patch = taskToggle(unit.task);
     const current = noteRef.current;
     try {
-      const saved = await host.editNote({ path: current.path, revision: current.revision, ...patch });
+      const saved = await host.editNote({ path: current.path, revision: current.revision, patches: [patch] });
       noteRef.current = saved;
       known.current = saved.revision;
       onNote(saved);
@@ -513,7 +513,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
         }
         if (!patch) return true;
         try {
-          const saved = await host.editNote({ path: latest.path, revision: latest.revision, ...patch });
+          const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
           noteRef.current = saved;
           known.current = saved.revision;
           onNote(saved);
@@ -565,7 +565,7 @@ export function Preview({ host, note, canWrite, onNote, onStatus, onRecovery, op
       }
       if (!patch) return;
       try {
-        const saved = await host.editNote({ path: current.path, revision: current.revision, ...patch });
+        const saved = await host.editNote({ path: current.path, revision: current.revision, patches: [patch] });
         noteRef.current = saved;
         known.current = saved.revision;
         onNote(saved);

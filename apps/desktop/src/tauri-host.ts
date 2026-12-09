@@ -33,7 +33,14 @@ export const tauriHost: NoteHost = {
     return { write, batch, recover, search: true };
   },
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
-  editNote: (request) => invoke<Snapshot>("edit_note", request),
+  editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
+  async planTransaction(source, steps) {
+    try {
+      return await invoke<Patch[]>("plan_transaction", { source, steps });
+    } catch (error) {
+      throw { code: (error as { code?: string }).code ?? "failed" };
+    }
+  },
   blocks: async (source) => JSON.parse(await invoke<string>("note_blocks", { source })) as Unit[],
   async syntax(source, start, end, maxBytes): Promise<SyntaxResult> {
     try {

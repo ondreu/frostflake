@@ -1099,3 +1099,67 @@ Measured with the large-vault harness (debug server, release WASM, Chromium):
 `scripts/check.sh` passes on the change (including 62 UI checks), and
 `scripts/web_checks.sh` passes with the 2000-note large-vault check. The web
 module is 2,213,109 raw and 531,483 Brotli bytes, under the 540,000 cap.
+## Editor transactions (slice 3, December 9, 2026)
+
+Branch `claude/editor-transactions`. Editor steps (unit hash, UTF-16 range,
+text) are planned into sorted, non-overlapping byte patches by
+`pkm_core::transaction`, and the hosts write them with one revision-checked
+`editNote({ path, revision, patches })` (Tauri, WASM, MCP). Decisions and
+the error codes are in [syntax-tree.md](syntax-tree.md#slice-3-record-december-9-2026).
+
+Tests:
+- `pkm-core` `transaction` unit tests (13): each planning error, a two-unit
+  transaction as two sorted patches, duplicate units, CRLF/BOM/astral bytes
+  kept outside the patches, a table cell pipe escaped, embeds and images
+  read-only inside, boundary insertions of two units merged, JSON shape.
+- `crates/pkm-core/tests/transaction_props.rs`: 1,500 random synthetic notes
+  (BOM, CRLF, astral characters, tables, duplicate paragraphs) with up to
+  three steps. The patched note equals the visible-text edit, and every byte
+  outside the patches is the source's. The test found boundary insertions
+  of two adjacent units refused as `overlap`; they are now merged in unit
+  order, and the saved regression replays the case.
+- `crates/pkm-core/tests/transaction_fixture.rs`: the shared two-unit fixture
+  (`tests/fixtures/transaction/two-unit.json`, synthetic, BOM + CRLF +
+  astral characters + an escaped table pipe). Its patches and expected
+  bytes were computed independently in Python and agree with the core.
+- `crates/pkm-vault-fs/tests/edit_patches.rs` (10 + 1 child): fixture bytes
+  on disk with every byte outside the patches kept; stale revision; an
+  external change after planning is a `conflict` and is kept; overlapping
+  and out-of-range lists write nothing; a crash at `staged` (child process)
+  leaves the original bytes; recovery mode applies and returns a recovery
+  ID; an empty list writes nothing; a two-patch transaction is one audited
+  write (one intent/result pair over the covering range, with batch state
+  on). A patch-by-patch write would fail that last test.
+- The same fixture writes the same bytes (SHA-256 `a75ca73a…b710`)
+  everywhere. Desktop: `transaction_tests` in `apps/desktop/src-tauri`
+  (plan, write, stale revision, stale unit; `cargo test` 19 passed, run in
+  this container with WebKitGTK installed; `scripts/desktop_checks.sh` was
+  not run). Web: `scripts/web_core_abi.mjs` ("Web core transactions
+  passed") and `crates/pkm-web/tests/boundary.rs`. MCP: two tests in
+  `pkm-mcp`, and the `transaction_smoke` step of `scripts/smoke_mcp.py` in
+  all three state modes (plain, `PKM_BATCH_STATE`,
+  `PKM_TEST_RECOVERY_STATE`).
+
+Latency (release, 5,000-line note, 317,780 bytes, 6,621 insertions; coding
+session container, 4 vCPU, not the Ryzen 5 5500 reference):
+
+| Measurement | p50 | p95 |
+| --- | ---: | ---: |
+| native `plan_transaction` | 0.751 ms | 0.886 ms |
+| native plan + reparse | 4.901 ms | 6.031 ms |
+| native reparse alone (same run; reference machine p95 2.678 ms) | 3.210 ms | 4.477 ms |
+| WASM `pkm_plan_transaction` (Node 22, V8; copies the note per call) | 1.241 ms | 1.732 ms |
+
+The 4 ms budget is the reference machine's. This container measures reparse
+alone about 1.7 times slower, so the 4 ms gate is **not verified** here; a run
+of `cargo test --release -p pkm-core --test transaction_bench -- --ignored
+--nocapture` on the Bazzite desktop is open. WASM reparse has no export yet,
+so the WASM column is planning only (its 10 ms budget covers both).
+
+Web module: 2,352,001 raw and 517,369 Brotli bytes, 0 imports (was 512,010;
+cap 532,500).
+
+Runs: `scripts/check.sh` exit 0 and `scripts/web_checks.sh`
+(`NODE_OPTIONS=--max-old-space-size=4096`) exit 0, both on the final
+working tree of the branch.
+

@@ -2,6 +2,7 @@
 // no imports: a typed note from a profile, the plain default, an error
 // code, the type list, and the edit units (identical to native). Usage: node scripts/web_core_abi.mjs WASM_FILE
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
 const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
@@ -255,5 +256,39 @@ assert.deepEqual(presets.presets.map((choice) => choice.preset), ["kepano", "fol
 assert.equal(presets.max, 3);
 assert.ok(presets.presets.every((choice) => choice.label && choice.nesting <= 3 && choice.structure <= 3));
 
+// Editor transactions: the shared fixture's steps plan its patches, and the
+// patches apply to exactly its expected bytes (revision as SHA-256 of the bytes).
+const transaction = JSON.parse(readFileSync(new URL("../crates/pkm-core/tests/fixtures/transaction/two-unit.json", import.meta.url), "utf8"));
+const [txPlanStatus, txPlanned] = callRaw("pkm_plan_transaction", transaction.source, JSON.stringify({ steps: transaction.steps }));
+assert.equal(txPlanStatus, 0, JSON.stringify(txPlanned));
+assert.deepEqual(txPlanned.patches, transaction.patches, "WASM transaction patches differ from the shared fixture");
+const txSourceBytes = new TextEncoder().encode(transaction.source);
+const txRevision = createHash("sha256").update(txSourceBytes).digest("hex");
+function applyPatchesRaw(revisionText, patches) {
+  const inputs = [txSourceBytes, new TextEncoder().encode(revisionText), new TextEncoder().encode(JSON.stringify(patches))];
+  const pointers = inputs.map((bytes) => {
+    const at = wasm.pkm_alloc(bytes.length);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    return [at, bytes.length];
+  });
+  const code = wasm.pkm_apply_patches(...pointers.flat());
+  for (const [at, length] of pointers) wasm.pkm_free(at, length);
+  return [code, new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice()];
+}
+const [txApplyStatus, txApplied] = applyPatchesRaw(txRevision, txPlanned.patches);
+assert.equal(txApplyStatus, 0);
+const txAppliedRevision = new TextDecoder().decode(txApplied.subarray(0, 64));
+const txAppliedBytes = txApplied.subarray(64);
+assert.equal(createHash("sha256").update(txAppliedBytes).digest("hex"), transaction.expectedSha256);
+assert.equal(txAppliedRevision, createHash("sha256").update(txAppliedBytes).digest("hex"));
+assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(txAppliedBytes), transaction.expected);
+assert.equal(applyPatchesRaw("0".repeat(64), txPlanned.patches)[0], 1, "a stale revision must conflict");
+assert.equal(applyPatchesRaw(txRevision, [
+  { startByte: 0, endByte: 5, replacement: "" },
+  { startByte: 3, endByte: 8, replacement: "" },
+])[0], 8, "overlapping patches must be refused");
+assert.deepEqual(callRaw("pkm_plan_transaction", transaction.source, "{}")[1], { error: "invalid_request" });
+
+console.log("Web core transactions passed: the shared fixture's steps plan its patches, which apply to its expected bytes and SHA-256; a stale revision conflicts and overlapping patches are refused.");
 console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, the tag tree as native (with a prefix too), the vault presets; no imports");
 

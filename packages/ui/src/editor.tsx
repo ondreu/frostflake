@@ -208,8 +208,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       const current = await host.editNote({
         path: note.path,
         revision: note.revision,
-        ...byteRange(note.source, selection),
-        replacement,
+        patches: [{ ...byteRange(note.source, selection), replacement }],
       });
       setNote(current);
       setReplacement("");

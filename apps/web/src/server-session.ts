@@ -112,8 +112,8 @@ class RemoteStore implements NoteStore {
     this.writable();
     if (!this.core) throw new Error("This store has no core to apply edits.");
     const current = await this.read(request.path);
-    const result = this.core.applyEdit(
-      current.bytes, request.expectedRevision, request.startByte, request.endByte, request.replacement,
+    const result = this.core.applyPatches(
+      current.bytes, request.expectedRevision, request.patches,
     );
     if (result.ok) await this.writeIf(request.path, result.bytes, current.revision);
     return result;

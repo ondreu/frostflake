@@ -22,6 +22,9 @@ impl OffsetError {
 
 /// The byte offset of the UTF-16 offset `utf16` in the visible text.
 pub fn byte_at(source: &str, utf16: usize) -> Result<usize, OffsetError> {
+    // A byte loop, not a char decode: the editor calls this per keystroke
+    // on notes of hundreds of kilobytes. A UTF-8 lead byte gives the
+    // character's length; four-byte characters are two UTF-16 units.
     let bytes = source.as_bytes();
     let mut units = 0usize;
     let mut index = 0usize;
@@ -29,24 +32,19 @@ pub fn byte_at(source: &str, utf16: usize) -> Result<usize, OffsetError> {
         if units == utf16 {
             return Ok(index);
         }
-        if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
-            if units + 1 > utf16 {
-                return Err(OffsetError::InvalidOffset);
-            }
-            units += 1;
-            index += 2;
-            continue;
-        }
-        let character = source[index..]
-            .chars()
-            .next()
-            .ok_or(OffsetError::InvalidOffset)?;
-        let width = character.len_utf16();
+        let byte = bytes[index];
+        let (length, width) = match byte {
+            b'\r' if bytes.get(index + 1) == Some(&b'\n') => (2, 1),
+            0x00..=0x7f => (1, 1),
+            0xc0..=0xdf => (2, 1),
+            0xe0..=0xef => (3, 1),
+            _ => (4, 2),
+        };
         if utf16 < units + width {
             return Err(OffsetError::InvalidOffset);
         }
         units += width;
-        index += character.len_utf8();
+        index += length;
     }
     if units == utf16 {
         Ok(bytes.len())

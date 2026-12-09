@@ -9,7 +9,10 @@ const noCore: Core = {
   revision() {
     throw new Error("the sync worker does not edit notes");
   },
-  applyEdit() {
+  applyPatches() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planTransaction() {
     throw new Error("the sync worker does not edit notes");
   },
   newNote() {

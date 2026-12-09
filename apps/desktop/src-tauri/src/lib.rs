@@ -913,6 +913,83 @@ mod recalc_tests {
 }
 
 #[cfg(test)]
+mod transaction_tests {
+    use super::*;
+    use pkm_core::transaction::{Patch, Step};
+
+    const FIXTURE: &str =
+        include_str!("../../../../crates/pkm-core/tests/fixtures/transaction/two-unit.json");
+
+    fn fixture() -> (String, String, Vec<Step>, Vec<Patch>, String, String) {
+        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let text = |key: &str| fixture[key].as_str().unwrap().to_owned();
+        (
+            text("path"),
+            text("source"),
+            serde_json::from_value(fixture["steps"].clone()).unwrap(),
+            serde_json::from_value(fixture["patches"].clone()).unwrap(),
+            text("expected"),
+            text("expectedSha256"),
+        )
+    }
+
+    #[test]
+    fn a_planned_transaction_writes_the_fixture_bytes_through_the_revision_check() {
+        let (path, source, steps, expected_patches, expected, expected_sha256) = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Transactions")).unwrap();
+        std::fs::write(dir.path().join(&path), source.as_bytes()).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let revision = vault.read_note(&path).unwrap().revision();
+
+        let patches = plan_transaction(source.clone(), steps)
+            .unwrap_or_else(|_| panic!("the transaction was refused"));
+        assert_eq!(patches, expected_patches);
+        let written = edit_note_in_vault(&vault, path.clone(), revision, &patches)
+            .unwrap_or_else(|_| panic!("the transaction failed to write"));
+
+        let bytes = std::fs::read(dir.path().join(&path)).unwrap();
+        assert_eq!(bytes, expected.as_bytes());
+        assert_eq!(Revision::of(&bytes).to_string(), expected_sha256);
+        assert_eq!(written.source, expected);
+    }
+
+    #[test]
+    fn a_stale_revision_writes_nothing_and_reports_a_conflict() {
+        let (path, source, steps, _, _, _) = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Transactions")).unwrap();
+        std::fs::write(dir.path().join(&path), source.as_bytes()).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let patches = plan_transaction(source.clone(), steps)
+            .unwrap_or_else(|_| panic!("the transaction was refused"));
+
+        let stale = Revision::of(b"changed elsewhere");
+        let result =
+            edit_note_in_vault(&vault, path.clone(), stale, &patches).map_err(CommandError::from);
+        assert!(matches!(result, Err(CommandError::Conflict { .. })));
+        assert_eq!(
+            std::fs::read(dir.path().join(&path)).unwrap(),
+            source.as_bytes()
+        );
+    }
+
+    #[test]
+    fn a_stale_unit_is_refused_with_its_code() {
+        let (_, source, mut steps, _, _, _) = fixture();
+        steps[0].unit_hash = "0000000000000000".into();
+        let error = plan_transaction(source, steps).err().unwrap();
+        assert!(matches!(
+            error,
+            CommandError::Failed {
+                code: "stale_unit",
+                ..
+            }
+        ));
+    }
+}
+
+#[cfg(test)]
 mod syntax_tests {
     use super::syntax_json;
 
@@ -1215,14 +1292,26 @@ fn read_note(session: tauri::State<'_, Session>, path: String) -> Result<Snapsho
     Ok(Snapshot::new(path, note))
 }
 
+/// Writes the patches to the note at `revision`: every patch applies or
+/// none does, through the vault's revision-checked edit.
+fn edit_note_in_vault(
+    vault: &Vault,
+    path: String,
+    revision: Revision,
+    patches: &[pkm_core::transaction::Patch],
+) -> Result<Snapshot, VaultError> {
+    let receipt = vault.edit_note_patches(&path, revision, patches, None)?;
+    let mut snapshot = Snapshot::new(path, receipt.note);
+    snapshot.recovery_id = receipt.recovery_id;
+    Ok(snapshot)
+}
+
 #[tauri::command]
 async fn edit_note(
     session: tauri::State<'_, Session>,
     path: String,
     revision: String,
-    start_byte: usize,
-    end_byte: usize,
-    replacement: String,
+    patches: Vec<pkm_core::transaction::Patch>,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
     if !session.allow_write {
@@ -1238,16 +1327,21 @@ async fn edit_note(
             message: error.to_string(),
         })?;
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || {
-        let receipt =
-            vault.edit_note_with_receipt(&path, revision, start_byte..end_byte, &replacement)?;
-        let mut snapshot = Snapshot::new(path, receipt.note);
-        snapshot.recovery_id = receipt.recovery_id;
-        Ok(snapshot)
-    })
-    .await;
+    let result = vault_task(move || edit_note_in_vault(&vault, path, revision, &patches)).await;
     session.wrote();
     result
+}
+
+/// Plans an editor transaction (its steps against `source`) as byte patches,
+/// sorted and non-overlapping. Errors carry `PlanError`'s code (for example
+/// `stale_unit`); the editor writes the patches with `edit_note`.
+#[tauri::command]
+fn plan_transaction(
+    source: String,
+    steps: Vec<pkm_core::transaction::Step>,
+) -> Result<Vec<pkm_core::transaction::Patch>, CommandError> {
+    pkm_core::transaction::plan_transaction(&source, &steps)
+        .map_err(|error| failed(error.as_str(), error.to_string()))
 }
 
 #[derive(Clone)]
@@ -1430,6 +1524,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         prune_recovery,
         read_note,
         edit_note,
+        plan_transaction,
         search,
         resolve_citation,
         preview_batch,
