@@ -20,7 +20,7 @@ use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     BatchItem, BatchOperation, BatchPreview, BatchRequest, BatchResult, Citation, CitationResult,
     ConflictCopy, ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution,
-    ResolveReceipt, SearchPage, TagTree, Vault, VaultError,
+    ResolveReceipt, SearchPage, TagTree, TaskHit, TaskQuery, TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
@@ -1106,6 +1106,45 @@ fn plan_property_edit(source: String, request: String) -> Result<String, String>
     pkm_retrieval::metadata::frontmatter_edit_json(&source, &request).map_err(str::to_owned)
 }
 
+/// Every checkbox task of the open vault under a global filter (`null` for
+/// every checkbox), in the vault's task order (due date, path, position),
+/// collected over the paged vault query.
+#[tauri::command]
+async fn list_tasks(
+    session: tauri::State<'_, Session>,
+    global_filter: Option<String>,
+) -> Result<Vec<TaskHit>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let query = TaskQuery {
+            state: TaskStateFilter::Any,
+            global_filter: global_filter.as_deref(),
+            ..TaskQuery::default()
+        };
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = vault.list_tasks(&query, cursor.as_deref(), pkm_vault_fs::MAX_TASK_LIMIT)?;
+            let done = page.next_cursor.is_none();
+            cursor = page.next_cursor;
+            all.extend(page.tasks);
+            if done {
+                return Ok(all);
+            }
+        }
+    })
+    .await
+}
+
+/// Plans a task edit as one byte patch on the task line (JSON, or `null`
+/// for no change); the caller writes it with `edit_note`. Errors are
+/// `task_edit_json`'s codes.
+#[tauri::command]
+fn plan_task_edit(source: String, request: String) -> Result<String, String> {
+    pkm_retrieval::metadata::task_edit_json(&source, &request).map_err(str::to_owned)
+}
+
 /// A sheet (CSV text) as a grid: JSON `{"delimiter", "rows"}` or
 /// `{"error"}` in words.
 #[tauri::command]
@@ -1592,6 +1631,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_graph,
         note_properties,
         plan_property_edit,
+        plan_task_edit,
+        list_tasks,
         sheet_grid,
         plan_cell_edit,
         plan_table_cell_edit,

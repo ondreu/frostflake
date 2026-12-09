@@ -313,6 +313,29 @@ enum TaskStateInput {
     Any,
 }
 
+/// The omitted-argument default for `ListTasks::global_filter`.
+fn default_global_filter() -> Option<Option<String>> {
+    Some(Some("#task".to_owned()))
+}
+
+/// Reads a present `global_filter` argument, keeping an explicit null
+/// ("every checkbox") apart from an omitted argument (the default):
+/// plain `Option<Option<String>>` cannot, because JSON null deserializes
+/// to the outer `None`.
+fn de_global_filter<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match value {
+        serde_json::Value::Null => Ok(Some(None)),
+        serde_json::Value::String(tag) => Ok(Some(Some(tag))),
+        _ => Err(serde::de::Error::custom(
+            "global_filter must be a string or null",
+        )),
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct ListTasks {
     /// Vault-relative folder; omit for the whole vault.
@@ -330,6 +353,14 @@ struct ListTasks {
     /// filter (`project` matches `project/alpha`, never `projects`); "exact"
     /// matches the name only.
     tag_match: Option<TagMatchInput>,
+    /// The global filter tag that makes a checkbox a task, matched exactly
+    /// (`#task` does not match `#task/sub`). Omit for "#task"; pass null
+    /// for every checkbox.
+    #[serde(
+        default = "default_global_filter",
+        deserialize_with = "de_global_filter"
+    )]
+    global_filter: Option<Option<String>>,
     /// next_cursor from the previous page of the same query.
     cursor: Option<String>,
     /// Tasks per page, 1-100 (default 50).
@@ -778,7 +809,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. Each task has its note path and revision, line, byte range, state, text, due date ([due:: YYYY-MM-DD], (due:: ...), or 📅 YYYY-MM-DD), and line tags. Change a task with edit_note or apply_batch using the revision and byte range. Pass next_cursor to continue; it marks a position.",
+        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. A checkbox is a task when its line carries the global filter tag (global_filter, default \"#task\", matched exactly; null makes every checkbox a task). Each task has its note path and revision, line, byte range, status (open, in_progress, done, cancelled, or the custom mark), display text (inline fields and the global filter tag removed), due, scheduled, start, created, completion, priority, repeat, and line tags without the global filter tag. Dates and priority come from Dataview fields ([due:: YYYY-MM-DD], (due:: ...)), the Tasks plugin emoji forms (📅 ⏳ 🛫 ➕ ✅ 🔁, priority 🔺⏫🔼⏬🔽), or equivalents; repeat is free text. Change a task with edit_note or apply_batch using the revision and byte range. Pass next_cursor to continue; it marks a position.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_tasks(
@@ -800,6 +831,14 @@ impl Server {
                 due_to: input.due_to.as_deref(),
                 tags: &tags,
                 tag_match: tag_match(input.tag_match),
+                global_filter: match &input.global_filter {
+                    Some(Some(tag)) => Some(tag.as_str()),
+                    Some(None) => None,
+                    // Unreachable through serde (the default fills an
+                    // omitted argument); an explicit null arrives as
+                    // Some(None) above.
+                    None => Some("#task"),
+                },
             };
             vault.list_tasks(&query, input.cursor.as_deref(), input.limit.unwrap_or(50))
         })
@@ -2297,6 +2336,59 @@ mod tests {
             }));
             assert!(parsed.is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn list_tasks_reports_task_fields_under_the_global_filter() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("Home.md"),
+            "- [/] Call Novak #task [due:: 2026-12-12] [priority:: high] [repeat:: every week] #ops\n\
+             - [ ] Plain checkbox\n\
+             - [x] Emoji done ✅ 2026-12-11 📅 2026-12-10 #task\n",
+        )
+        .unwrap();
+        let server = server(root.path(), false);
+        let list = |value: serde_json::Value| {
+            let server = &server;
+            async move {
+                let input: ListTasks = serde_json::from_value(value).unwrap();
+                server
+                    .list_tasks(Parameters(input))
+                    .await
+                    .unwrap()
+                    .structured_content
+                    .unwrap()
+            }
+        };
+
+        // Omitted global_filter: the default "#task" keeps only tagged lines.
+        let page = list(json!({"state": "any"})).await;
+        let tasks = page["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 2, "{page}");
+        let emoji = &tasks[0];
+        assert_eq!(emoji["status"], "done");
+        assert_eq!(emoji["text"], "Emoji done");
+        assert_eq!(emoji["due"], "2026-12-10");
+        assert_eq!(emoji["completion"], "2026-12-11");
+        let call = &tasks[1];
+        assert_eq!(call["status"], "in_progress");
+        assert_eq!(call["text"], "Call Novak #ops");
+        assert_eq!(call["due"], "2026-12-12");
+        assert_eq!(call["priority"], "high");
+        assert_eq!(call["repeat"], "every week");
+        assert_eq!(call["tags"], json!(["ops"]));
+        assert!(call["scheduled"].is_null() && call["start"].is_null());
+
+        // Explicit null: every checkbox is a task.
+        let page = list(json!({"state": "any", "global_filter": null})).await;
+        assert_eq!(page["tasks"].as_array().unwrap().len(), 3, "{page}");
+
+        // A different filter tag selects its own lines, exactly.
+        let page = list(json!({"state": "any", "global_filter": "#ops"})).await;
+        let tasks = page["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 1, "{page}");
+        assert_eq!(tasks[0]["text"], "Call Novak #task");
     }
 
     const PARTS: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n";

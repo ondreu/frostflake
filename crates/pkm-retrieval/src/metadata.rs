@@ -433,13 +433,33 @@ pub struct Task {
     pub start_byte: usize,
     pub end_byte: usize,
     /// `open` for `[ ]`, `done` for `[x]`/`[X]`, `cancelled` for `[-]`,
-    /// `in_progress` for `[/]`, otherwise the character itself.
+    /// `in_progress` for `[/]`, otherwise the character itself. The JSON
+    /// name is `status`, the name the task contract uses.
+    #[serde(rename = "status")]
     pub state: String,
-    /// The text after the checkbox.
+    /// Display text: the text after the checkbox with every recognized
+    /// inline field, emoji field, and (under a global filter) the filter
+    /// tag removed, and whitespace collapsed to single spaces. A trailing
+    /// block id (`^id`) stays, as written.
     pub text: String,
     /// `[due:: YYYY-MM-DD]`, `(due:: YYYY-MM-DD)`, or `📅 YYYY-MM-DD`.
     pub due: Option<String>,
-    /// Inline tags on the line, normalized.
+    /// `[scheduled:: ...]` / `(scheduled:: ...)` or `⏳ YYYY-MM-DD`.
+    pub scheduled: Option<String>,
+    /// `[start:: ...]` / `(start:: ...)` or `🛫 YYYY-MM-DD`.
+    pub start: Option<String>,
+    /// `[created:: ...]` / `(created:: ...)` or `➕ YYYY-MM-DD`.
+    pub created: Option<String>,
+    /// `[completion:: ...]` / `(completion:: ...)` or `✅ YYYY-MM-DD`.
+    pub completion: Option<String>,
+    /// `highest`, `high`, `medium`, `low`, or `lowest`, from
+    /// `[priority:: ...]` / `(priority:: ...)` or the priority emojis
+    /// `🔺` `⏫` `🔼` `⏬` `🔽`.
+    pub priority: Option<String>,
+    /// `[repeat:: every week]` / `(repeat:: ...)` or `🔁 every week`.
+    pub repeat: Option<String>,
+    /// Inline tags on the line, normalized; under a global filter, without
+    /// the filter tag itself.
     pub tags: Vec<String>,
 }
 
@@ -456,35 +476,318 @@ fn task_state(mark: char) -> String {
 fn date_at(text: &str) -> Option<String> {
     let candidate = text.trim_start().get(..10)?;
     let bytes = candidate.as_bytes();
-    let valid = bytes.iter().enumerate().all(|(index, byte)| match index {
-        4 | 7 => *byte == b'-',
-        _ => byte.is_ascii_digit(),
-    });
+    let valid = bytes.len() == 10
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        });
     valid.then(|| candidate.to_owned())
 }
 
-fn task_due(text: &str) -> Option<String> {
-    for marker in ["[due::", "(due::"] {
-        if let Some(index) = text.find(marker)
-            && let Some(date) = date_at(&text[index + marker.len()..])
-        {
-            return Some(date);
+/// The inline fields a task line can carry, in either Dataview form or the
+/// Tasks plugin's emoji form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FieldKey {
+    Due,
+    Scheduled,
+    Start,
+    Created,
+    Completion,
+    Priority,
+    Repeat,
+}
+
+impl FieldKey {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Due => "due",
+            Self::Scheduled => "scheduled",
+            Self::Start => "start",
+            Self::Created => "created",
+            Self::Completion => "completion",
+            Self::Priority => "priority",
+            Self::Repeat => "repeat",
         }
     }
-    let index = text.find('📅')?;
-    date_at(&text[index + '📅'.len_utf8()..])
+
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "due" => Some(Self::Due),
+            "scheduled" => Some(Self::Scheduled),
+            "start" => Some(Self::Start),
+            "created" => Some(Self::Created),
+            "completion" => Some(Self::Completion),
+            "priority" => Some(Self::Priority),
+            "repeat" => Some(Self::Repeat),
+            _ => None,
+        }
+    }
+
+    /// The emoji that carries this field, for the planner's rewrites.
+    fn emoji(self) -> &'static str {
+        match self {
+            Self::Due => "\u{1f4c5}",       // 📅
+            Self::Scheduled => "\u{23f3}",  // ⏳
+            Self::Start => "\u{1f6eb}",     // 🛫
+            Self::Created => "\u{2795}",    // ➕
+            Self::Completion => "\u{2705}", // ✅
+            Self::Priority => "",           // one emoji per value, see below
+            Self::Repeat => "\u{1f501}",    // 🔁
+        }
+    }
+}
+
+/// How a field occurrence is written on the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FieldForm {
+    /// `[key:: value]`
+    Bracket,
+    /// `(key:: value)`
+    Paren,
+    /// `📅 YYYY-MM-DD` and kin (emoji, a date, an optional time).
+    EmojiDate,
+    /// `🔁 every week`
+    EmojiRepeat,
+    /// A single priority emoji.
+    EmojiPriority,
+}
+
+/// One recognized inline field on a task line, with byte offsets in the
+/// scanned text.
+#[derive(Clone, Debug)]
+struct FieldOcc {
+    key: FieldKey,
+    form: FieldForm,
+    start: usize,
+    end: usize,
+    value: String,
+}
+
+const EMOJI_DATES: [(FieldKey, &str); 5] = [
+    (FieldKey::Due, "\u{1f4c5}"),       // 📅
+    (FieldKey::Scheduled, "\u{23f3}"),  // ⏳
+    (FieldKey::Start, "\u{1f6eb}"),     // 🛫
+    (FieldKey::Created, "\u{2795}"),    // ➕
+    (FieldKey::Completion, "\u{2705}"), // ✅
+];
+
+const EMOJI_PRIORITIES: [(&str, &str); 5] = [
+    ("\u{1f53a}", "highest"), // 🔺
+    ("\u{23eb}", "high"),     // ⏫
+    ("\u{1f53c}", "medium"),  // 🔼
+    ("\u{23ec}", "low"),      // ⏬
+    ("\u{1f53d}", "lowest"),  // 🔽
+];
+
+/// The end of `emoji` at `start` (allowing a variation selector), if any.
+fn emoji_at(text: &str, start: usize, emoji: &str) -> Option<usize> {
+    let rest = text.get(start..)?;
+    if !rest.starts_with(emoji) {
+        return None;
+    }
+    let mut end = start + emoji.len();
+    if text[end..].starts_with('\u{fe0f}') {
+        end += '\u{fe0f}'.len_utf8();
+    }
+    Some(end)
+}
+
+/// Whether an emoji field starts at `start`.
+fn emoji_field_at(text: &str, start: usize) -> bool {
+    EMOJI_PRIORITIES
+        .iter()
+        .any(|(emoji, _)| emoji_at(text, start, emoji).is_some())
+        || EMOJI_DATES
+            .iter()
+            .any(|(_, emoji)| emoji_at(text, start, emoji).is_some())
+        || emoji_at(text, start, FieldKey::Repeat.emoji()).is_some()
+}
+
+/// Whether `[key::` / `(key::` at `start` opens a recognized field; returns
+/// its key and the value range.
+fn bracket_field_at(text: &str, start: usize) -> Option<(FieldKey, Range<usize>, usize)> {
+    let opener = text[start..].chars().next()?;
+    let closer = match opener {
+        '[' => ']',
+        '(' => ')',
+        _ => return None,
+    };
+    let close = start + opener.len_utf8() + text[start + opener.len_utf8()..].find(closer)?;
+    let inner = &text[start + opener.len_utf8()..close];
+    let colon = inner.find("::")?;
+    let key = FieldKey::from_name(inner[..colon].trim().to_lowercase().as_str())?;
+    let value_start = start + opener.len_utf8() + colon + 2;
+    Some((key, value_start..close, close + 1))
+}
+
+/// The end of a `🔁` repeat value that starts at `from`: the next emoji
+/// field, recognized Dataview field, `#tag`, or trailing `^id`, trimmed.
+fn repeat_value_end(text: &str, from: usize) -> usize {
+    let mut index = from;
+    let mut end = from;
+    while index < text.len() {
+        let character = text[index..].chars().next().unwrap();
+        let at_token = index == from || text.as_bytes()[index - 1] == b' ';
+        let stops = emoji_field_at(text, index)
+            || (at_token && bracket_field_at(text, index).is_some())
+            || (character == '#' && at_token)
+            || (character == '^' && at_token && !text[index..].contains(' '));
+        if stops {
+            break;
+        }
+        index += character.len_utf8();
+        if !character.is_whitespace() {
+            end = index;
+        }
+    }
+    end
+}
+
+/// An optional ` HH:MM` / ` HH:MM:SS` after a date at `start..` (the value
+/// everywhere stays the date; the time only widens the span a rewrite or
+/// the display text removes).
+fn time_end(text: &str, mut end: usize) -> usize {
+    let digits = |at: usize, count: usize| {
+        text.get(at..at + count)
+            .is_some_and(|part| part.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    if text[end..].starts_with(' ')
+        && digits(end + 1, 2)
+        && text.as_bytes().get(end + 3) == Some(&b':')
+    {
+        end += 6;
+        if text.as_bytes().get(end) == Some(&b':') && digits(end + 1, 2) {
+            end += 3;
+        }
+    }
+    end
+}
+
+/// Every recognized inline field in `text`, in order. Inline code spans
+/// are blanked first (offsets kept), so a field shown as code is not one.
+fn scan_task_fields(text: &str) -> Vec<FieldOcc> {
+    let mut masked = text.to_owned();
+    for (from, to) in code_spans(text) {
+        masked.replace_range(from..to, &" ".repeat(to - from));
+    }
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < masked.len() {
+        if let Some((key, value, end)) = bracket_field_at(&masked, index) {
+            found.push(FieldOcc {
+                key,
+                form: if masked.as_bytes()[index] == b'[' {
+                    FieldForm::Bracket
+                } else {
+                    FieldForm::Paren
+                },
+                start: index,
+                end,
+                value: masked[value].trim().to_owned(),
+            });
+            index = end;
+            continue;
+        }
+        if let Some((_, priority, end)) = EMOJI_PRIORITIES.iter().find_map(|(emoji, name)| {
+            emoji_at(&masked, index, emoji).map(|end| (*emoji, name, end))
+        }) {
+            found.push(FieldOcc {
+                key: FieldKey::Priority,
+                form: FieldForm::EmojiPriority,
+                start: index,
+                end,
+                value: (*priority).to_owned(),
+            });
+            index = end;
+            continue;
+        }
+        if let Some((key, emoji_end)) = EMOJI_DATES
+            .iter()
+            .find_map(|(key, emoji)| emoji_at(&masked, index, emoji).map(|end| (*key, end)))
+        {
+            // Skip only the spaces between the emoji and its date.
+            let date_start = masked[emoji_end..]
+                .find(|character: char| character != ' ')
+                .map_or(masked.len(), |offset| emoji_end + offset);
+            if let Some(date) = date_at(&masked[date_start..]) {
+                let end = time_end(&masked, date_start + 10);
+                found.push(FieldOcc {
+                    key,
+                    form: FieldForm::EmojiDate,
+                    start: index,
+                    end,
+                    value: date,
+                });
+                index = end;
+                continue;
+            }
+            index = emoji_end;
+            continue;
+        }
+        if let Some(emoji_end) = emoji_at(&masked, index, FieldKey::Repeat.emoji()) {
+            let value_start = masked[emoji_end..]
+                .find(|character: char| character != ' ')
+                .map_or(masked.len(), |offset| emoji_end + offset);
+            let end = repeat_value_end(&masked, value_start);
+            if end > value_start {
+                found.push(FieldOcc {
+                    key: FieldKey::Repeat,
+                    form: FieldForm::EmojiRepeat,
+                    start: index,
+                    end,
+                    value: masked[value_start..end].to_owned(),
+                });
+                index = end;
+                continue;
+            }
+            index = emoji_end;
+            continue;
+        }
+        index += masked[index..].chars().next().map_or(1, char::len_utf8);
+    }
+    found
+}
+
+fn priority_of(value: &str) -> Option<String> {
+    let lowered = value.trim().to_lowercase();
+    ["highest", "high", "medium", "low", "lowest"]
+        .contains(&lowered.as_str())
+        .then_some(lowered)
+}
+
+fn field_date(occurrences: &[FieldOcc], key: FieldKey) -> Option<String> {
+    occurrences
+        .iter()
+        .find(|occ| occ.key == key)
+        .and_then(|occ| date_at(&occ.value))
 }
 
 /// Checkbox tasks (`- [ ]`, `* [x]`, `+ [-]`, `1. [ ]`, indented or not)
 /// outside frontmatter, code, comments, and math. The range is the whole
-/// line without its line ending, as before.
+/// line without its line ending, as before. Every checkbox is a task.
 pub fn tasks(source: &str) -> Vec<Task> {
+    tasks_filtered(source, None)
+}
+
+/// Checkbox tasks under a global filter: only checkbox lines carrying the
+/// filter tag are tasks. The filter is a tag (`#task`, with or without the
+/// `#`) and matches that exact normalized tag only — `#task` does not make
+/// `#task/sub` a task; pass `#task/sub` for those. This differs from the
+/// descendant rule [`tags_pass`] uses for tag queries, on purpose: the
+/// filter defines what counts as a task, so a subtask tag stays a tag of
+/// the line, not a task marker. `None` (or a filter that normalizes to no
+/// tag) keeps every checkbox. Under a filter, the tag leaves the task's
+/// text and tag list.
+pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
+    let filter = global_filter
+        .map(normalize_tag)
+        .filter(|tag| !tag.is_empty());
     with_parsed(source, |parsed| {
         let tags = parsed.tags();
         parsed
             .tasks()
             .into_iter()
-            .map(|marker| {
+            .filter_map(|marker| {
                 let start = source[..marker.range.start]
                     .rfind('\n')
                     .map_or(0, |index| index + 1);
@@ -494,12 +797,6 @@ pub fn tasks(source: &str) -> Vec<Task> {
                 if end > start && source.as_bytes()[end - 1] == b'\r' {
                     end -= 1;
                 }
-                let text = source[marker.range.end..end].trim().to_owned();
-                let line = source[..start]
-                    .bytes()
-                    .filter(|byte| *byte == b'\n')
-                    .count()
-                    + 1;
                 let mut task_tags: Vec<String> = tags
                     .iter()
                     .filter(|tag| tag.range.start >= start && tag.range.end <= end)
@@ -507,18 +804,412 @@ pub fn tasks(source: &str) -> Vec<Task> {
                     .collect();
                 task_tags.sort();
                 task_tags.dedup();
-                Task {
+                if let Some(filter) = &filter
+                    && !task_tags.iter().any(|tag| tag == filter)
+                {
+                    return None;
+                }
+                let raw = &source[marker.range.end..end];
+                let occurrences = scan_task_fields(raw);
+                let mut removals: Vec<Range<usize>> =
+                    occurrences.iter().map(|occ| occ.start..occ.end).collect();
+                if let Some(filter) = &filter {
+                    removals.extend(tags.iter().filter_map(|tag| {
+                        (tag.range.start >= marker.range.end
+                            && tag.range.end <= end
+                            && normalize_tag(&tag.name) == *filter)
+                            .then_some(
+                                (tag.range.start - marker.range.end)
+                                    ..(tag.range.end - marker.range.end),
+                            )
+                    }));
+                    task_tags.retain(|tag| tag != filter);
+                }
+                removals.sort_by_key(|range| (range.start, range.end));
+                let mut display = String::with_capacity(raw.len());
+                let mut cursor = 0;
+                for range in removals {
+                    if range.start > cursor {
+                        display.push_str(&raw[cursor..range.start]);
+                    }
+                    cursor = cursor.max(range.end);
+                }
+                display.push_str(&raw[cursor..]);
+                let text = display.split_whitespace().collect::<Vec<_>>().join(" ");
+                let line = source[..start]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count()
+                    + 1;
+                Some(Task {
                     line,
                     start_byte: start,
                     end_byte: end,
                     state: task_state(marker.state),
-                    due: task_due(&text),
-                    tags: task_tags,
                     text,
-                }
+                    due: field_date(&occurrences, FieldKey::Due),
+                    scheduled: field_date(&occurrences, FieldKey::Scheduled),
+                    start: field_date(&occurrences, FieldKey::Start),
+                    created: field_date(&occurrences, FieldKey::Created),
+                    completion: field_date(&occurrences, FieldKey::Completion),
+                    priority: occurrences
+                        .iter()
+                        .find(|occ| occ.key == FieldKey::Priority)
+                        .and_then(|occ| priority_of(&occ.value)),
+                    repeat: occurrences
+                        .iter()
+                        .find(|occ| occ.key == FieldKey::Repeat)
+                        .and_then(|occ| {
+                            let value = occ.value.trim();
+                            (!value.is_empty()).then(|| value.to_owned())
+                        }),
+                    tags: task_tags,
+                })
             })
             .collect()
     })
+}
+
+/// A task field a task edit can set or remove. Completion is not one: it
+/// follows the status (marking done stamps it, reopening clears it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskField {
+    Due,
+    Scheduled,
+    Start,
+    Priority,
+    Repeat,
+}
+
+impl TaskField {
+    fn key(self) -> FieldKey {
+        match self {
+            Self::Due => FieldKey::Due,
+            Self::Scheduled => FieldKey::Scheduled,
+            Self::Start => FieldKey::Start,
+            Self::Priority => FieldKey::Priority,
+            Self::Repeat => FieldKey::Repeat,
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "due" => Some(Self::Due),
+            "scheduled" => Some(Self::Scheduled),
+            "start" => Some(Self::Start),
+            "priority" => Some(Self::Priority),
+            "repeat" => Some(Self::Repeat),
+            _ => None,
+        }
+    }
+}
+
+/// One edit to plan on a task line: change the checkbox status, or set or
+/// remove one inline field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskEdit {
+    /// Rewrite the checkbox mark (`open`/`in_progress`/`done`/`cancelled`,
+    /// or a one-character custom mark). Marking `done` appends
+    /// `[completion:: today]` when the line has no completion field,
+    /// before a trailing block id; leaving `done` removes the completion
+    /// field. `today` is `YYYY-MM-DD`.
+    Status { status: String, today: String },
+    /// Set a field's value (`YYYY-MM-DD` for the date fields, a priority
+    /// name, or free recurrence text), or remove it with `None`. A field
+    /// present in emoji form is rewritten in that form; a missing field is
+    /// inserted in Dataview form (`[key:: value]`) before a trailing block
+    /// id. Duplicate occurrences beyond the first are removed.
+    Field {
+        field: TaskField,
+        value: Option<String>,
+    },
+}
+
+/// A byte-range replacement confined to one task line: applying it leaves
+/// every byte outside `start_byte..end_byte` untouched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskPatch {
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub replacement: String,
+}
+
+/// One line-local splice the planner applies right to left.
+struct LineOp {
+    start: usize,
+    end: usize,
+    replacement: String,
+}
+
+/// The byte index of a trailing block id (`^id`) on the line, if present.
+fn trailing_block_id(line: &str) -> Option<usize> {
+    let trimmed = line.trim_end();
+    let token_start = trimmed.rfind([' ', '\t']).map_or(0, |index| index + 1);
+    trimmed[token_start..]
+        .strip_prefix('^')
+        .is_some_and(|id| !id.is_empty())
+        .then_some(token_start)
+}
+
+/// The op that inserts `field` at the insertion point (the line's end,
+/// before a trailing block id when there is one).
+fn insert_field_op(line: &str, field: &str) -> LineOp {
+    match trailing_block_id(line) {
+        Some(at) => {
+            let head_ends_blank = line[..at].ends_with([' ', '\t']);
+            LineOp {
+                start: at,
+                end: at,
+                replacement: if head_ends_blank {
+                    format!("{field} ")
+                } else {
+                    format!(" {field} ")
+                },
+            }
+        }
+        None => {
+            let at = line.trim_end().len();
+            LineOp {
+                start: at,
+                end: at,
+                replacement: format!(" {field}"),
+            }
+        }
+    }
+}
+
+/// The op that removes a field occurrence and the one blank before it.
+fn remove_field_op(line: &str, occ: &FieldOcc) -> LineOp {
+    let start = occ.start;
+    let blank_before = start > 0 && matches!(line.as_bytes()[start - 1], b' ' | b'\t');
+    LineOp {
+        start: if blank_before { start - 1 } else { start },
+        end: occ.end,
+        replacement: String::new(),
+    }
+}
+
+/// The emoji for a priority value.
+fn priority_emoji(value: &str) -> Option<&'static str> {
+    EMOJI_PRIORITIES
+        .iter()
+        .find(|(_, name)| *name == value)
+        .map(|(emoji, _)| *emoji)
+}
+
+/// How a field value is written back in the form it was found in.
+fn field_in_form(form: FieldForm, key: FieldKey, value: &str) -> String {
+    match form {
+        FieldForm::Bracket => format!("[{}:: {value}]", key.name()),
+        FieldForm::Paren => format!("({}:: {value})", key.name()),
+        FieldForm::EmojiDate | FieldForm::EmojiRepeat => format!("{} {value}", key.emoji()),
+        FieldForm::EmojiPriority => priority_emoji(value).unwrap_or_default().to_owned(),
+    }
+}
+
+/// The canonical value a field edit may write, or `invalid_value`. Date
+/// fields take exactly `YYYY-MM-DD`; priority takes a priority name
+/// (case-insensitive, normalized lower); repeat takes one line of text
+/// that survives both written forms.
+fn valid_field_value(field: TaskField, value: &str) -> Result<String, &'static str> {
+    match field {
+        TaskField::Due | TaskField::Scheduled | TaskField::Start => date_at(value)
+            .filter(|date| date == value)
+            .ok_or("invalid_value"),
+        TaskField::Priority => priority_of(value).ok_or("invalid_value"),
+        TaskField::Repeat => {
+            let trimmed = value.trim();
+            let usable = !trimmed.is_empty()
+                && !trimmed.contains(['\n', '\r', '[', ']'])
+                && !trimmed.starts_with('#')
+                && !trimmed.contains(" #");
+            usable.then(|| trimmed.to_owned()).ok_or("invalid_value")
+        }
+    }
+}
+
+/// Plans one edit on the task line at `start_byte..end_byte` (a range from
+/// [`tasks`] or [`tasks_filtered`]) as one byte patch on that line, or
+/// `Ok(None)` when nothing would change. Errors name the reason:
+/// `invalid_range` for a range that is not a whole line in the source,
+/// `invalid_task` when no checkbox task has that range, `invalid_status`
+/// and `invalid_date` for a status edit, and `invalid_value` for a field
+/// edit. Bytes outside the line never change.
+pub fn plan_task_edit(
+    source: &str,
+    start_byte: usize,
+    end_byte: usize,
+    edit: &TaskEdit,
+) -> Result<Option<TaskPatch>, &'static str> {
+    if start_byte >= end_byte
+        || end_byte > source.len()
+        || !source.is_char_boundary(start_byte)
+        || !source.is_char_boundary(end_byte)
+    {
+        return Err("invalid_range");
+    }
+    let line = &source[start_byte..end_byte];
+    if line.contains('\n') || line.ends_with('\r') {
+        return Err("invalid_range");
+    }
+    let marker = with_parsed(source, |parsed| {
+        parsed.tasks().into_iter().find_map(|marker| {
+            let start = source[..marker.range.start]
+                .rfind('\n')
+                .map_or(0, |index| index + 1);
+            let mut end = source[marker.range.start..]
+                .find('\n')
+                .map_or(source.len(), |index| marker.range.start + index);
+            if end > start && source.as_bytes()[end - 1] == b'\r' {
+                end -= 1;
+            }
+            (start == start_byte && end == end_byte).then_some(marker.range)
+        })
+    })
+    .ok_or("invalid_task")?;
+    let mark_at = marker.start - start_byte + 1;
+    let mark = line[mark_at..].chars().next().ok_or("invalid_task")?;
+    let occurrences = scan_task_fields(line);
+    let mut ops: Vec<LineOp> = Vec::new();
+    match edit {
+        TaskEdit::Status { status, today } => {
+            let new_mark = match status.as_str() {
+                "open" => ' ',
+                "in_progress" => '/',
+                "done" => 'x',
+                "cancelled" => '-',
+                one if one.chars().count() == 1 => {
+                    let character = one.chars().next().unwrap();
+                    if matches!(character, '[' | ']' | '\n' | '\r') {
+                        return Err("invalid_status");
+                    }
+                    character
+                }
+                _ => return Err("invalid_status"),
+            };
+            if new_mark != mark {
+                ops.push(LineOp {
+                    start: mark_at,
+                    end: mark_at + mark.len_utf8(),
+                    replacement: new_mark.to_string(),
+                });
+            }
+            let completions: Vec<&FieldOcc> = occurrences
+                .iter()
+                .filter(|occ| occ.key == FieldKey::Completion)
+                .collect();
+            if status == "done" {
+                if completions.is_empty() {
+                    let today = date_at(today)
+                        .filter(|date| date == today)
+                        .ok_or("invalid_date")?;
+                    ops.push(insert_field_op(line, &format!("[completion:: {today}]")));
+                }
+            } else if task_state(mark) == "done" {
+                for occ in completions {
+                    ops.push(remove_field_op(line, occ));
+                }
+            }
+        }
+        TaskEdit::Field { field, value } => {
+            let present: Vec<&FieldOcc> = occurrences
+                .iter()
+                .filter(|occ| occ.key == field.key())
+                .collect();
+            match value {
+                None => {
+                    for occ in present {
+                        ops.push(remove_field_op(line, occ));
+                    }
+                }
+                Some(value) => {
+                    let value = valid_field_value(*field, value)?;
+                    if present.is_empty() {
+                        ops.push(insert_field_op(
+                            line,
+                            &format!("[{}:: {value}]", field.key().name()),
+                        ));
+                    } else {
+                        let first = present[0];
+                        ops.push(LineOp {
+                            start: first.start,
+                            end: first.end,
+                            replacement: field_in_form(first.form, field.key(), &value),
+                        });
+                        for occ in &present[1..] {
+                            ops.push(remove_field_op(line, occ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ops.sort_by(|left, right| {
+        right
+            .start
+            .cmp(&left.start)
+            .then_with(|| right.end.cmp(&left.end))
+    });
+    let mut replacement = line.to_owned();
+    for op in ops {
+        replacement.replace_range(op.start..op.end, &op.replacement);
+    }
+    if replacement == line {
+        return Ok(None);
+    }
+    Ok(Some(TaskPatch {
+        start_byte,
+        end_byte,
+        replacement,
+    }))
+}
+
+/// The host JSON request [`task_edit_json`] reads.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskEditRequest {
+    start_byte: usize,
+    end_byte: usize,
+    edit: TaskEditRequestEdit,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum TaskEditRequestEdit {
+    Status {
+        status: String,
+        today: String,
+    },
+    Field {
+        field: String,
+        value: Option<String>,
+    },
+}
+
+/// Plans a task edit from JSON `{"start_byte", "end_byte", "edit"}` where
+/// the edit is `{"kind": "status", "status", "today"}` or `{"kind":
+/// "field", "field", "value"}` (`value` may be null to remove): the one
+/// byte patch `{"start_byte", "end_byte", "replacement"}` that
+/// [`plan_task_edit`] gives, or `null` when nothing changes. Malformed
+/// JSON is `invalid_request`; other errors are [`plan_task_edit`]'s codes.
+pub fn task_edit_json(source: &str, request: &str) -> Result<String, &'static str> {
+    let request: TaskEditRequest = serde_json::from_str(request).map_err(|_| "invalid_request")?;
+    let edit = match request.edit {
+        TaskEditRequestEdit::Status { status, today } => TaskEdit::Status { status, today },
+        TaskEditRequestEdit::Field { field, value } => TaskEdit::Field {
+            field: TaskField::from_name(&field).ok_or("invalid_request")?,
+            value,
+        },
+    };
+    match plan_task_edit(source, request.start_byte, request.end_byte, &edit)? {
+        None => Ok("null".to_owned()),
+        Some(patch) => Ok(serde_json::json!({
+            "start_byte": patch.start_byte,
+            "end_byte": patch.end_byte,
+            "replacement": patch.replacement,
+        })
+        .to_string()),
+    }
 }
 
 /// A byte-range replacement that applies a frontmatter edit.
@@ -1377,14 +2068,9 @@ mod tests {
         assert_eq!(
             summary,
             [
-                (
-                    4,
-                    "open",
-                    "Call Novak [due:: 2026-12-08] #ops",
-                    Some("2026-12-08")
-                ),
-                (5, "done", "Done (due:: 2026-11-30)", Some("2026-11-30")),
-                (6, "cancelled", "Dropped 📅 2026-12-01", Some("2026-12-01")),
+                (4, "open", "Call Novak #ops", Some("2026-12-08")),
+                (5, "done", "Done", Some("2026-11-30")),
+                (6, "cancelled", "Dropped", Some("2026-12-01")),
                 (7, "in_progress", "Halfway", None),
                 (8, "?", "Odd", None),
             ]
@@ -1397,6 +2083,289 @@ mod tests {
         assert_eq!(
             &source[found[1].start_byte..found[1].end_byte],
             "  * [x] Done (due:: 2026-11-30)"
+        );
+    }
+
+    #[test]
+    fn tasks_read_every_dataview_field_form() {
+        let source = "- [x] Write report [due:: 2026-12-12] (scheduled:: 2026-12-10) \
+                      [start:: 2026-12-09] [created:: 2026-12-01] \
+                      [completion:: 2026-12-11] [priority:: HIGH] \
+                      [repeat:: every week] #ops\n";
+        let found = tasks(source);
+        assert_eq!(found.len(), 1);
+        let task = &found[0];
+        assert_eq!(task.state, "done");
+        assert_eq!(task.due.as_deref(), Some("2026-12-12"));
+        assert_eq!(task.scheduled.as_deref(), Some("2026-12-10"));
+        assert_eq!(task.start.as_deref(), Some("2026-12-09"));
+        assert_eq!(task.created.as_deref(), Some("2026-12-01"));
+        assert_eq!(task.completion.as_deref(), Some("2026-12-11"));
+        assert_eq!(task.priority.as_deref(), Some("high"));
+        assert_eq!(task.repeat.as_deref(), Some("every week"));
+        assert_eq!(task.text, "Write report #ops");
+        assert_eq!(task.tags, ["ops"]);
+    }
+
+    #[test]
+    fn tasks_read_emoji_fields_and_every_priority_emoji() {
+        let source = "- [ ] Ship it 📅 2026-12-12 ⏳ 2026-12-10 🛫 2026-12-09 \
+                      ➕ 2026-12-01 ✅ 2026-12-11 🔁 every month 🔺\n";
+        let found = tasks(source);
+        assert_eq!(found.len(), 1);
+        let task = &found[0];
+        assert_eq!(task.due.as_deref(), Some("2026-12-12"));
+        assert_eq!(task.scheduled.as_deref(), Some("2026-12-10"));
+        assert_eq!(task.start.as_deref(), Some("2026-12-09"));
+        assert_eq!(task.created.as_deref(), Some("2026-12-01"));
+        assert_eq!(task.completion.as_deref(), Some("2026-12-11"));
+        assert_eq!(task.priority.as_deref(), Some("highest"));
+        assert_eq!(task.repeat.as_deref(), Some("every month"));
+        assert_eq!(task.text, "Ship it");
+
+        let by_emoji = [
+            ("🔺", "highest"),
+            ("⏫", "high"),
+            ("🔼", "medium"),
+            ("⏬", "low"),
+            ("🔽", "lowest"),
+        ];
+        for (emoji, priority) in by_emoji {
+            let line = format!("- [/] Job {emoji}\n");
+            let found = tasks(&line);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].priority.as_deref(), Some(priority), "{emoji}");
+            assert_eq!(found[0].text, "Job", "{emoji}");
+        }
+    }
+
+    #[test]
+    fn tasks_global_filter_matches_the_exact_tag_only() {
+        let source = "- [ ] A #task\n- [ ] B #task/sub\n- [ ] C #Task\n- [ ] D\n";
+        let found = tasks_filtered(source, Some("#task"));
+        let texts: Vec<_> = found.iter().map(|task| task.text.as_str()).collect();
+        assert_eq!(texts, ["A", "C"]);
+        assert!(
+            found[0].tags.is_empty(),
+            "the global tag leaves the tag list"
+        );
+
+        let every = tasks_filtered(source, None);
+        assert_eq!(every.len(), 4);
+        assert_eq!(every[0].tags, ["task"]);
+
+        let nested = tasks_filtered(source, Some("#task/sub"));
+        assert_eq!(nested.len(), 1);
+        assert_eq!(nested[0].text, "B");
+    }
+
+    fn plan_on(source: &str, edit: &TaskEdit) -> Result<Option<TaskPatch>, &'static str> {
+        let (start, end) = {
+            let task = &tasks(source)[0];
+            (task.start_byte, task.end_byte)
+        };
+        plan_task_edit(source, start, end, edit)
+    }
+
+    fn applied(source: &str, patch: &TaskPatch) -> String {
+        let mut result = source.to_owned();
+        result.replace_range(patch.start_byte..patch.end_byte, &patch.replacement);
+        result
+    }
+
+    fn status(status: &str, today: &str) -> TaskEdit {
+        TaskEdit::Status {
+            status: status.to_owned(),
+            today: today.to_owned(),
+        }
+    }
+
+    fn field(field: TaskField, value: Option<&str>) -> TaskEdit {
+        TaskEdit::Field {
+            field,
+            value: value.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn plan_task_edit_marking_done_appends_completion_before_block_id() {
+        let source = "- [ ] Call Novak #task ^call1\nnext\n";
+        let patch = plan_on(&source, &status("done", "2026-12-09"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            applied(&source, &patch),
+            "- [x] Call Novak #task [completion:: 2026-12-09] ^call1\nnext\n"
+        );
+    }
+
+    #[test]
+    fn plan_task_edit_reopening_removes_completion() {
+        let source = "- [x] Call Novak [completion:: 2026-12-09]\n";
+        let patch = plan_on(&source, &status("open", "2026-12-09"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(applied(&source, &patch), "- [ ] Call Novak\n");
+
+        let patch = plan_on(&source, &status("in_progress", "2026-12-09"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(applied(&source, &patch), "- [/] Call Novak\n");
+    }
+
+    #[test]
+    fn plan_task_edit_done_keeps_existing_completion_and_no_change_is_none() {
+        let done = "- [x] Done [completion:: 2026-12-01]\n";
+        assert_eq!(plan_on(done, &status("done", "2026-12-09")), Ok(None));
+        let open = "- [ ] Open\n";
+        assert_eq!(plan_on(open, &status("open", "2026-12-09")), Ok(None));
+        let half = "- [/] Half\n";
+        assert_eq!(
+            plan_on(half, &status("in_progress", "2026-12-09")),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn plan_task_edit_preserves_bytes_outside_line_in_crlf_frontmatter_note() {
+        let source = "---\ntitle: x\n---\nbefore\n- [ ] Call #task\r\nafter\r\n";
+        let patch = plan_on(&source, &status("done", "2026-12-09"))
+            .unwrap()
+            .unwrap();
+        let result = applied(&source, &patch);
+        assert!(result.starts_with(&source[..patch.start_byte]));
+        assert!(result.ends_with(&source[patch.end_byte..]));
+        assert!(result.contains("\r\nafter\r\n"), "{result:?}");
+        assert!(result.contains("- [x] Call #task [completion:: 2026-12-09]\r\n"));
+    }
+
+    #[test]
+    fn plan_task_edit_field_replaces_in_its_own_form() {
+        let cases = [
+            (
+                "- [ ] A [due:: 2026-12-01] [due:: 2026-12-02]\n",
+                TaskField::Due,
+                "2026-12-12",
+                "- [ ] A [due:: 2026-12-12]\n",
+            ),
+            (
+                "- [ ] A (due:: 2026-12-01)\n",
+                TaskField::Due,
+                "2026-12-12",
+                "- [ ] A (due:: 2026-12-12)\n",
+            ),
+            (
+                "- [ ] A 📅 2026-12-01\n",
+                TaskField::Due,
+                "2026-12-12",
+                "- [ ] A 📅 2026-12-12\n",
+            ),
+            ("- [ ] A 🔺\n", TaskField::Priority, "low", "- [ ] A ⏬\n"),
+            (
+                "- [ ] A 🔁 every week\n",
+                TaskField::Repeat,
+                "every month",
+                "- [ ] A 🔁 every month\n",
+            ),
+        ];
+        for (source, which, value, expected) in cases {
+            let patch = plan_on(source, &field(which, Some(value)))
+                .unwrap()
+                .unwrap();
+            assert_eq!(applied(source, &patch), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn plan_task_edit_field_inserts_dataview_before_block_id() {
+        let source = "- [ ] A #task ^id1\n";
+        let patch = plan_on(&source, &field(TaskField::Scheduled, Some("2026-12-10")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            applied(&source, &patch),
+            "- [ ] A #task [scheduled:: 2026-12-10] ^id1\n"
+        );
+
+        let source = "- [ ] A\n";
+        let patch = plan_on(&source, &field(TaskField::Priority, Some("high")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(applied(&source, &patch), "- [ ] A [priority:: high]\n");
+    }
+
+    #[test]
+    fn plan_task_edit_field_remove_clears_dataview_and_emoji_forms() {
+        let cases = [
+            ("- [ ] A [due:: 2026-12-01] now\n", "- [ ] A now\n"),
+            ("- [ ] A 📅 2026-12-01\n", "- [ ] A\n"),
+            ("- [ ] A (due:: 2026-12-01)\n", "- [ ] A\n"),
+        ];
+        for (source, expected) in cases {
+            let patch = plan_on(source, &field(TaskField::Due, None))
+                .unwrap()
+                .unwrap();
+            assert_eq!(applied(source, &patch), expected, "{source}");
+        }
+        assert_eq!(plan_on("- [ ] A\n", &field(TaskField::Due, None)), Ok(None));
+    }
+
+    #[test]
+    fn plan_task_edit_refuses_bad_status_date_value_and_range() {
+        let source = "- [ ] A\n";
+        assert_eq!(
+            plan_on(&source, &status("doing stuff", "2026-12-09")),
+            Err("invalid_status")
+        );
+        assert_eq!(
+            plan_on(&source, &status("done", "tomorrow")),
+            Err("invalid_date")
+        );
+        assert_eq!(
+            plan_on(&source, &field(TaskField::Due, Some("next week"))),
+            Err("invalid_value")
+        );
+        assert_eq!(
+            plan_on(&source, &field(TaskField::Priority, Some("urgent"))),
+            Err("invalid_value")
+        );
+        assert_eq!(
+            plan_on(&source, &field(TaskField::Repeat, Some("every ] week"))),
+            Err("invalid_value")
+        );
+        let plain = "- [ ] A\nplain\n";
+        assert_eq!(
+            plan_task_edit(
+                plain,
+                plain.find("plain").unwrap(),
+                plain.find("plain").unwrap() + 5,
+                &field(TaskField::Due, Some("2026-12-12")),
+            ),
+            Err("invalid_task")
+        );
+        // A one-character custom status is the mark itself.
+        let patch = plan_on(&source, &status("?", "2026-12-09"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(applied(&source, &patch), "- [?] A\n");
+    }
+
+    #[test]
+    fn task_edit_json_round_trips_the_host_request() {
+        let source = "- [ ] A [due:: 2026-12-01]\n";
+        let task = &tasks(source)[0];
+        let (start, end) = (task.start_byte, task.end_byte);
+        let request = format!(
+            "{{\"start_byte\":{start},\"end_byte\":{end},\"edit\":{{\"kind\":\"field\",\"field\":\"due\",\"value\":null}}}}"
+        );
+        let json = task_edit_json(&source, &request).unwrap();
+        let patch: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(patch["start_byte"], start);
+        assert_eq!(patch["end_byte"], end);
+        assert_eq!(patch["replacement"], "- [ ] A");
+        assert_eq!(
+            task_edit_json(&source, "{\"start_byte\":0}"),
+            Err("invalid_request")
         );
     }
 }

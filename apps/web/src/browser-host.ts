@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type DailySettings, type FileKind, type NoteHost, type Snapshot } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type DailySettings, type FileKind, type NoteHost, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
 import type { Core } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -353,6 +353,36 @@ export function browserHost(
     },
     async planPropertyEdit(source, edit) {
       return core.planPropertyEdit(source, edit);
+    },
+    async listTasks(filter) {
+      // Every note the browser stores outside hidden folders, read as text;
+      // the core reads its tasks, this host attaches path and revision and
+      // orders them like the vault query (due date, path, position).
+      const tasks: VaultTask[] = [];
+      for (const path of await store.list()) {
+        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
+        const stored = await store.read(path).catch(() => null);
+        if (!stored) continue;
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+        } catch {
+          continue; // Removed meanwhile, or not UTF-8: not a note.
+        }
+        for (const task of core.listTasks(text, filter.globalFilter)) {
+          tasks.push({ ...task, path, revision: stored.revision });
+        }
+      }
+      tasks.sort((left, right) => {
+        const due = (left.due ?? "~").localeCompare(right.due ?? "~");
+        if (due !== 0) return due;
+        if (left.path !== right.path) return left.path.localeCompare(right.path);
+        return left.start_byte - right.start_byte;
+      });
+      return tasks;
+    },
+    async planTaskEdit(source, task, edit) {
+      return core.planTaskEdit(source, task, edit);
     },
     async graph(center, depth) {
       // Every note the browser stores outside hidden folders, read as text.

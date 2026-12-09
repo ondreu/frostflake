@@ -240,6 +240,52 @@ pub fn frontmatter_edit(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
+/// The request [`tasks`] reads: the global filter tag, or null (or
+/// omitted) for every checkbox.
+#[derive(serde::Deserialize)]
+struct TasksRequest {
+    #[serde(default)]
+    global_filter: Option<String>,
+}
+
+/// The note's checkbox tasks under a global filter as JSON (see
+/// [`pkm_retrieval::metadata::tasks_filtered`]): an array of tasks with
+/// `status`, display `text`, line `tags` without the filter tag, and the
+/// inline fields. The request is `{"global_filter": "#task" | null}`.
+pub fn tasks(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    let Ok(request) = serde_json::from_slice::<TasksRequest>(request) else {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        );
+    };
+    let found = pkm_retrieval::metadata::tasks_filtered(source, request.global_filter.as_deref());
+    (
+        status::OK,
+        serde_json::to_string(&found).unwrap_or_default(),
+    )
+}
+
+/// Plans a task edit: the byte patch as JSON, `null` for no change, or
+/// `{"code"}` with `INVALID_REQUEST` (see
+/// [`pkm_retrieval::metadata::task_edit_json`]).
+pub fn task_edit(source: &[u8], request: &[u8]) -> (i32, String) {
+    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
+    else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_retrieval::metadata::task_edit_json(source, request) {
+        Ok(json) => (status::OK, json),
+        Err(code) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": code }).to_string(),
+        ),
+    }
+}
+
 /// A sheet (CSV text) as JSON `{"delimiter", "rows"}` or `{"error"}`
 /// ([`pkm_core::sheet::sheet_json`]).
 pub fn sheet(source: &[u8]) -> (i32, String) {
@@ -1015,6 +1061,52 @@ pub unsafe extern "C" fn pkm_frontmatter_edit(
     code
 }
 
+/// Lists a note's tasks under a global filter; inputs are the note's
+/// source and the JSON request of [`tasks`].
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_tasks(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        tasks(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a task edit; inputs are the note's source and the JSON request
+/// of [`task_edit`].
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_task_edit(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        task_edit(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
 /// One note supplied to the web search: its path, saved UTF-8 source, and
 /// revision. The host gets these from its own storage.
 #[derive(serde::Deserialize)]
@@ -1752,6 +1844,39 @@ mod index_tests {
         let (code, output) = index_search(&search_json("pump", Some(&cursor), 1));
         assert_eq!(code, status::INVALID_REQUEST);
         assert!(output.contains("cursor_expired"), "{output}");
+    }
+
+    #[test]
+    fn tasks_and_task_edit_follow_the_host_request() {
+        let source = "- [/] Call #task [due:: 2026-12-12] [priority:: high]\n- [ ] Plain\n";
+        let (code, output) = tasks(source.as_bytes(), br##"{"global_filter":"#task"}"##);
+        assert_eq!(code, status::OK);
+        let found: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let found = found.as_array().unwrap();
+        assert_eq!(found.len(), 1, "{output}");
+        assert_eq!(found[0]["status"], "in_progress");
+        assert_eq!(found[0]["text"], "Call");
+        assert_eq!(found[0]["due"], "2026-12-12");
+        assert_eq!(found[0]["priority"], "high");
+
+        let (start, end) = (
+            found[0]["start_byte"].as_u64().unwrap(),
+            found[0]["end_byte"].as_u64().unwrap(),
+        );
+        let request = format!(
+            "{{\"start_byte\":{start},\"end_byte\":{end},\"edit\":{{\"kind\":\"status\",\"status\":\"done\",\"today\":\"2026-12-09\"}}}}"
+        );
+        let (code, output) = task_edit(source.as_bytes(), request.as_bytes());
+        assert_eq!(code, status::OK, "{output}");
+        let patch: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(
+            patch["replacement"],
+            "- [x] Call #task [due:: 2026-12-12] [priority:: high] [completion:: 2026-12-09]"
+        );
+        assert_eq!(
+            tasks(source.as_bytes(), b"not json").0,
+            status::INVALID_REQUEST
+        );
     }
 }
 
