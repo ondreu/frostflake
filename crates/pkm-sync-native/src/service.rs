@@ -460,6 +460,23 @@ fn request_due_rotation(shared: &Shared) -> bool {
     true
 }
 
+/// The next wait: the ordinary backoff, or the server's `Retry-After` when
+/// it is longer. The header is only meaningful on a rate-limited answer.
+fn retry_delay(backoff: Duration, retry_after: Option<u64>) -> Duration {
+    backoff.max(
+        retry_after
+            .map(Duration::from_secs)
+            .unwrap_or(Duration::ZERO),
+    )
+}
+
+fn rate_limit_retry_after(message: &str, retry_after: Option<u64>) -> Option<u64> {
+    message
+        .contains("HTTP 429")
+        .then_some(retry_after)
+        .flatten()
+}
+
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {
     let transport = config.transport();
     let replica = VaultReplica::new(vault, config.max_file_bytes);
@@ -532,7 +549,7 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
                 inner.last_error = Some(if removed {
                     "This device was removed from the vault.".to_owned()
                 } else {
-                    message
+                    message.clone()
                 });
                 if removed {
                     inner.phase = Phase::Stopped;
@@ -542,7 +559,10 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
                     match error {
                         SyncError::Transport(_) | SyncError::Replica(_) => {
                             inner.phase = Phase::Retrying;
-                            inner.retry_at = Some(Instant::now() + backoff);
+                            let retry_after =
+                                rate_limit_retry_after(&message, transport.http().retry_after());
+                            inner.retry_at =
+                                Some(Instant::now() + retry_delay(backoff, retry_after));
                             backoff = (backoff * 2).min(shared.timing.max_backoff);
                         }
                         SyncError::State(_) | SyncError::Envelope(_) | SyncError::Invalid(_) => {
@@ -710,8 +730,13 @@ fn run_rotations(shared: Arc<Shared>, settings: RotationSettings) {
         match block_on(transport.register_wrapping(&wrapping.public_hex())) {
             Ok(()) => break,
             Err(error) => {
-                rotation_error(shared.as_ref(), shared.message(&error));
-                if !wait_rotation_retry(&shared, shared.timing.min_backoff) {
+                let message = shared.message(&error);
+                rotation_error(shared.as_ref(), message.clone());
+                let retry_after = rate_limit_retry_after(&message, transport.http().retry_after());
+                if !wait_rotation_retry(
+                    &shared,
+                    retry_delay(shared.timing.min_backoff, retry_after),
+                ) {
                     return;
                 }
             }
@@ -788,8 +813,9 @@ fn run_rotations(shared: Arc<Shared>, settings: RotationSettings) {
             }
             Err(error) => {
                 let message = shared.message(&error);
+                let retry_after = rate_limit_retry_after(&message, transport.http().retry_after());
                 inner.rotation_requested = true;
-                inner.rotation_retry_at = Some(Instant::now() + backoff);
+                inner.rotation_retry_at = Some(Instant::now() + retry_delay(backoff, retry_after));
                 drop(inner);
                 rotation_error(shared.as_ref(), message);
                 shared.changed.notify_all();

@@ -4,6 +4,7 @@
 //! audit, and durable writes as every other write.
 
 use std::{
+    cell::Cell,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -46,12 +47,21 @@ pub fn conflict_copies(vault: &Vault) -> Result<Vec<ConflictCopy>, VaultError> {
 /// Blocking HTTP(S) for [`ApiTransport`]: run it on a sync thread.
 pub struct UreqHttp {
     agent: ureq::Agent,
+    /// The `Retry-After` header (delta seconds, capped) of the latest answer.
+    retry_after: Cell<Option<u64>>,
 }
 
 /// The sync server over HTTP(S). Blocking: run it on a sync thread.
 pub type HttpTransport = ApiTransport<UreqHttp>;
 
 impl UreqHttp {
+    /// The latest `Retry-After` in seconds, when the server sent whole
+    /// seconds (HTTP dates and invalid values are ignored). Capped at one
+    /// hour so a bad header cannot stall sync indefinitely.
+    pub fn retry_after(&self) -> Option<u64> {
+        self.retry_after.get()
+    }
+
     /// HTTPS trusts the public web roots; `roots` adds certificate
     /// authorities on top of them, such as a self-hosted server's private CA.
     pub fn new(roots: Option<Vec<ureq::tls::Certificate<'static>>>) -> Self {
@@ -67,6 +77,7 @@ impl UreqHttp {
         }
         Self {
             agent: config.build().new_agent(),
+            retry_after: Cell::new(None),
         }
     }
 }
@@ -97,6 +108,7 @@ impl Http for UreqHttp {
         body: Option<&[u8]>,
     ) -> Result<(u16, Vec<u8>), SyncError> {
         let failed = |error: ureq::Error| SyncError::Transport(error.to_string());
+        self.retry_after.set(None);
         let mut request = ureq::http::Request::builder().method(method).uri(url);
         for (name, value) in headers {
             request = request.header(*name, *value);
@@ -106,6 +118,13 @@ impl Http for UreqHttp {
             .map_err(|error| SyncError::Transport(error.to_string()))?;
         let mut response = self.agent.run(request).map_err(failed)?;
         let status = response.status().as_u16();
+        self.retry_after.set(
+            response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .and_then(parse_retry_after),
+        );
         let body = response
             .body_mut()
             .with_config()
@@ -114,6 +133,16 @@ impl Http for UreqHttp {
             .map_err(failed)?;
         Ok((status, body))
     }
+}
+
+/// A `Retry-After` delta-seconds value, capped at one hour. HTTP dates and
+/// anything else are ignored, so callers fall back to their own backoff.
+fn parse_retry_after(value: &str) -> Option<u64> {
+    let text = value.trim();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<u64>().ok().map(|seconds| seconds.min(3600))
 }
 
 /// The certificates in a PEM file; at least one is required.

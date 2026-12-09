@@ -996,10 +996,13 @@ The pre-lazy attachment baseline remains unmeasured.
   empty origin, so OPFS emptiness after logout is unverified there; every
   other storage API was empty. Real Safari on macOS or iOS is out of scope
   (no Apple hardware).
-- **Native devices ignore `Retry-After`** on `429 epoch_rate_limited` and
-  retry on their own backoff (the web honors it since part 2). Harmless (the
-  server refuses early publishes) but noisier; a small change in
-  `pkm-sync-native`'s HTTP client.
+- **Native `Retry-After` (fixed December 9):** the native HTTP client reads a
+  delta-seconds `Retry-After` on `429 epoch_rate_limited`, caps it at one hour,
+  and the service waits at least that long before the next publish. HTTP dates
+  and invalid values fall back to the existing backoff; the tests are
+  `a_retry_after_header_schedules_at_least_that_wait` and
+  `an_invalid_retry_after_header_falls_back_to_the_backoff` in
+  `crates/pkm-sync-native/tests/retry_after.rs`.
 
 ## Part 2 (December 9)
 
