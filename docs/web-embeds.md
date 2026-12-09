@@ -115,8 +115,15 @@ redesign).
   tag cannot set it); the page's meta CSP carries the rest.
 - Desktop (`tauri.conf.json`): `frame-src https: http:` and the same `img-src`.
   The desktop app has no capability files and no `remote` URLs, so no remote
-  origin is granted IPC. The desktop check asserts that a framed page has no
-  `__TAURI_INTERNALS__` and that its IPC calls fail.
+  origin is granted IPC. `scripts/desktop_embeds.mjs` asserts from inside a
+  framed page that `__TAURI_INTERNALS__`, `__TAURI__`, and `ipc` are absent,
+  that the parent's globals and document throw, and that an invoke request to
+  `ipc://localhost` and `http://ipc.localhost` gets nothing back. Measured on
+  WebKitGTK 2.52: `http://ipc.localhost` rejects ("Load failed");
+  `ipc://localhost` never answers, because Tauri 2.13 (`Webview::on_message`)
+  drops a request without the per-launch invoke key, which only the app's own
+  frame receives. With the key, the request's Origin (the framed site) would
+  still be refused by the ACL. The test treats "no answer in 10 s" as refused.
 
 ### Web server mode
 

@@ -1,0 +1,250 @@
+#!/usr/bin/env node
+// Web embeds in the native desktop window, through tauri-driver and
+// WebKitWebDriver on Linux: a raw iframe in a note renders as a sandboxed
+// frame with the expected src and sandbox, and the frame's script cannot
+// reach the app (no Tauri globals, no parent access, IPC refused). A canvas
+// link card shows an inert frame. With remote content off ("loadRemote":
+// false in localStorage) the note shows a Load placeholder and no request is
+// made. A synthetic server on 127.0.0.1 serves the frame pages and counts
+// every request by path. Everything is synthetic and generated here.
+//
+// Example, from the repository root, inside a disposable graphical session:
+//   npm --prefix apps/desktop run build
+//   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+//   tauri-driver &   # listens on 127.0.0.1:4444
+//   node scripts/desktop_embeds.mjs apps/desktop/src-tauri/target/debug/pkm-desktop
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile, chmod } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const [desktopBinary] = process.argv.slice(2).map((path) => resolve(path));
+assert.ok(desktopBinary, "usage: desktop_embeds.mjs PKM_DESKTOP");
+const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
+const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
+const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-popups allow-forms";
+const SETTINGS_KEY = "pkm-settings";
+
+// Synthetic frame pages. Only generated text: no fixtures from elsewhere.
+const pages = {
+  "/frame.html": "<!doctype html><meta charset=\"utf-8\"><title>Synthetic frame</title><p>Synthetic frame.</p>",
+  "/page.html": "<!doctype html><meta charset=\"utf-8\"><title>Synthetic page</title><p>Synthetic page.</p>",
+};
+const requests = {};
+const server = createServer((request, response) => {
+  const path = new URL(request.url, "http://localhost").pathname;
+  requests[path] = (requests[path] ?? 0) + 1;
+  if (Object.hasOwn(pages, path)) {
+    response.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }).end(pages[path]);
+  } else {
+    response.writeHead(404).end();
+  }
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+async function webdriver(method, path, body) {
+  const response = await fetch(`${driver}${path}`, {
+    method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
+  });
+  const { value } = await response.json();
+  if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(value)}`);
+  return value;
+}
+
+class Window {
+  constructor(id) {
+    this.id = id;
+  }
+  call(method, path, body) {
+    return webdriver(method, `/session/${this.id}${path}`, body);
+  }
+  async css(selector) {
+    const found = await this.call("POST", "/element", { using: "css selector", value: selector });
+    if (!found?.[ELEMENT]) throw new Error(`Unexpected element for ${selector}: ${JSON.stringify(found)}`);
+    return found[ELEMENT];
+  }
+  async click(element) {
+    await this.call("POST", `/element/${element}/click`, {});
+  }
+  run(script, ...args) {
+    return this.call("POST", "/execute/sync", { script, args });
+  }
+  runAsync(script, ...args) {
+    return this.call("POST", "/execute/async", { script, args });
+  }
+  async until(script, ...args) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      // A click can reload the page while we poll; those errors mean "not yet".
+      let value;
+      try { value = await this.run(script, ...args); } catch (error) {
+        if (!/no such frame|before the unload event|stale element/.test(String(error))) throw error;
+      }
+      if (value) return value;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error(`Timed out waiting for ${script}`);
+  }
+  /** Clicks a file or folder in the explorer by its path (the row's title). */
+  async open(path) {
+    await this.click(await this.css(`nav[aria-label="Files"] button[title="${path}"]`));
+  }
+  /** Page and console errors are kept from the start of each page load. */
+  async captureErrors() {
+    await this.run(`
+      window.__pageErrors = [];
+      window.addEventListener("error", (event) => window.__pageErrors.push(String(event.message)));
+      window.addEventListener("unhandledrejection", (event) => window.__pageErrors.push("unhandled: " + String(event.reason)));
+      const logError = console.error;
+      console.error = (...args) => {
+        window.__pageErrors.push("console: " + args.map(String).join(" "));
+        logError.apply(console, args);
+      };
+    `);
+  }
+}
+
+const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-embeds-"));
+const vault = join(workspace, "vault");
+let session;
+try {
+  await mkdir(vault, { recursive: true });
+  await writeFile(join(vault, "Embeds.md"), [
+    `<iframe src="${origin}/frame.html" title="Synthetic frame"></iframe>`,
+    "",
+  ].join("\n"));
+  await writeFile(join(vault, "Board.canvas"), `${JSON.stringify({
+    nodes: [
+      { id: "l1", type: "link", url: `${origin}/page.html`, x: 0, y: 0, width: 400, height: 300 },
+      { id: "t1", type: "text", text: "Synthetic note", x: 450, y: 0, width: 200, height: 100 },
+    ],
+    edges: [],
+  }, null, 2)}\n`);
+
+  const wrapper = join(workspace, "pkm-desktop-embeds");
+  await writeFile(wrapper, `#!/bin/sh\nexec '${desktopBinary}' '${vault}'\n`);
+  await chmod(wrapper, 0o755);
+
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
+  })).sessionId;
+  const window = new Window(session);
+  await window.until(`return document.querySelector('nav[aria-label="Files"] button[title="Embeds.md"]') !== null`);
+  // The webview keeps its storage between runs: start from the default settings (remote content on).
+  await window.run(`localStorage.removeItem(${JSON.stringify(SETTINGS_KEY)}); localStorage.removeItem("pkm-explorer-open")`);
+  await window.call("POST", "/refresh", {});
+  await window.until(`return document.querySelector('nav[aria-label="Files"] button[title="Embeds.md"]') !== null`);
+  await window.captureErrors();
+
+  // 1. The note's raw iframe is a sandboxed web embed that loads from the synthetic server.
+  await window.open("Embeds.md");
+  await window.until(`return document.querySelector('p.status')?.textContent === 'Note loaded.'`);
+  const frameInfo = await window.until(`
+    const frame = document.querySelector('iframe.web-embed-frame');
+    return frame ? { src: frame.getAttribute('src'), sandbox: frame.getAttribute('sandbox'),
+      title: frame.getAttribute('title') } : null;
+  `);
+  assert.equal(frameInfo.src, `${origin}/frame.html`, "note frame src");
+  assert.equal(frameInfo.sandbox, EMBED_SANDBOX, "note frame sandbox");
+  assert.equal(frameInfo.title, "Synthetic frame", "note frame title");
+  for (let attempt = 0; attempt < 100 && !requests["/frame.html"]; attempt++) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(requests["/frame.html"], 1, `the server got /frame.html: ${JSON.stringify(requests)}`);
+
+  // 2. Inside the frame: no Tauri globals, no parent access, IPC refused.
+  const frameElement = await window.css("iframe.web-embed-frame");
+  await window.call("POST", "/frame", { id: { [ELEMENT]: frameElement } });
+  const inFrame = await window.run(`
+    const tryRead = (read) => { try { return { value: typeof read() }; } catch (error) { return { threw: error.name }; } };
+    return {
+      origin: location.origin,
+      tauriInternals: typeof window.__TAURI_INTERNALS__,
+      tauri: typeof window.__TAURI__,
+      ipc: typeof window.ipc,
+      parentInternals: tryRead(() => window.parent.__TAURI_INTERNALS__),
+      parentDocument: tryRead(() => window.parent.document),
+    };
+  `);
+  assert.equal(inFrame.origin, origin, "the frame runs at its own origin");
+  assert.equal(inFrame.tauriInternals, "undefined", "frame: __TAURI_INTERNALS__");
+  assert.equal(inFrame.tauri, "undefined", "frame: __TAURI__");
+  assert.equal(inFrame.ipc, "undefined", "frame: ipc");
+  assert.ok(inFrame.parentInternals.threw, `frame: reading parent.__TAURI_INTERNALS__ throws: ${JSON.stringify(inFrame.parentInternals)}`);
+  assert.ok(inFrame.parentDocument.threw, `frame: reading parent.document throws: ${JSON.stringify(inFrame.parentDocument)}`);
+
+  // The IPC probe: the same invoke request, to both forms of the Tauri IPC address.
+  // A probe that neither resolves nor rejects within 10 s is recorded as pending:
+  // Tauri 2 (`Webview::on_message`, tauri 2.13) drops a request whose
+  // Tauri-Invoke-Key is not the per-launch key injected into the app's own
+  // frame, and never answers it; with the key, a request whose Origin is not
+  // the app's would be refused by the ACL, since no capability grants remote
+  // URLs. Either way the command never runs and nothing comes back.
+  const probe = (url) => `
+    const done = arguments[arguments.length - 1];
+    const url = ${JSON.stringify(url)};
+    let settled = false;
+    const finish = (result) => { if (!settled) { settled = true; done(result); } };
+    setTimeout(() => finish({ url, pending: "no response or rejection within 10 s" }), 10000);
+    fetch(url, {
+      method: "POST", body: "{}",
+      headers: { "Content-Type": "application/json", "Tauri-Callback": "1", "Tauri-Error": "2", "Tauri-Invoke-Key": "x" },
+    }).then(
+      async (response) => finish({ url, status: response.status, ok: response.ok, body: (await response.text()).slice(0, 200) }),
+      (error) => finish({ url, rejected: String(error) }),
+    );
+  `;
+  const ipcProbes = [];
+  for (const url of ["ipc://localhost/current_vault", "http://ipc.localhost/current_vault"]) {
+    ipcProbes.push(await window.runAsync(probe(url)));
+  }
+  console.log(`IPC probes: ${JSON.stringify(ipcProbes)}`);
+  for (const result of ipcProbes) {
+    const refused = result.rejected !== undefined || result.pending !== undefined
+      || (result.status !== undefined && !(result.status >= 200 && result.status < 300));
+    assert.ok(refused, `IPC probe must be refused: ${JSON.stringify(result)}`);
+  }
+  await window.call("POST", "/frame", { id: null });
+
+  // 3. The canvas link card shows an inert frame of the linked page.
+  await window.open("Board.canvas");
+  const card = await window.until(`
+    const frame = document.querySelector('figure.canvas-web iframe.web-embed-frame');
+    return frame ? { src: frame.getAttribute('src'), className: frame.className } : null;
+  `);
+  assert.equal(card.src, `${origin}/page.html`, "canvas card src");
+  assert.ok(card.className.split(" ").includes("inert"), `canvas card frame is inert: ${card.className}`);
+  assert.deepEqual(await window.run(`return window.__pageErrors.slice()`), [], "page or console errors before reload");
+
+  // 4. With remote content off, the note shows a Load placeholder and no request is made.
+  await window.run(`
+    const settings = JSON.parse(localStorage.getItem(${JSON.stringify(SETTINGS_KEY)}) ?? "{}");
+    localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, JSON.stringify({ ...settings, loadRemote: false }));
+  `);
+  await window.call("POST", "/refresh", {});
+  await window.until(`return document.querySelector('nav[aria-label="Files"] button[title="Embeds.md"]') !== null`);
+  await window.captureErrors();
+  await window.open("Embeds.md");
+  await window.until(`return document.querySelector('figure.web-embed .web-embed-off') !== null`);
+  assert.equal(await window.run(`return document.querySelector('iframe.web-embed-frame') === null`), true,
+    "no frame while remote content is off");
+  const countBefore = requests["/frame.html"] ?? 0;
+  await new Promise((done) => setTimeout(done, 1000));
+  assert.equal(requests["/frame.html"] ?? 0, countBefore, "no request after 1 s with remote content off");
+  assert.deepEqual(await window.run(`return window.__pageErrors.slice()`), [], "page or console errors after reload");
+
+  console.log(JSON.stringify({
+    note_frame: frameInfo,
+    frame_probe: inFrame,
+    ipc_probes: ipcProbes,
+    canvas_card: card,
+    requests_by_path: requests,
+  }, null, 2));
+  console.log(`desktop embeds: note frame sandboxed and loaded, frame cut off from the app, IPC refused, `
+    + `canvas card inert, no request with remote content off, passed.`);
+} finally {
+  if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  await rm(workspace, { recursive: true, force: true });
+  server.close();
+}
