@@ -1,0 +1,33 @@
+{
+  "comment": "Synthetic note for the cross-client editor transaction check (desktop, web, MCP must write the same bytes). Steps use UTF-16 offsets in the visible text; patches are UTF-8 byte ranges.",
+  "path": "Transactions/Pumps.md",
+  "source": "\ufeff# Pumpy \ud83c\udf31\r\n\r\n\u0158\u00e1dek s \ud83d\ude00 star\u00fdm textem.\r\n\r\n| D\u00edl | Pozn\u00e1mka |\r\n| --- | --- |\r\n| \u010cerpadlo | star\u00e9 |\r\n\r\nKonec \ud834\udd1e.\r\n",
+  "steps": [
+    {
+      "unitHash": "e5261e434cf18c8c",
+      "startUtf16": 24,
+      "endUtf16": 30,
+      "text": "nov\u00fdm\n\u0159\u00e1dkem a"
+    },
+    {
+      "unitHash": "f36d09f3f5b15557",
+      "startUtf16": 86,
+      "endUtf16": 91,
+      "text": "nov\u00e9 | lep\u0161\u00ed"
+    }
+  ],
+  "patches": [
+    {
+      "startByte": 34,
+      "endByte": 41,
+      "replacement": "nov\u00fdm\r\n\u0159\u00e1dkem a"
+    },
+    {
+      "startByte": 104,
+      "endByte": 110,
+      "replacement": "nov\u00e9 \\| lep\u0161\u00ed"
+    }
+  ],
+  "expected": "\ufeff# Pumpy \ud83c\udf31\r\n\r\n\u0158\u00e1dek s \ud83d\ude00 nov\u00fdm\r\n\u0159\u00e1dkem a textem.\r\n\r\n| D\u00edl | Pozn\u00e1mka |\r\n| --- | --- |\r\n| \u010cerpadlo | nov\u00e9 \\| lep\u0161\u00ed |\r\n\r\nKonec \ud834\udd1e.\r\n",
+  "expectedSha256": "a75ca73a39c52c181ee4d05936c8887e1e694e449d40ea06589d1fdcf799b710"
+}
