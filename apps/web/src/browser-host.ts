@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type FileKind, type NoteHost, type Snapshot } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type DailySettings, type FileKind, type NoteHost, type Snapshot } from "../../../packages/ui/src/host.ts";
 import type { Core } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -35,6 +35,12 @@ export type AttachmentSource = {
   objectUrl?: (path: string, type: string) => Promise<string | null>;
   releaseUrl?: (url: string) => void;
 };
+
+/**
+ * The daily-notes settings until Settings can change them: one note per day
+ * in `Daily/`, no template, no carry-over.
+ */
+const DEFAULT_DAILY: DailySettings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false };
 
 /** Largest attachment the browser loads into a blob URL, as the desktop does. */
 const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
@@ -365,6 +371,100 @@ export function browserHost(
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
+    },
+    async dailyNote(date) {
+      const settings = DEFAULT_DAILY;
+      const shape = (error: unknown, fallback: string): CommandError => {
+        const shaped = error as { code?: string; message?: string } | null;
+        return failed(shaped?.code ?? "daily_failed", shaped?.message ?? describe(error) ?? fallback);
+      };
+      let path: string;
+      try {
+        path = core.dailyPath(date, settings);
+      } catch (error) {
+        throw shape(error, "The daily note path could not be made.");
+      }
+      try {
+        await store.read(path);
+        return { path, created: false };
+      } catch {
+        // Not there yet: the template and the earlier notes follow.
+      }
+      let template: string | null = null;
+      if (settings.template !== null) {
+        try {
+          template = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+            .decode((await store.read(settings.template)).bytes);
+        } catch {
+          const folder = settings.template.split("/").slice(0, -1).join("/");
+          const folder_exists = folder === ""
+            || (await store.list()).some((stored) => stored.startsWith(`${folder}/`));
+          throw failed(
+            folder_exists ? "template_missing" : "template_folder_missing",
+            folder_exists
+              ? `The template note ${settings.template} is not in this vault.`
+              : `The template folder ${folder} is not in this vault.`,
+          );
+        }
+      }
+      let earlier: { path: string; source: string }[] = [];
+      if (settings.carryOver) {
+        const paths = (await store.list()).filter((stored) =>
+          /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
+        const before = core.dailyDates(settings, paths)
+          .filter((note) => note.date < date)
+          .sort((a, b) => (a.date === b.date
+            ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
+            : (a.date < b.date ? 1 : -1)));
+        const latest = before[0];
+        if (latest) {
+          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+            .decode((await store.read(latest.path)).bytes);
+          earlier = [{ path: latest.path, source }];
+        }
+      }
+      const now = new Date();
+      const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      let plan: { path: string; source: string; carried: number };
+      try {
+        plan = core.dailyPlan({ date, time, settings, template, earlier });
+      } catch (error) {
+        throw shape(error, "The daily note could not be planned.");
+      }
+      try {
+        // The store's create: the file must not exist, as the sync import writes.
+        await store.writeIf(plan.path, new TextEncoder().encode(plan.source), null);
+      } catch (error) {
+        try {
+          await store.read(plan.path);
+          return { path: plan.path, created: false };
+        } catch {
+          throw failed("storage_failed", `The browser could not save the daily note. ${describe(error)}`);
+        }
+      }
+      onWrite();
+      return { path: plan.path, created: true };
+    },
+    async listDailyNotes(cursor, limit = 100) {
+      const settings = DEFAULT_DAILY;
+      const paths = (await store.list()).filter((stored) =>
+        /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
+      const notes = core.dailyDates(settings, paths).sort((a, b) => (a.date === b.date
+        ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
+        : (a.date < b.date ? 1 : -1)));
+      let start = 0;
+      if (cursor !== undefined) {
+        const [date, path] = cursor.split("\t");
+        const index = notes.findIndex((note) => note.date === date && note.path === path);
+        if (index < 0) throw failed("invalid_cursor", "The daily notes have changed. List them again.");
+        start = index + 1;
+      }
+      const page = notes.slice(start, start + Math.max(1, Math.min(100, limit)));
+      const last = page[page.length - 1];
+      const next = last !== undefined && start + page.length < notes.length
+        ? `${last.date}\t${last.path}`
+        : undefined;
+      return next === undefined ? { notes: page } : { notes: page, next };
     },
     async queryBase(base, view) {
       // Every file the browser stores outside hidden folders: notes read as

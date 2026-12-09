@@ -13,6 +13,7 @@ bench = []
 
 [dependencies]
 pkm-core = { path = "../pkm-core" }
+pkm-daily = { path = "../pkm-daily" }
 pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
 pkm-syntax = { path = "../pkm-syntax" }

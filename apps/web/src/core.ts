@@ -38,6 +38,9 @@ type Exports = {
   pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
   pkm_moved_note(headerPtr: number, headerLen: number, bytesPtr: number, bytesLen: number): number;
   pkm_file_kind(pathPtr: number, pathLen: number, headPtr: number, headLen: number): number;
+  pkm_daily_path(ptr: number, len: number): number;
+  pkm_daily_plan(ptr: number, len: number): number;
+  pkm_daily_dates(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -141,6 +144,19 @@ export type Core = {
   movedNote(copy: string, bytes: Uint8Array, candidates: [string, Uint8Array][]): string | null;
   /** The kind of a vault file from its path and its first bytes (at most 512 are used). */
   fileKind(path: string, head: Uint8Array): FileKind;
+  /** The vault path of the daily note for `date` (YYYY-MM-DD); throws `{code, message}`. */
+  dailyPath(date: string, settings: DailySettings): string;
+  /**
+   * The daily note to write: its path, source (template with `time`, then the
+   * unfinished tasks of the latest earlier note when carry-over is on), and
+   * how many tasks were carried over. Throws `{code, message}`.
+   */
+  dailyPlan(request: {
+    date: string; time: string; settings: DailySettings;
+    template: string | null; earlier: { path: string; source: string }[];
+  }): { path: string; source: string; carried: number };
+  /** The daily notes among `paths`, in order; other files are skipped. Throws `{code, message}`. */
+  dailyDates(settings: DailySettings, paths: string[]): { date: string; path: string }[];
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -384,6 +400,27 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs(inputs, ([pp, pl, hp, hl]) => wasm.pkm_file_kind(pp, pl, hp, hl));
       if (status !== 0) throw new Error("The path is not valid UTF-8.");
       return JSON.parse(ascii.decode(result())) as FileKind;
+    },
+    dailyPath(date, settings) {
+      const request = new TextEncoder().encode(JSON.stringify({ date, settings }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_daily_path(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily note path could not be made." };
+      return output.path as string;
+    },
+    dailyPlan(request) {
+      const body = new TextEncoder().encode(JSON.stringify(request));
+      const status = withInputs([body], ([ptr, len]) => wasm.pkm_daily_plan(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily note could not be planned." };
+      return output as { path: string; source: string; carried: number };
+    },
+    dailyDates(settings, paths) {
+      const request = new TextEncoder().encode(JSON.stringify({ settings, paths }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_daily_dates(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily notes could not be listed." };
+      return output.notes as { date: string; path: string }[];
     },
   };
 }

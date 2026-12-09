@@ -292,3 +292,42 @@ assert.deepEqual(callRaw("pkm_plan_transaction", transaction.source, "{}")[1], {
 console.log("Web core transactions passed: the shared fixture's steps plan its patches, which apply to its expected bytes and SHA-256; a stale revision conflicts and overlapping patches are refused.");
 console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, the tag tree as native (with a prefix too), the vault presets; no imports");
 
+
+// Daily notes: the same path, template, and carry-over as the native core.
+let [dailyPathStatus, dailyPath] = call("pkm_daily_path", {
+  date: "2026-12-09",
+  settings: { folder: "Daily", format: "YYYY-MM-DD", carryOver: false },
+});
+assert.equal(dailyPathStatus, 0, JSON.stringify(dailyPath));
+assert.equal(dailyPath.path, "Daily/2026-12-09.md");
+
+const [dailyPlanStatus, dailyPlan] = call("pkm_daily_plan", {
+  date: "2026-12-09",
+  time: "08:15",
+  settings: { folder: "Daily", format: "YYYY-MM-DD", carryOver: true },
+  template: "# {{title}}\n\n{{time}}\n",
+  earlier: [{
+    path: "Daily/2026-12-08.md",
+    source: "\uFEFF---\r\ntags: [daily]\r\n---\r\n\r\n- [ ] Pump check\r\n- [x] Done\r\n- [/] Working\r\n",
+  }],
+});
+assert.equal(dailyPlanStatus, 0, JSON.stringify(dailyPlan));
+assert.equal(dailyPlan.path, "Daily/2026-12-09.md");
+assert.equal(dailyPlan.source, "# 2026-12-09\n\n08:15\n\n## Carried over\n\n- [ ] Pump check\n- [/] Working\n");
+assert.equal(dailyPlan.carried, 2);
+
+const [dailyDatesStatus, dailyDates] = call("pkm_daily_dates", {
+  settings: { folder: "Daily", format: "YYYY-MM-DD" },
+  paths: ["Daily/2026-12-09.md", "Daily/notes.md", "Daily/2026-12-07.md", "Other/2026-12-08.md"],
+});
+assert.equal(dailyDatesStatus, 0);
+assert.deepEqual(dailyDates.notes, [
+  { date: "2026-12-09", path: "Daily/2026-12-09.md" },
+  { date: "2026-12-07", path: "Daily/2026-12-07.md" },
+]);
+
+const [dailyBadStatus, dailyBad] = call("pkm_daily_path", { date: "2026-02-30", settings: {} });
+assert.equal(dailyBadStatus, 9);
+assert.equal(dailyBad.code, "invalid_date");
+
+console.log("Web core daily notes passed: path formatting, template and carry-over from a BOM/CRLF note, daily dates, and a typed invalid_date.");

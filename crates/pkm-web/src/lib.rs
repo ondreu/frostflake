@@ -31,6 +31,8 @@ pub mod status {
     pub const TOO_LARGE: i32 = 7;
     /// Two patches touch the same bytes, or are not sorted.
     pub const OVERLAP: i32 = 8;
+    /// A daily-note call was refused (result: `{"code", "message"}`).
+    pub const DAILY_ERROR: i32 = 9;
 }
 
 /// Result of an edit, independent of the WebAssembly ABI.
@@ -1486,6 +1488,162 @@ pub unsafe extern "C" fn pkm_file_kind(
     }
 }
 
+
+/// A daily path from a date: `{"date": "2026-12-09", "settings": {...}}`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DailyPathRequest {
+    date: String,
+    settings: pkm_daily::DailySettings,
+}
+
+/// One earlier note for carry-over: its vault path and source.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DailyEarlier {
+    path: String,
+    source: String,
+}
+
+/// A daily-note plan: `{"date", "time", "settings", "template", "earlier"}`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DailyPlanRequest {
+    date: String,
+    time: String,
+    settings: pkm_daily::DailySettings,
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    earlier: Vec<DailyEarlier>,
+}
+
+/// The daily notes among `paths`: `{"settings": {...}, "paths": [...]}`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DailyDatesRequest {
+    settings: pkm_daily::DailySettings,
+    paths: Vec<String>,
+}
+
+fn daily_error(error: pkm_daily::DailyError) -> (i32, String) {
+    (
+        status::DAILY_ERROR,
+        serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+    )
+}
+
+fn invalid_json(request: &[u8]) -> (i32, String) {
+    let message = serde_json::from_slice::<serde_json::Value>(request)
+        .err()
+        .map(|error| error.to_string())
+        .unwrap_or_default();
+    (
+        status::INVALID_REQUEST,
+        serde_json::json!({"code": "invalid_request", "message": message}).to_string(),
+    )
+}
+
+/// The vault path of the daily note for a date ([`pkm_daily::daily_path`]);
+/// result `{"path"}` or `{"code", "message"}`.
+pub fn daily_path(request: &[u8]) -> (i32, String) {
+    let Ok(request) = serde_json::from_slice::<DailyPathRequest>(request) else {
+        return invalid_json(request);
+    };
+    match pkm_daily::daily_path(&request.date, &request.settings) {
+        Ok(path) => (status::OK, serde_json::json!({"path": path}).to_string()),
+        Err(error) => daily_error(error),
+    }
+}
+
+/// The daily note to write ([`pkm_daily::plan_daily_note`]): its path, source,
+/// and how many tasks were carried over. The browser host reads the template
+/// and the earlier notes and writes the result itself.
+pub fn daily_plan(request: &[u8]) -> (i32, String) {
+    let Ok(request) = serde_json::from_slice::<DailyPlanRequest>(request) else {
+        return invalid_json(request);
+    };
+    let earlier: Vec<(String, String)> = request
+        .earlier
+        .into_iter()
+        .map(|earlier| (earlier.path, earlier.source))
+        .collect();
+    match pkm_daily::plan_daily_note(
+        &request.settings,
+        &request.date,
+        &request.time,
+        request.template.as_deref(),
+        &earlier,
+    ) {
+        Ok(plan) => (
+            status::OK,
+            serde_json::json!({
+                "path": plan.path,
+                "source": plan.source,
+                "carried": plan.carried,
+            })
+            .to_string(),
+        ),
+        Err(error) => daily_error(error),
+    }
+}
+
+/// The daily notes among the given paths, as `{"notes": [{"date", "path"}]}`
+/// in the order given; other files are skipped.
+pub fn daily_dates(request: &[u8]) -> (i32, String) {
+    let Ok(request) = serde_json::from_slice::<DailyDatesRequest>(request) else {
+        return invalid_json(request);
+    };
+    if let Err(error) = pkm_daily::validate(&request.settings) {
+        return daily_error(error);
+    }
+    let notes: Vec<serde_json::Value> = request
+        .paths
+        .iter()
+        .filter_map(|path| {
+            pkm_daily::daily_date(path, &request.settings)
+                .map(|date| serde_json::json!({"date": date, "path": path}))
+        })
+        .collect();
+    (status::OK, serde_json::json!({"notes": notes}).to_string())
+}
+
+/// [`daily_path`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_daily_path(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = daily_path(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// [`daily_plan`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_daily_plan(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = daily_plan(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// [`daily_dates`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_daily_dates(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = daily_dates(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 #[cfg(test)]
 mod index_tests {
     use super::*;
@@ -1603,5 +1761,79 @@ mod index_tests {
         let (code, output) = index_search(&search_json("pump", Some(&cursor), 1));
         assert_eq!(code, status::INVALID_REQUEST);
         assert!(output.contains("cursor_expired"), "{output}");
+    }
+}
+
+#[cfg(test)]
+mod daily_tests {
+    use super::*;
+
+    fn json(output: &(i32, String)) -> serde_json::Value {
+        serde_json::from_str(&output.1).unwrap()
+    }
+
+    #[test]
+    fn daily_path_export_matches_the_core_and_reports_codes() {
+        let (code, output) = daily_path(
+            br#"{"date":"2026-12-09","settings":{"folder":"Daily","format":"YYYY-MM-DD","carryOver":false}}"#,
+        );
+        assert_eq!(code, status::OK);
+        assert_eq!(json(&(code, output))["path"], "Daily/2026-12-09.md");
+
+        let (code, output) = daily_path(br#"{"date":"2026-02-30","settings":{}}"#);
+        assert_eq!(code, status::DAILY_ERROR);
+        assert_eq!(json(&(code, output))["code"], "invalid_date");
+
+        let (code, output) = daily_path(br#"{"date":"2026-12-09","settings":{"format":"HH"}}"#);
+        assert_eq!(json(&(code, output))["code"], "invalid_settings");
+
+        let (code, _) = daily_path(b"not json");
+        assert_eq!(code, status::INVALID_REQUEST);
+    }
+
+    #[test]
+    fn daily_plan_export_carries_tasks_from_a_bom_crlf_note() {
+        let request = serde_json::json!({
+            "date": "2026-12-09",
+            "time": "08:15",
+            "settings": {"carryOver": true},
+            "template": "# {{title}}\n\n{{time}}\n",
+            "earlier": [{
+                "path": "Daily/2026-12-08.md",
+                "source": "\u{feff}---\r\ntags: [daily]\r\n---\r\n\r\n- [ ] Pump check\r\n- [x] Done\r\n- [/] Working\r\n"
+            }]
+        });
+        let (code, output) = daily_plan(request.to_string().as_bytes());
+        assert_eq!(code, status::OK, "{output}");
+        let plan = json(&(code, output));
+        assert_eq!(plan["path"], "Daily/2026-12-09.md");
+        assert_eq!(
+            plan["source"],
+            "# 2026-12-09\n\n08:15\n\n## Carried over\n\n- [ ] Pump check\n- [/] Working\n"
+        );
+        assert_eq!(plan["carried"], 2);
+    }
+
+    #[test]
+    fn daily_dates_export_skips_other_files_and_keeps_the_order() {
+        let request = serde_json::json!({
+            "settings": {},
+            "paths": [
+                "Daily/2026-12-09.md",
+                "Daily/notes.md",
+                "Daily/2026-12-07.md",
+                "Other/2026-12-08.md"
+            ]
+        });
+        let (code, output) = daily_dates(request.to_string().as_bytes());
+        assert_eq!(code, status::OK);
+        let notes = json(&(code, output));
+        assert_eq!(
+            notes["notes"],
+            serde_json::json!([
+                {"date": "2026-12-09", "path": "Daily/2026-12-09.md"},
+                {"date": "2026-12-07", "path": "Daily/2026-12-07.md"}
+            ])
+        );
     }
 }
