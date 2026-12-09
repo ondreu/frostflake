@@ -179,14 +179,20 @@ mod tests {
             MeshConfig::load(&file).unwrap().state,
             folder.join("desktop.mesh")
         );
+        // Absolute on this platform (`/srv` is drive-relative on Windows).
+        let absolute = if cfg!(windows) {
+            r"C:\srv\a.mesh"
+        } else {
+            "/srv/a.mesh"
+        };
         std::fs::write(
             &file,
-            r#"{"state": "/srv/a.mesh", "listen": "127.0.0.1:0"}"#,
+            serde_json::json!({"state": absolute, "listen": "127.0.0.1:0"}).to_string(),
         )
         .unwrap();
         assert_eq!(
             MeshConfig::load(&file).unwrap().state,
-            PathBuf::from("/srv/a.mesh")
+            PathBuf::from(absolute)
         );
         std::fs::write(&file, r#"{"state": "a", "listen": "x", "interval": 0}"#).unwrap();
         assert!(MeshConfig::load(&file).is_err());
