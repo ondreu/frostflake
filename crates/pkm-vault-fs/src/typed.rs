@@ -60,7 +60,7 @@ pub fn resolve_now(now: Option<&str>, time_zone: Option<&str>) -> Result<String,
 }
 
 /// The wall-clock fields of a resolved `now`, in its own offset.
-fn local_time(now: &str) -> Result<LocalTime, VaultError> {
+pub(crate) fn local_time(now: &str) -> Result<LocalTime, VaultError> {
     let pieces = jiff::fmt::temporal::Pieces::parse(now)
         .map_err(|error| type_error("(batch)", "invalid_now", error.to_string()))?;
     let date = pieces.date();

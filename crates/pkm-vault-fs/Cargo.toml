@@ -11,6 +11,7 @@ cap-std = "4"
 cap-tempfile = "4"
 jiff = "1"
 pkm-core = { path = "../pkm-core" }
+pkm-daily = { path = "../pkm-daily" }
 pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
 schemars = "1"
