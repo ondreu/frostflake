@@ -281,6 +281,12 @@ against the parser's per-keystroke budget instead of another raise.
 unchanged, and lower the cap to **532,500** Brotli bytes. This is the measured
 "`s`" size plus 4.99% (532,555 rounded down), not another open-ended raise.
 
+**Decision (December 9, 2026, user):** with the daily-notes core and the task
+fields the module measured 542,445 Brotli bytes. The cap is raised to
+**570,000** (that size plus 5%, rounded down). The per-keystroke reparse
+budget remains the limit that matters; raise the cap again only with a new
+measurement and a user decision.
+
 Measured on the Bazzite desktop (AMD Ryzen 5 5500, 12 hardware threads,
 Chromium 159.0.8154.6) with the same `[profile.wasm]` and the same harness for
 each variant. Sizes are Brotli quality 11; all three modules have zero WASM
