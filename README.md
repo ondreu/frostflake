@@ -27,14 +27,14 @@ Last updated: December 7, 2026.
 | Editing core (units, revisions, byte patches) | `crates/pkm-core` | Operational | Shared by every client, also as WASM |
 | Vault files (durable writes, batches, recovery, moves) | `crates/pkm-vault-fs` | Operational | Moves update links; Linux recovery verified |
 | Syntax tree, phase A (lossless parser) | `crates/pkm-syntax`, `third_party/comrak` | Testing | Comrak 1.3.0 with a narrow patch; A2 done: fuzzed, benchmarked, background parsing; not yet consumed |
-| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | In progress (88%) | Old preview parsers removed; windowed reparse and editor transactions (patch lists through one atomic `editNote`) done; reference-machine latency run and Tiptap node views next |
+| Syntax tree, phase B (editor, search, merge, preview on the tree) | several crates | In progress (92%) | Old preview parsers removed; windowed reparse and editor transactions (patch lists through one atomic `editNote`) done; latency within target (native p95 3.78 ms of 4, WASM 5.4 ms of 10; December 9); Tiptap node views next |
 | Search and retrieval (BM25 + dense hybrid) | `crates/pkm-retrieval` | Operational | Desktop and MCP; RAG evaluation set kept separate |
 | Nested tags (shared matching, tag tree, subtree rename) | `crates/pkm-retrieval/src/tags.rs`, `crates/pkm-vault-fs`, `crates/pkm-mcp` | Testing | Core, MCP (`list_tags`, `rename_tag`, `tag_match`), desktop command, and WASM export; Obsidian tag characters including emoji, keycaps, and NFC-normalized marks ([design](docs/tags.md)); the tag panel waits for the UI pass |
 | Bases (views over note properties) | `crates/pkm-retrieval/src/bases.rs` | Testing | Table, list, cards; formulas and functions |
 | Canvas | `crates/pkm-core/src/canvas.rs` | Testing | View and edit: cards, groups, connections, colors |
 | Sheets (CSV grid) | `crates/pkm-core` | Testing | Cell edits as byte patches |
 | HTML embeds (```` ```artefact ````) and full-screen views | `packages/ui` | Testing | Sandboxed frame, inline styles allowed, scripts blocked |
-| Web embeds (`<iframe>`, YouTube and X in notes, canvas link cards) and remote content setting | `packages/ui` (`web-embed*.ts(x)`), desktop and web hosts | Review (branch `claude/web-embeds`) | Sandboxed cross-origin frame, Open in browser bar, remote images and embeds load by default with a setting (off by default in web server mode) ([design](docs/web-embeds.md)) |
+| Web embeds (`<iframe>`, YouTube and X in notes, canvas link cards) and remote content setting | `packages/ui` (`web-embed*.ts(x)`), desktop and web hosts | Testing | Sandboxed cross-origin frame, Open in browser bar, remote images and embeds load by default with a setting (off by default in web server mode) ([design](docs/web-embeds.md)) |
 | Markdown table grid editing | | Designed | Waits for syntax tree phase B and the UI redesign |
 | Table formulas (engine, recalculation as patches) | `crates/pkm-formula`, `crates/pkm-core/src/table_recalc.rs` | Testing | Desktop, WASM, and MCP bindings; no formula UI yet ([design](docs/table-formulas.md)) |
 | Visual Mermaid editor | | Not started | Mermaid renders today |
