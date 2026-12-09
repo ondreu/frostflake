@@ -149,8 +149,9 @@ export function browserHost(
     },
     async fileKind(path) {
       const bytes = await store.readBytes(path);
-      if (!bytes) throw notFound(path);
-      return core.fileKind(path, bytes.subarray(0, 512));
+      // A lazy attachment has no bytes yet; its name still classifies it, and
+      // attachmentUrl will materialize it when a view opens it.
+      return core.fileKind(path, bytes ? bytes.subarray(0, 512) : new Uint8Array());
     },
     async attachmentUrl(path, mime) {
       if (attachments.objectUrl) {

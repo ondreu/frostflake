@@ -136,6 +136,9 @@ struct Settings {
     /// manual settings may omit it; setup always writes one.
     #[serde(default)]
     wrapping: Option<String>,
+    /// Web server mode only: attachments are fetched when opened.
+    #[serde(default)]
+    lazy: bool,
 }
 
 struct Device {
@@ -143,6 +146,7 @@ struct Device {
     device: String,
     key: VaultKey,
     wrapping: Option<wrapping::WrappingKey>,
+    lazy: bool,
     server: String,
     token: String,
 }
@@ -174,6 +178,7 @@ fn settings(json: &str) -> Result<Device, JsError> {
         device: settings.device,
         key,
         wrapping,
+        lazy: settings.lazy,
         server: settings.server,
         token: settings.token,
     })
@@ -354,6 +359,7 @@ pub async fn sync_once(
         transport: &transport,
         replica: &replica,
         store: &store,
+        lazy: device.lazy.then_some(lazy_attachment),
     };
     let outcome = match engine.sync().await {
         Ok(report) => match store.load().await {
@@ -392,6 +398,13 @@ pub async fn sync_once(
 /// What a web session must hold in memory, from the heads' metadata only
 /// (web server mode): decrypted paths and sizes, before any note body is
 /// downloaded, so a vault too large for the tab is refused up front.
+/// Web server mode: notes, bases, and canvases are downloaded at once; every
+/// other file is materialized only when the host opens it.
+fn lazy_attachment(metadata: &pkm_sync::Metadata) -> bool {
+    let lower = metadata.path.to_ascii_lowercase();
+    !(lower.ends_with(".md") || lower.ends_with(".base") || lower.ends_with(".canvas"))
+}
+
 #[derive(Serialize, Default)]
 struct Estimate {
     files: u64,
@@ -454,10 +467,63 @@ pub async fn estimate_vault(settings_json: String, host: SyncHost) -> Result<Str
             estimate.note_bytes += metadata.size;
         } else {
             estimate.attachments += 1;
-            estimate.attachment_bytes += metadata.size;
+            // Web server mode keeps attachment metadata only until a view
+            // opens one; the opened bytes are checked against the budget then.
+            if !device.lazy {
+                estimate.attachment_bytes += metadata.size;
+            }
         }
     }
     Ok(serde_json::json!({"ok": estimate}).to_string())
+}
+
+/// Materializes one lazy attachment for a web server session. The blob is
+/// fetched, opened, and checked against the revision only when the host opens
+/// the file; no other attachment is downloaded.
+#[wasm_bindgen(js_name = materializeOnce)]
+pub async fn materialize_once(
+    settings_json: String,
+    host: SyncHost,
+    path: String,
+) -> Result<String, JsError> {
+    use pkm_sync::engine::Transport as _;
+    let device = settings(&settings_json)?;
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    if device.lazy {
+        let keys = match &device.wrapping {
+            Some(wrapping) => match transport.epochs().await {
+                Ok(epochs) => match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                    Ok(keys) => keys,
+                    Err(error) => return Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+                },
+                Err(error) => return Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+            },
+            None => KeyRing::single(device.key.clone()),
+        };
+        let replica = HostReplica(&host);
+        let store = HostState(&host);
+        let engine = Engine {
+            vault: device.vault,
+            keys: &keys,
+            device: device.device,
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: Some(lazy_attachment),
+        };
+        return match engine.materialize(&path).await {
+            Ok(true) => Ok(serde_json::json!({"ok": true}).to_string()),
+            Ok(false) => Ok(serde_json::json!({"ok": false, "code": "not_lazy"}).to_string()),
+            Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+        };
+    }
+    Ok(serde_json::json!({"ok": false, "code": "not_lazy"}).to_string())
 }
 
 /// Waits up to `seconds` for versions after `after` on the server, and

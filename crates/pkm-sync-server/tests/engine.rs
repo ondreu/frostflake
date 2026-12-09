@@ -23,6 +23,8 @@ struct Direct<'a> {
     /// Fail the n-th next pull (1 = the next one), as if the device were
     /// killed there.
     fail_pull: Cell<u32>,
+    /// Blob bodies fetched from the server.
+    blob_gets: Cell<usize>,
 }
 
 impl<'a> Direct<'a> {
@@ -71,6 +73,7 @@ impl Transport for Direct<'_> {
             .map_err(server)
     }
     async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
+        self.blob_gets.set(self.blob_gets.get() + 1);
         self.store()
             .get_blob_for(self.vault, Some(self.device), blob, epoch)
             .map_err(server)
@@ -248,6 +251,7 @@ struct Device<'a> {
     transport: Direct<'a>,
     replica: Memory,
     state: MemoryState,
+    lazy: bool,
 }
 
 impl Device<'_> {
@@ -260,6 +264,7 @@ impl Device<'_> {
             transport: &self.transport,
             replica: &self.replica,
             store: &self.state,
+            lazy: self.lazy.then_some(is_lazy_test),
         };
         let report = block_on(engine.sync()).unwrap();
         assert!(
@@ -269,6 +274,13 @@ impl Device<'_> {
         );
         report
     }
+}
+
+/// The web-server-mode rule used by these tests: only note/base/canvas files
+/// are eager; every other path is a lazy attachment.
+fn is_lazy_test(metadata: &pkm_sync::Metadata) -> bool {
+    let lower = metadata.path.to_ascii_lowercase();
+    !(lower.ends_with(".md") || lower.ends_with(".base") || lower.ends_with(".canvas"))
 }
 
 struct World {
@@ -302,9 +314,11 @@ impl World {
                 device,
                 drop_reply: Cell::new(false),
                 fail_pull: Cell::new(0),
+                blob_gets: Cell::new(0),
             },
             replica: Memory::default(),
             state: MemoryState::default(),
+            lazy: false,
         }
     }
 }
@@ -339,6 +353,117 @@ fn a_new_device_receives_the_vault() {
     assert_eq!(phone.replica.snapshot(), laptop.replica.snapshot());
     // Nothing more to do on either side.
     assert_eq!(laptop.sync().pushed + laptop.sync().pulled, 0);
+}
+
+#[test]
+fn a_lazy_attachment_is_fetched_only_when_opened() {
+    let world = World::new();
+    let laptop = world.device("X13");
+    let mut phone = world.device("Phone");
+    phone.lazy = true;
+    let attachment = "Research/pump.bin";
+    let bytes = vec![0x42; 70 * 1024];
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert(attachment.into(), bytes.clone());
+    laptop.replica.put(DAILY, TEXT);
+    laptop.sync();
+    phone.transport.blob_gets.set(0);
+    let report = phone.sync();
+    assert_eq!(report.pulled, 2, "{report:?}");
+    assert_eq!(phone.replica.text(attachment), None);
+    assert_eq!(phone.replica.text(DAILY).as_deref(), Some(TEXT));
+    // The note's blob is fetched; the attachment's is not (it is absent from
+    // the replica and only one blob was requested).
+    assert_eq!(phone.transport.blob_gets.get(), 1);
+    // An unopened attachment is not a local delete or a new local file.
+    let report = phone.sync();
+    assert_eq!(report.pushed, 0, "{report:?}");
+    assert_eq!(phone.replica.text(attachment), None);
+    assert_eq!(
+        laptop
+            .replica
+            .files
+            .borrow()
+            .get(attachment)
+            .map(Vec::as_slice),
+        Some(bytes.as_slice())
+    );
+
+    let engine = Engine {
+        vault: world.vault,
+        keys: &world.key,
+        device: "Phone".into(),
+        now_ms: 0,
+        transport: &phone.transport,
+        replica: &phone.replica,
+        store: &phone.state,
+        lazy: Some(is_lazy_test),
+    };
+    assert!(block_on(engine.materialize(attachment)).unwrap());
+    assert_eq!(
+        phone.replica.files.borrow()[attachment].as_slice(),
+        bytes.as_slice()
+    );
+    assert!(phone.transport.blob_gets.get() > 0);
+}
+
+#[test]
+fn a_lazy_attachment_update_is_not_downloaded_until_opened() {
+    let world = World::new();
+    let laptop = world.device("X13");
+    let mut phone = world.device("Phone");
+    phone.lazy = true;
+    let attachment = "Research/pump.bin";
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert(attachment.into(), vec![1; 4096]);
+    laptop.sync();
+    phone.sync();
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert(attachment.into(), vec![2; 8192]);
+    laptop.sync();
+    phone.transport.blob_gets.set(0);
+    phone.sync();
+    assert_eq!(phone.replica.text(attachment), None);
+    assert_eq!(phone.transport.blob_gets.get(), 0);
+}
+
+#[test]
+fn deleting_an_unopened_lazy_attachment_reaches_the_other_device() {
+    let world = World::new();
+    let laptop = world.device("X13");
+    let mut phone = world.device("Phone");
+    phone.lazy = true;
+    let attachment = "Research/pump.bin";
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert(attachment.into(), vec![7; 4096]);
+    laptop.sync();
+    phone.sync();
+    let engine = Engine {
+        vault: world.vault,
+        keys: &world.key,
+        device: "Phone".into(),
+        now_ms: 0,
+        transport: &phone.transport,
+        replica: &phone.replica,
+        store: &phone.state,
+        lazy: Some(is_lazy_test),
+    };
+    assert!(block_on(engine.delete_lazy(attachment)).unwrap());
+    phone.sync();
+    laptop.sync();
+    assert_eq!(laptop.replica.text(attachment), None);
 }
 
 #[test]
@@ -520,6 +645,7 @@ fn a_lost_reply_is_replayed_without_duplicates() {
         transport: &laptop.transport,
         replica: &laptop.replica,
         store: &laptop.state,
+        lazy: None,
     };
     assert!(matches!(
         block_on(engine.sync()),
@@ -550,6 +676,7 @@ fn another_key_cannot_read_the_vault() {
         transport: &stranger.transport,
         replica: &stranger.replica,
         store: &stranger.state,
+        lazy: None,
     };
     assert!(matches!(
         block_on(engine.sync()),
@@ -662,6 +789,7 @@ fn a_lost_acknowledged_push_is_sent_again() {
         transport: &laptop.transport,
         replica: &laptop.replica,
         store: &laptop.state,
+        lazy: None,
     };
     assert!(block_on(engine.sync()).is_err());
     assert_eq!(world.store.sequence(world.vault).unwrap(), 2);

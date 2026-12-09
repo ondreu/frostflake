@@ -72,8 +72,21 @@ class RemoteStore implements NoteStore {
     if (this.readOnly()) throw new Error("This session is read-only.");
   }
 
-  list() { return this.client.call<string[]>({ op: "list" }); }
-  files() { return this.client.call<{ path: string; size: number; modified: number | null }[]>({ op: "files" }); }
+  async list() {
+    const [local, lazy] = await Promise.all([
+      this.client.call<string[]>({ op: "list" }),
+      this.client.call<string[]>({ op: "lazyPaths" }),
+    ]);
+    return [...new Set([...local, ...lazy])].sort();
+  }
+  async files() {
+    const [local, lazy] = await Promise.all([
+      this.client.call<{ path: string; size: number; modified: number | null }[]>({ op: "files" }),
+      this.client.call<string[]>({ op: "lazyPaths" }),
+    ]);
+    const known = new Set(local.map((file) => file.path));
+    return [...local, ...lazy.filter((path) => !known.has(path)).map((path) => ({ path, size: 0, modified: null }))];
+  }
   read(path: string) { return this.client.call<StoredNote>({ op: "read", path }); }
   readBytes(path: string) { return this.client.call<Uint8Array | null>({ op: "readBytes", path }); }
 
@@ -414,6 +427,8 @@ export class ServerSession {
 
   /** A blob URL for an attachment, revoked when the session ends. */
   async objectUrl(path: string, type = "application/octet-stream"): Promise<string | null> {
+    const materialized = await this.client.call<{ ok: boolean; code?: string }>({ op: "materialize", path });
+    if (!materialized.ok) return null;
     const bytes = await this.store.readBytes(path);
     if (!bytes) return null;
     const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));

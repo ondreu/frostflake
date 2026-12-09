@@ -218,5 +218,6 @@ Object.assign(window, {
     changesText: () => session.changesText(),
     search: (query: string) => session.search(query),
     store: session.store,
+    objectUrl: (path: string, type: string) => session.objectUrl(path, type),
   },
 });

@@ -5,7 +5,7 @@
 // page sees notes, typed results, and errors with the token removed.
 // Nothing here touches OPFS, IndexedDB, localStorage, or the Cache API.
 
-import init, { SetupSession, estimateVault, newWrappingKey, wrappingPublic } from "./generated/pkm_sync_web.js";
+import init, { SetupSession, estimateVault, materializeOnce, newWrappingKey, wrappingPublic } from "./generated/pkm_sync_web.js";
 import { MemoryStore, MemorySyncState } from "./memory-store.ts";
 import { localRunner, syncHost, type SyncRunner } from "./sync.ts";
 
@@ -34,6 +34,8 @@ export type ServerWorkerRequest =
   | { id: number; op: "renameIf"; from: string; to: string; expected: string }
   | { id: number; op: "removeIf"; path: string; expected: string }
   | { id: number; op: "usage" }
+  | { id: number; op: "materialize"; path: string }
+  | { id: number; op: "lazyPaths" }
   | { id: number; op: "logout" }
   | { id: number; op: "wipe" };
 
@@ -42,7 +44,7 @@ export type ServerWorkerMessage =
   | { id: number; error: string }
   | { event: "change"; path: string; kind: "write" | "remove" };
 
-type Secrets = { server: string; vault_id: string; device: string; token: string; key: string; wrapping: string };
+type Secrets = { server: string; vault_id: string; device: string; token: string; key: string; wrapping: string; lazy: true };
 
 let ready: Promise<unknown> | null = null;
 let secrets: Secrets | null = null;
@@ -145,7 +147,7 @@ async function pairing(address: string, code: string, name: string): Promise<{ s
   if (done.kind !== "done" || !grant) throw new Error("The pairing did not finish.");
   const credentials: Secrets = {
     server: String(done.server), vault_id: String(done.vault_id), device: DEVICE,
-    token: String(done.token), key: String(done.key), wrapping,
+    token: String(done.token), key: String(done.key), wrapping, lazy: true,
   };
   remember(credentials.token, credentials.key);
   return {
@@ -269,6 +271,26 @@ async function handle(request: ServerWorkerRequest): Promise<unknown> {
     case "renameIf": return requireVault().renameIf(request.from, request.to, request.expected);
     case "removeIf": return requireVault().removeIf(request.path, request.expected);
     case "usage": return { vault: vault?.bytesTotal() ?? 0, state: state?.bytesTotal() ?? 0 };
+    case "materialize": {
+      if (!settingsJson || !vault || !state) throw new Error("No session is open.");
+      try {
+        return JSON.parse(await materializeOnce(settingsJson, syncHost(vault, state, null), request.path));
+      } catch (error) {
+        console.error("materialize failed", errorMessage(error));
+        throw error;
+      }
+    }
+    case "lazyPaths": {
+      if (!state) return [];
+      const bytes = await state.read(null, "state.json");
+      if (!bytes) return [];
+      const saved = JSON.parse(new TextDecoder().decode(bytes)) as {
+        files?: Record<string, { path?: string; deleted?: boolean; materialized?: boolean }>;
+      };
+      return Object.values(saved.files ?? {})
+        .filter((file) => file.path && !file.deleted && !file.materialized)
+        .map((file) => file.path!);
+    }
     case "logout": return logout();
     case "wipe": {
       wipe();

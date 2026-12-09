@@ -502,6 +502,7 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             transport: &transport,
             replica: &replica,
             store,
+            lazy: None,
         };
         let result = block_on(engine.sync());
         let state = block_on(store.load()).ok().flatten();

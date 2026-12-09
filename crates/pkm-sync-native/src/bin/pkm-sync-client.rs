@@ -498,6 +498,7 @@ fn main() -> ExitCode {
             transport: &transport,
             replica: &replica,
             store: &state,
+            lazy: None,
         };
         let result = block_on(engine.sync());
         let line = match &result {

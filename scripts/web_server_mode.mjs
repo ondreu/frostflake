@@ -299,7 +299,8 @@ try {
   assert.ok(grant.expires_at > Date.now() / 1000 + 8 * 3600 - 120, "the default lease is not 8 hours");
   console.log(`open: session ready in ${readyMs} ms`);
   assertBytes(await bytesIn(page, "Inbox/BOM note.md"), bom, "the BOM note in the tab");
-  assertBytes(await bytesIn(page, "Attachments/map.png"), picture, "the attachment in the tab");
+  // A lazy attachment is not in the tab until a view asks for its URL.
+  assert.equal(await bytesIn(page, "Attachments/map.png"), null, "the attachment loaded before it was opened");
   await until("the search index", async () => (await sessionState(page)).searchReady === true);
   const hits = await page.evaluate(async () => (await window.frostflakeServer.search("quokkalantern")).hits.map((hit) => hit.path));
   assert.equal(hits[0], "Inbox/BOM note.md", `search hits: ${hits.join(", ")}`);
@@ -323,6 +324,8 @@ try {
   });
   assert.deepEqual(embedRequests, ["/frame.html"], "the embed loads once, on Load");
   assert.equal((await violations(page)).length, 0, `storage APIs were used with an embed: ${(await violations(page)).join(", ")}`);
+  // Opening the embed went through objectUrl and materialized the declared PNG.
+  assertBytes(await bytesIn(page, "Attachments/map.png"), picture, "the lazy attachment after opening");
 
   await appendInTab(page, "Inbox/BOM note.md", "Edited in the web session.\r\n");
   const saving = await sessionState(page);

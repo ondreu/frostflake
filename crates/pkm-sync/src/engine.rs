@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     BlobId, Changes, Content, EnvelopeError, FileId, Heads, KeyEpoch, KeyRing, Metadata, Push,
-    PushResult, Sequenced, VaultId, Version, VersionId,
+    PushResult, Sequenced, Source, VaultId, Version, VersionId,
     naming::{Placed, conflict_copy, free_numbered, path_key, resolve_collisions, syncable},
     protocol::{open_content, open_metadata, seal_content, seal_metadata},
 };
@@ -123,6 +123,18 @@ impl From<EnvelopeError> for SyncError {
     }
 }
 
+/// Where the bytes of a lazy file can be fetched when it is opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LazyContent {
+    Chunks {
+        blobs: Vec<BlobId>,
+        key_epoch: KeyEpoch,
+    },
+    Inherit {
+        source: Source,
+    },
+}
+
 /// What the device knows about a synced file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileState {
@@ -135,6 +147,17 @@ pub struct FileState {
     /// This device sent the version; it was not pulled from another one.
     #[serde(default)]
     pub pushed: bool,
+    /// False only for a web-server-mode attachment known from its head but
+    /// intentionally not downloaded yet.
+    #[serde(default = "default_true")]
+    pub materialized: bool,
+    /// The head's content reference, kept for [`Engine::materialize`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<LazyContent>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// A push sent but not yet answered.
@@ -283,6 +306,9 @@ pub struct Engine<'a, T, R, S> {
     pub transport: &'a T,
     pub replica: &'a R,
     pub store: &'a S,
+    /// Web server mode: attachments that are pulled as metadata only and
+    /// fetched by [`Engine::materialize`] when opened. None everywhere else.
+    pub lazy: Option<fn(&Metadata) -> bool>,
 }
 
 pub fn revision_of(bytes: &[u8]) -> String {
@@ -359,6 +385,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             created,
                             deleted: version.content == Content::Tombstone,
                             pushed: true,
+                            materialized: true,
+                            content: None,
                         },
                     );
                 }
@@ -495,6 +523,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 created: head.file_created,
                 deleted: false,
                 pushed: false,
+                materialized: file.materialized,
+                content: file.content.clone(),
             };
         }
         // Files the server lost. Another device may have sent the same note
@@ -574,6 +604,146 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(bytes)
     }
 
+    /// Fetches a lazy attachment's stored bytes, checks them against the
+    /// revision, writes them into the replica, and marks the file materialized.
+    pub async fn materialize(&self, path: &str) -> Result<bool, SyncError> {
+        let mut state = self.store.load().await?.unwrap_or_default();
+        let Some((id, file)) = state
+            .files
+            .iter()
+            .find(|(_, file)| !file.deleted && file.path == path)
+            .map(|(id, file)| (*id, file.clone()))
+        else {
+            return Err(SyncError::State(
+                "the lazy file is not in the sync state".into(),
+            ));
+        };
+        if file.materialized {
+            return Ok(true);
+        }
+        let local = self.local_revisions().await?;
+        if let Some(current) = local.get(path) {
+            if *current == file.revision {
+                if let Some(file) = state.files.get_mut(&id) {
+                    file.materialized = true;
+                    file.content = None;
+                }
+                self.store.save(&state).await?;
+                return Ok(true);
+            }
+            return Err(SyncError::State(format!(
+                "{path} already has different local bytes"
+            )));
+        }
+        let content = file
+            .content
+            .clone()
+            .ok_or_else(|| SyncError::State("a lazy file has no content reference".into()))?;
+        let bytes = match content {
+            LazyContent::Chunks { blobs, key_epoch } => {
+                let version = Version {
+                    version_id: file.version,
+                    file_id: id,
+                    key_epoch,
+                    parent: None,
+                    group: None,
+                    content: Content::Chunks {
+                        blobs: blobs.clone(),
+                    },
+                    metadata: String::new(),
+                };
+                self.chunks(&version, &blobs).await?
+            }
+            LazyContent::Inherit { source } => {
+                let version = Version {
+                    version_id: source.version_id,
+                    file_id: id,
+                    key_epoch: source.key_epoch,
+                    parent: None,
+                    group: None,
+                    content: Content::Chunks {
+                        blobs: source.blobs.clone(),
+                    },
+                    metadata: String::new(),
+                };
+                self.chunks(&version, &source.blobs).await?
+            }
+        };
+        if revision_of(&bytes) != file.revision {
+            return Err(SyncError::Envelope(
+                "the lazy content does not match its revision".into(),
+            ));
+        }
+        self.replica.write(path, &bytes, None).await?;
+        if let Some(file) = state.files.get_mut(&id) {
+            file.materialized = true;
+            file.content = None;
+        }
+        self.store.save(&state).await?;
+        Ok(true)
+    }
+
+    /// Queues a delete of an unopened lazy file without fetching its bytes.
+    pub async fn delete_lazy(&self, path: &str) -> Result<bool, SyncError> {
+        let mut state = self.store.load().await?.unwrap_or_default();
+        let Some((id, file)) = state
+            .files
+            .iter()
+            .find(|(_, file)| !file.deleted && file.path == path)
+            .map(|(id, file)| (*id, file.clone()))
+        else {
+            return Err(SyncError::State(
+                "the lazy file is not in the sync state".into(),
+            ));
+        };
+        if file.materialized {
+            return Ok(false);
+        }
+        let pending = self
+            .prepare(Change::Delete {
+                file: id,
+                parent: file.version,
+                path: file.path.clone(),
+                revision: file.revision.clone(),
+            })
+            .await?;
+        state.pending = Some(pending);
+        if let Some(file) = state.files.get_mut(&id) {
+            file.deleted = true;
+        }
+        self.store.save(&state).await?;
+        Ok(true)
+    }
+
+    /// Queues a rename of an unopened lazy file without fetching its bytes.
+    pub async fn rename_lazy(&self, from: &str, to: &str) -> Result<bool, SyncError> {
+        let mut state = self.store.load().await?.unwrap_or_default();
+        let Some((id, file)) = state
+            .files
+            .iter()
+            .find(|(_, file)| !file.deleted && file.path == from)
+            .map(|(id, file)| (*id, file.clone()))
+        else {
+            return Err(SyncError::State(
+                "the lazy file is not in the sync state".into(),
+            ));
+        };
+        if file.materialized {
+            return Ok(false);
+        }
+        let pending = self
+            .prepare(Change::Rename {
+                file: id,
+                parent: file.version,
+                to: to.to_owned(),
+                revision: file.revision.clone(),
+            })
+            .await?;
+        state.pending = Some(pending);
+        self.store.save(&state).await?;
+        Ok(true)
+    }
+
     /// Applies one remote version to the replica, merging into a local edit.
     /// A conditional write can lose to an external edit; then the replica is
     /// listed again and the version is decided from the fresh view, as if the
@@ -598,6 +768,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         }
     }
 
+    /// The content reference a lazy attachment needs for a later open.
+    fn lazy_content(sequenced: &Sequenced) -> Option<LazyContent> {
+        match &sequenced.version.content {
+            Content::Chunks { blobs } => Some(LazyContent::Chunks {
+                blobs: blobs.clone(),
+                key_epoch: sequenced.version.key_epoch,
+            }),
+            Content::Inherit => sequenced
+                .source
+                .clone()
+                .map(|source| LazyContent::Inherit { source }),
+            Content::Tombstone => None,
+        }
+    }
+
     async fn apply_once(
         &self,
         state: &mut SyncState,
@@ -619,9 +804,43 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             // this device keeps its own hidden files and ignores it.
             return Ok(());
         }
+        let deleted = version.content == Content::Tombstone;
+        // Web server mode does not download attachments until they are opened.
+        // Keep the head's content reference in the state, and leave the replica
+        // without a file; `scan` knows that is not a delete.
+        if !deleted && self.lazy.is_some_and(|lazy| lazy(&metadata)) {
+            let known_lazy = known
+                .as_ref()
+                .is_some_and(|file| !file.deleted && !file.materialized);
+            let new_file = known.as_ref().is_none_or(|file| file.deleted);
+            let absent = known.as_ref().map_or_else(
+                || local.occupant(&path_key(&metadata.path)).is_none(),
+                |file| local.get(&file.path).is_none() && local.get(&metadata.path).is_none(),
+            );
+            if let (true, true, Some(content)) = (
+                known_lazy || new_file,
+                absent,
+                Self::lazy_content(sequenced),
+            ) {
+                report.pulled += 1;
+                state.files.insert(
+                    version.file_id,
+                    FileState {
+                        path: metadata.path,
+                        version: version.version_id,
+                        revision: metadata.revision,
+                        created: sequenced.file_created,
+                        deleted: false,
+                        pushed: false,
+                        materialized: false,
+                        content: Some(content),
+                    },
+                );
+                return Ok(());
+            }
+        }
         let theirs = self.content(sequenced, &metadata).await?;
         report.pulled += 1;
-        let deleted = version.content == Content::Tombstone;
 
         match known.filter(|file| !file.deleted) {
             None => {
@@ -703,6 +922,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 created: sequenced.file_created,
                 deleted,
                 pushed: false,
+                materialized: true,
+                content: None,
             },
         );
         Ok(())
@@ -891,6 +1112,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         for (id, file) in state.files.iter().filter(|(_, file)| !file.deleted) {
             if owners.get(&path_key(&file.path)) != Some(&(file.created, *id)) {
                 missing.push((*id, file));
+                continue;
+            }
+            if !file.materialized && local.get(&file.path).is_none() {
+                // A lazy attachment that was never opened is not a local
+                // delete or rename; it is simply still on the server.
                 continue;
             }
             if oversized.contains(&file.path) {
@@ -1316,6 +1542,7 @@ mod tests {
             transport: &transport,
             replica: &replica,
             store: &store,
+            lazy: None,
         };
         let report = futures_executor::block_on(engine.sync()).unwrap();
         assert_eq!(report.pulled, 12);
