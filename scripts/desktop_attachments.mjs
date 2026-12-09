@@ -2,9 +2,11 @@
 // Attachments in the native desktop window, through tauri-driver and
 // WebKitWebDriver on Linux: local image embeds in a note render (a TIFF, which
 // this WebKitGTK cannot decode, renders through the host's conversion to PNG),
-// a remote image is never requested, and the explorer opens an image, a text
-// file, and a file the app opens with another app (the button is not pressed).
-// Everything is synthetic and generated here.
+// a remote image renders by default (remote content is on by default) and is
+// requested from a synthetic server on 127.0.0.1 that counts the request, and
+// the explorer opens an image, a text file, and a file the app opens with
+// another app (the button is not pressed). Everything is synthetic and
+// generated here.
 //
 // Example, from the repository root, inside a disposable graphical session:
 //   npm --prefix apps/desktop run build
@@ -13,6 +15,7 @@
 //   node scripts/desktop_attachments.mjs apps/desktop/src-tauri/target/debug/pkm-desktop
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
+import { createServer } from "node:http";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -109,7 +112,8 @@ function tiff() {
   return out;
 }
 
-const GALLERY = [
+/** The synthetic note; the remote image points at the local counting server. */
+const galleryNote = (origin) => [
   "# Gallery",
   "",
   "![[a.png]]",
@@ -118,7 +122,7 @@ const GALLERY = [
   "",
   "![](Attachments/a.png)",
   "",
-  "![remote](https://example.invalid/x.png)",
+  `![remote](${origin}/x.png)`,
   "",
 ].join("\n");
 const DATA_JSON = '{"synthetic": true, "count": 2}\n';
@@ -169,6 +173,20 @@ class Window {
   }
 }
 
+// The remote image's host: 127.0.0.1 on a port this test opens, counting each request by path.
+const requests = {};
+const remote = createServer((request, response) => {
+  const path = new URL(request.url, "http://localhost").pathname;
+  requests[path] = (requests[path] ?? 0) + 1;
+  if (path === "/x.png") {
+    response.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" }).end(png(3, 2, (x, y) => [0, 120 + x * 60, y * 200]));
+  } else {
+    response.writeHead(404).end();
+  }
+});
+await new Promise((done) => remote.listen(0, "127.0.0.1", done));
+const origin = `http://127.0.0.1:${remote.address().port}`;
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-attachments-"));
 const vault = join(workspace, "vault");
 let session;
@@ -178,7 +196,7 @@ try {
   await writeFile(join(vault, "Attachments/b.tif"), tiff());
   await writeFile(join(vault, "Attachments/data.json"), DATA_JSON);
   await writeFile(join(vault, "Attachments/report.docx"), REPORT);
-  await writeFile(join(vault, "Gallery.md"), GALLERY);
+  await writeFile(join(vault, "Gallery.md"), galleryNote(origin));
 
   const wrapper = join(workspace, "pkm-desktop-attachments");
   await writeFile(wrapper, `#!/bin/sh\nexec '${desktopBinary}' '${vault}'\n`);
@@ -188,6 +206,11 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
   })).sessionId;
   const window = new Window(session);
+  await window.until(`return document.querySelector('nav[aria-label="Files"] button[title="Gallery.md"]') !== null`);
+  // The webview keeps its storage between runs: start from the default settings (remote content on)
+  // and with no folder open (an open folder would collapse on the click below).
+  await window.run(`localStorage.removeItem("pkm-settings"); localStorage.removeItem("pkm-explorer-open")`);
+  await window.call("POST", "/refresh", {});
   await window.until(`return document.querySelector('nav[aria-label="Files"] button[title="Gallery.md"]') !== null`);
 
   // Error capture, installed before any note opens: page errors and console
@@ -213,7 +236,7 @@ try {
   await window.until(`return document.querySelector('p.status')?.textContent === 'Note loaded.'`);
   await window.until(`
     const images = [...document.querySelectorAll('img.att-embed, img.att-markdown')];
-    return images.length === 3 && images.every((image) => image.complete && image.naturalWidth > 0);
+    return images.length === 4 && images.every((image) => image.complete && image.naturalWidth > 0);
   `);
   const shown = await window.run(`
     return {
@@ -223,10 +246,9 @@ try {
       })),
       markdown: [...document.querySelectorAll('img.att-markdown')].map((image) => ({
         src: image.getAttribute('src'), naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight,
+        remote: image.hasAttribute('data-remote-image'),
       })),
-      remoteLink: document.querySelector('.att-remote a')?.getAttribute('href') ?? null,
-      remoteSpan: document.querySelector('.att-remote') !== null,
-      remoteImages: [...document.querySelectorAll('img')].filter((image) => (image.getAttribute('src') ?? '').includes('example.invalid')).length,
+      remoteImage: document.querySelector('img[data-remote-image]')?.getAttribute('src') ?? null,
       imageFailures: window.__imageFailures.slice(),
     };
   `);
@@ -237,16 +259,19 @@ try {
   assert.equal(tif.width, "40", "b.tif embed width from |40");
   assert.ok(tif.src.startsWith("blob:"), `b.tif final src is a blob URL: ${tif.src}`);
   assert.deepEqual([tif.naturalWidth, tif.naturalHeight], [4, 3], "b.tif converted size");
-  assert.equal(shown.markdown.length, 1, JSON.stringify(shown));
-  assert.deepEqual([shown.markdown[0].naturalWidth, shown.markdown[0].naturalHeight], [3, 2], "markdown image size");
+  const [localMarkdown, remoteMarkdown] = shown.markdown;
+  assert.equal(shown.markdown.length, 2, JSON.stringify(shown));
+  assert.deepEqual([localMarkdown.naturalWidth, localMarkdown.naturalHeight], [3, 2], "markdown image size");
+  assert.equal(localMarkdown.remote, false, "a local markdown image is not a remote image");
   // The TIFF's own decode failed first (the image error event), which is why the conversion ran.
   assert.ok(shown.imageFailures.length >= 1, "the TIFF failed native decoding and was converted");
   assert.ok(shown.imageFailures.every((src) => src.startsWith("blob:")), JSON.stringify(shown.imageFailures));
 
-  // 2. The remote image: a link, no request.
-  assert.ok(shown.remoteSpan, "remote image renders as .att-remote");
-  assert.equal(shown.remoteLink, "https://example.invalid/x.png", "remote link");
-  assert.equal(shown.remoteImages, 0, "no image element requests example.invalid");
+  // 2. The remote image: by default it renders and the local server is asked for it.
+  assert.equal(shown.remoteImage, `${origin}/x.png`, "remote image element with the local URL");
+  assert.deepEqual([remoteMarkdown.naturalWidth, remoteMarkdown.naturalHeight], [3, 2], "remote image size");
+  assert.equal(remoteMarkdown.remote, true, "remote image carries data-remote-image");
+  assert.equal(requests["/x.png"], 1, `the remote image was requested once by default: ${JSON.stringify(requests)}`);
 
   // 3. Explorer: an image, text, and an external file.
   await window.open("Attachments");
@@ -278,7 +303,7 @@ try {
   console.log(JSON.stringify({
     embeds: shown.embeds,
     markdown: shown.markdown,
-    remote_link: shown.remoteLink,
+    remote_requests: requests["/x.png"],
     native_image_failures: shown.imageFailures.length,
     explorer: { image: "b.tif 4x3", text: "data.json", external: "report.docx (button not pressed)" },
   }, null, 2));
@@ -286,4 +311,5 @@ try {
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   await rm(workspace, { recursive: true, force: true });
+  remote.close();
 }
