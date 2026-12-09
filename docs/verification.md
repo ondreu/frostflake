@@ -1253,3 +1253,23 @@ session.
 | MCP `capture` | `f1ef93d` | `check.sh` and `web_checks.sh` exit 0 on that commit; `pkm-mcp` tests 30 passed; MCP smoke (plain, batch, recovery) passed |
 | Object types core | `b90b8a7` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on the pre-rebase commit (rebased only over the SVG banner) |
 | Android vault id | `0e379bc` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; emulator: create, pair, restart, reopen from Recent vaults with one entry (Iris) |
+## Mid-line display math (December 9, 2026, branch `iris/syntax-tags`)
+
+Bazzite desktop, inside `scripts/run_heavy.sh --wait` with the shared
+`CARGO_TARGET_DIR`: `cargo fmt --check` exit 0; `cargo clippy --workspace
+--all-targets -- -D warnings` exit 0; `cargo test -p pkm-syntax -p
+pkm-retrieval` exit 0; the full separate syntax harness (`cargo test --locked
+--manifest-path crates/pkm-syntax/harness/Cargo.toml`, including
+`fixture_matrix`, `legacy_agreement`, and `fuzz_smoke_visits_corpus_and_generated_inputs`)
+exit 0; the wasm build exit 0. `node crates/pkm-syntax/harness/wasm-size.mjs`
+reported 2,492,714 raw / 542,469 Brotli bytes at quality 11, 0 imports, exit
+0 against the 570,000 cap. The fixture catalog passed 143/143 cases after the
+continuation fixture was aligned with the node ranges.
+
+The paragraph-continuation case `Para one` / `more $$` / `a` / `$$` failed
+before the fix (exit 101: paragraph 0..18 and an `Unknown` maths region) and
+passes after it (paragraph 0..14, math block 14..21). Root cause: comrak's
+`handle_table` claims every open-paragraph continuation line, so the mid-line
+math handler was never reached; the opener is now detected where paragraph
+continuation is decided, with the cached closing-fence lookahead. Rule and
+forum evidence: [tags.md](tags.md) and [syntax-tree.md](syntax-tree.md).
