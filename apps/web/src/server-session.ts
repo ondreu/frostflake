@@ -10,7 +10,9 @@ import { WebSync, type SyncRunner, type SyncStatus, type Timing, TIMING } from "
 import { SearchIndexWorker } from "./search-index.ts";
 import type { SessionGrant, ServerWorkerMessage, ServerWorkerRequest } from "./server-worker.ts";
 import type { SearchPage } from "../../../packages/ui/src/host.ts";
-import { COPY, classifyError, estimatePeak, memoryBudget, type SaveState, type ServerState, type VaultEstimate } from "./server-rules.ts";
+import {
+  COPY, canExtend, classifyError, estimatePeak, memoryBudget, type SaveState, type ServerState, type VaultEstimate,
+} from "./server-rules.ts";
 
 export { COPY, classifyError, estimatePeak, memoryBudget };
 export type { SaveState, ServerState, VaultEstimate };
@@ -151,6 +153,12 @@ export class ServerSession {
   private urls = new Set<string>();
   private now: () => number;
   private ended = false;
+  /**
+   * Set when an extension starts with unsent edits: the new sync has not
+   * pushed them yet, so its "nothing pending" does not clear them until it has
+   * run a round (the value is the round count to pass).
+   */
+  private carried: number | null = null;
 
   constructor(private options: ServerSessionOptions = {}) {
     this.now = options.now ?? (() => Date.now());
@@ -208,19 +216,73 @@ export class ServerSession {
     }
     this.expected = result.ok.files;
     this.set({ kind: "bootstrapping", received: 0, expected: this.expected });
+    this.startSync(this.grant);
+    this.timer = window.setInterval(() => this.tick(), 1000);
+  }
+
+  /** Starts the sync engine's loop for a grant. The settings stay in the worker. */
+  private startSync(grant: SessionGrant) {
     const client = this.client;
     const runner: SyncRunner = {
       round: (_settings, nowMs) => client.call({ op: "round", nowMs }),
       wait: (_settings, after, seconds) => client.call({ op: "wait", after, seconds }),
     };
-    // The settings stay in the worker; WebSync needs only the public part.
+    // WebSync needs only the public part; the worker holds the token and key.
     this.sync = new WebSync(
-      { server: this.grant.server, vault_id: this.grant.vault_id, device: "Web session", token: "", key: "" },
+      { server: grant.server, vault_id: grant.vault_id, device: "Web session", token: "", key: "" },
       runner, this.options.timing ?? TIMING,
     );
     this.sync.subscribe(() => this.syncChanged());
     this.sync.start();
-    this.timer = window.setInterval(() => this.tick(), 1000);
+  }
+
+  /**
+   * Replaces this session's device with a new one approved from the phone, keeping
+   * the vault and unsent edits. Allowed from ready, and from expired while unsent
+   * edits are held. The old device stops syncing before the first await and is
+   * then revoked; a failed approval leaves the session as it was.
+   */
+  async extend(address: string, code: string, name = "Web session"): Promise<{ ok: true } | { ok: false; problem: string }> {
+    const from = this.state;
+    if (!canExtend(from, !this.wiped())) {
+      return { ok: false, problem: "This session cannot be extended now." };
+    }
+    const pending = this.pending();
+    this.sync?.stop();
+    this.sync = null;
+    window.clearInterval(this.timer);
+    this.set({ kind: "extending", pending });
+    try {
+      const result = await this.client.call<{ grant: SessionGrant; revokedOld: boolean }>({
+        op: "extend", address, code, name,
+      });
+      this.grant = result.grant;
+      this.ended = false;
+      this.carried = pending.length > 0 ? 0 : null;
+      this.booted = true;
+      this.startSync(result.grant);
+      this.timer = window.setInterval(() => this.tick(), 1000);
+      this.render(true);
+      return { ok: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`extend failed: ${message.startsWith("wrong_code") ? message : "other"}`);
+      if (this.wiped()) return { ok: false, problem: COPY.privateProblem };
+      if (from.kind === "ready") {
+        // The old device was not revoked: resume it.
+        this.startSync(this.grant!);
+        this.timer = window.setInterval(() => this.tick(), 1000);
+        this.render(true);
+      } else {
+        this.set(from);
+      }
+      return { ok: false, problem: message.startsWith("wrong_code") ? COPY.wrongCode : message };
+    }
+  }
+
+  /** True once the tab wiped its vault (the worker is gone). */
+  private wiped(): boolean {
+    return this.grant === null;
   }
 
   private changed(path: string, kind: "write" | "remove") {
@@ -279,8 +341,11 @@ export class ServerSession {
 
   private syncChanged() {
     const status = this.status();
-    if (!status || this.ended) return;
-    if (!status.pending) this.unsent.clear();
+    if (!status || this.ended || this.state.kind === "extending") return;
+    if (!status.pending && (this.carried === null || status.rounds > this.carried)) {
+      this.unsent.clear();
+      this.carried = null;
+    }
     const kind = classifyError(status.state === "retrying" || status.state === "stopped" ? status.last_error : null);
     if (kind === "expired" || kind === "removed") {
       void this.end(kind, status.last_error);
@@ -296,7 +361,7 @@ export class ServerSession {
   }
 
   private tick() {
-    if (!this.grant || this.ended) return;
+    if (!this.grant || this.ended || this.state.kind === "extending") return;
     if (this.secondsLeft() <= 0) {
       void this.end("expired", null);
       return;
@@ -316,9 +381,11 @@ export class ServerSession {
     return "saving";
   }
 
-  private render() {
+  /** Renders the ready state. `force` is for the end of an extension, the only time `extending` renders. */
+  private render(force = false) {
     if (!this.grant || this.ended) return;
-    if (this.state.kind !== "ready" && this.state.kind !== "bootstrapping") return;
+    if (this.state.kind === "extending" && !force) return;
+    if (this.state.kind !== "ready" && this.state.kind !== "bootstrapping" && this.state.kind !== "extending") return;
     if (!this.booted) return;
     const status = this.status();
     const secondsLeft = this.secondsLeft();
@@ -370,6 +437,8 @@ export class ServerSession {
    */
   async logout(force = false): Promise<{ ended: boolean; pending: string[] }> {
     const pending = this.pending();
+    // An extension is in progress: the device it would revoke is changing.
+    if (this.state.kind === "extending") return { ended: false, pending };
     if (pending.length > 0 && !force) return { ended: false, pending };
     this.sync?.stop();
     let revoked = false;

@@ -31,6 +31,8 @@ export const COPY = {
     "this tab open and reconnect.",
   removed: "This session was ended from another device. The vault was erased from this tab. Start again from " +
     "your phone if you still need access.",
+  extendAction: "Extend session",
+  extendBody: "Approve a new session on your phone. Changes not yet sent stay in this tab and are sent once it is approved.",
   saving: "Saving…",
   saved: "Saved",
   notSaved: "Not saved",
@@ -53,9 +55,20 @@ export type ServerState =
     kind: "ready"; expiresAt: number; secondsLeft: number; warning: 15 | 5 | null; save: SaveState;
     connection: "online" | "disconnected"; readOnly: boolean; searchReady: boolean; lastError: string | null;
   }
+  | { kind: "extending"; pending: string[] }
   | { kind: "expired"; pending: string[] }
   | { kind: "removed"; pending: string[] }
   | { kind: "logged_out"; revoked: boolean };
+
+/**
+ * Whether a session may be extended from this state. A ready session can be
+ * extended; an expired one only while its unsent edits are still held in the
+ * worker (`workerAlive`). Removed and ended sessions cannot.
+ */
+export function canExtend(state: ServerState, workerAlive: boolean): boolean {
+  if (state.kind === "ready") return workerAlive;
+  return state.kind === "expired" && workerAlive && state.pending.length > 0;
+}
 
 export const GIB = 1024 ** 3;
 export const DEFAULT_BUDGET = 1.5 * GIB;
