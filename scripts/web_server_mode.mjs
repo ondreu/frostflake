@@ -145,6 +145,9 @@ await mkdir(join(laptop, "Attachments"), { recursive: true });
 await writeFile(join(laptop, "Inbox", "BOM note.md"), bom);
 await writeFile(join(laptop, "Attachments", "map.png"), picture);
 await writeFile(join(laptop, "Plain.md"), "# Plain\n\nLinks to [[BOM note]]. #garden\n");
+// Attachments in the session: a 1x1 GIF embed shows, and a `.png` that is not an image shows its fallback.
+await writeFile(join(laptop, "Attachments", "dot.gif"), Buffer.from("R0lGODlhAQABAIAAAP///wAAACwAAAAAAQABAAACAkQBADs=", "base64"));
+await writeFile(join(laptop, "Gallery.md"), "# Gallery\n\n![[dot.gif]]\n\n![[map.png]]\n");
 laptopSync();
 
 const browser = await playwright.chromium.launch();
@@ -287,6 +290,13 @@ try {
   const hits = await page.evaluate(async () => (await window.frostflakeServer.search("quokkalantern")).hits.map((hit) => hit.path));
   assert.equal(hits[0], "Inbox/BOM note.md", `search hits: ${hits.join(", ")}`);
   assert.equal((await sessionState(page)).warning, null);
+  // Embedded images load from the session's memory; a file that is not an image shows its fallback.
+  await page.locator('nav[aria-label="Files"] button[title="Gallery.md"]').click();
+  await until("the embedded GIF", () => page.evaluate(() => {
+    const image = document.querySelector("img.att-embed");
+    return Boolean(image && image.complete && image.naturalWidth > 0);
+  }));
+  await until("the fallback for the PNG", () => page.evaluate(() => Boolean(document.querySelector(".att-broken"))));
 
   await appendInTab(page, "Inbox/BOM note.md", "Edited in the web session.\r\n");
   const saving = await sessionState(page);

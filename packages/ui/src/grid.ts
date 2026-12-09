@@ -1,8 +1,8 @@
 // Sheet helpers without React. Self-contained so `node --test` runs it.
 
-/** Whether a path is a sheet (a CSV file) the grid shows. */
+/** Whether a path is a sheet (a CSV or TSV file) the grid shows; the core detects the delimiter. */
 export function isSheet(path: string): boolean {
-  return /\.csv$/i.test(path);
+  return /\.(csv|tsv)$/i.test(path);
 }
 
 /** A column's letter name, as spreadsheets show it: A to Z, then AA. */

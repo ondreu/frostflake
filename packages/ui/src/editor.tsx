@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
-import { errorMessage, type Capabilities, type NoteHost, type Snapshot } from "./host";
+import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
 import { Explorer } from "./explorer";
+import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { CanvasView } from "./canvas-view";
@@ -53,8 +54,27 @@ export type EditorProps = {
 /** How many recently opened notes the sidebar lists. */
 const RECENT = 8;
 
+/** Paths the editor opens as notes; every other file opens as an attachment. */
+const NOTE_LIKE = /\.(md|csv|tsv|base|canvas)$/i;
+
 function noteName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.(md|csv|canvas)$/i, "");
+}
+
+/** The folder crumbs and the name above a note or an attachment. */
+function DocHeader({ path, name }: { path: string; name: string }) {
+  return (
+    <header className="note-header" data-path={path}>
+      {path.includes("/") && (
+        <p className="crumbs" aria-label="Folder">
+          {path.split("/").slice(0, -1).map((folder, index) => (
+            <span key={index}>{folder}</span>
+          ))}
+        </p>
+      )}
+      <h1>{name}</h1>
+    </header>
+  );
 }
 
 export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: statusSlot, settings, onShare }: EditorProps) {
@@ -69,6 +89,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   const [note, setNote] = useState<Snapshot>();
+  /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
+  const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [selection, setSelection] = useState<Selection>();
   const [replacement, setReplacement] = useState("");
   const [busy, setBusy] = useState(false);
@@ -104,10 +126,30 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       const current = await host.readNote(notePath);
       if (current.path !== note?.path) setReplacement("");
       setNote(current);
+      setAttachment(null);
       setRecent((paths) => [current.path, ...paths.filter((path) => path !== current.path)].slice(0, RECENT));
       setSelection(undefined);
       setConflict(false);
       setStatus("Note loaded.");
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Opens a file that is not a note: classified by the shared core from its bytes. */
+  async function openAttachment(nextPath: string) {
+    if (nextPath !== note?.path && replacement &&
+      !window.confirm("Discard the draft replacement and open another note?")) return;
+    setBusy(true);
+    try {
+      const kind = await host.fileKind(nextPath);
+      setReplacement("");
+      setBase(null);
+      setAttachment({ path: nextPath, kind });
+      setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
+      setStatus("");
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
@@ -123,12 +165,17 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       nextPath = hash[1];
       at = hash[2].startsWith("^") ? { block: hash[2].slice(1) } : { heading: hash[2].split("#").pop() };
     }
+    if (!NOTE_LIKE.test(nextPath)) {
+      await openAttachment(nextPath);
+      return;
+    }
     setAnchor(at?.heading || at?.block ? { ...at, nonce: Date.now() } : undefined);
-    if (nextPath === note?.path && at && !base) {
+    if (nextPath === note?.path && at && !base && !attachment) {
       setView("preview");
       return;
     }
     if (/\.base$/i.test(nextPath)) {
+      setAttachment(null);
       setBase({ base: nextPath, view: 0 });
       return;
     }
@@ -199,6 +246,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   openPathRef.current = openPath;
   useEffect(() => onShare?.((path) => void openPathRef.current(path)), [onShare]);
 
+  /** The attachment shown now, or null while a base or the graph is shown. */
+  const shownAttachment = attachment && !base && !graphOn ? attachment : null;
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
     refreshFiles: () => setFilesVersion((version) => version + 1),
@@ -218,8 +267,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
   ];
   return (
     <Shell
-      mobileTitle={note && !base && !graphOn ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={note?.path ?? base?.base ?? (graphOn ? "graph" : null)}
+      mobileTitle={shownAttachment ? baseName(shownAttachment.path) : note && !base && !graphOn ? noteName(note.path) : "Frostflake"}
+      mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : null)}
       mobilePanels={phonePanels}
       top={(
         <>
@@ -248,14 +297,14 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
           </button>
           <BasesNav host={host} current={base} refresh={filesVersion}
             onTarget={(next) => { setGraphOn(false); setBase(next); }} />
-          <Explorer host={host} current={base?.base ?? note?.path} refresh={filesVersion} disabled={busy}
+          <Explorer host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             open={(next) => void openPath(next)} />
           {recent.length > 0 && (
             <section aria-labelledby="recent-heading">
               <h2 id="recent-heading" className="cap">Recent</h2>
               {recent.map((recentPath) => (
                 <button key={recentPath} type="button" className="row" title={recentPath}
-                  aria-current={recentPath === note?.path} disabled={busy}
+                  aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
                   onClick={() => void openPath(recentPath)}>
                   <Icon name="file" /><span>{noteName(recentPath)}</span>
                 </button>
@@ -275,14 +324,19 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
               <Icon name="table" /><span>{base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views"}</span>
             </span>
           )}
-          {note && !base && !graphOn && (
+          {note && !base && !graphOn && !attachment && (
             <span className="row" aria-current="true" title={note.path}>
               <Icon name="file" /><span>{noteName(note.path)}</span>
             </span>
           )}
+          {shownAttachment && (
+            <span className="row" aria-current="true" title={shownAttachment.path}>
+              <Icon name="file" /><span>{baseName(shownAttachment.path)}</span>
+            </span>
+          )}
           <span className="grow" />
           {!base && <p className="status" role="status">{status}</p>}
-          {note && !base && !graphOn && (
+          {note && !base && !graphOn && !shownAttachment && (
             <>
               <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
                 onClick={() => void loadNote(note.path)}>
@@ -313,18 +367,23 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, status: 
       {!note && !base && !graphOn && (
         <p className="instruction">Open a note from the sidebar.</p>
       )}
-      {note && !base && !graphOn && (
+      {shownAttachment && (
+        <section className="att-view" key={shownAttachment.path}>
+          <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />
+          {shownAttachment.kind.kind === "image" && (
+            <ImageView host={host} path={shownAttachment.path} mime={shownAttachment.kind.mime} />
+          )}
+          {shownAttachment.kind.kind === "text" && (
+            <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
+          )}
+          {shownAttachment.kind.kind !== "image" && shownAttachment.kind.kind !== "text" && (
+            <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
+          )}
+        </section>
+      )}
+      {note && !base && !graphOn && !shownAttachment && (
         <section>
-          <header className="note-header" data-path={note.path}>
-            {note.path.includes("/") && (
-              <p className="crumbs" aria-label="Folder">
-                {note.path.split("/").slice(0, -1).map((folder, index) => (
-                  <span key={index}>{folder}</span>
-                ))}
-              </p>
-            )}
-            <h1>{noteName(note.path)}</h1>
-          </header>
+          <DocHeader path={note.path} name={noteName(note.path)} />
           {view === "preview" && isSheet(note.path) && (
             <SheetView key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} />

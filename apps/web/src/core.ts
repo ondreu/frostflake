@@ -71,13 +71,10 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
+import type { FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, GraphData, LinkTarget, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, SyntaxResult, Unit } from "../../../packages/ui/src/host.ts";
 
-/** How the apps open a vault file (the same classification as `pkm_core::FileKind`). */
-export type FileKind =
-  | { kind: "note" } | { kind: "base" } | { kind: "sheet" } | { kind: "canvas" }
-  | { kind: "image"; mime: string } | { kind: "text"; language: string }
-  | { kind: "pdf" } | { kind: "media"; mime: string } | { kind: "other"; mime: string };
+/** How the apps open a vault file: defined once in the shared UI (host.ts). */
+export type { FileKind };
 
 /** A note for a base query: its path, size, times (local wall clock, ms), and text. */
 export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };

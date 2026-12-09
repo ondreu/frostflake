@@ -1,11 +1,11 @@
 // The note host connects the shared editor to its platform: Tauri commands on
 // desktop and mobile, browser storage on the web.
 
-import type { FolderPage } from "./tree";
+import type { FileKind, FolderPage } from "./tree";
 import type { Patch, Unit } from "./units";
 
-export type { FolderEntry, FolderPage } from "./tree";
-export { folderPage } from "./tree";
+export type { FileKind, FolderEntry, FolderPage } from "./tree";
+export { folderPage, kindFromName } from "./tree";
 
 export type { Patch, Unit, UnitKind } from "./units";
 
@@ -69,6 +69,9 @@ export type GraphData = {
 export type SyntaxResult =
   | { ok: true; json: string }
   | { ok: false; error: "too_large" | "invalid_range" | "superseded" | "failed" };
+
+/** A URL the webview can load (a blob: URL) and its release; release is idempotent. */
+export type AttachmentUrl = { url: string; release: () => void };
 
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
@@ -153,6 +156,22 @@ export interface NoteHost {
    */
   resolveConflict(copy: string, copyRevision: string, keep: "note" | "copy" | "restore", noteRevision?: string):
     Promise<{ resolved_to?: string; note_revision: string }>;
+  /** How the file opens, classified by the shared core (extension and magic bytes). */
+  fileKind(path: string): Promise<FileKind>;
+  /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */
+  attachmentUrl(path: string, mime: string): Promise<AttachmentUrl>;
+  /** For an image the webview could not decode: a PNG converted natively, or null when the host cannot convert. */
+  convertImage(path: string): Promise<AttachmentUrl | null>;
+  /** A text file's content, read-only (at most 2 MiB). Throws {kind:"failed", code: "too_large" | "not_text"}. */
+  readText(path: string): Promise<string>;
+  /** Desktop: the system's default app ("opened"); Android: an ACTION_VIEW intent ("opened"); browser: a download ("downloaded"). */
+  openExternal(path: string): Promise<"opened" | "downloaded">;
+  /** The label of the openExternal button: "Open with default app" (desktop), "Open with another app" (Android), "Download" (browser). */
+  readonly openExternalLabel: string;
+  /** Whether a file can also open in a new browser tab (browser only, for PDFs and audio or video). */
+  readonly canOpenInTab: boolean;
+  /** Desktop only: shows the file in the system file manager; null when the host has none. */
+  revealInFolder: ((path: string) => Promise<void>) | null;
 }
 
 /** A conflict copy and the note it belongs to. */

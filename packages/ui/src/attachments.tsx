@@ -1,0 +1,237 @@
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { FullScreen } from "./fullscreen";
+import { errorMessage, type AttachmentUrl, type FileKind, type NoteHost } from "./host";
+
+// Attachments: images, text files, and files the apps open with another app.
+// Every view reads its bytes through the host; nothing is written.
+
+/** How long an opened tab's blob URL lives: long enough for the browser to load it. */
+const TAB_RELEASE_MS = 60_000;
+
+export function baseName(path: string): string {
+  return path.split("/").pop() ?? path;
+}
+
+/** A blob URL for an attachment, released when the path changes or the view unmounts. */
+export function useAttachmentUrl(host: NoteHost, path: string, mime: string) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    let held: AttachmentUrl | null = null;
+    setUrl(null);
+    setError(null);
+    host.attachmentUrl(path, mime).then((next) => {
+      // Gone before it arrived: release it now, nothing shows it.
+      if (!live) {
+        next.release();
+        return;
+      }
+      held = next;
+      setUrl(next.url);
+    }, (failure) => {
+      if (live) setError(errorMessage(failure));
+    });
+    return () => {
+      live = false;
+      held?.release();
+    };
+  }, [host, path, mime]);
+  return { url, error };
+}
+
+/**
+ * An image from the host's URL. An image the webview cannot decode is
+ * converted once by the host (a PNG, on the desktop); when that fails too the
+ * alt text and an "Open with another app" button show. SVG only ever loads
+ * here, as an `<img>`: its scripts never run.
+ */
+export function AttachmentImage({ host, path, mime, alt, width, height, className, style, onActivate }: {
+  host: NoteHost;
+  path: string;
+  mime: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  className?: string;
+  style?: CSSProperties;
+  /** Makes the image a button (a click or Enter), for example to open it in full. */
+  onActivate?: () => void;
+}) {
+  const { url, error } = useAttachmentUrl(host, path, mime);
+  const [converted, setConverted] = useState<AttachmentUrl | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const tried = useRef(false);
+  const current = useRef(path);
+  const mounted = useRef(true);
+  current.current = path;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  // A converted URL belongs to one path: drop it (and release it) when the path changes.
+  useEffect(() => {
+    tried.current = false;
+    setFailure(null);
+    setConverted(null);
+  }, [host, path]);
+  useEffect(() => () => converted?.release(), [converted]);
+
+  async function onError() {
+    if (tried.current) {
+      setFailure("The image could not be shown.");
+      return;
+    }
+    tried.current = true;
+    const asked = path;
+    try {
+      const next = await host.convertImage(path);
+      if (!next) {
+        setFailure("This image type is not supported on this device.");
+        return;
+      }
+      if (!mounted.current || current.current !== asked) {
+        next.release();
+        return;
+      }
+      setConverted(next);
+    } catch (problem) {
+      if (mounted.current && current.current === asked) setFailure(errorMessage(problem));
+    }
+  }
+
+  const shown = converted?.url ?? url;
+  const problem = failure ?? (!shown ? error : null);
+  if (problem) {
+    return (
+      <span className="att-broken">
+        {alt}{" "}
+        <span className="instruction">{problem}</span>{" "}
+        <button type="button" className="secondary" onClick={() => {
+          host.openExternal(path).then(() => undefined, (failed) => setFailure(errorMessage(failed)));
+        }}>Open with another app</button>
+      </span>
+    );
+  }
+  if (!shown) return <span className="att-pending">{alt}</span>;
+  return (
+    <img className={["att-image", className].filter(Boolean).join(" ")} src={shown} alt={alt}
+      width={width} height={height} style={style} onError={() => void onError()}
+      role={onActivate ? "button" : undefined} tabIndex={onActivate ? 0 : undefined}
+      onClick={onActivate ? (event) => {
+        // A click on an image in a note must not start editing that note's unit.
+        event.stopPropagation();
+        onActivate();
+      } : undefined}
+      onKeyDown={onActivate ? (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onActivate();
+      } : undefined} />
+  );
+}
+
+/** An image file: fit to the window, with full screen, open with another app, and show in folder. */
+export function ImageView({ host, path, mime }: { host: NoteHost; path: string; mime: string }) {
+  const name = baseName(path);
+  const [full, setFull] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const run = (action: () => Promise<unknown>) => {
+    setMessage(null);
+    action().catch((failed) => setMessage(errorMessage(failed)));
+  };
+  return (
+    <div className="att-image-view">
+      <AttachmentImage host={host} path={path} mime={mime} alt={name}
+        style={{ maxWidth: "100%", maxHeight: "70vh", objectFit: "contain" }} />
+      <div className="att-actions">
+        <button type="button" className="secondary" onClick={() => setFull(true)}>Full screen</button>
+        <button type="button" className="secondary" onClick={() => run(() => host.openExternal(path))}>
+          Open with another app
+        </button>
+        {host.revealInFolder !== null && (
+          <button type="button" className="ghost" onClick={() => run(() => host.revealInFolder!(path))}>
+            Show in folder
+          </button>
+        )}
+      </div>
+      {message && <p className="notice" role="alert">{message}</p>}
+      {full && (
+        <FullScreen title={name} onClose={() => setFull(false)}>
+          <AttachmentImage host={host} path={path} mime={mime} alt={name}
+            style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
+        </FullScreen>
+      )}
+    </div>
+  );
+}
+
+/** A text file, read-only, in a monospace block. */
+export function TextView({ host, path, language }: { host: NoteHost; path: string; language: string }) {
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setText(null);
+    setError(null);
+    host.readText(path).then((next) => {
+      if (live) setText(next);
+    }, (failed) => {
+      if (live) setError(errorMessage(failed));
+    });
+    return () => { live = false; };
+  }, [host, path]);
+  return (
+    <div className="att-text-view">
+      <p className="att-text-language secondary">{language}</p>
+      {error && <p className="notice" role="alert">{error}</p>}
+      {text !== null && <pre className="att-text">{text}</pre>}
+    </div>
+  );
+}
+
+/** A file the apps do not show: opened with another app, downloaded, or opened in a new tab. */
+export function ExternalFile({ host, path, kind }: { host: NoteHost; path: string; kind: FileKind }) {
+  const name = baseName(path);
+  const mime = kind.kind === "pdf" ? "application/pdf"
+    : "mime" in kind ? kind.mime : "application/octet-stream";
+  const tabable = host.canOpenInTab
+    && (kind.kind === "pdf" || (kind.kind === "media" && /^(audio|video)\//.test(kind.mime)));
+  const [message, setMessage] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const run = (action: () => Promise<string | undefined>) => {
+    setMessage(null);
+    setFailed(false);
+    action().then((note) => setMessage(note ?? null), (problem) => {
+      setFailed(true);
+      setMessage(errorMessage(problem));
+    });
+  };
+  async function openInTab() {
+    const next = await host.attachmentUrl(path, mime);
+    window.open(next.url, "_blank", "noopener");
+    window.setTimeout(next.release, TAB_RELEASE_MS);
+    return undefined;
+  }
+  return (
+    <section className="att-external">
+      <p className="att-name">{name}</p>
+      <p className="att-type instruction">{mime}</p>
+      <div className="att-actions">
+        <button type="button" className="secondary" onClick={() => run(async () => {
+          const result = await host.openExternal(path);
+          return result === "downloaded" ? "Downloaded." : undefined;
+        })}>{host.openExternalLabel}</button>
+        {tabable && <button type="button" className="secondary" onClick={() => run(openInTab)}>Open in a new tab</button>}
+        {host.revealInFolder !== null && (
+          <button type="button" className="ghost" onClick={() => run(async () => {
+            await host.revealInFolder!(path);
+            return undefined;
+          })}>Show in folder</button>
+        )}
+      </div>
+      {message && <p className={failed ? "notice" : "instruction"} role={failed ? "alert" : "status"}>{message}</p>}
+    </section>
+  );
+}
