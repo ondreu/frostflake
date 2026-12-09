@@ -89,6 +89,8 @@ try {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.store);
   assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), ["Inbox/Synthetic.md"]);
+  // The sidebar header carries the vault's name, not its storage.
+  assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
   // 3. Settings → Vault → Switch vault returns to the list; a duplicate name
   // is refused, and a second vault does not see the first one's notes.
@@ -134,6 +136,7 @@ try {
   await page.goto(`${url}?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike?.store);
   assert.equal(await page.evaluate(() => window.pkmSpike.store.name), "rust-pkm-spike");
+  assert.equal(await page.locator("header .subtitle").textContent(), "Browser vault");
 
   assert.deepEqual(errors, []);
   console.log(`web welcome: 7 scenarios passed (${options.browser})`);

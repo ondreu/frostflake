@@ -112,17 +112,17 @@ function WebSyncPill({ note, open, refreshFiles, conflicts }: {
 }
 
 /** Settings → Sync: a form, then the state in words. */
-/** Settings → Vault: which vault is open, and the way back to the list. */
-function VaultSettings({ vault }: { vault: BrowserVault }) {
+/** Settings → Vault: which vault is open, where it is kept, and the way back to the list. */
+function VaultSettings({ vault, detail }: { vault: BrowserVault | null; detail: string }) {
   return (
     <section className="vault-settings-view" aria-label="Vault">
-      <h3>{vault.name}</h3>
-      <p className="instruction">
-        Kept in this browser's private storage ({vault.store === "opfs" ? "OPFS" : "IndexedDB"}).
-      </p>
-      <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
-        Switch vault…
-      </button>
+      <h3>{vault?.name ?? "Browser vault"}</h3>
+      <p className="instruction">{detail}</p>
+      {vault && (
+        <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
+          Switch vault…
+        </button>
+      )}
     </section>
   );
 }
@@ -284,8 +284,11 @@ async function start() {
   if (vault) document.title = `${vault.name} – Frostflake`;
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
   const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
-  const subtitle = `Storage: ${name}${fallbackReason ? ` (fallback: ${fallbackReason})` : ""}. ` +
+  // The sidebar header carries the vault's name; where the notes are kept
+  // (and why, when the primary storage was unavailable) is a Settings detail.
+  const storageDetail = `Storage: ${name}${fallbackReason ? ` (fallback: ${fallbackReason})` : ""}. ` +
     (persisted ? "The browser keeps this storage persistently." : "The browser may clear this storage under pressure.");
+  const vaultName = vault?.name ?? "Browser vault";
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
     { core, store, fallbackReason, persisted };
   const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite());
@@ -307,14 +310,14 @@ async function start() {
   });
   void syncStart.start();
   root.render(
-    <Editor host={host} subtitle={subtitle}
+    <Editor host={host} subtitle={vaultName}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
       status={(context) => (
         <WebSyncPill note={context.note} open={context.openPath} refreshFiles={context.refreshFiles}
           conflicts={conflicts} />
       )}
       settings={(context) => [
-        ...(vault ? [{ id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} /> }] : []),
+        { id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} detail={storageDetail} /> },
         {
           id: "sync", name: "Sync", icon: "sync",
           render: () => <SyncSettingsView host={host} conflicts={conflicts}

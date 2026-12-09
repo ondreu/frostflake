@@ -148,7 +148,16 @@ function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>
           <button onClick={() => setConfirming(null)}>Keep working</button>
         </div>
       )}
-      <Editor host={host} subtitle="Web session: nothing is kept on this computer." />
+      <Editor host={host} subtitle="Web session"
+        settings={() => [{
+          id: "vault", name: "Vault", icon: "folder" as const,
+          render: () => (
+            <section className="vault-settings-view" aria-label="Vault">
+              <h3>Web session</h3>
+              <p className="instruction">Nothing is kept on this computer.</p>
+            </section>
+          ),
+        }]} />
     </>
   );
 }

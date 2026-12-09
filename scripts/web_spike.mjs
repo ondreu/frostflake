@@ -117,10 +117,19 @@ async function openPage(context, url, kind) {
   const state = await page.evaluate(() => ({
     kind: window.pkmSpike.store.kind, fallbackReason: window.pkmSpike.fallbackReason,
   }));
+  // The sidebar header carries the vault's name (the spike store has none);
+  // the storage in use is a Settings -> Vault detail.
   const subtitle = await page.locator("header .subtitle").textContent();
-  assert.match(subtitle, state.kind === "opfs" ? /^Storage: OPFS\./ : /^Storage: IndexedDB/);
+  assert.equal(subtitle, "Browser vault");
   if (kind === "indexeddb") assert.equal(state.kind, "indexeddb");
-  if (state.fallbackReason) assert.ok(subtitle.includes(`fallback: ${state.fallbackReason}`), subtitle);
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Vault", exact: true }).click();
+  const vaultText = await settings.locator(".vault-settings-view").textContent();
+  assert.match(vaultText, state.kind === "opfs" ? /Storage: OPFS\./ : /Storage: IndexedDB/);
+  if (state.fallbackReason) assert.ok(vaultText.includes(`fallback: ${state.fallbackReason}`), vaultText);
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await settings.waitFor({ state: "detached" });
   return Object.assign(page, { store: state });
 }
 

@@ -38,7 +38,7 @@ export type PanelContext = {
 
 export type EditorProps = {
   host: NoteHost;
-  /** Shown in the top bar, for example the storage in use. */
+  /** The vault name shown in the sidebar header. */
   subtitle?: string;
   /** More of the sidebar, under "Open a note" (for example the notes list). */
   sidebar?: (context: PanelContext) => ReactNode;
