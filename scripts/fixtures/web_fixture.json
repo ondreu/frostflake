@@ -3,6 +3,10 @@
     "Daily/2026-12-05.md": "\ufeff---\r\ntags: [daily, journal]\r\n---\r\n\r\n# Thursday\r\n\r\nMet Zo\u00eb at the caf\u00e9 \ud83d\udc4b\ud83c\udffd to plan the review.\r\n\r\n- [ ] Review the [[Research/Caf\u00e9 sources|caf\u00e9 sources]] [due:: 2026-12-06]\r\n- [x] Draft the outline\r\n%% private reminder %%\r\n",
     "Research/Caf\u00e9 sources.md": "---\naliases: [Cafe sources]\n---\n\n# Caf\u00e9 sources\n\nThe na\u00efve survey reports a r\u00e9sum\u00e9 of 12 interviews. ^block-a1\n\nUnknown syntax stays as is: {{embed:survey}} ==highlight== [x-import:: preserve]\n",
     "Inbox/Decomposed accents.md": "# Decomposed accents\n\nThis line spells Cafe\u0301 with a combining acute accent.\nFamily emoji: \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 end.\n",
+    "Inbox/Agent capture one.md": "---\ninbox: agent\ncreated: 2026-12-09\n---\n\n# Relay fallback idea\n\nRun the islanding case with the relay path offline.\n",
+    "Inbox/Agent capture two.md": "---\ninbox: agent\ncreated: 2026-12-08\n---\n\n# Reserve price table\n\nSummarise the reserve price table for the review.\n",
+    "Inbox/Mobile capture.md": "---\ninbox: mobile\ncreated: 2026-12-07\n---\n\n# Pump nameplate\n\nPhotograph the nameplate on pump two.\n",
+    "Inbox/Already handled.md": "---\ninbox: agent\nprocessed: true\ncreated: 2026-12-06\n---\n\n# Handled capture\n\nProcessed already, so it stays out of the inbox.\n",
     "Archive/Old survey.md": "---\nupdated: 2025-03-14\nstatus: archived\n---\n\n# Old survey\n\n## Method\n\nThe earlier survey covered 8 interviews.\n",
     ".obsidian/app.json": "{\"promptDelete\": false}\n"
   }
