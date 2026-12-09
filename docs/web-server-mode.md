@@ -938,17 +938,32 @@ for byte; a native device's update of an unopened attachment is not pulled; a
 session that never opens it pushes nothing for it, and the laptop keeps it;
 deleting it unopened reaches the laptop as a delete.
 
-### Blocked
+### Linear first pull (fixed December 9, 2026)
 
-- **Start time grows quadratically with the vault (engine, every client).**
-  `Engine::apply` lists the whole replica (`local_revisions`) for every pulled
-  version. Measured (debug server, release WASM, Chromium): 1,000 notes 6.3 s,
-  3,000 notes 46.9 s, 5,000 notes 166.6 s; a fresh native debug device takes
-  10.0 s and 79.9 s for 1,000 and 3,000. Recommendation: keep the local view
-  in the engine for the length of one pull, updated by the engine's own
-  writes, and list again only when a conditional write fails. This touches
-  conflict and collision handling for every client, so it should be its own
-  reviewed change.
+The engine keeps one local view for a pull, updates it from its own writes,
+and lists again only after a conditional write loses to an external edit.
+A profile of the browser bootstrap then showed the remaining time was not in
+the page or workers: the server's `/heads` page query had no index for
+`(vault_id, seq)`, so every one of the 200-head pages scanned all heads. The
+20 pages at 2,000 notes took 18.0 s of the 25.3 s bootstrap. The new
+`heads_by_sequence` index makes each page an indexed range read. The search
+index also reads each changed-note batch concurrently instead of one worker
+round trip per note.
+
+Measured with `scripts/web_server_large.mjs` on Bazzite, debug server, release
+WASM, Chromium (native baseline / browser ready):
+
+| Notes | origin/main native | origin/main ready | branch native | branch ready |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 40.2 s | 25.9 s | 3.7 s | 5.8 s |
+| 5,000 | 298.6 s | 267.0 s | 10.9 s | 15.2 s |
+
+The Rust listing-count test pulls 12 notes into an empty replica: main lists
+13 times, the branch at most 4. The browser profile and the batch-read test
+are in `scripts/web_server_large.mjs` (`PKM_PROFILE=1`) and
+`apps/web/tests/index-batch.test.ts`.
+
+### Blocked
 - **Attachments on open.** Needs an engine state for a file known from its
   head but not downloaded, materialized on open; until then attachments come
   with the bootstrap (decision 7). Design:

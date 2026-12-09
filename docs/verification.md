@@ -1048,3 +1048,39 @@ parse is p95 46.2 ms against the 150 ms gate; native parse is 68.2 ms against
 100 ms. `[profile.wasm]` now uses `opt-level = "s"`; the cap is 532,500 Brotli
 bytes, which is the measured `s` size plus 4.99%. The cap and decision are in
 [tags.md](tags.md#blocked--needs-follow-up-web-module-size-cap).
+## Linear first pull (December 9, 2026)
+
+`Engine::apply` no longer lists the whole replica for every pulled version. One
+`LocalView` is built at the start of a pull, indexed by folded path key, updated
+by the engine's own writes, and used by apply, rewind, settle, and merge. If a
+conditional write fails, the per-version state and report are restored, the
+replica is listed once, and the version is applied from the fresh view; an
+external edit is therefore merged or kept as a conflict copy exactly as if it
+had been present when the pull began. Existing conflict, collision, rewind,
+attachment, and external-edit tests pass unchanged; the new external-edit test
+changes a file between the listing and the conditional write and gets the same
+merged bytes.
+
+The counting test in `crates/pkm-sync` pulls 12 independent versions into an
+empty replica through a counting replica. `origin/main` listed it 13 times; the
+branch lists it at most 4. The test fails on `origin/main`.
+
+A Chromium profile (`PKM_PROFILE=1` in `scripts/web_server_large.mjs`) showed
+the page 75% idle, the server worker 82% idle, and the search worker 98% idle;
+the time was in waiting for `/heads`. The server had no index on
+`heads(vault_id, seq)`, so each 200-head page scanned the whole heads table;
+the 20 pages at 2,000 notes took 18.0 s of the 25.3 s bootstrap. The
+`heads_by_sequence` index and the store test verifying it are part of this
+change. Search-index batches are now read concurrently
+(`apps/web/src/index-batch.ts`); the Node test fails with the old one-at-a-time
+reader.
+
+Measured with the large-vault harness (debug server, release WASM, Chromium):
+
+| Notes | origin/main native | origin/main browser ready | branch native | branch browser ready |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 40.2 s | 25.9 s | 3.7 s | 5.8 s |
+| 5,000 | 298.6 s | 267.0 s | 10.9 s | 15.2 s |
+
+The branch's exact-commit `scripts/check.sh` and `scripts/web_checks.sh`
+records are in the commit message and the checks log.

@@ -235,6 +235,7 @@ CREATE TABLE IF NOT EXISTS blobs (
     created_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (vault_id, blob_id)
 ) STRICT;
+CREATE INDEX IF NOT EXISTS heads_by_sequence ON heads (vault_id, seq);
 CREATE TABLE IF NOT EXISTS epochs (
     vault_id TEXT NOT NULL REFERENCES vaults,
     epoch TEXT NOT NULL,
@@ -2150,4 +2151,25 @@ fn head_of(transaction: &Transaction<'_>, vault: VaultId, file: FileId) -> Resul
     )?
     .pop()
     .ok_or(StoreError::NotFound)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heads_pages_are_indexed_by_sequence() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let database = store.database();
+        let index: Option<String> = database
+            .query_row(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'heads_by_sequence'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(index.as_deref(), Some("heads_by_sequence"));
+    }
 }

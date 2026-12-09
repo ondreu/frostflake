@@ -189,6 +189,156 @@ const readState = (page) => page.evaluate(() => JSON.parse(JSON.stringify(window
 
 // Waits for one of the wanted state kinds. A login with a problem, or a
 // session that ends, fails the check at once.
+
+
+
+/** Profiles dedicated workers (server and search) over CDP, behind PKM_PROFILE=1. */
+async function startWorkerProfiles(browser) {
+  if (!process.env.PKM_PROFILE) return null;
+  const cdp = await browser.newBrowserCDPSession();
+  const attached = new Map();
+  const replies = new Map();
+  let next = 0;
+  cdp.on("Target.receivedMessageFromTarget", ({ sessionId, message }) => {
+    let data;
+    try { data = JSON.parse(message); } catch { return; }
+    const key = `${sessionId}:${data.id}`;
+    const pending = replies.get(key);
+    if (!pending) return;
+    replies.delete(key);
+    if (data.error) pending.reject(new Error(data.error.message));
+    else pending.resolve(data.result);
+  });
+  async function call(sessionId, method, params = {}) {
+    const id = ++next;
+    const key = `${sessionId}:${id}`;
+    const answer = new Promise((resolve, reject) => replies.set(key, { resolve, reject }));
+    await cdp.send("Target.sendMessageToTarget", { sessionId, message: JSON.stringify({ id, method, params }) });
+    return answer;
+  }
+  async function attach() {
+    const { targetInfos } = await cdp.send("Target.getTargets");
+    for (const target of targetInfos) {
+      if (target.type !== "worker" || attached.has(target.targetId)) continue;
+      const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: false });
+      attached.set(target.targetId, { sessionId, url: target.url });
+      await call(sessionId, "Profiler.enable");
+      await call(sessionId, "Profiler.setSamplingInterval", { interval: 1000 });
+      await call(sessionId, "Profiler.start");
+    }
+  }
+  await attach();
+  const timer = setInterval(() => void attach().catch(() => undefined), 100);
+  return {
+    async stop() {
+      clearInterval(timer);
+      await attach().catch(() => undefined);
+      for (const { sessionId, url } of attached.values()) {
+        try {
+          const { profile } = await call(sessionId, "Profiler.stop");
+          const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
+          const self = new Map();
+          let total = 0;
+          for (let index = 0; index < profile.samples.length; index += 1) {
+            const delta = profile.timeDeltas[index] ?? 0;
+            total += delta;
+            const frame = nodes.get(profile.samples[index])?.callFrame;
+            if (!frame) continue;
+            const key = `${frame.functionName || "(anonymous)"} @ ${frame.url || "(native)"}`;
+            self.set(key, (self.get(key) ?? 0) + delta);
+          }
+          console.log(`worker-profile ${url}: ${(total / 1000).toFixed(0)} ms sampled`);
+          for (const [key, micros] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 8)) {
+            console.log(`worker-profile: ${((micros / total) * 100).toFixed(1)}% ${(micros / 1000).toFixed(0)} ms ${key}`);
+          }
+        } catch {
+          // The worker ended before it could answer.
+        }
+      }
+    },
+  };
+}
+
+/** Trace all browser and worker threads, behind PKM_PROFILE=1. */
+async function startTrace(browser) {
+  if (!process.env.PKM_PROFILE) return null;
+  const cdp = await browser.newBrowserCDPSession();
+  const events = [];
+  let complete;
+  const completed = new Promise((resolve) => { complete = resolve; });
+  cdp.on("Tracing.dataCollected", ({ value }) => events.push(...value));
+  cdp.on("Tracing.tracingComplete", () => complete());
+  await cdp.send("Tracing.start", {
+    categories: "devtools.timeline,disabled-by-default-devtools.timeline",
+    options: "record-as-much-as-possible",
+  });
+  return { cdp, events, completed };
+}
+
+async function stopTrace(trace) {
+  if (!trace) return;
+  await trace.cdp.send("Tracing.end");
+  await Promise.race([trace.completed, sleep(10_000)]);
+  const byName = new Map();
+  const byThread = new Map();
+  const byFunction = new Map();
+  let total = 0;
+  for (const event of trace.events) {
+    const duration = event.dur ?? 0;
+    if (duration <= 0) continue;
+    total += duration;
+    byName.set(event.name, (byName.get(event.name) ?? 0) + duration);
+    const thread = `${event.pid ?? "?"}:${event.tid ?? "?"}`;
+    byThread.set(thread, (byThread.get(thread) ?? 0) + duration);
+    const data = event.args?.data;
+    if (event.name === "FunctionCall" && data?.functionName) {
+      const key = `${data.functionName} @ ${data.url ?? "(native)"}`;
+      byFunction.set(key, (byFunction.get(key) ?? 0) + duration);
+    }
+  }
+  console.log(`trace: ${(total / 1_000_000).toFixed(1)} s of timed events`);
+  for (const [name, micros] of [...byName].sort((a, b) => b[1] - a[1]).slice(0, 12)) {
+    console.log(`trace: ${((micros / total) * 100).toFixed(1)}% ${(micros / 1_000_000).toFixed(2)} s ${name}`);
+  }
+  for (const [thread, micros] of [...byThread].sort((a, b) => b[1] - a[1]).slice(0, 8)) {
+    console.log(`thread: ${((micros / total) * 100).toFixed(1)}% ${(micros / 1_000_000).toFixed(2)} s pid/tid ${thread}`);
+  }
+  for (const [fn, micros] of [...byFunction].sort((a, b) => b[1] - a[1]).slice(0, 15)) {
+    console.log(`function: ${((micros / total) * 100).toFixed(1)}% ${(micros / 1_000_000).toFixed(2)} s ${fn}`);
+  }
+}
+
+/** Starts Chromium's CPU profiler for the bootstrap, behind PKM_PROFILE=1. */
+async function startProfile(page) {
+  if (!process.env.PKM_PROFILE) return null;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Profiler.enable");
+  await cdp.send("Profiler.setSamplingInterval", { interval: 1000 });
+  await cdp.send("Profiler.start");
+  return cdp;
+}
+
+/** Stops the profile and prints the functions with the most self time. */
+async function stopProfile(cdp) {
+  if (!cdp) return;
+  const { profile } = await cdp.send("Profiler.stop");
+  const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
+  const self = new Map();
+  let total = 0;
+  for (let index = 0; index < profile.samples.length; index += 1) {
+    const delta = profile.timeDeltas[index] ?? 0;
+    total += delta;
+    const frame = nodes.get(profile.samples[index])?.callFrame;
+    if (!frame) continue;
+    const key = `${frame.functionName || "(anonymous)"} @ ${frame.url || "(native)"}`;
+    self.set(key, (self.get(key) ?? 0) + delta);
+  }
+  console.log(`profile: ${(total / 1000).toFixed(0)} ms sampled`);
+  for (const [key, micros] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 15)) {
+    console.log(`profile: ${((micros / total) * 100).toFixed(1)}% ${(micros / 1000).toFixed(0)} ms ${key}`);
+  }
+}
+
 async function waitForKind(page, kinds, what, timeoutMs) {
   return until(what, async () => {
     const state = await readState(page);
@@ -333,13 +483,36 @@ try {
   sessions.push(measuredSession);
   browser = await playwright.chromium.launch();
   const context = await browser.newContext();
+  const requestTimes = new Map();
+  const requestStats = new Map();
+  context.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.url().startsWith(serverUrl)) requestTimes.set(request, { path: url.pathname, started: Date.now() });
+  });
+  context.on("requestfinished", async (request) => {
+    const entry = requestTimes.get(request);
+    if (!entry) return;
+    requestTimes.delete(request);
+    const elapsed = Date.now() - entry.started;
+    const key = entry.path.replace(/\/[0-9a-f]{32,}$/i, "/:id").replace(/\?.*$/, "");
+    const stat = requestStats.get(key) ?? { count: 0, ms: 0, max: 0 };
+    stat.count += 1; stat.ms += elapsed; stat.max = Math.max(stat.max, elapsed);
+    requestStats.set(key, stat);
+  });
   const page = await context.newPage();
   let baseline = 0;
+  let workerProfiles = null;
+  const trace = await startTrace(browser);
+  const profiler = await startProfile(page);
   const startedAt = await openSession(page, pageOrigin, measuredSession, "", async () => {
     baseline = await browserTreeRss(browser);
+    workerProfiles = await startWorkerProfiles(browser);
   });
   const sampler = startSampler(browser);
   await waitForKind(page, ["ready"], "the ready state", 600_000);
+  await stopTrace(trace);
+  await stopProfile(profiler);
+  await workerProfiles?.stop();
   const readyMs = Date.now() - startedAt;
   await until("the search index", () => page.evaluate(() => window.frostflakeServer.state().searchReady === true).catch(() => false), 600_000);
   const searchReadyMs = Date.now() - startedAt;
@@ -368,6 +541,11 @@ try {
   }
 
   await page.evaluate(() => window.frostflakeServer.logout(true));
+  if (process.env.PKM_PROFILE) {
+    for (const [path, stat] of [...requestStats].sort((a, b) => b[1].ms - a[1].ms).slice(0, 12)) {
+      console.log(`request: ${stat.count}x ${path} total ${stat.ms} ms avg ${(stat.ms / stat.count).toFixed(1)} ms max ${stat.max} ms`);
+    }
+  }
   console.log(`Web server large vault: ${noteCount} notes, ${MiB(bytesOnDisk)} MiB on disk, native baseline ${nativeMs} ms, ready in ${readyMs} ms, ` +
     `search ready in ${searchReadyMs} ms, peak browser RSS ${MiB(peak)} MiB (+${MiB(peak - baseline)} over baseline), ` +
     `JS heap ${heap === null ? "n/a" : `${MiB(heap)} MiB`}, refused at budget 1 MB before downloading bodies.`);
