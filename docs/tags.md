@@ -263,3 +263,7 @@ the module, 3 for `comrak` and `pkm-syntax`) came out larger, at 524,419
 bytes. Plain `opt-level = "s"` gives 495,319 bytes. It stays open until it is
 measured against the parser's per-keystroke budget (`scripts/syntax_bench.sh`
 in Chromium).
+
+After the numeric/combining tag change (December 9, 2026), the release module
+measured 2,174,992 raw and 522,897 Brotli bytes in `scripts/web_checks.sh`,
+under the 530,000 cap.

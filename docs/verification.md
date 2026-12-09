@@ -841,3 +841,27 @@ full-parse fallback (block-starting `|` at the same positions) had p50
 5.738 ms and p95 5.827 ms. Across a mixed character set 82.0% of edits took
 the fallback. Full `scripts/check.sh` passed on the code commit; this section
 is the docs-only record.
+## Obsidian tag rules (December 9, 2026)
+
+The inline tag scanner now accepts a slash in an otherwise numeric nested tag
+and keeps Unicode category M (combining) marks in the tag stride. A tag is
+valid when it contains a letter or `_`, or a `/`; this accepts `#2026/12`,
+`#12/a`, and `#a/2026`, while `#2026` and `#2026-12-07` stay plain text. The
+editor, metadata, tag tree, and rename all use the same pkm-syntax scanner.
+
+Obsidian findings and sources are in [tags.md](tags.md#obsidian-tag-findings-december-9-2026):
+the Help page requires at least one non-numerical character and rejects
+`#1984`; a forum report demonstrates numeric nested dates working as
+`#2022/02/28`; the mixed cases follow that rule. Emoji are documented by
+Obsidian as allowed Unicode tag characters, but were deliberately not changed
+in this slice.
+
+Tests: 137/137 fixture cases (two new tag fixtures) and 112/112 agreement
+cases; `crates/pkm-retrieval/tests/tags_followup.rs` has three integration
+tests (numeric nested tags, NFD/NFC equivalence, and byte preservation outside
+an NFD rename). The three integration tests and the two new fixtures fail on
+the old scanner; the rename test now proves NFD bytes outside the tag are
+untouched. `rename_tag` no longer reports `combining_mark`.
+
+The web module measured 2,174,992 raw and 522,897 Brotli bytes in
+`scripts/web_checks.sh`, under the 530,000 cap; the browser checks passed.
