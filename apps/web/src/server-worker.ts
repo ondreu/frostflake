@@ -163,7 +163,17 @@ function install(next: Secrets) {
   remember(next.token, next.key, next.wrapping);
   secrets = next;
   settingsJson = JSON.stringify(next);
-  runner = localRunner(syncHost(store, sync, null));
+  // A web session never rotates keys: only durable browser devices may (they
+  // hold the wrapping key). The host refuses the checkpoint as well, so no
+  // rotation state can be written from this session.
+  const host = syncHost(store, sync, null);
+  runner = localRunner({
+    ...host,
+    loadRotation: async () => null,
+    saveRotation: async () => {
+      throw new Error("A web session never rotates.");
+    },
+  });
 }
 
 async function pair(address: string, code: string, name: string): Promise<SessionGrant> {
