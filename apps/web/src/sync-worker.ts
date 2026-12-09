@@ -96,7 +96,7 @@ function open(location: SyncLocation): Promise<SyncRunner> {
     const state = location.kind === "opfs"
       ? await OpfsSyncState.open(location.state)
       : await IndexedDbSyncState.open(location.state);
-    return localRunner(syncHost(vault, state, location.maxFileBytes));
+    return localRunner(syncHost(vault, state, location.maxFileBytes, location.secrets));
   })();
   return runner;
 }
