@@ -865,3 +865,23 @@ untouched. `rename_tag` no longer reports `combining_mark`.
 
 The web module measured 2,174,992 raw and 522,897 Brotli bytes in
 `scripts/web_checks.sh`, under the 530,000 cap; the browser checks passed.
+## Mesh non-blocking handshake (December 9, 2026)
+
+`running_devices_find_each_other_on_the_local_network` failed once with
+`session failed: Io(Os { code: 11, kind: WouldBlock, message: "Resource
+temporarily unavailable" })` after discovery and the pre-session reconcile.
+The cause was an accepted `TcpStream` carrying the listener's non-blocking
+mode into `NoiseConn::handshake`, which set a read timeout but never cleared
+`O_NONBLOCK`; the first blocking protocol read or write then returned EAGAIN.
+
+`NoiseConn::handshake` now calls `stream.set_nonblocking(false)` before
+`set_nodelay` and the read timeout. This covers both accepted and dialed
+streams and keeps the protocol blocking.
+
+Regression: `handshake_and_session_work_when_an_accepted_stream_is_nonblocking`
+creates a non-blocking listener, marks both sides of the accepted connection
+non-blocking, runs the Noise handshake on each side, and exchanges one framed
+message. On the old code both handshakes fail with `WouldBlock`; with the fix
+the test passes. The existing process test is unchanged. Full
+`scripts/check.sh` passed on the code commit `c0a4fc7`; this section is the
+documentation record.
