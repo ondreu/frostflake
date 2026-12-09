@@ -81,24 +81,17 @@ impl LinkResolver {
         }
         let target = with_extension(&link.target);
         if link.target.contains('/') {
-            // A path with its own extension (`Data/Parts.csv`) as written.
-            let raw = link.target.trim_start_matches('/').to_lowercase();
-            if let Some(path) = self.by_path.get(&raw) {
-                return Some(path.clone());
+            // A path with its own extension (`Data/Parts.csv`, `folder/doc.docx`)
+            // as written, either exact or as a suffix of a longer vault path.
+            let raw = link.target.trim_start_matches('/');
+            if let Some(path) = self.path_match(raw) {
+                return Some(path);
             }
             let trimmed = target.trim_start_matches('/');
-            if let Some(path) = self.by_path.get(&trimmed.to_lowercase()) {
-                return Some(path.clone());
+            if let Some(path) = self.path_match(trimmed) {
+                return Some(path);
             }
-            // Obsidian also accepts a path suffix such as `Folder/Note`.
-            let suffix = format!("/{}", trimmed.to_lowercase());
-            return self
-                .by_path
-                .iter()
-                .filter(|(lower, _)| lower.ends_with(&suffix))
-                .map(|(_, path)| path)
-                .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
-                .cloned();
+            return None;
         }
         let candidates = self.by_stem.get(&stem(&target))?;
         let source_folder = folder(source);
@@ -106,6 +99,22 @@ impl LinkResolver {
             .iter()
             .find(|candidate| folder(candidate) == source_folder)
             .or_else(|| candidates.first())
+            .cloned()
+    }
+
+    /// An exact path or a path suffix such as `folder/doc.docx`, choosing the
+    /// shortest match as Obsidian does.
+    fn path_match(&self, target: &str) -> Option<String> {
+        let lower = target.to_lowercase();
+        if let Some(path) = self.by_path.get(&lower) {
+            return Some(path.clone());
+        }
+        let suffix = format!("/{lower}");
+        self.by_path
+            .iter()
+            .filter(|(candidate, _)| candidate.ends_with(&suffix))
+            .map(|(_, path)| path)
+            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
             .cloned()
     }
 }
@@ -172,6 +181,11 @@ mod wikilink_tests {
             "Daily/2026-12-07.md",
             "Data/Parts.csv",
             "Maps/Plant.canvas",
+            "Attachments/doc.docx",
+            "Attachments/folder/doc.docx",
+            "Attachments/photo.png",
+            "Docs/report.pdf",
+            "Notes/Note.md",
         ]
         .map(str::to_owned)
         .to_vec()
@@ -228,5 +242,37 @@ mod wikilink_tests {
             "Maps/Plant.canvas"
         );
         assert_eq!(target("Daily/2026-12-07.md", "Missing"), None);
+    }
+
+    #[test]
+    fn wikilinks_to_other_files_resolve_to_the_existing_path() {
+        let target = |source: &str, raw: &str| resolve_wikilink(paths(), source, raw);
+        assert_eq!(
+            target("Daily/2026-12-07.md", "doc.docx").unwrap().path,
+            "Attachments/doc.docx"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "folder/doc.docx")
+                .unwrap()
+                .path,
+            "Attachments/folder/doc.docx"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "photo.png").unwrap().path,
+            "Attachments/photo.png"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "report.pdf").unwrap().path,
+            "Docs/report.pdf"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "Parts.csv").unwrap().path,
+            "Data/Parts.csv"
+        );
+        assert_eq!(
+            target("Daily/2026-12-07.md", "Note").unwrap().path,
+            "Notes/Note.md"
+        );
+        assert_eq!(target("Daily/2026-12-07.md", "Missing.docx"), None);
     }
 }

@@ -1238,13 +1238,9 @@ async fn resolve_link(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || {
-        // Attachments (images, PDFs, media, text) are link targets among every
-        // visible file; other links among notes, bases, sheets, and canvases.
-        let paths = if attachments::is_attachment_target(&target) {
-            vault.list_files()?
-        } else {
-            vault.list_paths()?
-        };
+        // A wikilink may name any visible file: notes, bases, sheets,
+        // canvases, and attachments such as docx, PDF, PNG, and CSV.
+        let paths = vault.list_files()?;
         Ok(pkm_retrieval::links::resolve_wikilink(
             paths, &source, &target,
         ))

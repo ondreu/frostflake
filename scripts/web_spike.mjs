@@ -677,8 +677,10 @@ async function scenario(kind, url, workspace) {
   // heading (marked when shown), in the same note, or not at all, in words.
   const LINKS = "Data/Links.md";
   const TARGET = "Archive/Target.md";
+  const DOC = "Attachments/doc.docx";
   await putExternal(page, TARGET, encode("# Target\n\n" + "Filler line.\n\n".repeat(60) + "## Steps\n\nDo it.\n"));
-  await putExternal(page, LINKS, encode("See [[Target#Steps|the steps]], [[Missing]], and [[#Local]].\n\n" + "Filler.\n\n".repeat(60) + "## Local\n\nHere.\n"));
+  await putExternal(page, DOC, encode("synthetic docx bytes\n"));
+  await putExternal(page, LINKS, encode("See [[Target#Steps|the steps]], [[doc.docx]], [[Missing]], and [[#Local]].\n\n" + "Filler.\n\n".repeat(60) + "## Local\n\nHere.\n"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, LINKS, "preview");
@@ -689,12 +691,15 @@ async function scenario(kind, url, workspace) {
   assert.equal((await anchored.textContent()).trim(), "Steps");
   assert.ok(await anchored.evaluate((element) => element.getBoundingClientRect().top < window.innerHeight), "scrolled into view");
   await openNote(page, LINKS, "preview");
+  await page.getByRole("button", { name: "doc.docx" }).click();
+  await page.locator(".att-external .att-name", { hasText: "doc.docx" }).waitFor();
+  await openNote(page, LINKS, "preview");
   await page.getByRole("button", { name: "Missing" }).click();
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "No file named “Missing” yet.");
   await page.getByRole("button", { name: "#Local" }).click();
   await page.locator(".preview .unit.anchored").waitFor();
   assert.equal((await page.locator(".preview .unit.anchored").textContent()).trim(), "Local");
-  for (const path of [LINKS, TARGET]) await page.evaluate((path) => window.pkmSpike.store.remove(path), path);
+  for (const path of [LINKS, TARGET, DOC]) await page.evaluate((path) => window.pkmSpike.store.remove(path), path);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   // Conflict copies: Settings → Sync compares each with its note; keeping

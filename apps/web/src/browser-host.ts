@@ -237,12 +237,9 @@ export function browserHost(
       return core.planCellEdit(source, row, column, value);
     },
     async resolveLink(source, target) {
-      // Attachments (images, PDFs, media, text) are link targets too.
-      const name = target.split("#")[0];
-      const attachment = ["image", "pdf", "media", "text"].includes(kindFromName(name).kind);
-      const paths = attachment
-        ? (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")))
-        : await this.listPaths();
+      // A wikilink may name any visible file: notes, bases, sheets,
+      // canvases, and attachments such as docx, PDF, PNG, and CSV.
+      const paths = (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")));
       return core.resolveLink(paths, source, target);
     },
     async listConflicts() {

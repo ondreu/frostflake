@@ -61,7 +61,7 @@ impl Vault {
     /// resolved against the current vault.
     pub fn note_metadata(&self, path: &str) -> Result<NoteMetadata, VaultError> {
         let note = self.read_note(path)?;
-        let resolver = LinkResolver::new(self.note_paths()?);
+        let resolver = LinkResolver::new(self.list_files()?);
         let links = metadata::links(note.source())
             .into_iter()
             .map(|link| ResolvedLink {
@@ -170,16 +170,21 @@ mod tests {
     #[test]
     fn links_resolve_and_backlinks_find_every_kind() {
         let root = tempfile::tempdir().unwrap();
-        for folder in ["Research", "Procedures", "Daily"] {
+        for folder in ["Research", "Procedures", "Daily", "Attachments"] {
             fs::create_dir(root.path().join(folder)).unwrap();
         }
         fs::write(root.path().join("Research/Spills.md"), "# Spills\n").unwrap();
+        fs::write(
+            root.path().join("Attachments/doc.docx"),
+            "synthetic docx bytes\n",
+        )
+        .unwrap();
         fs::write(root.path().join("Procedures/Spills.md"), "# Other spills\n").unwrap();
         fs::write(root.path().join("Procedures/Kit.md"), "Use [[Spills]].\n").unwrap();
         fs::write(
             root.path().join("Daily/2026-12-06.md"),
             "---\ntags: [daily]\n---\n- [ ] Read [[Research/Spills#Steps|spills]] and \
-             [kit](../Procedures/Kit.md) ![[Spills]] [[Missing note]] [[#Top]]\n",
+             [kit](../Procedures/Kit.md) ![[Spills]] [[doc.docx]] [[Missing note]] [[#Top]]\n",
         )
         .unwrap();
         let before: Vec<_> = walk(root.path());
@@ -198,6 +203,7 @@ mod tests {
                 Some("Research/Spills.md"),
                 Some("Procedures/Kit.md"),
                 Some("Research/Spills.md"),
+                Some("Attachments/doc.docx"),
                 None,
                 Some("Daily/2026-12-06.md"),
             ]

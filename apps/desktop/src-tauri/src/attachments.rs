@@ -4,7 +4,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pkm_core::file_kind::{FileKind, classify_name};
+use pkm_core::file_kind::FileKind;
 use pkm_vault_fs::{Vault, VaultError};
 use serde::Serialize;
 use tauri_plugin_opener::OpenerExt;
@@ -36,18 +36,6 @@ pub enum OpenExternal {
 /// `Vault::external_path`). Testable without a window.
 pub(crate) fn resolve_external(vault: &Vault, path: &str) -> Result<PathBuf, VaultError> {
     vault.external_path(path)
-}
-
-/// Whether a wikilink target (`photo.png`, `Docs/report.pdf#Page`, with or
-/// without `|alias`) names an attachment: its name has an extension that
-/// `classify_name` gives as an image, PDF, media, or text file. Such targets
-/// resolve among every visible file, not only notes and bases.
-pub(crate) fn is_attachment_target(target: &str) -> bool {
-    let name = target.split(['#', '|']).next().unwrap_or(target).trim();
-    matches!(
-        classify_name(name),
-        FileKind::Image { .. } | FileKind::Pdf | FileKind::Media { .. } | FileKind::Text { .. }
-    )
 }
 
 /// The MIME type to hand the operating system for a file of this kind.
@@ -219,19 +207,6 @@ mod tests {
         let vault = Vault::open(root.path()).unwrap();
         assert!(resolve_external(&vault, "Attachments/link.txt").is_err());
         assert!(resolve_external(&vault, "Attachments/a.pdf").is_ok());
-    }
-
-    #[test]
-    fn attachment_targets_are_named_by_extension() {
-        assert!(is_attachment_target("photo.png"));
-        assert!(is_attachment_target("Docs/report.pdf#Page 2"));
-        assert!(is_attachment_target("clip.mp3|sound"));
-        assert!(is_attachment_target("data.json"));
-        assert!(!is_attachment_target("Plan"));
-        assert!(!is_attachment_target("Plan#Heading"));
-        assert!(!is_attachment_target("Parts.csv"));
-        assert!(!is_attachment_target("Map.canvas"));
-        assert!(!is_attachment_target("archive.zip"));
     }
 
     #[test]

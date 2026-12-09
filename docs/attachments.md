@@ -77,9 +77,12 @@ default app", "Open with another app", "Download").
 
 - The syntax projection emits `embed` spans (`![[x.png]]`, `![[x.png|300]]`,
   `![[x.png|300x200]]`) and `image` spans (`![alt](src)`).
-- An embed is resolved with `resolveLink`, which now also finds attachments
-  on the desktop and the web. Images render through `AttachmentImage`; other
-  embeds keep the previous wikilink rendering.
+- An embed or wikilink is resolved with `resolveLink` among every visible
+  file on the desktop, Android, and the web. `[[doc.docx]]`, `[[folder/doc.docx]]`,
+  `[[photo.png]]`, and `[[report.pdf]]` reach the existing file; `[[Note]]`
+  still reaches `Note.md`, and a missing name still reports missing. Images
+  render through `AttachmentImage`; other embeds keep the previous wikilink
+  rendering.
 - A Markdown image with a vault-relative or note-relative path (percent-decoded,
   `..` may not leave the vault, no hidden folders) renders the same way.
 - Clicking an embedded image opens the image view.
