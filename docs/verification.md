@@ -28,6 +28,22 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Windows recovery store
+
+Branch `claude/windows-recovery` (stacked on `claude/windows-durability`),
+code at `4b4b152`. Design and the tests' names: `docs/windows.md`,
+**Recovery**.
+
+| Check | Where | Latest result |
+| --- | --- | --- |
+| `scripts/check.sh` | Session container (Linux) | 2026-12-09, `4b4b152`: exit 0 (`All checks passed.`) |
+| `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | Session container | 2026-12-09, `4b4b152`: exit 0 on the second run. The first run failed in `web_server_rotation.mjs:321` (`page.evaluate` on `logout(true)` lost its context to the navigation): a race in that test, unrelated to this branch, which changes no web code. It passed on `6704d42` as well. |
+| Windows recovery tests under Wine | Session container, Wine 9.0, `scripts/wine_runner.sh` | 2026-12-09, `4b4b152`: the 10 `recovery::` tests on Windows passed, including the 8 `windows_*` tests |
+| Workspace tests under Wine (`--workspace --exclude pkm-mesh-iroh`) | Session container, Wine 9.0 | 2026-12-09, `6704d42`: 753 passed, 1 failed (`vector_store::tests::a_held_lock_skips_persistence_without_blocking`, the known Wine lock bug). `pkm-mesh-iroh` cannot link under mingw. The desktop workspace was not run. |
+| CI `windows` (`windows-latest`, NTFS: `cargo test -p pkm-core -p pkm-vault-fs -p pkm-mcp`) | GitHub Actions | 2026-12-09, run 48372879462 on `4b4b152`: passed, 261 passed and 0 failed, all 8 `windows_*` recovery tests included. The earlier run 48368720042 on `6704d42` failed one test that relied on Wine's refusal to delete a held link; real NTFS deletes it (see `docs/windows.md`). |
+| CI check, web, desktop, docker | GitHub Actions | 2026-12-09, run 48372879462 on `4b4b152`: all passed |
+| Real Windows VM checklist, step 14 (recovery) | Iris VM | Not run. NTFS power cuts, antivirus holds, and FAT/exFAT volumes stay on the checklist. |
+
 ## Checks that need root, a display, or other machines
 
 | Check | Command | Where | Latest result |
