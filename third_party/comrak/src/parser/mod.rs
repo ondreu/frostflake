@@ -608,7 +608,7 @@ where
         self.line_number += 1;
 
         if let Some((last_matched_container, all_matched)) =
-            self.check_open_blocks_resolving(line, column)
+            self.check_open_blocks_resolving(line, column, rest)
         {
             self.last_matched_container = last_matched_container;
             let mut container = last_matched_container;
@@ -685,17 +685,18 @@ where
         &mut self,
         line: &str,
         column: usize,
+        rest: &str,
     ) -> Option<(Node<'a>, bool)> {
-        let matched = self.check_open_blocks(line)?;
+        let matched = self.check_open_blocks(line, rest)?;
         if self.reject_ended_grid_table(matched.0) {
             self.start_line(column);
-            return self.check_open_blocks(line);
+            return self.check_open_blocks(line, rest);
         }
         Some(matched)
     }
 
-    fn check_open_blocks(&mut self, line: &str) -> Option<(Node<'a>, bool)> {
-        let (all_matched, mut container) = self.check_open_blocks_inner(self.root, line)?;
+    fn check_open_blocks(&mut self, line: &str, rest: &str) -> Option<(Node<'a>, bool)> {
+        let (all_matched, mut container) = self.check_open_blocks_inner(self.root, line, rest)?;
 
         if !all_matched {
             container = container.parent().unwrap();
@@ -708,6 +709,7 @@ where
         &mut self,
         mut container: Node<'a>,
         line: &str,
+        rest: &str,
     ) -> Option<(bool, Node<'a>)> {
         let mut all_matched = false;
 
@@ -756,6 +758,14 @@ where
                             .inline_comment
                             .is_some_and(|node| node.same_node(container))
                     {
+                        break;
+                    }
+                    // A lazy continuation line is never offered to the block
+                    // openers: `handle_table` claims every open paragraph
+                    // line first. Detect the display-math opener here, where
+                    // paragraph continuation is decided, and let
+                    // `open_new_blocks` insert the block as a sibling.
+                    if self.mid_line_math_opener(line, rest).is_some() {
                         break;
                     }
                 }
@@ -1567,6 +1577,38 @@ where
         true
     }
 
+    /// Byte offset of a `$$` on `line` that opens display math, but only if a
+    /// later fence closes it. The lookahead is cached per document: once a
+    /// line has no closing fence, every later opener fails without rescanning
+    /// to the end.
+    fn mid_line_math_opener(&mut self, line: &str, rest: &str) -> Option<usize> {
+        if !(self.options.extension.math_dollars && self.options.extension.math_dollars_block)
+            || self.indent > 3
+        {
+            return None;
+        }
+        if self
+            .math_fence_absent_from
+            .is_some_and(|fence| self.line_number >= fence)
+        {
+            return None;
+        }
+        let opener = math_block_opener(line, self.first_nonspace)?;
+        if self
+            .math_fence_ahead
+            .is_none_or(|fence| fence <= self.line_number)
+        {
+            match later_math_fence(rest) {
+                Some(offset) => self.math_fence_ahead = Some(self.line_number + offset),
+                None => {
+                    self.math_fence_absent_from = Some(self.line_number);
+                    return None;
+                }
+            }
+        }
+        Some(opener)
+    }
+
     /// Obsidian opens display math when `$$` follows prose on the same line
     /// and a closing fence line follows (`text $$` ... `$$`). Tried after
     /// every other block opener so a list marker, heading, fence, or table on
@@ -1578,32 +1620,9 @@ where
         line: &str,
         rest: &str,
     ) -> bool {
-        if !(self.options.extension.math_dollars && self.options.extension.math_dollars_block)
-            || self.indent > 3
-        {
-            return false;
-        }
-        if self
-            .math_fence_absent_from
-            .is_some_and(|line| self.line_number >= line)
-        {
-            return false;
-        }
-        let Some(opener) = math_block_opener(line, self.first_nonspace) else {
+        let Some(opener) = self.mid_line_math_opener(line, rest) else {
             return false;
         };
-        if self
-            .math_fence_ahead
-            .is_none_or(|fence| fence <= self.line_number)
-        {
-            match later_math_fence(rest) {
-                Some(offset) => self.math_fence_ahead = Some(self.line_number + offset),
-                None => {
-                    self.math_fence_absent_from = Some(self.line_number);
-                    return false;
-                }
-            }
-        }
 
         // The prose before the opener becomes (or ends) a paragraph, so the
         // block starts at the dollars; the rest of the line is its first
