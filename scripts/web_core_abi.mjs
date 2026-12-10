@@ -9,7 +9,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_detect_conventions"]) {
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -257,6 +257,17 @@ assert.equal(edge.context.highlight.byte_end, 18);
 assert.equal(edge.context.context.slice(edge.context.highlight.utf16_start, edge.context.highlight.utf16_end), "[[Cíl]]");
 assert.equal(new TextEncoder().encode(edge.context.context).subarray(edge.context.highlight.byte_start, edge.context.highlight.byte_end).length,
   new TextEncoder().encode("[[Cíl]]").length);
+// Similar-note pairs: identical notes score 1.0, an unrelated note pairs
+// with nothing, and an empty vault answers []. No imports (checked above).
+const simNotes = [
+  { path: "Dup A.md", text: "# duphead\n\nb00 b01 b02 b03 b04 b05 b06 b07 b08 b09\n" },
+  { path: "Dup B.md", text: "# duphead\n\nb00 b01 b02 b03 b04 b05 b06 b07 b08 b09\n" },
+  { path: "Other.md", text: "# otherhead\n\nu00 u01 u02 u03 u04 u05 u06 u07 u08 u09\n" },
+];
+assert.deepEqual(callRaw("pkm_similar_pairs", JSON.stringify({ notes: simNotes })),
+  [0, [{ a: "Dup A.md", b: "Dup B.md", score: 1 }]]);
+assert.deepEqual(callRaw("pkm_similar_pairs", JSON.stringify({ notes: [] })), [0, []]);
+assert.equal(callRaw("pkm_similar_pairs", "{}")[0], 5);
 // The tag tree: the same JSON as the native build for the golden notes, with and without a prefix.
 const tagGolden = JSON.parse(readFileSync(new URL("./fixtures/tag_tree_golden.json", import.meta.url), "utf8"));
 assert.deepEqual(callRaw("pkm_tag_tree", JSON.stringify({ notes: tagGolden.notes })), [0, tagGolden.expected]);
@@ -325,7 +336,7 @@ assert.equal(applyPatchesRaw(txRevision, [
 assert.deepEqual(callRaw("pkm_plan_transaction", transaction.source, "{}")[1], { error: "invalid_request" });
 
 console.log("Web core transactions passed: the shared fixture's steps plan its patches, which apply to its expected bytes and SHA-256; a stale revision conflicts and overlapping patches are refused.");
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, the tag tree as native (with a prefix too), the vault presets; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, similar-note pairs, the tag tree as native (with a prefix too), the vault presets; no imports");
 
 
 // Daily notes: the same path, template, and carry-over as the native core.

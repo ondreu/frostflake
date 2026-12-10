@@ -599,6 +599,23 @@ export function browserHost(
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
     },
+    async similarPairs(perNote, maxPairs) {
+      const notes = [];
+      for (const path of await store.list()) {
+        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
+        try {
+          const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode((await store.read(path)).bytes);
+          notes.push({ path, text });
+        } catch {
+          continue; // Removed meanwhile, or not UTF-8: not a note.
+        }
+      }
+      try {
+        return core.similarPairs(notes, perNote, maxPairs);
+      } catch (error) {
+        throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
+      }
+    },
     async dailyNote(date, chosen) {
       const settings = chosen ?? DEFAULT_DAILY;
       const shape = (error: unknown): CommandError => {

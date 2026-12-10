@@ -44,6 +44,7 @@ type Exports = {
   pkm_drawing_new(pathPtr: number, pathLen: number, scenePtr: number, sceneLen: number): number;
   pkm_resolve_link(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
+  pkm_similar_pairs(ptr: number, len: number): number;
   pkm_conflicts(ptr: number, len: number): number;
   pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
   pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
@@ -89,7 +90,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -189,6 +190,8 @@ export type Core = {
   resolveLink(paths: string[], source: string, target: string): LinkTarget | null;
   /** The note graph over `notes`; throws `{message}`. */
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
+  /** The top similar-note pairs over `notes` (score at least 0.30, bounded); throws `{message}`. */
+  similarPairs(notes: { path: string; text: string }[], perNote?: number, maxPairs?: number): SimilarPair[];
   /** The conflict copies among `paths`, by the same naming rule as native devices. */
   conflicts(paths: string[]): ConflictCopy[];
   /**
@@ -497,6 +500,14 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: output?.message ?? "The graph could not be built." };
       return output as GraphData;
+    },
+    similarPairs(notes, perNote, maxPairs) {
+      const options = perNote === undefined && maxPairs === undefined ? {} : { per_note: perNote, max_pairs: maxPairs };
+      const request = new TextEncoder().encode(JSON.stringify({ notes, options }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_similar_pairs(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? "The similar pairs could not be built." };
+      return output as SimilarPair[];
     },
     planTableCellEdit(source, start, end, row, column, value) {
       const request = JSON.stringify({ start, end, row, column, value });

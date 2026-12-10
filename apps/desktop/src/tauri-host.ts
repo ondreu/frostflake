@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -82,6 +82,7 @@ export const tauriHost: NoteHost = {
     return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null } satisfies SearchPage;
   },
   graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
+  similarPairs: (perNote, maxPairs) => invoke<SimilarPair[]>("note_similar_pairs", { perNote: perNote ?? null, maxPairs: maxPairs ?? null }),
   async dailyNote(date, settings) {
     return invoke<DailyNote>("daily_note", { date, settings: settings ?? null });
   },

@@ -1865,6 +1865,27 @@ async fn note_graph(
     vault_task(move || vault.graph(&options)).await
 }
 
+/// The top similar-note pairs over the notes this session may read
+/// (TF-IDF cosine at least 0.30, bounded; see `pkm_retrieval::similar`).
+#[tauri::command]
+async fn note_similar_pairs(
+    session: tauri::State<'_, Session>,
+    per_note: Option<usize>,
+    max_pairs: Option<usize>,
+) -> Result<Vec<pkm_retrieval::similar::SimilarPair>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let options = pkm_retrieval::similar::SimilarOptions {
+        per_note: per_note
+            .unwrap_or(pkm_retrieval::similar::DEFAULT_PER_NOTE)
+            .clamp(1, pkm_retrieval::similar::MAX_PER_NOTE),
+        max_pairs: max_pairs
+            .unwrap_or(pkm_retrieval::similar::DEFAULT_MAX_PAIRS)
+            .clamp(1, pkm_retrieval::similar::MAX_PAIRS),
+    };
+    vault_task(move || vault.similar_pairs(&options)).await
+}
+
 /// Where a wikilink in `source` leads (file, heading, block), among the
 /// files this session may read, or `None` when no file matches.
 #[tauri::command]
@@ -2192,6 +2213,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_paths,
         detect_conventions,
         note_graph,
+        note_similar_pairs,
         note_properties,
         plan_property_edit,
         plan_task_edit,

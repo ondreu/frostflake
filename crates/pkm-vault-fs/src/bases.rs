@@ -11,6 +11,7 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use pkm_retrieval::bases::{Base, NoteInput, QueryResult};
 use pkm_retrieval::graph::{Graph, GraphNote, GraphOptions};
+use pkm_retrieval::similar::{SimilarNote, SimilarOptions, SimilarPair};
 
 use crate::search::visit_files;
 use crate::{Vault, VaultError, load_note};
@@ -132,6 +133,34 @@ impl Vault {
             },
         )?;
         Ok(pkm_retrieval::graph::build(&notes, options))
+    }
+
+    /// The top similar pairs over every note this client may read
+    /// (see [`pkm_retrieval::similar`]). Read-only: nothing is written.
+    pub fn similar_pairs(&self, options: &SimilarOptions) -> Result<Vec<SimilarPair>, VaultError> {
+        let mut notes = Vec::new();
+        crate::search::visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                match load_note(directory, OsStr::new(name)) {
+                    Ok((note, _)) => notes.push(SimilarNote {
+                        path: path.to_owned(),
+                        text: note.source().to_owned(),
+                    }),
+                    Err(VaultError::NotRegularFile) => {}
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) => {}
+                    Err(error) => return Err(error),
+                }
+                Ok(())
+            },
+        )?;
+        Ok(pkm_retrieval::similar::similar_pairs(&notes, options))
     }
 
     /// The raw text and revision of a `.base` file the client may read, as

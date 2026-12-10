@@ -168,6 +168,10 @@ export type BaseResult = {
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
 
+/** One similar-note pair from the shared core: `a` before `b` by path,
+ * `score` in 0.30..=1.00 (TF-IDF cosine over the indexed text). */
+export type SimilarPair = { a: string; b: string; score: number };
+
 /** The note graph from explicit links, from the shared core. One edge per
  * link, so a note pair linked twice appears twice. */
 export type GraphData = {
@@ -372,6 +376,13 @@ export interface NoteHost {
   graph(center: string | null, depth: number): Promise<GraphData>;
   /** Notes similar to `path`, best first, when the host has an embedding index. */
   similar?(path: string, limit: number): Promise<{ path: string; score: number }[]>;
+  /**
+   * The top similar-note pairs in the vault (TF-IDF cosine at least 0.30,
+   * each pair once, best first), for the graph's similar-note edges.
+   * Optional bounds: neighbours per note (default 5) and pairs in total
+   * (default 2000), capped by the core.
+   */
+  similarPairs?(perNote?: number, maxPairs?: number): Promise<SimilarPair[]>;
   /**
    * Evaluates a base over the notes this app may read: the `.base` file at
    * `base`, or the automatic base (all notes, then one view per type) when null.

@@ -712,6 +712,21 @@ pub fn graph(request: &[u8]) -> (i32, String) {
     }
 }
 
+/// The top similar-note pairs of the notes in a JSON request
+/// (`pkm_retrieval::similar::SimilarRequest`); errors are `{"message"}`.
+pub fn similar_pairs(request: &[u8]) -> (i32, String) {
+    let Ok(request) = std::str::from_utf8(request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_retrieval::similar::similar_pairs_json(request) {
+        Ok(json) => (status::OK, json),
+        Err(message) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "message": message }).to_string(),
+        ),
+    }
+}
+
 /// The tag tree of the notes the host passes:
 /// `{"notes": [{"path", "source"}], "prefix"?}`, answered with the JSON shape
 /// of the native `Vault::tag_tree` ([`pkm_retrieval::tags::tag_tree_json`]);
@@ -1902,6 +1917,18 @@ pub unsafe extern "C" fn pkm_tag_tree(ptr: *const u8, len: usize) -> i32 {
 pub unsafe extern "C" fn pkm_graph(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = graph(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The top similar-note pairs; the input is the JSON request of [`similar_pairs`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_similar_pairs(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = similar_pairs(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

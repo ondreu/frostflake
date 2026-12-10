@@ -498,6 +498,14 @@ struct Search {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct SimilarPairs {
+    /// Neighbours per note at most, 1-50 (default 5).
+    per_note: Option<usize>,
+    /// Pairs in total at most, 1-10000 (default 2000).
+    max_pairs: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum ListKindInput {
     All,
@@ -1033,6 +1041,35 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault search task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "The top similar-note pairs in the readable vault, for the graph's similar-note edges: pairs with a TF-IDF cosine score of at least 0.30 (0 to 1, best first), each pair once with a before b by path and no self pairs. At most per_note neighbours per note (default 5, at most 50) and max_pairs pairs in total (default 2000, at most 10000). Read-only; nothing is written. Each entry has a, b, and score.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn similar_pairs(
+        &self,
+        Parameters(input): Parameters<SimilarPairs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let options = pkm_retrieval::similar::SimilarOptions {
+                per_note: input
+                    .per_note
+                    .unwrap_or(pkm_retrieval::similar::DEFAULT_PER_NOTE)
+                    .clamp(1, pkm_retrieval::similar::MAX_PER_NOTE),
+                max_pairs: input
+                    .max_pairs
+                    .unwrap_or(pkm_retrieval::similar::DEFAULT_MAX_PAIRS)
+                    .clamp(1, pkm_retrieval::similar::MAX_PAIRS),
+            };
+            vault
+                .similar_pairs(&options)
+                .map(|pairs| json!({ "pairs": pairs }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault similar-pairs task failed", None))?;
         vault_result(result)
     }
 
@@ -5841,6 +5878,56 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|path| path.as_str() == Some(".obsidian/daily-notes.json"))
+        );
+        assert_eq!(convention_files(root.path()), before);
+    }
+
+    #[tokio::test]
+    async fn similar_pairs_returns_the_near_duplicate_pair_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        let body = "# duphead\n\nb00 b01 b02 b03 b04 b05 b06 b07 b08 b09\n";
+        fs_write(&root.path().join("Dup A.md"), body);
+        fs_write(&root.path().join("Dup B.md"), body);
+        fs_write(
+            &root.path().join("Other.md"),
+            "# otherhead\n\nu00 u01 u02 u03 u04 u05 u06 u07 u08 u09\n",
+        );
+        let before = convention_files(root.path());
+        for allow_write in [false, true] {
+            let candidate = server(root.path(), allow_write);
+            assert!(candidate.tool_router.has_route("similar_pairs"));
+            let tool = candidate
+                .tool_router
+                .list_all()
+                .into_iter()
+                .find(|tool| tool.name == "similar_pairs")
+                .unwrap();
+            assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+        }
+        let readonly = server(root.path(), false);
+        let result = readonly
+            .similar_pairs(Parameters(serde_json::from_value(json!({})).unwrap()))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        let pairs = value["pairs"].as_array().unwrap();
+        assert_eq!(pairs.len(), 1, "{value}");
+        assert_eq!(pairs[0]["a"], "Dup A.md");
+        assert_eq!(pairs[0]["b"], "Dup B.md");
+        assert!(pairs[0]["score"].as_f64().unwrap() > 0.9);
+        let capped = readonly
+            .similar_pairs(Parameters(
+                serde_json::from_value(json!({"per_note": 1, "max_pairs": 1})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            capped.structured_content.unwrap()["pairs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
         );
         assert_eq!(convention_files(root.path()), before);
     }
