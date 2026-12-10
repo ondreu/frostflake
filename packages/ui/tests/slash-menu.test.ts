@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
+} from "../src/slash-menu.ts";
+
+/** The ids of the items a query offers, in menu order. */
+const ids = (query) => filterItems(query).map((item) => item.id);
+
+test("every item belongs to a declared group and carries an icon and description", () => {
+  assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks"]);
+  assert.equal(SLASH_ITEMS.length, 12);
+  for (const item of SLASH_ITEMS) {
+    assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
+    assert.ok(item.icon.length > 0, `${item.id} icon`);
+    assert.ok(item.description.length > 0, `${item.id} description`);
+    assert.ok(item.label.length > 0, `${item.id} label`);
+  }
+});
+
+test("items are ordered by group, then by their place in the group", () => {
+  assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
+    "h1", "h2", "h3", "quote", "divider",
+    "bulleted", "numbered", "task",
+    "code", "table", "mermaid", "math",
+  ]);
+});
+
+test("filtering is case-insensitive and keeps the menu order", () => {
+  assert.deepEqual(ids(""), SLASH_ITEMS.map((item) => item.id));
+  assert.deepEqual(ids("HEAD"), ["h1", "h2", "h3"]);
+  assert.deepEqual(ids("ta"), ["task", "table"]);
+  assert.deepEqual(ids("co"), ["code"]);
+  assert.deepEqual(ids("zzz"), []);
+});
+
+test("filtering matches the label, the id and the keywords of an item", () => {
+  assert.deepEqual(ids("h2"), ["h2"]);
+  assert.deepEqual(ids("heading"), ["h1", "h2", "h3"]);
+  assert.deepEqual(ids("check"), ["task"]);
+  assert.deepEqual(ids("diagram"), ["mermaid"]);
+  assert.deepEqual(ids("formula"), ["math"]);
+});
+
+test("every item inserts exactly its Markdown, and code takes its language", () => {
+  const expected = new Map([
+    ["h1", "# "], ["h2", "## "], ["h3", "### "],
+    ["quote", "> "], ["divider", "---"],
+    ["bulleted", "- "], ["numbered", "1. "], ["task", "- [ ] "],
+    ["table", "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |"],
+    ["mermaid", "```mermaid\n\n```"], ["math", "$$\n\n$$"],
+  ]);
+  for (const item of SLASH_ITEMS) {
+    if (item.id === "code") continue;
+    assert.equal(insertFor(item), expected.get(item.id), `${item.id} Markdown`);
+  }
+  const code = SLASH_ITEMS.find((item) => item.id === "code");
+  assert.ok(code);
+  assert.equal(insertFor(code, "js"), "```js\n\n```");
+  assert.equal(insertFor(code, "python"), "```python\n\n```");
+  assert.equal(insertFor(code), "```\n\n```");
+});
+
+test("languages are a common, filterable list with a stable order", () => {
+  assert.ok(CODE_LANGUAGES.length >= 12);
+  assert.equal(CODE_LANGUAGES.length, new Set(CODE_LANGUAGES).size);
+  assert.deepEqual(filterLanguages(""), CODE_LANGUAGES);
+  assert.deepEqual(filterLanguages("PY"), ["python"]);
+  assert.deepEqual(filterLanguages("script"), ["javascript", "typescript"]);
+  assert.deepEqual(filterLanguages("zzz"), []);
+});
+
+test("slashQuery opens at the start or after whitespace, and follows the typed filter", () => {
+  assert.deepEqual(slashQuery(""), null);
+  assert.deepEqual(slashQuery("hello"), null);
+  assert.deepEqual(slashQuery("hello/ta"), null);
+  assert.deepEqual(slashQuery("/"), { from: 0, query: "" });
+  assert.deepEqual(slashQuery("/ta"), { from: 0, query: "ta" });
+  assert.deepEqual(slashQuery("Some text /tas"), { from: 10, query: "tas" });
+  assert.deepEqual(slashQuery("a\n/task"), { from: 2, query: "task" });
+  assert.deepEqual(slashQuery("word/ta"), null);
+});
+
+test("moveIndex wraps and keeps the selection inside the list", () => {
+  assert.equal(moveIndex(0, -1, 3), 2);
+  assert.equal(moveIndex(2, 1, 3), 0);
+  assert.equal(moveIndex(1, 1, 3), 2);
+  assert.equal(moveIndex(0, 1, 1), 0);
+  assert.equal(moveIndex(0, 1, 0), 0);
+});
