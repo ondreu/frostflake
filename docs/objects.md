@@ -47,7 +47,9 @@ Why a settings file and not one note per type:
   bases and collect links, and its schema would sit in frontmatter where
   nested property lists are awkward to hand-edit and easy to break.
 - **Sync.** It is an ordinary file, so it syncs, backs up, and gets the same
-  revision checks as everything else. No private app state.
+  revision checks as everything else, like other hidden paths the shared
+  exclude rule allows. No private app state; the vault's sync settings live in
+  `.frostflake/sync.json` beside it (see [docs/sync.md](sync.md)).
 - **Hand editing.** The whole set validates as one document, with typed errors
   that name the type and field. One file updates atomically (staged write and
   one rename); one note per type would need several writes for a rename or a

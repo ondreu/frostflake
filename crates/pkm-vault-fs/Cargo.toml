@@ -15,6 +15,7 @@ pkm-daily = { path = "../pkm-daily" }
 pkm-objects = { path = "../pkm-objects" }
 pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
+pkm-sync = { path = "../pkm-sync" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -743,10 +743,10 @@ conflict copies and a new device receives the same vault).
 
 ## Attachments
 
-Added on December 6. Sync carries every regular file outside hidden
-folders, not only notes: images, PDFs, notes that are not UTF-8, any other
-file. Files and folders whose names start with a dot (`.obsidian`, staging
-files) and symbolic links are never synced. A file's revision is the
+Added on December 6. Sync carries every regular file the shared exclude rule
+allows, not only notes: images, PDFs, notes that are not UTF-8, any other
+file, including files in hidden folders such as `.obsidian/`. Symbolic links
+are never synced. A file's revision is the
 SHA-256 of its bytes. A UTF-8 note is still replaced through the note edit
 path; any other file is staged next to it, synced, checked against the
 revision again, renamed over it, and the directory synced. New files are
@@ -760,6 +760,29 @@ inode and change time, which ordinary tools cannot set back (Windows has
 size and modification time only). A file that changes while it is read is
 read again next time. Not yet: a size limit (every file is held in memory
 while it is synced).
+
+## Exclusions
+
+Since December 10, one rule in `pkm-sync` decides what syncs on server sync,
+the mesh, and the web app: a path syncs unless it matches an exclude. The
+defaults are `.git/`; `.DS_Store`, `Thumbs.db`, `desktop.ini`; Obsidian's
+per-device files `.obsidian/workspace.json`, `.obsidian/workspace-mobile.json`
+and `.obsidian/workspaces.json`; our own temporary names (`.pkm-staging-*`);
+and editor temporaries (`*.tmp`, `~$*`). Obsidian settings, `.obsidian/plugins/`,
+`.trash/` and `.frostflake/` all sync by default. Patterns are case and Unicode
+folded like other paths; `*` matches any run of characters and `?` one; a
+pattern with a slash is anchored at the vault root, one without a slash matches
+any path component, and a trailing slash covers a folder and its contents. An
+include always wins over an exclude. This default list is a proposal pending
+confirmation.
+
+Each vault can change the rule in `.frostflake/sync.json` (which itself always
+syncs): `sync_obsidian`, `sync_obsidian_plugins` and `sync_trash` (all default
+`true`) turn those folders on or off, `exclude` adds patterns and `include`
+brings back excluded paths. Settings → Sync writes it. Turning a toggle off
+leaves already-synced files where they are; it does not delete them on other
+devices. A device applies a changed config on its next sync round, after it has
+pulled that file.
 
 ## Size limit
 

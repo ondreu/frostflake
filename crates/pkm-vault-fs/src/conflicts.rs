@@ -23,7 +23,7 @@ use crate::{
     SAVE_LOCK, Vault, VaultError, audit, batch, durable,
     rename::rename_no_replace,
     staging::StagedFile,
-    sync_replica::{load_bytes, valid_sync_path},
+    sync_replica::load_bytes,
 };
 
 const REASON: Option<&str> = Some("conflict reviewed");
@@ -193,7 +193,7 @@ impl Vault {
         resolution: Resolution,
     ) -> Result<ResolveReceipt, VaultError> {
         let note = conflict_note(copy).ok_or(VaultError::NotAConflictCopy)?;
-        valid_sync_path(copy)?;
+        self.valid_sync_path(copy)?;
         self.check_write(Path::new(copy))?;
         self.check_write(Path::new(&note))?;
         // Test recovery keeps versions of note edits only; refuse rather
