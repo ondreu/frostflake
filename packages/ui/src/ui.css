@@ -1132,10 +1132,10 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
 
 /* #26 footnotes and #27 locally rendered math: colour only, no layout change. */
 .footnote-ref { font-size: .75em; }
-.footnote-ref a { color: var(--accent-ink); text-decoration: none; }
-.footnote-def { font-size: .92em; color: var(--ink-2); border-left: 2px solid var(--line-2); padding-left: 10px; }
-.footnote-label { font-family: var(--mono); color: var(--muted); }
-.footnote-backref { color: var(--accent-ink); text-decoration: none; margin-left: 4px; }
+.footnote-ref a { color: var(--color-accent-ink); text-decoration: none; }
+.footnote-def { font-size: .92em; color: var(--color-text-secondary); border-left: 2px solid var(--color-border-strong); padding-left: 10px; }
+.footnote-label { font-family: var(--mono); color: var(--color-text-muted); }
+.footnote-backref { color: var(--color-accent-ink); text-decoration: none; margin-left: 4px; }
 .u-math-inline .katex { font-size: 1.05em; }
 .u-math-display { overflow-x: auto; }
-.u-math-pending { font-family: var(--mono); color: var(--muted); }
+.u-math-pending { font-family: var(--mono); color: var(--color-text-muted); }
