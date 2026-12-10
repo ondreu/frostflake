@@ -337,6 +337,27 @@ test("deleteBytes keeps the delimiters when only part of a bold run is deleted",
   assert.deepEqual(deleteBytes(map, 0, 2), [2, 4]);
 });
 
+test("deleteBytes does not extend across a boundary between two links with the same href", () => {
+  // "[a](u)[b](u)": deleting "a" must not eat the second link's opening "[".
+  const source = "[a](u)[b](u)";
+  const inline: UnitLike["inline"] = [
+    { t: "link", href: "u", children: [{ t: "text", text: "a", start: 1, end: 2 }], start: 0, end: 6 },
+    { t: "link", href: "u", children: [{ t: "text", text: "b", start: 7, end: 8 }], start: 6, end: 12 },
+  ];
+  const { map } = buildUnit(bytesOf(source), unit({ kind: "paragraph", start: 0, end: 12, inline }));
+  assert.deepEqual(deleteBytes(map, 0, 1), [0, 6]);
+});
+
+test("deleteBytes does not extend across a boundary between two adjacent strong nodes", () => {
+  const source = "**a****b**";
+  const inline: UnitLike["inline"] = [
+    { t: "strong", children: [{ t: "text", text: "a", start: 2, end: 3 }], start: 0, end: 5 },
+    { t: "strong", children: [{ t: "text", text: "b", start: 7, end: 8 }], start: 5, end: 10 },
+  ];
+  const { map } = buildUnit(bytesOf(source), unit({ kind: "paragraph", start: 0, end: 10, inline }));
+  assert.deepEqual(deleteBytes(map, 0, 1), [0, 5]);
+});
+
 test("deleteBytes of a soft-break space in a quote also removes the next line's marker", () => {
   const inline: UnitLike["inline"] = [{ t: "text", text: "a b", start: 2, end: 8 }];
   const quote = unit({ kind: "quote", start: 0, end: 8, content_start: 2, content_end: 8, inline });
@@ -512,6 +533,55 @@ test("enterStep on a quote and on a heading", () => {
   const headingBytes = bytesOf("# abc");
   const headingMap = buildUnit(headingBytes, heading).map;
   assert.equal(enterStep(headingBytes, heading, headingMap, 3, "").text, "\n\n");
+});
+
+test("enterStep closes and reopens a strong mark around the break", () => {
+  const source = "x **bold** y";
+  const para = unit({ kind: "paragraph", hash: "p", start: 0, end: 12, inline: [
+    { t: "text", text: "x ", start: 0, end: 2 },
+    { t: "strong", children: [{ t: "text", text: "bold", start: 4, end: 8 }], start: 2, end: 10 },
+    { t: "text", text: " y", start: 10, end: 12 },
+  ] });
+  const bytes = bytesOf(source);
+  const step = enterStep(bytes, para, buildUnit(bytes, para).map, 4, "");
+  assert.equal(step.text, "**\n\n**");
+  assert.equal(applyStep(source, step, "\n"), "x **bo**\n\n**ld** y");
+});
+
+test("enterStep closes and reopens an em mark around the break", () => {
+  const source = "x *bold* y";
+  const para = unit({ kind: "paragraph", hash: "p", start: 0, end: 10, inline: [
+    { t: "text", text: "x ", start: 0, end: 2 },
+    { t: "em", children: [{ t: "text", text: "bold", start: 3, end: 7 }], start: 2, end: 8 },
+    { t: "text", text: " y", start: 8, end: 10 },
+  ] });
+  const bytes = bytesOf(source);
+  const step = enterStep(bytes, para, buildUnit(bytes, para).map, 4, "");
+  assert.equal(applyStep(source, step, "\n"), "x *bo*\n\n*ld* y");
+});
+
+test("enterStep closes and reopens a link around the break, keeping its href", () => {
+  const source = "x [bold](u) y";
+  const para = unit({ kind: "paragraph", hash: "p", start: 0, end: 13, inline: [
+    { t: "text", text: "x ", start: 0, end: 2 },
+    { t: "link", href: "u", children: [{ t: "text", text: "bold", start: 3, end: 7 }], start: 2, end: 11 },
+    { t: "text", text: " y", start: 11, end: 13 },
+  ] });
+  const bytes = bytesOf(source);
+  const step = enterStep(bytes, para, buildUnit(bytes, para).map, 4, "");
+  assert.equal(applyStep(source, step, "\n"), "x [bo](u)\n\n[ld](u) y");
+});
+
+test("enterStep closes and reopens a code span around the break", () => {
+  const source = "x `bold` y";
+  const para = unit({ kind: "paragraph", hash: "p", start: 0, end: 10, inline: [
+    { t: "text", text: "x ", start: 0, end: 2 },
+    { t: "code", text: "bold", start: 3, end: 7 },
+    { t: "text", text: " y", start: 7, end: 10 },
+  ] });
+  const bytes = bytesOf(source);
+  const step = enterStep(bytes, para, buildUnit(bytes, para).map, 4, "");
+  assert.equal(applyStep(source, step, "\n"), "x `bo`\n\n`ld` y");
 });
 
 test("joinSteps joins a paragraph to the paragraph before it across a blank line", () => {
