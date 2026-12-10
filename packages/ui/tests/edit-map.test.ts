@@ -620,7 +620,9 @@ test("planUnit then rebaseMap put the caret after the reopened mark, so the next
   // The editor inserts only "\n\n"; the patch also writes "**" on each side.
   // Position 6 is the first character of "ld", at byte 12 (after the reopened mark).
   assert.equal(rebased.right[6], 12);
+  assert.equal(rebased.left[6], 12);
   assert.equal(insertByte(rebased, 6, "strong"), 12);
+  assert.equal(insertByte(rebased, 6, ""), 12);
 
   const savedBytes = bytesOf(saved);
   const second = unit({ kind: "paragraph", hash: "p2", start: 10, end: saved.length, inline: [

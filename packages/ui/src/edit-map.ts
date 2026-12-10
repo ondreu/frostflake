@@ -779,7 +779,14 @@ export function rebaseMap(map: CharMap, planned: Planned[], newMarks: string[], 
         leftAfter.push(at);
       }
     }
-    if (atText >= 0) at += encoder.encode(written.slice(atText + p.text.length)).length;
+    // Delimiters written after the editor text belong to the gap after its
+    // last character, like the second byte of CRLF: left[p] must also land
+    // after them, or a following keystroke is placed inside the markup.
+    if (atText >= 0) {
+      const suffix = encoder.encode(written.slice(atText + p.text.length)).length;
+      if (suffix > 0 && leftAfter.length > 0) leftAfter[leftAfter.length - 1] += suffix;
+      at += suffix;
+    }
     deltas[index] = at - startAt - (p.endByte - p.startByte);
     shift += deltas[index];
   };
