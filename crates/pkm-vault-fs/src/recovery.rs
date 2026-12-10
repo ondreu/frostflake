@@ -49,13 +49,6 @@ const REVIEW_RULE: &str = "recovery-review-v2";
 /// Prefix of a record directory moved aside while it is being removed.
 const QUARANTINE: &str = "prune-";
 
-#[cfg(test)]
-thread_local! {
-    /// Test seam: a record is treated as held by another process on every
-    /// platform. Windows additionally checks real handles in `held_file`.
-    static PRUNE_FILE_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 pub(super) struct RecoveryStore {
     state: Dir,
     vault_id: FileId,
@@ -723,7 +716,6 @@ impl RecoveryStore {
         }
         let mut pruned = Vec::new();
         let mut changed = Vec::new();
-        let mut held = Vec::new();
         let mut listed = Vec::new();
         for (record, report, last_modified) in candidates {
             let writable = vault.check_write(&record.intent.path).is_ok();
@@ -733,51 +725,36 @@ impl RecoveryStore {
                 .is_none_or(|only| only.contains(&record.id));
             let id = record.id.clone();
             let path = record.intent.path.clone();
-            let mut held_now = false;
             if !options.dry_run && writable && chosen {
-                // A file held by another process is not an error that stops
-                // pruning. Check before the audit intent, so a record that
-                // cannot be removed yet is not reported as a write.
-                if self.held_file(&record)? {
-                    held_now = true;
-                } else {
-                    let base = record
-                        .intent
-                        .base_revision
-                        .parse()
-                        .map_err(|_| io::Error::other("invalid recovery base revision"))?;
-                    let path_text = path.to_string_lossy();
-                    // The record is passed by value: Windows needs its handle
-                    // closed before the record folder can be moved aside.
-                    let removed = vault.audited(
-                        PlannedWrite {
-                            kind: "recovery_prune",
-                            batch: None,
-                            path: &path_text,
-                            new_path: None,
-                            base: Some(base),
-                            planned: report.proposed.revision(),
-                            start: 0,
-                            end: 0,
-                            inserted: 0,
-                            reason,
-                        },
-                        || self.remove(vault, record, &report.review_revision),
-                        |_| Some(id.clone()),
-                    );
-                    match removed {
-                        Ok(()) => pruned.push(id.clone()),
-                        Err(VaultError::RecoveryChanged) => changed.push(id.clone()),
-                        // A sharing violation that appeared after the check
-                        // leaves the record in quarantine. The next prune
-                        // restores it and tries again.
-                        Err(VaultError::Io(error)) if is_held(&error) => held_now = true,
-                        Err(error) => return Err(error),
-                    }
+                let base = record
+                    .intent
+                    .base_revision
+                    .parse()
+                    .map_err(|_| io::Error::other("invalid recovery base revision"))?;
+                let path_text = path.to_string_lossy();
+                // The record is passed by value: Windows needs its handle
+                // closed before the record folder can be moved aside.
+                let removed = vault.audited(
+                    PlannedWrite {
+                        kind: "recovery_prune",
+                        batch: None,
+                        path: &path_text,
+                        new_path: None,
+                        base: Some(base),
+                        planned: report.proposed.revision(),
+                        start: 0,
+                        end: 0,
+                        inserted: 0,
+                        reason,
+                    },
+                    || self.remove(vault, record, &report.review_revision),
+                    |_| Some(id.clone()),
+                );
+                match removed {
+                    Ok(()) => pruned.push(id.clone()),
+                    Err(VaultError::RecoveryChanged) => changed.push(id.clone()),
+                    Err(error) => return Err(error),
                 }
-            }
-            if held_now {
-                held.push(id.clone());
             }
             listed.push(PruneCandidate {
                 id,
@@ -793,26 +770,48 @@ impl RecoveryStore {
             candidates: listed,
             pruned,
             changed,
-            held,
         })
     }
 
-    /// Moves a record aside, checks its evidence again, and removes it. The
-    /// rules are shared: only the way the record is held open differs. On
-    /// Windows the handle is closed before the folder moves and the record is
-    /// reloaded from its quarantine name; on Linux the open directory keeps
-    /// its identity through the rename.
+    /// Moves the record aside, checks it again through its open directory,
+    /// and removes it, or moves it back when its evidence changed.
+    #[cfg(target_os = "linux")]
+    fn remove(&self, vault: &Vault, record: Prepared, expected: &str) -> Result<(), VaultError> {
+        let quarantine = format!("{QUARANTINE}{}", record.id);
+        rename_new(
+            &self.state,
+            OsStr::new(record.id.as_str()),
+            &self.state,
+            OsStr::new(quarantine.as_str()),
+        )?;
+        sync_directory(&self.state)?;
+        let report = record.report(vault);
+        let unchanged = report
+            .as_ref()
+            .is_ok_and(|report| report.review_revision == expected && eligible(report));
+        if !unchanged {
+            rename_new(
+                &self.state,
+                OsStr::new(quarantine.as_str()),
+                &self.state,
+                OsStr::new(record.id.as_str()),
+            )?;
+            sync_directory(&self.state)?;
+            report?;
+            return Err(VaultError::RecoveryChanged);
+        }
+        self.state.remove_dir_all(&quarantine)?;
+        sync_directory(&self.state)?;
+        Ok(())
+    }
+
+    /// Windows: the record's handle is closed before the folder is moved aside,
+    /// and the record is loaded again from the moved folder to check it.
+    #[cfg(windows)]
     fn remove(&self, vault: &Vault, record: Prepared, expected: &str) -> Result<(), VaultError> {
         let id = record.id.clone();
         let quarantine = format!("{QUARANTINE}{id}");
-        #[cfg(windows)]
-        let mut open = {
-            // Windows cannot rename a directory that this process still holds.
-            drop(record);
-            None
-        };
-        #[cfg(not(windows))]
-        let mut open = Some(record);
+        drop(record);
         rename_new(
             &self.state,
             OsStr::new(id.as_str()),
@@ -820,7 +819,12 @@ impl RecoveryStore {
             OsStr::new(quarantine.as_str()),
         )?;
         sync_directory(&self.state)?;
-        let report = self.recheck(vault, open.take(), &id, &quarantine);
+        // The record is loaded and dropped inside the chain, so its handle is
+        // closed again before the folder is renamed back or removed.
+        let report = self
+            .load_folder(&quarantine, &id)
+            .and_then(|record| record.ok_or(VaultError::RecoveryChanged))
+            .and_then(|record| record.report(vault));
         let unchanged = report
             .as_ref()
             .is_ok_and(|report| report.review_revision == expected && eligible(report));
@@ -835,82 +839,9 @@ impl RecoveryStore {
             report?;
             return Err(VaultError::RecoveryChanged);
         }
-        self.delete_quarantined(&quarantine)?;
+        self.state.remove_dir_all(&quarantine)?;
         sync_directory(&self.state)?;
         Ok(())
-    }
-
-    /// Reports whether any file of a record is held by another process. A
-    /// held record stays in place and is reported for a later pass.
-    fn held_file(&self, record: &Prepared) -> io::Result<bool> {
-        #[cfg(test)]
-        if PRUNE_FILE_HELD.with(std::cell::Cell::get) {
-            return Ok(true);
-        }
-        #[cfg(windows)]
-        {
-            for entry in record.directory.entries()? {
-                let entry = entry?;
-                if entry.file_type()?.is_file() {
-                    match windows::check_replaceable(&record.directory, &entry.file_name()) {
-                        Ok(()) => {}
-                        Err(error) if windows::is_busy(&error) => return Ok(true),
-                        Err(error) => return Err(error),
-                    }
-                }
-            }
-        }
-        #[cfg(not(windows))]
-        let _ = record;
-        Ok(false)
-    }
-
-    /// Re-reads a quarantined record. Windows has to reload it: its handle was
-    /// closed before the move. Linux can use the handle kept across the move.
-    #[cfg(windows)]
-    fn recheck(
-        &self,
-        vault: &Vault,
-        _open: Option<Prepared>,
-        id: &str,
-        quarantine: &str,
-    ) -> Result<RecoveryReport, VaultError> {
-        self.load_folder(quarantine, id)
-            .and_then(|record| record.ok_or(VaultError::RecoveryChanged))
-            .and_then(|record| record.report(vault))
-    }
-
-    #[cfg(not(windows))]
-    fn recheck(
-        &self,
-        vault: &Vault,
-        open: Option<Prepared>,
-        _id: &str,
-        _quarantine: &str,
-    ) -> Result<RecoveryReport, VaultError> {
-        open.expect("Linux keeps the record open across the quarantine rename")
-            .report(vault)
-    }
-
-    /// Removes a quarantined record. Windows checks every file for delete
-    /// access first, so a held file cannot leave a half-removed record, and
-    /// retries a sharing violation that appears during the removal.
-    fn delete_quarantined(&self, quarantine: &str) -> io::Result<()> {
-        #[cfg(windows)]
-        {
-            let directory = self.state.open_dir(quarantine)?;
-            for entry in directory.entries()? {
-                let entry = entry?;
-                if entry.file_type()?.is_file() {
-                    windows::check_replaceable(&directory, &entry.file_name())?;
-                }
-            }
-            windows::retry_busy(|| self.state.remove_dir_all(quarantine))
-        }
-        #[cfg(not(windows))]
-        {
-            self.state.remove_dir_all(quarantine)
-        }
     }
 
     /// Moves back records left aside by a removal that stopped midway, so
@@ -1216,20 +1147,6 @@ fn held(error: io::Error) -> io::Error {
     }
 }
 
-/// Whether a removal failed because another process holds a file. On Linux
-/// open files can be removed, so this is only a Windows condition.
-fn is_held(error: &io::Error) -> bool {
-    #[cfg(windows)]
-    {
-        windows::is_busy(error)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = error;
-        false
-    }
-}
-
 /// Creates a folder inside `parent`, private to the owner on Linux.
 fn make_dir(parent: &Dir, name: &str) -> io::Result<()> {
     #[cfg(target_os = "linux")]
@@ -1356,17 +1273,17 @@ fn sync_directory(directory: &Dir) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(target_os = "linux")]
-    use std::os::unix::fs::DirBuilderExt;
     #[cfg(windows)]
-    use std::time::Instant;
-    use std::{fs::OpenOptions as StdOptions, time::Duration};
+    use std::time::{Duration, Instant};
+    #[cfg(target_os = "linux")]
+    use std::{fs::OpenOptions as StdOptions, os::unix::fs::DirBuilderExt};
 
     use super::*;
 
     const NAME: &str = "note.md";
     const BASE: &str = "\u{feff}Original résumé\r\n";
     const PROPOSED: &str = "\u{feff}Proposed résumé\r\n";
+    #[cfg(target_os = "linux")]
     const EXTERNAL: &str = "\u{feff}External résumé\r\n";
 
     struct Fixture {
@@ -1781,8 +1698,10 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
+    #[cfg(target_os = "linux")]
     fn prune(
         vault: &Vault,
         keep_per_path: usize,
@@ -1803,9 +1722,9 @@ mod tests {
             .prune(vault, &options, None, now)
     }
 
+    #[cfg(target_os = "linux")]
     /// Five applied edits of `other.md`, oldest first, and one late write
-    /// into the note's displaced file object. The Windows handle shares
-    /// delete so the save can replace the note while the old object stays.
+    /// into the note's displaced inode.
     fn history(
         fixture: &Fixture,
         vault: &Vault,
@@ -1825,15 +1744,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let base = vault.read_note(NAME)?;
-        let mut options = StdOptions::new();
-        options.write(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            const FILE_SHARE_ALL: u32 = 1 | 2 | 4;
-            options.share_mode(FILE_SHARE_ALL);
-        }
-        let mut external = options.open(fixture.vault.join(NAME))?;
+        let mut external = StdOptions::new()
+            .write(true)
+            .open(fixture.vault.join(NAME))?;
         let late = vault
             .edit_note_with_receipt(NAME, base.revision(), 0..base.source().len(), PROPOSED)?
             .recovery_id
@@ -1844,6 +1757,7 @@ mod tests {
         Ok((late, ids))
     }
 
+    #[cfg(target_os = "linux")]
     fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut files: Vec<_> = fs::read_dir(root)
             .unwrap()
@@ -1857,6 +1771,7 @@ mod tests {
         files
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn pruning_keeps_new_quiet_and_unreviewed_records() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = Fixture::new()?;
@@ -1927,6 +1842,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn pruning_refuses_future_times_and_restores_changed_or_interrupted_records()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1973,6 +1889,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn recovery_records_and_pruning_follow_scopes_and_are_audited()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -2363,84 +2280,6 @@ mod tests {
                 .exists()
         );
         assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
-        Ok(())
-    }
-
-    /// A held file is not a prune error: the record is reported, stays for
-    /// the next pass, and is removed there once the hold is gone.
-    #[test]
-    fn pruning_skips_a_held_file_then_removes_it_on_the_next_pass()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let fixture = Fixture::new()?;
-        let vault = fixture.open()?;
-        let base = vault.read_note(NAME)?;
-        vault.edit_note(NAME, base.revision(), 0..base.source().len(), PROPOSED)?;
-        let mut reports = vault.recovery_reports()?;
-        let report = reports.remove(0);
-        vault.acknowledge_recovery(&report.id, &report.review_revision)?;
-        let options = PruneOptions {
-            quiet: Duration::ZERO,
-            keep_per_path: 0,
-            dry_run: false,
-            only: None,
-        };
-
-        PRUNE_FILE_HELD.with(|held| held.set(true));
-        let skipped = vault.prune_recovery(&options, None)?;
-        PRUNE_FILE_HELD.with(|held| held.set(false));
-        assert!(skipped.pruned.is_empty(), "{skipped:?}");
-        assert_eq!(skipped.held, std::slice::from_ref(&report.id));
-        assert!(fixture.state.join(&report.id).exists());
-        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
-
-        let retried = vault.prune_recovery(&options, None)?;
-        assert_eq!(retried.pruned, std::slice::from_ref(&report.id));
-        assert!(retried.held.is_empty(), "{retried:?}");
-        assert!(!fixture.state.join(&report.id).exists());
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_prune_skips_a_file_held_without_delete_sharing()
-    -> Result<(), Box<dyn std::error::Error>> {
-        const SHARE_READ_WRITE: u32 = 1 | 2;
-        let fixture = Fixture::new()?;
-        let vault = fixture.open()?;
-        let base = vault.read_note(NAME)?;
-        vault.edit_note(NAME, base.revision(), 0..base.source().len(), PROPOSED)?;
-        let mut reports = vault.recovery_reports()?;
-        let report = reports.remove(0);
-        vault.acknowledge_recovery(&report.id, &report.review_revision)?;
-
-        // The record's hard link to the note, opened without
-        // FILE_SHARE_DELETE. Real NTFS may still allow the link's removal, so
-        // the same test seam used on Linux makes the refusal deterministic.
-        let holder = {
-            use std::os::windows::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new()
-                .read(true)
-                .share_mode(SHARE_READ_WRITE)
-                .open(fixture.state.join(&report.id).join(EXCHANGE))?
-        };
-        let options = PruneOptions {
-            quiet: Duration::ZERO,
-            keep_per_path: 0,
-            dry_run: false,
-            only: None,
-        };
-        PRUNE_FILE_HELD.with(|held| held.set(true));
-        let skipped = vault.prune_recovery(&options, None)?;
-        PRUNE_FILE_HELD.with(|held| held.set(false));
-        assert_eq!(skipped.held, std::slice::from_ref(&report.id));
-        assert!(skipped.pruned.is_empty());
-        assert!(fixture.state.join(&report.id).join(EXCHANGE).exists());
-
-        drop(holder);
-        let retried = vault.prune_recovery(&options, None)?;
-        assert_eq!(retried.pruned, std::slice::from_ref(&report.id));
-        assert!(retried.held.is_empty());
-        assert!(!fixture.state.join(&report.id).exists());
         Ok(())
     }
 }

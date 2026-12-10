@@ -101,24 +101,6 @@ Startup: a Prepared record is one whose live note still has the original file
 ID (the proposal is not yet moved); an Applied record is one whose live note
 has the staged file ID. Other states keep the existing review path.
 
-### Pruning
-
-Candidate selection and removal rules are now one implementation for both
-platforms: age and `keep_per_path`, `applied` or acknowledged `needs_review`,
-write scope, audit, quarantine, the second evidence check, and the decision to
-move a changed record back. Only file identity differs: Linux keeps the
-record's directory handle open across the quarantine rename; Windows closes it
-first and reloads the record from the quarantine name.
-
-Before removing a record, Windows opens every file of the record with delete
-access (`check_replaceable`), which retries sharing violations for about
-1.6 s. A file still held is not a prune error: no file is deleted, the record
-stays in place and its id is listed in the new `PruneReport.held` field, and
-the next pass tries again. A sharing violation that appears during the removal
-itself leaves the record in quarantine; `restore_quarantined` brings it back on
-the next pass. `held` is always empty on Linux, where an open file can be
-removed. The desktop panel reports held records and asks the user to retry.
-
 Known deviations from the sketch above, found while porting:
 
 - The hard link is made at apply, not at prepare. A link made at prepare
@@ -127,10 +109,9 @@ Known deviations from the sketch above, found while porting:
   still leave the record's link on the note until the record is acknowledged;
   this is accepted and noted here.
 - Acknowledging a Prepared record removes any leftover `exchange.md` link.
-- Pruning closes the record's handle before the folder is moved aside on
-  Windows, then loads and checks the record again from the moved folder, as
-  Linux does through its open handle. The quarantine rules themselves are
-  shared.
+- Pruning closes the record's handle before the folder is moved aside, then
+  loads and checks the record again from the moved folder, as Linux does
+  through its open handle.
 - No atomic exchange means one window Linux does not have: if another
   program replaces the note after the final check and before the move, the
   move overwrites that version, and the record keeps only the version it
@@ -153,19 +134,9 @@ Tests: `windows_prepared_record_survives_crash_before_move`,
 `windows_startup_reads_applied_from_file_id`,
 `windows_failed_move_with_a_held_link_leaves_a_reviewable_record`, and
 `windows_prune_removes_an_acknowledged_record` (Windows-only, in
-`crates/pkm-vault-fs`). The pruning rule tests
-(`pruning_keeps_new_quiet_and_unreviewed_records`,
-`pruning_refuses_future_times_and_restores_changed_or_interrupted_records`,
-`recovery_records_and_pruning_follow_scopes_and_are_audited`) now run on both
-platforms. `pruning_skips_a_held_file_then_removes_it_on_the_next_pass` uses a
-test seam so the held-file rule runs everywhere;
-`windows_prune_skips_a_file_held_without_delete_sharing` also holds the actual
-record link with `FILE_SHARE_DELETE` missing (the seam makes refusal
-deterministic because real NTFS may still allow that link's removal). The
-cross-platform test cannot compile against the pre-fix code: `PruneReport.held`
-did not exist, and removal aborted on a held file. Not all of the older tests
-were shown to fail without their fix; see `docs/verification.md`. Crash points
-are injected with `PKM_TEST_CRASH_AT` in a child process, as on Linux.
+`crates/pkm-vault-fs`). Not all of them were shown to fail without their fix;
+see `docs/verification.md`. Crash points are injected with `PKM_TEST_CRASH_AT`
+in a child process, as on Linux.
 
 ## Decisions made without the user
 
