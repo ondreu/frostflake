@@ -5,6 +5,6 @@ import { excalidrawFonts } from "../../packages/ui/build/excalidraw-fonts";
 export default defineConfig({
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
   plugins: [excalidrawFonts(fileURLToPath(new URL(".", import.meta.url)))],
-  resolve: { dedupe: ["react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw"] },
+  resolve: { dedupe: ["react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
   server: { fs: { allow: ["../.."] } },
 });
