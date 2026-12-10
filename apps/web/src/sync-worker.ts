@@ -87,6 +87,15 @@ const noCore: Core = {
   planCanvasChanges() {
     throw new Error("the sync worker does not edit notes");
   },
+  drawingRead() {
+    throw new Error("the sync worker does not read drawings");
+  },
+  drawingSave() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  drawingNew() {
+    throw new Error("the sync worker does not create notes");
+  },
   conflicts() {
     throw new Error("the sync worker does not list conflicts");
   },

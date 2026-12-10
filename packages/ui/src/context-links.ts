@@ -17,7 +17,7 @@ export type ContextLinks = { backlinks: ContextLink[]; outgoing: ContextLink[] }
 function split(id: string): { name: string; folder: string } {
   const parts = id.split("/");
   const file = parts.pop() ?? id;
-  return { name: file.replace(/\.(md|csv|canvas)$/i, ""), folder: parts.join(" / ") };
+  return { name: file.replace(/\.excalidraw\.md$|\.(md|csv|canvas|excalidraw)$/i, ""), folder: parts.join(" / ") };
 }
 
 function byName(a: ContextLink, b: ContextLink): number {

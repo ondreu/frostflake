@@ -9,6 +9,11 @@ import type { TableOp } from "./edit-map";
 import { dateLink, relativeDate, safeHref, type Cell, type Inline, type Unit } from "./units";
 import { markdownImageEmbed, safeWebUrl, iframeEmbed } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
+import { DrawingEmbed } from "./drawing-embed";
+import { isDrawingPath } from "./drawing-model";
+
+/** The `found.mime` of a drawing embed (its file is not an image). */
+const DRAWING = "drawing";
 
 /** What the parts need from the note view. */
 export type PartsContext = {
@@ -84,7 +89,7 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
     className="att-markdown" onActivate={() => open(path)} />;
 }
 
-/** An embed (`![[target]]`): an image shown inline; anything else as the link it was before. */
+/** An embed (`![[target]]`): an image or a drawing's preview shown inline; anything else as the link it was before. */
 export function EmbedSpan({ host, from, target, label, width, height, follow, open }: {
   host: NoteHost;
   from: string;
@@ -101,6 +106,13 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     setFound(null);
     host.resolveLink(from, target).then(async (link) => {
       if (!live) return;
+      if (link && isDrawingPath(link.path)) return setFound({ path: link.path, mime: DRAWING });
+      if (!link && /\.excalidraw$/i.test(target)) {
+        // Obsidian links `![[Name.excalidraw]]` to `Name.excalidraw.md`.
+        const drawing = await host.resolveLink(from, `${target}.md`).catch(() => null);
+        if (live) setFound(drawing && isDrawingPath(drawing.path) ? { path: drawing.path, mime: DRAWING } : "missing");
+        return;
+      }
       if (!link) {
         setFound("missing");
         return;
@@ -116,6 +128,9 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     });
     return () => { live = false; };
   }, [host, from, target]);
+  if (found !== null && found !== "missing" && found !== "other" && found.mime === DRAWING) {
+    return <DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} />;
+  }
   if (found === null) return <span className="att-pending">{label}</span>;
   if (found === "missing") return <span className="att-missing">{target}</span>;
   if (found === "other") {

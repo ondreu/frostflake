@@ -1,8 +1,8 @@
 import { useMemo } from "react";
-import { drawingBounds, drawingJson, parseDrawing, type Drawing, type DrawingElement, type Point } from "./excalidraw";
+import { drawingBounds, parseDrawing, type Drawing, type DrawingElement, type Point } from "./excalidraw";
 
-// An Excalidraw drawing (an `.excalidraw.md` note), drawn read-only as plain
-// SVG with clean lines. In dark mode a light drawing is inverted, as
+// An Excalidraw scene, drawn read-only as plain SVG with clean lines (the
+// static preview, for embeds). In dark mode a light drawing is inverted, as
 // Excalidraw does. What is not drawn is named.
 
 const FONTS: Record<number, string> = {
@@ -106,12 +106,11 @@ function light(background: string | undefined) {
   return 0.299 * r + 0.587 * g + 0.114 * b > 140;
 }
 
-export function DrawingView({ source }: { source: string }) {
+/** A drawing's static SVG from its scene JSON text (the shared core unpacks the file). */
+export function DrawingView({ scene }: { scene: string }) {
   const parsed = useMemo((): { drawing: Drawing } | { error: string } => {
-    const found = drawingJson(source);
-    if ("error" in found) return found;
-    try { return { drawing: parseDrawing(found.json) }; } catch (error) { return { error: (error as Error).message }; }
-  }, [source]);
+    try { return { drawing: parseDrawing(scene) }; } catch (error) { return { error: (error as Error).message }; }
+  }, [scene]);
   if ("error" in parsed) return <p className="notice" role="alert">{parsed.error}</p>;
   const { elements, background, problems } = parsed.drawing;
   const box = drawingBounds(elements);

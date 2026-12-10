@@ -35,6 +35,9 @@
       ],
       "@tiptap/pm/*": [
         "./node_modules/@tiptap/pm/*"
+      ],
+      "@excalidraw/excalidraw": [
+        "./node_modules/@excalidraw/excalidraw/dist/types/excalidraw/index.d.ts"
       ]
     }
   },

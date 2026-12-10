@@ -8,7 +8,7 @@ type Similar = { path: string; score: number }[];
 function nameOf(path: string): { name: string; folder: string } {
   const parts = path.split("/");
   const file = parts.pop() ?? path;
-  return { name: file.replace(/\.(md|csv|canvas)$/i, ""), folder: parts.join(" / ") };
+  return { name: file.replace(/\.excalidraw\.md$|\.(md|csv|canvas|excalidraw)$/i, ""), folder: parts.join(" / ") };
 }
 
 function Row({ link, onOpen }: { link: ContextLink; onOpen: (path: string) => void }) {

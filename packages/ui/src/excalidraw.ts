@@ -1,7 +1,7 @@
-// Excalidraw drawings as Obsidian keeps them (`.excalidraw.md` notes with a
-// `json` or `compressed-json` block), read for drawing as plain SVG.
-// Read-only: what is not drawn is named in words. Self-contained so
-// `node --test` runs it.
+// Excalidraw scenes (the JSON an Excalidraw drawing is made of) as the static
+// SVG preview draws them: read-only, with what is not drawn named in words.
+// The shared core unpacks the file; this module reads the scene JSON only.
+// Self-contained so `node --test` runs it.
 
 export type Point = [number, number];
 
@@ -22,76 +22,6 @@ export type Drawing = { elements: DrawingElement[]; background?: string; problem
 export function isDrawing(source: string): boolean {
   const front = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(source);
   return !!front && /^excalidraw-plugin\s*:/m.test(front[1]);
-}
-
-const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
-
-/** LZ-String's `decompressFromBase64`, which the Obsidian plugin uses; null on bad input. */
-export function decompressFromBase64(input: string): string | null {
-  const text = input.replace(/\s+/g, "");
-  if (text === "") return "";
-  const values: number[] = [];
-  for (const char of text) {
-    const value = BASE64.indexOf(char);
-    if (value < 0) return null;
-    values.push(value);
-  }
-  const length = values.length;
-  let value = values[0], position = 32, index = 1;
-  const read = (bits: number) => {
-    let result = 0;
-    for (let power = 1, i = 0; i < bits; i += 1, power <<= 1) {
-      const bit = value & position;
-      position >>= 1;
-      if (position === 0) { position = 32; value = values[index++] ?? 0; }
-      if (bit > 0) result |= power;
-    }
-    return result;
-  };
-  const dictionary: string[] = ["", "", ""];
-  let enlargeIn = 4, size = 4, bits = 3;
-  let w: string;
-  switch (read(2)) {
-    case 0: w = String.fromCharCode(read(8)); break;
-    case 1: w = String.fromCharCode(read(16)); break;
-    default: return "";
-  }
-  dictionary[3] = w;
-  const result = [w];
-  for (let guard = 0; guard < 50_000_000; guard += 1) {
-    if (index > length) return null;
-    let code = read(bits);
-    if (code === 0 || code === 1) {
-      dictionary[size++] = String.fromCharCode(read(code === 0 ? 8 : 16));
-      code = size - 1;
-      enlargeIn -= 1;
-    } else if (code === 2) {
-      return result.join("");
-    }
-    if (enlargeIn === 0) { enlargeIn = 2 ** bits; bits += 1; }
-    let entry: string;
-    if (dictionary[code] !== undefined && code < size) entry = dictionary[code];
-    else if (code === size) entry = w + w.charAt(0);
-    else return null;
-    result.push(entry);
-    dictionary[size++] = w + entry.charAt(0);
-    enlargeIn -= 1;
-    w = entry;
-    if (enlargeIn === 0) { enlargeIn = 2 ** bits; bits += 1; }
-  }
-  return null;
-}
-
-/** The drawing's JSON text from an `.excalidraw.md` note, or an error in words. */
-export function drawingJson(source: string): { json: string } | { error: string } {
-  // The block under the "Drawing" heading, or the first such block.
-  const heading = source.search(/^#+\s*Drawing\s*$/m);
-  const block = /```(compressed-json|json)\r?\n([\s\S]*?)\r?\n```/.exec(source.slice(Math.max(0, heading)));
-  if (!block) return { error: "This drawing has no drawing data yet; its text is under Source." };
-  if (block[1] === "json") return { json: block[2] };
-  const json = decompressFromBase64(block[2]);
-  if (json === null || json === "") return { error: "The drawing data could not be unpacked; its text is under Source." };
-  return { json };
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

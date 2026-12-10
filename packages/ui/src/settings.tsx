@@ -41,6 +41,8 @@ export type Settings = {
   dailyOutliner: boolean;
   /** Copy the last daily note's unfinished tasks into a new one. */
   dailyCarryOver: boolean;
+  /** Where new drawings go; the Obsidian Excalidraw plugin's default folder. */
+  excalidrawFolder: string;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
   inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
   ...DEFAULT_DAILY_APP_SETTINGS,
+  excalidrawFolder: "Excalidraw",
 };
 
 const KEY = "pkm-settings";
@@ -85,6 +88,13 @@ const Context = createContext<SettingsContext>({
 
 export function useSettings() {
   return useContext(Context);
+}
+
+/** Whether the app shows its dark theme: the setting, or the device's when it follows the system. */
+export function useDarkMode(): boolean {
+  const { settings } = useSettings();
+  const systemDark = useSystemDark();
+  return settings.mode === "dark" || (settings.mode === "system" && systemDark);
 }
 
 function useSystemDark() {
@@ -285,6 +295,10 @@ function SettingsDialog({ initial, extra, onClose }: {
                 <Row title="Relative dates" hint="Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.">
                   <Toggle label="Relative dates" on={settings.relativeDates}
                     onChange={(relativeDates) => update({ relativeDates })} />
+                </Row>
+                <Row title="Excalidraw folder" hint="Where new drawings go. The Obsidian Excalidraw plugin's default is Excalidraw.">
+                  <input aria-label="Excalidraw folder" value={settings.excalidrawFolder}
+                    onChange={(event) => update({ excalidrawFolder: event.currentTarget.value })} />
                 </Row>
                 <Row title="Load remote content (images and web embeds)"
                   hint="Images from the internet and embedded web pages load when a note or canvas is shown. Off: a link for images and a Load button for embeds.">

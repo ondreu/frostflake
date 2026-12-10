@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, CreateObjectRequest, DailyNote, DailyNotePage, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -137,6 +137,19 @@ export const tauriHost: NoteHost = {
     if (plan?.error) throw { message: plan.message };
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
   },
+  async readDrawing(path, source) {
+    const result = JSON.parse(await invoke<string>("read_drawing", { path, source })) as
+      { kind: DrawingData["kind"]; compressed: boolean; scene: unknown } | { error: string; message: string };
+    if ("error" in result) throw { kind: "failed", code: result.error, message: result.message };
+    return { kind: result.kind, compressed: result.compressed, scene: JSON.stringify(result.scene) };
+  },
+  async planDrawingSave(path, source, scene) {
+    const plan = JSON.parse(await invoke<string>("plan_drawing_save", { path, source, scene })) as
+      { start_byte: number; end_byte: number; replacement: string } | { error: string; message: string } | null;
+    if (plan && "error" in plan) throw { kind: "failed", code: plan.error, message: plan.message };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } : null;
+  },
+  createDrawing: (path) => invoke<Snapshot>("create_drawing", { path }),
   async planCellEdit(source, row, column, value) {
     const plan = JSON.parse(await invoke<string>("plan_cell_edit", { source, row, column, value }));
     if (plan?.error) throw { message: plan.error };

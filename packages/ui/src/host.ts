@@ -168,6 +168,9 @@ export type TaskEdit =
   | { kind: "status"; status: TaskStatus; today: string }
   | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null };
 
+/** A drawing read by the shared core: its file form and its scene (Excalidraw JSON, as text). */
+export type DrawingData = { kind: "markdown" | "json"; compressed: boolean; scene: string };
+
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
@@ -289,6 +292,12 @@ export interface NoteHost {
    * `{message}`.
    */
   planCanvasEdit(source: string, edit: CanvasCardEdit): Promise<Patch | null>;
+  /** Reads the drawing at `path` from `source` (the core unpacks `.excalidraw.md` and `.excalidraw`). Throws {kind:"failed", code, message}: not_a_drawing, missing_drawing, decompress_failed, invalid_json, invalid_scene. */
+  readDrawing(path: string, source: string): Promise<DrawingData>;
+  /** The one patch that saves `scene` (JSON text) into the drawing, touching only its text-element and drawing parts, or null when nothing changes. Throws like readDrawing. */
+  planDrawingSave(path: string, source: string, scene: string): Promise<Patch | null>;
+  /** Creates a new, blank drawing at `path` through the shared write path. Optional: hosts without writes leave it out. Throws {kind:"failed", code:"exists"} when the path is taken, read_only without writes. */
+  createDrawing?(path: string): Promise<Snapshot>;
   /**
    * The one patch that applies `changes` in order (each sees the ones
    * before it): card edits, moves (a group with what lies inside it), and
