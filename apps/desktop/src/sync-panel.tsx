@@ -170,7 +170,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
   if (mesh && !server) {
     return (
       <div className="sync-settings-view">
-        <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
+      <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
         <p className="sync-summary" role="status" data-state={mesh.state}>{meshSummary(mesh).label}</p>
         {mesh.state === "error" && (
           <p className="sync-warning">
@@ -194,7 +194,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
   if (!status && server) {
     return (
       <div className="sync-settings-view">
-        <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
+      <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
         {error && <p className="sync-warning">{error}</p>}
         <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} />
         <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />
@@ -202,11 +202,16 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
     );
   }
   if (!status) {
-    return <SyncSetup host={tauriSyncSetup} onStarted={() => void store.refresh()} />;
+    return (
+      <div className="sync-settings-view">
+        <SyncSetup host={tauriSyncSetup} onStarted={() => void store.refresh()} />
+        <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
+      </div>
+    );
   }
   return (
     <div className="sync-settings-view">
-        <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
+      <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
       <p className="sync-summary" role="status" data-state={status.state}>{syncSummary(status)}</p>
       <dl className="sync-details">
         <dt>This device</dt><dd>{status.device}</dd>
