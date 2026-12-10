@@ -224,9 +224,18 @@ export function baseSentence(base: Pick<ObjectBase, "status" | "path" | "message
   }
 }
 
-type Shaped = { kind?: string; code?: string; message?: string } | null;
+type Shaped = {
+  kind?: string;
+  code?: string;
+  message?: string;
+  property?: string;
+  expected_kind?: string;
+  given?: string;
+} | null;
 
-const SENTENCES: Record<string, string> = {
+type Sentence = string | ((error: NonNullable<Shaped>) => string);
+
+const SENTENCES: Record<string, Sentence> = {
   invalid_json: "types.json is not valid:",
   unsupported_version: "This types.json has a version this app does not support:",
   invalid_type: "This type definition is not valid:",
@@ -238,6 +247,19 @@ const SENTENCES: Record<string, string> = {
   exists: "A note with this name already exists:",
   equivalent_exists: "A note whose name differs only by capitals or accents already exists:",
   equivalent_folder_exists: "A folder whose name differs only by capitals or accents already exists:",
+  property_kind_mismatch: (error) => {
+    const sentence = error.message?.trim();
+    if (sentence) return sentence;
+    const label = (error.property ?? "")
+      .split(/[_-]+/)
+      .filter(Boolean)
+      .map((word) => word[0]!.toUpperCase() + word.slice(1))
+      .join(" ");
+    const kind = error.expected_kind ?? "value";
+    return kind === "text"
+      ? `${label || "This property"} must be text.`
+      : `${label || "This property"} must be a ${kind}.`;
+  },
 };
 
 /** A readable sentence for the core's stable codes (docs/objects.md); other errors keep their own message. */
@@ -248,8 +270,10 @@ export function objectErrorMessage(error: unknown): string {
   if (code === "read_only") return "This vault is open read-only.";
   if (code === "out_of_scope") return "This vault or folder cannot be written to from here.";
   if (code && SENTENCES[code]) {
+    const sentence = SENTENCES[code]!;
+    if (typeof sentence === "function") return sentence(shaped!);
     const message = shaped?.message?.trim();
-    return message ? `${SENTENCES[code]} ${message}` : SENTENCES[code].replace(/:$/, ".");
+    return message ? `${sentence} ${message}` : sentence.replace(/:$/, ".");
   }
   if (shaped?.message) return shaped.message;
   if (error instanceof Error) return error.message;

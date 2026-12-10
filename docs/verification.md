@@ -28,6 +28,19 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Property kinds
+
+Branch `iris/property-kinds`, user decision of December 10, 2026: a caller value
+that does not match its declared property kind is refused with
+`property_kind_mismatch`; no bytes are written. The shared check lives in
+`pkm-objects` and is used by `plan_object` (`create_object` on MCP, desktop,
+and web) and by every `set_frontmatter` batch item (the MCP property edit tool).
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-10: `pkm-objects` 3 failures (number, date, checkbox), `pkm-mcp` 2 failures (a wrong-kind `create_object` and a wrong-kind `apply_batch` both wrote the note), shared UI test 1 failure. |
+| Green after the fix | 2026-12-10: `pkm-objects --test objects` 29 passed; `pkm-vault-fs` all tests passed; `pkm-mcp` 55 passed; `packages/ui` tests 15 passed. The two MCP refusal tests compare every vault file byte for byte before and after the refused call. |
+
 ## Excalidraw drawings
 
 Branch `claude/inspiring-brown-4uek9d`; design and limits in `docs/excalidraw.md`.

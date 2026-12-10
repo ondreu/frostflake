@@ -19,8 +19,12 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
 use cap_tempfile::TempDir;
 use pkm_core::{EditError, Note, Revision};
-use pkm_objects::{ObjectTemplate, ObjectType, TypeSet, plan_object, plan_type_base};
+use pkm_objects::{
+    ObjectError, ObjectTemplate, ObjectType, PropertyKindMismatch, TypeSet, plan_object,
+    plan_type_base,
+};
 use serde::Serialize;
+use serde_json::{Map, Value as Json};
 
 use crate::{
     Vault, VaultError,
@@ -72,6 +76,16 @@ fn object_error(code: &'static str, message: impl Into<String>) -> VaultError {
         code,
         message: message.into(),
         related_path: None,
+        detail: None,
+    }
+}
+
+fn object_kind_error(error: PropertyKindMismatch) -> VaultError {
+    VaultError::Object {
+        code: error.code(),
+        message: error.to_string(),
+        related_path: None,
+        detail: Some(error),
     }
 }
 
@@ -103,6 +117,43 @@ impl Vault {
         let text = String::from_utf8(bytes)
             .map_err(|_| object_error("invalid_json", "types.json is not UTF-8 text"))?;
         TypeSet::parse(&text).map_err(|error| object_error(error.code(), error.to_string()))
+    }
+
+    /// Normalizes a frontmatter `set` against the note's declared object type,
+    /// using the same core check as `create_object`. A note without a `type`,
+    /// a vault without types, or a key the type does not declare is left to
+    /// the frontmatter writer's own rules. This runs before a batch writes.
+    pub(crate) fn checked_frontmatter(
+        &self,
+        source: &str,
+        set: &Map<String, Json>,
+    ) -> Result<Map<String, Json>, VaultError> {
+        let fields = pkm_retrieval::metadata::frontmatter(source).and_then(|block| block.value);
+        let Some(type_name) = fields
+            .as_ref()
+            .and_then(|fields| fields.get("type"))
+            .and_then(Json::as_str)
+        else {
+            return Ok(set.clone());
+        };
+        let types = match self.object_types() {
+            Ok(types) => types,
+            // No usable declarations: the frontmatter writer's own rules apply.
+            Err(_) => return Ok(set.clone()),
+        };
+        let Some(kind) = types.get(type_name) else {
+            return Ok(set.clone());
+        };
+        let mut checked = Map::new();
+        for (key, value) in set {
+            let normalized = match kind.properties.iter().find(|property| property.key == *key) {
+                Some(property) => pkm_objects::property_value(key, property.kind, value)
+                    .map_err(object_kind_error)?,
+                None => value.clone(),
+            };
+            checked.insert(key.clone(), normalized);
+        }
+        Ok(checked)
     }
 
     /// The raw text of `.frostflake/types.json` and its revision (the same
@@ -266,7 +317,10 @@ impl Vault {
             crate::typed::local_time(&now)?,
             vars,
         )
-        .map_err(|error| object_error(error.code(), error.to_string()))?;
+        .map_err(|error| match error {
+            ObjectError::PropertyKind(detail) => object_kind_error(detail),
+            other => object_error(other.code(), other.to_string()),
+        })?;
         let request = BatchRequest {
             batch_id: batch_id.to_owned(),
             items: vec![BatchItem {

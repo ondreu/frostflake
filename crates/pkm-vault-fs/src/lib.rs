@@ -13,6 +13,7 @@ use cap_std::{
     fs::{Dir, File, OpenOptions},
 };
 use pkm_core::{EditError, Note, Revision};
+use pkm_objects::PropertyKindMismatch;
 use staging::StagedFile;
 
 mod access;
@@ -176,6 +177,9 @@ pub enum VaultError {
         code: &'static str,
         message: String,
         related_path: Option<String>,
+        /// Set when the refusal is a property-kind mismatch, so hosts can
+        /// name the property, its declared kind, and the given value.
+        detail: Option<PropertyKindMismatch>,
     },
     /// A `.base` file that cannot be read as a base; the message is in words.
     InvalidBase(String),

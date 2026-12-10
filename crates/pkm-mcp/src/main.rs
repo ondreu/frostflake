@@ -2691,10 +2691,17 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
             code,
             message,
             related_path,
+            detail,
         }) => {
             let mut value = json!({"error": code, "message": message});
             if let Some(path) = related_path {
                 value["related_path"] = path.into();
+            }
+            if let Some(detail) = detail {
+                let expected_kind = detail.expected_kind();
+                value["property"] = detail.property.into();
+                value["given"] = detail.given.into();
+                value["expected_kind"] = expected_kind.into();
             }
             value
         }
@@ -4364,6 +4371,105 @@ mod tests {
 
     fn object_request(value: serde_json::Value) -> Parameters<CreateObject> {
         Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    /// A Person with one declared property of each kind.
+    fn typed_person_types(root: &std::path::Path) {
+        std::fs::create_dir_all(root.join(".frostflake")).unwrap();
+        fs_write(
+            &root.join(".frostflake/types.json"),
+            r#"{"version": 1, "types": [{
+                "name": "Person",
+                "template": "Templates/Person.md",
+                "properties": [
+                    {"key": "company", "kind": "text"},
+                    {"key": "age", "kind": "number"},
+                    {"key": "met", "kind": "date"},
+                    {"key": "active", "kind": "checkbox"},
+                    {"key": "roles", "kind": "list"}
+                ]
+            }]}"#,
+        );
+        std::fs::create_dir_all(root.join("Templates")).unwrap();
+        fs_write(&root.join("Templates/Person.md"), "# {{title}}\n");
+    }
+
+    fn vault_bytes(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(dir: &std::path::Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                if entry.file_type().unwrap().is_dir() {
+                    walk(&entry.path(), &format!("{name}/"), out);
+                } else {
+                    out.insert(name, std::fs::read(entry.path()).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, "", &mut out);
+        out
+    }
+
+    #[tokio::test]
+    async fn create_object_refuses_a_wrong_kind_without_writing_any_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        typed_person_types(root.path());
+        let before = vault_bytes(root.path());
+        let server = capture_server(root.path(), state.path(), true);
+
+        let result = server
+            .create_object(object_request(json!({
+                "type": "Person", "title": "Ada", "properties": {"age": "soon"},
+                "batch_id": "kind-create"
+            })))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        let error = result.structured_content.unwrap();
+        assert_eq!(error["error"], "property_kind_mismatch");
+        assert_eq!(error["property"], "age");
+        assert_eq!(error["expected_kind"], "number");
+        assert_eq!(error["given"], "soon");
+        assert_eq!(error["message"], "Age must be a number.");
+        assert_eq!(vault_bytes(root.path()), before);
+    }
+
+    #[tokio::test]
+    async fn apply_batch_refuses_a_property_edit_of_the_wrong_kind_without_writing_any_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        typed_person_types(root.path());
+        std::fs::create_dir_all(root.path().join("People")).unwrap();
+        let source = "---\ntype: Person\nage: 42\n---\n# Ada\n";
+        fs_write(&root.path().join("People/Ada.md"), source);
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let server = capture_server(root.path(), state.path(), true);
+        let before = vault_bytes(root.path());
+
+        let request: BatchRequest = serde_json::from_value(json!({
+            "batch_id": "kind-edit",
+            "items": [{
+                "item_id": "property",
+                "path": "People/Ada.md",
+                "operation": {
+                    "kind": "set_frontmatter",
+                    "expected_revision": revision,
+                    "set": {"age": "soon"}
+                }
+            }]
+        }))
+        .unwrap();
+        let result = server.apply_batch(Parameters(request)).await.unwrap();
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        let error = result.structured_content.unwrap();
+        assert_eq!(error["error"], "property_kind_mismatch");
+        assert_eq!(error["property"], "age");
+        assert_eq!(error["expected_kind"], "number");
+        assert_eq!(error["given"], "soon");
+        assert_eq!(error["message"], "Age must be a number.");
+        assert_eq!(vault_bytes(root.path()), before);
     }
 
     #[tokio::test]

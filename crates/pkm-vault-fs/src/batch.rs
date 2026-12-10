@@ -523,6 +523,25 @@ fn journal_name(store: &BatchStore, batch_id: &str) -> String {
 }
 
 impl Vault {
+    /// Checks every frontmatter edit in a batch against the note's declared
+    /// object type before anything is written. The normalized values replace
+    /// the caller's, so the write path needs no second copy of the rule.
+    pub(crate) fn normalize_property_kinds(
+        &self,
+        request: &mut BatchRequest,
+    ) -> Result<(), VaultError> {
+        for item in &mut request.items {
+            let BatchOperation::SetFrontmatter { set, .. } = &mut item.operation else {
+                continue;
+            };
+            let Ok(note) = self.read_note(Path::new(&item.path)) else {
+                continue;
+            };
+            *set = self.checked_frontmatter(note.source(), set)?;
+        }
+        Ok(())
+    }
+
     /// Enables batching for clients sharing the same existing state directory.
     pub fn open_with_batch_state(
         root: impl AsRef<Path>,
@@ -580,18 +599,19 @@ impl Vault {
             return Err(VaultError::InvalidBatch);
         }
         crate::audit::valid_reason(request.reason.as_deref())?;
-        let mut resolved;
         let mut typed_now = None;
-        let request = if crate::typed::has_typed(request) {
-            resolved = request.clone();
+        let mut working = if crate::typed::has_typed(request) {
             let now =
                 crate::typed::resolve_now(request.now.as_deref(), request.time_zone.as_deref())?;
+            let mut resolved = request.clone();
             self.resolve_typed(&mut resolved, &now)?;
             typed_now = Some(now);
-            &resolved
+            resolved
         } else {
-            request
+            request.clone()
         };
+        self.normalize_property_kinds(&mut working)?;
+        let request = &working;
         let planned: std::cell::RefCell<std::collections::HashMap<String, Note>> =
             Default::default();
         let mut items = Vec::with_capacity(request.items.len());
@@ -787,7 +807,7 @@ impl Vault {
 
     fn apply_batch_inner(
         &self,
-        request: BatchRequest,
+        mut request: BatchRequest,
         fingerprint: Option<&str>,
     ) -> Result<BatchResult, VaultError> {
         let store = self
@@ -805,6 +825,7 @@ impl Vault {
             return Err(VaultError::InvalidBatch);
         }
         crate::audit::valid_reason(request.reason.as_deref())?;
+        self.normalize_property_kinds(&mut request)?;
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;

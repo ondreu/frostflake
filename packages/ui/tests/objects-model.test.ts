@@ -150,6 +150,13 @@ test("the base status gets its own sentence", () => {
     "Created People/Ada Example.md. The base could not be written: disk full");
 });
 
+test("a property-kind error becomes a plain sentence", () => {
+  assert.equal(objectErrorMessage({ kind: "failed", code: "property_kind_mismatch", property: "age", expected_kind: "number", given: "soon" }),
+    "Age must be a number.");
+  assert.equal(objectErrorMessage({ kind: "failed", code: "property_kind_mismatch", message: "Age must be a number.", given: "soon" }),
+    "Age must be a number.");
+});
+
 test("the core's codes become readable sentences with the core's message", () => {
   assert.equal(objectErrorMessage({ kind: "failed", code: "invalid_type", message: "Person.properties: bad key" }),
     "This type definition is not valid: Person.properties: bad key");
