@@ -232,6 +232,9 @@ try {
   assert.equal(conventions.daily.folder, "Daily");
   assert.equal(conventions.daily.confidence, "configured");
   assert.equal(conventions.daily.date_format, "YYYY-MM-DD");
+  assert.ok(conventions.tasks.checkboxes > 0, "task counts come from the sampled notes");
+  assert.ok(conventions.read_files.includes(".obsidian/daily-notes.json"));
+  assert.ok(conventions.read_files.includes("Daily/2026-12-05.md"));
   await rm(dailyConfig);
   assert.deepEqual(await files(vault), original, "convention detection must not write to the vault");
 

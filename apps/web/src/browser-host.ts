@@ -74,6 +74,9 @@ async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
   const skipped: { path: string; reason: string }[] = [];
   const decode = (bytes: Uint8Array) =>
     new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  // Rust keeps a BOM in config text, so serde_json rejects it; do the same.
+  const decodeConfig = (bytes: Uint8Array) =>
+    new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   for (const path of DETECTION_CONFIGS) {
     const bytes = await store.readBytes(path);
     if (bytes === null) continue;
@@ -82,13 +85,16 @@ async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
       continue;
     }
     try {
-      files.push([path, decode(bytes)]);
+      files.push([path, decodeConfig(bytes)]);
     } catch {
       skipped.push({ path, reason: "unreadable: invalid utf8" });
     }
   }
   let sampled = 0;
+  // The filesystem walk skips dot entries; apply the same scope here.
+  const hidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
   for (const path of await store.list()) {
+    if (hidden(path)) continue;
     if (/\.base$/i.test(path)) {
       files.push([path, ""]);
     } else if (/\.md$/i.test(path)) {
