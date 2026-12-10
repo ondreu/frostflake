@@ -15,6 +15,7 @@ use std::{
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use pkm_core::{EditError, Revision};
+use pkm_sync::excludes::{SETTINGS_PATH, SyncRules, SyncSettings, syncable};
 
 use crate::{
     SAVE_LOCK, Vault, VaultError, audit, batch, durable, rename::rename_no_replace,
@@ -22,6 +23,8 @@ use crate::{
 };
 
 const REASON: Option<&str> = Some("sync");
+/// The vault's sync settings are hand-sized.
+const MAX_SYNC_SETTINGS: u64 = 1 << 20;
 
 /// What identifies a file's bytes without reading them: its size and
 /// modification time, and on Unix its inode and change time, on Windows its
@@ -114,10 +117,19 @@ pub struct SyncListing {
 pub(crate) struct HashCache(std::sync::Mutex<std::collections::HashMap<String, (Stamp, Revision)>>);
 
 impl Vault {
+    /// This vault's one sync rule, read from `.frostflake/sync.json`.
+    fn sync_rules(&self) -> SyncRules {
+        let bytes = self
+            .read_vault_file(SETTINGS_PATH, MAX_SYNC_SETTINGS)
+            .ok()
+            .flatten();
+        SyncRules::new(SyncSettings::parse(bytes.as_deref()))
+    }
+
     /// Every file the client may read, with its revision, sorted by path.
-    /// Files and folders whose names start with a dot (such as `.obsidian`
-    /// and staging files) are left out, as are symbolic links.
-    /// Files whose size and times match the last scan are not read again.
+    /// The shared exclude rule decides which paths sync; symbolic links are
+    /// left out. Files whose size and times match the last scan are not read
+    /// again.
     pub fn sync_list(&self) -> Result<Vec<(String, Revision)>, VaultError> {
         Ok(self.sync_scan(None)?.files)
     }
@@ -135,7 +147,8 @@ impl Vault {
         let mut seen = std::collections::HashMap::new();
         let mut oversized = Vec::new();
         let limit = max_len.unwrap_or(u64::MAX);
-        self.sync_walk(&self.root, "", &previous, &mut seen, limit, &mut oversized)?;
+        let rules = self.sync_rules();
+        self.sync_walk(&self.root, "", &previous, &mut seen, limit, &mut oversized, &rules)?;
         oversized.sort();
         let mut found: Vec<(String, Revision)> = seen
             .iter()
@@ -161,23 +174,24 @@ impl Vault {
         seen: &mut std::collections::HashMap<String, (Stamp, Revision)>,
         limit: u64,
         oversized: &mut Vec<(String, u64)>,
+        rules: &SyncRules,
     ) -> Result<(), VaultError> {
         for entry in directory.entries()? {
             let entry = entry?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            if name.starts_with('.') {
-                continue;
-            }
             let path = if prefix.is_empty() {
                 name.to_owned()
             } else {
                 format!("{prefix}/{name}")
             };
+            if !syncable(&path, rules) {
+                continue;
+            }
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 if self.access.may_enter(&path) {
-                    self.sync_walk(&entry.open_dir()?, &path, previous, seen, limit, oversized)?;
+                    self.sync_walk(&entry.open_dir()?, &path, previous, seen, limit, oversized, rules)?;
                 }
             } else if kind.is_file() && self.access.can_read(&path) {
                 let stamp = Stamp::read(directory, name)?;
@@ -207,7 +221,7 @@ impl Vault {
     /// A file's bytes, for the sync client.
     pub fn sync_read(&self, path: &str) -> Result<Vec<u8>, VaultError> {
         self.check_read(Path::new(path))?;
-        valid_sync_path(path)?;
+        self.valid_sync_path(path)?;
         let (directory, name) = self.file_location(path)?;
         Ok(load_bytes(&directory, name)?.0)
     }
@@ -257,7 +271,7 @@ impl Vault {
     /// revision again, renamed over it, and the directory synced.
     fn sync_replace(&self, path: &str, bytes: &[u8], expected: Revision) -> Result<(), VaultError> {
         self.check_write(Path::new(path))?;
-        valid_sync_path(path)?;
+        self.valid_sync_path(path)?;
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
@@ -304,7 +318,7 @@ impl Vault {
 
     fn sync_create(&self, path: &str, bytes: &[u8]) -> Result<(), VaultError> {
         self.check_write(Path::new(path))?;
-        valid_sync_path(path)?;
+        self.valid_sync_path(path)?;
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
@@ -346,7 +360,7 @@ impl Vault {
     pub fn sync_rename(&self, from: &str, to: &str, expected: Revision) -> Result<(), VaultError> {
         self.check_write(Path::new(from))?;
         self.check_write(Path::new(to))?;
-        valid_sync_path(to)?;
+        self.valid_sync_path(to)?;
         #[cfg(any(target_os = "linux", windows))]
         if self.recovery.is_some() {
             return Err(VaultError::MoveUnavailable);
@@ -466,8 +480,8 @@ impl Vault {
     }
 }
 
-/// A path sync may use: names that are UTF-8 and not hidden, all the way.
-pub(crate) fn valid_sync_path(path: &str) -> Result<(), VaultError> {
+/// A path this vault's sync rule may use, with portable names all the way.
+pub(crate) fn valid_sync_path(&self, path: &str) -> Result<(), VaultError> {
     // Windows only: a name such as `note.md:x` would write an alternate data
     // stream, and a drive-relative or UNC name would leave the vault. Other
     // platforms keep syncing such names; the sync engine decides about them.
@@ -475,11 +489,9 @@ pub(crate) fn valid_sync_path(path: &str) -> Result<(), VaultError> {
     if pkm_core::portable::check_relative_path(path).is_err() {
         return Err(VaultError::InvalidNotePath);
     }
-    let path = Path::new(path);
-    let valid = path.components().next().is_some()
-        && path.components().all(|component| {
-            matches!(component, Component::Normal(part)
-                if part.to_str().is_some_and(|part| !part.starts_with('.')))
+    let valid = syncable(path, &self.sync_rules())
+        && Path::new(path).components().all(|component| {
+            matches!(component, Component::Normal(part) if part.to_str().is_some())
         });
     if valid {
         Ok(())

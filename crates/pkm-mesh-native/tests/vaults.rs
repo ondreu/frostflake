@@ -65,7 +65,7 @@ fn sync(nodes: &mut [Node; 2]) {
     }
 }
 
-/// Every regular file under `root` (hidden folders left out), with bytes.
+/// Every regular file under `root` that the shared rule syncs, with bytes.
 fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -73,17 +73,22 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
         for entry in fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap();
             let name = entry.file_name().into_string().unwrap();
-            if name.starts_with('.') {
-                continue;
-            }
             if entry.file_type().unwrap().is_dir() {
                 stack.push(entry.path());
             } else {
                 let relative = entry.path().strip_prefix(root).unwrap().to_owned();
-                out.push((
-                    relative.to_str().unwrap().replace('\\', "/"),
-                    fs::read(entry.path()).unwrap(),
-                ));
+                let path = relative.to_str().unwrap().replace('\\', "/");
+                // The paths the shared rule leaves on each device.
+                if path == ".obsidian/workspace.json"
+                    || path == ".obsidian/workspace-mobile.json"
+                    || path == ".git/HEAD"
+                    || path == ".DS_Store"
+                    || path.contains(".pkm-staging-")
+                    || path.ends_with(".tmp")
+                {
+                    continue;
+                }
+                out.push((path, fs::read(entry.path()).unwrap()));
             }
         }
     }
@@ -143,19 +148,40 @@ fn deletions_and_concurrent_edits_on_disk_reach_both_vaults() {
 }
 
 #[test]
-fn hidden_folders_are_left_alone() {
+fn hidden_folders_sync_except_per_device_files() {
     let mut nodes = two_nodes();
-    nodes[0].put(".obsidian/workspace.json", b"{\"device\": 0}");
-    nodes[1].put(".obsidian/workspace.json", b"{\"device\": 1}");
+    nodes[0].put(".obsidian/app.json", b"{\"device\":0}");
+    nodes[0].put(".obsidian/plugins/demo/main.js", b"plugin0");
+    nodes[0].put(".trash/old.md", b"old\n");
+    nodes[0].put(".obsidian/workspace.json", b"{\"device\":0}");
+    nodes[1].put(".obsidian/workspace.json", b"{\"device\":1}");
+    nodes[0].put(".git/HEAD", b"ref: main\n");
     nodes[0].put("Note.md", b"text\n");
     sync(&mut nodes);
     assert_eq!(
+        nodes[1].get(".obsidian/app.json").unwrap(),
+        b"{\"device\":0}"
+    );
+    assert_eq!(
+        nodes[1].get(".obsidian/plugins/demo/main.js").unwrap(),
+        b"plugin0"
+    );
+    assert_eq!(nodes[1].get(".trash/old.md").unwrap(), b"old\n");
+    // Per-device files stay where they are, on both vaults.
+    assert_eq!(
         nodes[0].get(".obsidian/workspace.json").unwrap(),
-        b"{\"device\": 0}"
+        b"{\"device\":0}"
     );
     assert_eq!(
         nodes[1].get(".obsidian/workspace.json").unwrap(),
-        b"{\"device\": 1}"
+        b"{\"device\":1}"
     );
+    assert!(nodes[1].get(".git/HEAD").is_none());
     assert_eq!(nodes[1].get("Note.md").unwrap(), b"text\n");
+    // The mesh view holds the synced hidden file.
+    assert!(nodes[1]
+        .device
+        .replica
+        .view()
+        .contains_key(".obsidian/app.json"));
 }

@@ -6,16 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ids::FileId;
 
 pub use pkm_core::paths::path_key;
-
-/// Whether sync carries a path: no part of it is hidden (starts with a
-/// dot), so `.obsidian/`, `.trash/`, and `.git/` stay on each device. Every
-/// replica applies the same rule, so a browser and a native device agree.
-pub fn syncable(path: &str) -> bool {
-    !path.is_empty()
-        && path
-            .split('/')
-            .all(|part| !part.is_empty() && !part.starts_with('.'))
-}
+pub use crate::excludes::syncable;
 
 /// `Folder/Name (n).ext` for `Folder/Name.ext`.
 fn numbered(path: &str, suffix: &str) -> String {

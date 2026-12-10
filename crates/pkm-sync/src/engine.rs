@@ -18,7 +18,8 @@ use sha2::{Digest, Sha256};
 use crate::{
     BlobId, Changes, Content, EnvelopeError, FileId, Heads, KeyEpoch, KeyRing, Metadata, Push,
     PushResult, Sequenced, Source, VaultId, Version, VersionId,
-    naming::{Placed, conflict_copy, free_numbered, path_key, resolve_collisions, syncable},
+    excludes::{SETTINGS_PATH, SyncRules, SyncSettings, syncable},
+    naming::{Placed, conflict_copy, free_numbered, path_key, resolve_collisions},
     protocol::{open_content, open_metadata, seal_content, seal_metadata},
 };
 
@@ -323,15 +324,23 @@ pub fn revision_of(bytes: &[u8]) -> String {
 }
 
 impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
+    /// The rule for this vault, read from `.frostflake/sync.json`. A missing
+    /// or invalid file means the defaults, on every device alike.
+    async fn rules(&self) -> SyncRules {
+        let bytes = self.replica.read(SETTINGS_PATH).await.ok();
+        SyncRules::new(SyncSettings::parse(bytes.as_deref()))
+    }
+
     pub async fn sync(&self) -> Result<Report, SyncError> {
         let mut state = self.store.load().await?.unwrap_or_default();
         let mut report = Report::default();
+        let rules = self.rules().await;
         for _ in 0..MAX_ROUNDS {
             if let Some(pending) = state.pending.clone() {
                 self.send(&mut state, pending, &mut report).await?;
             }
-            self.pull(&mut state, &mut report).await?;
-            let changes = self.scan(&state, &mut report).await?;
+            self.pull(&mut state, &mut report, &rules).await?;
+            let changes = self.scan(&state, &mut report, &rules).await?;
             if changes.is_empty() {
                 report.converged = true;
                 return Ok(report);
@@ -424,13 +433,18 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(accepted)
     }
 
-    async fn pull(&self, state: &mut SyncState, report: &mut Report) -> Result<(), SyncError> {
-        let mut local = LocalView::new(self.local_revisions().await?);
+    async fn pull(
+        &self,
+        state: &mut SyncState,
+        report: &mut Report,
+        rules: &SyncRules,
+    ) -> Result<(), SyncError> {
+        let mut local = LocalView::new(self.local_revisions(rules).await?);
         if state.applied == 0 && state.files.is_empty() {
             // A new device starts from the heads, not the whole history.
             let heads = self.transport.heads().await?;
             for head in &heads.heads {
-                self.apply(state, head, report, &mut local).await?;
+                self.apply(state, head, report, &mut local, rules).await?;
             }
             self.applied_heads(state, &heads);
             self.settle(state, report, &mut local).await?;
@@ -447,11 +461,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         "the server's history changed again while rebuilding".into(),
                     ));
                 }
-                self.rewind(state, report, &mut local).await?;
+                self.rewind(state, report, &mut local, rules).await?;
                 continue;
             }
             for sequenced in &page.versions {
-                self.apply(state, sequenced, report, &mut local).await?;
+                self.apply(state, sequenced, report, &mut local, rules).await?;
                 state.applied = sequenced.seq;
                 state.advance(sequenced.seq, sequenced.version.version_id);
             }
@@ -494,6 +508,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state: &mut SyncState,
         report: &mut Report,
         local: &mut LocalView,
+        rules: &SyncRules,
     ) -> Result<(), SyncError> {
         report.rewound = true;
         state.pending = None;
@@ -566,7 +581,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 local.wrote(&copy, &bytes);
                 report.conflicts.push((copy, file.path.clone()));
             }
-            self.apply(state, head, report, local).await?;
+            self.apply(state, head, report, local, rules).await?;
         }
         for head in unknown {
             let metadata = open_metadata(self.keys, self.vault, &head.version)?;
@@ -579,7 +594,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     },
                 );
             }
-            self.apply(state, head, report, local).await?;
+            self.apply(state, head, report, local, rules).await?;
         }
         self.applied_heads(state, &heads);
         self.settle(state, report, local).await?;
@@ -638,7 +653,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         if file.materialized {
             return Ok(true);
         }
-        let local = self.local_revisions().await?;
+        let rules = self.rules().await;
+        let local = self.local_revisions(&rules).await?;
         if let Some(current) = local.get(path) {
             if *current == file.revision {
                 if let Some(file) = state.files.get_mut(&id) {
@@ -771,15 +787,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         sequenced: &Sequenced,
         report: &mut Report,
         local: &mut LocalView,
+        rules: &SyncRules,
     ) -> Result<(), SyncError> {
         let files_before = state.files.clone();
         let report_before = report.clone();
-        match self.apply_once(state, sequenced, report, local).await {
+        match self.apply_once(state, sequenced, report, local, rules).await {
             Err(SyncError::Replica(_)) => {
                 state.files = files_before;
                 *report = report_before;
-                *local = LocalView::new(self.local_revisions().await?);
-                self.apply_once(state, sequenced, report, local).await
+                *local = LocalView::new(self.local_revisions(rules).await?);
+                self.apply_once(state, sequenced, report, local, rules).await
             }
             result => result,
         }
@@ -806,6 +823,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         sequenced: &Sequenced,
         report: &mut Report,
         local: &mut LocalView,
+        rules: &SyncRules,
     ) -> Result<(), SyncError> {
         let version = &sequenced.version;
         let known = state.files.get(&version.file_id).cloned();
@@ -816,7 +834,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             return Ok(()); // Our own push, coming back.
         }
         let metadata = open_metadata(self.keys, self.vault, version)?;
-        if !syncable(&metadata.path) {
+        if !syncable(&metadata.path, rules) {
             // A hidden path, pushed by an older device that carried them:
             // this device keeps its own hidden files and ignores it.
             return Ok(());
@@ -1096,13 +1114,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         })
     }
 
-    async fn local_revisions(&self) -> Result<BTreeMap<String, String>, SyncError> {
+    async fn local_revisions(&self, rules: &SyncRules) -> Result<BTreeMap<String, String>, SyncError> {
         Ok(self
             .replica
             .list()
             .await?
             .into_iter()
-            .filter(|(path, _)| syncable(path))
+            .filter(|(path, _)| syncable(path, rules))
             .collect())
     }
 
@@ -1111,8 +1129,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     }
 
     /// Local changes against the synced state, one version each.
-    async fn scan(&self, state: &SyncState, report: &mut Report) -> Result<Vec<Change>, SyncError> {
-        let local = self.local_revisions().await?;
+    async fn scan(
+        &self,
+        state: &SyncState,
+        report: &mut Report,
+        rules: &SyncRules,
+    ) -> Result<Vec<Change>, SyncError> {
+        let local = self.local_revisions(rules).await?;
         let oversized: BTreeSet<String> = self.replica.oversized().await?.into_iter().collect();
         report.skipped = oversized.iter().cloned().collect();
         let mut claimed: BTreeSet<&str> = BTreeSet::new();
@@ -1120,7 +1143,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let mut missing = Vec::new();
         // A path claimed by two live files belongs to the one created first.
         let mut owners: BTreeMap<String, (u64, FileId)> = BTreeMap::new();
-        for (id, file) in state.files.iter().filter(|(_, file)| !file.deleted) {
+        for (id, file) in state.files.iter().filter(|(_, file)| {
+                !file.deleted && syncable(&file.path, rules)
+            }) {
             let entry = owners
                 .entry(path_key(&file.path))
                 .or_insert((file.created, *id));
@@ -1128,7 +1153,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 *entry = (file.created, *id);
             }
         }
-        for (id, file) in state.files.iter().filter(|(_, file)| !file.deleted) {
+        for (id, file) in state.files.iter().filter(|(_, file)| {
+                !file.deleted && syncable(&file.path, rules)
+            }) {
             if owners.get(&path_key(&file.path)) != Some(&(file.created, *id)) {
                 missing.push((*id, file));
                 continue;

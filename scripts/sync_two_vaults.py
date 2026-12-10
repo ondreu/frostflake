@@ -8,8 +8,10 @@ Needs `pkm-sync-server` and `pkm-sync-client` in the given directory. The
 script creates a server state, a vault, two devices, and two synthetic
 vaults, and checks: the first device's files arrive byte for byte (notes
 with BOM, CRLF, frontmatter, and accents in names and text; a note that is
-not UTF-8; an image; a PDF larger than one blob), hidden folders stay
-untouched and are not copied, edits to different paragraphs merge on both
+not UTF-8; an image; a PDF larger than one blob), the default exclude list
+keeps Obsidian workspace files, .git, OS junk, staging and temp names on
+their own devices while other hidden folders sync, edits to different
+paragraphs merge on both
 sides, overlapping edits keep a conflict copy, an attachment edited on both
 sides keeps a conflict copy instead of merging, a file over a device's
 size limit stays on it and is reported, renames and deletes follow,
@@ -36,12 +38,23 @@ PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
 PDF = b"%PDF-1.7\n" + bytes((i * 7) % 251 for i in range(5 * 1024 * 1024))
 
 
+TYPES = ".frostflake/types.json"
+NEVER_SYNC = {
+    ".obsidian/workspace-mobile.json",
+    ".git/HEAD",
+    ".DS_Store",
+    "Notes/.pkm-staging-0.tmp",
+    "Notes/draft.tmp",
+    "Private/secret.md",
+}
+
+
 def notes(vault):
-    """Every synced file: regular files outside hidden folders."""
+    """Every regular file except the paths the shared rule keeps local."""
     found = {}
     for path in sorted(vault.rglob("*")):
         relative = path.relative_to(vault)
-        if any(part.startswith(".") for part in relative.parts) or not path.is_file():
+        if str(relative) in NEVER_SYNC or not path.is_file():
             continue
         found[str(relative)] = path.read_bytes()
     return found
@@ -84,24 +97,62 @@ def main(directory):
 
         laptop, desktop = devices["Laptop"][0], devices["Desktop"][0]
         try:
-            # 1. The laptop's files arrive byte for byte; hidden ones stay put.
+            # 1. The laptop's files arrive byte for byte; default excludes stay put.
             (laptop / "Daily").mkdir()
             (laptop / "Research").mkdir()
-            (laptop / ".obsidian").mkdir()
+            (laptop / "Notes").mkdir()
+            (laptop / ".obsidian/plugins/demo").mkdir(parents=True)
+            (laptop / ".trash").mkdir()
+            (laptop / ".git").mkdir()
+            (laptop / ".frostflake").mkdir()
             (laptop / DAILY).write_bytes(DAILY_TEXT.encode())
             (laptop / RESEARCH).write_bytes(RESEARCH_TEXT.encode())
-            (laptop / ".obsidian/workspace.md").write_bytes(b"hidden")
+            (laptop / ".obsidian/app.json").write_bytes(b'{"theme":"dark"}')
+            (laptop / ".obsidian/plugins/demo/main.js").write_bytes(b"plugin();\n")
+            (laptop / ".trash/old.md").write_bytes(b"old note\n")
+            (laptop / TYPES).write_bytes(b'{"version":1,"types":[]}')
+            excluded = {
+                ".obsidian/workspace-mobile.json": b'{"mobile":true}',
+                ".git/HEAD": b"ref: refs/heads/main\n",
+                ".DS_Store": b"junk",
+                "Notes/.pkm-staging-0.tmp": b"leftover",
+                "Notes/draft.tmp": b"temp",
+            }
+            for name, data in excluded.items():
+                (laptop / name).write_bytes(data)
             (laptop / "Research/latin1.md").write_bytes(b"caf\xe9\n")
             (laptop / "Research/pump.png").write_bytes(PNG)
             (laptop / "Research/manual.pdf").write_bytes(PDF)
-            assert sync("Laptop")["pushed"] == 5
-            assert sync("Desktop")["pulled"] == 5
-            assert notes(desktop) == notes(laptop) == {
-                DAILY: DAILY_TEXT.encode(), RESEARCH: RESEARCH_TEXT.encode(),
-                "Research/latin1.md": b"caf\xe9\n", "Research/pump.png": PNG,
-                "Research/manual.pdf": PDF}
-            assert (laptop / ".obsidian/workspace.md").read_bytes() == b"hidden"
-            assert not (desktop / ".obsidian").exists()
+            assert sync("Laptop")["pushed"] == 9
+            assert sync("Desktop")["pulled"] == 9
+            assert notes(desktop) == notes(laptop)
+            for name, data in excluded.items():
+                assert (laptop / name).read_bytes() == data
+                assert not (desktop / name).exists(), name
+            assert (desktop / ".obsidian/app.json").read_bytes() == b'{"theme":"dark"}'
+            assert (desktop / TYPES).read_bytes() == b'{"version":1,"types":[]}'
+
+            # 1b. Vault settings sync too; an exclude hides a path and an
+            # include brings back a default exclusion. Existing files stay.
+            settings = {
+                "sync_obsidian": False,
+                "sync_obsidian_plugins": True,
+                "sync_trash": False,
+                "exclude": ["Private/"],
+                "include": [".obsidian/workspace.json"],
+            }
+            settings_bytes = json.dumps(settings).encode()
+            (laptop / ".frostflake/sync.json").write_bytes(settings_bytes)
+            (laptop / ".obsidian/workspace.json").write_bytes(b'{"device":"laptop"}')
+            (laptop / "Private").mkdir()
+            (laptop / "Private/secret.md").write_bytes(b"private\n")
+            assert sync("Laptop")["pushed"] == 2
+            sync("Desktop")  # the new rule takes effect on the next round
+            assert sync("Desktop")["pulled"] == 2
+            assert (desktop / ".frostflake/sync.json").read_bytes() == settings_bytes
+            assert (desktop / ".obsidian/workspace.json").read_bytes() == b'{"device":"laptop"}'
+            assert not (desktop / "Private").exists()
+            assert (desktop / "Research/latin1.md").exists()
 
             # 2. Edits to different paragraphs merge on both devices.
             (laptop / DAILY).write_bytes(DAILY_TEXT.replace("pump", "valve").encode())
@@ -182,14 +233,15 @@ def main(directory):
 
             # No staging leftovers in either vault.
             for vault in (laptop, desktop):
-                leftovers = [p for p in vault.rglob(".pkm-staging*")]
+                leftovers = [p for p in vault.rglob(".pkm-staging*")
+                             if p.relative_to(vault).as_posix() != "Notes/.pkm-staging-0.tmp"]
                 assert not leftovers, leftovers
         finally:
             server.terminate()
             server.wait(timeout=30)
-    print(f"Two-vault sync passed: bytes, attachments, hidden files untouched, merge, "
-          f"conflict copies for a note and an attachment, rename, "
-          f"delete, latency {latency:.2f} s")
+    print(f"Two-vault sync passed: bytes, attachments, hidden folders and settings, "
+          f"exclude and include rules, merge, conflict copies for a note and an "
+          f"attachment, rename, delete, latency {latency:.2f} s")
 
 
 if __name__ == "__main__":

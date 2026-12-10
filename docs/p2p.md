@@ -259,8 +259,9 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   (`crates/pkm-mesh-native/tests/vaults.rs`): byte-exact notes (BOM, front
   matter, CRLF, no final newline) and binary attachments, an edit in the
   middle leaving every other byte alone, deletions, concurrent edits that
-  merge, overlapping edits that leave a conflict copy file, and hidden
-  folders (`.obsidian`) untouched.
+  merge, overlapping edits that leave a conflict copy file, hidden folders
+  that sync (`.obsidian/app.json`), and per-device hidden files that do not
+  (`.obsidian/workspace.json`), by the shared exclude rule in `pkm-sync`.
 - `pkm_mesh_native::state::MeshState` keeps a device in a private state
   folder outside the vault: `device.key` (created once, 0600 in a 0700
   folder on Unix), `mesh.log` (records appended and synced before anything
