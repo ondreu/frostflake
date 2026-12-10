@@ -3,7 +3,6 @@
 //! preceding-word rule, block comments, and the byte edits that add, edit,
 //! and remove them. Ranges are UTF-8 bytes.
 
-
 use pkm_core::comments::{
     Comment, CommentKind, add_comment, comments, edit_comment_text, remove_comment,
 };
