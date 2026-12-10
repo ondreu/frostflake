@@ -113,8 +113,13 @@ export type Core = {
   syntax(source: string, start?: number, end?: number, maxBytes?: number): SyntaxResult;
   /** The note's properties, typed and in source order. */
   properties(source: string): Properties;
-  /** One byte patch for a property edit, or null when nothing changes; throws `{code}`. */
-  planPropertyEdit(source: string, edit: PropertyEdit): Patch | null;
+  /**
+   * One byte patch for a property edit, or null when nothing changes. The
+   * optional types text is the vault's `.frostflake/types.json`; the core
+   * checks declared property kinds before planning. Throws
+   * `{kind: "failed", code, message}`.
+   */
+  planPropertyEdit(source: string, edit: PropertyEdit, typesJson?: string | null): Patch | null;
   /**
    * The tasks of one note under a global filter tag (matched exactly; null
    * for every checkbox). Throws `{code}`.
@@ -323,11 +328,19 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw new Error("The note is not valid UTF-8.");
       return JSON.parse(new TextDecoder().decode(result())) as Properties;
     },
-    planPropertyEdit(source, edit) {
-      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];
+    planPropertyEdit(source, edit, typesJson) {
+      const request = typesJson ? { ...edit, types: typesJson } : edit;
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
       const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_frontmatter_edit(sp, sl, rp, rl));
       const output = JSON.parse(new TextDecoder().decode(result()));
-      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
+      if (status !== 0) throw {
+        kind: "failed",
+        code: output?.code ?? "invalid_request",
+        message: output?.message ?? "The property edit could not be planned.",
+        property: output?.property,
+        expected_kind: output?.expected_kind,
+        given: output?.given,
+      };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
     listTasks(source, globalFilter) {

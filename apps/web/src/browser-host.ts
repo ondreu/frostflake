@@ -432,7 +432,9 @@ export function browserHost(
       return core.planTableCellEdit(source, unit.start, unit.end, row, column, value);
     },
     async planPropertyEdit(source, edit) {
-      return core.planPropertyEdit(source, edit);
+      // The core checks declared kinds against this vault's types text before
+      // it plans a patch; the shared UI calls this same host method on both apps.
+      return core.planPropertyEdit(source, edit, await typesText(store));
     },
     async listTasks(filter) {
       // Every note the browser stores outside hidden folders, read as text;

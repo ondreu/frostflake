@@ -200,8 +200,10 @@ export interface NoteHost {
   properties(source: string): Promise<Properties>;
   /**
    * The byte patch for a property edit, planned by the shared core with the
-   * same rules as MCP's `set_frontmatter`; null when nothing changes.
-   * Throws `{code}`.
+   * same rules as MCP's `set_frontmatter` and the note's declared property
+   * kinds; null when nothing changes. Hosts read the vault's types text, so
+   * callers pass only the source and edit. Throws `{kind, code, message}`;
+   * a kind mismatch's message names the property and its declared kind.
    */
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
   /** Every task in the notes this app may read, found by the shared core. Hosts without tasks leave it out, and the Tasks view is hidden. */

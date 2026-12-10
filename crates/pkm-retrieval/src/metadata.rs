@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use pkm_objects::{PropertyKindMismatch, TypeSet, property_value};
 use pkm_syntax::front;
 use pkm_syntax::parsed::with_parsed;
 use pkm_syntax::query::{LinkKind as QueryLinkKind, LinkQuery};
@@ -1224,6 +1225,82 @@ pub struct FrontmatterEdit {
     pub replacement: String,
 }
 
+/// A refusal from the property-edit planner. The code is stable across MCP,
+/// desktop, and web; a kind mismatch also carries the property, its declared
+/// kind, and the caller's value, and `message` is the sentence every app shows.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PropertyEditError {
+    pub code: &'static str,
+    pub message: String,
+    pub detail: Option<PropertyKindMismatch>,
+}
+
+impl PropertyEditError {
+    fn simple(code: &'static str) -> Self {
+        let message = match code {
+            "invalid_request" => "The property edit could not be read.",
+            "invalid_frontmatter" => {
+                "The properties can't be read, so nothing was changed. Fix them in the Source view."
+            }
+            "duplicate_key" => {
+                "This property appears twice, so nothing was changed. Fix it in the Source view."
+            }
+            "invalid_key" => {
+                "A property name can't be empty, start or end with a space, or span lines."
+            }
+            "unrepresentable" => {
+                "This value can't be stored as a property, so nothing was changed."
+            }
+            _ => "The property edit could not be planned.",
+        };
+        Self {
+            code,
+            message: message.to_owned(),
+            detail: None,
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The stable code and, for a mismatch, the sentence and its fields as
+    /// JSON. Other refusals keep the old `{code}` shape.
+    pub fn json(&self) -> String {
+        match &self.detail {
+            None => serde_json::json!({ "code": self.code }).to_string(),
+            Some(detail) => serde_json::json!({
+                "code": self.code,
+                "message": &self.message,
+                "property": &detail.property,
+                "expected_kind": detail.expected_kind(),
+                "given": &detail.given,
+            })
+            .to_string(),
+        }
+    }
+}
+
+impl From<&'static str> for PropertyEditError {
+    fn from(code: &'static str) -> Self {
+        Self::simple(code)
+    }
+}
+
+impl From<PropertyKindMismatch> for PropertyEditError {
+    fn from(detail: PropertyKindMismatch) -> Self {
+        Self {
+            code: detail.code(),
+            message: detail.to_string(),
+            detail: Some(detail),
+        }
+    }
+}
+
 const YAML_WORDS: &[&str] = &[
     "true", "false", "null", "yes", "no", "on", "off", "y", "n", "~",
 ];
@@ -1484,32 +1561,95 @@ fn ordered_error(ordered: &Option<Vec<Value>>) -> Option<String> {
 /// the one byte patch `{"start_byte", "end_byte", "replacement"}` that
 /// [`edit_frontmatter`] gives, or `null` when nothing changes. The same
 /// rules as MCP's `set_frontmatter`; errors are its codes, plus
-/// `invalid_request` for malformed JSON.
+/// `invalid_request` for malformed JSON. Use
+/// [`frontmatter_edit_json_with_types`] to check the note's declared kinds.
 pub fn frontmatter_edit_json(source: &str, request: &str) -> Result<String, &'static str> {
-    let request: Value = serde_json::from_str(request).map_err(|_| "invalid_request")?;
+    frontmatter_edit_json_with_types(source, request, None).map_err(|error| error.code())
+}
+
+/// Normalizes `set` against the note's declared object type, read from its
+/// `type` field and the vault's `.frostflake/types.json` text. Missing,
+/// unusable, or undeclared definitions leave the values to the frontmatter
+/// writer's own rules, as for batch writes. A mismatch is returned before an
+/// edit is planned, using the same `pkm_objects` value rule as object creation.
+fn checked_set(
+    source: &str,
+    set: &Map<String, Value>,
+    types_json: Option<&str>,
+) -> Result<Map<String, Value>, PropertyKindMismatch> {
+    let Some(types_json) = types_json else {
+        return Ok(set.clone());
+    };
+    let Ok(types) = TypeSet::parse(types_json) else {
+        return Ok(set.clone());
+    };
+    let Some(type_name) = frontmatter(source)
+        .and_then(|block| block.value)
+        .and_then(|fields| {
+            fields
+                .get("type")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+    else {
+        return Ok(set.clone());
+    };
+    let Some(kind) = types.get(&type_name) else {
+        return Ok(set.clone());
+    };
+    let mut checked = Map::new();
+    for (key, value) in set {
+        let normalized = match kind.properties.iter().find(|property| property.key == *key) {
+            Some(property) => property_value(key, property.kind, value)?,
+            None => value.clone(),
+        };
+        checked.insert(key.clone(), normalized);
+    }
+    Ok(checked)
+}
+
+/// As [`frontmatter_edit_json`], with the vault's `.frostflake/types.json`
+/// text. A declared value of the wrong kind fails with `property_kind_mismatch`
+/// and the readable sentence before any byte patch exists. The text may also
+/// be passed by the caller as the request's `types` field.
+pub fn frontmatter_edit_json_with_types(
+    source: &str,
+    request: &str,
+    types_json: Option<&str>,
+) -> Result<String, PropertyEditError> {
+    let request: Value =
+        serde_json::from_str(request).map_err(|_| PropertyEditError::simple("invalid_request"))?;
     let empty = Map::new();
     let set = match request.get("set") {
         None => &empty,
         Some(Value::Object(set)) => set,
-        Some(_) => return Err("invalid_request"),
+        Some(_) => return Err(PropertyEditError::simple("invalid_request")),
     };
     let remove = match request.get("remove") {
         None => Vec::new(),
         Some(Value::Array(keys)) => keys
             .iter()
-            .map(|key| key.as_str().map(str::to_owned).ok_or("invalid_request"))
+            .map(|key| {
+                key.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| PropertyEditError::simple("invalid_request"))
+            })
             .collect::<Result<Vec<_>, _>>()?,
-        Some(_) => return Err("invalid_request"),
+        Some(_) => return Err(PropertyEditError::simple("invalid_request")),
     };
-    Ok(match edit_frontmatter(source, set, &remove)? {
-        None => "null".to_owned(),
-        Some(edit) => serde_json::json!({
-            "start_byte": edit.start_byte,
-            "end_byte": edit.end_byte,
-            "replacement": edit.replacement,
-        })
-        .to_string(),
-    })
+    let types = types_json.or_else(|| request.get("types").and_then(Value::as_str));
+    let set = checked_set(source, set, types)?;
+    Ok(
+        match edit_frontmatter(source, &set, &remove).map_err(PropertyEditError::simple)? {
+            None => "null".to_owned(),
+            Some(edit) => serde_json::json!({
+                "start_byte": edit.start_byte,
+                "end_byte": edit.end_byte,
+                "replacement": edit.replacement,
+            })
+            .to_string(),
+        },
+    )
 }
 
 #[cfg(test)]
