@@ -124,13 +124,49 @@ try {
   assert.equal(await page.locator(".phone-list").count(), 1, "the phone shell starts on the list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
 
-  // The dock: Home, Tasks (the web host lists tasks), and Agent; Inbox and
-  // Daily are not in the phone dock yet.
+  // The dock: Home, Inbox, Tasks, Daily, and Agent, in that order (the web
+  // host lists tasks and daily notes, and the inbox is on by default).
   const dock = page.getByRole("navigation", { name: "Main" });
-  // The Tasks item gains its open-task count once the tasks load, so the
-  // labels are compared without it.
-  assert.deepEqual((await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, "")),
-    ["Home", "Tasks", "Agent"]);
+  // Inbox and Tasks gain their counts once the notes load, so the labels are
+  // compared without them.
+  const dockLabels = async () => (await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, ""));
+  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Tasks", "Daily", "Agent"]);
+  const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
+  const inboxCount = await badge("Inbox");
+  assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
+  assert.ok(await badge("Tasks") > 0, "the Tasks badge counts open tasks");
+  assert.equal(await dock.getByRole("button", { name: /^Daily/ }).locator("em.badge").count(), 0, "Daily has no badge");
+  assert.equal(await page.locator(".phone-list .inbox-open, .phone-list .daily-open, .phone-list .tasks-open").evaluateAll(
+    (rows) => rows.filter((row) => getComputedStyle(row).display !== "none").length), 0, "Home leaves Inbox, Tasks and Daily to the dock");
+
+  // Inbox: the captures the badge counts, as the desktop view lists them.
+  await dock.getByRole("button", { name: /^Inbox/ }).click();
+  assert.equal(await dock.getByRole("button", { name: /^Inbox/ }).getAttribute("aria-current"), "page");
+  await page.locator(".phone-tab .inbox-view").waitFor();
+  await page.locator(".phone-tab .inbox-row").first().waitFor();
+  assert.equal(await page.locator(".phone-tab .inbox-row").count(), inboxCount);
+
+  // Daily: today's note, created on the first visit, in one file.
+  const today = await page.evaluate(() => {
+    const date = new Date();
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  });
+  const todayPath = `Daily/${today}.md`;
+  await dock.getByRole("button", { name: /^Daily/ }).click();
+  assert.equal(await dock.getByRole("button", { name: /^Daily/ }).getAttribute("aria-current"), "page");
+  const day = page.locator(`.phone-tab .daily-editor[data-date="${today}"]`);
+  await day.waitFor();
+  assert.equal(await day.getAttribute("data-path"), todayPath);
+  assert.equal((await bytes(page, todayPath)).length, 0, "today's note exists, empty, in the store");
+  assert.equal(await page.evaluate(async (today) => (await window.pkmSpike.store.list()).filter((path) => path.includes(today)).length, today), 1);
+  assert.equal(await page.getByRole("group", { name: "Day" }).count(), 1, "the header has previous, Today, next");
+  await page.screenshot({ path: join(outDir, "phone-daily.png") });
+  // Typing saves, and the phone shows the status in the view.
+  await day.getByRole("button", { name: "Add text" }).click();
+  await page.getByLabel("Edit Markdown").pressSequentially("Phone note");
+  await page.getByLabel("Edit Markdown").press("Escape");
+  await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
+  await page.locator(".daily-status").getByText("Saved.").waitFor();
   await dock.getByRole("button", { name: "Agent" }).click();
   await page.getByText("Agents connect over MCP (coming)").waitFor();
   assert.equal(await dock.getByRole("button", { name: "Agent" }).getAttribute("aria-current"), "page");

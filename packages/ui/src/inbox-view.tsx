@@ -115,22 +115,41 @@ function Created({ value, relative }: { value: string; relative: boolean }) {
   return <span className="inbox-created"><time dateTime={value} title={value}>{day ? relativeDate(day, new Date()) : value}</time></span>;
 }
 
-/** The sidebar's Inbox row, with the unprocessed count; hidden when the inbox is off. */
-export function InboxNav({ host, refresh, current, onOpen }: {
+/** What the inbox looks like from outside the view: switched on, and how many captures wait (null until the first load). */
+export type InboxStatus = { enabled: boolean; count: number | null };
+
+/**
+ * Loads the captures once for the sidebar row and the phone dock's badge, and
+ * reports the count. It renders nothing; mount it where the settings are
+ * readable (the shell's `probe` slot). The view loads its own list.
+ */
+export function InboxProbe({ host, refresh, onChange }: {
   host: NoteHost;
   refresh: number;
+  onChange: (status: InboxStatus) => void;
+}) {
+  const { settings } = useSettings();
+  const inbox = useInboxNotes(host, refresh, settings.inboxEnabled);
+  const count = inbox.groups ? inbox.count : null;
+  useEffect(() => { onChange({ enabled: settings.inboxEnabled, count }); }, [onChange, settings.inboxEnabled, count]);
+  return null;
+}
+
+/** The sidebar's Inbox row, with the unprocessed count; hidden when the inbox is off. */
+export function InboxNav({ count, current, onOpen }: {
+  /** The unprocessed count from `InboxProbe`; null until it is known. */
+  count: number | null;
   current: boolean;
   onOpen: () => void;
 }) {
   const { settings } = useSettings();
-  const inbox = useInboxNotes(host, refresh, settings.inboxEnabled);
   if (!settings.inboxEnabled) return null;
   return (
     <button type="button" className="row inbox-open" aria-current={current}
-      aria-label={inbox.groups ? `Inbox, ${inbox.count} unprocessed` : "Inbox"}
+      aria-label={count !== null ? `Inbox, ${count} unprocessed` : "Inbox"}
       onClick={onOpen}>
       <Icon name="inbox" /><span>Inbox</span>
-      {inbox.groups && <em className="count" aria-hidden="true">{inbox.count}</em>}
+      {count !== null && <em className="count" aria-hidden="true">{count}</em>}
     </button>
   );
 }

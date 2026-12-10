@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
+import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
 
@@ -30,6 +31,16 @@ export type Settings = {
   inboxProcessing: ProcessingMode;
   /** The folder a moved capture goes to (used only for the move mode). */
   inboxFolder: string;
+  /** The folder daily notes live in ("" is the vault root). */
+  dailyFolder: string;
+  /** The daily note's path format: YYYY, MM, DD, ddd, dddd, MMM, MMMM, and `/` for folders. */
+  dailyFormat: string;
+  /** A template note's path; empty means a new daily note starts empty. */
+  dailyTemplate: string;
+  /** Show every daily note in one column (the outliner) instead of one day. */
+  dailyOutliner: boolean;
+  /** Copy the last daily note's unfinished tasks into a new one. */
+  dailyCarryOver: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -38,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
   inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
+  ...DEFAULT_DAILY_APP_SETTINGS,
 };
 
 const KEY = "pkm-settings";
@@ -126,7 +138,7 @@ export function SettingsProvider({ children, sections = [], defaults = {} }: {
 }
 
 
-function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+export function Row({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <div className="set-row">
       <div className="txt"><b>{title}</b><span>{hint}</span></div>
@@ -148,7 +160,7 @@ function Choice<T extends string | number>({ label, value, options, onChange }: 
   );
 }
 
-function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+export function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
     <button type="button" role="switch" className="toggle" aria-checked={on} aria-label={label}
       onClick={() => onChange(!on)}><i aria-hidden="true" /></button>

@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  DEFAULT_DAILY_APP_SETTINGS, addDays, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel,
+  isDay, mergeDailyPage, shortDayLabel, todayString, wordCount,
+} from "../src/daily-model.ts";
+
+test("today is the local calendar day, not the UTC day", () => {
+  // Late evening local time: the UTC day may already be the next one.
+  assert.equal(todayString(new Date(2026, 11, 10, 23, 59, 30)), "2026-12-10");
+  assert.equal(todayString(new Date(2026, 0, 1, 0, 0, 1)), "2026-01-01");
+  assert.equal(todayString(new Date(2027, 1, 9)), "2027-02-09");
+});
+
+test("adding days crosses month, year, and leap-day boundaries", () => {
+  assert.equal(addDays("2026-12-10", 1), "2026-12-11");
+  assert.equal(addDays("2026-12-31", 1), "2027-01-01");
+  assert.equal(addDays("2027-01-01", -1), "2026-12-31");
+  assert.equal(addDays("2028-02-28", 1), "2028-02-29");
+  assert.equal(addDays("2026-02-28", 1), "2026-03-01");
+  assert.equal(addDays("2026-03-01", -1), "2026-02-28");
+  assert.equal(addDays("2026-12-10", 0), "2026-12-10");
+  assert.equal(addDays("2026-12-10", 30), "2027-01-09");
+});
+
+test("a string that is not a real day is refused", () => {
+  assert.equal(isDay("2026-12-10"), true);
+  assert.equal(isDay("2026-02-30"), false);
+  assert.equal(isDay("2026-13-01"), false);
+  assert.equal(isDay("2026-1-1"), false);
+  assert.equal(isDay("yesterday"), false);
+  assert.equal(addDays("2026-02-30", 1), null);
+  assert.equal(addDays("nope", 1), null);
+});
+
+test("the label spells out the weekday, month, and year", () => {
+  assert.equal(dayLabel("2026-12-10"), "Thursday, December 10, 2026");
+  assert.equal(dayLabel("2026-01-01"), "Thursday, January 1, 2026");
+  assert.equal(dayLabel("2028-02-29"), "Tuesday, February 29, 2028");
+  assert.equal(dayLabel("not a day"), "not a day");
+  assert.equal(shortDayLabel("2026-12-09"), "Dec 9");
+  assert.equal(shortDayLabel("2026-03-31"), "Mar 31");
+});
+
+test("the kicker names yesterday, today, and tomorrow", () => {
+  assert.equal(dayKicker("2026-12-10", "2026-12-10"), "Today");
+  assert.equal(dayKicker("2026-12-09", "2026-12-10"), "Yesterday");
+  assert.equal(dayKicker("2026-12-11", "2026-12-10"), "Tomorrow");
+  assert.equal(dayKicker("2026-12-01", "2026-12-10"), "Daily note");
+});
+
+test("the app's settings map to the core's: trimmed, an empty template is none", () => {
+  assert.deepEqual(dailySettings(DEFAULT_DAILY_APP_SETTINGS),
+    { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false });
+  assert.deepEqual(
+    dailySettings({ dailyFolder: " Journal/Days ", dailyFormat: "YYYY/MM/DD ", dailyTemplate: " Templates/Day.md ", dailyOutliner: true, dailyCarryOver: true }),
+    { folder: "Journal/Days", format: "YYYY/MM/DD", template: "Templates/Day.md", carryOver: true });
+  assert.equal(dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, dailyTemplate: "   " }).template, null);
+  // The outliner switch is a view choice; it does not change the core's settings.
+  assert.equal(
+    dailySettingsKey(dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, dailyOutliner: true })),
+    dailySettingsKey(dailySettings(DEFAULT_DAILY_APP_SETTINGS)));
+  assert.notEqual(
+    dailySettingsKey(dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, dailyFolder: "Journal" })),
+    dailySettingsKey(dailySettings(DEFAULT_DAILY_APP_SETTINGS)));
+});
+
+test("paging merges newest first and drops repeats", () => {
+  const entry = (date: string, path = `Daily/${date}.md`) => ({ date, path });
+  const first = [entry("2026-12-10"), entry("2026-12-09")];
+  const second = [entry("2026-12-09"), entry("2026-12-08"), entry("2026-12-07")];
+  assert.deepEqual(mergeDailyPage(first, second).map((item) => item.date),
+    ["2026-12-10", "2026-12-09", "2026-12-08", "2026-12-07"]);
+  assert.deepEqual(mergeDailyPage([], first), first);
+  // A page that arrives out of order is placed by date.
+  assert.deepEqual(mergeDailyPage([entry("2026-12-05")], [entry("2026-12-10")]).map((item) => item.date),
+    ["2026-12-10", "2026-12-05"]);
+  // Two notes of one day (different paths) both stay, in path order, newest path first.
+  assert.deepEqual(
+    mergeDailyPage([entry("2026-12-09", "Daily/a/2026-12-09.md")], [entry("2026-12-09", "Daily/b/2026-12-09.md")]).map((item) => item.path),
+    ["Daily/b/2026-12-09.md", "Daily/a/2026-12-09.md"]);
+  // The inputs are not changed.
+  assert.equal(first.length, 2);
+});
+
+test("host error codes become readable sentences", () => {
+  const failed = (code: string, message: string) => ({ kind: "failed", code, message });
+  assert.match(dailyErrorMessage(failed("invalid_settings", "The format has no day.")), /^The daily notes settings are not valid\. The format has no day\. .*Settings → Daily notes/);
+  assert.match(dailyErrorMessage(failed("template_missing", "The template note T.md is not in this vault.")), /T\.md is not in this vault\. Change the template/);
+  assert.match(dailyErrorMessage(failed("template_folder_missing", "The template folder X is not in this vault.")), /template folder X/);
+  assert.match(dailyErrorMessage(failed("invalid_date", "Day 2026-02-30 does not exist.")), /^That is not a day/);
+  assert.equal(dailyErrorMessage(failed("storage_failed", "The disk is full.")), "The disk is full.");
+  // The web core's listing throws a bare {code, message}.
+  assert.match(dailyErrorMessage({ code: "invalid_settings", message: "Letter Q is not a date part." }), /^The daily notes settings are not valid\. Letter Q/);
+  assert.equal(dailyErrorMessage(new Error("boom")), "boom");
+  assert.equal(dailyErrorMessage("text"), "text");
+});
+
+test("words are counted across lines", () => {
+  assert.equal(wordCount("# Day\n\nOne two\nthree"), 5);
+  assert.equal(wordCount(""), 0);
+});

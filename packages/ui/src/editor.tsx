@@ -4,6 +4,8 @@ import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
 import { ContextPanel } from "./context-panel";
+import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
+import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { Explorer } from "./explorer";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
 import { isSheet } from "./grid";
@@ -12,7 +14,7 @@ import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { DrawingView } from "./excalidraw-view";
 import { Icon } from "./icons";
-import { InboxDetails, InboxNav, InboxSummary, InboxView } from "./inbox-view";
+import { InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
 import { MobileSearch, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
@@ -49,7 +51,7 @@ export type EditorProps = {
   panels?: (context: PanelContext) => ReactNode;
   /** More full-screen context views for the phone shell (desktop context panels stay as they are). */
   mobilePanels?: (context: PanelContext) => MobilePanel[];
-  /** More phone dock items (Inbox, Daily); none are shown until the app passes them. */
+  /** More phone dock items besides the built-in Inbox, Tasks, and Daily. */
   mobileDock?: MobileDockItem[];
   /** In the top bar, at the right: sync at a glance. */
   status?: (context: PanelContext) => ReactNode;
@@ -114,6 +116,16 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   const [inboxOn, setInboxOn] = useState(false);
   /** The capture selected in the Inbox view, shown in the context panel. */
   const [inboxSelected, setInboxSelected] = useState<InboxNote | null>(null);
+  /** Whether the Daily view is shown instead of the note. */
+  const [dailyOn, setDailyOn] = useState(false);
+  /** The day the Daily view shows (a local YYYY-MM-DD). */
+  const [dailyDay, setDailyDay] = useState(() => todayString());
+  /** The open day's note, shown in the context panel. */
+  const [dailyInfo, setDailyInfo] = useState<DailyInfo | null>(null);
+  /** Whether the inbox is on and how many captures wait: the sidebar row and the phone dock's badge. */
+  const [inboxStatus, setInboxStatus] = useState<InboxStatus>({ enabled: false, count: null });
+  const today = useToday();
+  const dailyEnabled = hasDaily(host);
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   const [note, setNote] = useState<Snapshot>();
@@ -191,6 +203,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
     setGraphOn(false);
     setTasksOn(false);
     setInboxOn(false);
+    setDailyOn(false);
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
     const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
     if (hash && !at) {
@@ -281,8 +294,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   openPathRef.current = openPath;
   useEffect(() => onShare?.((path) => void openPathRef.current(path)), [onShare]);
 
-  /** Whether the graph, the Tasks view, or the Inbox view replaces the note. */
-  const overlay = graphOn || tasksOn || inboxOn;
+  /** Whether the graph, the Tasks view, the Inbox view, or the Daily view replaces the note. */
+  const overlay = graphOn || tasksOn || inboxOn || dailyOn;
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
   const shownAttachment = attachment && !base && !overlay ? attachment : null;
   const context: PanelContext = {
@@ -311,12 +324,32 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   ] : [];
   const phoneDock: MobileDockItem[] = [
     {
+      id: "inbox", label: "Inbox", icon: "inbox", visible: inboxStatus.enabled,
+      badge: inboxStatus.count ?? undefined,
+      render: ({ showNote }) => (
+        <InboxView host={host} canWrite={canWrite} refresh={filesVersion} selectedPath={null}
+          onSelect={() => {}}
+          onOpen={(path) => { void openPath(path); showNote(); }}
+          onProcessed={() => setFilesVersion((version) => version + 1)} />
+      ),
+    },
+    {
       id: "tasks", label: "Tasks", icon: "tasks", visible: tasks.enabled,
       badge: tasks.tasks ? openCount(tasks.tasks) : undefined,
       onSelect: () => void tasks.reload(),
       render: ({ showNote }) => (
         <TasksView state={tasks} canWrite={canWrite}
           onOpen={(task) => { void openPath(task.path, { byte: task.start_byte }); showNote(); }} />
+      ),
+    },
+    {
+      id: "daily", label: "Daily", icon: "calendar", visible: dailyEnabled,
+      onSelect: () => setDailyDay(today),
+      render: ({ showNote }) => (
+        <DailyView host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+          onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId} inlineStatus
+          openPath={(next, at) => { void openPath(next, at); showNote(); }}
+          onCreated={() => setFilesVersion((version) => version + 1)} />
       ),
     },
     ...(mobileDock ?? []),
@@ -326,10 +359,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       mobileDock={phoneDock}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
-      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox"
+      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily"
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
         : shownAttachment ? baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : null)}
+      mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : null)}
       mobilePanels={phonePanels}
       top={(
         <div className="brand">
@@ -350,17 +383,24 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
             <QuickSwitcher host={host} recent={recent} onClose={() => setSwitching(false)}
               onOpen={(next) => void openPath(next)} />
           )}
-          <InboxNav host={host} refresh={filesVersion} current={inboxOn}
-            onOpen={() => { setBase(null); setGraphOn(false); setTasksOn(false); setInboxOn(true); }} />
+          <InboxNav count={inboxStatus.count} current={inboxOn}
+            onOpen={() => { setBase(null); setGraphOn(false); setTasksOn(false); setDailyOn(false); setInboxOn(true); }} />
           {tasks.enabled && (
             <button type="button" className="row tasks-open" aria-current={tasksOn}
-              onClick={() => { setBase(null); setGraphOn(false); setInboxOn(false); setTasksOn(true); void tasks.reload(); }}>
+              onClick={() => { setBase(null); setGraphOn(false); setInboxOn(false); setDailyOn(false); setTasksOn(true); void tasks.reload(); }}>
               <Icon name="tasks" /><span>Tasks</span>
               {tasks.tasks && <em className="count" aria-label={`${openCount(tasks.tasks)} open`}>{openCount(tasks.tasks)}</em>}
             </button>
           )}
+          {dailyEnabled && (
+            <button type="button" className="row daily-open" aria-current={dailyOn}
+              onClick={() => { setBase(null); setGraphOn(false); setTasksOn(false); setInboxOn(false); setDailyDay(today); setDailyOn(true); }}>
+              <Icon name="calendar" /><span>Daily</span>
+              <em className="count" title={dayLabel(today)}>{shortDayLabel(today)}</em>
+            </button>
+          )}
           <BasesNav host={host} current={base} refresh={filesVersion}
-            onTarget={(next) => { setGraphOn(false); setTasksOn(false); setInboxOn(false); setBase(next); }} />
+            onTarget={(next) => { setGraphOn(false); setTasksOn(false); setInboxOn(false); setDailyOn(false); setBase(next); }} />
           <Explorer host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             open={(next) => void openPath(next)} />
           {recent.length > 0 && (
@@ -377,7 +417,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           )}
           {sidebar?.(context)}
           <button type="button" className="row graph-open" aria-current={graphOn}
-            onClick={() => { setBase(null); setTasksOn(false); setInboxOn(false); setGraphOn(true); }}>
+            onClick={() => { setBase(null); setTasksOn(false); setInboxOn(false); setDailyOn(false); setGraphOn(true); }}>
             <Icon name="graph" /><span>Graph</span>
           </button>
         </>
@@ -392,6 +432,9 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           )}
           {inboxOn && !graphOn && (
             <span className="row" aria-current="true"><Icon name="inbox" /><span>Inbox</span></span>
+          )}
+          {dailyOn && !graphOn && (
+            <span className="row" aria-current="true"><Icon name="calendar" /><span>Daily</span></span>
           )}
           {base && !overlay && (
             <span className="row" aria-current="true">
@@ -442,11 +485,19 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
               onProcessed={() => setFilesVersion((version) => version + 1)} />
           )}
           {inboxOn && !inboxSelected && <InboxSummary />}
+          {dailyOn && dailyInfo && <DailyCard info={dailyInfo} today={today} />}
           {panels?.(context)}
         </>
       )}
       topRight={statusSlot?.(context)}
-      settingsSections={settings?.(context)}
+      settingsSections={[
+        ...(dailyEnabled ? [{
+          id: "daily", name: "Daily notes", icon: "calendar" as const,
+          render: () => <DailySettingsSection host={host} />,
+        }] : []),
+        ...(settings?.(context) ?? []),
+      ]}
+      probe={<InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />}
     >
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
@@ -460,6 +511,12 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           onSelect={setInboxSelected}
           onOpen={(path) => void openPath(path)}
           onProcessed={() => setFilesVersion((version) => version + 1)} />
+      )}
+      {dailyOn && !graphOn && (
+        <DailyView host={host} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+          onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId}
+          openPath={(next, at) => void openPath(next, at)}
+          onCreated={() => setFilesVersion((version) => version + 1)} />
       )}
       {graphOn && (
         <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}

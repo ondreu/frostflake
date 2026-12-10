@@ -39,7 +39,7 @@ export type ShellProps = {
   mobileDocPath?: string | null;
   /** Full-screen context views in the phone shell. */
   mobilePanels?: MobilePanel[];
-  /** Phone dock items besides Home and Agent (Tasks, and later Inbox and Daily); an item with `visible: false` is hidden. */
+  /** Phone dock items besides Home and Agent (Inbox, Tasks, Daily); an item with `visible: false` is hidden. */
   mobileDock?: MobileDockItem[];
   /** Entries for the phone note screen's more menu (Preview and Source, reload). */
   mobileMenu?: MobileMenuItem[];
@@ -47,6 +47,8 @@ export type ShellProps = {
   mobileStatus?: string;
   /** Settings sections the app adds (Sync, ...). */
   settingsSections?: SettingsSection[];
+  /** Renders nothing visible; mounted inside the settings provider so it can read the settings (counts for the dock). */
+  probe?: ReactNode;
 };
 
 /**
@@ -73,6 +75,7 @@ export function Shell(props: ShellProps) {
           {props.children}
         </MobileShell>
       ) : <Frame {...props} />}
+      {props.probe}
     </SettingsProvider>
   );
 }
