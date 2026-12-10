@@ -1383,3 +1383,4 @@ commit succeeded.
 | Nightly workflow fixes (Iris) | `ea329a9` | `check.sh`, `web_checks.sh` exit 0 on that commit; GitHub nightly run 48510355527 green on all six jobs |
 | Mesh simultaneous-session fix | `7f42687` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 213) |
 | web_sync null read during sync | `4b81acf` | `check.sh`, `web_checks.sh` exit 0 on that commit (gate 216) |
+| Android batch journal (app-opened vaults) | `ada7485` | GitHub CI run 48538155952 on the branch: check, web, desktop, docker, windows success; emulator check pending |
