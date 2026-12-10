@@ -60,6 +60,26 @@ until load_ok && acquire; do
   sleep 30
 done
 
+# Heavy artifacts live on the Data disk under iris-frostflake (user decision
+# 2026-12-09): /var/home is small, the Data disk has the room. A symlink keeps
+# every existing absolute path (check.sh's target/debug, smoke scripts) valid.
+ff_root=${FROSTFLAKE_DATA_ROOT:-/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake}
+if [ -d "$ff_root" ]; then
+  mkdir -p "$ff_root/target" "$ff_root/gradle" "$ff_root/avd"
+  export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$ff_root/gradle}"
+  export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$ff_root/avd}"
+  export FROSTFLAKE_DATA_ROOT="$ff_root"
+  root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+  name=$(basename "$root")
+  if [ ! -e "$root/target" ] && [ ! -L "$root/target" ]; then
+    mkdir -p "$ff_root/target/$name"
+    ln -s "$ff_root/target/$name" "$root/target"
+  fi
+  if [ -L "$root/target" ]; then
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
+  fi
+fi
+
 export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
 exec systemd-run --user --scope --quiet \
