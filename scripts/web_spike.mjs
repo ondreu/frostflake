@@ -1100,9 +1100,9 @@ async function scenario(kind, url, workspace) {
   assert.ok(saved.startsWith("---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n"), saved.slice(0, 80));
   assert.ok(saved.includes("# Excalidraw Data") && saved.includes("```compressed-json"), saved);
   assert.match(saved, /## Text Elements\nHello \^[\w-]+\n/);
-  const first = await coreScene(NEW, saved);
-  assert.deepEqual(live(first).map((element) => element.type).sort(), ["rectangle", "text"]);
-  assert.equal(live(first, "text")[0].text, "Hello");
+  const newScene = await coreScene(NEW, saved);
+  assert.deepEqual(live(newScene).map((element) => element.type).sort(), ["rectangle", "text"]);
+  assert.equal(live(newScene, "text")[0].text, "Hello");
 
   // Reopening shows the saved drawing and writes nothing on open; a second
   // rectangle then saves together with the first two elements.
@@ -1114,9 +1114,9 @@ async function scenario(kind, url, workspace) {
   await waitForBytes(page, NEW, encode(saved));
   await drawRectangle(0.2, 0.7, 0.35, 0.8);
   await settle();
-  const second = await coreScene(NEW, await storedText(NEW));
-  assert.equal(live(second, "rectangle").length, 2, "the reopened drawing kept its rectangle");
-  assert.equal(live(second, "text")[0].text, "Hello");
+  const reopenedScene = await coreScene(NEW, await storedText(NEW));
+  assert.equal(live(reopenedScene, "rectangle").length, 2, "the reopened drawing kept its rectangle");
+  assert.equal(live(reopenedScene, "text")[0].text, "Hello");
 
   // The agent-created drawing opens without an error and writes nothing.
   await openNote(page, AGENT, "preview");
