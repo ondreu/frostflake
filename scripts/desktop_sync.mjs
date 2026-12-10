@@ -173,8 +173,9 @@ try {
   const syncLaptop = () => JSON.parse(run(clientBinary, laptop, "--state", join(workspace, "laptop.sync"),
     "--server", url, "--vault-id", vaultId, "--token-file", join(workspace, "laptop.token"),
     "--key-file", join(workspace, "vault.key"), "--device", "laptop").trim().split("\n").at(-1));
-  // Hidden folders such as .obsidian stay on each device.
-  const visible = Object.keys(fixture).filter((path) => !path.startsWith("."));
+  // Hidden folders such as .obsidian and .frostflake sync too (December 10);
+  // the fixture has none of the files the shared exclude rule keeps local.
+  const visible = Object.keys(fixture);
   assert.equal(syncLaptop().pushed, visible.length);
   // Syncs the laptop until its copy of the daily note holds `text`.
   async function laptopHas(text) {
@@ -204,7 +205,12 @@ try {
   // 1. The first round fills the empty vault; the panel says so.
   await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
   assert.deepEqual(await files(desktop), await files(laptop));
-  assert.deepEqual(Object.keys(await files(desktop)).sort(), visible.sort());
+  assert.deepEqual(Object.keys(await files(desktop)).sort(),
+    visible.filter((path) => !path.split("/").some((part) => part.startsWith("."))).sort());
+  // files() leaves hidden paths out; the hidden fixture files arrive byte for byte.
+  for (const path of visible.filter((path) => path.startsWith("."))) {
+    assert.deepEqual(await readFile(join(desktop, path)), await readFile(join(laptop, path)), path);
+  }
   // The device name and other details live in Settings → Sync, opened from the pill.
   await window.click(await window.css(".sync-state"));
   await window.until("return document.querySelector('dialog.settings[open] .sync-details')?.textContent.includes('desktop')");

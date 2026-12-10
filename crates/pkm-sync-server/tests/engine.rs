@@ -1039,9 +1039,11 @@ fn files_over_the_size_limit_stay_on_their_device() {
 }
 
 #[test]
-fn hidden_folders_stay_on_each_device() {
-    // A browser lists every stored file; the engine, not each replica,
-    // keeps `.trash/` and `.obsidian/` local, as native devices always did.
+fn hidden_folders_sync_and_device_files_stay_local() {
+    // A browser lists every stored file; the engine's shared exclude rule,
+    // not each replica, decides what syncs (user decision, December 10):
+    // `.trash/`, `.obsidian/` settings and other hidden files sync, while
+    // Obsidian's workspace layout and OS junk stay on each device.
     let world = World::new();
     let (laptop, phone) = (world.device("Browser"), world.device("Phone"));
     laptop.replica.put(DAILY, TEXT);
@@ -1049,12 +1051,22 @@ fn hidden_folders_stay_on_each_device() {
         .replica
         .put(".trash/Old (conflict, Phone 2026-12-06 14.03).md", "old\n");
     laptop.replica.put(".obsidian/app.json", "{}");
+    laptop.replica.put(".obsidian/workspace.json", "{}");
     laptop.replica.put("Notes/.hidden.md", "x\n");
+    laptop.replica.put("Notes/.DS_Store", "junk");
     let report = laptop.sync();
-    assert_eq!(report.pushed, 1);
+    assert_eq!(report.pushed, 4);
     phone.sync();
-    assert_eq!(phone.replica.snapshot().keys().collect::<Vec<_>>(), [DAILY]);
-    // Moving a synced file into the trash is a deletion elsewhere.
+    assert_eq!(
+        phone.replica.snapshot().keys().collect::<Vec<_>>(),
+        [
+            ".obsidian/app.json",
+            ".trash/Old (conflict, Phone 2026-12-06 14.03).md",
+            DAILY,
+            "Notes/.hidden.md",
+        ]
+    );
+    // Moving a synced file into the trash moves it on the other device too.
     phone.replica.put("Spare.md", "spare\n");
     phone.sync();
     laptop.sync();
@@ -1069,7 +1081,7 @@ fn hidden_folders_stay_on_each_device() {
     phone.sync();
     assert!(phone.replica.text("Spare.md").is_none());
     assert_eq!(
-        laptop.replica.text(".trash/Spare.md").as_deref(),
+        phone.replica.text(".trash/Spare.md").as_deref(),
         Some("spare\n")
     );
 }
