@@ -545,10 +545,12 @@ async function scenario(kind, url, workspace) {
   const trash = syncSettings.getByRole("switch", { name: "Sync trash" });
   assert.equal(await trash.getAttribute("aria-checked"), "true", "the missing config shows the default");
   await trash.click();
-  const configBytes = await page.waitForFunction(() => {
-    const bytes = window.pkmSpike.store.readBytes(".frostflake/sync.json");
-    return Promise.resolve(bytes).then((found) => found && found.length === 26 ? Array.from(found) : false);
-  }).then(() => exportStore(page)).then((files) => files[".frostflake/sync.json"]);
+  // Poll the store from Node: the save is asynchronous after the click.
+  let configBytes;
+  for (let attempt = 0; attempt < 100 && configBytes?.length !== 26; attempt++) {
+    if (attempt) await new Promise((done) => setTimeout(done, 100));
+    configBytes = (await exportStore(page))[".frostflake/sync.json"];
+  }
   assert.deepEqual(configBytes, encode('{\n  "sync_trash": false\n}\n'));
   report.sync_config = {
     path: ".frostflake/sync.json",
