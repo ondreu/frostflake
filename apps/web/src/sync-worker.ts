@@ -27,6 +27,18 @@ const noCore: Core = {
   detectConventions() {
     throw new Error("the sync worker does not detect conventions");
   },
+  comments() {
+    throw new Error("the sync worker does not read comments");
+  },
+  planCommentAdd() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planCommentEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planCommentRemove() {
+    throw new Error("the sync worker does not edit notes");
+  },
   revision() {
     throw new Error("the sync worker does not edit notes");
   },
