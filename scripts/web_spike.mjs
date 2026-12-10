@@ -1135,6 +1135,20 @@ async function scenario(kind, url, workspace) {
   await pumpEmbed.click();
   await page.locator(`.drawing-editor[data-path="${PUMP}"] .excalidraw`).waitFor();
 
+  // An embed typed in the rich editor saves as Obsidian writes it and shows the drawing's preview.
+  const TYPED = "Drawings/Typed embed.md";
+  await putExternal(page, TYPED, encode("Sketch:\n"));
+  await openNote(page, TYPED, "preview");
+  const sketch = page.locator(".preview .unit", { hasText: "Sketch:" }).first();
+  await sketch.click();
+  await caretToEnd(sketch);
+  await page.keyboard.type(" ![[Pump.excalidraw]]");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, TYPED, encode("Sketch: ![[Pump.excalidraw]]\n"));
+  await page.locator(".preview").getByRole("button", { name: "Open drawing Pump" }).getByRole("img").waitFor();
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), TYPED);
+  await openNote(page, PUMP, "preview");
+
   // Conflict: the Pump drawing is drawn on, the file changes elsewhere before
   // the autosave, and the next save finds it changed. Reload shows the other version.
   await drawRectangle(0.5, 0.2, 0.65, 0.35);
