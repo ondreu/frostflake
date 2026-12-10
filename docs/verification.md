@@ -28,6 +28,18 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Excalidraw drawings
+
+Branch `claude/inspiring-brown-4uek9d`; design and limits in `docs/excalidraw.md`.
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | 2026-12-10, `e543375`: exit 0 (`All checks passed.`), including `pkm-excalidraw` (format golden tests on six synthetic files with byte-exact no-op saves, LZ-String goldens from lz-string 1.5.0, agent operations, the agent fixture, host JSON), `pkm-web` drawing ABI tests, `pkm-vault-fs` `.excalidraw` read, edit, create, and listing tests, the `pkm-mcp` drawing tools (create and read back, edit by id with bound arrows, conflict, no-op, Obsidian header and Embedded Files kept, resend replay of create and edit, scopes, read-only, dry run, MCP output equal to the app fixture), and `smoke_mcp.py` with its drawing round trip |
+| `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | 2026-12-10, `e543375`: exit 0. `pkm_web.wasm` 505,400 Brotli bytes (cap 570,000; 493,066 before the drawing exports). Web spike: a fixture drawing opens in Excalidraw without a write or a CSP violation (only Excalidraw's CDN font fallbacks are refused); New drawing in `Excalidraw/`; a rectangle and the text "Hello" drawn with the pointer save in the plugin's format (frontmatter, `## Text Elements` with `Hello ^id`, `compressed-json`) and parse back through the core; reopening writes nothing; the agent-created drawing opens; both embeds render and open the editor; an external change gives the conflict notice, and Reload shows it. Phone: the editor fills at least 80 % of the viewport, and a touch-drawn rectangle is saved |
+| `scripts/desktop_checks.sh` | 2026-12-10, `e543375`: exit 0 (`Desktop checks passed.`). Desktop window: `Drawings/Pump.excalidraw.md` opens in the Excalidraw editor, and the file on disk is byte-identical afterwards; grid and note counts include the three Markdown drawings |
+
+The heavy jobs ran in the session container without `scripts/run_heavy.sh`, which needs the Bazzite desktop's user systemd bus and lock folder. They ran with the same job and thread limits but without the memory scope.
+
 ## UI slices 4 and 5: Daily, Objects, phone dock
 
 Branch `claude/kind-davinci-bjvawj`, code at `3d10aff` (session container,
