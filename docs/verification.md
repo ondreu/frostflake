@@ -1302,3 +1302,4 @@ properties, body, source, folder and tags are identity inputs, so a changed
 title still gives `idempotency_key_reuse`.
 | Windows pruning, Windows clippy, Android kit save | `5cd72f2` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; kit save not yet run on the emulator |
 | Object and capture replay, desktop crate fmt | `526c11e` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; Iris showed the late-resend test failing before the fix |
+| Windows recovery pruning | `24b477c` (branch CI run 48467459545) | check, web, desktop, docker, windows success on that commit |
