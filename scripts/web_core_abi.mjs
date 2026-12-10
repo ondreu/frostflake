@@ -233,8 +233,8 @@ assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", t
       { id: "B", name: "B", ghost: true, tags: [], degree: 1 },
     ],
     edges: [
-      { source: 0, target: 1, context: { context: "[[B]] [[C]]", highlight: { utf16_start: 0, utf16_end: 5, byte_start: 0, byte_end: 5 }, block_start_byte: 0, block_end_byte: 11 } },
-      { source: 0, target: 2, context: { context: "[[B]] [[C]]", highlight: { utf16_start: 6, utf16_end: 11, byte_start: 6, byte_end: 11 }, block_start_byte: 0, block_end_byte: 11 } },
+      { source: 0, target: 2, context: { context: "[[B]] [[C]]", highlight: { utf16_start: 0, utf16_end: 5, byte_start: 0, byte_end: 5 }, block_start_byte: 0, block_end_byte: 11 } },
+      { source: 0, target: 1, context: { context: "[[B]] [[C]]", highlight: { utf16_start: 6, utf16_end: 11, byte_start: 6, byte_end: 11 }, block_start_byte: 0, block_end_byte: 11 } },
     ],
     total: 3,
   }]);
