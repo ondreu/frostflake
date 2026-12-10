@@ -3789,6 +3789,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-excalidraw"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-formula"
 version = "0.1.0"
 dependencies = [
