@@ -22,7 +22,11 @@ fn note() -> &'static str {
 }
 
 fn request(set: &str) -> String {
-    format!(r#"{{"set":{set},"types":{TYPES}}}"#)
+    serde_json::json!({
+        "set": serde_json::from_str::<Value>(set).unwrap(),
+        "types": TYPES,
+    })
+    .to_string()
 }
 
 fn apply(source: &str, plan: &str) -> String {
