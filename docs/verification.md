@@ -1438,4 +1438,11 @@ property kinds, object grouping, non-ASCII safety and the documented limits. The
 `detect_conventions_is_read_only_and_reports_detected_rules` checks the tool's
 route, read-only annotation, result and the same byte preservation.
 
-Gate results are recorded below after the full checks on the final commit.
+Gates on the final commit of branch `iris/vault-conventions`, run on the
+Bazzite desktop through `scripts/run_heavy.sh` (one slot, load and memory
+limits): `scripts/check.sh` exit 0 ("All checks passed.", including fmt,
+Clippy `-D warnings`, the workspace tests, MCP stdio/HTTP smokes and crash
+points); `scripts/web_checks.sh` exit 0 (`pkm_web.wasm` 513,133 Brotli bytes,
+below the 570,000 cap). Earlier runs on `261ac4cc` found a Clippy
+`collapsible_if` and `manual_is_multiple_of`/`redundant_guards` finding; each
+was fixed and the final run was clean.
