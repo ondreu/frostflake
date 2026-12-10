@@ -1275,3 +1275,28 @@ continuation is decided, with the cached closing-fence lookahead. Rule and
 forum evidence: [tags.md](tags.md) and [syntax-tree.md](syntax-tree.md).
 | Mid-line math and object bindings | `26a2e34` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; `pkm-mcp` tests 36 passed; WASM 566,622 Brotli bytes |
 | Web module size (strip, abort) | `23e9a3d` | `check.sh`, `web_checks.sh` exit 0 on that commit; 494,555 Brotli bytes, 0 imports |
+
+## Object replay (December 10, 2026, branch `iris/object-replay`)
+
+Bazzite desktop, inside `scripts/run_heavy.sh --wait`, code commit `9d3d001`:
+`cargo fmt --all -- --check` and `cargo fmt --check` exit 0;
+`cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0;
+`cargo test --locked -p pkm-vault-fs -p pkm-mcp` exit 0 (39 + 77 + the other
+workspace test binaries, no failures); `cargo build --locked -p pkm-mcp` exit
+0; and all three MCP smokes exit 0 (plain, `PKM_BATCH_STATE`,
+`PKM_TEST_RECOVERY_STATE`).
+
+RED evidence: with the production files of `crates/pkm-vault-fs` reverted to
+`6b43dd7` and the new tests kept,
+`cargo test --locked -p pkm-vault-fs --test objects a_late_resend_of_an_object_replays_the_first_result`
+exited 101 with `BatchIdReused`. During implementation, leaving capture's time
+out of the batch request made both new capture replay tests fail with
+`idempotency_key_reuse` (exit 101); freezing it in the journal made them pass.
+
+Design: a batch journal now stores a fingerprint of the caller's inputs and
+the first attempt's time. `create_object` and `capture` resolve `now` through
+`Vault::batch_time` before planning, then apply with
+`apply_batch_with_fingerprint`. The given `now` is a time hint, not an
+identity input, so a resend two minutes later replays; type, title,
+properties, body, source, folder and tags are identity inputs, so a changed
+title still gives `idempotency_key_reuse`.
