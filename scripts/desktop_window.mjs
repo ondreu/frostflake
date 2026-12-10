@@ -248,14 +248,13 @@ try {
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
   await window.click(await window.find("xpath", "//nav[@aria-labelledby='bases-heading']//button[normalize-space()='All notes']"));
-  // The window's vault: the five notes (including the read-only Tasks proof in
-  // Subfolder/), and the three Markdown drawings (Pump, Agent, Drawing embeds).
-  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 8");
+  // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
+  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
-    [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Subfolder/Call Ada.md", "Inbox/Decomposed accents.md",
+    [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Inbox/Decomposed accents.md",
       "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
   const { ok: saved } = await window.invoke("query_base", { base: null, view: 0, nowMs: Date.now(), utcOffsetMinutes: 0 });
-  assert.equal(saved.total, 8);
+  assert.equal(saved.total, 7);
   assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "status", "updated"]);
   assert.deepEqual(await files(vault), original);
 
@@ -276,12 +275,15 @@ try {
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
   // Read-only tasks: the vault is external and must not be writable; the Tasks
-  // view still lists the fixture's #task lines (plain and in a subfolder).
+  // view still lists the fixture's #task lines (whole-vault scan, not just the
+  // daily folder or the open note).
   {
     const cmd = await window.invoke("list_tasks", { globalFilter: "#task" });
     assert.equal(cmd.error, undefined, JSON.stringify(cmd.error));
-    const list = JSON.parse(JSON.stringify(cmd.ok));
+    const list = cmd.ok;
+    const paths = list.map((task) => task.path);
     const texts = list.map((task) => task.text);
+    assert.ok(paths.includes("Tasks fixture.md"), `read-only list_tasks: ${JSON.stringify(list)}`);
     assert.ok(texts.includes("Call Ada"), `read-only list_tasks: ${JSON.stringify(list)}`);
     assert.ok(texts.includes("Write the spike note"), `read-only list_tasks: ${JSON.stringify(list)}`);
     await window.click(await window.css("button.tasks-open"));
