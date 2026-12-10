@@ -221,23 +221,9 @@ async function caretToEnd(unit) {
   await unit.page().waitForTimeout(50);
 }
 
-// Puts the caret at the start of a unit's editable text.
-async function caretToStart(unit) {
-  await unit.evaluate((element) => {
-    const text = element.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote, pre code") ?? element;
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    range.collapse(true);
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-  });
-  await unit.page().waitForTimeout(50);
-}
-
-// The rendered kinds after a reload: bytes alone do not prove the node views.
+// The kinds the live editor renders: bytes alone do not prove the node views.
 async function renderedUnits(page) {
-  return page.evaluate(() => [...document.querySelectorAll(".preview .unit")].map((unit) => ({
+  return page.evaluate(() => [...document.querySelectorAll(".preview .unit")].filter((unit) => unit.dataset.unit).map((unit) => ({
     kind: unit.dataset.unit ?? "",
     text: (unit.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote, pre code")?.textContent ?? "").trim(),
     heading: unit.querySelector("h1, h2, h3, h4, h5, h6")?.tagName.toLowerCase() ?? "",
@@ -267,8 +253,11 @@ async function markdownStructure(page) {
       await openNote(page, STRUCTURE, "preview");
       const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
       await para.click();
-      if (position === "existing") await page.keyboard.press("Control+Home");
-      else {
+      if (position === "existing") {
+        // Click puts the caret wherever the pointer landed; walk it to the
+        // start of the one-line paragraph with keys ProseMirror handles.
+        for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+      } else {
         await caretToEnd(para);
         await page.keyboard.press("Enter");
       }
@@ -284,11 +273,12 @@ async function markdownStructure(page) {
       // Read the live editor after the save. A reload would discard a pending
       // node and hide the very state this check is about.
       const kinds = position === "existing" ? [c.kind] : ["paragraph", c.kind];
-      await page.waitForFunction((wanted) => {
-        const actual = [...document.querySelectorAll(".preview .unit")].map((unit) => unit.dataset.unit ?? "");
-        return JSON.stringify(actual) === JSON.stringify(wanted);
-      }, kinds, { timeout: 10_000 });
-      const units = await renderedUnits(page);
+      let units = await renderedUnits(page);
+      for (let attempt = 0; attempt < 40
+        && JSON.stringify(units.map((u) => u.kind)) !== JSON.stringify(kinds); attempt += 1) {
+        await page.waitForTimeout(100);
+        units = await renderedUnits(page);
+      }
       const at = position === "existing" ? 0 : 1;
       report.structure.push({ case: c.name, position, bytes: expected, kinds: units.map((unit) => unit.kind),
         kind: units[at]?.kind ?? null, heading: units[at]?.heading ?? "",
@@ -314,8 +304,8 @@ async function enterInsideMark(page) {
   await openNote(page, MARK_BREAK, "preview");
   const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "bold" }).first();
   await para.click();
-  await caretToStart(para);
-  // x, space, b, o: the caret sits between "bo" and "ld" inside the strong run.
+  // Walk from wherever the click landed to the start, then between "bo" and "ld".
+  for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
   for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
   await page.keyboard.type("X");
