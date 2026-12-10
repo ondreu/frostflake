@@ -54,7 +54,10 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
       setMessage("");
       onSaved?.();
     } catch (error) {
-      setMessage(errorMessage(error));
+      const kind = (error as { kind?: string } | null)?.kind;
+      setMessage(kind === "conflict"
+        ? "The sync settings changed elsewhere. Reopen Settings to review them."
+        : errorMessage(error));
     } finally {
       setSaving(false);
     }
