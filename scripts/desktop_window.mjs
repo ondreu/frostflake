@@ -521,7 +521,7 @@ try {
   assert.deepEqual(afterTyped, moved, "a typed create changes no other file");
 
   // Settings → Sync: a toggle writes the vault config through the core.
-  await mover.click(await mover.button("Settings"));
+  await mover.click(await mover.css("button[aria-label='Settings']"));
   await mover.until("return document.querySelector('dialog.settings[open]') !== null");
   await mover.click(await mover.find("xpath",
     "//dialog[contains(@class,'settings')]//button[normalize-space()='Sync']"));
