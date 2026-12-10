@@ -641,7 +641,7 @@ async def recovery_smoke(command, root):
         removed = (await client.tool("prune_recovery", {
             **everything, "dry_run": False, "ids": sorted(ids),
             "reason": "smoke cleanup"}))["structuredContent"]
-        assert set(removed["pruned"]) == ids and removed["changed"] == [], removed
+        assert set(removed["pruned"]) == ids and removed["changed"] == [] and removed["held"] == [], removed
         remaining = [r for r in (await client.tool("list_recoveries", {}))["structuredContent"]["records"]
                      if r["path"] == note.name]
         assert [r["id"] for r in remaining] == [second["structuredContent"]["recovery_id"]], remaining
