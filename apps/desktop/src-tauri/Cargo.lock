@@ -4097,6 +4097,7 @@ name = "pkm-retrieval"
 version = "0.1.0"
 dependencies = [
  "pkm-core",
+ "pkm-objects",
  "pkm-syntax",
  "serde",
  "serde_json",

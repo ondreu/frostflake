@@ -194,8 +194,13 @@ export const tauriHost: NoteHost = {
     let json: string;
     try {
       json = await invoke<string>("plan_property_edit", { source, request: JSON.stringify(edit) });
-    } catch (code) {
-      throw { code };
+    } catch (error) {
+      const shaped = error as { code?: string; message?: string } | null;
+      throw {
+        kind: "failed",
+        code: shaped?.code ?? "invalid_request",
+        message: shaped?.message ?? "The property edit could not be planned.",
+      };
     }
     const plan = JSON.parse(json);
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;

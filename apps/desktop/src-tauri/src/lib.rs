@@ -1224,11 +1224,37 @@ fn note_properties(source: String) -> String {
 }
 
 /// Plans a property edit as one byte patch (JSON, or `null` for no
-/// change); the editor writes it with `edit_note`. Errors are
-/// `set_frontmatter`'s codes.
+/// change); the editor writes it with `edit_note`. The note's declared kinds
+/// are checked by the shared core against this vault's object types before
+/// any patch is planned; a mismatch is `CommandError::Failed` with the same
+/// code and sentence the web host reports.
 #[tauri::command]
-fn plan_property_edit(source: String, request: String) -> Result<String, String> {
-    pkm_retrieval::metadata::frontmatter_edit_json(&source, &request).map_err(str::to_owned)
+async fn plan_property_edit(
+    session: tauri::State<'_, Session>,
+    source: String,
+    request: String,
+) -> Result<String, CommandError> {
+    let types = match session.get() {
+        Some(open) => {
+            let vault = Arc::clone(&open.vault);
+            vault_task(move || {
+                Ok::<_, VaultError>(vault.object_types_file().ok().and_then(|(text, _)| text))
+            })
+            .await?
+        }
+        None => None,
+    };
+    match pkm_retrieval::metadata::frontmatter_edit_json_with_types(
+        &source,
+        &request,
+        types.as_deref(),
+    ) {
+        Ok(json) => Ok(json),
+        Err(error) => Err(CommandError::Failed {
+            code: error.code(),
+            message: error.message().to_owned(),
+        }),
+    }
 }
 
 /// Every checkbox task of the open vault under a global filter (`null` for

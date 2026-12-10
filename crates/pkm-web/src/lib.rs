@@ -229,19 +229,18 @@ pub fn properties(source: &[u8]) -> (i32, String) {
 }
 
 /// Plans a property edit: the byte patch as JSON, `null` for no change, or
-/// `{"code"}` with `INVALID_REQUEST` (the same codes as MCP's
-/// `set_frontmatter`).
+/// `{"code", "message", ...}` with `INVALID_REQUEST` (the same codes as MCP's
+/// `set_frontmatter`). A declared kind mismatch names the property, its kind,
+/// and the given value; the caller may pass the vault's types text in the
+/// request's `types` field.
 pub fn frontmatter_edit(source: &[u8], request: &[u8]) -> (i32, String) {
     let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
     else {
         return (status::INVALID_UTF8, String::new());
     };
-    match pkm_retrieval::metadata::frontmatter_edit_json(source, request) {
+    match pkm_retrieval::metadata::frontmatter_edit_json_with_types(source, request, None) {
         Ok(json) => (status::OK, json),
-        Err(code) => (
-            status::INVALID_REQUEST,
-            serde_json::json!({ "code": code }).to_string(),
-        ),
+        Err(error) => (status::INVALID_REQUEST, error.json()),
     }
 }
 
