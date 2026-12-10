@@ -478,10 +478,8 @@ impl Vault {
         }
         Ok((directory, name))
     }
-}
-
-/// A path this vault's sync rule may use, with portable names all the way.
-pub(crate) fn valid_sync_path(&self, path: &str) -> Result<(), VaultError> {
+    /// A path this vault's sync rule may use, with portable names all the way.
+    pub(crate) fn valid_sync_path(&self, path: &str) -> Result<(), VaultError> {
     // Windows only: a name such as `note.md:x` would write an alternate data
     // stream, and a drive-relative or UNC name would leave the vault. Other
     // platforms keep syncing such names; the sync engine decides about them.
@@ -497,6 +495,7 @@ pub(crate) fn valid_sync_path(&self, path: &str) -> Result<(), VaultError> {
         Ok(())
     } else {
         Err(VaultError::InvalidNotePath)
+    }
     }
 }
 
