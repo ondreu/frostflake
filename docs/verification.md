@@ -1516,3 +1516,29 @@ text column; #17 sanitized HTML; #50 `artifact` fences in the sandboxed frame;
 its renderer change and green after, and re-reads the exact note bytes after
 viewing. Both OPFS and IndexedDB ran. The stale Mermaid theme assertion about
 a panel-coloured box was updated to the new inline diagram.
+
+
+## Markdown rendering, part 1 (December 10, 2026, branch `iris/render-bugs-1`)
+
+Shared code for desktop, Android and web: the Tiptap editor, the read-only
+preview parts, and the Rust inline projection. Display only; every note byte
+stays as typed.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | `list-markers.test.ts` and `web-href.test.ts` failed with missing exports (`displayMarkers`, `webHref`); `render-display.test.ts` failed on missing `footnoteDefinition`/`mathBlockOf`; `highlight.test.ts` failed with `ERR_MODULE_NOT_FOUND`. The Rust projection test for `Footnote`/`Math` failed before the variants existed. |
+| Green after the fixes | 238 shared UI tests passed in `check.sh`; the Rust projection's footnote- and math-range test passed in the workspace tests. |
+| Browser steps | `web_spike.mjs` `rendering(kind, url)` asserts the DOM on OPFS and IndexedDB: list markers `1. 2. 3.`, `5. 6. 7.` and nested `1. 1. 2. 2.`; a clicked http link calls the host with `noopener,noreferrer` while mailto and javascript are refused; two footnote references, a definition and a back-link; inline and display KaTeX; a highlighted `const` token. Each step re-reads the note and asserts the stored bytes are unchanged. |
+| `scripts/check.sh` | 2026-12-10, `90e09f34` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
+| `scripts/web_checks.sh` | 2026-12-10, `90e09f34` through `scripts/run_heavy.sh --wait --exclusive` (`NODE_PATH=/var/home/ondreu/pkm-a2-tools/node_modules`): exit 0. |
+| `scripts/desktop_checks.sh` | 2026-12-10, `90e09f34`: exit 0 in the rootless `localhost/pkm-a2-rig:1` container through `scripts/run_heavy.sh --wait --exclusive`. |
+
+Size change from the branch point `a0485f3f` to `90e09f34`: `pkm_web.wasm`
+2,054,865 → 2,056,407 raw bytes (+1,542) and 513,133 → 513,674 Brotli bytes
+(+541, still 56,326 below the 570,000 cap, zero imports). The main JS entry
+is unchanged at 718.61 kB (180.76 kB gzip); the rich-editor chunk grew
+421.12 → 429.32 kB (136.43 → 138.95 kB gzip) and the shared CSS 67.45 →
+93.44 kB (13.91 → 18.21 kB gzip). KaTeX stays a lazy chunk (261.31 kB raw,
+unchanged from baseline, where mermaid already pulled it); lowlight is a new
+lazy chunk of 956.72 kB raw / 301.52 kB gzip, loaded only when a code block
+is viewed. No renderer loads a library from a CDN.
