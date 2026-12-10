@@ -13,7 +13,7 @@ import { useSettings } from "./settings";
 import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, continuation, fenceBody,
-  joinNextSteps, joinSteps, markKey, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
+  joinNextSteps, joinSteps, markKey, matchPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import type { Anchor, PreviewProps } from "./preview";
@@ -158,16 +158,6 @@ function trackSpan(units: Unit[], map: CharMap): { first: number; last: number }
   let last = first;
   for (let i = first + 1; i < units.length && units[i].start < right; i += 1) last = i;
   return { first, last };
-}
-
-/** The unit whose text a just-saved paragraph became: the first one, after `minByte`, with the same visible text. */
-function matchPending(bytes: Uint8Array, units: Unit[], text: string, minByte: number): { unit: Unit; map: CharMap } | null {
-  for (const unit of units) {
-    if (unit.start < minByte || !isShown(unit) || !TEXT_KINDS.has(unit.kind)) continue;
-    const built = buildUnit(bytes, unit);
-    if (built.map.text === text) return { unit, map: built.map };
-  }
-  return null;
 }
 
 /** The document-level position of the node at `index`. */
@@ -916,6 +906,7 @@ class NoteController {
     const live: Captured[] = [];
     const discard = new Set<Entry>();
     const failed: string[] = [];
+    const unmatched: string[] = [];
     for (const c of captured) {
       if (c.entry.kind === "pending") {
         const edit = appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
@@ -1005,6 +996,7 @@ class NoteController {
           rebased.add(entry);
         } else {
           discard.add(entry);
+          unmatched.push(c.text);
         }
         continue;
       }
@@ -1023,6 +1015,7 @@ class NoteController {
       if (byte !== undefined && !Number.isNaN(byte)) restoreByte = byte;
     }
     const lost = this.relocate(next, discard, rebased);
+    lost.push(...unmatched);
     this.sync(snapshot, next, { restoreByte, discard });
     if (wrote) {
       this.env.onNote(snapshot);

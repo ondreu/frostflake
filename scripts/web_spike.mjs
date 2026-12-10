@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [] };
 
 class Mcp {
   constructor(vault) {
@@ -219,6 +219,78 @@ async function caretToEnd(unit) {
   });
   // ProseMirror reads the DOM selection on the next selectionchange event.
   await unit.page().waitForTimeout(50);
+}
+
+// Puts the caret at the start of a unit's editable text.
+async function caretToStart(unit) {
+  await unit.evaluate((element) => {
+    const text = element.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote, pre code") ?? element;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await unit.page().waitForTimeout(50);
+}
+
+// The rendered kinds after a reload: bytes alone do not prove the node views.
+async function renderedUnits(page) {
+  return page.evaluate(() => [...document.querySelectorAll(".preview .unit")].map((unit) => ({
+    kind: unit.dataset.unit ?? "",
+    text: (unit.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote, pre code")?.textContent ?? "").trim(),
+    heading: unit.querySelector("h1, h2, h3, h4, h5, h6")?.tagName.toLowerCase() ?? "",
+    marker: unit.querySelector(".u-marker")?.textContent?.trim() ?? "",
+    task: !!unit.querySelector('input[type="checkbox"]'),
+  })));
+}
+
+// Markdown typed into the live editor must become structure on save, both in
+// an existing paragraph and in a new one (the pending-node path).
+const STRUCTURE = "Data/Markdown structure.md";
+const STRUCTURE_BASE = "Base paragraph.\n";
+async function markdownStructure(page) {
+  const cases = [
+    { name: "heading3", prefix: "### ", token: "###", kind: "heading", heading: "h3" },
+    { name: "bullet", prefix: "- ", token: "-", kind: "list_item" },
+    { name: "ordered", prefix: "1. ", token: "1.", kind: "list_item", marker: "1." },
+    { name: "quote", prefix: "> ", token: ">", kind: "quote" },
+    { name: "task", prefix: "- [ ] ", token: "- [ ]", kind: "list_item", task: true },
+    { name: "fence", prefix: "```", token: "```", kind: "fence", enter: true },
+  ];
+  for (const position of ["existing", "new"]) {
+    for (const c of cases) {
+      await putExternal(page, STRUCTURE, encode(STRUCTURE_BASE));
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike);
+      await openNote(page, STRUCTURE, "preview");
+      const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
+      await para.click();
+      if (position === "existing") await caretToStart(para);
+      else {
+        await caretToEnd(para);
+        await page.keyboard.press("Enter");
+      }
+      await page.keyboard.type(c.prefix);
+      if (c.enter) await page.keyboard.press("Enter");
+      await page.keyboard.press("Escape");
+      const bytes = await waitForStored(page, STRUCTURE, (text) => text.includes(c.token));
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike);
+      await openNote(page, STRUCTURE, "preview");
+      const units = await renderedUnits(page);
+      const match = units.find((unit) => unit.kind === c.kind);
+      const result = { case: c.name, position, bytes, kinds: units.map((unit) => unit.kind),
+        kind: match?.kind ?? null, heading: match?.heading ?? "", marker: match?.marker ?? "", task: match?.task ?? false };
+      report.structure.push(result);
+      assert.ok(bytes.includes("Base paragraph."), `${c.name} at ${position}: the original text was lost`);
+      assert.ok(match, `${c.name} at ${position}: no ${c.kind} node; got ${result.kinds.join(",")}`);
+      if (c.heading) assert.equal(result.heading, c.heading, `${c.name} at ${position}: heading level`);
+      if (c.marker) assert.ok(result.marker.startsWith(c.marker), `${c.name} at ${position}: marker`);
+      if (c.task) assert.equal(result.task, true, `${c.name} at ${position}: task box`);
+    }
+  }
 }
 
 async function importFixture(page) {
@@ -1483,6 +1555,7 @@ async function scenario(kind, url, workspace) {
     ];
   });
   assert.deepEqual(missing, ["rejected", "rejected"]);
+  await markdownStructure(page);
   await page.waitForTimeout(200);
   assert.deepEqual(page.errors, []);
 

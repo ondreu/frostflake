@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, byteAt, cellStep, changes, continuation,
-  deleteBytes, enterStep, fenceBody, insertByte, joinNextSteps, joinSteps, markKey, planUnit, rebaseMap,
+  deleteBytes, enterStep, fenceBody, insertByte, joinNextSteps, joinSteps, markKey, matchPending, planUnit, rebaseMap,
   shiftMap, tableStep, utf16At, type CharMap, type Step,
 } from "../src/edit-map.ts";
 
@@ -576,12 +576,29 @@ test("enterStep closes and reopens a code span around the break", () => {
   const source = "x `bold` y";
   const para = unit({ kind: "paragraph", hash: "p", start: 0, end: 10, inline: [
     { t: "text", text: "x ", start: 0, end: 2 },
-    { t: "code", text: "bold", start: 3, end: 7 },
-    { t: "text", text: " y", start: 7, end: 10 },
+    { t: "code", text: "bold", start: 2, end: 8 },
+    { t: "text", text: " y", start: 8, end: 10 },
   ] });
   const bytes = bytesOf(source);
   const step = enterStep(bytes, para, buildUnit(bytes, para).map, 4, "");
   assert.equal(applyStep(source, step, "\n"), "x `bo`\n\n`ld` y");
+});
+
+test("planUnit writes an unmarked break inside a bold run as one close/reopen patch", () => {
+  const source = "x **bold** y";
+  const para = unit({ kind: "paragraph", hash: "p", start: 0, end: 12, inline: [
+    { t: "text", text: "x ", start: 0, end: 2 },
+    { t: "strong", children: [{ t: "text", text: "bold", start: 4, end: 8 }], start: 2, end: 10 },
+    { t: "text", text: " y", start: 10, end: 12 },
+  ] });
+  const bytes = bytesOf(source);
+  const map = buildUnit(bytes, para).map;
+  const newText = "x bo\n\nld y";
+  const newMarks = ["", "", "strong", "strong", "", "", "strong", "strong", "", ""];
+  const { steps, planned } = planUnit(bytes, "p", map, newText, newMarks);
+  assert.deepEqual(steps, [{ unitHash: "p", startUtf16: 6, endUtf16: 6, text: "**\n\n**" }]);
+  assert.equal(applyStep(source, steps[0], "\n"), "x **bo**\n\n**ld** y");
+  assert.equal(planned[0].text, "\n\n");
 });
 
 test("joinSteps joins a paragraph to the paragraph before it across a blank line", () => {
@@ -726,6 +743,24 @@ test("tableStep applies each operation to the whole table text", () => {
   assert.equal(run({ kind: "removeColumn", column: 0 }), "| Qty |\r\n|--:|\r\n| 2 |\r\n|   |\r\n");
   assert.equal(run({ kind: "removeColumn", column: 1 }), "| Part |\r\n|:--|\r\n| Valve |\r\n| Pump  |\r\n");
   assert.equal(run({ kind: "removeColumn", column: 2 }), null);
+});
+
+test("matchPending matches the raw markdown a new paragraph typed into", () => {
+  const heading = unit({ kind: "heading", start: 0, end: 7, content_start: 2, content_end: 7, inline: [
+    { t: "text", text: "Title", start: 2, end: 7 },
+  ] });
+  const match = matchPending(bytesOf("# Title"), [heading], "# Title", 0);
+  assert.ok(match);
+  assert.equal(match.unit.kind, "heading");
+  assert.equal(match.map.text, "Title");
+
+  const item = unit({ kind: "list_item", start: 0, end: 7, content_start: 3, content_end: 7, ordered: true, inline: [
+    { t: "text", text: "item", start: 3, end: 7 },
+  ] });
+  const ordered = matchPending(bytesOf("1. item"), [item], "1. item", 0);
+  assert.ok(ordered);
+  assert.equal(ordered.unit.kind, "list_item");
+  assert.equal(ordered.unit.ordered, true);
 });
 
 test("tableStep refuses to remove the only column", () => {

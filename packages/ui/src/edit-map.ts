@@ -20,7 +20,7 @@ type Inline =
   | { t: "br"; start: number; end: number };
 
 /** The parts of a unit this module reads. */
-type UnitLike = {
+export type UnitLike = {
   kind: string;
   start: number;
   end: number;
@@ -333,6 +333,26 @@ function finish(b: Builder, rangeStart: number, rangeEnd: number): { pieces: Pie
   };
 }
 
+const SHOWN_TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item", "quote"]);
+const HIDDEN_KINDS = new Set(["bom", "blank", "frontmatter"]);
+
+/** The unit a just-saved pending paragraph became: a shown text unit after `minByte` with the same visible or raw text. */
+export function matchPending(
+  bytes: Uint8Array,
+  units: UnitLike[],
+  text: string,
+  minByte: number,
+): { unit: UnitLike; map: CharMap } | null {
+  for (const unit of units) {
+    if (unit.start < minByte || HIDDEN_KINDS.has(unit.kind) || !SHOWN_TEXT_KINDS.has(unit.kind)) continue;
+    const built = buildUnit(bytes, unit);
+    // Typed markdown ("# Title", "1. item") becomes a prefix and visible text;
+    // comparing only the visible text discards the pending node after the save.
+    if (built.map.text === text || decode(bytes, unit.start, unit.end) === text) return { unit, map: built.map };
+  }
+  return null;
+}
+
 /**
  * The editor pieces and the position map of one unit's inline tree. Text is
  * aligned with the raw bytes; a text node that cannot be aligned becomes one
@@ -442,7 +462,12 @@ export function deleteBytes(map: CharMap, from: number, to: number): [number, nu
   }
   let start = map.right[from];
   let end = map.left[to];
-  if (to < n && map.marks[to - 1] === map.marks[to] && map.marks[to] !== ATOM_KEY) end = map.right[to];
+  // The same mark key can belong to two adjacent containers. A container
+  // starting at `to` is a boundary, not a layout gap inside one run.
+  if (to < n && map.marks[to - 1] === map.marks[to] && map.marks[to] !== ATOM_KEY
+      && !map.containers.some((c) => c.from === to && c.to > to)) {
+    end = map.right[to];
+  }
   let changed = true;
   while (changed) {
     changed = false;
@@ -456,6 +481,30 @@ export function deleteBytes(map: CharMap, from: number, to: number): [number, nu
   }
   if (Number.isNaN(start) || Number.isNaN(end)) throw new EditMapError("invalid_offset");
   return [start, end];
+}
+
+/** Containers whose text strictly contains position `p`; a caret at an edge does not split them. */
+function enclosingContainers(map: CharMap, p: number): Container[] {
+  return map.containers.filter((c) => c.from < p && p < c.to
+    && Number.isFinite(map.right[c.from]) && Number.isFinite(map.left[c.to]));
+}
+
+/** Opening and closing delimiter bytes of nested containers, merged where they overlap. */
+function splitDelimiters(bytes: Uint8Array, map: CharMap, containers: Container[]): { open: string; close: string } {
+  const merge = (segments: { start: number; end: number }[]): string => {
+    const sorted = [...segments].sort((a, b) => a.start - b.start || a.end - b.end);
+    const out: { start: number; end: number }[] = [];
+    for (const s of sorted) {
+      const last = out[out.length - 1];
+      if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
+      else out.push({ ...s });
+    }
+    return out.map((s) => decode(bytes, s.start, s.end)).join("");
+  };
+  return {
+    open: merge(containers.map((c) => ({ start: c.start, end: map.right[c.from] }))),
+    close: merge(containers.map((c) => ({ start: map.left[c.to], end: c.end }))),
+  };
 }
 
 /** A changed hunk: `[from, to)` of the old text becomes `[newFrom, newTo)` of the new. */
@@ -576,8 +625,8 @@ export function changes(oldText: string, oldMarks: string[], newText: string, ne
   return out;
 }
 
-/** One change with its bytes in the old note, its inserted text and its mark key. */
-export type Planned = { change: Change; startByte: number; endByte: number; text: string; key: string };
+/** One change with its bytes in the old note, its inserted text and its mark key. `patchText` is the bytes actually written when a break splits a mark. */
+export type Planned = { change: Change; startByte: number; endByte: number; text: string; key: string; patchText?: string };
 
 /**
  * The steps that turn the unit's old text into `newText` (with `newMarks`).
@@ -599,13 +648,23 @@ export function planUnit(
     const key = newMarks[change.newFrom] ?? "";
     let startByte: number;
     let endByte: number;
+    let patchText = inserted;
     if (change.to > change.from) {
       [startByte, endByte] = deleteBytes(map, change.from, change.to);
     } else {
       startByte = insertByte(map, change.from, key);
       endByte = startByte;
+      // Enter carries no marks. When it lands inside a marked run, close the
+      // run at the caret and reopen it after the break in the same patch.
+      if (key === "" && inserted.includes("\n")) {
+        const split = enclosingContainers(map, change.from);
+        if (split.length > 0) {
+          const { open, close } = splitDelimiters(bytes, map, split);
+          patchText = close + inserted + open;
+        }
+      }
     }
-    planned.push({ change, startByte, endByte, text: inserted, key });
+    planned.push({ change, startByte, endByte, text: inserted, key, patchText });
   }
   for (let i = 1; i < planned.length; i += 1) {
     if (planned[i].startByte < planned[i - 1].endByte) throw new EditMapError("overlap");
@@ -614,9 +673,9 @@ export function planUnit(
   for (const p of planned) {
     const last = merged[merged.length - 1];
     if (last && last.startByte === last.endByte && p.startByte === p.endByte && last.startByte === p.startByte) {
-      last.text += p.text;
+      last.text += p.patchText ?? p.text;
     } else {
-      merged.push({ startByte: p.startByte, endByte: p.endByte, text: p.text });
+      merged.push({ startByte: p.startByte, endByte: p.endByte, text: p.patchText ?? p.text });
     }
   }
   const steps = merged.map((m) => stepAt(bytes, unitHash, m.startByte, m.endByte, m.text));
@@ -774,6 +833,11 @@ export function enterStep(bytes: Uint8Array, unit: UnitLike, map: CharMap, p: nu
   if (unit.kind === "list_item") text = `\n${continuation(decode(bytes, unit.start, unit.content_start))}`;
   else if (unit.kind === "quote") text = "\n> ";
   else text = "\n\n";
+  const split = enclosingContainers(map, p);
+  if (split.length > 0) {
+    const { open, close } = splitDelimiters(bytes, map, split);
+    text = close + text + open;
+  }
   return stepAt(bytes, unit.hash, at, at, text);
 }
 
