@@ -162,7 +162,7 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
             </select>
           </label>
           <label>Title
-            <input autoFocus value={title} placeholder="Ada Example" onChange={(event) => setTitle(event.currentTarget.value)} />
+            <input autoFocus value={title} placeholder="Ada Example" onChange={(event) => { setTitle(event.currentTarget.value); setProblem(""); }} />
           </label>
           {type?.properties.map((property) => (
             <PropertyInput key={`${type.name}:${property.key}`} property={property} value={inputs[property.key] ?? ""}
