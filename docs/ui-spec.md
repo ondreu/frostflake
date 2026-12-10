@@ -57,9 +57,10 @@ tabs), context, and the agent dock under the context panel.
 - **Slash menu** (user request, December 10). `/` opens a filterable menu at
   the caret: block formats (headings, quote, lists, task, divider), a table, a
   Mermaid diagram, a code block with a language picker, a task, and a new
-  canvas created and embedded (`![[Name.canvas]]`). Excalidraw drawings are
-  listed as a later item (open question: an Excalidraw-compatible file and
-  editor). Each choice is one byte patch at the caret.
+  canvas created and embedded (`![[Name.canvas]]`). Excalidraw drawings
+  (user decision, December 10): compatible with the Obsidian Excalidraw
+  plugin's files (`.excalidraw.md`), created and embedded like a canvas; not
+  urgent, a later slice. Each choice is one byte patch at the caret.
 - **@ menu** (user request, December 10). `@` opens link suggestions and
   inserts a wikilink: today's daily note, a date picker (that day's daily
   note), existing notes matching the typed text (shared search), and "New
@@ -67,6 +68,11 @@ tabs), context, and the agent dock under the context panel.
   `create_object`) and inserts its link. A daily or object note that does not
   exist yet is created through the core first; the link is inserted as one
   patch.
+- **Look of both menus** (user, December 10): visual and easy to use,
+  inspired by Capacities: a floating card with icons and short labels,
+  grouped sections, live filtering as you type, keyboard and pointer
+  navigation, and a preview or hint for the selected item. Inspiration only;
+  nothing is copied.
 
 ### Context panel
 
@@ -230,6 +236,7 @@ One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
 6. Mobile dock and toolbar states.
 7. Agent chat over MCP.
 8. Slash menu and @ menu in the rich editor (after the Tiptap slice merges).
+9. Excalidraw drawings compatible with the Obsidian Excalidraw plugin (later).
 
 ## Fidelity backlog
 
