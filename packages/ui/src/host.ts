@@ -74,6 +74,9 @@ export type ObjectType = {
   view: ObjectBaseView;
 };
 
+/** `.frostflake/types.json` as stored: its text and revision, or nulls when missing. */
+export type ObjectTypesFile = { source: string | null; revision: string | null };
+
 /** The vault's object types; `types` is empty when the vault declares none. */
 export type ObjectTypes = { version: number; types: ObjectType[] };
 
@@ -216,12 +219,17 @@ export interface NoteHost {
   search(query: string, cursor?: string | null): Promise<SearchPage>;
   /**
    * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
-   * daily-notes settings when it does not exist. Optional: a host without
-   * daily notes leaves it out.
+   * daily-notes settings when it does not exist, as one write through the
+   * shared core. `settings` defaults to one note per day in `Daily/`, no
+   * template, no carry-over. Optional: a host without daily notes leaves it
+   * out, and the Daily view is hidden.
    */
-  dailyNote?(date: string): Promise<DailyNote>;
-  /** The vault's daily notes, newest first, `limit` per page. Optional like `dailyNote`. */
-  listDailyNotes?(cursor?: string, limit?: number): Promise<DailyNotePage>;
+  dailyNote?(date: string, settings?: DailySettings): Promise<DailyNote>;
+  /**
+   * The vault's daily notes, newest first, `limit` per page. Optional like
+   * `dailyNote`. `settings` defaults to one note per day in `Daily/`.
+   */
+  listDailyNotes?(cursor?: string, limit?: number, settings?: DailySettings): Promise<DailyNotePage>;
   /**
    * The vault's object types from `.frostflake/types.json`; `types` is empty
    * when the vault declares none. Optional: a host without objects leaves it
@@ -235,6 +243,22 @@ export interface NoteHost {
    * missing_template, invalid_template, invalid_title, unsafe_path.
    */
   createObject?(request: CreateObjectRequest): Promise<ObjectReceipt>;
+  /**
+   * The raw `.frostflake/types.json` and its revision; both null when the
+   * vault has none. Optional, with `saveObjectTypes`: a host without them
+   * shows the types read-only.
+   */
+  objectTypesFile?(): Promise<ObjectTypesFile>;
+  /**
+   * Validates `source` with the shared core (the same rules `objectTypes`
+   * reads with) and writes it as `.frostflake/types.json` through the shared
+   * write path, only if the file is still at `revision` (null: the file must
+   * not exist). Invalid source writes nothing and throws `{kind: "failed",
+   * code}` with `invalid_json`, `unsupported_version`, or `invalid_type`; a
+   * changed file throws `{kind: "conflict"}`; a read-only vault throws
+   * `read_only`.
+   */
+  saveObjectTypes?(source: string, revision: string | null): Promise<{ revision: string }>;
   /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
   graph(center: string | null, depth: number): Promise<GraphData>;
   /** Notes similar to `path`, best first, when the host has an embedding index. */
