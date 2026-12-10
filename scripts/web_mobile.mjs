@@ -163,8 +163,8 @@ try {
   await page.screenshot({ path: join(outDir, "phone-daily.png") });
   // Typing saves, and the phone shows the status in the view.
   await day.getByRole("button", { name: "Add text" }).click();
-  await page.getByLabel("Edit Markdown").pressSequentially("Phone note");
-  await page.getByLabel("Edit Markdown").press("Escape");
+  await page.keyboard.type("Phone note");
+  await page.keyboard.press("Escape");
   await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
   await page.locator(".daily-status").getByText("Saved.").waitFor();
   await dock.getByRole("button", { name: "Agent" }).click();

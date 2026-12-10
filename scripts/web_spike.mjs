@@ -1693,11 +1693,8 @@ async function daily(kind, url) {
 
     // Typing into the day saves through the editor's normal path.
     await editor.getByRole("button", { name: "Add text" }).click();
-    const field = page.getByLabel("Edit Markdown");
-    await field.waitFor();
-    await field.pressSequentially("Plan the day with Zoë");
-    await field.press("Escape");
-    await field.waitFor({ state: "detached" });
+    await page.keyboard.type("Plan the day with Zoë");
+    await page.keyboard.press("Escape");
     const typed = await waitForStored(page, `Daily/${today.iso}.md`, (text) => text.includes("Plan the day with Zoë"));
     assert.equal(typed, "Plan the day with Zoë\n");
     await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
@@ -1770,13 +1767,11 @@ async function daily(kind, url) {
     // Editing in place: a day of the column saves like the editor does.
     const todaySection = page.locator(`.daily-day[data-date="${today.iso}"]`);
     await todaySection.scrollIntoViewIfNeeded();
-    await todaySection.locator(".preview .unit", { hasText: "Plan the day" }).click();
-    const inPlace = page.getByLabel("Edit Markdown");
-    await inPlace.waitFor();
-    await inPlace.press("Control+End");
-    await inPlace.pressSequentially(" and review");
-    await inPlace.press("Escape");
-    await inPlace.waitFor({ state: "detached" });
+    const inPlace = todaySection.locator(".preview .unit", { hasText: "Plan the day" }).first();
+    await inPlace.click();
+    await caretToEnd(inPlace);
+    await page.keyboard.type(" and review");
+    await page.keyboard.press("Escape");
     await waitForStored(page, `Daily/${today.iso}.md`, (text) => text === "Plan the day with Zoë and review\n");
 
     // Settings the core refuses show its message, in Settings and in the view; fixing them clears it.
