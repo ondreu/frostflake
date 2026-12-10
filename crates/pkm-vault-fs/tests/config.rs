@@ -87,3 +87,26 @@ fn config_write_is_byte_exact_and_revision_checked() -> Result<(), Box<dyn std::
     );
     Ok(())
 }
+
+#[test]
+fn config_read_returns_the_written_bytes_and_refuses_other_paths()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = tempfile::tempdir()?;
+    let vault = Vault::open(fixture.path())?;
+    assert_eq!(
+        vault.read_config(PATH)?,
+        None,
+        "a missing config reads as none"
+    );
+    let text = "{\n  \"sync_trash\": false\n}\n";
+    vault.write_config(PATH, None, text)?;
+    assert_eq!(vault.read_config(PATH)?.as_deref(), Some(text));
+    fs::write(fixture.path().join("note.md"), "x")?;
+    assert!(matches!(
+        vault.read_config("note.md"),
+        Err(VaultError::InvalidConfigPath)
+    ));
+    fs::write(fixture.path().join(PATH), [0xff, 0xfe])?;
+    assert!(matches!(vault.read_config(PATH), Err(VaultError::NotText)));
+    Ok(())
+}

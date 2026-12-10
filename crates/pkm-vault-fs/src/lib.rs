@@ -489,6 +489,18 @@ impl Vault {
             .map(|bytes| Revision::of(&bytes)))
     }
 
+    /// The text of a vault config file under `.frostflake/`, or `None` when it
+    /// does not exist. Scopes do not apply, as for [`Vault::config_revision`];
+    /// bytes that are not UTF-8 fail with `not_text`.
+    pub fn read_config(&self, path: &str) -> Result<Option<String>, VaultError> {
+        if !pkm_core::paths::is_config_path(path) {
+            return Err(VaultError::InvalidConfigPath);
+        }
+        self.read_vault_file(path, pkm_sync::excludes::MAX_SETTINGS_BYTES)?
+            .map(|bytes| String::from_utf8(bytes).map_err(|_| VaultError::NotText))
+            .transpose()
+    }
+
     /// Writes a vault config file atomically, only if it still has `expected`
     /// (`None`: it must not exist). Bytes are stored exactly as given; a
     /// stale revision writes nothing and returns the `conflict` code.

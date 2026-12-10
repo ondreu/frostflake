@@ -93,7 +93,20 @@ pub async fn read_text(
 ) -> Result<String, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    vault_task(move || vault.read_text(&path, MAX_TEXT_BYTES)).await
+    vault_task(move || {
+        // `.frostflake/` config files are hidden, so the attachment reader
+        // refuses them; Settings reads them through the core's config read.
+        if pkm_core::paths::is_config_path(&path) {
+            return vault.read_config(&path)?.ok_or_else(|| {
+                VaultError::from(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "config file not found",
+                ))
+            });
+        }
+        vault.read_text(&path, MAX_TEXT_BYTES)
+    })
+    .await
 }
 
 /// A PNG of an image attachment, downscaled to at most `pkm_image::MAX_SIDE`
