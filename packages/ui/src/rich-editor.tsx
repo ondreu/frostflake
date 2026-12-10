@@ -1429,10 +1429,12 @@ class NoteController {
     const previous = this.menu;
     if (previous && previous.from === from && previous.query === found.query
       && previous.to === sel.from && previous.x === x && previous.y === y) return;
+    const choices = filterItems(found.query);
+    const length = choices.length;
     const sameQuery = previous?.from === from && previous.query === found.query;
     this.menu = {
       kind: "items", from, to: sel.from, query: found.query,
-      selected: sameQuery ? previous!.selected : 0, x, y,
+      selected: sameQuery ? Math.min(previous!.selected, Math.max(0, length - 1)) : 0, x, y,
     };
     this.env.changed();
   }
@@ -1489,10 +1491,14 @@ class NoteController {
       const language = filterLanguages(menu.query)[menu.selected];
       const code = SLASH_ITEMS.find((candidate) => candidate.id === "code");
       if (language && code) this.insertMarkdown(insertFor(code, language));
+      else this.closeMenu();
       return true;
     }
     const item = filterItems(menu.query)[menu.selected];
-    if (!item) return true;
+    if (!item) {
+      this.closeMenu();
+      return true;
+    }
     if (item.id === "code") {
       this.menu = { ...menu, kind: "languages", query: "", selected: 0 };
       this.env.changed();

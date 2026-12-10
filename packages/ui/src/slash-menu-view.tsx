@@ -35,7 +35,12 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
     <button key={id} type="button" role="option" aria-selected={index === state.selected}
       className={`slash-item${index === state.selected ? " selected" : ""}`} data-slash-id={id}
       onPointerEnter={() => onHover(index)}
-      onPointerDown={(event) => { event.preventDefault(); onPick(index); }}>
+      onPointerDown={(event) => {
+        if (event.pointerType === "mouse") { event.preventDefault(); onPick(index); }
+      }}
+      onClick={(event) => {
+        if ((event.nativeEvent as PointerEvent).pointerType !== "mouse") onPick(index);
+      }}>
       <span className="slash-icon"><Icon name={iconFor(icon)} /></span>
       <span className="slash-text"><strong>{label}</strong><small>{description}</small></span>
     </button>
