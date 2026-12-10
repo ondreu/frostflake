@@ -1,0 +1,332 @@
+name: nightly
+
+# A nightly pre-release is replaced only when main has a green check.yml run
+# and its head differs from the commit the release tag points to. Builds only;
+# the full checks stay in check.yml.
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Skip the green-main and changed-since-tag gates (test runs only)
+        type: boolean
+        default: false
+      release_tag:
+        description: Tag/release to replace (use nightly-test for a test run)
+        type: string
+        default: nightly
+      draft:
+        description: Publish the release as a draft (test runs only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ inputs.release_tag || 'nightly' }}
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      should_build: ${{ steps.gate.outputs.should_build }}
+      sha: ${{ steps.gate.outputs.sha }}
+      short: ${{ steps.gate.outputs.short }}
+      tag: ${{ steps.gate.outputs.tag }}
+      draft: ${{ steps.gate.outputs.draft }}
+      date: ${{ steps.gate.outputs.date }}
+      reason: ${{ steps.gate.outputs.reason }}
+    steps:
+      - name: Decide whether to build
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force }}
+          TAG: ${{ inputs.release_tag || 'nightly' }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq '.sha')
+          short=${sha:0:7}
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+          green=no
+          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/check.yml/runs?head_sha=${sha}&status=completed&per_page=10" \
+            --jq '.workflow_runs[] | select(.conclusion == "success") | .id' | head -n 1)
+          if [ -n "$run_id" ]; then
+            failed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
+              --jq '[.jobs[] | select(.conclusion != "success")] | length')
+            if [ "$failed" = 0 ]; then green=yes; fi
+          fi
+
+          changed=no
+          last=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object.sha' 2>/dev/null || true)
+          if [ -n "$last" ]; then
+            kind=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${last}" --jq '.type' 2>/dev/null || echo commit)
+            if [ "$kind" = tag ]; then
+              last=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${last}" --jq '.object.sha')
+            fi
+            if [ "$last" != "$sha" ]; then changed=yes; fi
+          else
+            changed=yes
+          fi
+
+          if [ "$FORCE" = true ]; then
+            should=true; reason="forced dispatch"
+          elif [ "$green" != yes ]; then
+            should=false; reason="check.yml is not green on ${short}"
+          elif [ "$changed" != yes ]; then
+            should=false; reason="main has not changed since ${TAG}"
+          else
+            should=true; reason="main is green and changed"
+          fi
+          echo "should_build=$should" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "Decision: $reason (green=$green, changed=$changed, sha=$short)"
+
+  linux:
+    needs: decide
+    if: needs.decide.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Install desktop bundle dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev xdg-utils file
+      - name: Build AppImage and deb
+        working-directory: apps/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"]}}'
+      - name: Stage Linux assets
+        env:
+          SHA: ${{ needs.decide.outputs.short }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-nightly
+          find apps/desktop/src-tauri/target/release/bundle -type f -name '*.AppImage' \
+            -exec cp {} "dist-nightly/frostflake-nightly-${SHA}-x86_64.AppImage" \;
+          find apps/desktop/src-tauri/target/release/bundle -type f -name '*.deb' \
+            -exec cp {} "dist-nightly/frostflake-nightly-${SHA}-x86_64.deb" \;
+          ls -l dist-nightly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist-nightly/*
+          if-no-files-found: error
+
+  windows:
+    needs: decide
+    if: needs.decide.outputs.should_build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Build unsigned NSIS installer
+        working-directory: apps/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npx tauri build -b nsis --config '{"bundle":{"active":true,"targets":["nsis"]}}'
+      - name: Stage Windows asset
+        env:
+          SHA: ${{ needs.decide.outputs.short }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-nightly
+          find apps/desktop/src-tauri/target/release/bundle/nsis -type f -name '*setup*.exe' \
+            -exec cp {} "dist-nightly/frostflake-nightly-${SHA}-x86_64-setup.exe" \;
+          ls -l dist-nightly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist-nightly/*
+          if-no-files-found: error
+
+  android:
+    needs: decide
+    if: needs.decide.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Generate the Android project with the app helpers
+        run: |
+          set -euo pipefail
+          npm --prefix apps/desktop ci --no-audit --no-fund
+          (cd apps/desktop && npx tauri android init --ci)
+          cp -R apps/desktop/src-tauri/icons/android/. apps/desktop/src-tauri/gen/android/app/src/main/res/
+          scripts/android_share_intent.sh
+          scripts/android_open_intent.sh
+          scripts/android_secret_store.sh
+      - name: Set up the dedicated Android nightly test key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_TEST_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_TEST_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/frostflake-nightly.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore"
+          chmod 600 "$keystore"
+          {
+            printf 'password=%s\n' "$STORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'storeFile=%s\n' "$keystore"
+          } > apps/desktop/src-tauri/gen/android/keystore.properties
+          chmod 600 apps/desktop/src-tauri/gen/android/keystore.properties
+          scripts/android_nightly_sign.sh
+      - name: Build the signed aarch64 APK
+        run: (cd apps/desktop && npx tauri android build --target aarch64 --apk)
+      - name: Verify and stage the APK
+        env:
+          SHA: ${{ needs.decide.outputs.short }}
+        run: |
+          set -euo pipefail
+          apk=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)
+          [ -n "$apk" ] || { echo 'No APK produced' >&2; exit 1; }
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | grep -i 'Signer #1 certificate DN'
+          mkdir -p dist-nightly
+          cp "$apk" "dist-nightly/frostflake-nightly-${SHA}-aarch64.apk"
+          ls -l dist-nightly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist-nightly/*
+          if-no-files-found: error
+
+  web:
+    needs: decide
+    if: needs.decide.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+      - name: Build the static web app
+        run: npm --prefix apps/web ci --no-audit --no-fund && npm --prefix apps/web run build
+      - name: Stage the web zip
+        env:
+          SHA: ${{ needs.decide.outputs.short }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-nightly
+          (cd apps/web/dist && zip -qr "$GITHUB_WORKSPACE/dist-nightly/frostflake-nightly-${SHA}-web.zip" .)
+          ls -l dist-nightly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: dist-nightly/*
+          if-no-files-found: error
+
+  publish:
+    needs: [decide, linux, windows, android, web]
+    if: needs.decide.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: nightly-assets
+      - name: Write release notes
+        env:
+          SHA: ${{ needs.decide.outputs.sha }}
+          SHORT: ${{ needs.decide.outputs.short }}
+          DATE: ${{ needs.decide.outputs.date }}
+          TAG: ${{ needs.decide.outputs.tag }}
+        run: |
+          cat > notes.md <<EOF
+          Nightly build for \`${SHORT}\` (${SHA}), ${DATE}.
+
+          This pre-release is replaced on each nightly run. The desktop and web
+          builds are unsigned; the Android APK is signed with a dedicated test
+          key, not a release key. These builds are not for real notes yet.
+          Asset names carry the seven-character commit.
+          EOF
+          echo "tag=$TAG" >> "$GITHUB_ENV"
+          cat notes.md
+      - name: Replace the ${{ needs.decide.outputs.tag }} release and tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRAFT: ${{ needs.decide.outputs.draft }}
+          SHORT: ${{ needs.decide.outputs.short }}
+          DATE: ${{ needs.decide.outputs.date }}
+        run: |
+          set -euo pipefail
+          gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
+          args=(--title "Nightly ${SHORT} (${DATE})" --notes-file notes.md --prerelease)
+          if [ "$DRAFT" = true ]; then args+=(--draft); fi
+          mapfile -t assets < <(find nightly-assets -type f | sort)
+          gh release create "$TAG" "${args[@]}" "${assets[@]}"
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets --jq \
+            '{tag: .tagName, draft: .isDraft, prerelease: .isPrerelease, assets: [.assets[].name]}'
