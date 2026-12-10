@@ -36,7 +36,7 @@ fn whole_file_operations_check_revisions_and_preserve_other_bytes() {
     };
     let before = hidden(&vault_path);
 
-    // Every regular file outside hidden folders, notes or not; no links.
+    // Every regular file the shared rule syncs, notes or not; no links.
     assert_eq!(
         vault.sync_list().unwrap(),
         [
@@ -111,9 +111,11 @@ fn whole_file_operations_check_revisions_and_preserve_other_bytes() {
         fs::read_to_string(vault_path.join("Research/Pumps/Valves.md")).unwrap(),
         "# Valves\n"
     );
-    assert!(vault
-        .sync_write(".obsidian/workspace.json", b"x", None)
-        .is_err());
+    assert!(
+        vault
+            .sync_write(".obsidian/workspace.json", b"x", None)
+            .is_err()
+    );
     assert!(vault.sync_write("Daily/draft.tmp", b"x", None).is_err());
     // Hidden paths the rule allows sync like any other file.
     assert!(vault.sync_write(".obsidian/app.json", b"x", None).is_ok());
@@ -172,7 +174,12 @@ fn whole_file_operations_check_revisions_and_preserve_other_bytes() {
             .into_iter()
             .map(|(path, _)| path)
             .collect::<Vec<_>>(),
-        ["Daily/2026-12-06.md", "Daily/latin1.md", "Daily/pump.png"]
+        [
+            ".obsidian/app.json",
+            "Daily/2026-12-06.md",
+            "Daily/latin1.md",
+            "Daily/pump.png"
+        ]
     );
     assert_eq!(hidden(&vault_path), before);
     #[cfg(unix)]
