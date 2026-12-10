@@ -1336,3 +1336,5 @@ title still gives `idempotency_key_reuse`.
 | Windows recovery pruning | `24b477c` (branch CI run 48467459545) | check, web, desktop, docker, windows success on that commit |
 | Android plugin registration | `1eb7e35` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; emulator rerun pending |
 | UI slices 4 and 5 (Daily, Objects, phone dock) | `112f76c` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit |
+| Tiptap round 2, hidden-folder sync rule, New object defaults, nightly workflow | `1c2e981` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 210) |
+| Android kit save on the emulator | `887aba1` | Iris: kit file written (273 bytes), Synced shown, no panic in logcat |
