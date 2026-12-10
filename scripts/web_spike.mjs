@@ -2604,8 +2604,9 @@ async function taskSettings(kind, url) {
     assert.ok(tasks.some((task) => task.text === "Call Ada daily"), JSON.stringify(tasks));
     assert.ok(!tasks.some((task) => task.text === "Ordinary checkbox"), JSON.stringify(tasks));
     assert.deepEqual(page.errors, []);
-  } finally {
     await context.close();
+  } finally {
+    await browser.close();
   }
 }
 
