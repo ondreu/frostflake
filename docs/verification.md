@@ -1447,3 +1447,30 @@ below the 570,000 cap). Earlier runs on `261ac4cc` found a Clippy
 `collapsible_if` and `manual_is_multiple_of`/`redundant_guards` finding; each
 was fixed and the final run was clean.
 | Explorer refresh after sync (branch CI) | `e170a9a` | GitHub CI: all five jobs succeeded. Iris on `eef86cd`: `check.sh`, `web_checks.sh`, `desktop_checks.sh` exit 0; `desktop_sync.mjs` step 3b red before the fix (timed out waiting for the synced note in the explorer), green after. |
+
+## Convention bindings on every host (December 10, 2026, branch `iris/conventions-bindings`)
+
+`NoteHost.detectConventions(): Promise<Conventions>` is read-only on every host
+and mirrors `pkm_core::conventions::Conventions` field for field. Desktop and
+Android use one Tauri command through `vault_task`; the browser reads `.obsidian`
+configs through `NoteStore.readBytes`, the same API sync settings use, and feeds
+a raw C ABI export in `pkm-web`. Web server mode inherits the browser host and
+its store, so the read-only call works in a read-only session too. Filesystem
+and browser hosts now share `pkm_core::conventions::detect_from_files`, including
+the 500-note / 8 KiB / 64 KiB bounds and dot-path scope.
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | 2026-12-10, `a2981415` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
+| `scripts/web_checks.sh` | 2026-12-10, `a2981415` through `scripts/run_heavy.sh --wait --exclusive`: exit 0. `pkm_web.wasm` 535,030 Brotli bytes (raw 2,149,567, 0 imports), up 21,897 from 513,133 at `ba4a842`; still below the 570,000 cap. |
+| `scripts/desktop_checks.sh` | 2026-12-10, `a2981415`, WebKitGTK rig (`localhost/pkm-a2-rig:1`) through `scripts/run_heavy.sh --wait --exclusive`: exit 0 on two consecutive runs after a first attempt timed out waiting for the unrelated recovery-cleanup status. Window, attachments, embeds, sync, welcome, mesh, mesh setup and server setup passed. |
+
+The window and browser spikes write a temporary `.obsidian/daily-notes.json`,
+assert `daily.folder == "Daily"`, configured confidence, sampled task counts
+and read files, then remove it and compare every vault byte with the original
+snapshot. `web_core_abi.mjs` pins `pkm_detect_conventions`, its configured-daily
+result and a typed `invalid_request`; the browser spike also pins BOM'd config
+rejection and hidden-note scope. Independent review of `a2981415`: PASS on all
+risks. Known low-severity divergence: above 500 notes, desktop samples in
+filesystem order and the browser in store-list order, so task counts and object
+candidates can differ between hosts.
