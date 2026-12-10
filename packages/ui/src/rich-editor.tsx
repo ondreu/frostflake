@@ -436,8 +436,8 @@ class NoteController {
       onBlur: ({ event }) => {
         // A touch tap may focus a menu button; that must not dismiss the card
         // before its click handler picks the item.
-        const next = event.relatedTarget as Element | null;
-        if (!next?.closest(".slash-menu")) this.closeMenu();
+        const next = event.relatedTarget;
+        if (!(next instanceof Element) || !next.closest(".slash-menu")) this.closeMenu();
         void this.flush();
       },
     });
@@ -1530,6 +1530,7 @@ class NoteController {
     const at = tr.mapping.map(sel.from);
     tr = tr.setSelection(Selection.near(tr.doc.resolve(at)));
     this.editor.view.dispatch(tr);
+    this.editor.view.focus();
     this.env.changed();
     void this.flush();
   }
