@@ -2331,3 +2331,41 @@ mod daily_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod property_edit_tests {
+    use super::*;
+
+    const TYPES: &str = r#"{
+  "version": 1,
+  "types": [
+    {
+      "name": "Person",
+      "folder": "People",
+      "template": "Templates/Person.md",
+      "properties": [{ "key": "age", "kind": "number" }]
+    }
+  ]
+}"#;
+
+    #[test]
+    fn a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message() {
+        let note = "\u{feff}---\r\n# owner\r\ntype: Person\r\nage: 41\r\n---\r\nBody\r\n";
+        let wrong = format!(r#"{{"set":{{"age":"soon"}},"types":{TYPES}}}"#);
+        let (code, output) = frontmatter_edit(note.as_bytes(), wrong.as_bytes());
+        assert_eq!(code, status::INVALID_REQUEST, "{output}");
+        let error: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(error["code"], "property_kind_mismatch");
+        assert_eq!(error["message"], "Age must be a number.");
+
+        let right = format!(r#"{{"set":{{"age":"42"}},"types":{TYPES}}}"#);
+        let (code, output) = frontmatter_edit(note.as_bytes(), right.as_bytes());
+        assert_eq!(code, status::OK, "{output}");
+        let plan: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let start = plan["start_byte"].as_u64().unwrap() as usize;
+        let end = plan["end_byte"].as_u64().unwrap() as usize;
+        let mut edited = note.to_owned();
+        edited.replace_range(start..end, plan["replacement"].as_str().unwrap());
+        assert_eq!(edited, note.replace("age: 41", "age: 42"));
+    }
+}
