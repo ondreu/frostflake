@@ -93,7 +93,10 @@ async function exportStore(page) {
   const entries = await page.evaluate(async () => {
     const { store } = window.pkmSpike;
     const result = {};
-    for (const path of await store.list()) result[path] = Array.from((await store.read(path)).bytes);
+    for (const path of await store.list()) {
+      try { result[path] = Array.from((await store.read(path)).bytes); }
+      catch { /* removed while listing */ }
+    }
     return result;
   });
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
