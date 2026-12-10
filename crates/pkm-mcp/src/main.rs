@@ -85,6 +85,14 @@ struct Capture {
     folder: Option<String>,
     /// Tags for the frontmatter.
     tags: Option<Vec<String>>,
+    /// Your ID for this capture (letters, digits, `-`, `_`). A resend with
+    /// the same ID and the same inputs reports the first note and changes no
+    /// bytes; different inputs need a new ID. One is generated when omitted.
+    batch_id: Option<String>,
+    /// The local time written to `created`, RFC 3339. Default: now in UTC.
+    /// This is a time hint, not part of the ID: a resend keeps the first
+    /// attempt's time, whether this was given or defaulted.
+    now: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1123,6 +1131,8 @@ impl Server {
             source,
             folder,
             tags,
+            batch_id,
+            now,
         } = input;
         let source = source.unwrap_or_else(|| "agent".to_owned());
         if !valid_capture_source(&source) {
@@ -1164,8 +1174,22 @@ impl Server {
             .filter(|tag| !tag.is_empty())
             .collect();
         let vault = Arc::clone(&self.vault);
+        let batch_id = batch_id.unwrap_or_else(capture_batch_id);
+        let now = now.unwrap_or_else(utc_now);
         let result = tokio::task::spawn_blocking(move || {
-            capture_note(&vault, &folder, &name, &title, &source, &tags, &body)
+            capture_note(
+                &vault,
+                CaptureWrite {
+                    batch_id: &batch_id,
+                    now: &now,
+                    folder: &folder,
+                    name: &name,
+                    title: &title,
+                    source: &source,
+                    tags: &tags,
+                    body: &body,
+                },
+            )
         })
         .await
         .map_err(|_| ErrorData::internal_error("Capture task failed", None))?;
@@ -1904,41 +1928,67 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if month <= 2 { year + 1 } else { year }, month, date)
 }
 
+/// The capture's caller inputs and the time hint, grouped for the writer.
+struct CaptureWrite<'a> {
+    batch_id: &'a str,
+    now: &'a str,
+    folder: &'a str,
+    name: &'a str,
+    title: &'a str,
+    source: &'a str,
+    tags: &'a [String],
+    body: &'a str,
+}
+
 /// Makes one capture through the batch path: a fresh name on a collision,
 /// the shared frontmatter serializer, and the audit reason.
 fn capture_note(
     vault: &Arc<Vault>,
-    folder: &str,
-    name: &str,
-    title: &str,
-    source: &str,
-    tags: &[String],
-    body: &str,
+    write: CaptureWrite<'_>,
 ) -> Result<serde_json::Value, VaultError> {
-    let mut metadata = vec![
-        (
-            "title".to_owned(),
-            pkm_profile::Value::Text(title.to_owned()),
-        ),
-        (
-            "inbox".to_owned(),
-            pkm_profile::Value::Text(source.to_owned()),
-        ),
-        ("created".to_owned(), pkm_profile::Value::Text(utc_now())),
-    ];
-    if !tags.is_empty() {
-        metadata.push(("tags".to_owned(), pkm_profile::Value::List(tags.to_vec())));
-    }
-    let mut text = pkm_profile::frontmatter_block(&metadata);
-    if !body.is_empty() {
-        text.push('\n');
-        text.push_str(body);
-        if !body.ends_with('\n') {
-            text.push('\n');
-        }
-    }
+    let CaptureWrite {
+        batch_id,
+        now,
+        folder,
+        name,
+        title,
+        source,
+        tags,
+        body,
+    } = write;
     let mut number = 1usize;
     loop {
+        // Each name candidate gets its own attempt and fingerprint: a
+        // rejection on one name must not replay when a later name wins.
+        let attempt_id = format!("{batch_id}-{number}");
+        let fingerprint =
+            pkm_vault_fs::batch_fingerprint(&(title, body, source, folder, tags, number))?;
+        let created = vault.batch_time(&attempt_id, &fingerprint, now)?;
+        let mut metadata = vec![
+            (
+                "title".to_owned(),
+                pkm_profile::Value::Text(title.to_owned()),
+            ),
+            (
+                "inbox".to_owned(),
+                pkm_profile::Value::Text(source.to_owned()),
+            ),
+            (
+                "created".to_owned(),
+                pkm_profile::Value::Text(created.clone()),
+            ),
+        ];
+        if !tags.is_empty() {
+            metadata.push(("tags".to_owned(), pkm_profile::Value::List(tags.to_vec())));
+        }
+        let mut text = pkm_profile::frontmatter_block(&metadata);
+        if !body.is_empty() {
+            text.push('\n');
+            text.push_str(body);
+            if !body.ends_with('\n') {
+                text.push('\n');
+            }
+        }
         let file = if number == 1 {
             format!("{name}.md")
         } else {
@@ -1950,7 +2000,7 @@ fn capture_note(
             format!("{folder}/{file}")
         };
         let request = BatchRequest {
-            batch_id: capture_batch_id(),
+            batch_id: attempt_id,
             items: vec![BatchItem {
                 item_id: "capture".into(),
                 path: path.clone(),
@@ -1960,10 +2010,12 @@ fn capture_note(
                 },
             }],
             reason: Some(format!("capture from {source}")),
-            now: None,
+            // Freeze the time in the journal too, so a resend renders the
+            // same frontmatter and replays this batch.
+            now: Some(created),
             time_zone: None,
         };
-        let result = vault.apply_batch(request)?;
+        let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
         let item = &result.items[0];
         match &item.outcome {
             BatchOutcome::Applied { revision, .. } => {
@@ -3588,6 +3640,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_late_resend_after_a_capture_collision_replays_the_numbered_note() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
+        fs_write(
+            &root.path().join("Inbox/Relay fallback idea.md"),
+            "original\n",
+        );
+        let server = capture_server(root.path(), state.path(), true);
+        let request = |now: &str| {
+            capture_request(json!({
+                "title": "Relay fallback idea",
+                "body": "second\n",
+                "batch_id": "captures-collision",
+                "now": now,
+            }))
+        };
+
+        let first = server
+            .capture(request("2026-03-07T09:05:00Z"))
+            .await
+            .unwrap();
+        assert_ne!(first.is_error, Some(true), "{first:?}");
+        let first = first.structured_content.unwrap();
+        assert_eq!(first["path"], "Inbox/Relay fallback idea 2.md");
+        let bytes = std::fs::read(root.path().join("Inbox/Relay fallback idea 2.md")).unwrap();
+
+        let again = server
+            .capture(request("2026-03-07T09:07:00Z"))
+            .await
+            .unwrap();
+        assert_ne!(again.is_error, Some(true), "{again:?}");
+        let again = again.structured_content.unwrap();
+        assert_eq!(again["path"], first["path"]);
+        assert_eq!(again["revision"], first["revision"]);
+        assert_eq!(
+            std::fs::read(root.path().join("Inbox/Relay fallback idea 2.md")).unwrap(),
+            bytes
+        );
+    }
+
+    #[tokio::test]
     async fn capture_keeps_a_title_with_a_colon_and_quotes_through_the_frontmatter() {
         let root = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
@@ -3668,6 +3762,80 @@ mod tests {
             .unwrap();
         assert_ne!(allowed.is_error, Some(true), "{allowed:?}");
         assert_eq!(allowed.structured_content.unwrap()["path"], "Inbox/Idea.md");
+    }
+
+    #[tokio::test]
+    async fn capture_replays_a_late_resend_with_the_same_inputs() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let request = |now: &str| {
+            capture_request(json!({
+                "title": "Relay fallback idea",
+                "body": "Run the islanding case.\n",
+                "source": "agent",
+                "tags": ["project/alpha"],
+                "batch_id": "captures-replay",
+                "now": now,
+            }))
+        };
+
+        let first = server
+            .capture(request("2026-03-07T09:05:00Z"))
+            .await
+            .unwrap();
+        assert_ne!(first.is_error, Some(true), "{first:?}");
+        let first = first.structured_content.unwrap();
+        let path = first["path"].as_str().unwrap().to_owned();
+        let bytes = std::fs::read(root.path().join(&path)).unwrap();
+        let frontmatter = pkm_retrieval::metadata::frontmatter(&String::from_utf8_lossy(&bytes))
+            .unwrap()
+            .value
+            .unwrap();
+        assert_eq!(frontmatter["created"], json!("2026-03-07T09:05:00Z"));
+
+        // Two minutes later the caller's `now` differs, but the first
+        // attempt's time and result must win.
+        let again = server
+            .capture(request("2026-03-07T09:07:00Z"))
+            .await
+            .unwrap();
+        assert_ne!(again.is_error, Some(true), "{again:?}");
+        let again = again.structured_content.unwrap();
+        assert_eq!(again["path"], json!(path));
+        assert_eq!(again["revision"], first["revision"]);
+        assert_eq!(std::fs::read(root.path().join(&path)).unwrap(), bytes);
+    }
+
+    #[tokio::test]
+    async fn capture_resend_with_a_different_title_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let request = |title: &str| {
+            capture_request(json!({
+                "title": title,
+                "body": "Body.\n",
+                "batch_id": "captures-different",
+            }))
+        };
+
+        let first = server.capture(request("First idea")).await.unwrap();
+        assert_ne!(first.is_error, Some(true), "{first:?}");
+        let first = first.structured_content.unwrap();
+        let bytes = std::fs::read(root.path().join(first["path"].as_str().unwrap())).unwrap();
+
+        let again = server.capture(request("Second idea")).await.unwrap();
+        assert_eq!(again.is_error, Some(true));
+        assert_eq!(
+            again.structured_content.unwrap()["error"],
+            "idempotency_key_reuse"
+        );
+        assert_eq!(
+            std::fs::read(root.path().join(first["path"].as_str().unwrap())).unwrap(),
+            bytes
+        );
+        assert!(!root.path().join("Inbox/Second idea.md").exists());
     }
 
     /// A vault that declares one `Person` type, its template, and nothing else.

@@ -120,7 +120,11 @@ impl Vault {
                 format!("no object type is called {type_name:?}"),
             )
         })?;
-        let now = crate::typed::resolve_now(Some(now), None)
+        // The caller's inputs, not the time: a resend with a later defaulted
+        // time must still find the first attempt's journal.
+        let fingerprint = crate::batch_fingerprint(&(type_name, title, vars))?;
+        let now = self.batch_time(batch_id, &fingerprint, now)?;
+        let now = crate::typed::resolve_now(Some(&now), None)
             .map_err(|error| object_error("invalid_now", error.to_string()))?;
         let template = self.read_template(kind)?;
         let planned = plan_object(
@@ -147,10 +151,12 @@ impl Vault {
             now: Some(now),
             time_zone: None,
         };
-        let result = self.apply_batch(request).map_err(|error| match error {
-            VaultError::NoteType { code, message, .. } => object_error(code, message),
-            other => other,
-        })?;
+        let result = self
+            .apply_batch_with_fingerprint(request, &fingerprint)
+            .map_err(|error| match error {
+                VaultError::NoteType { code, message, .. } => object_error(code, message),
+                other => other,
+            })?;
         let (path, revision) = object_from_batch(result)?;
         let base = self.ensure_type_base(kind);
         Ok(ObjectCreate {

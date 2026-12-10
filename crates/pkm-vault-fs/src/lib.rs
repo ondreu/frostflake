@@ -62,7 +62,7 @@ pub use audit::{
 };
 pub use batch::{
     BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
-    PreviewOutcome,
+    PreviewOutcome, batch_fingerprint,
 };
 pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
