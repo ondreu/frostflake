@@ -554,10 +554,10 @@ export function browserHost(
     async addTask(text, target) {
       const now = localNow();
       const date = `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
-      const path = target ?? (await this.dailyNote(date, null)).path;
+      const path = target ?? (await this.dailyNote!(date)).path;
       const stored = await store.read(path);
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
-      const filter = await this.taskFilter();
+      const filter = await this.taskFilter!();
       let patch;
       try {
         patch = core.addTask(source, text, filter);

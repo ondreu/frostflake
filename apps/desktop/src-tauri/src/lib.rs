@@ -18,11 +18,10 @@ use pkm_mesh_native::{
 };
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, Citation,
-    AddTaskReceipt, CitationResult, ConflictCopy, Conventions, ListKind, ListPage, NoteTypes,
+    AddTaskReceipt, BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult,
+    Citation, CitationResult, ConflictCopy, Conventions, ListKind, ListPage, NoteTypes,
     RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage, TagTree, TaskHit,
-    TaskQuery,
-    TaskStateFilter, Vault, VaultError,
+    TaskQuery, TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};

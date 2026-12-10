@@ -248,13 +248,14 @@ try {
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
   await window.click(await window.find("xpath", "//nav[@aria-labelledby='bases-heading']//button[normalize-space()='All notes']"));
-  // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
-  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
+  // The window's vault: the five notes (including the read-only Tasks proof in
+  // Subfolder/), and the three Markdown drawings (Pump, Agent, Drawing embeds).
+  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 8");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
     [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Inbox/Decomposed accents.md",
-      "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
+      "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md", "Subfolder/Call Ada.md"]);
   const { ok: saved } = await window.invoke("query_base", { base: null, view: 0, nowMs: Date.now(), utcOffsetMinutes: 0 });
-  assert.equal(saved.total, 7);
+  assert.equal(saved.total, 8);
   assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "status", "updated"]);
   assert.deepEqual(await files(vault), original);
 

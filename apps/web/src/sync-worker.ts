@@ -69,6 +69,12 @@ const noCore: Core = {
   listTasks() {
     throw new Error("the sync worker does not read tasks");
   },
+  taskFilter() {
+    throw new Error("the sync worker does not read tasks");
+  },
+  addTask() {
+    throw new Error("the sync worker does not edit notes");
+  },
   planTaskEdit() {
     throw new Error("the sync worker does not edit notes");
   },
