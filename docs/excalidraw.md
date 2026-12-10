@@ -190,3 +190,9 @@ a resend. Errors come back by code: `not_a_drawing`, `missing_drawing`,
   in a drawing uses the system's fonts.
 - The `tools/list` reply grows by about 10 KB with the two write tools'
   element schemas.
+- Excalidraw 0.18 asks its CDN (esm.sh) for each font after it loads the
+  app's own copy. The Content Security Policy blocks those requests, so
+  nothing leaves the app and drawings render from the local fonts, but the
+  browser logs the refusals. The web spike accepts exactly those refusals.
+- Read-only viewing (`viewModeEnabled` when the vault is read-only) has no
+  browser scenario yet.
