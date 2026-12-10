@@ -226,7 +226,9 @@ One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
   tabs may come later.
 - **Graph, Canvas**: full screen from Home.
 - **Agent**: full-screen chat.
-- **Settings**: category list, each a nested page.
+- **Settings**: full screen, a category list where each category opens as a
+  nested full-screen page with a back button, not a dialog window (user
+  review of the first APK, December 10).
 
 ## Delivery order
 
@@ -256,3 +258,9 @@ side-by-side screenshots. Known gaps so far:
   pills (fix once in the shared styles).
 - Placeholders: controls whose feature is not built yet appear disabled so
   the layout matches the draft.
+- Phone, first APK install (user, December 10; overall "very good for a first
+  install"): UI behaviour needs tuning; Settings is a dialog window instead of
+  nested full-screen pages; positions of buttons and switches; help texts.
+- Daily notes and object types: Settings asks for a template path inside the
+  vault. It should also offer picking fields (properties) and creating the
+  template from them in place, not only naming an existing file.
