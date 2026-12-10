@@ -106,6 +106,9 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
         ..NoteMeta::default()
     };
     let mut first = 0;
+    // An Obsidian Excalidraw drawing (`excalidraw-plugin` in the frontmatter):
+    // its text elements are indexed, its scene data and the plugin's banner are not.
+    let mut drawing = false;
     if lines.first().is_some_and(|(_, line)| *line == "---")
         && let Some(close) = lines.iter().skip(1).position(|(_, line)| *line == "---")
     {
@@ -118,6 +121,7 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
             match key.trim() {
                 "updated" if valid_date(value) => meta.updated = Some(value.to_owned()),
                 "status" if value == "archived" => meta.archived = true,
+                "excalidraw-plugin" => drawing = true,
                 _ => {}
             }
         }
@@ -125,22 +129,57 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
     }
 
     let headings = pkm_syntax::parsed::with_parsed(source, |parsed| parsed.headings());
-    meta.title = headings
-        .iter()
-        .find(|heading| heading.level == 1)
-        .map(|heading| heading.text.clone())
-        .unwrap_or_else(|| {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            name.strip_suffix(".md")
-                .or_else(|| name.strip_suffix(".MD"))
-                .unwrap_or(name)
-                .to_owned()
-        });
+    let name = path.rsplit('/').next().unwrap_or(path);
+    meta.title = if drawing {
+        // The plugin's `# Excalidraw Data` heading is not the drawing's title.
+        let lower = name.to_lowercase();
+        let cut = [".excalidraw.md", ".md"]
+            .iter()
+            .find(|suffix| lower.ends_with(*suffix))
+            .map_or(0, |suffix| suffix.len());
+        name[..name.len() - cut].to_owned()
+    } else {
+        headings
+            .iter()
+            .find(|heading| heading.level == 1)
+            .map(|heading| heading.text.clone())
+            .unwrap_or_else(|| {
+                name.strip_suffix(".md")
+                    .or_else(|| name.strip_suffix(".MD"))
+                    .unwrap_or(name)
+                    .to_owned()
+            })
+    };
 
     let mut stack: Vec<(usize, String)> = Vec::new();
     let mut passages = Vec::new();
     let mut next_heading = 0;
+    // In a drawing: inside the `## Drawing` section, and whether its fenced block has opened.
+    let mut scene: Option<bool> = None;
     for (index, (start, line)) in lines.iter().enumerate().skip(first) {
+        if drawing {
+            let trimmed = line.trim();
+            let fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
+            match scene {
+                Some(opened) => {
+                    if fence {
+                        scene = if opened { None } else { Some(true) };
+                    }
+                    continue;
+                }
+                None if trimmed == "## Drawing" => {
+                    scene = Some(false);
+                    continue;
+                }
+                None if trimmed == "%%"
+                    || (trimmed.starts_with("==")
+                        && trimmed.to_lowercase().contains("switch to excalidraw view")) =>
+                {
+                    continue;
+                }
+                None => {}
+            }
+        }
         while next_heading < headings.len() && headings[next_heading].range.end <= *start {
             next_heading += 1;
         }
@@ -475,6 +514,64 @@ mod tests {
             note.chunk_text(&note.passages[2]),
             "Pump log > Basement > Fix: # not a heading"
         );
+    }
+
+    #[test]
+    fn a_drawing_indexes_its_text_elements_but_not_its_scene_data() {
+        for (path, source, texts) in [
+            (
+                "Drawings/Pump.excalidraw.md",
+                include_str!("../../pkm-excalidraw/tests/fixtures/Pump.excalidraw.md"),
+                &["Pump ^label"][..],
+            ),
+            (
+                "Compressed.excalidraw.md",
+                include_str!("../../pkm-excalidraw/tests/fixtures/Compressed.excalidraw.md"),
+                &[][..],
+            ),
+            (
+                "Plain.excalidraw.md",
+                include_str!("../../pkm-excalidraw/tests/fixtures/Plain.excalidraw.md"),
+                &[][..],
+            ),
+            (
+                "Commented.excalidraw.md",
+                include_str!("../../pkm-excalidraw/tests/fixtures/Commented.excalidraw.md"),
+                &[][..],
+            ),
+        ] {
+            let note = parse_note(path, source);
+            let name = path.rsplit('/').next().unwrap();
+            assert_eq!(
+                note.meta.title,
+                name.strip_suffix(".excalidraw.md").unwrap(),
+                "{path}"
+            );
+            for passage in &note.passages {
+                assert_eq!(&source[passage.start..passage.end], passage.text);
+                let lower = passage.text.to_lowercase();
+                assert!(
+                    passage.text.len() < 200
+                        && !lower.contains("switch to excalidraw view")
+                        && !lower.contains("\"elements\"")
+                        && passage.text != "%%"
+                        && !passage.text.trim_start().starts_with('"'),
+                    "{path}: scene data or banner indexed: {:?}",
+                    passage.text
+                );
+            }
+            if !texts.is_empty() {
+                let found: Vec<_> = note.passages.iter().map(|p| p.text.as_str()).collect();
+                assert_eq!(found, texts, "{path}");
+            }
+        }
+        // An ordinary note keeps its code blocks and comments searchable.
+        let note = parse_note(
+            "Notes/Plan.md",
+            "# Plan\n\n%%\nhidden\n%%\n## Drawing\n```\ncode\n```\n",
+        );
+        let texts: Vec<_> = note.passages.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts, ["%%", "hidden", "%%", "code"]);
     }
 
     #[test]

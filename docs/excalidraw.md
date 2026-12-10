@@ -126,6 +126,13 @@ saved in their own indentation. New files use two spaces.
   there).
 - On the phone the drawing fills the screen, with touch drawing on the
   canvas.
+- Search (desktop, web, and MCP) indexes a `.excalidraw.md` drawing by its
+  text: the lines above the data and the Text Elements, under the file name
+  as its title. The `## Drawing` scene block, the plugin's "Switch to
+  EXCALIDRAW VIEW" banner, and the `%%` markers are not indexed: embedding
+  the base64 scene lines (each near the model's 512-token limit) made the
+  desktop's first hybrid search wait for them. Plain `.excalidraw` files are
+  not indexed.
 
 ## MCP tools
 
