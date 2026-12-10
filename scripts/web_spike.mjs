@@ -308,6 +308,16 @@ async function enterInsideMark(page) {
   for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
   for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
+  // The caret rule is observable only after the split has been saved and the
+  // second half has become its own unit.
+  await waitForBytes(page, MARK_BREAK, encode("x **bo**\n\n**ld** y\n"));
+  const caret = await page.evaluate(() => {
+    const selection = window.getSelection();
+    const node = selection?.anchorNode;
+    const element = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+    return { tag: element?.tagName ?? "", text: element?.textContent ?? "", offset: selection?.anchorOffset ?? -1 };
+  });
+  assert.deepEqual(caret, { tag: "STRONG", text: "ld", offset: 0 }, "the caret sits after the reopened **");
   await page.keyboard.type("X");
   await page.keyboard.press("Escape");
   await waitForBytes(page, MARK_BREAK, encode("x **bo**\n\n**Xld** y\n"));
