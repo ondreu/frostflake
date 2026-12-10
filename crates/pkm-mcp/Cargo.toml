@@ -9,6 +9,7 @@ publish = false
 pkm-core = { path = "../pkm-core", features = ["schemars"] }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
 pkm-daily = { path = "../pkm-daily" }
+pkm-excalidraw = { path = "../pkm-excalidraw", features = ["schemars"] }
 pkm-embed = { path = "../pkm-embed" }
 pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
@@ -17,6 +18,7 @@ pkm-mesh-native = { path = "../pkm-mesh-native" }
 pkm-sync-native = { path = "../pkm-sync-native" }
 rmcp = { version = "3.12", default-features = false, features = ["macros", "server", "transport-io", "transport-streamable-http-server"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+jiff = "1"
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

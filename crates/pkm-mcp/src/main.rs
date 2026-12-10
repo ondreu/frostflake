@@ -71,6 +71,67 @@ struct CreateNote {
     dry_run: Option<bool>,
 }
 
+/// A tool argument as parsed, with the JSON the client sent kept beside it,
+/// so a batch fingerprint names exactly what the client asked for. The
+/// schema is the parsed type's (see `schemars(with = ...)` on the field).
+struct Raw<T> {
+    value: T,
+    json: serde_json::Value,
+}
+
+impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for Raw<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let json = serde_json::Value::deserialize(deserializer)?;
+        let value = serde_json::from_value(json.clone()).map_err(serde::de::Error::custom)?;
+        Ok(Self { value, json })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReadDrawing {
+    /// Vault path of a drawing: `Name.excalidraw.md` (or a plain `.excalidraw` file).
+    path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateDrawing {
+    /// New file's vault path; must end in `.excalidraw.md` (or `.excalidraw`). A taken path is never overwritten.
+    path: String,
+    /// The elements in drawing order. Each has a type (rectangle, ellipse,
+    /// diamond, text, arrow, or line) and x, y, width, height. A shape with
+    /// `text` gets a centered label. An arrow or line with `start` and `end`
+    /// (element ids) is bound to those shapes. `id` is optional.
+    #[schemars(with = "Vec<pkm_excalidraw::agent::ElementInput>")]
+    elements: Raw<Vec<pkm_excalidraw::agent::ElementInput>>,
+    /// Your ID for this create (letters, digits, `-`, `_`). Resending the
+    /// same request with the same batch_id replays the first outcome; a
+    /// different request needs a new ID.
+    batch_id: Option<String>,
+    /// The time for element timestamps, RFC 3339 with a UTC offset. Default: now (UTC).
+    now: Option<String>,
+    /// Plan only: report what would be created without writing anything.
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditDrawing {
+    /// Vault path of an existing drawing.
+    path: String,
+    /// The revision from read_drawing (or the last write). A stale revision returns conflict.
+    expected_revision: String,
+    /// Operations applied in order, all or nothing. Later ones see earlier ones.
+    #[schemars(with = "Vec<pkm_excalidraw::agent::EditOp>")]
+    ops: Raw<Vec<pkm_excalidraw::agent::EditOp>>,
+    /// Your ID for this edit (letters, digits, `-`, `_`). Resending the same request replays the first outcome.
+    batch_id: Option<String>,
+    /// The time for element timestamps, RFC 3339 with a UTC offset. Default: now (UTC).
+    now: Option<String>,
+    /// Why you change the drawing, recorded in the audit log: one line of at most 200 characters, without drawing text.
+    reason: Option<String>,
+    /// Plan only: report the change without writing anything.
+    dry_run: Option<bool>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct Capture {
     /// The note's title; the file name is made safe from it (a colon, a
@@ -647,6 +708,8 @@ impl Server {
             tool_router.remove_route("create_note");
             tool_router.remove_route("capture");
             tool_router.remove_route("create_object");
+            tool_router.remove_route("create_drawing");
+            tool_router.remove_route("edit_drawing");
         }
         if !allow_write || !vault.can_recover() {
             for name in [
@@ -1194,6 +1257,123 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Capture task failed", None))?;
         self.written(rejected_as_error(vault_result(result)))
+    }
+
+    #[tool(
+        description = "Read an Excalidraw drawing: a `Name.excalidraw.md` note as the Obsidian Excalidraw plugin keeps it (or a plain `.excalidraw` file). Returns its revision, its background color, and its elements in a compact form: id, type (rectangle, ellipse, diamond, text, arrow, or line), x, y, width, height, text, stroke_color, background_color, container (for a label), start and end (for a bound arrow), points, and arrows (bound to a shape). Read it before edit_drawing to get element ids and the revision. Fields the plugin stores that this view does not show are kept when the drawing is edited. Paths outside the read scope return out_of_scope. Errors: not_a_drawing, missing_drawing, decompress_failed, invalid_json, invalid_scene, not_found.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_drawing(
+        &self,
+        Parameters(input): Parameters<ReadDrawing>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || read_drawing_value(&vault, &input.path))
+            .await
+            .map_err(|_| ErrorData::internal_error("Drawing read task failed", None))?;
+        drawing_result(result)
+    }
+
+    #[tool(
+        description = "Create an Excalidraw drawing at `path`, which must end in `.excalidraw.md` (or `.excalidraw`). Elements are of types rectangle, ellipse, diamond, text, arrow, and line, placed with x, y, width, and height; optional stroke_color and background_color (CSS colors). Text on a shape becomes its centered label. An arrow or line with start and end (element ids) is bound to those shapes and stays bound when they move. Ids are optional; each element's id is returned. The file stays compatible with the Obsidian Excalidraw plugin (compressed by default). A taken path is never overwritten: exists or equivalent_exists is returned. Returns the path, revision, element_count, and elements. dry_run plans the file without writing. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_drawing(
+        &self,
+        Parameters(input): Parameters<CreateDrawing>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if let Some(refusal) = drawing_write_refusal(self.allow_write, &self.vault) {
+            return Ok(refusal);
+        }
+        let CreateDrawing {
+            path,
+            elements,
+            batch_id,
+            now,
+            dry_run,
+        } = input;
+        if !is_new_drawing_path(&path) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_drawing",
+                "message": "A new drawing's path must end in .excalidraw.md or .excalidraw.",
+            })));
+        }
+        if let Err(error) = pkm_core::portable::check_relative_path(&path) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "unportable_path",
+                "message": error.to_string(),
+            })));
+        }
+        let dry_run = dry_run.unwrap_or(false);
+        let write = DrawingCreate {
+            path,
+            elements: elements.value,
+            json: elements.json,
+            batch_id: batch_id.unwrap_or_else(|| fresh_batch_id("drawing")),
+            now: now.unwrap_or_else(utc_now),
+        };
+        let vault = Arc::clone(&self.vault);
+        let result =
+            tokio::task::spawn_blocking(move || create_drawing_value(&vault, write, dry_run))
+                .await
+                .map_err(|_| ErrorData::internal_error("Drawing create task failed", None))?;
+        let result = rejected_as_error(drawing_result(result));
+        if dry_run {
+            return result;
+        }
+        self.written(result)
+    }
+
+    #[tool(
+        description = "Edit an Excalidraw drawing with operations applied in order, all or nothing: add (an element; type required), update (id, and the fields to change; type cannot change), and delete (id; also removes its bound label and the arrow bindings to it). An arrow bound to a shape is recomputed when the shape moves. Read the drawing with read_drawing first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (element_not_found, duplicate_id, invalid_value, invalid_scene), nothing is written. Fields the plugin stores that this view does not show are kept. Returns path, revision, changed (false when nothing differs, and nothing is written), and elements. dry_run plans the change without writing. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_drawing(
+        &self,
+        Parameters(input): Parameters<EditDrawing>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if let Some(refusal) = drawing_write_refusal(self.allow_write, &self.vault) {
+            return Ok(refusal);
+        }
+        let EditDrawing {
+            path,
+            expected_revision,
+            ops,
+            batch_id,
+            now,
+            reason,
+            dry_run,
+        } = input;
+        let dry_run = dry_run.unwrap_or(false);
+        let write = DrawingEdit {
+            path,
+            expected_revision,
+            ops: ops.value,
+            json: ops.json,
+            batch_id: batch_id.unwrap_or_else(|| fresh_batch_id("drawing-edit")),
+            now: now.unwrap_or_else(utc_now),
+            reason,
+        };
+        let vault = Arc::clone(&self.vault);
+        let result =
+            tokio::task::spawn_blocking(move || edit_drawing_value(&vault, write, dry_run))
+                .await
+                .map_err(|_| ErrorData::internal_error("Drawing edit task failed", None))?;
+        let result = rejected_as_error(drawing_result(result));
+        if dry_run {
+            return result;
+        }
+        self.written(result)
     }
 
     #[tool(
@@ -2116,6 +2296,338 @@ fn create_typed(vault: &Arc<Vault>, input: CreateNote) -> Result<serde_json::Val
         value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
     }
     Ok(value)
+}
+
+/// The create's inputs, with the raw elements JSON for the fingerprint.
+struct DrawingCreate {
+    path: String,
+    elements: Vec<pkm_excalidraw::agent::ElementInput>,
+    json: serde_json::Value,
+    batch_id: String,
+    now: String,
+}
+
+/// The edit's inputs, with the raw ops JSON for the fingerprint.
+struct DrawingEdit {
+    path: String,
+    expected_revision: String,
+    ops: Vec<pkm_excalidraw::agent::EditOp>,
+    json: serde_json::Value,
+    batch_id: String,
+    now: String,
+    reason: Option<String>,
+}
+
+/// Why a drawing tool failed: the structured error to return (`error` and
+/// its fields), or a vault error that `vault_result` names.
+enum DrawingFailure {
+    Error(serde_json::Value),
+    Vault(VaultError),
+}
+
+impl From<VaultError> for DrawingFailure {
+    fn from(error: VaultError) -> Self {
+        Self::Vault(error)
+    }
+}
+
+impl From<io::Error> for DrawingFailure {
+    fn from(error: io::Error) -> Self {
+        Self::Vault(error.into())
+    }
+}
+
+impl From<pkm_excalidraw::format::DrawingError> for DrawingFailure {
+    fn from(error: pkm_excalidraw::format::DrawingError) -> Self {
+        Self::Error(json!({"error": error.code(), "message": error.to_string()}))
+    }
+}
+
+impl From<pkm_excalidraw::agent::AgentError> for DrawingFailure {
+    fn from(error: pkm_excalidraw::agent::AgentError) -> Self {
+        Self::Error(json!({"error": error.code(), "message": error.to_string()}))
+    }
+}
+
+type DrawingResult = Result<serde_json::Value, DrawingFailure>;
+
+fn drawing_result(result: DrawingResult) -> Result<CallToolResult, ErrorData> {
+    match result {
+        Ok(value) => Ok(CallToolResult::structured(value)),
+        Err(DrawingFailure::Error(value)) => Ok(CallToolResult::structured_error(value)),
+        Err(DrawingFailure::Vault(error)) => vault_result(Err::<serde_json::Value, _>(error)),
+    }
+}
+
+/// The refusal of a drawing write without `--allow-write` or a batch
+/// journal, if either is missing.
+fn drawing_write_refusal(allow_write: bool, vault: &Vault) -> Option<CallToolResult> {
+    if !allow_write {
+        return Some(CallToolResult::structured_error(json!({
+            "error": "read_only",
+            "message": "Start the server with --allow-write to write.",
+        })));
+    }
+    if !vault.can_batch() {
+        return Some(CallToolResult::structured_error(json!({
+            "error": "batch_unavailable",
+            "message": "Drawings are written through the batch journal; start the server with batch state.",
+        })));
+    }
+    None
+}
+
+/// Whether a new drawing's path ends in `.excalidraw.md` or `.excalidraw`.
+fn is_new_drawing_path(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    lower.ends_with(".excalidraw.md") || lower.ends_with(".excalidraw")
+}
+
+/// A fresh batch id for one drawing write.
+fn fresh_batch_id(prefix: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!("{prefix}-{nanos}")
+}
+
+fn to_json<T: Serialize>(value: &T) -> DrawingResult {
+    Ok(serde_json::to_value(value).map_err(io::Error::other)?)
+}
+
+/// `base` with the keys of `extra` added (or replaced).
+fn merged(mut base: serde_json::Value, extra: serde_json::Value) -> serde_json::Value {
+    if let (Some(object), serde_json::Value::Object(extra)) = (base.as_object_mut(), extra) {
+        object.extend(extra);
+    }
+    base
+}
+
+/// Whether two scenes hold the same drawing. The agent operations stamp
+/// `version`, `versionNonce`, and `updated` on every element they name, even
+/// when the values stay the same, so those three are left out: an operation
+/// that changes nothing else changes nothing.
+fn same_content(before: &serde_json::Value, after: &serde_json::Value) -> bool {
+    fn without_stamps(scene: &serde_json::Value) -> serde_json::Value {
+        let mut scene = scene.clone();
+        if let Some(elements) = scene
+            .get_mut("elements")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for element in elements {
+                if let Some(fields) = element.as_object_mut() {
+                    for key in ["version", "versionNonce", "updated"] {
+                        fields.remove(key);
+                    }
+                }
+            }
+        }
+        scene
+    }
+    without_stamps(before) == without_stamps(after)
+}
+
+/// The batch's time for a drawing write, and its Unix milliseconds. The
+/// caller's `now` is checked first; a resend gets the first attempt's time.
+fn drawing_time(
+    vault: &Vault,
+    batch_id: &str,
+    fingerprint: &str,
+    now: &str,
+) -> Result<(String, i64), DrawingFailure> {
+    let invalid = || {
+        DrawingFailure::Error(json!({
+            "error": "invalid_now",
+            "message": "now must be RFC 3339 with a UTC offset, such as 2026-03-07T09:05:00Z.",
+        }))
+    };
+    now.parse::<jiff::Timestamp>().map_err(|_| invalid())?;
+    let time = vault.batch_time(batch_id, fingerprint, now)?;
+    let millis = time
+        .parse::<jiff::Timestamp>()
+        .map_err(|_| invalid())?
+        .as_millisecond();
+    Ok((time, millis))
+}
+
+/// The compact drawing view of a read: its revision, form, background, and
+/// elements.
+fn read_drawing_value(vault: &Vault, path: &str) -> DrawingResult {
+    if pkm_excalidraw::format::kind_for_path(path).is_none() {
+        return Err(pkm_excalidraw::format::DrawingError::NotADrawing.into());
+    }
+    let note = vault.read_note(path)?;
+    let drawing = pkm_excalidraw::format::parse(path, note.source())?;
+    let elements = pkm_excalidraw::agent::list(&drawing.scene)?;
+    let background = drawing
+        .scene
+        .pointer("/appState/viewBackgroundColor")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("#ffffff");
+    let element_count = elements.len();
+    Ok(json!({
+        "path": path,
+        "revision": note.revision().to_string(),
+        "kind": drawing.kind,
+        "compressed": drawing.compressed,
+        "background": background,
+        "elements": elements,
+        "element_count": element_count,
+    }))
+}
+
+/// Creates one drawing through the batch path. The scene's `updated` times
+/// come from the batch's time, so a resend plans the same file.
+fn create_drawing_value(vault: &Arc<Vault>, create: DrawingCreate, dry_run: bool) -> DrawingResult {
+    let DrawingCreate {
+        path,
+        elements,
+        json,
+        batch_id,
+        now,
+    } = create;
+    let fingerprint = pkm_vault_fs::batch_fingerprint(&(&path, &json))?;
+    let (time, now_ms) = drawing_time(vault, &batch_id, &fingerprint, &now)?;
+    let context = pkm_excalidraw::agent::Context {
+        seed: batch_id.clone(),
+        now_ms,
+    };
+    let scene = pkm_excalidraw::agent::create_scene(&elements, &context)?;
+    let source = pkm_excalidraw::format::new_file(&path, &scene)?;
+    let views = pkm_excalidraw::agent::list(&scene)?;
+    let element_count = views.len();
+    let request = BatchRequest {
+        batch_id,
+        items: vec![BatchItem {
+            item_id: "drawing".into(),
+            path: path.clone(),
+            operation: BatchOperation::Create {
+                source,
+                create_folders: true,
+            },
+        }],
+        reason: Some("create drawing".into()),
+        now: Some(time),
+        time_zone: None,
+    };
+    if dry_run {
+        let preview = vault.preview_batch(&request)?;
+        return Ok(merged(
+            to_json(&preview.items[0])?,
+            json!({"dry_run": true, "element_count": element_count, "elements": views}),
+        ));
+    }
+    let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
+    let item = &result.items[0];
+    match &item.outcome {
+        BatchOutcome::Applied { revision, .. } => {
+            let mut value = json!({
+                "path": path,
+                "revision": revision,
+                "element_count": element_count,
+                "elements": views,
+            });
+            if let Some(status) = index_after_write(vault, vec![path.clone()]) {
+                value["search_index"] = to_json(&status)?;
+            }
+            Ok(value)
+        }
+        // A rejected item is an error (rejected_as_error names its reason).
+        _ => to_json(item),
+    }
+}
+
+/// Edits one drawing through the batch path: the ops on its parsed scene,
+/// saved as one byte patch. Nothing is written when the ops change nothing.
+fn edit_drawing_value(vault: &Arc<Vault>, edit: DrawingEdit, dry_run: bool) -> DrawingResult {
+    let DrawingEdit {
+        path,
+        expected_revision,
+        ops,
+        json,
+        batch_id,
+        now,
+        reason,
+    } = edit;
+    let expected: Revision = expected_revision
+        .parse()
+        .map_err(|_| DrawingFailure::Error(json!({"error": "invalid_revision"})))?;
+    let fingerprint = pkm_vault_fs::batch_fingerprint(&(&path, &expected_revision, &json))?;
+    let (time, now_ms) = drawing_time(vault, &batch_id, &fingerprint, &now)?;
+    let note = vault.read_note(&path)?;
+    let revision = note.revision();
+    if revision != expected {
+        return Err(DrawingFailure::Error(json!({
+            "error": "conflict",
+            "current_revision": revision.to_string(),
+        })));
+    }
+    let drawing = pkm_excalidraw::format::parse(&path, note.source())?;
+    let original = drawing.scene.clone();
+    let mut scene = drawing.scene;
+    let context = pkm_excalidraw::agent::Context {
+        seed: batch_id.clone(),
+        now_ms,
+    };
+    pkm_excalidraw::agent::apply(&mut scene, &ops, &context)?;
+    let patch = if same_content(&original, &scene) {
+        None
+    } else {
+        pkm_excalidraw::format::plan_save(&path, note.source(), &scene)?
+    };
+    let Some(patch) = patch else {
+        return Ok(merged(
+            json!({"path": path, "revision": revision.to_string(), "changed": false}),
+            if dry_run {
+                json!({"dry_run": true})
+            } else {
+                json!({})
+            },
+        ));
+    };
+    let views = pkm_excalidraw::agent::list(&scene)?;
+    let request = BatchRequest {
+        batch_id,
+        items: vec![BatchItem {
+            item_id: "drawing".into(),
+            path: path.clone(),
+            operation: BatchOperation::Edit {
+                expected_revision: revision.to_string(),
+                start_byte: patch.start_byte,
+                end_byte: patch.end_byte,
+                replacement: patch.replacement,
+            },
+        }],
+        reason: Some(reason.unwrap_or_else(|| "edit drawing".into())),
+        now: Some(time),
+        time_zone: None,
+    };
+    if dry_run {
+        let preview = vault.preview_batch(&request)?;
+        return Ok(merged(
+            to_json(&preview.items[0])?,
+            json!({"dry_run": true, "changed": true, "elements": views}),
+        ));
+    }
+    let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
+    let item = &result.items[0];
+    match &item.outcome {
+        BatchOutcome::Applied {
+            revision: applied, ..
+        } => {
+            let mut value = json!({
+                "path": path,
+                "revision": applied,
+                "changed": true,
+                "elements": views,
+            });
+            if let Some(status) = index_after_write(vault, vec![path.clone()]) {
+                value["search_index"] = to_json(&status)?;
+            }
+            Ok(value)
+        }
+        _ => to_json(item),
+    }
 }
 
 /// A create_note that was refused (an existing name, a conflict) is a tool
@@ -4041,6 +4553,614 @@ mod tests {
         assert_eq!(result.is_error, Some(true));
         assert_eq!(result.structured_content.unwrap()["error"], "read_only");
         assert!(!root.path().join("People").exists());
+    }
+
+    fn drawing_create(value: serde_json::Value) -> Parameters<CreateDrawing> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn drawing_edit(value: serde_json::Value) -> Parameters<EditDrawing> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn drawing_read(path: &str) -> Parameters<ReadDrawing> {
+        Parameters(ReadDrawing {
+            path: path.to_owned(),
+        })
+    }
+
+    /// A labelled rectangle, an ellipse, and an arrow bound from one to the other.
+    fn pump_elements() -> serde_json::Value {
+        json!([
+            {"id": "pump", "type": "rectangle", "x": 0, "y": 0, "width": 160, "height": 80, "text": "Pump", "background_color": "#a5d8ff"},
+            {"id": "tank", "type": "ellipse", "x": 300, "y": 0, "width": 160, "height": 80},
+            {"id": "flow", "type": "arrow", "start": "pump", "end": "tank"}
+        ])
+    }
+
+    async fn create_pump(server: &Server, path: &str, batch: &str) -> serde_json::Value {
+        let created = server
+            .create_drawing(drawing_create(json!({
+                "path": path,
+                "batch_id": batch,
+                "now": "2026-03-07T09:05:00Z",
+                "elements": pump_elements(),
+            })))
+            .await
+            .unwrap();
+        assert_ne!(created.is_error, Some(true), "{created:?}");
+        created.structured_content.unwrap()
+    }
+
+    async fn read_value(server: &Server, path: &str) -> serde_json::Value {
+        let read = server.read_drawing(drawing_read(path)).await.unwrap();
+        assert_ne!(read.is_error, Some(true), "{read:?}");
+        read.structured_content.unwrap()
+    }
+
+    fn element<'a>(elements: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+        elements
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|element| element["id"] == id)
+            .unwrap_or_else(|| panic!("no element {id}"))
+    }
+
+    #[test]
+    fn drawing_tools_are_described_and_annotated() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let tools = server.tool_router.list_all();
+        let find = |name: &str| tools.iter().find(|tool| tool.name == name).unwrap();
+
+        let read = find("read_drawing");
+        assert_eq!(
+            read.annotations.as_ref().unwrap().read_only_hint,
+            Some(true)
+        );
+        let description = read.description.clone().unwrap_or_default();
+        for word in ["revision", "rectangle", "not_a_drawing", "out_of_scope"] {
+            assert!(description.contains(word), "{word}");
+        }
+
+        let create = find("create_drawing");
+        assert_eq!(
+            create.annotations.as_ref().unwrap().read_only_hint,
+            Some(false)
+        );
+        let description = create.description.clone().unwrap_or_default();
+        for word in ["exists", "dry_run", "out_of_scope", "arrow", "allow-write"] {
+            assert!(description.contains(word), "{word}");
+        }
+        let schema = serde_json::to_string(&create.input_schema).unwrap();
+        for word in [
+            "\"elements\"",
+            "\"stroke_color\"",
+            "\"start\"",
+            "\"dry_run\"",
+        ] {
+            assert!(schema.contains(word), "{word}: {schema}");
+        }
+
+        let edit = find("edit_drawing");
+        assert_eq!(
+            edit.annotations.as_ref().unwrap().read_only_hint,
+            Some(false)
+        );
+        let description = edit.description.clone().unwrap_or_default();
+        for word in ["conflict", "element_not_found", "dry_run", "out_of_scope"] {
+            assert!(description.contains(word), "{word}");
+        }
+        let schema = serde_json::to_string(&edit.input_schema).unwrap();
+        for word in [
+            "\"ops\"",
+            "\"expected_revision\"",
+            "\"delete\"",
+            "\"update\"",
+        ] {
+            assert!(schema.contains(word), "{word}: {schema}");
+        }
+    }
+
+    #[tokio::test]
+    async fn create_drawing_writes_an_obsidian_drawing_that_reads_back() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Excalidraw/Pump.excalidraw.md";
+        let created = create_pump(&server, path, "drawings-create").await;
+        assert_eq!(created["path"], path);
+        // The rectangle, its label, the ellipse, and the arrow.
+        assert_eq!(created["element_count"], 4);
+
+        let text = std::fs::read_to_string(root.path().join(path)).unwrap();
+        assert!(
+            text.starts_with("---\n\nexcalidraw-plugin: parsed\n"),
+            "{text}"
+        );
+        for part in [
+            "## Text Elements",
+            "# Excalidraw Data",
+            "```compressed-json",
+        ] {
+            assert!(text.contains(part), "{part}");
+        }
+        pkm_excalidraw::format::parse(path, &text).unwrap();
+
+        let read = read_value(&server, path).await;
+        assert_eq!(read["revision"], created["revision"]);
+        assert_eq!(read["kind"], "markdown");
+        assert_eq!(read["compressed"], true);
+        assert_eq!(read["background"], "#ffffff");
+        let elements = &read["elements"];
+        let arrow = element(elements, "flow");
+        assert_eq!(arrow["type"], "arrow");
+        assert_eq!(arrow["start"], "pump");
+        assert_eq!(arrow["end"], "tank");
+        let shape = element(elements, "pump");
+        assert_eq!(shape["text"], "Pump");
+        assert_eq!(shape["background_color"], "#a5d8ff");
+        assert!(shape["arrows"].as_array().unwrap().contains(&json!("flow")));
+        assert!(
+            elements
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|element| element["container"] == "pump" && element["text"] == "Pump")
+        );
+    }
+
+    #[tokio::test]
+    async fn edit_drawing_recomputes_bound_arrows_and_deletes_and_adds() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Excalidraw/Pump.excalidraw.md";
+        create_pump(&server, path, "drawings-edit").await;
+
+        let before = read_value(&server, path).await;
+        let arrow_before = element(&before["elements"], "flow").clone();
+        let moved = server
+            .edit_drawing(drawing_edit(json!({
+                "path": path,
+                "expected_revision": before["revision"],
+                "batch_id": "drawings-move",
+                "now": "2026-03-07T09:06:00Z",
+                "ops": [{"op": "update", "id": "pump", "x": 100}],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(moved.is_error, Some(true), "{moved:?}");
+        let moved = moved.structured_content.unwrap();
+        assert_eq!(moved["changed"], true);
+
+        let after = read_value(&server, path).await;
+        assert_eq!(after["revision"], moved["revision"]);
+        assert_eq!(element(&after["elements"], "pump")["x"], 100.0);
+        let arrow = element(&after["elements"], "flow");
+        assert_eq!(arrow["start"], "pump");
+        assert_eq!(arrow["end"], "tank");
+        assert_ne!(
+            (&arrow_before["x"], &arrow_before["points"]),
+            (&arrow["x"], &arrow["points"]),
+            "the bound arrow follows its shape"
+        );
+
+        let edited = server
+            .edit_drawing(drawing_edit(json!({
+                "path": path,
+                "expected_revision": moved["revision"],
+                "batch_id": "drawings-delete-add",
+                "now": "2026-03-07T09:07:00Z",
+                "ops": [
+                    {"op": "delete", "id": "tank"},
+                    {"op": "add", "element": {"id": "note", "type": "text", "x": 0, "y": 200, "text": "Check the seal"}},
+                ],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(edited.is_error, Some(true), "{edited:?}");
+        let last = read_value(&server, path).await;
+        let elements = last["elements"].as_array().unwrap();
+        assert!(elements.iter().all(|element| element["id"] != "tank"));
+        assert!(element(&last["elements"], "flow")["end"].is_null());
+        assert_eq!(element(&last["elements"], "note")["text"], "Check the seal");
+    }
+
+    #[tokio::test]
+    async fn edit_drawing_refuses_a_stale_revision_and_an_unknown_id_without_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Excalidraw/Pump.excalidraw.md";
+        create_pump(&server, path, "drawings-refuse").await;
+        let file = root.path().join(path);
+        let bytes = std::fs::read(&file).unwrap();
+        let current = read_value(&server, path).await["revision"].clone();
+
+        let stale = Note::from_source("an older drawing".to_owned())
+            .revision()
+            .to_string();
+        let refused = server
+            .edit_drawing(drawing_edit(json!({
+                "path": path,
+                "expected_revision": stale,
+                "ops": [{"op": "update", "id": "pump", "x": 5}],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        let refused = refused.structured_content.unwrap();
+        assert_eq!(refused["error"], "conflict");
+        assert_eq!(refused["current_revision"], current);
+
+        let unknown = server
+            .edit_drawing(drawing_edit(json!({
+                "path": path,
+                "expected_revision": current,
+                "ops": [
+                    {"op": "update", "id": "pump", "x": 5},
+                    {"op": "update", "id": "missing", "x": 5},
+                ],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(unknown.is_error, Some(true));
+        assert_eq!(
+            unknown.structured_content.unwrap()["error"],
+            "element_not_found"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+
+    #[tokio::test]
+    async fn edit_drawing_refuses_an_edit_made_outside_the_server() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Excalidraw/Pump.excalidraw.md";
+        create_pump(&server, path, "drawings-external").await;
+        let read = read_value(&server, path).await;
+
+        // Another editor adds a line after the client read the drawing.
+        let file = root.path().join(path);
+        let outside = format!(
+            "{}\nAdded outside the server.\n",
+            std::fs::read_to_string(&file).unwrap()
+        );
+        std::fs::write(&file, &outside).unwrap();
+
+        let refused = server
+            .edit_drawing(drawing_edit(json!({
+                "path": path,
+                "expected_revision": read["revision"],
+                "ops": [{"op": "update", "id": "pump", "x": 5}],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        let refused = refused.structured_content.unwrap();
+        assert_eq!(refused["error"], "conflict");
+        assert_ne!(refused["current_revision"], read["revision"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+    }
+
+    #[tokio::test]
+    async fn edit_drawing_with_no_effect_writes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Excalidraw/Pump.excalidraw.md";
+        create_pump(&server, path, "drawings-noop").await;
+        let file = root.path().join(path);
+        let bytes = std::fs::read(&file).unwrap();
+        let before = read_value(&server, path).await;
+
+        let same = server
+            .edit_drawing(drawing_edit(json!({
+                "path": path,
+                "expected_revision": before["revision"],
+                "ops": [{"op": "update", "id": "pump", "x": 0, "y": 0}],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(same.is_error, Some(true), "{same:?}");
+        let same = same.structured_content.unwrap();
+        assert_eq!(same["changed"], false);
+        assert_eq!(same["revision"], before["revision"]);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+
+    #[tokio::test]
+    async fn edit_drawing_keeps_the_header_and_embedded_files_of_an_obsidian_file() {
+        let fixture = include_str!("../../pkm-excalidraw/tests/fixtures/Compressed.excalidraw.md");
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let path = "Excalidraw/Pump.excalidraw.md";
+        std::fs::create_dir_all(root.path().join("Excalidraw")).unwrap();
+        std::fs::write(root.path().join(path), fixture).unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+
+        let before = read_value(&server, path).await;
+        let id = before["elements"][0]["id"].as_str().unwrap().to_owned();
+        let edited = server
+            .edit_drawing(drawing_edit(json!({
+                "path": path,
+                "expected_revision": before["revision"],
+                "batch_id": "fixture-color",
+                "ops": [{"op": "update", "id": id, "stroke_color": "#e03131"}],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(edited.is_error, Some(true), "{edited:?}");
+
+        let after = std::fs::read_to_string(root.path().join(path)).unwrap();
+        assert_ne!(after, fixture);
+        let header = |text: &str| text.split_once("# Excalidraw Data").unwrap().0.to_owned();
+        assert_eq!(header(&after), header(fixture));
+        let embedded = |text: &str| {
+            let start = text.find("## Embedded Files").unwrap();
+            let end = start + text[start..].find("\n%%\n").unwrap();
+            text[start..end].to_owned()
+        };
+        assert_eq!(embedded(&after), embedded(fixture));
+        let read = read_value(&server, path).await;
+        assert_eq!(element(&read["elements"], &id)["stroke_color"], "#e03131");
+    }
+
+    #[tokio::test]
+    async fn create_drawing_resend_replays_the_first_file_and_refuses_different_inputs() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Excalidraw/Resend.excalidraw.md";
+        let request = |now: &str| {
+            drawing_create(json!({
+                "path": path,
+                "batch_id": "drawings-resend",
+                "now": now,
+                "elements": [{"id": "box", "type": "rectangle", "x": 0, "y": 0, "width": 100, "height": 50}],
+            }))
+        };
+
+        let first = server
+            .create_drawing(request("2026-03-07T09:05:00Z"))
+            .await
+            .unwrap();
+        assert_ne!(first.is_error, Some(true), "{first:?}");
+        let first = first.structured_content.unwrap();
+        let bytes = std::fs::read(root.path().join(path)).unwrap();
+
+        // Two minutes later the caller's time differs; the first attempt wins.
+        let again = server
+            .create_drawing(request("2026-03-07T09:07:00Z"))
+            .await
+            .unwrap();
+        assert_ne!(again.is_error, Some(true), "{again:?}");
+        let again = again.structured_content.unwrap();
+        assert_eq!(again["path"], first["path"]);
+        assert_eq!(again["revision"], first["revision"]);
+        assert_eq!(std::fs::read(root.path().join(path)).unwrap(), bytes);
+
+        let different = server
+            .create_drawing(drawing_create(json!({
+                "path": "Excalidraw/Other.excalidraw.md",
+                "batch_id": "drawings-resend",
+                "elements": [],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(different.is_error, Some(true));
+        assert_eq!(
+            different.structured_content.unwrap()["error"],
+            "idempotency_key_reuse"
+        );
+        assert!(!root.path().join("Excalidraw/Other.excalidraw.md").exists());
+    }
+
+    #[tokio::test]
+    async fn drawing_tools_respect_the_read_and_write_scopes() {
+        let fixture = include_str!("../../pkm-excalidraw/tests/fixtures/Compressed.excalidraw.md");
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
+        std::fs::create_dir_all(root.path().join("Private")).unwrap();
+        std::fs::write(root.path().join("Private/Plan.excalidraw.md"), fixture).unwrap();
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault
+            .set_scopes(
+                Some(FolderScope::new(&[""]).unwrap()),
+                Some(FolderScope::new(&["Inbox"]).unwrap()),
+            )
+            .unwrap();
+        let server = Server::new(vault, true, None);
+
+        let refused = server
+            .create_drawing(drawing_create(json!({
+                "path": "Private/Secret.excalidraw.md",
+                "batch_id": "scope-create",
+                "elements": [],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+        assert!(!root.path().join("Private/Secret.excalidraw.md").exists());
+
+        let before = read_value(&server, "Private/Plan.excalidraw.md").await;
+        let file = root.path().join("Private/Plan.excalidraw.md");
+        let bytes = std::fs::read(&file).unwrap();
+        let refused = server
+            .edit_drawing(drawing_edit(json!({
+                "path": "Private/Plan.excalidraw.md",
+                "expected_revision": before["revision"],
+                "batch_id": "scope-edit",
+                "ops": [{"op": "update", "id": before["elements"][0]["id"], "x": 9}],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault
+            .set_scopes(Some(FolderScope::new(&["Inbox"]).unwrap()), None)
+            .unwrap();
+        let reader = Server::new(vault, true, None);
+        let refused = reader
+            .read_drawing(drawing_read("Private/Plan.excalidraw.md"))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+    }
+
+    #[tokio::test]
+    async fn drawing_writes_are_absent_and_refused_without_allow_write_or_a_journal() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let read_only = capture_server(root.path(), state.path(), false);
+        assert!(read_only.tool_router.has_route("read_drawing"));
+        assert!(!read_only.tool_router.has_route("create_drawing"));
+        assert!(!read_only.tool_router.has_route("edit_drawing"));
+
+        let refused = read_only
+            .create_drawing(drawing_create(json!({
+                "path": "Excalidraw/X.excalidraw.md",
+                "elements": [],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "read_only");
+        let refused = read_only
+            .edit_drawing(drawing_edit(json!({
+                "path": "Excalidraw/X.excalidraw.md",
+                "expected_revision": "x",
+                "ops": [],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.structured_content.unwrap()["error"], "read_only");
+
+        // Writable, but without a batch journal, the write routes are absent too.
+        let no_journal = server(root.path(), true);
+        assert!(!no_journal.tool_router.has_route("create_drawing"));
+        assert!(!no_journal.tool_router.has_route("edit_drawing"));
+        assert!(no_journal.tool_router.has_route("read_drawing"));
+        let refused = no_journal
+            .create_drawing(drawing_create(json!({
+                "path": "Excalidraw/X.excalidraw.md",
+                "elements": [],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(
+            refused.structured_content.unwrap()["error"],
+            "batch_unavailable"
+        );
+        assert!(!root.path().join("Excalidraw/X.excalidraw.md").exists());
+    }
+
+    #[tokio::test]
+    async fn create_drawing_dry_run_plans_the_file_without_writing_it() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Excalidraw/Plan.excalidraw.md";
+
+        let planned = server
+            .create_drawing(drawing_create(json!({
+                "path": path,
+                "batch_id": "drawings-plan",
+                "now": "2026-03-07T09:05:00Z",
+                "elements": pump_elements(),
+                "dry_run": true,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(planned.is_error, Some(true), "{planned:?}");
+        let planned = planned.structured_content.unwrap();
+        assert_eq!(planned["dry_run"], true);
+        assert_eq!(planned["status"], "would_apply");
+        assert_eq!(planned["element_count"], 4);
+        assert!(!root.path().join(path).exists());
+
+        // Nothing was journaled, so the same batch id now writes the file.
+        create_pump(&server, path, "drawings-plan").await;
+        assert!(root.path().join(path).exists());
+    }
+
+    #[tokio::test]
+    async fn drawing_paths_and_taken_names_are_checked_before_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        create_pump(&server, "Excalidraw/Pump.excalidraw.md", "drawings-paths").await;
+
+        let taken = server
+            .create_drawing(drawing_create(json!({
+                "path": "Excalidraw/Pump.excalidraw.md",
+                "batch_id": "drawings-taken",
+                "elements": [],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(taken.is_error, Some(true));
+        let taken = taken.structured_content.unwrap();
+        assert!(
+            matches!(
+                taken["error"].as_str(),
+                Some("exists" | "equivalent_exists")
+            ),
+            "{taken}"
+        );
+        assert_eq!(taken["related_path"], "Excalidraw/Pump.excalidraw.md");
+
+        let wrong = server
+            .create_drawing(drawing_create(json!({
+                "path": "Notes/Pump.md",
+                "elements": [],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(wrong.structured_content.unwrap()["error"], "not_a_drawing");
+
+        let escape = server
+            .create_drawing(drawing_create(json!({
+                "path": "../Pump.excalidraw.md",
+                "elements": [],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(
+            escape.structured_content.unwrap()["error"],
+            "unportable_path"
+        );
+        assert!(!root.path().join("Notes/Pump.md").exists());
+
+        std::fs::create_dir_all(root.path().join("Notes")).unwrap();
+        std::fs::write(root.path().join("Notes/Plain.md"), "# Just a note\n").unwrap();
+        let not_drawing = server
+            .read_drawing(drawing_read("Notes/Plain.md"))
+            .await
+            .unwrap();
+        assert_eq!(
+            not_drawing.structured_content.unwrap()["error"],
+            "not_a_drawing"
+        );
+        let missing = server
+            .read_drawing(drawing_read("Excalidraw/Missing.excalidraw.md"))
+            .await
+            .unwrap();
+        // The vault's code for a missing note, as read_note reports it.
+        assert_eq!(
+            missing.structured_content.unwrap()["error"],
+            "note_not_found"
+        );
     }
 
     #[tokio::test]
