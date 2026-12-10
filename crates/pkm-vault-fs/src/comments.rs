@@ -30,11 +30,30 @@ impl Vault {
         end: usize,
         text: &str,
     ) -> Result<EditReceipt, VaultError> {
+        self.add_comment_with_reason(path, expected_revision, start, end, text, None)
+    }
+
+    /// Like [`Vault::add_comment`], recording `reason` in the audit log.
+    pub fn add_comment_with_reason(
+        &self,
+        path: &str,
+        expected_revision: Revision,
+        start: usize,
+        end: usize,
+        text: &str,
+        reason: Option<&str>,
+    ) -> Result<EditReceipt, VaultError> {
         self.check_write(std::path::Path::new(path))?;
         let note = self.read_note(path)?;
         let edit = pkm_core::comments::add_comment(note.source(), start, end, text)
             .map_err(VaultError::Comment)?;
-        self.edit_note_with_reason(path, expected_revision, edit.range, &edit.replacement, None)
+        self.edit_note_with_reason(
+            path,
+            expected_revision,
+            edit.range,
+            &edit.replacement,
+            reason,
+        )
     }
 
     /// Replaces the text of `comment` (as [`Vault::list_comments`] reported
@@ -46,11 +65,29 @@ impl Vault {
         comment: &Comment,
         text: &str,
     ) -> Result<EditReceipt, VaultError> {
+        self.edit_comment_with_reason(path, expected_revision, comment, text, None)
+    }
+
+    /// Like [`Vault::edit_comment`], recording `reason` in the audit log.
+    pub fn edit_comment_with_reason(
+        &self,
+        path: &str,
+        expected_revision: Revision,
+        comment: &Comment,
+        text: &str,
+        reason: Option<&str>,
+    ) -> Result<EditReceipt, VaultError> {
         self.check_write(std::path::Path::new(path))?;
         let note = self.read_note(path)?;
         let edit = pkm_core::comments::edit_comment_text(note.source(), comment, text)
             .map_err(VaultError::Comment)?;
-        self.edit_note_with_reason(path, expected_revision, edit.range, &edit.replacement, None)
+        self.edit_note_with_reason(
+            path,
+            expected_revision,
+            edit.range,
+            &edit.replacement,
+            reason,
+        )
     }
 
     /// Removes `comment` (as [`Vault::list_comments`] reported it) from the
@@ -61,11 +98,28 @@ impl Vault {
         expected_revision: Revision,
         comment: &Comment,
     ) -> Result<EditReceipt, VaultError> {
+        self.remove_comment_with_reason(path, expected_revision, comment, None)
+    }
+
+    /// Like [`Vault::remove_comment`], recording `reason` in the audit log.
+    pub fn remove_comment_with_reason(
+        &self,
+        path: &str,
+        expected_revision: Revision,
+        comment: &Comment,
+        reason: Option<&str>,
+    ) -> Result<EditReceipt, VaultError> {
         self.check_write(std::path::Path::new(path))?;
         let note = self.read_note(path)?;
         let edit = pkm_core::comments::remove_comment(note.source(), comment)
             .map_err(VaultError::Comment)?;
-        self.edit_note_with_reason(path, expected_revision, edit.range, &edit.replacement, None)
+        self.edit_note_with_reason(
+            path,
+            expected_revision,
+            edit.range,
+            &edit.replacement,
+            reason,
+        )
     }
 }
 
