@@ -1926,12 +1926,13 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
-                .add_comment(
+                .add_comment_with_reason(
                     &input.path,
                     revision,
                     input.start_byte,
                     input.end_byte,
                     &input.text,
+                    input.reason.as_deref(),
                 )
                 .map(|receipt| {
                     let mut snapshot = NoteSnapshot::new(input.path, receipt.note);
@@ -1965,7 +1966,13 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
-                .edit_comment(&input.path, revision, &comment, &input.text)
+                .edit_comment_with_reason(
+                    &input.path,
+                    revision,
+                    &comment,
+                    &input.text,
+                    input.reason.as_deref(),
+                )
                 .map(|receipt| {
                     let mut snapshot = NoteSnapshot::new(input.path, receipt.note);
                     snapshot.recovery_id = receipt.recovery_id;
@@ -1998,7 +2005,12 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             vault
-                .remove_comment(&input.path, revision, &comment)
+                .remove_comment_with_reason(
+                    &input.path,
+                    revision,
+                    &comment,
+                    input.reason.as_deref(),
+                )
                 .map(|receipt| {
                     let mut snapshot = NoteSnapshot::new(input.path, receipt.note);
                     snapshot.recovery_id = receipt.recovery_id;
