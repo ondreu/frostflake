@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import fixture from "../../../scripts/fixtures/web_fixture.json";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
@@ -78,14 +78,20 @@ function useSyncProblem() {
   return useSyncExternalStore(syncStore.subscribe, syncStore.problem);
 }
 
+/** The one place the browser feeds its applied-write counter to the shared editor. */
+function SyncedEditor(props: ComponentProps<typeof Editor>) {
+  const status = useWebSync();
+  return <Editor {...props} syncChanges={status ? status.pulled + status.pushed : undefined} />;
+}
+
 function syncSummary(status: SyncStatus): string {
   if (status.other_tab) return "Another tab is syncing this vault";
   return SYNC_STATES[status.state] ?? status.state;
 }
 
 /** The top-bar pill: synced or not, and the error when there is one. */
-function WebSyncPill({ note, open, refreshFiles, conflicts }: {
-  note: { path: string } | undefined; open: (path: string) => Promise<void>; refreshFiles: () => void;
+function WebSyncPill({ note, open, conflicts }: {
+  note: { path: string } | undefined; open: (path: string) => Promise<void>;
   conflicts: ConflictStore;
 }) {
   const status = useWebSync();
@@ -97,13 +103,11 @@ function WebSyncPill({ note, open, refreshFiles, conflicts }: {
     if (!status) return;
     const before = seen.current;
     seen.current = { pulled: status.pulled, sequence: status.server_sequence };
-    // Pulled changes may add or remove files, or change the open note.
-    if (!before || before.sequence !== status.server_sequence) {
-      refreshFiles();
-      void conflicts.refresh();
-    }
+    // The file list reloads from the applied-write marker in SyncedEditor;
+    // this only refreshes conflict copies, which can appear on any round.
+    if (!before || before.sequence !== status.server_sequence) void conflicts.refresh();
     if (before && status.pulled > before.pulled && noteRef.current) void open(noteRef.current.path);
-  }, [status, open, refreshFiles, conflicts]);
+  }, [status, open, conflicts]);
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped" || Boolean(status.last_error);
   const tone = trouble || copies.length ? "trouble"
@@ -312,11 +316,10 @@ async function start() {
   });
   void syncStart.start();
   root.render(
-    <Editor host={host} subtitle={vaultName}
+    <SyncedEditor host={host} subtitle={vaultName}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
       status={(context) => (
-        <WebSyncPill note={context.note} open={context.openPath} refreshFiles={context.refreshFiles}
-          conflicts={conflicts} />
+        <WebSyncPill note={context.note} open={context.openPath} conflicts={conflicts} />
       )}
       settings={(context) => [
         { id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} detail={storageDetail} /> },

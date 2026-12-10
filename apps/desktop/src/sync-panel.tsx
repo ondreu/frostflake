@@ -113,6 +113,17 @@ const store = (() => {
 const useSync = () => useSyncExternalStore(store.subscribe, store.get);
 
 /**
+ * Advances only when a round actually writes notes. `rounds`, mesh
+ * `last_round_at` and `server_sequence` move on idle rounds too, so they
+ * cannot be used to decide whether the file list needs reloading.
+ */
+export function useSyncChanges(): number | undefined {
+  const { status, mesh } = useSync();
+  if (mesh) return Math.max(0, ...mesh.devices.map((device) => device.last_session_at ?? 0));
+  return status ? status.pulled + status.pushed : undefined;
+}
+
+/**
  * Sync at a glance in the top bar. When sync changes the open note, the
  * note reloads by itself (an open edit stays anchored to its text). Renders
  * nothing when the app runs without `--sync`.

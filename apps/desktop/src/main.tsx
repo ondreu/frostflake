@@ -3,7 +3,7 @@ import { Editor } from "../../../packages/ui/src/editor";
 import { SettingsProvider } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
 import { RecoveryPanel } from "./recovery-panel";
-import { SyncSettings, SyncStatusPill } from "./sync-panel";
+import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { listenForSharedText } from "./share";
 import { appPlatform, closeVault, currentVault, mobileVaults, tauriVaults, type VaultInfo } from "./tauri-vaults";
@@ -35,8 +35,10 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
 
 /** The editor for the open vault. */
 function App({ vault }: { vault: VaultInfo }) {
+  const syncChanges = useSyncChanges();
   return (
   <Editor host={tauriHost} subtitle={vault.writable ? vault.name : `${vault.name} · read-only`}
+    syncChanges={syncChanges}
     status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
     onShare={listenForSharedText}
     settings={(context) => [{

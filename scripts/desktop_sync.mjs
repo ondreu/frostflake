@@ -211,6 +211,9 @@ try {
   for (const path of visible.filter((path) => path.startsWith("."))) {
     assert.deepEqual(await readFile(join(desktop, path)), await readFile(join(laptop, path)), path);
   }
+  // 1b. The first pull's notes appear in the explorer on their own. The
+  // window opened on an empty vault and was not restarted or reopened.
+  await window.until("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Tasks fixture.md\"]') !== null");
   // The device name and other details live in Settings → Sync, opened from the pill.
   await window.click(await window.css(".sync-state"));
   await window.until("return document.querySelector('dialog.settings[open] .sync-details')?.textContent.includes('desktop')");
@@ -231,6 +234,12 @@ try {
   await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
     + ".includes('Draft the outline first')");
   const noticed = (Date.now() - started) / 1000;
+
+  // 3b. A note the other device created appears in the explorer without
+  // reopening the vault. The window keeps its open note throughout.
+  await writeFile(join(laptop, "Fresh from laptop.md"), encode("# Fresh\n"));
+  syncLaptop();
+  await window.until("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Fresh from laptop.md\"]') !== null");
 
   // 4. Server down: the edit is saved and the top-bar pill says offline.
   server.kill("SIGKILL");

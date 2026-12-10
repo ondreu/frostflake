@@ -282,6 +282,14 @@ try {
   const pullMs = Date.now() - pushedAt;
   assert.ok(pullMs < 5000, `the browser took ${pullMs} ms to pull a change`);
 
+  // 3a. A note the other device created appears in the explorer without
+  // reopening the vault. The pull above wrote it to the browser's storage;
+  // only the applied-change marker can tell the already-mounted file list.
+  await writeFile(join(laptop, "Fresh from laptop.md"), "# Fresh\n");
+  laptopSync();
+  await until("the new note in the explorer", () => tab.evaluate(() =>
+    !!document.querySelector('nav[aria-label="Files"] button.tree-row[title="Fresh from laptop.md"]')), 10_000);
+
   // 3b. A write the browser cannot make (a folder holds the note's path)
   // retries with backoff, even though the long poll keeps reporting the
   // change, and the note arrives once the path is free. IndexedDB has no

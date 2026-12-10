@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
@@ -22,6 +22,7 @@ import { MobileSearch, type MobileDockItem, type MobileMenuItem, type MobilePane
 import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading } from "./note-title";
 import { Shell } from "./shell";
+import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
 import { QuickSwitcher, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
@@ -59,6 +60,8 @@ export type EditorProps = {
   status?: (context: PanelContext) => ReactNode;
   /** Settings sections the app adds, such as Sync. */
   settings?: (context: PanelContext) => SettingsSection[];
+  /** Advances only when a sync round writes notes; idle rounds leave it alone. */
+  syncChanges?: number;
   /** Listen for text shared from another app; the callback opens the saved note. */
   onShare?: (open: (path: string) => void) => () => void;
 };
@@ -106,7 +109,7 @@ function NoteCard({ note }: { note: Snapshot }) {
   );
 }
 
-export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDock, status: statusSlot, settings, onShare }: EditorProps) {
+export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDock, status: statusSlot, settings, onShare, syncChanges }: EditorProps) {
   const [recent, setRecent] = useState<string[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities>({
     write: false, batch: false, recover: false, search: false,
@@ -143,6 +146,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   const [status, setStatus] = useState("");
   const [view, setView] = useState<"preview" | "source">("preview");
   const [filesVersion, setFilesVersion] = useState(0);
+  const refreshFiles = useCallback(() => setFilesVersion((version) => version + 1), []);
+  // Notes written by sync are not local edits, so nothing else bumps the
+  // version; every host feeds the same applied-change marker here.
+  useSyncFileRefresh(syncChanges, refreshFiles);
   /** A base shown instead of the note, or null. */
   const [base, setBase] = useState<BaseTarget | null>(null);
   /** Where in the opened note to go: a heading or block a link named. */
@@ -339,7 +346,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   const shownAttachment = attachment && !base && !overlay ? attachment : null;
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
-    refreshFiles: () => setFilesVersion((version) => version + 1),
+    refreshFiles,
   };
   const phonePanels: MobilePanel[] = [
     { id: "search", label: "Search", render: () => <MobileSearch host={host} open={(path) => void openPath(path)} /> },
