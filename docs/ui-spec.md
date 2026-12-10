@@ -275,6 +275,10 @@ One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
 
 ## Fidelity backlog
 
+The user's Linux review of December 10 (51 findings) is planned in
+[ui-review-2026-12-10.md](ui-review-2026-12-10.md); where it differs from
+this file, the review wins.
+
 User decision, December 9: usable UI first, refinement later. After the
 feature slices land, each screen gets one pass against the prototypes with
 side-by-side screenshots. Known gaps so far:
