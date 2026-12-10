@@ -1414,6 +1414,175 @@ async function scenario(kind, url, workspace) {
   });
 }
 
+// The Daily view: the sidebar row, today's note created on first open, previous / Today /
+// next, typing into the day, the outliner (newest first, paged by scrolling), and the
+// settings errors. Daily notes are seeded through the store, not the shared fixture, so
+// the other scenarios' file counts stay as they are.
+async function daily(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+
+    // The browser's local day, and its labels (never the UTC day).
+    const days = await page.evaluate(() => {
+      const pad = (value) => String(value).padStart(2, "0");
+      const iso = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+      const label = (date) => date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+      const short = (date) => date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      const at = (offset) => { const date = new Date(); date.setDate(date.getDate() + offset); return date; };
+      return Array.from({ length: 40 }, (_, index) => {
+        const date = at(-index);
+        return { iso: iso(date), label: label(date), short: short(date) };
+      });
+    });
+    const [today, yesterday] = days;
+    const dailyFiles = (stored) => Object.keys(stored).filter((path) => /^Daily\/\d{4}-\d{2}-\d{2}\.md$/.test(path)).sort();
+    assert.ok(!(`Daily/${today.iso}.md` in await exportStore(page)), "today's note does not exist before Daily is opened");
+    assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY]);
+
+    // The sidebar row shows today's date; opening Daily creates today's note, once, from the empty template.
+    const row = page.locator("button.daily-open");
+    assert.equal(await row.textContent(), `Daily${today.short}`);
+    await row.click();
+    const editor = page.locator(`.daily-editor[data-date="${today.iso}"]`);
+    await editor.waitFor();
+    assert.equal(await editor.locator("h1").textContent(), today.label);
+    assert.equal(await page.locator(".daily-top .dsub").textContent(), today.label);
+    assert.equal(await row.getAttribute("aria-current"), "true");
+    const card = page.locator('.ctx-card[aria-label="Daily note"]');
+    await card.waitFor();
+    assert.match(await card.textContent(), new RegExp(`Daily/${today.iso}\\.md`));
+    assert.match(await card.textContent(), /Created now/);
+    let stored = await exportStore(page);
+    assert.deepEqual(dailyFiles(stored), [DAILY, `Daily/${today.iso}.md`].sort());
+    assert.equal(stored[`Daily/${today.iso}.md`].length, 0, "no template: the note starts empty");
+    assert.equal(Object.keys(stored).filter((path) => path.includes(today.iso)).length, 1, "one file for today");
+
+    // Typing into the day saves through the editor's normal path.
+    await editor.getByRole("button", { name: "Add text" }).click();
+    const field = page.getByLabel("Edit Markdown");
+    await field.waitFor();
+    await field.pressSequentially("Plan the day with Zoë");
+    await field.press("Escape");
+    await field.waitFor({ state: "detached" });
+    const typed = await waitForStored(page, `Daily/${today.iso}.md`, (text) => text.includes("Plan the day with Zoë"));
+    assert.equal(typed, "Plan the day with Zoë\n");
+    await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
+    await page.waitForFunction(() => /5 words/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
+
+    // Previous creates and shows the day before; Next and Today come back to today's note, which is not made again.
+    const nav = page.getByRole("group", { name: "Day" });
+    await nav.getByRole("button", { name: "Previous day" }).click();
+    await page.locator(`.daily-editor[data-date="${yesterday.iso}"]`).waitFor();
+    assert.equal(await page.locator(".daily-top .dsub").textContent(), yesterday.label);
+    assert.equal(await page.locator(".daily-editor .daily-kicker").textContent(), "Yesterday");
+    assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "false");
+    assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${yesterday.iso}.md`, `Daily/${today.iso}.md`].sort());
+    await nav.getByRole("button", { name: "Next day" }).click();
+    await editor.waitFor();
+    await editor.locator(".preview .unit", { hasText: "Plan the day with Zoë" }).waitFor();
+    await page.waitForFunction(() => /Existing note/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
+    await nav.getByRole("button", { name: "Previous day" }).click();
+    await page.locator(`.daily-editor[data-date="${yesterday.iso}"]`).waitFor();
+    await nav.getByRole("button", { name: "Today" }).click();
+    await editor.waitFor();
+    assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "true");
+    stored = await exportStore(page);
+    assert.equal(dailyFiles(stored).length, 3, "visiting a day again does not create another file");
+    assert.equal(Buffer.from(stored[`Daily/${today.iso}.md`]).toString("utf8"), "Plan the day with Zoë\n");
+
+    // The outliner: seed earlier days, turn it on in Settings, and the column lists days newest first.
+    const seeded = days.slice(2, 26).map((day) => day.iso).filter((iso) => iso !== "2026-12-05");
+    for (const iso of seeded) await putExternal(page, `Daily/${iso}.md`, encode(`Notes of ${iso}\r\n`));
+    const expected = [...new Set([today.iso, yesterday.iso, "2026-12-05", ...seeded])].sort().reverse();
+    // A short window: the end of the first page is below the fold, so nothing more loads until scrolling.
+    await page.setViewportSize({ width: 1280, height: 480 });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Daily notes" }).click();
+    assert.equal(await settings.getByLabel("Daily notes folder").inputValue(), "Daily");
+    assert.equal(await settings.getByLabel("Daily note file name format").inputValue(), "YYYY-MM-DD");
+    assert.equal(await settings.getByLabel("Daily note template").inputValue(), "");
+    assert.equal(await settings.getByRole("switch", { name: "Outliner" }).getAttribute("aria-checked"), "false");
+    assert.equal(await settings.getByRole("switch", { name: "Carry over unfinished tasks" }).getAttribute("aria-checked"), "false");
+    await settings.getByRole("switch", { name: "Outliner" }).click();
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await settings.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-settings")).dailyOutliner), true);
+    const sections = page.locator(".daily-outliner .daily-day");
+    await page.waitForFunction(() => document.querySelectorAll(".daily-outliner .daily-day").length >= 10);
+    await page.waitForTimeout(400);
+    assert.equal(await sections.count(), 10, "the first page is ten days; the rest waits for scrolling");
+    const dates = () => sections.evaluateAll((nodes) => nodes.map((node) => node.dataset.date));
+    assert.deepEqual(await dates(), expected.slice(0, 10), "newest first, today on top");
+    assert.equal(await page.locator(".daily-top .dsub").textContent(), "Newest first");
+    assert.equal(await page.getByRole("group", { name: "Day" }).count(), 0, "the outliner has no previous / next");
+    // Each day shows its own note, read when its section is drawn.
+    await sections.nth(3).locator(".preview .unit", { hasText: `Notes of ${expected[3]}` }).waitFor();
+
+    // Scrolling the end into view loads the next page (the Load more button does the same).
+    await page.locator(".daily-sentinel").scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => document.querySelectorAll(".daily-outliner .daily-day").length > 10);
+    for (let guard = 0; guard < 6 && (await page.locator(".daily-end").count()) === 0; guard += 1) {
+      const count = await sections.count();
+      if (guard % 2 === 0) await page.locator(".daily-more").click();
+      else await page.locator(".daily-sentinel").scrollIntoViewIfNeeded();
+      await page.waitForFunction((count) => document.querySelectorAll(".daily-outliner .daily-day").length > count
+        || document.querySelector(".daily-end"), count);
+    }
+    await page.locator(".daily-end").waitFor();
+    assert.deepEqual(await dates(), expected, "every daily note, once each, newest first");
+    assert.equal(await page.locator(".daily-more").count(), 0);
+
+    // Editing in place: a day of the column saves like the editor does.
+    const todaySection = page.locator(`.daily-day[data-date="${today.iso}"]`);
+    await todaySection.scrollIntoViewIfNeeded();
+    await todaySection.locator(".preview .unit", { hasText: "Plan the day" }).click();
+    const inPlace = page.getByLabel("Edit Markdown");
+    await inPlace.waitFor();
+    await inPlace.press("Control+End");
+    await inPlace.pressSequentially(" and review");
+    await inPlace.press("Escape");
+    await inPlace.waitFor({ state: "detached" });
+    await waitForStored(page, `Daily/${today.iso}.md`, (text) => text === "Plan the day with Zoë and review\n");
+
+    // Settings the core refuses show its message, in Settings and in the view; fixing them clears it.
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await settings.getByRole("button", { name: "Daily notes" }).click();
+    await settings.getByLabel("Daily note file name format").fill("YYYY-QQ");
+    const refused = settings.getByRole("alert");
+    await refused.waitFor();
+    assert.match(await refused.textContent(), /settings are not valid/);
+    await settings.getByLabel("Daily note file name format").fill("YYYY-MM-DD");
+    await refused.waitFor({ state: "detached" });
+    // Back to one day; a template the vault does not have blocks a new day, with a way to the setting.
+    await settings.getByRole("switch", { name: "Outliner" }).click();
+    await settings.getByLabel("Daily note template").fill("Templates/Nope.md");
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await settings.waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("group", { name: "Daily view" }).getByRole("button", { name: "Editor" }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("group", { name: "Day" }).getByRole("button", { name: "Next day" }).click();
+    const missing = page.locator(".daily-problem");
+    await missing.waitFor();
+    assert.match(await missing.textContent(), /Templates/);
+    assert.match(await missing.textContent(), /Change the template in Settings → Daily notes/);
+    await missing.getByRole("button", { name: "Daily notes settings" }).click();
+    await settings.getByLabel("Daily note template").fill("");
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await settings.waitFor({ state: "detached" });
+    await page.locator(".daily-editor").waitFor();
+
+    assert.deepEqual(page.errors, []);
+    await context.close();
+    report.daily = report.daily ?? [];
+    report.daily.push({ requested: kind, store: page.store.kind, today: today.iso, outliner_days: expected.length });
+  } finally {
+    await browser.close();
+  }
+}
+
 // A non-persistent context stands in for private browsing: storage works while
 // the context lives and is gone afterwards. Chromium also checks quota exhaustion.
 async function ephemeral(kind, url) {
@@ -1466,6 +1635,7 @@ try {
   for (const kind of ["opfs", "indexeddb"]) {
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
+    await daily(kind, url);
   }
   const browser = await browserType.launch();
   report.browser_version = browser.version();

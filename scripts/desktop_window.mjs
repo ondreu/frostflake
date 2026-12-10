@@ -487,6 +487,62 @@ try {
   assert.ok(afterTyped[meetingPath], JSON.stringify(Object.keys(afterTyped)));
   delete afterTyped[meetingPath];
   assert.deepEqual(afterTyped, moved, "a typed create changes no other file");
+
+  // Daily: opening it from the sidebar creates today's note in the vault through
+  // the core's `daily_note` command, once; previous / Today / next move between
+  // days (the day before is created when it is opened); the outliner lists the
+  // days newest first. A fresh copy of the fixture keeps the checks above intact.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const dailyVault = join(workspace, "daily-vault");
+  const dailyState = join(workspace, "daily-recovery");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(dailyVault, path)), { recursive: true });
+    await writeFile(join(dailyVault, path), encode(text));
+  }
+  await mkdir(dailyState, { mode: 0o700 });
+  await chmod(dailyState, 0o700);
+  const dailyWrapper = join(workspace, "pkm-desktop-daily");
+  await writeFile(dailyWrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${dailyState}'\nexec '${desktopBinary}' '${dailyVault}' --allow-write\n`);
+  await chmod(dailyWrapper, 0o755);
+  const dailyOriginal = await files(dailyVault);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: dailyWrapper } } },
+  })).sessionId;
+  const calendar = new Window(session);
+  await calendar.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  const [today, yesterday] = await calendar.run(`
+    const pad = (value) => String(value).padStart(2, "0");
+    const iso = (date) => date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+    const before = new Date();
+    before.setDate(before.getDate() - 1);
+    return [iso(new Date()), iso(before)];
+  `);
+  const dailyDay = (day) => `return document.querySelector('.daily-editor')?.dataset.date === '${day}'`;
+  const dailyFiles = async () => Object.keys(await files(dailyVault)).filter((path) => /^Daily\/\d{4}-\d{2}-\d{2}\.md$/.test(path)).sort();
+  assert.deepEqual(await dailyFiles(), [DAILY], "the fixture has one daily note");
+  await calendar.until("return document.querySelector('button.daily-open') !== null");
+  await calendar.click(await calendar.css("button.daily-open"));
+  await calendar.until(dailyDay(today));
+  assert.equal(await readFile(join(dailyVault, `Daily/${today}.md`), "utf8"), "", "today's note is created empty");
+  assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "today's note is one new file");
+  const afterToday = await files(dailyVault);
+  delete afterToday[`Daily/${today}.md`];
+  assert.deepEqual(afterToday, dailyOriginal, "opening Daily changes no other file");
+  await calendar.click(await calendar.css("button[aria-label='Previous day']"));
+  await calendar.until(dailyDay(yesterday));
+  assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${yesterday}.md`, `Daily/${today}.md`].sort());
+  await calendar.click(await calendar.button("Today"));
+  await calendar.until(dailyDay(today));
+  assert.equal((await dailyFiles()).length, 3, "going back to today does not make another note");
+  await calendar.click(await calendar.button("Outliner"));
+  await calendar.until("return document.querySelectorAll('.daily-outliner .daily-day').length === 3");
+  assert.deepEqual(
+    await calendar.run("return [...document.querySelectorAll('.daily-outliner .daily-day')].map((section) => section.dataset.date)"),
+    [today, yesterday, "2026-12-05"].sort().reverse());
+  // The view choice is kept on the device; leave it as found.
+  await calendar.click(await calendar.button("Editor"));
+  await calendar.until(dailyDay(today));
   console.log(JSON.stringify({
     moved_link_updates: planned,
     typed_note: meetingPath,
