@@ -198,6 +198,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          # The default list still names the removed 'tools' package, which fails.
+          packages: platform-tools
       - name: Install Android SDK packages
         run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
       - uses: Swatinem/rust-cache@v2
