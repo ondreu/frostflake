@@ -56,6 +56,7 @@ rm -rf "$docker_context"
 step "check-script asserts"
 node scripts/assert_lint.mjs
 scripts/android_open_intent_test.sh
+scripts/tests/run_heavy_floor.sh
 step "format"
 cargo fmt --all -- --check
 # The desktop crate is its own workspace, so the root check misses it.
