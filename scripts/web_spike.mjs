@@ -267,7 +267,7 @@ async function markdownStructure(page) {
       await openNote(page, STRUCTURE, "preview");
       const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
       await para.click();
-      if (position === "existing") await caretToStart(para);
+      if (position === "existing") await page.keyboard.press("Control+Home");
       else {
         await caretToEnd(para);
         await page.keyboard.press("Enter");
