@@ -915,24 +915,24 @@ pub async fn mesh_save_kit(
             "Start again: there is no recovery kit to save.",
         ));
     }
-    let file = match env::var_os("PKM_TEST_SAVE_FILE") {
-        Some(file) => Some(PathBuf::from(file)),
+    let picked = match env::var_os("PKM_TEST_SAVE_FILE") {
+        Some(file) => Some(tauri_plugin_fs::FilePath::Path(PathBuf::from(file))),
         None => {
             use tauri_plugin_dialog::DialogExt;
             let (sender, receiver) = std::sync::mpsc::channel();
             app.dialog()
                 .file()
                 .set_title("Save the recovery kit")
-                .set_file_name("Frostflake recovery kit.txt")
+                .set_file_name(setup::KIT_FILE_NAME)
                 .save_file(move |file| {
-                    let _ = sender.send(file.and_then(|file| file.into_path().ok()));
+                    let _ = sender.send(file);
                 });
             tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
                 .await
                 .map_err(|error| failed("worker_failed", error.to_string()))?
         }
     };
-    let Some(file) = file else {
+    let Some(picked) = picked else {
         return Ok(false);
     };
     let mut setup = lock(&open.setup);
@@ -940,7 +940,7 @@ pub async fn mesh_save_kit(
         .kit
         .as_ref()
         .ok_or_else(|| failed("no_kit", "Start again: there is no recovery kit to save."))?;
-    kit.save(&file).map_err(|error| {
+    write_kit(&app, kit, picked).map_err(|error| {
         failed(
             "kit_not_saved",
             if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -952,6 +952,46 @@ pub async fn mesh_save_kit(
     })?;
     setup.saved = true;
     Ok(true)
+}
+
+/// Desktop keeps the private create-new file the user picked. Android cannot
+/// open a SAF document as a path, so it writes the same bytes to the content
+/// URI through the fs plugin's Android file descriptor.
+#[cfg(not(target_os = "android"))]
+fn write_kit(
+    _app: &tauri::AppHandle,
+    kit: &KitDraft,
+    picked: tauri_plugin_fs::FilePath,
+) -> std::io::Result<()> {
+    let file = picked.into_path().map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the picked file is not a path",
+        )
+    })?;
+    kit.save(&file)
+}
+
+#[cfg(target_os = "android")]
+fn write_kit(
+    app: &tauri::AppHandle,
+    kit: &KitDraft,
+    picked: tauri_plugin_fs::FilePath,
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+    let FilePath::Url(uri) = picked else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "the save dialog did not return a document",
+        ));
+    };
+    let mut options = OpenOptions::new();
+    options.read(false).write(true).truncate(true);
+    let mut file = app.fs().open(uri, options)?;
+    file.write_all(&kit.file_bytes())?;
+    file.sync_all()
 }
 
 /// Creates the group with this device as its first member, once the kit
