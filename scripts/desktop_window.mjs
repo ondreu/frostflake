@@ -21,14 +21,14 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [desktopBinary, mcpBinary] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(desktopBinary && mcpBinary, "usage: desktop_window.mjs PKM_DESKTOP PKM_MCP");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
-// The inbox captures belong to the web Inbox check, and the object type with
-// its template belongs to the Objects check below (which starts without
-// types.json and adds the type through Settings); this window check keeps its
-// four notes and the three
-// Markdown drawings (the drawing check below opens Pump).
+// The inbox captures belong to the web Inbox check, the tasks note is written
+// into the vault only for the tasks step below, and the object type with its
+// template belongs to the Objects check below (which starts without types.json
+// and adds the type through Settings); this window check keeps its four notes
+// and the three Markdown drawings (the drawing check below opens Pump).
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
-  "Inbox/Mobile capture.md", "Inbox/Already handled.md", TEMPLATE, ".frostflake/types.json"]);
+  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
@@ -278,6 +278,10 @@ try {
   // view still lists the fixture's #task lines (whole-vault scan, not just the
   // daily folder or the open note).
   {
+    // Written as an external change, so the base grid above keeps its seven
+    // notes; removed again at the end of the step.
+    const tasksNote = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files["Tasks fixture.md"];
+    await writeFile(join(vault, "Tasks fixture.md"), encode(tasksNote));
     const cmd = await window.invoke("list_tasks", { globalFilter: "#task" });
     assert.equal(cmd.error, undefined, JSON.stringify(cmd.error));
     const list = cmd.ok;
@@ -289,6 +293,7 @@ try {
     await window.click(await window.css("button.tasks-open"));
     await window.until("return document.querySelector('button.tasks-open')?.getAttribute('aria-current') === 'true'");
     await window.until(`return document.querySelector('.tasks-view')?.textContent?.includes('Call Ada')`);
+    await rm(join(vault, "Tasks fixture.md"));
   }
   const { ok: plan } = await window.invoke("plan_cell_edit", { source: "a,b\n", row: 0, column: 1, value: "x,y" });
   assert.deepEqual(JSON.parse(plan), { start_byte: 2, end_byte: 3, replacement: '"x,y"' });
