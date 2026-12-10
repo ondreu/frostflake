@@ -29,9 +29,8 @@ pub fn read_json(path: &str, source: &str) -> String {
 }
 
 /// Plans the save of `scene_json` into the drawing at `source`: the byte
-/// patch (`{"startByte", "endByte", "replacement"}`, the serialized
-/// `pkm_core::transaction::Patch`, which the desktop's `edit_note` accepts as
-/// is), `null` when the saved drawing already equals the scene, or an error.
+/// patch (`{"start_byte", "end_byte", "replacement"}`, the shape every
+/// planner's JSON has, such as the canvas's), `null` when the saved drawing already equals the scene, or an error.
 pub fn save_json(path: &str, source: &str, scene_json: &str) -> String {
     let scene = match parse_scene(scene_json) {
         Ok(scene) => scene,
@@ -39,8 +38,8 @@ pub fn save_json(path: &str, source: &str, scene_json: &str) -> String {
     };
     match format::plan_save(path, source, &scene) {
         Ok(Some(patch)) => json!({
-            "startByte": patch.start_byte,
-            "endByte": patch.end_byte,
+            "start_byte": patch.start_byte,
+            "end_byte": patch.end_byte,
             "replacement": patch.replacement,
         })
         .to_string(),

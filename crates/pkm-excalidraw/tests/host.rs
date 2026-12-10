@@ -25,10 +25,10 @@ fn error_code(text: &str) -> String {
     value["error"].as_str().expect("error code").to_owned()
 }
 
-/// Applies a host patch (`{"startByte", "endByte", "replacement"}`) to `source`.
+/// Applies a host patch (`{"start_byte", "end_byte", "replacement"}`) to `source`.
 fn apply(source: &str, patch: &Value) -> String {
-    let start = patch["startByte"].as_u64().expect("startByte") as usize;
-    let end = patch["endByte"].as_u64().expect("endByte") as usize;
+    let start = patch["start_byte"].as_u64().expect("start_byte") as usize;
+    let end = patch["end_byte"].as_u64().expect("end_byte") as usize;
     let replacement = patch["replacement"].as_str().expect("replacement");
     let mut bytes = source.as_bytes()[..start].to_vec();
     bytes.extend_from_slice(replacement.as_bytes());
@@ -131,12 +131,12 @@ fn host_save_of_a_moved_element_is_a_patch_that_applies() {
 
         let patch_text = host::save_json(name, &source, &read["scene"].to_string());
         let patch = parse(&patch_text);
-        assert!(patch["startByte"].is_u64(), "{name}: {patch_text}");
-        assert!(patch["endByte"].is_u64(), "{name}: {patch_text}");
+        assert!(patch["start_byte"].is_u64(), "{name}: {patch_text}");
+        assert!(patch["end_byte"].is_u64(), "{name}: {patch_text}");
         assert!(patch["replacement"].is_string(), "{name}: {patch_text}");
         assert!(
-            patch.get("start_byte").is_none(),
-            "camelCase keys: {patch_text}"
+            patch.get("startByte").is_none(),
+            "snake_case keys as the TypeScript hosts read them: {patch_text}"
         );
 
         let saved = apply(&source, &patch);
