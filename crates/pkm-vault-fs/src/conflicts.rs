@@ -20,10 +20,8 @@ use pkm_core::{
 use serde::Serialize;
 
 use crate::{
-    SAVE_LOCK, Vault, VaultError, audit, batch, durable,
-    rename::rename_no_replace,
-    staging::StagedFile,
-    sync_replica::load_bytes,
+    SAVE_LOCK, Vault, VaultError, audit, batch, durable, rename::rename_no_replace,
+    staging::StagedFile, sync_replica::load_bytes,
 };
 
 const REASON: Option<&str> = Some("conflict reviewed");

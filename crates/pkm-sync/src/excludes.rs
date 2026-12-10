@@ -160,7 +160,9 @@ fn wild(pattern: &str, text: &str) -> bool {
     fn step(pattern: &[char], text: &[char]) -> bool {
         match pattern.first() {
             None => text.is_empty(),
-            Some('*') => step(&pattern[1..], text) || (!text.is_empty() && step(pattern, &text[1..])),
+            Some('*') => {
+                step(&pattern[1..], text) || (!text.is_empty() && step(pattern, &text[1..]))
+            }
             Some('?') => !text.is_empty() && step(&pattern[1..], &text[1..]),
             Some(character) => {
                 !text.is_empty() && *character == text[0] && step(&pattern[1..], &text[1..])
@@ -209,23 +211,29 @@ mod tests {
 
     #[test]
     fn toggles_off_exclude_their_folders() {
-        let mut settings = SyncSettings::default();
-        settings.sync_obsidian = false;
-        let rules = SyncRules::new(settings);
+        let rules = SyncRules::new(SyncSettings {
+            sync_obsidian: false,
+            ..SyncSettings::default()
+        });
         assert!(!syncable(".obsidian/app.json", &rules));
-        assert!(!syncable(".obsidian", &rules));
+        assert!(
+            syncable(".obsidian", &rules),
+            "folder stays walkable for plugins"
+        );
         // Plugins keep syncing on their own toggle.
         assert!(syncable(".obsidian/plugins/p/main.js", &rules));
 
-        let mut settings = SyncSettings::default();
-        settings.sync_obsidian_plugins = false;
-        let rules = SyncRules::new(settings);
+        let rules = SyncRules::new(SyncSettings {
+            sync_obsidian_plugins: false,
+            ..SyncSettings::default()
+        });
         assert!(syncable(".obsidian/app.json", &rules));
         assert!(!syncable(".obsidian/plugins/p/main.js", &rules));
 
-        let mut settings = SyncSettings::default();
-        settings.sync_trash = false;
-        let rules = SyncRules::new(settings);
+        let rules = SyncRules::new(SyncSettings {
+            sync_trash: false,
+            ..SyncSettings::default()
+        });
         assert!(!syncable(".trash/old.md", &rules));
         assert!(!syncable(".trash", &rules));
         assert!(syncable("Note.md", &rules));
@@ -249,15 +257,22 @@ mod tests {
 
     #[test]
     fn settings_file_is_read_and_always_syncs() {
-        let bytes = br#"{"sync_obsidian":false,"sync_trash":false,"exclude":["Private/"],"include":[]}"#;
+        let bytes =
+            br#"{"sync_obsidian":false,"sync_trash":false,"exclude":["Private/"],"include":[]}"#;
         let rules = SyncRules::new(SyncSettings::parse(Some(bytes)));
         assert!(!syncable(".obsidian/app.json", &rules));
         assert!(!syncable(".trash/x.md", &rules));
         assert!(!syncable("Private/note.md", &rules));
         assert!(syncable(SETTINGS_PATH, &rules));
-        assert!(SyncRules::new(SyncSettings::parse(None)).settings().sync_obsidian);
-        assert!(SyncRules::new(SyncSettings::parse(Some(b"{oops")))
-            .settings()
-            .sync_trash);
+        assert!(
+            SyncRules::new(SyncSettings::parse(None))
+                .settings()
+                .sync_obsidian
+        );
+        assert!(
+            SyncRules::new(SyncSettings::parse(Some(b"{oops")))
+                .settings()
+                .sync_trash
+        );
     }
 }

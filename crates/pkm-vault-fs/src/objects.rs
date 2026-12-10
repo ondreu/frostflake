@@ -318,7 +318,11 @@ impl Vault {
     /// Reads a file inside the vault without following symlinks; `None` when
     /// it does not exist. Settings files are not notes, so client scopes do
     /// not apply: the vault reads its own configuration.
-    pub(crate) fn read_vault_file(&self, path: &str, limit: u64) -> Result<Option<Vec<u8>>, VaultError> {
+    pub(crate) fn read_vault_file(
+        &self,
+        path: &str,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, VaultError> {
         let mut parts = path.split('/');
         let name = parts.next_back().ok_or(VaultError::InvalidNotePath)?;
         let mut directory = self.root.try_clone()?;

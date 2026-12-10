@@ -72,7 +72,6 @@ fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
     while let Some(folder) = stack.pop() {
         for entry in fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap();
-            let name = entry.file_name().into_string().unwrap();
             if entry.file_type().unwrap().is_dir() {
                 stack.push(entry.path());
             } else {
@@ -179,9 +178,11 @@ fn hidden_folders_sync_except_per_device_files() {
     assert!(nodes[1].get(".git/HEAD").is_none());
     assert_eq!(nodes[1].get("Note.md").unwrap(), b"text\n");
     // The mesh view holds the synced hidden file.
-    assert!(nodes[1]
-        .device
-        .replica
-        .view()
-        .contains_key(".obsidian/app.json"));
+    assert!(
+        nodes[1]
+            .device
+            .replica
+            .view()
+            .contains_key(".obsidian/app.json")
+    );
 }

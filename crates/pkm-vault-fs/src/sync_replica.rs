@@ -116,6 +116,15 @@ pub struct SyncListing {
 #[derive(Default)]
 pub(crate) struct HashCache(std::sync::Mutex<std::collections::HashMap<String, (Stamp, Revision)>>);
 
+/// One scan's shared state, so the walk stays a small function.
+struct WalkState<'a> {
+    previous: &'a std::collections::HashMap<String, (Stamp, Revision)>,
+    seen: &'a mut std::collections::HashMap<String, (Stamp, Revision)>,
+    limit: u64,
+    oversized: &'a mut Vec<(String, u64)>,
+    rules: &'a SyncRules,
+}
+
 impl Vault {
     /// This vault's one sync rule, read from `.frostflake/sync.json`.
     fn sync_rules(&self) -> SyncRules {
@@ -148,7 +157,14 @@ impl Vault {
         let mut oversized = Vec::new();
         let limit = max_len.unwrap_or(u64::MAX);
         let rules = self.sync_rules();
-        self.sync_walk(&self.root, "", &previous, &mut seen, limit, &mut oversized, &rules)?;
+        let mut walk = WalkState {
+            previous: &previous,
+            seen: &mut seen,
+            limit,
+            oversized: &mut oversized,
+            rules: &rules,
+        };
+        self.sync_walk(&self.root, "", &mut walk)?;
         oversized.sort();
         let mut found: Vec<(String, Revision)> = seen
             .iter()
@@ -170,11 +186,7 @@ impl Vault {
         &self,
         directory: &Dir,
         prefix: &str,
-        previous: &std::collections::HashMap<String, (Stamp, Revision)>,
-        seen: &mut std::collections::HashMap<String, (Stamp, Revision)>,
-        limit: u64,
-        oversized: &mut Vec<(String, u64)>,
-        rules: &SyncRules,
+        walk: &mut WalkState<'_>,
     ) -> Result<(), VaultError> {
         for entry in directory.entries()? {
             let entry = entry?;
@@ -185,21 +197,21 @@ impl Vault {
             } else {
                 format!("{prefix}/{name}")
             };
-            if !syncable(&path, rules) {
+            if !syncable(&path, walk.rules) {
                 continue;
             }
             let kind = entry.file_type()?;
             if kind.is_dir() {
                 if self.access.may_enter(&path) {
-                    self.sync_walk(&entry.open_dir()?, &path, previous, seen, limit, oversized, rules)?;
+                    self.sync_walk(&entry.open_dir()?, &path, walk)?;
                 }
             } else if kind.is_file() && self.access.can_read(&path) {
                 let stamp = Stamp::read(directory, name)?;
-                if stamp.len > limit {
-                    oversized.push((path, stamp.len));
+                if stamp.len > walk.limit {
+                    walk.oversized.push((path, stamp.len));
                     continue;
                 }
-                let revision = match previous.get(&path) {
+                let revision = match walk.previous.get(&path) {
                     Some((known, revision)) if *known == stamp => *revision,
                     _ => {
                         let (bytes, file) = load_bytes(directory, OsStr::new(name))?;
@@ -208,11 +220,11 @@ impl Vault {
                         // again next time: its revision is not kept.
                         let after = Stamp::of_file(&file)?;
                         let kept = if after == stamp { stamp } else { Stamp::NEVER };
-                        seen.insert(path, (kept, revision));
+                        walk.seen.insert(path, (kept, revision));
                         continue;
                     }
                 };
-                seen.insert(path, (stamp, revision));
+                walk.seen.insert(path, (stamp, revision));
             }
         }
         Ok(())
@@ -480,22 +492,22 @@ impl Vault {
     }
     /// A path this vault's sync rule may use, with portable names all the way.
     pub(crate) fn valid_sync_path(&self, path: &str) -> Result<(), VaultError> {
-    // Windows only: a name such as `note.md:x` would write an alternate data
-    // stream, and a drive-relative or UNC name would leave the vault. Other
-    // platforms keep syncing such names; the sync engine decides about them.
-    #[cfg(windows)]
-    if pkm_core::portable::check_relative_path(path).is_err() {
-        return Err(VaultError::InvalidNotePath);
-    }
-    let valid = syncable(path, &self.sync_rules())
-        && Path::new(path).components().all(|component| {
-            matches!(component, Component::Normal(part) if part.to_str().is_some())
-        });
-    if valid {
-        Ok(())
-    } else {
-        Err(VaultError::InvalidNotePath)
-    }
+        // Windows only: a name such as `note.md:x` would write an alternate data
+        // stream, and a drive-relative or UNC name would leave the vault. Other
+        // platforms keep syncing such names; the sync engine decides about them.
+        #[cfg(windows)]
+        if pkm_core::portable::check_relative_path(path).is_err() {
+            return Err(VaultError::InvalidNotePath);
+        }
+        let valid = syncable(path, &self.sync_rules())
+            && Path::new(path).components().all(
+                |component| matches!(component, Component::Normal(part) if part.to_str().is_some()),
+            );
+        if valid {
+            Ok(())
+        } else {
+            Err(VaultError::InvalidNotePath)
+        }
     }
 }
 
