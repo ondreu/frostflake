@@ -50,6 +50,23 @@ tabs), context, and the agent dock under the context panel.
   inline code; H2, H3, quote; list, task, task query; link, table, image,
   Mermaid diagram; undo, redo; full screen; more.
 - **Table "Grid" button** opens the table in the full-screen grid.
+- **Markdown as you type** (user, December 10). Markdown typed in the rich
+  editor becomes structure: `### ` makes a level-3 heading, and `- `, `1. `,
+  `> `, `- [ ] `, and a code fence work the same way. The bytes are what
+  was typed; the rendered node follows the reparse.
+- **Slash menu** (user request, December 10). `/` opens a filterable menu at
+  the caret: block formats (headings, quote, lists, task, divider), a table, a
+  Mermaid diagram, a code block with a language picker, a task, and a new
+  canvas created and embedded (`![[Name.canvas]]`). Excalidraw drawings are
+  listed as a later item (open question: an Excalidraw-compatible file and
+  editor). Each choice is one byte patch at the caret.
+- **@ menu** (user request, December 10). `@` opens link suggestions and
+  inserts a wikilink: today's daily note, a date picker (that day's daily
+  note), existing notes matching the typed text (shared search), and "New
+  object…", which creates an object of a chosen type (the core's
+  `create_object`) and inserts its link. A daily or object note that does not
+  exist yet is created through the core first; the link is inserted as one
+  patch.
 
 ### Context panel
 
@@ -212,6 +229,7 @@ One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
 5. Objects (settings, templates, bases).
 6. Mobile dock and toolbar states.
 7. Agent chat over MCP.
+8. Slash menu and @ menu in the rich editor (after the Tiptap slice merges).
 
 ## Fidelity backlog
 
