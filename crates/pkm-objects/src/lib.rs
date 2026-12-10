@@ -68,6 +68,20 @@ pub enum PropertyKind {
     Link,
 }
 
+impl PropertyKind {
+    /// The kind's name in `.frostflake/types.json` and in typed errors.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Number => "number",
+            Self::Date => "date",
+            Self::Checkbox => "checkbox",
+            Self::List => "list",
+            Self::Link => "link",
+        }
+    }
+}
+
 /// The base view a type's `.base` file starts with.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -195,7 +209,57 @@ pub enum ObjectError {
     EmptyTitle,
     UnsafePath(String),
     InvalidTemplate(String),
+    PropertyKind(PropertyKindMismatch),
 }
+
+/// A caller's value does not match its property's declared kind. The code is
+/// stable for MCP, desktop, and web; the fields name the property, the kind
+/// it declares, and the value the caller gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropertyKindMismatch {
+    pub property: String,
+    pub expected: PropertyKind,
+    pub given: String,
+}
+
+impl PropertyKindMismatch {
+    pub fn code(&self) -> &'static str {
+        "property_kind_mismatch"
+    }
+
+    pub fn expected_kind(&self) -> &'static str {
+        self.expected.as_str()
+    }
+}
+
+impl std::fmt::Display for PropertyKindMismatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let words = self
+            .property
+            .split(['_', '-'])
+            .filter(|word| !word.is_empty())
+            .map(|word| {
+                let mut characters = word.chars();
+                match characters.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + characters.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let label = if words.is_empty() {
+            "This property".to_owned()
+        } else {
+            words
+        };
+        match self.expected {
+            PropertyKind::Text => write!(formatter, "{label} must be text."),
+            _ => write!(formatter, "{label} must be a {}.", self.expected.as_str()),
+        }
+    }
+}
+
+impl std::error::Error for PropertyKindMismatch {}
 
 impl ObjectError {
     pub fn code(&self) -> &'static str {
@@ -203,6 +267,7 @@ impl ObjectError {
             Self::Template(_) | Self::InvalidTemplate(_) => "invalid_template",
             Self::EmptyTitle => "invalid_title",
             Self::UnsafePath(_) => "unsafe_path",
+            Self::PropertyKind(error) => error.code(),
         }
     }
 }
@@ -216,6 +281,7 @@ impl std::fmt::Display for ObjectError {
             }
             Self::UnsafePath(path) => write!(formatter, "{path:?} is not a path in the vault"),
             Self::InvalidTemplate(message) => formatter.write_str(message),
+            Self::PropertyKind(error) => std::fmt::Display::fmt(error, formatter),
         }
     }
 }
@@ -514,6 +580,19 @@ pub fn plan_object(
             .iter()
             .map(|(key, value)| (key.clone(), value.clone())),
     );
+    // Every caller value for a declared property is checked before the first
+    // byte is planned, even when the template sets that key itself.
+    let checked = kind
+        .properties
+        .iter()
+        .filter_map(|property| {
+            caller.get(&property.key).map(|text| {
+                property_value(&property.key, property.kind, &Json::String(text.clone()))
+                    .map(|value| (property.key.clone(), value))
+            })
+        })
+        .collect::<Result<BTreeMap<String, Json>, _>>()
+        .map_err(ObjectError::PropertyKind)?;
     let vars = Vars::new(&title, &kind.name, now)
         .with_extra(&values)
         .map_err(ObjectError::Template)?;
@@ -538,7 +617,7 @@ pub fn plan_object(
         format!("{folder}/{name}.md")
     };
     let text = render(template.source, &vars, str::to_owned).map_err(ObjectError::Template)?;
-    let source = assemble(kind, &title, &text, caller)?;
+    let source = assemble(kind, &title, &text, &checked)?;
     Ok(PlannedObject { path, source })
 }
 
@@ -549,7 +628,7 @@ fn assemble(
     kind: &ObjectType,
     title: &str,
     text: &str,
-    caller: &BTreeMap<String, String>,
+    checked: &BTreeMap<String, Json>,
 ) -> Result<String, ObjectError> {
     let (bom, rest) = match text.strip_prefix('\u{feff}') {
         Some(rest) => ("\u{feff}", rest),
@@ -592,9 +671,7 @@ fn assemble(
         if keys.contains(&property.key) {
             continue;
         }
-        let from_caller = caller
-            .get(&property.key)
-            .map(|value| caller_value(property.kind, value));
+        let from_caller = checked.get(&property.key).cloned();
         match from_caller.as_ref().or(property.default.as_ref()) {
             Some(value) => written.push_str(&yaml_line(&property.key, value, eol)),
             None => written.push_str(&empty_line(&property.key, property.kind, eol)),
@@ -679,39 +756,136 @@ fn frontmatter_keys(frontmatter: &str) -> Result<BTreeSet<String>, ObjectError> 
     }
 }
 
-/// A caller's text as the value of its property's kind: `true` or `false`
-/// for a checkbox, a number, a comma-separated list. Text that is not a value
-/// of the kind stays text, so the note shows what was typed.
-fn caller_value(kind: PropertyKind, text: &str) -> Json {
-    let trimmed = text.trim();
-    match kind {
-        PropertyKind::Checkbox => match trimmed {
-            "true" => Json::Bool(true),
-            "false" => Json::Bool(false),
-            _ => Json::String(text.to_owned()),
+/// The one value check every writer uses: a caller's text or JSON value as
+/// the declared kind of its property. Forms send text; MCP sends JSON. Values
+/// that are a valid form of the kind are normalized as the note writes them
+/// (a number, a boolean, a list of text, an ISO date); anything else is a
+/// typed mismatch and never written as text.
+pub fn property_value(
+    property: &str,
+    kind: PropertyKind,
+    value: &Json,
+) -> Result<Json, PropertyKindMismatch> {
+    let mismatch = || PropertyKindMismatch {
+        property: property.to_owned(),
+        expected: kind,
+        given: given_text(value),
+    };
+    let normalized = match kind {
+        PropertyKind::Text | PropertyKind::Link => match value {
+            Json::String(_) => value.clone(),
+            _ => return Err(mismatch()),
         },
-        PropertyKind::Number => trimmed
-            .parse::<i64>()
-            .map(Json::from)
-            .ok()
-            .or_else(|| {
+        PropertyKind::Number => match value {
+            Json::Number(number) if number.as_f64().is_some_and(f64::is_finite) => value.clone(),
+            Json::String(text) => {
+                let trimmed = text.trim();
                 trimmed
-                    .parse::<f64>()
+                    .parse::<i64>()
+                    .map(Json::from)
                     .ok()
-                    .and_then(serde_json::Number::from_f64)
-                    .map(Json::Number)
-            })
-            .unwrap_or_else(|| Json::String(text.to_owned())),
-        PropertyKind::List => Json::Array(
-            trimmed
-                .split(',')
-                .map(str::trim)
-                .filter(|item| !item.is_empty())
-                .map(|item| Json::String(item.to_owned()))
-                .collect(),
-        ),
-        _ => Json::String(text.to_owned()),
+                    .or_else(|| {
+                        trimmed
+                            .parse::<f64>()
+                            .ok()
+                            .and_then(serde_json::Number::from_f64)
+                            .map(Json::Number)
+                    })
+                    .ok_or_else(mismatch)?
+            }
+            _ => return Err(mismatch()),
+        },
+        PropertyKind::Date => match value {
+            Json::String(text) if is_iso_date(text.trim()) => Json::String(text.trim().to_owned()),
+            _ => return Err(mismatch()),
+        },
+        PropertyKind::Checkbox => match value {
+            Json::Bool(_) => value.clone(),
+            Json::String(text) => match text.trim().to_ascii_lowercase().as_str() {
+                "true" => Json::Bool(true),
+                "false" => Json::Bool(false),
+                _ => return Err(mismatch()),
+            },
+            _ => return Err(mismatch()),
+        },
+        PropertyKind::List => match value {
+            Json::Array(items) => {
+                let mut text = Vec::with_capacity(items.len());
+                for item in items {
+                    match item {
+                        Json::String(_) | Json::Number(_) | Json::Bool(_) => {
+                            text.push(Json::String(json_text(item)))
+                        }
+                        _ => return Err(mismatch()),
+                    }
+                }
+                Json::Array(text)
+            }
+            Json::String(text) => Json::Array(
+                text.split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(|item| Json::String(item.to_owned()))
+                    .collect(),
+            ),
+            _ => return Err(mismatch()),
+        },
+    };
+    Ok(normalized)
+}
+
+fn given_text(value: &Json) -> String {
+    match value {
+        Json::String(text) => text.clone(),
+        Json::Null => "nothing".to_owned(),
+        other => other.to_string(),
     }
+}
+
+/// An ISO date, or a date-time with an offset (`Z` or `±HH:MM`). A date kind
+/// holds both: the time is part of the date value when the caller supplies it.
+fn is_iso_date(text: &str) -> bool {
+    if is_date(text) {
+        let month = text[5..7].parse::<u32>();
+        let day = text[8..10].parse::<u32>();
+        return matches!(month, Ok(1..=12)) && matches!(day, Ok(1..=31));
+    }
+    let Some((date, rest)) = text.split_once(['T', 't']) else {
+        return false;
+    };
+    if !is_date(date) || !matches!(date[5..7].parse::<u32>(), Ok(1..=12)) {
+        return false;
+    }
+    let rest = rest.strip_suffix(['Z', 'z']).unwrap_or(rest);
+    let (time, zone) = match rest.find(['+', '-']) {
+        Some(index) => (&rest[..index], Some(&rest[index..])),
+        None => (rest, None),
+    };
+    if !valid_hms(time) {
+        return false;
+    }
+    zone.is_none_or(|zone| {
+        zone.len() == 6
+            && matches!(zone.as_bytes()[0], b'+' | b'-')
+            && zone[1..3].parse::<u32>().is_ok_and(|hour| hour < 24)
+            && zone[4..6].parse::<u32>().is_ok_and(|minute| minute < 60)
+            && zone.as_bytes()[3] == b':'
+    })
+}
+
+fn valid_hms(time: &str) -> bool {
+    let mut parts = time.split(':');
+    let (Some(hour), Some(minute), Some(seconds)) = (parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    if parts.next().is_some() {
+        return false;
+    }
+    let seconds = seconds.split_once('.').map_or(seconds, |(whole, _)| whole);
+    hour.parse::<u32>().is_ok_and(|hour| hour < 24)
+        && minute.parse::<u32>().is_ok_and(|minute| minute < 60)
+        && seconds.parse::<u32>().is_ok_and(|seconds| seconds < 60)
 }
 
 fn empty_text(kind: PropertyKind) -> &'static str {

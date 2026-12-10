@@ -350,18 +350,85 @@ fn caller_values_are_written_by_the_kind_of_their_property() {
         frontmatter,
         "type: Person\ncompany: \nmet: 2026-03-01\nactive: false\nrating: 4.5\nroles:\n  - lead\n  - author\nproject:\n"
     );
-    // Text that is not a value of the kind stays text for the user to fix.
+    // A value of the wrong kind is refused, never written as text.
     let mut odd = BTreeMap::new();
     odd.insert("active".to_owned(), "maybe".to_owned());
-    odd.insert("rating".to_owned(), "many".to_owned());
-    let planned = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &odd).unwrap();
+    let error = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &odd).unwrap_err();
+    assert_eq!(error.code(), "property_kind_mismatch");
+    assert_eq!(error.to_string(), "Active must be a checkbox.");
+}
+
+#[test]
+fn a_number_property_refuses_text_that_is_not_a_number_but_accepts_a_decimal() {
+    let set = person();
+    let mut vars = BTreeMap::new();
+    vars.insert("rating".to_owned(), "many".to_owned());
+    let error = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &vars).unwrap_err();
+    assert_eq!(error.code(), "property_kind_mismatch");
+    assert_eq!(error.to_string(), "Rating must be a number.");
+    vars.insert("rating".to_owned(), "4.5".to_owned());
+    let planned = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &vars).unwrap();
     assert!(
-        planned.source.contains("active: maybe\n"),
+        planned.source.contains("rating: 4.5\n"),
+        "{}",
+        planned.source
+    );
+}
+
+#[test]
+fn a_date_property_refuses_text_that_is_not_an_iso_date_but_accepts_one() {
+    let set = person();
+    let mut vars = BTreeMap::new();
+    vars.insert("met".to_owned(), "yesterday".to_owned());
+    let error = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &vars).unwrap_err();
+    assert_eq!(error.code(), "property_kind_mismatch");
+    assert_eq!(error.to_string(), "Met must be a date.");
+    vars.insert("met".to_owned(), "2026-03-01T10:30:00Z".to_owned());
+    let planned = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &vars).unwrap();
+    assert!(
+        planned.source.contains("met: 2026-03-01T10:30:00Z\n"),
+        "{}",
+        planned.source
+    );
+}
+
+#[test]
+fn a_checkbox_property_refuses_text_that_is_not_true_or_false_but_accepts_both() {
+    let set = person();
+    let mut vars = BTreeMap::new();
+    vars.insert("active".to_owned(), "maybe".to_owned());
+    let error = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &vars).unwrap_err();
+    assert_eq!(error.code(), "property_kind_mismatch");
+    assert_eq!(error.to_string(), "Active must be a checkbox.");
+    vars.insert("active".to_owned(), "true".to_owned());
+    let planned = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &vars).unwrap();
+    assert!(
+        planned.source.contains("active: true\n"),
+        "{}",
+        planned.source
+    );
+}
+
+#[test]
+fn a_list_property_accepts_a_comma_separated_form_value_and_text_kinds_accept_text() {
+    let set = person();
+    let mut vars = BTreeMap::new();
+    vars.insert("roles".to_owned(), "lead,  author ,".to_owned());
+    vars.insert("company".to_owned(), "Analytical Engines".to_owned());
+    vars.insert("project".to_owned(), "[[Frostflake]]".to_owned());
+    let planned = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &vars).unwrap();
+    assert!(
+        planned.source.contains("  - lead\n  - author\n"),
         "{}",
         planned.source
     );
     assert!(
-        planned.source.contains("rating: many\n"),
+        planned.source.contains("company: Analytical Engines\n"),
+        "{}",
+        planned.source
+    );
+    assert!(
+        planned.source.contains("project: \"[[Frostflake]]\"\n"),
         "{}",
         planned.source
     );

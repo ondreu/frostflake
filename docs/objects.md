@@ -86,6 +86,13 @@ sort (default: `file.name` ascending).
    `type: <name>` is set (replacing an existing value), and every declared
    property the template does not set is added with its caller-supplied value,
    its default, or the empty value of its kind (`""`, `0`, `false`, `[]`).
+   Every caller value for a declared property is checked against its kind
+   before the first write: a number (decimal allowed), an ISO date or
+   date-time with an offset, `true`/`false`, or a comma-separated or array
+   list is normalized as above; anything else is refused with
+   `property_kind_mismatch` instead of being written as text. Text and link
+   kinds accept text. `set_frontmatter` uses the same check for notes whose
+   `type` declares the property.
    The rendered frontmatter must parse as YAML; a template that breaks it is
    an error. If the body does not open with its own `# ` heading, `# <title>`
    is added above it.
@@ -145,6 +152,7 @@ The codes are stable for MCP, desktop, and web:
 | `exists` / `equivalent_exists` | the note path is taken |
 | `equivalent_folder_exists` | a folder differs only by case or Unicode form |
 | `out_of_scope` | the client may not write there (read-only vault or scope) |
+| `property_kind_mismatch` | a caller value does not match its property's declared kind; the error names the property, the kind and the given value |
 
 `base_modified` is a reported status, not an error: the object succeeded and
 the base was left alone. MCP, desktop, and web surface the base status with
