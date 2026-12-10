@@ -898,11 +898,16 @@ impl RecoveryStore {
     fn delete_quarantined(&self, quarantine: &str) -> io::Result<()> {
         #[cfg(windows)]
         {
-            let directory = self.state.open_dir(quarantine)?;
-            for entry in directory.entries()? {
-                let entry = entry?;
-                if entry.file_type()?.is_file() {
-                    windows::check_replaceable(&directory, &entry.file_name())?;
+            // Windows refuses to remove a directory while this process holds
+            // a handle to it. Close the probing handle before the removal,
+            // otherwise every record looks held and stays in quarantine.
+            {
+                let directory = self.state.open_dir(quarantine)?;
+                for entry in directory.entries()? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_file() {
+                        windows::check_replaceable(&directory, &entry.file_name())?;
+                    }
                 }
             }
             windows::retry_busy(|| self.state.remove_dir_all(quarantine))
