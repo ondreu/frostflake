@@ -61,16 +61,12 @@ pub fn session(
 ) -> Vec<Report> {
     let mut reports = Vec::new();
     let result = (|| {
-        let mut state = if initiator {
-            state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        } else {
-            // This device may itself be in a session with the peer that is
-            // connecting, each waiting on the other: an incoming session
-            // waits a moment and then gives way.
-            wait_briefly(state).ok_or("busy with another session; try again")?
-        };
+        // Both sides may dial at once after discovery. A session that
+        // holds the state while waiting for the peer's next message must
+        // not make the other session on this device wait forever: take
+        // the state briefly, and let the round retry on the next tick if
+        // the other session has it.
+        let mut state = wait_briefly(state).ok_or("busy with another session; try again")?;
         // Edits made since the last reconcile go out in this session.
         reports.push(report(&mut state, vault, "before a session", log)?);
         let outcome = state

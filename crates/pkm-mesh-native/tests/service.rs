@@ -3,7 +3,9 @@
 
 use std::{
     fs,
-    sync::{Arc, Mutex},
+    net::SocketAddr,
+    sync::{Arc, Barrier, Mutex},
+    thread,
 };
 
 use pkm_mesh::{RecoveryKit, connect};
@@ -203,4 +205,111 @@ fn round_soon_ends_the_pause_between_rounds() {
     }
     assert!(taken(), "{:?}", service.status().last_round);
     service.stop();
+}
+
+/// Both devices hear each other and then dial at the same moment. Neither
+/// side may stall: a session that waits for the peer's first message must
+/// still be served while both devices hold their own state.
+#[test]
+fn simultaneous_rounds_after_discovery_sync_both_ways() {
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (vault_a, vault_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = RecoveryKit::generate().root_key("pass");
+    let mut a = MeshState::create_first(state_a.path(), &root, "A").unwrap();
+    let mut b =
+        MeshState::create_joining(state_b.path(), a.device.roster.create_op().clone()).unwrap();
+    a.device.approve(b.device.member_key(), "B").unwrap();
+    a.flush().unwrap();
+    b.flush().unwrap();
+    connect(&mut a.device, &mut b.device, None).unwrap();
+    a.flush().unwrap();
+    b.flush().unwrap();
+    fs::write(vault_a.path().join("Plan.md"), "from a\n").unwrap();
+
+    let port = (41_000 + std::process::id() % 19_000) as u16;
+    let mut lan = settings(Vec::new());
+    lan.discover = Some(port);
+    lan.announce = Some(SocketAddr::from(([127, 255, 255, 255], port)));
+    let a_log = Arc::new(Mutex::new(Vec::<String>::new()));
+    let b_log = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (log_a, log_b) = (Arc::clone(&a_log), Arc::clone(&b_log));
+    let a = MeshService::start(
+        a,
+        Vault::open(vault_a.path()).unwrap(),
+        lan.clone(),
+        Box::new(move |message| log_a.lock().unwrap().push(message.to_owned())),
+    )
+    .unwrap();
+    let b = MeshService::start(
+        b,
+        Vault::open(vault_b.path()).unwrap(),
+        lan,
+        Box::new(move |message| log_b.lock().unwrap().push(message.to_owned())),
+    )
+    .unwrap();
+
+    // An announce goes out with each round; one round from each device is
+    // enough for both to hear and remember the other's listening port.
+    a.round();
+    b.round();
+    for log in [&a_log, &b_log] {
+        let started = std::time::Instant::now();
+        while !log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("discovered "))
+            && started.elapsed().as_secs() < 10
+        {
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            log.lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.starts_with("discovered ")),
+            "{:?}",
+            log.lock().unwrap()
+        );
+    }
+
+    let gate = Arc::new(Barrier::new(2));
+    // A session that waits a full read timeout for its peer is a stall,
+    // even if a later round eventually copies the file. Rounds continue
+    // every interval, so convergence may happen on the next one.
+    let mut synced = false;
+    for round in 0..4 {
+        let (left, right) = (Arc::clone(&a), Arc::clone(&b));
+        let (first_gate, second_gate) = (Arc::clone(&gate), Arc::clone(&gate));
+        let first = thread::spawn(move || {
+            first_gate.wait();
+            left.round();
+        });
+        let second = thread::spawn(move || {
+            second_gate.wait();
+            right.round();
+        });
+        let started = std::time::Instant::now();
+        first.join().unwrap();
+        second.join().unwrap();
+        assert!(
+            started.elapsed().as_secs() < 10,
+            "round {round} stalled for {:?}: A {:?}, B {:?}",
+            started.elapsed(),
+            a_log.lock().unwrap(),
+            b_log.lock().unwrap()
+        );
+        synced = fs::read(vault_b.path().join("Plan.md")).is_ok();
+        if synced {
+            break;
+        }
+    }
+    assert!(
+        synced,
+        "A {:?}, B {:?}",
+        a_log.lock().unwrap(),
+        b_log.lock().unwrap()
+    );
+    a.stop();
+    b.stop();
 }
