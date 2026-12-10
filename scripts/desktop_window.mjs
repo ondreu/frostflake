@@ -24,7 +24,8 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 // The inbox captures and the tasks note in the shared fixture belong to the
 // web Inbox and Tasks checks, and the object type with its template belongs to
 // the Objects check below (which starts without types.json and adds the type
-// through Settings); this window check keeps its original four-note vault.
+// through Settings); this window check keeps its four notes and the three
+// Markdown drawings (the drawing check below opens Pump).
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
   "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
@@ -230,12 +231,14 @@ try {
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
   await window.click(await window.find("xpath", "//nav[@aria-labelledby='bases-heading']//button[normalize-space()='All notes']"));
-  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 4");
+  // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
+  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
-    [DAILY, "Research/Café sources.md", "Inbox/Decomposed accents.md", "Archive/Old survey.md"]);
+    [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Inbox/Decomposed accents.md",
+      "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
   const { ok: saved } = await window.invoke("query_base", { base: null, view: 0, nowMs: Date.now(), utcOffsetMinutes: 0 });
-  assert.equal(saved.total, 4);
-  assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "aliases", "status", "tags", "updated"]);
+  assert.equal(saved.total, 7);
+  assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "status", "updated"]);
   assert.deepEqual(await files(vault), original);
 
   // A CSV file opens as a grid (the core's sheet_grid command); a cell edit
@@ -323,6 +326,19 @@ try {
   await window.until("return document.querySelector('[role=dialog][aria-label=Table]') === null");
   await rm(join(vault, "Embeds"), { recursive: true });
   assert.deepEqual(await files(vault), original);
+
+  // A drawing opens in Excalidraw's editor (the desktop's CSP allows the app's own fonts),
+  // and the drawing file on disk stays byte for byte.
+  const PUMP_DRAWING = "Drawings/Pump.excalidraw.md";
+  const drawingsBefore = await files(vault);
+  const drawingsFolder = await window.run("return document.querySelector(\"nav[aria-label='Files'] button[title='Drawings']\")?.getAttribute('aria-expanded')");
+  if (drawingsFolder !== "true") await window.click(await window.find("xpath", "//nav[@aria-label='Files']//button[@title='Drawings']"));
+  await window.click(await window.find("xpath", `//nav[@aria-label='Files']//button[@title='${PUMP_DRAWING}']`));
+  await window.until(`const editor = document.querySelector('.drawing-editor .excalidraw');
+    return editor !== null && editor.offsetHeight > 0`);
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.deepEqual(await readFile(join(vault, PUMP_DRAWING)), encode(fixture[PUMP_DRAWING]), "opening the drawing writes nothing");
+  assert.deepEqual(await files(vault), drawingsBefore);
 
   // Open the BOM and CRLF note and replace a selected range with typed English text.
   await window.goTo(DAILY);

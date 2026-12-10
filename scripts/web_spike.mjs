@@ -151,10 +151,19 @@ async function openNote(page, path, view = "source") {
   await files.locator(`button[title="${path}"]`).click();
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
-  const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : "Preview" });
+  // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
+  const previewName = isDrawingFile(path) ? "Drawing" : "Preview";
+  const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : previewName });
   if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
-  if (view === "preview") await page.locator(".preview .unit, .preview .instruction").first().waitFor();
+  if (view !== "preview") return;
+  if (isDrawingFile(path)) await page.locator(".drawing-editor .excalidraw").waitFor();
+  else await page.locator(".preview .unit, .preview .instruction").first().waitFor();
 }
+
+const isDrawingFile = (path) => /\.excalidraw(\.md)?$/i.test(path);
+
+// Lets a drawing's autosave (800 ms after the last change) run.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 1500));
 
 // Waits until the stored note has exactly these bytes.
 async function waitForBytes(page, path, expected) {
@@ -621,10 +630,11 @@ async function scenario(kind, url, workspace) {
   const grid = page.locator("table.base-grid");
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
-    [DAILY, "Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Inbox/Already handled.md",
-      "Research/Café sources.md", "Inbox/Decomposed accents.md", "Inbox/Mobile capture.md", "Archive/Old survey.md", "Templates/Person.md", TASKS]);
+    [DAILY, "Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Drawings/Agent.excalidraw.md", "Inbox/Already handled.md",
+      "Research/Café sources.md", "Inbox/Decomposed accents.md", "Drawings/Drawing embeds.md", "Inbox/Mobile capture.md",
+      "Archive/Old survey.md", "Templates/Person.md", "Drawings/Pump.excalidraw.md", TASKS]);
   assert.deepEqual(await grid.locator("thead th").allTextContents(),
-    ["Name", "created", "inbox", "status", "tags", "aliases", "processed", "updated"]);
+    ["Name", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "processed", "updated"]);
   const OLD = "Archive/Old survey.md";
   const oldBytes = (await exportStore(page))[OLD];
   await grid.getByLabel(`Edit status of ${OLD}`).focus();
@@ -1027,25 +1037,128 @@ async function scenario(kind, url, workspace) {
   }
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  // An Excalidraw note is drawn read-only from its packed data; images are
-  // named as not shown; there is no text editor; nothing is written.
-  const DRAWING = "Data/Pump.excalidraw.md";
-  const drawingText = readFileSync(new URL("../packages/ui/tests/fixtures/Pump.excalidraw.md", import.meta.url), "utf8");
-  await putExternal(page, DRAWING, encode(drawingText));
+  // Drawings are edited in Excalidraw in the document panel. Opening one
+  // writes nothing, Excalidraw's setup raises no Content Security Policy
+  // violation, and what is drawn is saved as the shared core reads it.
+  // Excalidraw 0.18 also asks its CDN (esm.sh) for each of its fonts, as a
+  // fallback URL after the app's own copy (which loads from the app origin).
+  // The browser blocks those requests under `font-src 'self'`, and nothing
+  // leaves the page. This is open (docs/excalidraw.md does not mention it yet):
+  // the only violation allowed here is a blocked Excalidraw font on esm.sh.
+  const EXCALIDRAW_CDN_FONT = /Loading the font 'https:\/\/esm\.sh\/@excalidraw\/excalidraw@[^']*\/fonts\//;
+  const drawingRefused = [];
+  const watchDrawingCsp = (message) => {
+    if (/Content Security Policy|Refused to/i.test(message.text()) && !EXCALIDRAW_CDN_FONT.test(message.text())) drawingRefused.push(message.text());
+  };
+  page.on("console", watchDrawingCsp);
+  const errorsBefore = page.errors.length;
+  const PUMP = "Drawings/Pump.excalidraw.md";
+  const AGENT = "Drawings/Agent.excalidraw.md";
+  const EMBEDS = "Drawings/Drawing embeds.md";
+  const editor = page.locator(".drawing-editor");
+  const canvas = editor.locator(".excalidraw");
+  const storedText = (path) => page.evaluate(async (path) => new TextDecoder().decode((await window.pkmSpike.store.read(path)).bytes), path);
+  const coreScene = async (path, text) => JSON.parse((await page.evaluate(([path, text]) => window.pkmSpike.core.drawingRead(path, text), [path, text])).scene);
+  const live = (scene, type) => scene.elements.filter((element) => !element.isDeleted && (type === undefined || element.type === type));
+  // Clicks the canvas (to take focus), then drags a rectangle between two
+  // corners given as fractions of the canvas.
+  const drawRectangle = async (fromX, fromY, toX, toY) => {
+    const box = await canvas.boundingBox();
+    const at = (x, y) => ({ x: box.x + box.width * x, y: box.y + box.height * y });
+    const start = at(fromX, fromY);
+    const end = at(toX, toY);
+    const focus = at(0.5, 0.5);
+    await page.mouse.click(focus.x, focus.y);
+    await page.keyboard.press("r");
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 8 });
+    await page.mouse.up();
+  };
+
+  // Opening the Pump drawing shows the editor and writes nothing.
+  await openNote(page, PUMP, "preview");
+  await canvas.waitFor();
+  await settle();
+  await waitForBytes(page, PUMP, encode(fixture[PUMP]));
+  assert.deepEqual(drawingRefused, [], "no Content Security Policy violation while Excalidraw opens");
+
+  // New drawing (in the Files list header) creates a drawing in the Excalidraw folder and opens it.
+  await page.locator(".explorer-actions").getByRole("button", { name: "New drawing" }).click();
+  await page.locator('.drawing-editor[data-path^="Excalidraw/Drawing "]').waitFor();
+  await canvas.waitFor();
+  const NEW = await editor.getAttribute("data-path");
+  assert.match(NEW, /^Excalidraw\/Drawing \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.excalidraw\.md$/);
+  // A rectangle, then a text ("Hello") with the text tool; autosave writes them.
+  await drawRectangle(0.3, 0.3, 0.45, 0.45);
+  const box = await canvas.boundingBox();
+  await page.keyboard.press("t");
+  await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.6);
+  await page.keyboard.type("Hello");
+  await page.keyboard.press("Escape");
+  const saved = await waitForStored(page, NEW, (text) => text.includes("Hello ^"));
+  assert.ok(saved.startsWith("---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n"), saved.slice(0, 80));
+  assert.ok(saved.includes("# Excalidraw Data") && saved.includes("```compressed-json"), saved);
+  assert.match(saved, /## Text Elements\nHello \^[\w-]+\n/);
+  const first = await coreScene(NEW, saved);
+  assert.deepEqual(live(first).map((element) => element.type).sort(), ["rectangle", "text"]);
+  assert.equal(live(first, "text")[0].text, "Hello");
+
+  // Reopening shows the saved drawing and writes nothing on open; a second
+  // rectangle then saves together with the first two elements.
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await openNote(page, DRAWING, "source");
-  assert.equal(await page.locator("form.replacement").count(), 0, "a drawing has no text editor");
-  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Drawing" }).click();
-  const sketch = page.getByRole("img", { name: /^Drawing of 5 elements: Pump, Check seals/ });
-  await sketch.waitFor();
-  assert.equal(await sketch.locator('[data-id="box"] rect').getAttribute("fill"), "#a5d8ff");
-  assert.equal(await sketch.locator('[data-id="arrow"] polygon').count(), 1);
-  assert.match(await page.locator(".drawing-view .notice").textContent(), /Images are not shown/);
-  await waitForBytes(page, DRAWING, encode(drawingText));
-  await page.evaluate((path) => window.pkmSpike.store.remove(path), DRAWING);
+  await openNote(page, NEW, "preview");
+  await canvas.waitFor();
+  await settle();
+  await waitForBytes(page, NEW, encode(saved));
+  await drawRectangle(0.2, 0.7, 0.35, 0.8);
+  await settle();
+  const second = await coreScene(NEW, await storedText(NEW));
+  assert.equal(live(second, "rectangle").length, 2, "the reopened drawing kept its rectangle");
+  assert.equal(live(second, "text")[0].text, "Hello");
+
+  // The agent-created drawing opens without an error and writes nothing.
+  await openNote(page, AGENT, "preview");
+  await canvas.waitFor();
+  await settle();
+  await waitForBytes(page, AGENT, encode(fixture[AGENT]));
+
+  // The embeds in a note: two drawing previews; a click opens the drawing.
+  await openNote(page, EMBEDS, "preview");
+  const pumpEmbed = page.getByRole("button", { name: "Open drawing Pump" });
+  const agentEmbed = page.getByRole("button", { name: "Open drawing Agent" });
+  await pumpEmbed.getByRole("img").waitFor();
+  await agentEmbed.getByRole("img").waitFor();
+  assert.match(await pumpEmbed.getByRole("img").getAttribute("aria-label"), /^Drawing of \d+ elements/);
+  assert.match(await agentEmbed.getByRole("img").getAttribute("aria-label"), /^Drawing of \d+ elements: .*Agent drawing/);
+  await pumpEmbed.click();
+  await page.locator(`.drawing-editor[data-path="${PUMP}"] .excalidraw`).waitFor();
+
+  // Conflict: the Pump drawing is drawn on, the file changes elsewhere before
+  // the autosave, and the next save finds it changed. Reload shows the other version.
+  await drawRectangle(0.5, 0.2, 0.65, 0.35);
+  await putExternal(page, PUMP, encode(fixture[AGENT]));
+  await drawRectangle(0.7, 0.6, 0.85, 0.75);
+  const conflict = editor.locator(".drawing-conflict");
+  await conflict.getByText("The drawing changed outside this editor.").waitFor();
+  await conflict.getByRole("button", { name: "Reload latest version" }).click();
+  await conflict.waitFor({ state: "detached" });
+  // The reloaded editor holds the other version: a new rectangle saves with its text.
+  await drawRectangle(0.2, 0.6, 0.35, 0.75);
+  await settle();
+  assert.match(await storedText(PUMP), /Agent drawing \^note/, "the reloaded drawing is the external version");
+
+  // Back to the fixture: the new drawing goes, and the Pump drawing is put back.
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), NEW);
+  await putExternal(page, PUMP, encode(fixture[PUMP]));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  assert.deepEqual(drawingRefused, [], "no Content Security Policy violation in the drawing checks");
+  assert.equal(page.errors.length, errorsBefore, "no page error in the drawing checks");
+  page.off("console", watchDrawingCsp);
   // Mermaid diagrams are drawn by Pele as SVG, in the theme's colors and
   // without a CSP violation (its style attributes go through the CSSOM);
   // a diagram with a mistake or of an unknown kind shows its code with a
@@ -1558,7 +1671,7 @@ async function scenario(kind, url, workspace) {
     [DAILY, "Research/Café sources.md"]);
   assert.equal(await graphView.locator("svg.graph line").count(), 1);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
-  await graphView.getByText("10 notes").waitFor();
+  await graphView.getByText("13 notes").waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   assert.equal(await graphView.count(), 0);

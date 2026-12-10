@@ -325,6 +325,51 @@ try {
   assert.deepEqual(objects.page.errors, []);
   await objects.context.close();
 
+  // A drawing fills the phone's screen, and a touch drag with the rectangle
+  // tool adds a rectangle that is saved (touch events go through CDP, so they
+  // are real touch pointers, with pointerType "touch").
+  const drawingPhone = await openPhone(browser, url);
+  const drawingPage = drawingPhone.page;
+  await importFixture(drawingPage);
+  const PHONE_DRAWING = "Drawings/Pump.excalidraw.md";
+  const phoneFiles = drawingPage.locator('nav[aria-label="Files"]');
+  const drawingsFolder = phoneFiles.locator('button[title="Drawings"]');
+  if ((await drawingsFolder.getAttribute("aria-expanded")) !== "true") await drawingsFolder.click();
+  await phoneFiles.locator(`button[title="${PHONE_DRAWING}"]`).click();
+  const phoneEditor = drawingPage.locator(`.phone-doc .drawing-editor[data-path="${PHONE_DRAWING}"]`);
+  await phoneEditor.locator(".excalidraw").waitFor();
+  await new Promise((done) => setTimeout(done, 1500));
+  const editorBox = await phoneEditor.boundingBox();
+  const viewport = drawingPage.viewportSize();
+  assert.ok(editorBox.height >= 0.8 * viewport.height, `the drawing is ${Math.round(editorBox.height)}px of a ${viewport.height}px screen`);
+  const rectangles = async () => {
+    const text = Buffer.from(await bytes(drawingPage, PHONE_DRAWING)).toString("utf8");
+    const scene = JSON.parse((await drawingPage.evaluate(([path, text]) => window.pkmSpike.core.drawingRead(path, text), [PHONE_DRAWING, text])).scene);
+    return scene.elements.filter((element) => !element.isDeleted && element.type === "rectangle").length;
+  };
+  const rectanglesBefore = await rectangles();
+  // The radio input sits under its icon (its label takes the tap), so the tap is forced.
+  await phoneEditor.locator('[data-testid="toolbar-rectangle"]').tap({ force: true });
+  const cdp = await drawingPage.context().newCDPSession(drawingPage);
+  const from = { x: editorBox.x + editorBox.width * 0.2, y: editorBox.y + editorBox.height * 0.75 };
+  const to = { x: editorBox.x + editorBox.width * 0.55, y: editorBox.y + editorBox.height * 0.9 };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+  for (let step = 1; step <= 10; step += 1) {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: from.x + ((to.x - from.x) * step) / 10, y: from.y + ((to.y - from.y) * step) / 10 }],
+    });
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const deadline = Date.now() + 10_000;
+  while ((await rectangles()) !== rectanglesBefore + 1) {
+    if (Date.now() >= deadline) throw new Error(`the touch drag saved no rectangle (${rectanglesBefore} before)`);
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.notDeepEqual(await bytes(drawingPage, PHONE_DRAWING), Buffer.from(fixture[PHONE_DRAWING]), "the drawing was saved");
+  assert.deepEqual(drawingPage.errors, []);
+  await drawingPhone.context.close();
+
   // No horizontal scroll at 360 px.
   const narrow = await openPhone(browser, url, 360, 800);
   await importFixture(narrow.page);
