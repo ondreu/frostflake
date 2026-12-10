@@ -169,6 +169,11 @@ export function initialInput(property: ObjectProperty): string | boolean {
   return defaultToText(property.kind, property.default);
 }
 
+/** Every input of the New object dialog as it starts for a type: the type's defaults; none without a type. */
+export function startingInputs(type: ObjectType | undefined): Record<string, string | boolean> {
+  return type ? Object.fromEntries(type.properties.map((property) => [property.key, initialInput(property)])) : {};
+}
+
 /**
  * The property values `createObject` sends: text by kind. Empty inputs are
  * left out so the template or the type's default applies; a checkbox always

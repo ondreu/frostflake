@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { NoteHost, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
 import { Icon, iconFor } from "./icons";
-import { createdSentence, initialInput, objectErrorMessage, precheckObject, propertyValues } from "./objects-model";
+import { createdSentence, objectErrorMessage, precheckObject, propertyValues, startingInputs } from "./objects-model";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
@@ -108,7 +108,8 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   const [typeName, setTypeName] = useState(() => types.find((type) => type.name === initialType)?.name ?? types[0]?.name ?? "");
   const type = types.find((candidate) => candidate.name === typeName);
   const [title, setTitle] = useState("");
-  const [inputs, setInputs] = useState<Record<string, string | boolean>>({});
+  // The first render already shows the type's defaults: filling them in an effect painted an unchecked box first.
+  const [inputs, setInputs] = useState<Record<string, string | boolean>>(() => startingInputs(type));
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [paths, setPaths] = useState<string[] | null>(null);
@@ -126,7 +127,7 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   // A new type starts with its own defaults.
   useEffect(() => {
     if (!type) return;
-    setInputs(Object.fromEntries(type.properties.map((property) => [property.key, initialInput(property)])));
+    setInputs(startingInputs(type));
     setProblem("");
   }, [typeName]); // eslint-disable-line react-hooks/exhaustive-deps
 

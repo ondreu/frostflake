@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ObjectType } from "../src/host.ts";
 import {
-  createdSentence, defaultFromText, defaultToText, emptyTypeForm, formFromType, initialInput, linkedFrom,
+  createdSentence, defaultFromText, defaultToText, emptyTypeForm, formFromType, initialInput, linkedFrom, startingInputs,
   objectErrorMessage, precheckObject, precheckType, propertyValues, serializeTypes, typeFromForm, withType,
 } from "../src/objects-model.ts";
 
@@ -117,6 +117,14 @@ test("property inputs become text by kind, leaving empty ones to the defaults", 
   assert.equal(initialInput(person.properties[2]), true);
   assert.equal(initialInput(person.properties[3]), "a, b");
   assert.equal(initialInput(person.properties[0]), "");
+});
+
+test("the New object dialog starts with the type's defaults, and with nothing without a type", () => {
+  const inputs = startingInputs(person);
+  assert.equal(inputs.active, true);
+  assert.equal(inputs.roles, "a, b");
+  assert.equal(inputs.company, "");
+  assert.deepEqual(startingInputs(undefined), {});
 });
 
 test("the base status gets its own sentence", () => {
