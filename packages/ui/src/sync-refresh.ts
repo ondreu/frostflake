@@ -20,8 +20,9 @@ export function createSyncFileRefresh(refresh: () => void, options: FileRefreshO
   const delayMs = options.delayMs ?? 150;
   const schedule = options.schedule ?? ((run, ms) => setTimeout(run, ms));
   const cancel = options.cancel ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
-  let seen: number | null = null;
-  let started = false;
+  // Zero is the baseline: a first status that already reports applied writes
+  // (a sync round can finish before the UI subscribes) must still refresh.
+  let seen = 0;
   let pending: unknown = null;
 
   function clear() {
@@ -31,18 +32,7 @@ export function createSyncFileRefresh(refresh: () => void, options: FileRefreshO
 
   return {
     report(marker) {
-      if (marker === undefined) {
-        // No sync session: forget the old marker so a later one is a baseline.
-        started = false;
-        clear();
-        return;
-      }
-      if (!started) {
-        started = true;
-        seen = marker;
-        return;
-      }
-      if (marker === seen) return;
+      if (marker === undefined || marker === seen) return;
       seen = marker;
       clear();
       pending = schedule(() => {
@@ -51,7 +41,6 @@ export function createSyncFileRefresh(refresh: () => void, options: FileRefreshO
       }, delayMs);
     },
     dispose() {
-      started = false;
       clear();
     },
   };

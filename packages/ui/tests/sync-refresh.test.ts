@@ -45,3 +45,17 @@ test("an idle round triggers no list refresh", () => {
   timer.tick();
   assert.equal(refreshes, 0);
 });
+
+test("a first status that already has applied changes refreshes the list", () => {
+  const timer = clock();
+  let refreshes = 0;
+  const tracker = createSyncFileRefresh(() => { refreshes += 1; }, {
+    delayMs: 100, schedule: timer.schedule, cancel: timer.cancel,
+  });
+  // The first round can finish before the editor subscribes to status.
+  tracker.report(undefined);
+  tracker.report(4);
+  assert.equal(timer.pending, 1);
+  timer.tick();
+  assert.equal(refreshes, 1);
+});
