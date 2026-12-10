@@ -241,15 +241,29 @@ jobs:
           chmod 600 apps/desktop/src-tauri/gen/android/keystore.properties
           bash scripts/android_nightly_sign.sh
       - name: Build the signed aarch64 APK
-        run: (cd apps/desktop && npx tauri android build --target aarch64 --apk)
+        run: |
+          set -uo pipefail
+          for attempt in 1 2; do
+            if (cd apps/desktop && npx tauri android build --target aarch64 --apk); then
+              exit 0
+            fi
+            [ "$attempt" -eq 2 ] && exit 1
+            # Maven Central occasionally answers Kotlin artifact requests with 429.
+            echo "Android build failed on attempt $attempt; retrying once after 30s"
+            sleep 30
+          done
       - name: Verify and stage the APK
         env:
           SHA: ${{ needs.decide.outputs.short }}
         run: |
           set -euo pipefail
-          apk=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n 1)
-          [ -n "$apk" ] || { echo 'No APK produced' >&2; exit 1; }
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | grep -i 'Signer #1 certificate DN'
+          echo 'APK candidates:'
+          find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print
+          apk=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f \
+            -name 'app-*-release.apk' ! -name '*-unsigned.apk' | sort | head -n 1)
+          [ -n "$apk" ] || { echo 'No signed release APK produced' >&2; exit 1; }
+          echo "Verifying $apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
           mkdir -p dist-nightly
           cp "$apk" "dist-nightly/frostflake-nightly-${SHA}-aarch64.apk"
           ls -l dist-nightly
