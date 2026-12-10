@@ -95,8 +95,9 @@ pub use vector_store::default_index_dir;
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The kinds of file a batch `move` moves, by extension: notes, sheets,
-/// canvases, and bases. Links to each are kept pointing at it.
-pub(crate) const MOVABLE_EXTENSIONS: &[&str] = &["md", "csv", "canvas", "base"];
+/// canvases, bases, and plain Excalidraw drawings. Links to each are kept
+/// pointing at it.
+pub(crate) const MOVABLE_EXTENSIONS: &[&str] = &["md", "csv", "canvas", "base", "excalidraw"];
 
 /// Crash points for interruption tests, debug builds only: when
 /// `PKM_TEST_CRASH_AT` names this point, the process aborts here without
@@ -608,9 +609,9 @@ impl Vault {
 
     /// The folder and file name of a note, sheet, or canvas.
     fn note_location<'path>(&self, path: &'path Path) -> Result<(Dir, &'path OsStr), VaultError> {
-        // Notes, sheets (CSV), and canvases (JSON Canvas): text files read
-        // and written with the same rules.
-        self.location(path, &["md", "csv", "canvas"])
+        // Notes, sheets (CSV), canvases (JSON Canvas), and plain Excalidraw
+        // drawings (JSON): text files read and written with the same rules.
+        self.location(path, &["md", "csv", "canvas", "excalidraw"])
     }
 
     /// The folder and file name of a file a batch `move` may move: a note,

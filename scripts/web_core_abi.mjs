@@ -175,6 +175,17 @@ assert.deepEqual(callRaw("pkm_canvas_changes", board, JSON.stringify({ ops: [] }
 assert.equal(callRaw("pkm_canvas_changes", board, JSON.stringify({ ops: [{ op: "disconnect", id: "e" }] }))[1].error,
   "edge_not_found");
 assert.equal(callRaw("pkm_canvas_changes", board, JSON.stringify({ ops: [{ op: "edit", id: "a", colour: "1" }] }))[0], 5);
+// Drawings (.excalidraw.md and .excalidraw): read, plan a save, and create, with the desktop's JSON.
+const drawing = readFileSync(new URL("../crates/pkm-excalidraw/tests/fixtures/Plain.excalidraw.md", import.meta.url), "utf8");
+const [drawingCode, drawingRead] = callRaw("pkm_drawing_read", "Plain.excalidraw.md", drawing);
+assert.equal(drawingCode, 0);
+assert.equal(drawingRead.kind, "markdown");
+assert.deepEqual(callRaw("pkm_drawing_save", "Plain.excalidraw.md", drawing, JSON.stringify(drawingRead.scene)), [0, null]);
+assert.equal(callRaw("pkm_drawing_read", "Note.md", "# Note\n")[1].error, "not_a_drawing");
+assert.equal(callRaw("pkm_drawing_save", "Plain.excalidraw", "{}", "{nope")[1].error, "invalid_json");
+const [newDrawingCode, newDrawing] = callRaw("pkm_drawing_new", "Drawing.excalidraw", "");
+assert.equal(newDrawingCode, 0);
+assert.equal(callRaw("pkm_drawing_read", "Drawing.excalidraw", newDrawing.text)[1].kind, "json");
 // Wikilinks: by name, preferring the shortest path, with heading or block.
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["A/Spills.md", "Spills.md", "Data/Parts.csv"], source: "B/x.md", target: "Spills#Steps|x" })),
   [0, { path: "Spills.md", heading: "Steps" }]);

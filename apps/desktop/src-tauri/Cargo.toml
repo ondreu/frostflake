@@ -24,6 +24,7 @@ pkm-syntax = { path = "../../../crates/pkm-syntax" }
 pkm-vault-fs = { path = "../../../crates/pkm-vault-fs" }
 pkm-profile = { path = "../../../crates/pkm-profile" }
 pkm-embed = { path = "../../../crates/pkm-embed" }
+pkm-excalidraw = { path = "../../../crates/pkm-excalidraw" }
 pkm-retrieval = { path = "../../../crates/pkm-retrieval" }
 pkm-sync = { path = "../../../crates/pkm-sync" }
 pkm-sync-native = { path = "../../../crates/pkm-sync-native" }

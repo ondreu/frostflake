@@ -394,6 +394,43 @@ pub fn canvas_changes(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
+/// Reads a drawing (`.excalidraw.md` or `.excalidraw`) from its path and
+/// text: `{"kind", "compressed", "scene"}`, or `{"error", "message"}`
+/// ([`pkm_excalidraw::host::read_json`]).
+pub fn drawing_read(path: &[u8], source: &[u8]) -> (i32, String) {
+    let (Ok(path), Ok(source)) = (std::str::from_utf8(path), std::str::from_utf8(source)) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (status::OK, pkm_excalidraw::host::read_json(path, source))
+}
+
+/// Plans the save of a scene (JSON) into a drawing: the byte patch
+/// (`{"startByte", "endByte", "replacement"}`), `null` for no change, or
+/// `{"error", "message"}` ([`pkm_excalidraw::host::save_json`]).
+pub fn drawing_save(path: &[u8], source: &[u8], scene: &[u8]) -> (i32, String) {
+    let (Ok(path), Ok(source), Ok(scene)) = (
+        std::str::from_utf8(path),
+        std::str::from_utf8(source),
+        std::str::from_utf8(scene),
+    ) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (
+        status::OK,
+        pkm_excalidraw::host::save_json(path, source, scene),
+    )
+}
+
+/// The text of a new drawing at `path` holding the scene (JSON; empty for
+/// the blank scene): `{"text"}`, or `{"error", "message"}`
+/// ([`pkm_excalidraw::host::new_json`]).
+pub fn drawing_new(path: &[u8], scene: &[u8]) -> (i32, String) {
+    let (Ok(path), Ok(scene)) = (std::str::from_utf8(path), std::str::from_utf8(scene)) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (status::OK, pkm_excalidraw::host::new_json(path, scene))
+}
+
 /// Plans one Markdown table cell edit: the byte patch, `null` for no
 /// change, or `{"error"}` ([`pkm_core::table::table_cell_edit_json`]).
 pub fn table_cell_edit(source: &[u8], request: &[u8]) -> (i32, String) {
@@ -1438,6 +1475,69 @@ pub unsafe extern "C" fn pkm_canvas_changes(
             input(request_ptr, request_len),
         )
     };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Reads a drawing; inputs are its path and text (see [`drawing_read`]).
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_drawing_read(
+    path_ptr: *const u8,
+    path_len: usize,
+    source_ptr: *const u8,
+    source_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) =
+        unsafe { drawing_read(input(path_ptr, path_len), input(source_ptr, source_len)) };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a drawing save; inputs are the path, the text, and the scene JSON
+/// (see [`drawing_save`]).
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_drawing_save(
+    path_ptr: *const u8,
+    path_len: usize,
+    source_ptr: *const u8,
+    source_len: usize,
+    scene_ptr: *const u8,
+    scene_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        drawing_save(
+            input(path_ptr, path_len),
+            input(source_ptr, source_len),
+            input(scene_ptr, scene_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Creates the text of a new drawing; inputs are the path and the scene JSON
+/// (see [`drawing_new`]).
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_drawing_new(
+    path_ptr: *const u8,
+    path_len: usize,
+    scene_ptr: *const u8,
+    scene_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) =
+        unsafe { drawing_new(input(path_ptr, path_len), input(scene_ptr, scene_len)) };
     set_result(json.into_bytes());
     code
 }
