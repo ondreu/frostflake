@@ -83,9 +83,10 @@ async def connect(command, root, *, writable=False, search=None, extra=(), extra
         env.pop("PKM_SEARCH", None)
     else:
         env.setdefault("PKM_SEARCH", search or "bm25")
+    # One JSON-RPC response is a line; tools/list alone is past asyncio's 64 KiB default.
     process = await asyncio.create_subprocess_exec(
         *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=stderr,
-        env=env,
+        env=env, limit=4 * 1024 * 1024,
     )
     try:
         client = Client(process)
@@ -118,7 +119,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "daily_note", "list_daily_notes",
-            "list_object_types"}, tools
+            "list_object_types", "read_drawing"}, tools
         # recalculate_table and rename_tag write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions.
@@ -246,9 +247,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table",
                     "list_tags", "rename_tag", "daily_note", "list_daily_notes",
-                    "list_object_types"}
+                    "list_object_types", "read_drawing"}
         if batches:
-            expected.update({"apply_batch", "create_note", "capture", "create_object"})
+            expected.update({"apply_batch", "create_note", "capture", "create_object",
+                             "create_drawing", "edit_drawing"})
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})
@@ -257,6 +259,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
         # The batch create tools, capture and the object create included, are
         # offered only with a writable client that has the batch journal.
         assert ("create_object" in listed) == batches, listed
+        assert ("create_drawing" in listed) == batches, listed
+        assert ("edit_drawing" in listed) == batches, listed
+        assert "read_drawing" in listed, listed
         original = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
         old_text = "Résumé text"
         start = source.encode().index(old_text.encode())
@@ -726,6 +731,46 @@ PROFILE = {
 }
 
 
+async def drawing_smoke(command, root):
+    """create_drawing, read_drawing, and edit_drawing: a dry run, a create with a resend, a move
+    that carries a bound arrow, and a stale revision."""
+    path = "Excalidraw/Pump.excalidraw.md"
+    elements = [
+        {"id": "pump", "type": "rectangle", "x": 0, "y": 0, "width": 160, "height": 80, "text": "Pump"},
+        {"id": "tank", "type": "ellipse", "x": 300, "y": 0, "width": 160, "height": 80},
+        {"id": "flow", "type": "arrow", "start": "pump", "end": "tank"},
+    ]
+    create = {"path": path, "elements": elements, "batch_id": "drawing-create",
+              "now": "2026-03-07T09:05:00Z"}
+    async with connect(command, root, writable=True) as client:
+        planned = (await client.tool("create_drawing", {**create, "batch_id": "drawing-plan",
+                                                        "dry_run": True}))["structuredContent"]
+        assert planned["status"] == "would_apply" and planned["element_count"] == 4, planned
+        assert not (root / path).exists(), "a dry run writes nothing"
+        created = (await client.tool("create_drawing", create))["structuredContent"]
+        assert created["path"] == path and created["element_count"] == 4, created
+        text = (root / path).read_text()
+        assert text.startswith("---\n\nexcalidraw-plugin: parsed\n"), text
+        assert "## Text Elements" in text and "```compressed-json" in text, text
+        again = (await client.tool("create_drawing", create))["structuredContent"]
+        assert again["revision"] == created["revision"] and (root / path).read_text() == text, again
+        read = (await client.tool("read_drawing", {"path": path}))["structuredContent"]
+        assert read["revision"] == created["revision"] and read["kind"] == "markdown", (read, created)
+        arrow = next(element for element in read["elements"] if element["id"] == "flow")
+        assert arrow["start"] == "pump" and arrow["end"] == "tank", arrow
+        move = {"path": path, "expected_revision": read["revision"], "batch_id": "drawing-move",
+                "now": "2026-03-07T09:06:00Z", "ops": [{"op": "update", "id": "pump", "x": 100}]}
+        moved = (await client.tool("edit_drawing", move))["structuredContent"]
+        assert moved["changed"] is True and moved["revision"] != read["revision"], moved
+        stale = (await client.tool("edit_drawing", {**move, "batch_id": "drawing-stale"}))
+        assert stale["isError"] is True and stale["structuredContent"]["error"] == "conflict", stale
+        assert stale["structuredContent"]["current_revision"] == moved["revision"], stale
+        after = (await client.tool("read_drawing", {"path": path}))["structuredContent"]
+        followed = next(element for element in after["elements"] if element["id"] == "flow")
+        assert followed["start"] == "pump" and followed["end"] == "tank", followed
+        assert followed != arrow, "the bound arrow follows its moved shape"
+
+
 async def typed_smoke(command, root, state):
     """create_note and list_note_types with a profile file outside the vault."""
     kept = "\ufeff# Kept\r\n\r\nBytes stay.\r\n"
@@ -972,6 +1017,9 @@ if __name__ == "__main__":
                 asyncio.run(batch_smoke(command, Path(directory), recovery=recovery))
             print("MCP batch smoke passed: partial outcomes, restart and replay, deduplication, cursor and citations"
                   + (", refused tag rename" if recovery else ", tag rename with resend and stale plan"))
+            with TemporaryDirectory(prefix="pkm-mcp-drawing-") as directory:
+                asyncio.run(drawing_smoke(command, Path(directory)))
+            print("MCP drawing smoke passed: dry run, create and resend, read back, bound arrow after a move, stale revision refused")
             if not recovery:
                 with TemporaryDirectory(prefix="pkm-mcp-move-") as directory:
                     asyncio.run(move_smoke(command, Path(directory)))

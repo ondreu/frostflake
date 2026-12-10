@@ -3818,9 +3818,11 @@ name = "pkm-mcp"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "jiff",
  "pkm-core",
  "pkm-daily",
  "pkm-embed",
+ "pkm-excalidraw",
  "pkm-mesh",
  "pkm-mesh-native",
  "pkm-profile",
