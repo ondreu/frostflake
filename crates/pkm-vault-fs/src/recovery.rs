@@ -812,7 +812,7 @@ impl RecoveryStore {
             None
         };
         #[cfg(not(windows))]
-        let open = Some(record);
+        let mut open = Some(record);
         rename_new(
             &self.state,
             OsStr::new(id.as_str()),
@@ -1216,9 +1216,8 @@ fn held(error: io::Error) -> io::Error {
     }
 }
 
-/// Whether a removal failed because another process holds a file. On Linux a
-/// deletion is not blocked by open handles; the test seam reports the same
-/// condition as `PermissionDenied`.
+/// Whether a removal failed because another process holds a file. On Linux
+/// open files can be removed, so this is only a Windows condition.
 fn is_held(error: &io::Error) -> bool {
     #[cfg(windows)]
     {
@@ -1226,7 +1225,8 @@ fn is_held(error: &io::Error) -> bool {
     }
     #[cfg(not(windows))]
     {
-        error.kind() == io::ErrorKind::PermissionDenied
+        let _ = error;
+        false
     }
 }
 
@@ -1356,17 +1356,17 @@ fn sync_directory(directory: &Dir) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
-    use std::time::{Duration, Instant};
     #[cfg(target_os = "linux")]
-    use std::{fs::OpenOptions as StdOptions, os::unix::fs::DirBuilderExt};
+    use std::os::unix::fs::DirBuilderExt;
+    #[cfg(windows)]
+    use std::time::Instant;
+    use std::{fs::OpenOptions as StdOptions, time::Duration};
 
     use super::*;
 
     const NAME: &str = "note.md";
     const BASE: &str = "\u{feff}Original résumé\r\n";
     const PROPOSED: &str = "\u{feff}Proposed résumé\r\n";
-    #[cfg(target_os = "linux")]
     const EXTERNAL: &str = "\u{feff}External résumé\r\n";
 
     struct Fixture {
@@ -1781,10 +1781,8 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
-    #[cfg(target_os = "linux")]
     fn prune(
         vault: &Vault,
         keep_per_path: usize,
@@ -1805,9 +1803,9 @@ mod tests {
             .prune(vault, &options, None, now)
     }
 
-    #[cfg(target_os = "linux")]
     /// Five applied edits of `other.md`, oldest first, and one late write
-    /// into the note's displaced inode.
+    /// into the note's displaced file object. The Windows handle shares
+    /// delete so the save can replace the note while the old object stays.
     fn history(
         fixture: &Fixture,
         vault: &Vault,
@@ -1827,9 +1825,15 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let base = vault.read_note(NAME)?;
-        let mut external = StdOptions::new()
-            .write(true)
-            .open(fixture.vault.join(NAME))?;
+        let mut options = StdOptions::new();
+        options.write(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_ALL: u32 = 1 | 2 | 4;
+            options.share_mode(FILE_SHARE_ALL);
+        }
+        let mut external = options.open(fixture.vault.join(NAME))?;
         let late = vault
             .edit_note_with_receipt(NAME, base.revision(), 0..base.source().len(), PROPOSED)?
             .recovery_id
@@ -1840,7 +1844,6 @@ mod tests {
         Ok((late, ids))
     }
 
-    #[cfg(target_os = "linux")]
     fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut files: Vec<_> = fs::read_dir(root)
             .unwrap()
@@ -1854,7 +1857,6 @@ mod tests {
         files
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn pruning_keeps_new_quiet_and_unreviewed_records() -> Result<(), Box<dyn std::error::Error>> {
         let fixture = Fixture::new()?;
@@ -1925,7 +1927,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn pruning_refuses_future_times_and_restores_changed_or_interrupted_records()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1972,7 +1973,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn recovery_records_and_pruning_follow_scopes_and_are_audited()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -2363,6 +2363,84 @@ mod tests {
                 .exists()
         );
         assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
+        Ok(())
+    }
+
+    /// A held file is not a prune error: the record is reported, stays for
+    /// the next pass, and is removed there once the hold is gone.
+    #[test]
+    fn pruning_skips_a_held_file_then_removes_it_on_the_next_pass()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let base = vault.read_note(NAME)?;
+        vault.edit_note(NAME, base.revision(), 0..base.source().len(), PROPOSED)?;
+        let mut reports = vault.recovery_reports()?;
+        let report = reports.remove(0);
+        vault.acknowledge_recovery(&report.id, &report.review_revision)?;
+        let options = PruneOptions {
+            quiet: Duration::ZERO,
+            keep_per_path: 0,
+            dry_run: false,
+            only: None,
+        };
+
+        PRUNE_FILE_HELD.with(|held| held.set(true));
+        let skipped = vault.prune_recovery(&options, None)?;
+        PRUNE_FILE_HELD.with(|held| held.set(false));
+        assert!(skipped.pruned.is_empty(), "{skipped:?}");
+        assert_eq!(skipped.held, [report.id.clone()]);
+        assert!(fixture.state.join(&report.id).exists());
+        assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
+
+        let retried = vault.prune_recovery(&options, None)?;
+        assert_eq!(retried.pruned, [report.id.clone()]);
+        assert!(retried.held.is_empty(), "{retried:?}");
+        assert!(!fixture.state.join(&report.id).exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_prune_skips_a_file_held_without_delete_sharing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const SHARE_READ_WRITE: u32 = 1 | 2;
+        let fixture = Fixture::new()?;
+        let vault = fixture.open()?;
+        let base = vault.read_note(NAME)?;
+        vault.edit_note(NAME, base.revision(), 0..base.source().len(), PROPOSED)?;
+        let mut reports = vault.recovery_reports()?;
+        let report = reports.remove(0);
+        vault.acknowledge_recovery(&report.id, &report.review_revision)?;
+
+        // The record's hard link to the note, opened without
+        // FILE_SHARE_DELETE. Real NTFS may still allow the link's removal, so
+        // the same test seam used on Linux makes the refusal deterministic.
+        let holder = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(SHARE_READ_WRITE)
+                .open(fixture.state.join(&report.id).join(EXCHANGE))?
+        };
+        let options = PruneOptions {
+            quiet: Duration::ZERO,
+            keep_per_path: 0,
+            dry_run: false,
+            only: None,
+        };
+        PRUNE_FILE_HELD.with(|held| held.set(true));
+        let skipped = vault.prune_recovery(&options, None)?;
+        PRUNE_FILE_HELD.with(|held| held.set(false));
+        assert_eq!(skipped.held, [report.id.clone()]);
+        assert!(skipped.pruned.is_empty());
+        assert!(fixture.state.join(&report.id).join(EXCHANGE).exists());
+
+        drop(holder);
+        let retried = vault.prune_recovery(&options, None)?;
+        assert_eq!(retried.pruned, [report.id.clone()]);
+        assert!(retried.held.is_empty());
+        assert!(!fixture.state.join(&report.id).exists());
         Ok(())
     }
 }
