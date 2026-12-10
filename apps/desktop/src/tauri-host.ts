@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -34,6 +34,7 @@ export const tauriHost: NoteHost = {
     return { write, batch, recover, search: true };
   },
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
+  detectConventions: () => invoke<Conventions>("detect_conventions"),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
   async moveNote(path, revision, newPath) {
     // The batch move, previewed then applied with its link updates, as the

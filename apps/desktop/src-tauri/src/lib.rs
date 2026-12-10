@@ -19,9 +19,9 @@ use pkm_mesh_native::{
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, Citation,
-    CitationResult, ConflictCopy, ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary,
-    Resolution, ResolveReceipt, SearchPage, TagTree, TaskHit, TaskQuery, TaskStateFilter, Vault,
-    VaultError,
+    CitationResult, ConflictCopy, Conventions, ListKind, ListPage, NoteTypes, RecoveryReport,
+    RecoverySummary, Resolution, ResolveReceipt, SearchPage, TagTree, TaskHit, TaskQuery,
+    TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
@@ -309,6 +309,17 @@ async fn list_paths(session: tauri::State<'_, Session>) -> Result<Vec<String>, C
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || vault.list_paths()).await
+}
+
+/// The conventions the open vault already uses. Read-only: the walk writes
+/// nothing, not even in `.frostflake/`, and needs no `allow_write` flag.
+#[tauri::command]
+async fn detect_conventions(
+    session: tauri::State<'_, Session>,
+) -> Result<Conventions, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || Ok(vault.detect_conventions())).await
 }
 
 /// The tag hierarchy of the notes this session may read, with direct and
@@ -1906,6 +1917,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         syntax_tree,
         list_folder,
         list_paths,
+        detect_conventions,
         note_graph,
         note_properties,
         plan_property_edit,

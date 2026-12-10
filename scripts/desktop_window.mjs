@@ -221,6 +221,20 @@ try {
     await window.until("return document.body.innerText.toLowerCase().includes(arguments[0].toLowerCase())", text);
   }
 
+  // Conventions: the shared read-only detection reports an Obsidian config the
+  // fixture does not have by default. The call writes nothing; after removing
+  // the extra config every vault byte must still match the original snapshot.
+  const dailyConfig = join(vault, ".obsidian", "daily-notes.json");
+  await mkdir(dirname(dailyConfig), { recursive: true });
+  await writeFile(dailyConfig, encode('{"folder":"Daily","format":"YYYY-MM-DD"}\n'));
+  const { ok: conventions, error: conventionsError } = await window.invoke("detect_conventions");
+  assert.equal(conventionsError, undefined, JSON.stringify(conventionsError));
+  assert.equal(conventions.daily.folder, "Daily");
+  assert.equal(conventions.daily.confidence, "configured");
+  assert.equal(conventions.daily.date_format, "YYYY-MM-DD");
+  await rm(dailyConfig);
+  assert.deepEqual(await files(vault), original, "convention detection must not write to the vault");
+
   // The explorer mode is kept in the app's storage between runs (the Objects
   // check below leaves Objects); start on Files whatever an earlier run chose.
   await window.click(await window.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));

@@ -1987,6 +1987,49 @@ pub unsafe extern "C" fn pkm_config_path(ptr: *const u8, len: usize) -> i32 {
     code
 }
 
+/// Detects a vault's conventions from files the browser host read itself.
+/// The module never touches storage: the host passes bounded note prefixes and
+/// the small `.obsidian` configs through the same store API sync settings use.
+pub fn detect_conventions(request: &[u8]) -> (i32, String) {
+    let input = match serde_json::from_slice::<pkm_core::conventions::DetectionFiles>(request) {
+        Ok(input) => input,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({
+                    "code": "invalid_request",
+                    "message": error.to_string(),
+                })
+                .to_string(),
+            );
+        }
+    };
+    let found = pkm_core::conventions::detect_from_files(input);
+    match serde_json::to_string(&found) {
+        Ok(json) => (status::OK, json),
+        Err(error) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({
+                "code": "invalid_request",
+                "message": error.to_string(),
+            })
+            .to_string(),
+        ),
+    }
+}
+
+/// [`detect_conventions`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_detect_conventions(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = detect_conventions(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// [`create_object`] over the WebAssembly ABI.
 ///
 /// # Safety

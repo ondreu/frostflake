@@ -106,6 +106,54 @@ export type CommandError =
   | { kind: "recovery_required"; recovery_id: string }
   | { kind: "failed"; code: string; message: string };
 
+/**
+ * What a vault already uses, exactly as `pkm_core::conventions::Conventions`
+ * serialises it: snake_case fields, `null` for missing Rust `Option`s. Used by
+ * the setup UI to propose conventions for a vault the app did not create.
+ */
+export type Conventions = {
+  daily: DetectedDaily | null;
+  templates_folder: string | null;
+  tasks: DetectedTaskCounts;
+  object_candidates: DetectedObjectCandidate[];
+  bases: string[];
+  read_files: string[];
+  skipped_files: DetectedSkippedFile[];
+};
+
+export type DetectedDaily = {
+  folder: string;
+  date_format: string;
+  template: string | null;
+  confidence: "configured" | "inferred";
+  matched_notes: number;
+  sampled_notes: number;
+  match_share: number;
+};
+
+export type DetectedTaskCounts = {
+  checkboxes: number;
+  tasks_plugin: number;
+  dataview: number;
+  plain: number;
+};
+
+export type DetectedPropertyHint = {
+  name: string;
+  kind: "text" | "number" | "date" | "checkbox" | "list";
+  notes: number;
+};
+
+export type DetectedObjectCandidate = {
+  name: string;
+  folder: string;
+  common_properties: DetectedPropertyHint[];
+  template: string | null;
+  note_count: number;
+};
+
+export type DetectedSkippedFile = { path: string; reason: string };
+
 /** A base's evaluated view, from the shared core (the same as MCP's `query_base`). */
 export type BaseResult = {
   views: { name: string; type: string }[];
@@ -174,6 +222,12 @@ export type DrawingData = { kind: "markdown" | "json"; compressed: boolean; scen
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
+  /**
+   * The conventions the open vault already uses, detected by the shared core.
+   * Read-only: this never creates, changes, or deletes a vault file, and it
+   * never asks the user for write access.
+   */
+  detectConventions(): Promise<Conventions>;
   /** Applies every patch of the request or none; a conflict or an invalid patch changes nothing. */
   editNote(request: EditRequest): Promise<Snapshot>;
   /**
