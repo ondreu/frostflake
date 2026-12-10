@@ -1,5 +1,7 @@
 # UI spec
 
+The author-approved revision 3 design kit in `docs/design/README.md` governs visual design; the December 10 UI review governs behavior. The old draft is historical. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
+
 What every view and control of the UI does. The look comes from the
 prototypes in [`docs/ui-first-draft`](ui-first-draft/README.md) (`desktop.html`,
 `mobile.html`, `components.html`, December 9, 2026); this file says what they
@@ -50,7 +52,7 @@ comes from the design, not from explanatory text everywhere:
 
 ## Desktop shell
 
-Four separate rounded panels with gaps, no top bar: sidebar, document (with
+Four separate rounded panels with 8px gaps and a minimal draggable title strip: sidebar, document (with
 tabs), context, and the agent dock under the context panel.
 
 ### Sidebar
@@ -67,7 +69,7 @@ tabs), context, and the agent dock under the context panel.
 | Pinned | Pinned notes; stored in the vault (`.frostflake/` settings) so they sync. |
 | Explorer: Files / Objects / Tags | Files is the folder tree. Objects lists object types, each opening its base. Tags is the nested tag tree. Bases are also ordinary files in the tree, so Obsidian sees them. |
 | Graph | Opens the graph view in a tab. |
-| Theme, Settings | Light/dark toggle; Settings. The sync pill sits here too. |
+| Settings | Appearance contains theme and density. The sync pill stays in navigation. |
 
 ### Document panel
 
@@ -215,12 +217,7 @@ Settings). The header has previous, today, next.
 
 ### Graph
 
-Notes as dots, wikilinks as solid lines, and semantic links from the RAG
-index as faint lines whose strength follows the similarity score (only above
-the similarity floor in the filters). All notes or local (around the current
-note). Hovering a dot shows its title, path, and link count; clicking opens
-the note in the context panel, and the graph stays. Filters: scope, folders,
-similarity floor.
+Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state.
 
 ### Canvas
 

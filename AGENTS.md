@@ -1,6 +1,6 @@
 # Working on Frostflake
 
-Write all repository material in English, including UI copy, notes, documentation, examples, code comments, commit messages, and PR titles, descriptions, and comments. The prototype ships with English copy. Iris will add i18n keys in a later pass. Route any additional UI language through i18n.
+Write all repository material in English, including UI copy, notes, documentation, examples, code comments, commit messages, and PR titles, descriptions, and comments. The prototype ships with English copy. New and changed UI strings use stable i18n keys and English defaults. Route any additional UI language through i18n.
 
 Use English for the default RAG evaluation corpus and queries. Keep language-specific evaluation suites separate when the product calls for them.
 
@@ -14,7 +14,7 @@ Give the user and Iris equal weight in design decisions. Consult Iris on agent w
 
 Include the full current contents of `plan.md` and `AGENTS.md` in the first message to Iris in every work session, including when continuing an existing topic.
 
-The design draft provides a starting point. See `plan.md` for current decisions and open questions. The core is written in Rust. Desktop and MCP cover the same scenario. Consider how architectural changes affect mobile and web.
+The author-approved revision 3 design kit in `docs/design/README.md` governs visual design; the December 10 UI review governs behavior. The old draft is historical. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent. See `plan.md` for current decisions and open questions. The core is written in Rust. Desktop and MCP cover the same scenario. Consider how architectural changes affect mobile and web.
 
 Desktop and MCP both write through the shared core. Open and index external vaults read-only until the user confirms editing; after that confirmation they are edited in place following their own structure, not ours (user decision, December 10). Until the user starts real use, write no migrations or backward-compatibility code for formats and protocols (user decision, December 8; see `plan.md`). Verify edits on a synthetic vault, including byte preservation outside the edited range and changes made externally. State which verification scenarios ran before marking a change complete.
 

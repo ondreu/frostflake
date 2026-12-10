@@ -1,5 +1,7 @@
 # Frostflake UI drafts
 
+The author-approved revision 3 design kit in `docs/design/README.md` governs visual design; the December 10 UI review governs behavior. The old draft is historical. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
+
 Three static, clickable prototypes for the Frostflake shell: a desktop app, a
 mobile app, and a component sheet. They are design artifacts only — no
 application code, no backend, and synthetic notes.

@@ -1,57 +1,50 @@
-/* Design tokens from docs/ui-first-draft: grey canvas, dirty-white panels,
-   one icy-blue accent, rounded panels with gaps instead of border lines, light
-   and dark themes. Fonts are local (SIL OFL, see ../fonts), so the apps work
-   offline and under the web app's Content Security Policy. */
+@import "./themes/glacier-light.css";
+@import "./themes/glacier-dark.css";
 
-@font-face {
-  font-family: Inter;
-  src: url("../fonts/InterVariable.woff2") format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "JetBrains Mono";
-  src: url("../fonts/JetBrainsMono-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-
+/* Frostflake design kit — candidate for packages/ui/src/tokens.css.
+   Theme modules provide semantic colours; geometry, type, density and motion are independent.
+   Legacy aliases remain temporarily compatible with the existing UI. */
+@font-face { font-family: Inter; src: url("../fonts/InterVariable.woff2") format("woff2"), local("Inter"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("../fonts/JetBrainsMono-Regular.woff2") format("woff2"), local("JetBrains Mono"); font-weight: 400; font-display: swap; }
 :root {
-  color-scheme: light;
-  --bg: #EAE8E3; --bg-deep: #E2DFD8;
-  --panel: #FAF9F6; --panel-2: #F3F1EC; --panel-3: #ECE9E2; --panel-4: #E4E0D7;
-  --ink: #1A1D22; --ink-2: #343A43; --muted: #707783; --faint: #8A919C;
-  --line: rgba(26, 29, 34, .075); --line-2: rgba(26, 29, 34, .14);
-  --accent: #3F739F; --accent-strong: #2F618F; --accent-ink: #285A86; --on-accent: #FBFDFF;
-  --frost: #D7E6F3; --sky: #F5F9FD; --sky-2: #E6F0F9;
-  --green: #5D8C77; --green-soft: #E2EEE8;
-  --moss: #5C7A4A; --moss-soft: #E7EFDF;
-  --slate: #5C7590; --slate-soft: #E7EDF3;
-  --sand: #A97A45; --sand-soft: #F5EBDD;
-  --clay: #A4606C; --clay-soft: #F4E4E6;
-  --shadow: 0 1px 2px rgba(27, 34, 44, .05), 0 12px 34px rgba(27, 34, 44, .07);
-  --shadow-lg: 0 2px 4px rgba(27, 34, 44, .05), 0 28px 80px rgba(27, 34, 44, .12);
-  --r-panel: 18px; --r-card: 12px; --r-ctrl: 9px; --pill: 999px;
-  --font: Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--panel));
-  --accent-softer: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  --font-ui: Inter, system-ui, sans-serif;
+  --font-editor: var(--font-ui);
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --type-page: 1.75rem; --type-heading: 1.25rem; --type-subheading: 1rem;
+  --type-editor: .9375rem; --type-ui: .8125rem; --type-meta: .75rem; --type-label: .6875rem;
+  --type-code: .8125rem; --leading-ui: 1.45; --leading-editor: 1.7;
+  --space-0: 0px; --space-1: 2px; --space-2: 4px; --space-3: 8px; --space-4: 12px;
+  --space-5: 16px; --space-6: 20px; --space-7: 24px; --space-8: 32px;
+  --space-9: 40px; --space-10: 48px; --space-11: 64px;
+  --radius-square: 0px; --radius-subtle: 6px; --radius-control: 9px;
+  --radius-card: 12px; --radius-panel: 18px; --radius-pill: 999px;
+  --panel-gap: var(--space-3); --side-default: 270px; --context-default: 300px;
+  --left-rail: 64px; --right-rail: 48px; --readable-width: 72ch;
+  --icon-inline: 12px; --icon-default: 16px; --icon-action: 20px; --icon-mobile: 24px; --icon-large: 32px;
+  --icon-stroke: 1.75; --target-touch: 44px; --target-touch-preferred: 48px;
+  --control-height: 36px; --row-height: 38px; --control-pad: 12px; --row-pad: 8px;
+  --motion-instant: 0ms; --motion-fast: 100ms; --motion-normal: 180ms; --motion-slow: 240ms;
+  --motion-page: 300ms; --motion-caret: 100ms; --ease-ui: cubic-bezier(.2,.8,.2,1);
+  --loader-inline: 20px; --loader-standard: 36px; --loader-workspace: 56px;
+  --brand-dark: #101820; --brand-slate: #526D82; --brand-ice: #89DCEB; --brand-light: #C9E6F0;
+  --font: var(--font-ui); --mono: var(--font-mono);
+  --bg: var(--color-canvas); --bg-deep: var(--color-canvas-deep); --panel: var(--color-surface);
+  --panel-2: var(--color-surface-2); --panel-3: var(--color-surface-3); --panel-4: var(--color-surface-4);
+  --ink: var(--color-text); --ink-2: var(--color-text-secondary); --muted: var(--color-text-muted); --faint: var(--color-text-muted);
+  --line: var(--color-border); --line-2: var(--color-border-strong); --line-strong: var(--color-border-strong);
+  --accent-strong: var(--color-accent-strong); --accent-ink: var(--color-accent-ink);
+  --accent-soft: var(--color-accent-soft); --accent-softer: var(--color-accent-softer);
+  --frost: var(--color-frost); --sky: var(--color-sky); --sky-2: var(--color-sky-2);
+  --green: var(--color-success); --green-soft: var(--color-success-soft);
+  --clay: var(--color-danger); --clay-soft: var(--color-danger-soft);
+  --sand: var(--color-warning); --sand-soft: var(--color-warning-soft);
+  --moss: var(--color-moss); --moss-soft: var(--color-moss-soft);
+  --slate: var(--color-slate); --slate-soft: var(--color-slate-soft);
+  --r-panel: var(--radius-panel); --r-card: var(--radius-card); --r-ctrl: var(--radius-control); --pill: var(--radius-pill);
+  --shadow: var(--elevation-panel); --shadow-lg: var(--elevation-dialog);
+  --body-size: var(--type-editor); --line-width: var(--readable-width);
 }
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #080A0D; --bg-deep: #050609;
-  --panel: #12151A; --panel-2: #171B22; --panel-3: #1D222B; --panel-4: #252B36;
-  --ink: #E9EDF3; --ink-2: #C4CBD6; --muted: #8A94A1; --faint: #7A8492;
-  --line: rgba(233, 237, 243, .075); --line-2: rgba(233, 237, 243, .14);
-  --accent: #6FA5DC; --accent-strong: #5A93CE; --accent-ink: #A9CCEF; --on-accent: #0A1119;
-  --frost: #5C7F9F; --sky: #070A0F; --sky-2: #0C1118;
-  --green: #78A58F; --green-soft: rgba(120, 165, 143, .14);
-  --moss: #9BC184; --moss-soft: rgba(155, 193, 132, .14);
-  --slate: #9DB4CF; --slate-soft: rgba(157, 180, 207, .14);
-  --sand: #DDB07A; --sand-soft: rgba(221, 176, 122, .14);
-  --clay: #C98A96; --clay-soft: rgba(201, 138, 150, .12);
-  --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 18px 50px rgba(0, 0, 0, .35);
-  --shadow-lg: 0 2px 4px rgba(0, 0, 0, .45), 0 34px 100px rgba(0, 0, 0, .55);
-}
+:root[data-density="compact"] { --control-height: 32px; --row-height: 28px; --control-pad: 8px; --row-pad: 6px; }
+@media (pointer: coarse) { :root, :root[data-density="compact"] { --control-height: 44px; --row-height: 48px; --control-pad: 12px; --row-pad: 8px; } }
+@media (prefers-reduced-motion: reduce) { :root { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slow: 0ms; --motion-page: 0ms; --motion-caret: 0ms; } }
+:root[data-motion="reduce"] { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slow: 0ms; --motion-page: 0ms; --motion-caret: 0ms; }
