@@ -314,6 +314,31 @@ async function enterInsideMark(page) {
   await waitForBytes(page, MARK_BREAK, encode("x **bo**\n\n**Xld** y\n"));
 }
 
+// A pending paragraph still in flight: text typed while its first save is held
+// must survive the save and then be written by the next one.
+const HELD_PENDING = "Data/Held pending.md";
+async function pendingTypedDuringSave(page) {
+  const source = "Base paragraph.\n";
+  await putExternal(page, HELD_PENDING, encode(source));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, HELD_PENDING, "preview");
+  await holdWrites(page);
+  const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
+  await para.click();
+  await caretToEnd(para);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("First");
+  await page.waitForTimeout(900); // the first save is now waiting for releaseEdit
+  await page.keyboard.type(" second");
+  await page.evaluate(() => window.releaseEdit());
+  await waitForStored(page, HELD_PENDING, (text) => text.includes("First"));
+  assert.equal((await page.locator('.preview .unit[data-unit="paragraph"]').last().textContent()).trim(),
+    "First second", "text typed during the save survives it");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, HELD_PENDING, encode("Base paragraph.\n\nFirst second\n"));
+}
+
 async function importFixture(page) {
   await page.getByRole("button", { name: "Import synthetic fixture" }).click();
   await page.getByText("Imported the synthetic fixture.").waitFor();
@@ -1578,6 +1603,7 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(missing, ["rejected", "rejected"]);
   await markdownStructure(page);
   await enterInsideMark(page);
+  await pendingTypedDuringSave(page);
   await page.waitForTimeout(200);
   assert.deepEqual(page.errors, []);
 

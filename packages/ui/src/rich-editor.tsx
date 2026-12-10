@@ -13,7 +13,7 @@ import { useSettings } from "./settings";
 import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, enterBreak, fenceBody,
-  joinNextSteps, joinSteps, markKey, matchPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
+  joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import type { Anchor, PreviewProps } from "./preview";
@@ -894,7 +894,15 @@ class NoteController {
     }, SAVE_AFTER_MS);
   }
 
-  /** Saves the editor's changes as one write of byte patches; see the save contract in plan.md. */
+  /** The pending node's text right now, not the text captured when the save began. */
+  private pendingText(entry: Entry): string {
+    const index = this.entries.indexOf(entry);
+    if (index < 0) return "";
+    const node = this.editor.state.doc.child(index);
+    return node && node.type.name === "textUnit" ? textAndMarks(node).text : "";
+  }
+
+  /** Saves the open edits as one write of byte patches; see the save contract in plan.md. */
   private async save(options: SaveOptions = {}, attempt = 0): Promise<void> {
     const base = this.base;
     if (!base) return;
@@ -985,12 +993,13 @@ class NoteController {
       if (entry.kind === "pending") {
         const anchor = entry.after ? findUnit(next, entry.after.hash, entry.after.start) : null;
         const minByte = anchor ? anchor.end : entry.after ? entry.after.end : 0;
-        const match = matchPending(bytesNow, next, c.text, minByte);
+        const current = this.pendingText(entry) || c.text;
+        const match = matchSavedPending(bytesNow, next, c.text, current, minByte);
         if (match) {
           entry.kind = "text";
           entry.unit = match.unit;
           entry.map = match.map;
-          entry.baseText = match.map.text;
+          entry.baseText = match.baseText;
           entry.baseMarks = match.map.marks;
           entry.after = undefined;
           rebased.add(entry);

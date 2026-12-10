@@ -354,6 +354,28 @@ export function matchPending<T extends UnitLike>(
 }
 
 /**
+ * Matches a pending node after its save resolved. `currentText` is re-read from
+ * the editor after the await; `writtenText` is what the save actually sent. The
+ * current text wins when it is already in the new bytes (a retry); otherwise
+ * the written part is matched and the text typed during the save stays dirty in
+ * the node, so the next save writes it.
+ */
+export function matchSavedPending<T extends UnitLike>(
+  bytes: Uint8Array,
+  units: T[],
+  writtenText: string,
+  currentText: string,
+  minByte: number,
+): { unit: T; map: CharMap; baseText: string } | null {
+  if (currentText !== writtenText) {
+    const live = matchPending(bytes, units, currentText, minByte);
+    if (live) return { ...live, baseText: currentText };
+  }
+  const saved = matchPending(bytes, units, writtenText, minByte);
+  return saved ? { ...saved, baseText: writtenText } : null;
+}
+
+/**
  * The editor pieces and the position map of one unit's inline tree. Text is
  * aligned with the raw bytes; a text node that cannot be aligned becomes one
  * read-only atom.

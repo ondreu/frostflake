@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, byteAt, cellStep, changes, continuation,
-  deleteBytes, enterStep, fenceBody, insertByte, joinNextSteps, joinSteps, markKey, matchPending, planUnit, rebaseMap,
+  deleteBytes, enterStep, fenceBody, insertByte, joinNextSteps, joinSteps, markKey, matchPending, matchSavedPending, planUnit, rebaseMap,
   shiftMap, tableStep, utf16At, type CharMap, type Step,
 } from "../src/edit-map.ts";
 
@@ -775,6 +775,37 @@ test("tableStep applies each operation to the whole table text", () => {
   assert.equal(run({ kind: "removeColumn", column: 0 }), "| Qty |\r\n|--:|\r\n| 2 |\r\n|   |\r\n");
   assert.equal(run({ kind: "removeColumn", column: 1 }), "| Part |\r\n|:--|\r\n| Valve |\r\n| Pump  |\r\n");
   assert.equal(run({ kind: "removeColumn", column: 2 }), null);
+});
+
+test("matchSavedPending prefers the text typed during a save, but keeps the part that was written", () => {
+  const saved = bytesOf("Base paragraph.\n\nFirst\n");
+  const units = [
+    unit({ kind: "paragraph", start: 0, end: 16, content_start: 0, content_end: 15, inline: [
+      { t: "text", text: "Base paragraph.", start: 0, end: 15 },
+    ] }),
+    unit({ kind: "paragraph", start: 17, end: 23, content_start: 17, content_end: 22, inline: [
+      { t: "text", text: "First", start: 17, end: 22 },
+    ] }),
+  ];
+  // "First" was captured and saved; " second" was typed while the write was in flight.
+  const stale = matchSavedPending(saved, units, "First", "First second", 16);
+  assert.ok(stale);
+  assert.equal(stale.unit.kind, "paragraph");
+  assert.equal(stale.map.text, "First");
+  assert.equal(stale.baseText, "First", "the in-flight text stays dirty in the editor");
+
+  // On a retry the bytes can already hold the in-flight text; then it is saved.
+  const currentBytes = bytesOf("Base paragraph.\n\nFirst second\n");
+  const currentUnits = [
+    units[0],
+    unit({ kind: "paragraph", start: 17, end: 30, content_start: 17, content_end: 29, inline: [
+      { t: "text", text: "First second", start: 17, end: 29 },
+    ] }),
+  ];
+  const current = matchSavedPending(currentBytes, currentUnits, "First", "First second", 16);
+  assert.ok(current);
+  assert.equal(current.map.text, "First second");
+  assert.equal(current.baseText, "First second");
 });
 
 test("matchPending matches the raw markdown a new paragraph typed into", () => {
