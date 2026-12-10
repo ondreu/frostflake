@@ -1342,6 +1342,168 @@ fn plan_task_edit(source: String, request: String) -> Result<String, String> {
     pkm_retrieval::metadata::task_edit_json(&source, &request).map_err(str::to_owned)
 }
 
+/// Applies one planned comment edit through the vault's revision-checked
+/// write: the note is read, the core plans the edit against those bytes,
+/// and the write re-checks the revision under the save lock, so a change
+/// between the read and the write is a conflict and nothing is written.
+fn comment_edit_in_vault(
+    vault: &Vault,
+    path: String,
+    revision: Revision,
+    plan: impl FnOnce(&str) -> Result<pkm_core::comments::CommentEdit, pkm_core::comments::CommentError>,
+) -> Result<Snapshot, CommandError> {
+    let note = vault.read_note(&path)?;
+    if note.revision() != revision {
+        return Err(CommandError::Conflict {
+            current_revision: note.revision().to_string(),
+        });
+    }
+    let edit = plan(note.source()).map_err(|error| CommandError::Failed {
+        code: error.code(),
+        message: error.to_string(),
+    })?;
+    let receipt = vault.edit_note_with_receipt(&path, revision, edit.range, &edit.replacement)?;
+    let mut snapshot = Snapshot::new(path, receipt.note);
+    snapshot.recovery_id = receipt.recovery_id;
+    Ok(snapshot)
+}
+
+/// One comment as the core reports it, as the comment commands take it.
+#[derive(Clone, serde::Deserialize)]
+struct CommentRequest {
+    text: String,
+    start_byte: usize,
+    end_byte: usize,
+    marker_start_byte: Option<usize>,
+    marker_end_byte: Option<usize>,
+    anchor_start_byte: Option<usize>,
+    anchor_end_byte: Option<usize>,
+    kind: String,
+    block_start_byte: usize,
+    block_end_byte: usize,
+}
+
+impl From<&CommentRequest> for pkm_core::comments::Comment {
+    fn from(request: &CommentRequest) -> Self {
+        let range = |start: Option<usize>, end: Option<usize>| Some(start?..end?);
+        Self {
+            text: request.text.clone(),
+            range: request.start_byte..request.end_byte,
+            marker: range(request.marker_start_byte, request.marker_end_byte),
+            anchor: range(request.anchor_start_byte, request.anchor_end_byte),
+            kind: match request.kind.as_str() {
+                "range" => pkm_core::comments::CommentKind::Range,
+                "block" => pkm_core::comments::CommentKind::Block,
+                _ => pkm_core::comments::CommentKind::Word,
+            },
+            block: request.block_start_byte..request.block_end_byte,
+        }
+    }
+}
+
+/// The note's Obsidian comments as JSON (the same as the web build).
+#[tauri::command]
+fn note_comments(source: String) -> String {
+    pkm_core::comments::comments_json(&source)
+}
+
+/// Adds a comment on `start..end` of the note at `path` and `revision`:
+/// `%%>%%` before the range and `%%text%%` right after it. Refused in a
+/// read-only vault, on a stale revision, or by the core's range and text
+/// rules; nothing is written then.
+#[tauri::command]
+async fn add_comment(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    start: usize,
+    end: usize,
+    text: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let revision = parse_revision(&revision)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        comment_edit_in_vault(&vault, path, revision, |source| {
+            pkm_core::comments::add_comment(source, start, end, &text)
+        })
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Replaces the text of one comment of the note at `path` and `revision`;
+/// `comment` is as `note_comments` reported it.
+#[tauri::command]
+async fn edit_comment(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    comment: CommentRequest,
+    text: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let revision = parse_revision(&revision)?;
+    let comment = pkm_core::comments::Comment::from(&comment);
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        comment_edit_in_vault(&vault, path, revision, |source| {
+            pkm_core::comments::edit_comment_text(source, &comment, &text)
+        })
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Removes one comment (and its `%%>%%` marker) from the note at `path` and
+/// `revision`; the annotated text stays byte for byte.
+#[tauri::command]
+async fn remove_comment(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    comment: CommentRequest,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let revision = parse_revision(&revision)?;
+    let comment = pkm_core::comments::Comment::from(&comment);
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        comment_edit_in_vault(&vault, path, revision, |source| {
+            pkm_core::comments::remove_comment(source, &comment)
+        })
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// A sheet (CSV text) as a grid: JSON `{"delimiter", "rows"}` or
 /// `{"error"}` in words.
 #[tauri::command]
@@ -1948,6 +2110,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         save_object_types,
         create_object,
         note_blocks,
+        note_comments,
+        add_comment,
+        edit_comment,
+        remove_comment,
         offset,
         syntax_tree,
         list_folder,

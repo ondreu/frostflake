@@ -1,5 +1,6 @@
 pub mod blocks;
 pub mod canvas;
+pub mod comments;
 pub mod compare;
 pub mod conventions;
 pub mod file_kind;

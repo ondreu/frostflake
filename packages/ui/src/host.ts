@@ -228,6 +228,26 @@ export type TaskEdit =
   | { kind: "status"; status: TaskStatus; today: string }
   | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null };
 
+/**
+ * One Obsidian comment (`%%…%%`) of a note, as the shared core reports it:
+ * its text, its byte range, the annotated range (`anchor_start_byte` /
+ * `anchor_end_byte`, or null for a block comment), how it anchors, the
+ * range marker's range when it has one, and the containing block's range.
+ * Offsets are UTF-8 bytes.
+ */
+export type Comment = {
+  text: string;
+  start_byte: number;
+  end_byte: number;
+  marker_start_byte: number | null;
+  marker_end_byte: number | null;
+  anchor_start_byte: number | null;
+  anchor_end_byte: number | null;
+  kind: "range" | "word" | "block";
+  block_start_byte: number;
+  block_end_byte: number;
+};
+
 /** A drawing read by the shared core: its file form and its scene (Excalidraw JSON, as text). */
 export type DrawingData = { kind: "markdown" | "json"; compressed: boolean; scene: string };
 
@@ -286,6 +306,20 @@ export interface NoteHost {
   planTaskEdit?(
     source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit,
   ): Promise<Patch | null>;
+  /** A note's Obsidian comments, computed by the shared core. Optional: a host without them leaves it out. */
+  listComments?(source: string): Promise<Comment[]>;
+  /**
+   * The byte patch that adds a comment on `start..end` of `source`, planned
+   * by the shared core; the caller writes it with `editNote` at the note's
+   * revision. Throws `{error, message}`: comment_invalid_range,
+   * comment_invalid_target, comment_invalid_text. Optional like
+   * `listComments`.
+   */
+  planCommentAdd?(source: string, start: number, end: number, text: string): Promise<Patch>;
+  /** The byte patch that replaces a comment's text; same contract as `planCommentAdd`. */
+  planCommentEdit?(source: string, comment: Comment, text: string): Promise<Patch>;
+  /** The byte patch that removes a comment (and its marker); same contract as `planCommentAdd`. */
+  planCommentRemove?(source: string, comment: Comment): Promise<Patch>;
   /** A folder's direct children (`""` is the vault root): folders first, then notes, by name. */
   listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */

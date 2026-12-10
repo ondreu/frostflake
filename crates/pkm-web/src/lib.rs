@@ -38,6 +38,8 @@ pub mod status {
     pub const OBJECT_ERROR: i32 = 10;
     /// A config path was not under `.frostflake/`.
     pub const INVALID_CONFIG_PATH: i32 = 11;
+    /// The comment edit was refused (result: `{"error", "message"}`).
+    pub const COMMENT_ERROR: i32 = 12;
 }
 
 /// Result of an edit, independent of the WebAssembly ABI.
@@ -344,6 +346,144 @@ pub fn task_edit(source: &[u8], request: &[u8]) -> (i32, String) {
         Err(code) => (
             status::INVALID_REQUEST,
             serde_json::json!({ "code": code }).to_string(),
+        ),
+    }
+}
+
+/// The note's Obsidian comments as JSON (see
+/// [`pkm_core::comments::comments_json`]): text, byte ranges, the annotated
+/// range or null, the kind, and the containing block.
+pub fn comments(source: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (status::OK, pkm_core::comments::comments_json(source))
+}
+
+/// The request [`comment_add`] reads: the annotated byte range and text.
+#[derive(serde::Deserialize)]
+struct CommentAdd {
+    start_byte: usize,
+    end_byte: usize,
+    text: String,
+}
+
+/// Plans adding a comment on a byte range (see
+/// [`pkm_core::comments::add_comment`]): the byte patch, or `{"error",
+/// "message"}` with `COMMENT_ERROR`. The host applies it at the note's
+/// revision; no byte outside the range changes.
+pub fn comment_add(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    let Ok(request) = serde_json::from_slice::<CommentAdd>(request) else {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_request"}).to_string(),
+        );
+    };
+    let edit = pkm_core::comments::add_comment(
+        source,
+        request.start_byte,
+        request.end_byte,
+        &request.text,
+    );
+    match &edit {
+        Ok(_) => (status::OK, pkm_core::comments::comment_edit_json(&edit)),
+        Err(_) => (
+            status::COMMENT_ERROR,
+            pkm_core::comments::comment_edit_json(&edit),
+        ),
+    }
+}
+
+/// One comment as [`comments`] reports it, as the edit requests take it.
+#[derive(serde::Deserialize)]
+struct CommentRef {
+    text: String,
+    start_byte: usize,
+    end_byte: usize,
+    marker_start_byte: Option<usize>,
+    marker_end_byte: Option<usize>,
+    anchor_start_byte: Option<usize>,
+    anchor_end_byte: Option<usize>,
+    kind: String,
+    block_start_byte: usize,
+    block_end_byte: usize,
+}
+
+impl From<&CommentRef> for pkm_core::comments::Comment {
+    fn from(reference: &CommentRef) -> Self {
+        let range = |start: Option<usize>, end: Option<usize>| Some(start?..end?);
+        Self {
+            text: reference.text.clone(),
+            range: reference.start_byte..reference.end_byte,
+            marker: range(reference.marker_start_byte, reference.marker_end_byte),
+            anchor: range(reference.anchor_start_byte, reference.anchor_end_byte),
+            kind: match reference.kind.as_str() {
+                "range" => pkm_core::comments::CommentKind::Range,
+                "block" => pkm_core::comments::CommentKind::Block,
+                _ => pkm_core::comments::CommentKind::Word,
+            },
+            block: reference.block_start_byte..reference.block_end_byte,
+        }
+    }
+}
+
+/// The request [`comment_edit`] reads.
+#[derive(serde::Deserialize)]
+struct CommentEdit {
+    comment: CommentRef,
+    text: String,
+}
+
+/// Plans replacing a comment's text (see
+/// [`pkm_core::comments::edit_comment_text`]).
+pub fn comment_edit(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    let Ok(request) = serde_json::from_slice::<CommentEdit>(request) else {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_request"}).to_string(),
+        );
+    };
+    let comment = pkm_core::comments::Comment::from(&request.comment);
+    let edit = pkm_core::comments::edit_comment_text(source, &comment, &request.text);
+    match &edit {
+        Ok(_) => (status::OK, pkm_core::comments::comment_edit_json(&edit)),
+        Err(_) => (
+            status::COMMENT_ERROR,
+            pkm_core::comments::comment_edit_json(&edit),
+        ),
+    }
+}
+
+/// The request [`comment_remove`] reads.
+#[derive(serde::Deserialize)]
+struct CommentRemove {
+    comment: CommentRef,
+}
+
+/// Plans removing a comment (see [`pkm_core::comments::remove_comment`]).
+pub fn comment_remove(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    let Ok(request) = serde_json::from_slice::<CommentRemove>(request) else {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_request"}).to_string(),
+        );
+    };
+    let comment = pkm_core::comments::Comment::from(&request.comment);
+    let edit = pkm_core::comments::remove_comment(source, &comment);
+    match &edit {
+        Ok(_) => (status::OK, pkm_core::comments::comment_edit_json(&edit)),
+        Err(_) => (
+            status::COMMENT_ERROR,
+            pkm_core::comments::comment_edit_json(&edit),
         ),
     }
 }
@@ -1175,6 +1315,88 @@ pub unsafe extern "C" fn pkm_tasks(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         tasks(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// The note's comments over the WebAssembly ABI; the input is the note's
+/// UTF-8 source.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_comments(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = comments(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans adding a comment over the WebAssembly ABI; inputs are the note's
+/// source and the JSON request of [`comment_add`].
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_comment_add(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        comment_add(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a comment text edit over the WebAssembly ABI; inputs are the
+/// note's source and the JSON request of [`comment_edit`].
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_comment_edit(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        comment_edit(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans removing a comment over the WebAssembly ABI; inputs are the note's
+/// source and the JSON request of [`comment_remove`].
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_comment_remove(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        comment_remove(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )
@@ -2390,6 +2612,73 @@ mod index_tests {
             tasks(source.as_bytes(), b"not json").0,
             status::INVALID_REQUEST
         );
+    }
+}
+
+#[cfg(test)]
+mod comment_tests {
+    use super::*;
+
+    fn json(output: &(i32, String)) -> serde_json::Value {
+        serde_json::from_str(&output.1).unwrap()
+    }
+
+    #[test]
+    fn comments_and_comment_edits_follow_the_host_request() {
+        let source = "Second and %%>%%third word%%this is comment%% of this sentence";
+        let (code, output) = comments(source.as_bytes());
+        assert_eq!(code, status::OK);
+        let found = json(&(code, output));
+        let items = found.as_array().unwrap();
+        assert_eq!(items.len(), 1, "{found}");
+        let comment = items[0].clone();
+        assert_eq!(comment["kind"], "range");
+        assert_eq!(comment["text"], "this is comment");
+
+        // Add: the request names the range of "third word".
+        let start = comment["anchor_start_byte"].as_u64().unwrap() as usize;
+        let end = comment["anchor_end_byte"].as_u64().unwrap() as usize;
+        let request = format!("{{\"start_byte\":{start},\"end_byte\":{end},\"text\":\"why\"}}");
+        let (code, output) = comment_add(source.as_bytes(), request.as_bytes());
+        assert_eq!(code, status::COMMENT_ERROR, "{output}");
+        assert_eq!(json(&(code, output))["error"], "comment_invalid_target");
+
+        // Edit the text: only the comment changes.
+        let request = serde_json::json!({"comment": comment, "text": "new words"}).to_string();
+        let (code, output) = comment_edit(source.as_bytes(), request.as_bytes());
+        assert_eq!(code, status::OK, "{output}");
+        let patch = json(&(code, output));
+        let (start, end) = (
+            patch["start_byte"].as_u64().unwrap() as usize,
+            patch["end_byte"].as_u64().unwrap() as usize,
+        );
+        let after = format!(
+            "{}{}{}",
+            &source[..start],
+            patch["replacement"].as_str().unwrap(),
+            &source[end..]
+        );
+        assert_eq!(
+            after,
+            "Second and %%>%%third word%%new words%% of this sentence"
+        );
+
+        // Remove: marker and comment go, the range stays.
+        let request = serde_json::json!({"comment": comment}).to_string();
+        let (code, output) = comment_remove(source.as_bytes(), request.as_bytes());
+        assert_eq!(code, status::OK, "{output}");
+        let patch = json(&(code, output));
+        let (start, end) = (
+            patch["start_byte"].as_u64().unwrap() as usize,
+            patch["end_byte"].as_u64().unwrap() as usize,
+        );
+        let after = format!(
+            "{}{}{}",
+            &source[..start],
+            patch["replacement"].as_str().unwrap(),
+            &source[end..]
+        );
+        assert_eq!(after, "Second and third word of this sentence");
     }
 }
 
