@@ -183,7 +183,7 @@ export function browserHost(
     },
     async listPaths() {
       return (await store.list())
-        .filter((path) => /\.(md|base|csv|canvas)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
+        .filter((path) => /\.(md|base|csv|canvas|excalidraw)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
         .sort();
     },
     async search(query) {
@@ -387,6 +387,31 @@ export function browserHost(
     },
     async planCanvasChanges(source, changes) {
       return core.planCanvasChanges(source, changes);
+    },
+    async readDrawing(path, source) {
+      return core.drawingRead(path, source);
+    },
+    async planDrawingSave(path, source, scene) {
+      return core.drawingSave(path, source, scene);
+    },
+    async createDrawing(path) {
+      // A blank drawing from the core, then the create the object path uses: the file must not exist.
+      const text = core.drawingNew(path, "");
+      const wanted = sameNameKey(path);
+      const clash = (await store.list()).find((other) => sameNameKey(other) === wanted);
+      if (clash !== undefined) {
+        throw clash === path
+          ? failed("exists", `${path} is already in this vault.`)
+          : failed("equivalent_exists", `${path} collides with ${clash}.`);
+      }
+      const bytes = new TextEncoder().encode(text);
+      try {
+        await store.writeIf(path, bytes, null);
+      } catch (error) {
+        throw failed("storage_failed", `The browser could not save the drawing. ${describe(error)}`);
+      }
+      onWrite();
+      return { path, source: text, revision: core.revision(bytes) };
     },
     async planTableCellEdit(source, unit, row, column, value) {
       return core.planTableCellEdit(source, unit.start, unit.end, row, column, value);

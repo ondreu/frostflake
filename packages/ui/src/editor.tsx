@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
@@ -14,7 +14,7 @@ import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
-import { DrawingView } from "./excalidraw-view";
+import { createDrawing, isDrawingPath } from "./drawing-model";
 import { Icon } from "./icons";
 import { InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
@@ -63,14 +63,17 @@ export type EditorProps = {
   onShare?: (open: (path: string) => void) => () => void;
 };
 
+// The drawing editor (and Excalidraw behind it) loads when a drawing opens.
+const DrawingEditor = lazy(() => import("./drawing-editor").then((module) => ({ default: module.DrawingEditor })));
+
 /** How many recently opened notes the sidebar lists. */
 const RECENT = 8;
 
 /** Paths the editor opens as notes; every other file opens as an attachment. */
-const NOTE_LIKE = /\.(md|csv|tsv|base|canvas)$/i;
+const NOTE_LIKE = /\.(md|csv|tsv|base|canvas|excalidraw)$/i;
 
 function noteName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.(md|csv|canvas)$/i, "");
+  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.(md|csv|canvas|excalidraw)$/i, "");
 }
 
 /** The folder crumbs and the name above a note or an attachment. */
@@ -95,7 +98,7 @@ function NoteCard({ note }: { note: Snapshot }) {
   const words = note.source.split(/\s+/).filter(Boolean).length;
   return (
     <section className="ctx-card" aria-label="Open note">
-      <p className="ctx-kicker">{folder} · {isCanvas(note.path) ? "Canvas" : isSheet(note.path) ? "Table" : "Note"}</p>
+      <p className="ctx-kicker">{folder} · {isCanvas(note.path) ? "Canvas" : isSheet(note.path) ? "Table" : isDrawingPath(note.path) ? "Drawing" : "Note"}</p>
       <h3>{noteName(note.path)}</h3>
       <p className="ctx-path">{note.path}</p>
       <p className="ctx-meta"><span>{words} words</span><span>rev {note.revision.slice(0, 7)}</span></p>
@@ -251,6 +254,21 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
     await loadNote(nextPath);
   }
 
+  /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
+  async function newDrawingIn(folder: string) {
+    setBusy(true);
+    try {
+      const created = await createDrawing(host, folder);
+      setFilesVersion((version) => version + 1);
+      await openPath(created.path);
+      setStatus("Drawing created.");
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function enqueueEdit() {
     if (!note || !selection || !canSave || queue.length >= 6) return;
     const { startByte, endByte } = byteRange(note.source, selection);
@@ -301,7 +319,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   const source = note ? visibleSource(note.source) : "";
   const selectedText = selection ? source.slice(selection.start, selection.end) : "";
   // An Excalidraw drawing (an `.excalidraw.md` note) is read-only here.
-  const drawing = !!note && /\.md$/i.test(note.path) && isDrawing(note.source);
+  const drawing = !!note && (isDrawingPath(note.path) || (/\.md$/i.test(note.path) && isDrawing(note.source)));
   // In Preview, a first H1 that repeats the file name is the title itself:
   // the separate page heading would show the same words twice.
   const titleInBody = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing
@@ -428,7 +446,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
             onTarget={(next) => { setGraphOn(false); setTasksOn(false); setInboxOn(false); setDailyOn(false); setBase(next); }} />
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
-            open={(next) => void openPath(next)} />
+            open={(next) => void openPath(next)}
+            newDrawing={host.createDrawing && canWrite ? (folder) => void newDrawingIn(folder) : undefined} />
           {recent.length > 0 && (
             <section aria-labelledby="recent-heading">
               <h2 id="recent-heading" className="cap">Recent</h2>
@@ -599,7 +618,12 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
             <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
           )}
-          {view === "preview" && drawing && <DrawingView key={note.path} source={note.source} />}
+          {view === "preview" && drawing && (
+            <Suspense fallback={<p className="instruction">Opening the drawing…</p>}>
+              <DrawingEditor key={note.path} host={host} note={note} canWrite={canWrite}
+                onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} />
+            </Suspense>
+          )}
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor}

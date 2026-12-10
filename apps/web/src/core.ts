@@ -33,6 +33,9 @@ type Exports = {
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_changes(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_drawing_read(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number): number;
+  pkm_drawing_save(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number, scenePtr: number, sceneLen: number): number;
+  pkm_drawing_new(pathPtr: number, pathLen: number, scenePtr: number, sceneLen: number): number;
   pkm_resolve_link(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_conflicts(ptr: number, len: number): number;
@@ -78,7 +81,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { DailySettings, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+import type { DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
 
 /** How the apps open a vault file: defined once in the shared UI (host.ts). */
 export type { FileKind };
@@ -145,6 +148,12 @@ export type Core = {
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
   /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
   planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
+  /** A drawing's form and scene (JSON text) from the file at `path`; throws `{kind, code, message}`. */
+  drawingRead(path: string, source: string): DrawingData;
+  /** One byte patch that saves `scene` into the drawing, or null when nothing changes; throws `{kind, code, message}`. */
+  drawingSave(path: string, source: string, scene: string): Patch | null;
+  /** The file text of a new drawing at `path` (an empty `scene` means a blank drawing); throws `{kind, code, message}`. */
+  drawingNew(path: string, scene: string): string;
   resolveLink(paths: string[], source: string, target: string): LinkTarget | null;
   /** The note graph over `notes`; throws `{message}`. */
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
@@ -460,6 +469,34 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.message ?? "The canvas could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    drawingRead(path, source) {
+      const inputs = [new TextEncoder().encode(path), new TextEncoder().encode(source)];
+      const status = withInputs(inputs, ([pp, pl, sp, sl]) => wasm.pkm_drawing_read(pp, pl, sp, sl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) {
+        throw { kind: "failed", code: output?.error ?? "invalid_request", message: output?.message ?? "The drawing could not be read." };
+      }
+      // The scene arrives as an object; hosts take it as JSON text.
+      return { kind: output.kind, compressed: output.compressed, scene: JSON.stringify(output.scene) } as DrawingData;
+    },
+    drawingSave(path, source, scene) {
+      const inputs = [new TextEncoder().encode(path), new TextEncoder().encode(source), new TextEncoder().encode(scene)];
+      const status = withInputs(inputs, ([pp, pl, sp, sl, cp, cl]) => wasm.pkm_drawing_save(pp, pl, sp, sl, cp, cl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) {
+        throw { kind: "failed", code: output?.error ?? "invalid_request", message: output?.message ?? "The drawing could not be saved." };
+      }
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    drawingNew(path, scene) {
+      const inputs = [new TextEncoder().encode(path), new TextEncoder().encode(scene)];
+      const status = withInputs(inputs, ([pp, pl, sp, sl]) => wasm.pkm_drawing_new(pp, pl, sp, sl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) {
+        throw { kind: "failed", code: output?.error ?? "invalid_request", message: output?.message ?? "The drawing could not be created." };
+      }
+      return output.text as string;
     },
     fileKind(path, head) {
       const inputs = [new TextEncoder().encode(path), head];

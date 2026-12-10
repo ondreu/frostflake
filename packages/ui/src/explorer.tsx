@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, type FolderEntry, type NoteHost, type ObjectType } from "./host";
 import { Icon, iconFor } from "./icons";
+import { drawingName } from "./drawing-model";
+import { useSettings } from "./settings";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -18,14 +20,17 @@ function ancestors(path: string): string[] {
   return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
-export function Explorer({ host, current, open, refresh = 0, disabled }: {
+export function Explorer({ host, current, open, refresh = 0, disabled, newDrawing }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
   /** Changes when files may have been added, moved, or removed. */
   refresh?: number;
   disabled?: boolean;
+  /** Creates a drawing in a folder ("" is the root); shown only when the app can write drawings. */
+  newDrawing?: (folder: string) => void;
 }) {
+  const { settings } = useSettings();
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
 
@@ -90,13 +95,20 @@ export function Explorer({ host, current, open, refresh = 0, disabled }: {
               <span className="twist" aria-hidden="true"><Icon name="chevron" /></span>
               <Icon name="folder" /><span>{entry.name}</span>
             </button>
+            {newDrawing && expanded.has(entry.path) && (
+              <button type="button" className="ghost drawing-new-here" style={{ marginLeft: depth * 14 + 22 }}
+                disabled={disabled} onClick={() => newDrawing(entry.path)}>
+                New drawing here
+              </button>
+            )}
             {expanded.has(entry.path) && render(entry.path, depth + 1)}
           </li>
         ) : (
           <li key={entry.path}>
             <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path}
               disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }} onClick={() => open(entry.path)}>
-              <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table" : entry.kind === "canvas" ? "canvas" : "file"} /><span>{entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
+              <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table" : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing" : "file"} />
+              <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
             </button>
           </li>
         ))}
@@ -111,7 +123,16 @@ export function Explorer({ host, current, open, refresh = 0, disabled }: {
   }
 
   return (
-    <nav aria-label="Files">{render("", 0)}</nav>
+    <>
+      {newDrawing && (
+        <div className="explorer-actions">
+          <button type="button" className="ghost" disabled={disabled} onClick={() => newDrawing(settings.excalidrawFolder)}>
+            <Icon name="drawing" /><span>New drawing</span>
+          </button>
+        </div>
+      )}
+      <nav aria-label="Files">{render("", 0)}</nav>
+    </>
   );
 }
 
@@ -162,7 +183,7 @@ function ObjectsList({ host, types, current, open, refresh }: {
  * yet: shown as a disabled placeholder), and Objects (the types, when the
  * host has them). The chosen segment is kept on this device.
  */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -170,6 +191,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
   disabled?: boolean;
   /** The vault's object types, or null when the host has none. */
   objects: ObjectType[] | null;
+  /** Creates a drawing in a folder; absent when the host cannot create drawings. */
+  newDrawing?: (folder: string) => void;
 }) {
   const [stored, setMode] = useState<ExplorerMode>(loadMode);
   const mode = stored === "objects" && objects ? "objects" : "files";
@@ -188,7 +211,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
         </div>
       </div>
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} />
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} newDrawing={newDrawing} />
         : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
     </section>
   );

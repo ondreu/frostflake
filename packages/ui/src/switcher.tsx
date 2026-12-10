@@ -100,7 +100,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: 
               <li key={path} id={`switch-${at}`} role="option" aria-selected={item === chosen} title={path}
                 onMouseMove={() => setActive(at)} onClick={() => run(item)}>
                 <Icon name={kindIcon(path)} />
-                <span className="switcher-name">{path.slice(slash + 1).replace(/\.(md|csv|base|canvas)$/i, "")}</span>
+                <span className="switcher-name">{path.slice(slash + 1).replace(/\.excalidraw\.md$|\.(md|csv|base|canvas|excalidraw)$/i, "")}</span>
                 {slash > 0 && <span className="switcher-folder">{path.slice(0, slash)}</span>}
               </li>
             );

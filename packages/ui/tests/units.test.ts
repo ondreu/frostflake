@@ -292,16 +292,15 @@ test("a canvas file is read into nodes and edges, skipping what cannot be drawn"
   assert.match(quiet.problems.join(" "), /no text.*background image of the group G.*“triangle”.*share the id e/s);
 });
 
-/** A synthetic Obsidian Excalidraw note; its drawing was packed with LZ-String 1.5.0. */
+/** A synthetic Obsidian Excalidraw note (its packed block is the core's to unpack) and its scene JSON. */
 const DRAWING_NOTE = (await import("node:fs")).readFileSync(new URL("./fixtures/Pump.excalidraw.md", import.meta.url), "utf8");
+const DRAWING_SCENE = (await import("node:fs")).readFileSync(new URL("./fixtures/pump-scene.json", import.meta.url), "utf8");
 
-test("an Excalidraw note is unpacked and read; what is not drawn is named", async () => {
-  const { isDrawing, drawingJson, parseDrawing, drawingBounds, decompressFromBase64 } = await import("../src/excalidraw.ts");
+test("an Excalidraw scene is read for the preview; what is not drawn is named", async () => {
+  const { isDrawing, parseDrawing, drawingBounds } = await import("../src/excalidraw.ts");
   assert.equal(isDrawing(DRAWING_NOTE), true);
   assert.equal(isDrawing("# Plain\n\nexcalidraw-plugin: no front matter\n"), false);
-  const found = drawingJson(DRAWING_NOTE);
-  assert.ok("json" in found);
-  const drawing = parseDrawing(found.json);
+  const drawing = parseDrawing(DRAWING_SCENE);
   assert.deepEqual(drawing.elements.map((element) => `${element.type}:${element.id}`),
     ["rectangle:box", "text:label", "ellipse:oval", "arrow:arrow", "text:note"]);
   const [box, label, oval, arrow, note] = drawing.elements;
@@ -314,10 +313,7 @@ test("an Excalidraw note is unpacked and read; what is not drawn is named", asyn
   assert.equal(drawing.background, "#ffffff");
   assert.deepEqual(drawing.problems, ["The hand-drawn look is drawn with clean lines.", "Images are not shown."]);
   assert.deepEqual(drawingBounds(drawing.elements), { x: 0, y: 0, width: 460, height: 170 });
-  // A plain json block, a missing block, and damaged data, in words.
-  assert.deepEqual(drawingJson("## Drawing\n```json\n{\"elements\":[]}\n```\n"), { json: "{\"elements\":[]}" });
-  assert.match((drawingJson("# Excalidraw Data\n") as { error: string }).error, /no drawing data/);
-  assert.match((drawingJson("## Drawing\n```compressed-json\n!!!\n```\n") as { error: string }).error, /could not be unpacked/);
+  // Damaged or empty scene data, in words.
   assert.throws(() => parseDrawing("{}"), /no elements/);
-  assert.equal(decompressFromBase64(""), "");
+  assert.throws(() => parseDrawing("{not json"), /not valid JSON/);
 });

@@ -18,6 +18,7 @@ const paths = {
   chevron: "M9 6l6 6-6 6",
   table: "M4 5h16v14H4z M4 10h16 M4 15h16 M10 5v14",
   canvas: "M3 4h7v6H3z M14 14h7v6h-7z M10 7h4a3 3 0 0 1 3 3v4",
+  drawing: "M4 20l1-4L15 5l3 3L8 19z M13 7l3 3 M4 20h4",
   graph: "M6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M18 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M10 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M7 16.3l2.3-8.5 M11.8 7l4.4 2 M7.7 17l8.6-6",
   inbox: "M3 12h5l2 3h4l2-3h5 M5 5h14l2 7v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5l2-7Z",
   tasks: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M8 12l3 3 5-6",
