@@ -782,7 +782,8 @@ syncs): `sync_obsidian`, `sync_obsidian_plugins` and `sync_trash` (all default
 brings back excluded paths. Settings → Sync writes it. Turning a toggle off
 leaves already-synced files where they are; it does not delete them on other
 devices. A device applies a changed config on its next sync round, after it has
-pulled that file.
+pulled that file. A path brought back with `include` needs a fresh edit to start
+syncing: versions received while it was excluded are not replayed.
 
 ## Size limit
 

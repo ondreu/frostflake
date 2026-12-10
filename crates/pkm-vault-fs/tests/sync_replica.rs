@@ -111,8 +111,12 @@ fn whole_file_operations_check_revisions_and_preserve_other_bytes() {
         fs::read_to_string(vault_path.join("Research/Pumps/Valves.md")).unwrap(),
         "# Valves\n"
     );
-    assert!(vault.sync_write(".obsidian/x.md", b"x", None).is_err());
-    assert!(vault.sync_write("Daily/.hidden.png", b"x", None).is_err());
+    assert!(vault
+        .sync_write(".obsidian/workspace.json", b"x", None)
+        .is_err());
+    assert!(vault.sync_write("Daily/draft.tmp", b"x", None).is_err());
+    // Hidden paths the rule allows sync like any other file.
+    assert!(vault.sync_write(".obsidian/app.json", b"x", None).is_ok());
 
     // Rename checks the revision and never replaces the destination.
     assert!(

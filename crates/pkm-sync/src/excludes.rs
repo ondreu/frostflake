@@ -105,7 +105,9 @@ impl SyncRules {
         let obsidian_folder = key == ".obsidian" || key.starts_with(".obsidian/");
         if !self.settings.sync_obsidian && obsidian_folder {
             let keep_plugins = self.settings.sync_obsidian_plugins
-                && (key == ".obsidian" || key.starts_with(&format!("{plugins}/")));
+                && (key == ".obsidian"
+                    || key == plugins
+                    || key.starts_with(&format!("{plugins}/")));
             if !keep_plugins {
                 return true;
             }
@@ -222,6 +224,10 @@ mod tests {
         );
         // Plugins keep syncing on their own toggle.
         assert!(syncable(".obsidian/plugins/p/main.js", &rules));
+        assert!(
+            syncable(".obsidian/plugins", &rules),
+            "folder stays walkable"
+        );
 
         let rules = SyncRules::new(SyncSettings {
             sync_obsidian_plugins: false,
@@ -274,5 +280,14 @@ mod tests {
                 .settings()
                 .sync_trash
         );
+    }
+
+    #[test]
+    fn settings_json_keeps_plugins_when_obsidian_is_off() {
+        let bytes = br#"{"sync_obsidian": false, "sync_obsidian_plugins": true, "sync_trash": false, "exclude": ["Private/"], "include": []}"#;
+        let rules = SyncRules::new(SyncSettings::parse(Some(bytes)));
+        assert!(syncable(".obsidian/plugins/demo/main.js", &rules));
+        assert!(!syncable(".obsidian/app.json", &rules));
+        assert!(!syncable("Private/secret.md", &rules));
     }
 }
