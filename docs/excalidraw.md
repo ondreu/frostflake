@@ -127,6 +127,50 @@ saved in their own indentation. New files use two spaces.
 - On the phone the drawing fills the screen, with touch drawing on the
   canvas.
 
+## MCP tools
+
+Agents draw through `crates/pkm-mcp`, with the same core as the app.
+
+- **`read_drawing`** `{ path }` (read-only, always offered) returns
+  `{ path, revision, kind, compressed, background, elements, element_count }`.
+  `elements` is a compact list, not the raw scene. Each entry has `id`,
+  `type`, `x`, `y`, `width`, and `height`; `stroke_color` and
+  `background_color`; `text` (a shape's label, or a text element's text);
+  `container` (the shape a label belongs to); `start`, `end`, and `points` for
+  arrows and lines; and `arrows` (the arrows bound to a shape). Deleted
+  elements are left out.
+- **`create_drawing`** `{ path, elements, batch_id?, now?, dry_run? }` writes
+  a new `.excalidraw.md` (or `.excalidraw`) file in the plugin's saved shape.
+  A taken path is refused (`exists`, `equivalent_exists`) and never
+  overwritten.
+- **`edit_drawing`** `{ path, expected_revision, ops, batch_id?, now?, reason?, dry_run? }`
+  applies `add` (`element`), `update` (`id` and the fields to change), and
+  `delete` (`id`) in order; later operations see earlier ones. A stale
+  revision returns `conflict` with `current_revision`. An edit that changes
+  nothing returns `changed: false` and writes nothing. A resend of an applied
+  edit (same `batch_id` and inputs) returns its result again with
+  `replayed: true`.
+
+Element input is kept simple. `type` is one of rectangle, ellipse, diamond,
+text, arrow, or line, and placement is `x`, `y`, `width`, and `height`.
+Optional fields are `stroke_color` and `background_color` (CSS colors),
+`font_size`, and `text`; on a shape, `text` becomes a centered, bound label.
+An arrow or line takes `start` and `end` (element ids, bound so the arrow
+follows the shapes when they move or are deleted) or `points`. `id` is
+optional on add. The core fills in every field the plugin needs (see
+Compatibility rules). New ids, seeds, and timestamps come from `batch_id` and
+`now`, so a resent batch plans the same bytes.
+
+Both write tools go through the shared batch write path, like `capture` and
+`create_object`: they need `--allow-write` and a batch journal (without
+either the tools are not offered, and calling one returns `read_only` or
+`batch_unavailable`); write scopes apply (`out_of_scope`); every write is
+audited; `dry_run` returns the batch preview; and the batch journal replays
+a resend. Errors come back by code: `not_a_drawing`, `missing_drawing`,
+`decompress_failed`, `invalid_json`, `invalid_scene`, `element_not_found`,
+`duplicate_id`, `invalid_value`, `note_not_found`, `conflict`,
+`idempotency_key_reuse`, and `unportable_path`.
+
 ## Limits
 
 - Edits typed into the `## Text Elements` lines in Obsidian's Markdown view
@@ -144,3 +188,5 @@ saved in their own indentation. New files use two spaces.
   opens. The bundled fonts add about 0.5 MB to the build. Excalidraw's CJK
   font (Xiaolai, 13 MB) is not shipped, so Chinese, Japanese, and Korean text
   in a drawing uses the system's fonts.
+- The `tools/list` reply grows by about 10 KB with the two write tools'
+  element schemas.
