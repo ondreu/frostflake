@@ -951,7 +951,7 @@ async function scenario(kind, url, workspace) {
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
     [DAILY, "Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Drawings/Agent.excalidraw.md", "Inbox/Already handled.md",
-      "Research/Café sources.md", "Inbox/Decomposed accents.md", "Drawings/Drawing embeds.md", "Inbox/Mobile capture.md",
+      "Research/Café sources.md", "Subfolder/Call Ada.md", "Inbox/Decomposed accents.md", "Drawings/Drawing embeds.md", "Inbox/Mobile capture.md",
       "Archive/Old survey.md", "Templates/Person.md", "Drawings/Pump.excalidraw.md", TASKS]);
   assert.deepEqual(await grid.locator("thead th").allTextContents(),
     ["Name", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "processed", "updated"]);

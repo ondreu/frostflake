@@ -252,8 +252,8 @@ try {
   // Subfolder/), and the three Markdown drawings (Pump, Agent, Drawing embeds).
   await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 8");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
-    [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Inbox/Decomposed accents.md",
-      "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md", "Subfolder/Call Ada.md"]);
+    [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Subfolder/Call Ada.md", "Inbox/Decomposed accents.md",
+      "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
   const { ok: saved } = await window.invoke("query_base", { base: null, view: 0, nowMs: Date.now(), utcOffsetMinutes: 0 });
   assert.equal(saved.total, 8);
   assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "status", "updated"]);
