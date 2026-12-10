@@ -433,7 +433,13 @@ class NoteController {
         this.updateMenu();
       },
       onSelectionUpdate: () => { this.updateMenu(); },
-      onBlur: () => { this.closeMenu(); void this.flush(); },
+      onBlur: ({ event }) => {
+        // A touch tap may focus a menu button; that must not dismiss the card
+        // before its click handler picks the item.
+        const next = event.relatedTarget as Element | null;
+        if (!next?.closest(".slash-menu")) this.closeMenu();
+        void this.flush();
+      },
     });
   }
 
