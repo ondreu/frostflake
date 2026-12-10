@@ -334,7 +334,7 @@ jobs:
           key, not a release key. These builds are not for real notes yet.
           Asset names carry the seven-character commit.
           EOF
-          echo "tag=$TAG" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
           cat notes.md
       - name: Replace the ${{ needs.decide.outputs.tag }} release and tag
         env:
