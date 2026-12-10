@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [] };
 
 class Mcp {
   constructor(vault) {
@@ -299,6 +299,65 @@ async function markdownStructure(page) {
       if (c.task) assert.equal(units[at].task, true, `${c.name} at ${position}: task box`);
     }
   }
+}
+
+// Slash menu: the query is replaced by exactly the item's Markdown through the
+// normal save path, including a chosen code language. Escape keeps the text.
+async function slashStart(page) {
+  await putExternal(page, STRUCTURE, encode(STRUCTURE_BASE));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, STRUCTURE, "preview");
+  const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
+  await para.click();
+  await caretToEnd(para);
+  for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+End");
+}
+
+async function slashInsert(page, query, expected, language) {
+  await slashStart(page);
+  await page.keyboard.type(query);
+  const card = page.locator('[data-slash-kind="items"]');
+  await card.waitFor();
+  const shown = await card.locator(".slash-item").evaluateAll((nodes) => nodes.map((node) => node.dataset.slashId));
+  assert.ok(shown.length >= 1, `the query ${query} offers items`);
+  if (query === "/task") {
+    const shots = join(root, "test-results", "web-spike");
+    await mkdir(shots, { recursive: true });
+    await card.screenshot({ path: join(shots, "slash-desktop.png") });
+  }
+  await page.keyboard.press("Enter");
+  if (language) {
+    const picker = page.locator('[data-slash-kind="languages"]');
+    await picker.waitFor();
+    await page.keyboard.type(language);
+    assert.ok((await picker.locator(".slash-item").allTextContents()).some((text) => text.includes(language)));
+    await page.keyboard.press("Enter");
+  }
+  await waitForBytes(page, STRUCTURE, encode(expected));
+  const actual = (await bytesOf(page, STRUCTURE)).toString("utf8");
+  report.slash.push({ query, language: language ?? null, offered: shown, bytes: actual });
+  return actual;
+}
+
+async function bytesOf(page, path) {
+  return Buffer.from(await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.read(path)).bytes), path));
+}
+
+async function slashMenu(page) {
+  const task = await slashInsert(page, "/task", "- [ ] \n");
+  assert.equal(task, "- [ ] \n", "task replaces the whole /query, leaving the note's line ending");
+  const code = await slashInsert(page, "/code", "```rust\n\n```\n", "rust");
+  assert.equal(code, "```rust\n\n```\n", "the chosen language is written after the backticks");
+  await slashStart(page);
+  await page.keyboard.type("/draft");
+  await page.locator('[data-slash-kind="items"]').waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".slash-menu").count(), 0, "Escape closes the card");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, STRUCTURE, encode("/draft\n"));
+  report.slash.push({ query: "/draft", escape: true, bytes: "/draft\n" });
 }
 
 // Enter inside a marked run closes the mark before the break and reopens it
@@ -1761,6 +1820,7 @@ async function scenario(kind, url, workspace) {
   });
   assert.deepEqual(missing, ["rejected", "rejected"]);
   await markdownStructure(page);
+  await slashMenu(page);
   await enterInsideMark(page);
   await pendingTypedDuringSave(page);
   await page.waitForTimeout(200);
