@@ -479,6 +479,26 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(Object.keys(stored), Object.keys(fixture).sort());
   for (const [path, text] of Object.entries(fixture)) assert.equal(sha256(stored[path]), sha256(encode(text)), path);
 
+  // Settings → Sync: a toggle writes the vault config, byte for byte.
+  await page.getByRole("button", { name: "Settings" }).click();
+  const syncSettings = page.getByRole("dialog", { name: "Settings" });
+  await syncSettings.getByRole("button", { name: "Sync", exact: true }).click();
+  const trash = syncSettings.getByRole("switch", { name: "Sync trash" });
+  assert.equal(await trash.getAttribute("aria-checked"), "true", "the missing config shows the default");
+  await trash.click();
+  const configBytes = await page.waitForFunction(() => {
+    const bytes = window.pkmSpike.store.readBytes(".frostflake/sync.json");
+    return Promise.resolve(bytes).then((found) => found && found.length === 26 ? Array.from(found) : false);
+  }).then(() => exportStore(page)).then((files) => files[".frostflake/sync.json"]);
+  assert.deepEqual(configBytes, encode('{\n  "sync_trash": false\n}\n'));
+  report.sync_config = {
+    path: ".frostflake/sync.json",
+    text: configBytes.toString("utf8"),
+    bytes: Array.from(configBytes),
+  };
+  await page.keyboard.press("Escape");
+  await syncSettings.waitFor({ state: "detached" });
+
   // The same bytes give the same revision in Node, in WASM and through MCP.
   for (const [path, text] of Object.entries(fixture)) {
     await mkdir(dirname(join(vault, path)), { recursive: true });

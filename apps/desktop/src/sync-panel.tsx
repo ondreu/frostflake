@@ -4,6 +4,7 @@ import { ConflictReview, conflictStore, reviewLabel, useConflicts } from "../../
 import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui/src/device-map";
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
+import { SyncRules } from "../../../packages/ui/src/sync-rules";
 import {
   AddDevice, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup,
 } from "../../../packages/ui/src/sync-setup";
@@ -169,6 +170,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
   if (mesh && !server) {
     return (
       <div className="sync-settings-view">
+        <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
         <p className="sync-summary" role="status" data-state={mesh.state}>{meshSummary(mesh).label}</p>
         {mesh.state === "error" && (
           <p className="sync-warning">
@@ -192,6 +194,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
   if (!status && server) {
     return (
       <div className="sync-settings-view">
+        <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
         {error && <p className="sync-warning">{error}</p>}
         <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} />
         <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />
@@ -203,6 +206,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
   }
   return (
     <div className="sync-settings-view">
+        <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
       <p className="sync-summary" role="status" data-state={status.state}>{syncSummary(status)}</p>
       <dl className="sync-details">
         <dt>This device</dt><dd>{status.device}</dd>

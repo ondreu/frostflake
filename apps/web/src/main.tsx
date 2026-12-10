@@ -7,6 +7,7 @@ import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { ServerAddDevice, ServerDevices, SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
+import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { Welcome } from "../../../packages/ui/src/welcome.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -193,6 +194,7 @@ function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePref
   }
   return (
     <div className="sync-settings-view">
+        <SyncRules host={host} onSaved={refreshFiles} />
       {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
       {status || syncStore.sync() ? (
         <>

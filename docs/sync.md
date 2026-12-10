@@ -785,6 +785,17 @@ devices. A device applies a changed config on its next sync round, after it has
 pulled that file. A path brought back with `include` needs a fresh edit to start
 syncing: versions received while it was excluded are not replayed.
 
+### Settings → Sync
+
+The Sync page shows three switches, "Sync Obsidian settings", "Sync Obsidian
+plugins" and "Sync trash", all on by default, followed by two editable lists:
+extra exclude patterns and extra include patterns, one vault path or glob per
+line. The page reads the vault's `.frostflake/sync.json`; a missing file shows
+the defaults, and the first change creates it. Keys this app does not know are
+kept when the file is written. Hosts may only write paths under `.frostflake/`;
+the write goes through the shared core's staged, revision-checked write, so a
+config changed by another device is reported instead of overwritten.
+
 ## Size limit
 
 Added on December 6. Each device has a size limit for the files it sends,

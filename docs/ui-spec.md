@@ -238,7 +238,8 @@ generation, and errors — is in [objects.md](objects.md).
 ### Settings
 
 Categories: Appearance, Editor, Vault, Objects, Inbox, Tasks, Daily notes,
-Sync & devices (with the device graph), Agents, Keyboard, About.
+Sync & devices (with the device graph and the vault's sync toggles and extra
+exclude/include patterns), Agents, Keyboard, About.
 
 ## Mobile
 

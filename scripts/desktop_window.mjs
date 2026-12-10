@@ -520,6 +520,28 @@ try {
   delete afterTyped[meetingPath];
   assert.deepEqual(afterTyped, moved, "a typed create changes no other file");
 
+  // Settings → Sync: a toggle writes the vault config through the core.
+  await mover.click(await mover.button("Settings"));
+  await mover.until("return document.querySelector('dialog.settings[open]') !== null");
+  await mover.click(await mover.find("xpath",
+    "//dialog[contains(@class,'settings')]//button[normalize-space()='Sync']"));
+  const trashToggle = await mover.find("xpath", "//button[@role='switch' and @aria-label='Sync trash']");
+  assert.equal(await mover.run("return arguments[0].getAttribute('aria-checked')", { [ELEMENT]: trashToggle }), "true");
+  await mover.click(trashToggle);
+  let configText = null;
+  for (let attempt = 0; attempt < 50 && configText === null; attempt++) {
+    const read = await mover.invoke("read_text", { path: ".frostflake/sync.json" });
+    if (read.ok !== undefined) configText = read.ok;
+    else await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(configText, '{\n  "sync_trash": false\n}\n', "the config is written byte for byte");
+  assert.deepEqual(await readFile(join(moveVault, ".frostflake/sync.json")), encode(configText));
+  const afterConfig = await files(moveVault);
+  assert.equal(afterConfig[".frostflake/sync.json"], sha256(encode(configText)));
+  delete afterConfig[".frostflake/sync.json"];
+  delete afterConfig[meetingPath];
+  assert.deepEqual(afterConfig, moved, "a settings change touches no note");
+
   // Daily: opening it from the sidebar creates today's note in the vault through
   // the core's `daily_note` command, once; previous / Today / next move between
   // days (the day before is created when it is opened); the outliner lists the
@@ -685,6 +707,7 @@ try {
   console.log(JSON.stringify({
     objects: { type: personType.name, note: ada, base: "Person.base" },
     moved_link_updates: planned,
+    sync_config: configText,
     typed_note: meetingPath,
     daily_revision: sha256(encode(daily)),
     unchanged_files: Object.keys(original).filter((path) => finalFiles[path] === original[path]).length,
