@@ -1830,19 +1830,18 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let base = vault.read_note(NAME)?;
-        let mut options = StdOptions::new();
-        options.write(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            const FILE_SHARE_ALL: u32 = 1 | 2 | 4;
-            options.share_mode(FILE_SHARE_ALL);
-        }
-        let mut external = options.open(fixture.vault.join(NAME))?;
         let late = vault
             .edit_note_with_receipt(NAME, base.revision(), 0..base.source().len(), PROPOSED)?
             .recovery_id
             .unwrap();
+        // On NTFS, MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH) refuses to
+        // replace the note while a handle holds it, even with
+        // FILE_SHARE_DELETE, so the old handle cannot span the save. The
+        // record's `exchange.md` is the same displaced file object on both
+        // platforms; writing through it gives the review the late write.
+        let mut external = StdOptions::new()
+            .write(true)
+            .open(fixture.state.join(&late).join(EXCHANGE))?;
         external.set_len(0)?;
         external.write_all(EXTERNAL.as_bytes())?;
         external.sync_all()?;
