@@ -37,8 +37,8 @@ export type AttachmentSource = {
 };
 
 /**
- * The daily-notes settings until Settings can change them: one note per day
- * in `Daily/`, no template, no carry-over.
+ * The daily-notes settings when the caller passes none: one note per day in
+ * `Daily/`, no template, no carry-over.
  */
 const DEFAULT_DAILY: DailySettings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false };
 
@@ -442,8 +442,8 @@ export function browserHost(
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
     },
-    async dailyNote(date) {
-      const settings = DEFAULT_DAILY;
+    async dailyNote(date, chosen) {
+      const settings = chosen ?? DEFAULT_DAILY;
       const shape = (error: unknown): CommandError => {
         const shaped = error as { code?: string; message?: string } | null;
         return failed(shaped?.code ?? "daily_failed", shaped?.message ?? describe(error));
@@ -515,8 +515,8 @@ export function browserHost(
       onWrite();
       return { path: plan.path, created: true };
     },
-    async listDailyNotes(cursor, limit = 100) {
-      const settings = DEFAULT_DAILY;
+    async listDailyNotes(cursor, limit = 100, chosen) {
+      const settings = chosen ?? DEFAULT_DAILY;
       const paths = (await store.list()).filter((stored) =>
         /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
       const notes = core.dailyDates(settings, paths).sort((a, b) => (a.date === b.date

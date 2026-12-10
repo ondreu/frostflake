@@ -81,12 +81,12 @@ export const tauriHost: NoteHost = {
     return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null } satisfies SearchPage;
   },
   graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
-  async dailyNote(date) {
-    return invoke<DailyNote>("daily_note", { date });
+  async dailyNote(date, settings) {
+    return invoke<DailyNote>("daily_note", { date, settings: settings ?? null });
   },
-  async listDailyNotes(cursor, limit) {
+  async listDailyNotes(cursor, limit, settings) {
     const page = await invoke<{ notes: DailyNotePage["notes"]; next?: string | null }>(
-      "list_daily_notes", { cursor: cursor ?? null, limit: limit ?? null });
+      "list_daily_notes", { cursor: cursor ?? null, limit: limit ?? null, settings: settings ?? null });
     return page.next ? { notes: page.notes, next: page.next } : { notes: page.notes };
   },
   objectTypes: () => invoke<ObjectTypes>("object_types"),
