@@ -87,11 +87,15 @@ syntax and counts, likely object types, and `.base` paths that an existing
 vault already uses, plus the files it read and skipped. It never writes, so a
 host can offer Tasks and Daily as one confirmation in a vault it did not create.
 The write tools share one batch path with preview and audit:
-`edit_note`, `apply_batch` (with `preview_batch`), `create_note`, `capture`, and
-`rename_tag`. `capture` drops a note into the inbox folder (`Inbox` by
-default) with `inbox: <source>`, `created` in UTC, and optional tags, and
-appends ` 2` to a name that is taken; it needs `--allow-write` and batch
-state, like the other batch writers.
+`edit_note`, `apply_batch` (with `preview_batch`), `create_note`, `capture`,
+`add_task`, and `rename_tag`. `task_filter` reads the vault's global task
+filter (`.frostflake/tasks.json`, `#task` by default, empty for every
+checkbox); `list_tasks` uses it when `global_filter` is omitted. `add_task`
+appends a task line to today's daily note, creating the note through the
+daily-notes path when it is missing, and adds the filter tag. `capture` drops
+a note into the inbox folder (`Inbox` by default) with `inbox: <source>`,
+`created` in UTC, and optional tags, and appends ` 2` to a name that is taken;
+it needs `--allow-write` and batch state, like the other batch writers.
 
 ## Caddy
 

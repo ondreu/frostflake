@@ -19,8 +19,9 @@ use pkm_mesh_native::{
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, Citation,
-    CitationResult, ConflictCopy, Conventions, ListKind, ListPage, NoteTypes, RecoveryReport,
-    RecoverySummary, Resolution, ResolveReceipt, SearchPage, TagTree, TaskHit, TaskQuery,
+    AddTaskReceipt, CitationResult, ConflictCopy, Conventions, ListKind, ListPage, NoteTypes,
+    RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage, TagTree, TaskHit,
+    TaskQuery,
     TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
@@ -1299,6 +1300,41 @@ async fn list_tasks(
     .await
 }
 
+/// The vault's global task filter, from `.frostflake/tasks.json` or `#task`.
+#[tauri::command]
+async fn task_filter(session: tauri::State<'_, Session>) -> Result<String, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.task_filter()).await
+}
+
+/// What `add_task` takes: its text and an optional vault-relative note path.
+#[derive(serde::Deserialize)]
+struct AddTaskRequest {
+    text: String,
+    target: Option<String>,
+}
+
+/// Appends a task to today's daily note (or `target`) through the shared
+/// write path, creating the daily note when it is missing.
+#[tauri::command]
+async fn add_task(
+    session: tauri::State<'_, Session>,
+    request: AddTaskRequest,
+) -> Result<AddTaskReceipt, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let writable = session.allow_write;
+    let result = vault_task(move || {
+        vault.add_task(&request.text, request.target.as_deref(), None, writable)
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// Plans a task edit as one byte patch on the task line (JSON, or `null`
 /// for no change); the caller writes it with `edit_note`. Errors are
 /// `task_edit_json`'s codes.
@@ -1922,6 +1958,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_properties,
         plan_property_edit,
         plan_task_edit,
+        task_filter,
+        add_task,
         list_tasks,
         sheet_grid,
         plan_cell_edit,

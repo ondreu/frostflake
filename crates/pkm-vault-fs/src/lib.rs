@@ -94,7 +94,10 @@ pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
 };
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
-pub use tasks::{MAX_TASK_LIMIT, TaskHit, TaskPage, TaskQuery, TaskStateFilter};
+pub use tasks::{
+    AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, TASKS_SETTINGS_PATH, TaskHit, TaskPage,
+    TaskQuery, TaskStateFilter,
+};
 pub use typed::{
     NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir, default_profile_path, find_profile,
     profile_hash, read_profile, resolve_now, time_zone_of,
@@ -186,6 +189,10 @@ pub enum VaultError {
         /// name the property, its declared kind, and the given value.
         detail: Option<PropertyKindMismatch>,
     },
+    /// The vault's `.frostflake/tasks.json` is not valid task settings.
+    InvalidTaskSettings(String),
+    /// The text of a task must fit on one non-empty line.
+    InvalidTaskText(String),
     /// A `.base` file that cannot be read as a base; the message is in words.
     InvalidBase(String),
     /// A `.csv` file that cannot be read as a sheet, or a cell outside it;
@@ -287,6 +294,9 @@ impl fmt::Display for VaultError {
                 "the note at this path shares almost no text with the copy, so it may be a \
                  different note; nothing was written",
             ),
+            Self::InvalidTaskSettings(message) | Self::InvalidTaskText(message) => {
+                formatter.write_str(message)
+            }
             Self::InvalidBase(message) | Self::InvalidSheet(message) => {
                 formatter.write_str(message)
             }
@@ -348,6 +358,8 @@ impl VaultError {
             Self::Daily(error) => error.code(),
             Self::DailyRejected(_) => "daily_refused",
             Self::Object { code, .. } => code,
+            Self::InvalidTaskSettings(_) => "invalid_task_settings",
+            Self::InvalidTaskText(_) => "invalid_task_text",
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",
             Self::TooLarge { .. } => "too_large",

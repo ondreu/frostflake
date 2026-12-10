@@ -9,6 +9,7 @@ pub mod portable;
 pub mod sheet;
 pub mod table;
 pub mod table_recalc;
+pub mod tasks;
 pub mod transaction;
 
 pub use file_kind::{FileKind, SNIFF_LEN, classify, classify_name};

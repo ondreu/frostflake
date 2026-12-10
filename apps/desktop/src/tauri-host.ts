@@ -226,6 +226,9 @@ export const tauriHost: NoteHost = {
       };
     });
   },
+  taskFilter: () => invoke<string>("task_filter"),
+  addTask: (text, target) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
+    "add_task", { request: { text, target: target ?? null } }),
   async planTaskEdit(source, task, edit) {
     let json: string;
     try {

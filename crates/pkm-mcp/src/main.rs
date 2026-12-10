@@ -419,9 +419,22 @@ enum TaskStateInput {
     Any,
 }
 
-/// The omitted-argument default for `ListTasks::global_filter`.
+#[derive(Deserialize, JsonSchema)]
+struct AddTask {
+    /// The task text, one line; the global filter tag is added by the core.
+    text: String,
+    /// Vault-relative note path; omit for today's daily note, created when
+    /// missing through the daily-notes path.
+    target: Option<String>,
+    /// Local time as RFC 3339 with a UTC offset, for today's date in tests.
+    now: Option<String>,
+}
+
+/// The omitted-argument default for `ListTasks::global_filter`: `None` means
+/// "not given", so `list_tasks` reads the vault's own setting. An explicit
+/// null arrives as `Some(None)` and lists every checkbox.
 fn default_global_filter() -> Option<Option<String>> {
-    Some(Some("#task".to_owned()))
+    None
 }
 
 /// Reads a present `global_filter` argument, keeping an explicit null
@@ -707,6 +720,7 @@ impl Server {
             tool_router.remove_route("apply_batch");
             tool_router.remove_route("create_note");
             tool_router.remove_route("capture");
+            tool_router.remove_route("add_task");
             tool_router.remove_route("create_object");
             tool_router.remove_route("create_drawing");
             tool_router.remove_route("edit_drawing");
@@ -938,7 +952,7 @@ impl Server {
     }
 
     #[tool(
-        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. A checkbox is a task when its line carries the global filter tag (global_filter, default \"#task\", matched exactly; null makes every checkbox a task). Each task has its note path and revision, line, byte range, status (open, in_progress, done, cancelled, or the custom mark), display text (inline fields and the global filter tag removed), due, scheduled, start, created, completion, priority, repeat, and line tags without the global filter tag. Dates and priority come from Dataview fields ([due:: YYYY-MM-DD], (due:: ...)), the Tasks plugin emoji forms (📅 ⏳ 🛫 ➕ ✅ 🔁, priority 🔺⏫🔼⏬🔽), or equivalents; repeat is free text. Change a task with edit_note or apply_batch using the revision and byte range. Pass next_cursor to continue; it marks a position.",
+        description = "List checkbox tasks across the vault, sorted by due date (none last), path, and position. A checkbox is a task when its line carries the global filter tag (global_filter, default from the vault setting `task_filter`, matched exactly; null makes every checkbox a task). Each task has its note path and revision, line, byte range, status (open, in_progress, done, cancelled, or the custom mark), display text (inline fields and the global filter tag removed), due, scheduled, start, created, completion, priority, repeat, and line tags without the global filter tag. Dates and priority come from Dataview fields ([due:: YYYY-MM-DD], (due:: ...)), the Tasks plugin emoji forms (📅 ⏳ 🛫 ➕ ✅ 🔁, priority 🔺⏫🔼⏬🔽), or equivalents; repeat is free text. Change a task with edit_note or apply_batch using the revision and byte range. Pass next_cursor to continue; it marks a position.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_tasks(
@@ -949,6 +963,7 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             let tags = input.tags.unwrap_or_default();
             let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+            let setting = vault.task_filter().unwrap_or_else(|_| "#task".to_owned());
             let query = TaskQuery {
                 folder: input.folder.as_deref(),
                 state: match input.state {
@@ -963,10 +978,9 @@ impl Server {
                 global_filter: match &input.global_filter {
                     Some(Some(tag)) => Some(tag.as_str()),
                     Some(None) => None,
-                    // Unreachable through serde (the default fills an
-                    // omitted argument); an explicit null arrives as
-                    // Some(None) above.
-                    None => Some("#task"),
+                    // An omitted argument uses the vault's setting; an
+                    // explicit null asks for every checkbox.
+                    None => Some(setting.as_str()),
                 },
             };
             vault.list_tasks(&query, input.cursor.as_deref(), input.limit.unwrap_or(50))
@@ -974,6 +988,62 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Vault task query failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "The vault's global task filter: the tag that marks a checkbox as a task. The setting lives in `.frostflake/tasks.json` (`{\"filter\": \"#task\"}`); a vault without it uses \"#task\", and an empty filter makes every checkbox a task. list_tasks uses this value when global_filter is omitted.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn task_filter(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .task_filter()
+                .map(|filter| json!({ "filter": filter }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Task setting read failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Add a task line to a note through the shared write path. With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn add_task(
+        &self,
+        Parameters(input): Parameters<AddTask>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        if !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Configure PKM_BATCH_STATE outside the vault to write.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let writable = self.allow_write;
+        let result = tokio::task::spawn_blocking(move || {
+            vault.add_task(
+                &input.text,
+                input.target.as_deref(),
+                input.now.as_deref(),
+                writable,
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Task append failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(
@@ -3314,7 +3384,7 @@ mod tests {
             }
         };
 
-        // Omitted global_filter: the default "#task" keeps only tagged lines.
+        // Omitted global_filter: the vault setting ("#task" here) keeps only tagged lines.
         let page = list(json!({"state": "any"})).await;
         let tasks = page["tasks"].as_array().unwrap();
         assert_eq!(tasks.len(), 2, "{page}");
@@ -3341,6 +3411,68 @@ mod tests {
         let tasks = page["tasks"].as_array().unwrap();
         assert_eq!(tasks.len(), 1, "{page}");
         assert_eq!(tasks[0]["text"], "Call Novak #task");
+    }
+
+    #[tokio::test]
+    async fn task_filter_reads_the_vault_setting_and_list_tasks_uses_it() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join(".frostflake")).unwrap();
+        fs_write(
+            &root.path().join(".frostflake/tasks.json"),
+            r##"{"filter":"#todo"}"##,
+        );
+        fs_write(
+            &root.path().join("Home.md"),
+            "- [ ] Call Ada #todo\n- [ ] Ordinary checkbox\n",
+        );
+        let server = server(root.path(), false);
+        let setting = server
+            .task_filter()
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(setting["filter"], json!("#todo"), "{setting}");
+        let page = server
+            .list_tasks(Parameters(
+                serde_json::from_value(json!({"state": "any"})).unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(page["tasks"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["tasks"][0]["text"], json!("Call Ada"));
+    }
+
+    #[tokio::test]
+    async fn add_task_appends_to_todays_daily_note_without_touching_other_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let batch = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("Daily")).unwrap();
+        let before =
+            "\u{feff}---\r\ntags: [daily]\r\n---\r\n- [ ] Existing #task\r\nLast line without EOL";
+        fs_write(&root.path().join("Daily/2026-12-10.md"), before);
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), batch.path()).unwrap(),
+            true,
+            None,
+        );
+        let result = server
+            .add_task(Parameters(
+                serde_json::from_value(json!({
+                    "text": "Call Ada", "now": "2026-12-10T09:05:00+01:00"
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(result["path"], json!("Daily/2026-12-10.md"), "{result}");
+        assert_eq!(result["start_byte"], json!(before.len()), "{result}");
+        let after = std::fs::read_to_string(root.path().join("Daily/2026-12-10.md")).unwrap();
+        assert_eq!(after, format!("{before}\r\n- [ ] Call Ada #task\r\n"));
     }
 
     const PARTS: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n";

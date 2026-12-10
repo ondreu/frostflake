@@ -118,7 +118,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
-            "list_tags", "rename_tag", "daily_note", "list_daily_notes",
+            "list_tags", "rename_tag", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "detect_conventions"}, tools
         # recalculate_table and rename_tag write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
@@ -246,11 +246,11 @@ async def smoke(command, root, *, batches=False, recovery=False):
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table",
-                    "list_tags", "rename_tag", "daily_note", "list_daily_notes",
+                    "list_tags", "rename_tag", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "detect_conventions"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
-                             "create_drawing", "edit_drawing"})
+                             "create_drawing", "edit_drawing", "add_task"})
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})

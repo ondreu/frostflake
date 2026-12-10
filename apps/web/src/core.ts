@@ -21,6 +21,8 @@ type Exports = {
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_tasks(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_task_filter(ptr: number, len: number): number;
+  pkm_add_task(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_task_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_query_base(ptr: number, len: number): number;
   pkm_search(ptr: number, len: number): number;
@@ -133,6 +135,10 @@ export type Core = {
    * for every checkbox). Throws `{code}`.
    */
   listTasks(source: string, globalFilter: string | null): NoteTask[];
+  /** The vault's global filter from `.frostflake/tasks.json` text (empty for a missing file). */
+  taskFilter(config: string): string;
+  /** The byte patch that appends one task line to a note's source. Throws `{code}`. */
+  addTask(source: string, text: string, filter: string): Patch;
   /**
    * One byte patch on the task line at `task.start_byte..end_byte` for a
    * status or field edit, or null when nothing changes; throws `{code}`.
@@ -378,6 +384,21 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
         }
         return note as unknown as NoteTask;
       });
+    },
+    taskFilter(config) {
+      const bytes = new TextEncoder().encode(config);
+      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_task_filter(ptr, len));
+      const text = new TextDecoder().decode(result());
+      const output = text ? JSON.parse(text) : null;
+      if (status !== 0) throw { code: output?.code ?? "invalid_request", message: output?.message };
+      return output as string;
+    },
+    addTask(source, text, filter) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ text, filter }))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_add_task(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_request", message: output?.message };
+      return { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } as Patch;
     },
     planTaskEdit(source, task, edit) {
       const request = { start_byte: task.start_byte, end_byte: task.end_byte, edit };

@@ -273,6 +273,64 @@ pub fn tasks(source: &[u8], request: &[u8]) -> (i32, String) {
     )
 }
 
+/// Parses the vault's task-filter setting file into the filter string. An
+/// empty input means the file is missing and the default is used.
+pub fn task_filter(config: &[u8]) -> (i32, String) {
+    let Ok(config) = std::str::from_utf8(config) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_core::tasks::task_filter((!config.is_empty()).then_some(config)) {
+        Ok(filter) => (
+            status::OK,
+            serde_json::to_string(&filter).unwrap_or_default(),
+        ),
+        Err(error) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_task_settings", "message": error }).to_string(),
+        ),
+    }
+}
+
+/// The request [`add_task`] reads: the task text and the global filter.
+#[derive(serde::Deserialize)]
+struct AddTaskRequest {
+    text: String,
+    filter: Option<String>,
+}
+
+/// Plans one task append as a byte patch (see `pkm_core::tasks::append_line`):
+/// `{"start_byte", "end_byte", "replacement"}`. The host applies it to the
+/// note at its revision; no byte outside the insertion changes.
+pub fn add_task(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    let Ok(request) = serde_json::from_slice::<AddTaskRequest>(request) else {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        );
+    };
+    let filter = request
+        .filter
+        .unwrap_or_else(|| pkm_core::tasks::DEFAULT_GLOBAL_FILTER.to_owned());
+    match pkm_core::tasks::append_line(source, &request.text, &filter) {
+        Ok((start, replacement)) => (
+            status::OK,
+            serde_json::json!({
+                "start_byte": start,
+                "end_byte": start,
+                "replacement": replacement,
+            })
+            .to_string(),
+        ),
+        Err(message) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_task_text", "message": message }).to_string(),
+        ),
+    }
+}
+
 /// Plans a task edit: the byte patch as JSON, `null` for no change, or
 /// `{"code"}` with `INVALID_REQUEST` (see
 /// [`pkm_retrieval::metadata::task_edit_json`]).
@@ -1117,6 +1175,41 @@ pub unsafe extern "C" fn pkm_tasks(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         tasks(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// [`task_filter`] over the WebAssembly ABI. The input is the setting file's
+/// text; an empty input means the file is missing.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_task_filter(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = task_filter(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// [`add_task`] over the WebAssembly ABI.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_add_task(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        add_task(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )
@@ -2409,5 +2502,32 @@ mod property_edit_tests {
         let mut edited = note.to_owned();
         edited.replace_range(start..end, plan["replacement"].as_str().unwrap());
         assert_eq!(edited, note.replace("age: 41", "age: 42"));
+    }
+
+    #[test]
+    fn task_filter_and_add_task_follow_the_host_request() {
+        assert_eq!(task_filter(b"").0, status::OK);
+        assert_eq!(task_filter(b"").1, serde_json::json!("#task").to_string());
+        assert_eq!(
+            task_filter(br##"{"filter":"#todo"}"##).1,
+            serde_json::json!("#todo").to_string()
+        );
+        assert_eq!(task_filter(b"{oops").0, status::INVALID_REQUEST);
+
+        let source = "A\r\nB";
+        let request = br##"{"text":"Call Ada","filter":"#todo"}"##;
+        let (code, output) = add_task(source.as_bytes(), request);
+        assert_eq!(code, status::OK, "{output}");
+        let plan: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(plan["start_byte"], serde_json::json!(4));
+        let mut edited = source.to_owned();
+        let start = plan["start_byte"].as_u64().unwrap() as usize;
+        let end = plan["end_byte"].as_u64().unwrap() as usize;
+        edited.replace_range(start..end, plan["replacement"].as_str().unwrap());
+        assert_eq!(edited, "A\r\nB\r\n- [ ] Call Ada #todo\r\n");
+        assert_eq!(
+            add_task(source.as_bytes(), br##"{"text":" ","filter":"#task"}"##).0,
+            status::INVALID_REQUEST
+        );
     }
 }

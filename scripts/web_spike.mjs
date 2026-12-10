@@ -2562,6 +2562,54 @@ async function ephemeral(kind, url) {
   }
 }
 
+// The task filter is a vault setting, not a UI constant: it must be readable
+// through the host and used for new task lines and the task list. The exact
+// bytes outside the appended line stay as they were.
+async function taskSettings(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    await page.waitForFunction(() => window.pkmSpike?.host);
+    await page.evaluate(() => window.pkmSpike.host.writeConfig(
+      ".frostflake/tasks.json", JSON.stringify({ filter: "#todo" })));
+    assert.equal(await page.evaluate(() => window.pkmSpike.host.taskFilter()), "#todo");
+
+    const target = "Tasks fixture.md";
+    const original = fixture[target];
+    const receipt = await page.evaluate((target) => window.pkmSpike.host.addTask("Call Ada", target), target);
+    assert.equal(receipt.path, target);
+    assert.equal(receipt.start_byte, Buffer.byteLength(original));
+    const bytes = await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.read(path)).bytes), target);
+    assert.equal(Buffer.from(bytes).toString("utf8"),
+      original + "- [ ] Call Ada #todo\n");
+
+    const now = new Date();
+    const pad = (value) => String(value).padStart(2, "0");
+    const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const dailyPath = `Daily/${today}.md`;
+    const hadDaily = (await exportStore(page))[dailyPath] ?? null;
+    await page.evaluate(() => window.pkmSpike.host.addTask("Call Ada daily"));
+    const afterDaily = (await exportStore(page))[dailyPath];
+    assert.ok(afterDaily, "the default target is today's daily note");
+    if (hadDaily) {
+      assert.equal(afterDaily.subarray(0, hadDaily.length).toString("utf8"), hadDaily.toString("utf8"));
+    }
+    const text = afterDaily.toString("utf8");
+    assert.ok(text.includes("- [ ] Call Ada daily #todo\n"), text);
+
+    const tasks = await page.evaluate(() => window.pkmSpike.host.listTasks({ globalFilter: "#todo" }));
+    assert.ok(tasks.some((task) => task.text === "Call Ada"), JSON.stringify(tasks));
+    assert.ok(tasks.some((task) => task.text === "Call Ada daily"), JSON.stringify(tasks));
+    assert.ok(!tasks.some((task) => task.text === "Ordinary checkbox"), JSON.stringify(tasks));
+    assert.deepEqual(page.errors, []);
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
@@ -2573,6 +2621,7 @@ try {
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
+    await taskSettings(kind, url);
     await objects(kind, url);
   }
   const browser = await browserType.launch();

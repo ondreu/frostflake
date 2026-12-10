@@ -262,6 +262,10 @@ export interface NoteHost {
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
   /** Every task in the notes this app may read, found by the shared core. Hosts without tasks leave it out, and the Tasks view is hidden. */
   listTasks?(filter: TaskFilter): Promise<VaultTask[]>;
+  /** The vault's global task filter, from `.frostflake/tasks.json` (`#task` by default). */
+  taskFilter?(): Promise<string>;
+  /** Appends one checkbox task to the target note, or today's daily note. */
+  addTask?(text: string, target?: string): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
   /**
    * The byte patch for a task edit, planned by the shared core against
    * `source` (the note at the task's revision); null when nothing changes.

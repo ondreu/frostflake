@@ -44,6 +44,8 @@ const DEFAULT_DAILY: DailySettings = { folder: "Daily", format: "YYYY-MM-DD", te
 
 /** Where a Frostflake vault keeps its object types (docs/objects.md). */
 const TYPES_PATH = ".frostflake/types.json";
+/** Where a Frostflake vault keeps its task-filter setting. */
+const TASKS_PATH = ".frostflake/tasks.json";
 
 /** The vault's `.frostflake/types.json` text, or null when it has none. */
 async function typesText(store: NoteStore): Promise<string | null> {
@@ -538,6 +540,43 @@ export function browserHost(
         return left.start_byte - right.start_byte;
       });
       return tasks;
+    },
+    async taskFilter() {
+      const bytes = await store.readBytes(TASKS_PATH);
+      const config = bytes === null ? "" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      try {
+        return core.taskFilter(config);
+      } catch (error) {
+        const shaped = error as { code?: string; message?: string } | null;
+        throw failed(shaped?.code ?? "invalid_task_settings", shaped?.message ?? describe(error));
+      }
+    },
+    async addTask(text, target) {
+      const now = localNow();
+      const date = `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
+      const path = target ?? (await this.dailyNote(date, null)).path;
+      const stored = await store.read(path);
+      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+      const filter = await this.taskFilter();
+      let patch;
+      try {
+        patch = core.addTask(source, text, filter);
+      } catch (error) {
+        const shaped = error as { code?: string; message?: string } | null;
+        throw failed(shaped?.code ?? "invalid_task_text", shaped?.message ?? describe(error));
+      }
+      const result = await store.edit({ path, expectedRevision: stored.revision, patches: [patch] });
+      if (!result.ok) {
+        throw result.error === "conflict"
+          ? { kind: "conflict", current_revision: result.current_revision }
+          : failed(result.error, messages[result.error as keyof typeof messages] ?? describe(result.error));
+      }
+      onWrite();
+      const current = await store.read(path);
+      return {
+        path, revision: current.revision,
+        start_byte: patch.startByte, end_byte: patch.endByte,
+      };
     },
     async planTaskEdit(source, task, edit) {
       return core.planTaskEdit(source, task, edit);
