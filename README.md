@@ -10,6 +10,10 @@ The plan, decisions, and dated history are in [plan.md](plan.md); the latest
 result of every check is in [docs/verification.md](docs/verification.md);
 working rules are in [AGENTS.md](AGENTS.md).
 
+## Try it
+
+Nightly builds are published as a [pre-release](https://github.com/ondreu/frostflake/releases/tag/nightly) when `main` is green and changed. [Install instructions and signing notes](docs/nightly.md).
+
 ## Status
 
 Legend: **Operational** (built, checked, usable on synthetic vaults),
