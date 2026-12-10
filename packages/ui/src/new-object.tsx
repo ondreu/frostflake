@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { NoteHost, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
 import { Icon, iconFor } from "./icons";
-import { createdSentence, objectErrorMessage, precheckObject, propertyValues, startingInputs } from "./objects-model";
+import { createdSentence, objectErrorMessage, precheckObject, propertyValues, startingInputs, startingTypeName } from "./objects-model";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
@@ -105,7 +105,7 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   onCreated: (receipt: ObjectReceipt, status: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [typeName, setTypeName] = useState(() => types.find((type) => type.name === initialType)?.name ?? types[0]?.name ?? "");
+  const [typeName, setTypeName] = useState(() => startingTypeName(types, initialType, ""));
   const type = types.find((candidate) => candidate.name === typeName);
   const [title, setTitle] = useState("");
   // The first render already shows the type's defaults: filling them in an effect painted an unchecked box first.
@@ -124,6 +124,10 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
     void host.listPaths().then((next) => { if (live) setPaths(next); }, () => {});
     return () => { live = false; };
   }, [host]);
+  // The types can arrive after the dialog opens: the starting type is chosen once they do.
+  useEffect(() => {
+    setTypeName((current) => startingTypeName(types, initialType, current));
+  }, [types, initialType]);
   // A new type starts with its own defaults.
   useEffect(() => {
     if (!type) return;

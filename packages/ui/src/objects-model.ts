@@ -175,6 +175,16 @@ export function startingInputs(type: ObjectType | undefined): Record<string, str
 }
 
 /**
+ * The type the New object dialog shows: the chosen one while it exists, else
+ * the requested type, else the first. The types can arrive after the dialog
+ * opens, so an empty choice is filled in once they do.
+ */
+export function startingTypeName(types: ObjectType[], initialType: string | null, current: string): string {
+  if (types.some((type) => type.name === current)) return current;
+  return types.find((type) => type.name === initialType)?.name ?? types[0]?.name ?? current;
+}
+
+/**
  * The property values `createObject` sends: text by kind. Empty inputs are
  * left out so the template or the type's default applies; a checkbox always
  * sends its state.
