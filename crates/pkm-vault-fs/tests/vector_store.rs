@@ -173,3 +173,47 @@ fn index_status_reports_pending_passages_until_they_are_embedded() {
     assert_eq!(hybrid.index_status(&["a.md"]).unwrap().pending_passages, 1);
     assert_eq!(embedder.documents.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn a_drawing_embeds_only_its_text_and_search_still_finds_other_notes() {
+    // The scene data of an Obsidian Excalidraw drawing (a compressed-json
+    // block of base64 lines) is not passage text: embedding it made the
+    // desktop's first hybrid search wait for dozens of 512-token passages.
+    let vault = tempfile::tempdir().unwrap();
+    let index = tempfile::tempdir().unwrap();
+    fs::write(
+        vault.path().join("Pump.excalidraw.md"),
+        include_str!("../../pkm-excalidraw/tests/fixtures/Pump.excalidraw.md"),
+    )
+    .unwrap();
+    fs::write(
+        vault.path().join("Old survey.md"),
+        "# Old survey\n\nWe ran survey interviews with five teams.\n",
+    )
+    .unwrap();
+    let (opened, embedder, _) = open(vault.path(), index.path());
+    let warmed = opened.warm_index().unwrap();
+    // One passage per note: the drawing's text element and the survey line.
+    assert_eq!((warmed.passages, warmed.embedded), (2, 2));
+    assert_eq!(embedder.documents.load(Ordering::Relaxed), 2);
+
+    // The toy vectors make the fused order arbitrary; each note is found.
+    let page = opened.search("survey interviews", None, 5).unwrap();
+    assert!(
+        page.hits
+            .iter()
+            .any(|hit| hit.citation.path == "Old survey.md")
+    );
+    let page = opened.search("pump", None, 5).unwrap();
+    let drawing = page
+        .hits
+        .iter()
+        .find(|hit| hit.citation.path == "Pump.excalidraw.md")
+        .unwrap();
+    assert_eq!(
+        (drawing.title.as_str(), drawing.excerpt.as_str()),
+        ("Pump", "Pump ^label")
+    );
+    // Searching embedded nothing new.
+    assert_eq!(embedder.documents.load(Ordering::Relaxed), 2);
+}
