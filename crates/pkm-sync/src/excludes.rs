@@ -17,6 +17,9 @@ use serde::Deserialize;
 /// excluded, so devices always agree on the rule.
 pub const SETTINGS_PATH: &str = ".frostflake/sync.json";
 
+/// Largest config file the vault reads into memory; larger files use defaults.
+pub const MAX_SETTINGS_BYTES: u64 = 1 << 20;
+
 /// Default exclusions (proposed December 10, pending the user's confirmation).
 /// Obsidian settings, Obsidian plugins, and the trash sync unless a toggle
 /// or a user pattern says otherwise.

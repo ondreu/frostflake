@@ -145,6 +145,8 @@ pub enum VaultError {
     RecoveryRequired {
         id: String,
     },
+    /// The path is not under `.frostflake/`, so it is not a vault config file.
+    InvalidConfigPath,
     /// The path is outside the client's folder scope.
     OutOfScope,
     InvalidScope,
@@ -230,6 +232,9 @@ impl fmt::Display for VaultError {
                 formatter.write_str("recovery versions changed; review them again")
             }
             Self::RecoveryRequired { id } => write!(formatter, "review recovery record {id}"),
+            Self::InvalidConfigPath => {
+                formatter.write_str("a vault config path must be under .frostflake/")
+            }
             Self::OutOfScope => {
                 formatter.write_str("the path is outside this client's folder scope")
             }
@@ -310,6 +315,7 @@ impl VaultError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidNotePath => "invalid_note_path",
+            Self::InvalidConfigPath => "invalid_config_path",
             Self::NotRegularFile => "not_regular_file",
             Self::InvalidCursor => "invalid_cursor",
             Self::CursorExpired => "cursor_expired",
@@ -469,6 +475,80 @@ impl Vault {
         let (directory, name) = self.note_location(path.as_ref())?;
         let (note, _) = load_note(&directory, name)?;
         Ok(note)
+    }
+
+    /// The revision of a vault config file, or `None` when it does not exist.
+    /// Config files are the vault's own, so client folder scopes do not apply,
+    /// as for [`Vault::read_vault_file`].
+    pub fn config_revision(&self, path: &str) -> Result<Option<Revision>, VaultError> {
+        if !pkm_core::paths::is_config_path(path) {
+            return Err(VaultError::InvalidConfigPath);
+        }
+        Ok(self
+            .read_vault_file(path, pkm_sync::excludes::MAX_SETTINGS_BYTES)?
+            .map(|bytes| Revision::of(&bytes)))
+    }
+
+    /// Writes a vault config file atomically, only if it still has `expected`
+    /// (`None`: it must not exist). Bytes are stored exactly as given; a
+    /// stale revision writes nothing and returns the `conflict` code.
+    pub fn write_config(
+        &self,
+        path: &str,
+        expected: Option<Revision>,
+        text: &str,
+    ) -> Result<(), VaultError> {
+        let (directory, name) = self.config_location(path)?;
+        let _guard = SAVE_LOCK
+            .lock()
+            .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        let current = self.config_revision(path)?;
+        if current != expected {
+            return Err(EditError::StaleRevision {
+                actual: current.unwrap_or_else(|| Revision::of(&[])),
+            }
+            .into());
+        }
+        let mut staged = StagedFile::new(&directory)?;
+        staged.write_all(text.as_bytes())?;
+        durable::sync_file(staged.as_file(), "staged_file")?;
+        staged.replace(&name)?;
+        durable::sync_directory_after(&directory, "config_directory")?;
+        Ok(())
+    }
+
+    /// Opens (creating when missing) the folder of a config file, with the
+    /// file's name in it. Symlinks are never followed.
+    fn config_location(&self, path: &str) -> Result<(Dir, String), VaultError> {
+        let rest = path
+            .strip_prefix(&format!("{}/", pkm_core::paths::CONFIG_FOLDER))
+            .ok_or(VaultError::InvalidConfigPath)?;
+        if !pkm_core::paths::is_config_path(path) {
+            return Err(VaultError::InvalidConfigPath);
+        }
+        let mut parts = rest.split('/').collect::<Vec<_>>();
+        let name = parts.pop().ok_or(VaultError::InvalidConfigPath)?.to_owned();
+        let folders = std::iter::once(pkm_core::paths::CONFIG_FOLDER).chain(parts.into_iter());
+        let mut directory = self.root.try_clone()?;
+        for folder in folders {
+            match directory.open_dir_nofollow(folder) {
+                Ok(next) => directory = next,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists
+                    ) =>
+                {
+                    if error.kind() == io::ErrorKind::NotFound {
+                        directory.create_dir(folder)?;
+                        durable::sync_directory_after(&directory, "config_folder")?;
+                    }
+                    directory = directory.open_dir_nofollow(folder)?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok((directory, name))
     }
 
     /// Updates an existing note using an atomic replacement after validating its revision.

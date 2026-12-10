@@ -15,7 +15,7 @@ use std::{
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use pkm_core::{EditError, Revision};
-use pkm_sync::excludes::{SETTINGS_PATH, SyncRules, SyncSettings, syncable};
+use pkm_sync::excludes::{MAX_SETTINGS_BYTES, SETTINGS_PATH, SyncRules, SyncSettings, syncable};
 
 use crate::{
     SAVE_LOCK, Vault, VaultError, audit, batch, durable, rename::rename_no_replace,
@@ -23,8 +23,6 @@ use crate::{
 };
 
 const REASON: Option<&str> = Some("sync");
-/// The vault's sync settings are hand-sized.
-const MAX_SYNC_SETTINGS: u64 = 1 << 20;
 
 /// What identifies a file's bytes without reading them: its size and
 /// modification time, and on Unix its inode and change time, on Windows its
@@ -129,7 +127,7 @@ impl Vault {
     /// This vault's one sync rule, read from `.frostflake/sync.json`.
     fn sync_rules(&self) -> SyncRules {
         let bytes = self
-            .read_vault_file(SETTINGS_PATH, MAX_SYNC_SETTINGS)
+            .read_vault_file(SETTINGS_PATH, MAX_SETTINGS_BYTES)
             .ok()
             .flatten();
         SyncRules::new(SyncSettings::parse(bytes.as_deref()))

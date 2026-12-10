@@ -9,6 +9,23 @@ pub fn path_key(path: &str) -> String {
     path.nfc().flat_map(char::to_lowercase).nfc().collect()
 }
 
+/// The config folder inside a vault. Only files here are written by the
+/// settings UI, so a host write can never reach a note or an app state file.
+pub const CONFIG_FOLDER: &str = ".frostflake";
+
+/// Whether a vault-relative path names a config file under `.frostflake/`.
+/// Nested folders are allowed, but `.` and `..` components are refused.
+pub fn is_config_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(&format!("{CONFIG_FOLDER}/")) else {
+        return false;
+    };
+    !path.contains('\\')
+        && !path.contains('\0')
+        && rest
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
 /// Where a reviewed conflict's losing version goes: a visible folder that
 /// syncs like any other, so the text stays in the vault, in backups, and
 /// readable by agents. Copies there are not counted as changes to review.

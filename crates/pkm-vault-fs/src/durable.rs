@@ -16,8 +16,10 @@ pub const SYNC_POINTS: &[&str] = &[
     "created_base",
     "saved_types",
     "journal_file",
+    "config_folder",
     // After the change is visible.
     "note_directory",
+    "config_directory",
     "created_directory",
     "created_base_directory",
     "saved_types_directory",
