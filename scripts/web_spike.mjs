@@ -559,6 +559,9 @@ async function scenario(kind, url, workspace) {
   assert.equal(conventions.daily.folder, "Daily");
   assert.equal(conventions.daily.confidence, "configured");
   assert.equal(conventions.daily.date_format, "YYYY-MM-DD");
+  assert.ok(conventions.tasks.checkboxes > 0, "task counts come from the sampled notes");
+  assert.ok(conventions.read_files.includes(".obsidian/daily-notes.json"));
+  assert.ok(conventions.read_files.includes("Daily/2026-12-05.md"));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), DETECTION_CONFIG);
   const afterConventions = await exportStore(page);
   assert.deepEqual(Object.keys(afterConventions).sort(), Object.keys(stored).sort());
