@@ -72,11 +72,10 @@ async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
   const files: [string, string][] = [];
   const noteNames: string[] = [];
   const skipped: { path: string; reason: string }[] = [];
+  // ignoreBOM:true keeps a leading BOM as U+FEFF, as Rust's read_to_string
+  // does, so serde_json rejects a BOM'd config on both hosts.
   const decode = (bytes: Uint8Array) =>
     new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  // Rust keeps a BOM in config text, so serde_json rejects it; do the same.
-  const decodeConfig = (bytes: Uint8Array) =>
-    new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   for (const path of DETECTION_CONFIGS) {
     const bytes = await store.readBytes(path);
     if (bytes === null) continue;
@@ -85,7 +84,7 @@ async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
       continue;
     }
     try {
-      files.push([path, decodeConfig(bytes)]);
+      files.push([path, decode(bytes)]);
     } catch {
       skipped.push({ path, reason: "unreadable: invalid utf8" });
     }

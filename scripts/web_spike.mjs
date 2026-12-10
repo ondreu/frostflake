@@ -562,7 +562,25 @@ async function scenario(kind, url, workspace) {
   assert.ok(conventions.tasks.checkboxes > 0, "task counts come from the sampled notes");
   assert.ok(conventions.read_files.includes(".obsidian/daily-notes.json"));
   assert.ok(conventions.read_files.includes("Daily/2026-12-05.md"));
+
+  // A BOM'd config is rejected as invalid_json on both hosts; hidden notes are
+  // outside the same read scope as the desktop filesystem walk.
+  await page.evaluate((path) => window.pkmSpike.store.put(path, new TextEncoder().encode(
+    '\uFEFF{"folder":"Nowhere","format":"YYYY-MM-DD"}')), DETECTION_CONFIG);
+  const bomConventions = await page.evaluate(() => window.pkmSpike.host.detectConventions());
+  assert.equal(bomConventions.daily, null);
+  assert.ok(bomConventions.skipped_files.some((file) =>
+    file.path === DETECTION_CONFIG && file.reason === "invalid_json"), JSON.stringify(bomConventions.skipped_files));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), DETECTION_CONFIG);
+  const hiddenPaths = [".hidden/2026-01-01.md", ".hidden/2026-01-02.md"];
+  for (const path of hiddenPaths) await page.evaluate((path) =>
+    window.pkmSpike.store.put(path, new TextEncoder().encode("- [ ] hidden check\n")), path);
+  const noHidden = await page.evaluate(() => window.pkmSpike.host.detectConventions());
+  assert.equal(noHidden.tasks.checkboxes, conventions.tasks.checkboxes);
+  for (const path of hiddenPaths) {
+    assert.ok(!noHidden.read_files.includes(path), `${path} must not be sampled`);
+    await page.evaluate((path) => window.pkmSpike.store.remove(path), path);
+  }
   const afterConventions = await exportStore(page);
   assert.deepEqual(Object.keys(afterConventions).sort(), Object.keys(stored).sort());
   for (const [path, bytes] of Object.entries(stored)) {
