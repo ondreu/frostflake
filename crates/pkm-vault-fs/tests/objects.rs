@@ -263,3 +263,80 @@ fn broken_type_definitions_are_a_typed_error() {
         .unwrap_err();
     assert_eq!(code(error), "invalid_json");
 }
+
+/// Two minutes apart is long enough for a caller that defaulted `now` to
+/// produce a different request; the first attempt's time must win.
+#[test]
+fn a_late_resend_of_an_object_replays_the_first_result() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let created = vault
+        .create_object(
+            "objects-replay",
+            "Person",
+            "Ada Lovelace",
+            NOW,
+            &vars(&[("company", "Acme")]),
+        )
+        .unwrap();
+    let before = snapshot(fixture.root.path());
+    let note_before = fs::read(fixture.root.path().join(&created.path)).unwrap();
+
+    let again = vault
+        .create_object(
+            "objects-replay",
+            "Person",
+            "Ada Lovelace",
+            "2026-03-07T09:07:00+01:00",
+            &vars(&[("company", "Acme")]),
+        )
+        .unwrap();
+
+    assert_eq!(again.path, created.path);
+    assert_eq!(again.revision, created.revision);
+    assert_eq!(
+        again.base,
+        BaseOutcome::Unchanged {
+            path: "Person.base".into()
+        }
+    );
+    assert_eq!(
+        fs::read(fixture.root.path().join(&created.path)).unwrap(),
+        note_before,
+        "the note's bytes do not change"
+    );
+    assert_eq!(
+        snapshot(fixture.root.path()),
+        before,
+        "a late resend writes no bytes"
+    );
+}
+
+#[test]
+fn a_resend_of_an_object_with_a_different_title_is_refused() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    vault
+        .create_object(
+            "objects-different",
+            "Person",
+            "Ada Lovelace",
+            NOW,
+            &vars(&[("company", "Acme")]),
+        )
+        .unwrap();
+    let before = snapshot(fixture.root.path());
+
+    let error = vault
+        .create_object(
+            "objects-different",
+            "Person",
+            "Grace Hopper",
+            NOW,
+            &vars(&[("company", "Acme")]),
+        )
+        .unwrap_err();
+
+    assert_eq!(code(error), "idempotency_key_reuse");
+    assert_eq!(snapshot(fixture.root.path()), before, "nothing was written");
+}
