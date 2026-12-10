@@ -492,6 +492,37 @@ fn the_normalized_form_the_ui_gets_round_trips_through_save() {
     assert_eq!(vault.object_types().unwrap(), set);
 }
 
+/// The editor's planner is called before the host writes a patch. With a
+/// wrong declared kind there is no patch, so every file in the vault stays
+/// byte for byte as it was.
+#[test]
+fn a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file() {
+    let fixture = fixture();
+    let _vault = open(&fixture);
+    let types = r#"{
+  "version": 1,
+  "types": [
+    {
+      "name": "Person",
+      "folder": "People",
+      "template": "Templates/Person.md",
+      "properties": [{ "key": "age", "kind": "number" }]
+    }
+  ]
+}"#;
+    fs::write(fixture.root.path().join(".frostflake/types.json"), types).unwrap();
+    let note = "\u{feff}---\r\ntype: Person\r\nage: 41\r\n---\r\nBody\r\n";
+    let path = fixture.root.path().join("Ada.md");
+    fs::write(&path, note.as_bytes()).unwrap();
+    let before = snapshot(fixture.root.path());
+
+    let request = format!(r#"{{"set":{{"age":"soon"}},"types":{types}}}"#);
+    let error = pkm_retrieval::metadata::frontmatter_edit_json(note, &request).unwrap_err();
+    assert_eq!(error, "property_kind_mismatch");
+    assert_eq!(snapshot(fixture.root.path()), before);
+    assert_eq!(fs::read(&path).unwrap(), note.as_bytes());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlinked_settings_folder_is_not_followed() {
