@@ -4192,6 +4192,7 @@ dependencies = [
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
+ "pkm-sync",
  "rustix",
  "schemars 1.2.3",
  "serde",
