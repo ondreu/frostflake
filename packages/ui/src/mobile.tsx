@@ -72,6 +72,8 @@ type MobileShellProps = {
   menu?: MobileMenuItem[];
   /** The note screen's status line (saved, conflict, errors). */
   status?: string;
+  /** A floating action on Home (New object); the app supplies the button. */
+  fab?: ReactNode;
 };
 
 /**
@@ -81,7 +83,7 @@ type MobileShellProps = {
  * Android's back button and the browser's history go back to the screen you
  * came from (a panel to its note, a note to the tab that opened it).
  */
-export function MobileShell({ title, docPath, sidebar, children, topRight, panels = [], dock = [], menu = [], status }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, children, topRight, panels = [], dock = [], menu = [], status, fab }: MobileShellProps) {
   const { open: openSettings } = useSettings();
   const [nav, setNav] = useState<Nav>(HOME);
   // The latest nav, readable in the same tick as a change (opening a note
@@ -218,6 +220,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, panel
           </section>
         )}
       </div>
+      {nav.view === "list" && tab === "home" && fab}
       {nav.view === "list" && items.length > 1 && (
         <nav className="phone-dock" aria-label="Main">
           {items.map((item) => (

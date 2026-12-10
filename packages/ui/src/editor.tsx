@@ -6,7 +6,9 @@ import { BaseView, BasesNav, type BaseTarget } from "./bases";
 import { ContextPanel } from "./context-panel";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
-import { Explorer } from "./explorer";
+import { ExplorerPanel } from "./explorer";
+import { NewObjectButton, NewObjectDialog } from "./new-object";
+import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
@@ -21,7 +23,7 @@ import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading } from "./note-title";
 import { Shell } from "./shell";
 import { SheetView } from "./sheet";
-import { QuickSwitcher } from "./switcher";
+import { QuickSwitcher, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
 import { TaskDetails, TasksView, useTasks } from "./tasks-view";
 import { openCount } from "./tasks-model";
@@ -144,6 +146,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
   /** The vault's tasks, shared by the sidebar count, the Tasks view, and its details; a saved task edit reloads the open note. */
   const tasks = useTasks(host, filesVersion, (saved) => { if (note?.path === saved) void loadNote(saved); });
+  /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
+  const objects = useObjectTypes(host, filesVersion);
+  /** The New object dialog: open with the type chosen (null: the first), or closed. */
+  const [creating, setCreating] = useState<{ type: string | null } | null>(null);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -161,6 +167,21 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   }, [host]);
   const canWrite = capabilities.write;
   const canBatch = capabilities.batch;
+  const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
+  const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
+    { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
+    ...objects.types.map((type): SwitcherCommand => ({
+      id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }),
+    })),
+  ] : [];
+
+  /** Opens the created object and says what happened to its base. */
+  async function objectCreated(path: string, message: string) {
+    setCreating(null);
+    setFilesVersion((version) => version + 1);
+    await openPath(path);
+    setStatus(message);
+  }
 
   async function loadNote(notePath: string) {
     setBusy(true);
@@ -375,12 +396,16 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       )}
       sidebar={(
         <>
+          {canCreateObject && (
+            <NewObjectButton types={objects.types} disabled={busy || !canWrite}
+              onPick={(type) => setCreating({ type })} />
+          )}
           <button type="button" className="switch-open" disabled={busy} aria-keyshortcuts="Control+K"
             onClick={() => setSwitching(true)}>
             <Icon name="search" /><span>Go to file</span><kbd>Ctrl K</kbd>
           </button>
           {switching && (
-            <QuickSwitcher host={host} recent={recent} onClose={() => setSwitching(false)}
+            <QuickSwitcher host={host} recent={recent} commands={switcherCommands} onClose={() => setSwitching(false)}
               onOpen={(next) => void openPath(next)} />
           )}
           <InboxNav count={inboxStatus.count} current={inboxOn}
@@ -401,7 +426,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           )}
           <BasesNav host={host} current={base} refresh={filesVersion}
             onTarget={(next) => { setGraphOn(false); setTasksOn(false); setInboxOn(false); setDailyOn(false); setBase(next); }} />
-          <Explorer host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
+          <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
+            objects={objects.available && !objects.error ? objects.types : null}
             open={(next) => void openPath(next)} />
           {recent.length > 0 && (
             <section aria-labelledby="recent-heading">
@@ -495,9 +521,28 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           id: "daily", name: "Daily notes", icon: "calendar" as const,
           render: () => <DailySettingsSection host={host} />,
         }] : []),
+        ...(objects.available ? [{
+          id: "objects", name: "Objects", icon: "objects" as const,
+          render: () => <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} />,
+        }] : []),
         ...(settings?.(context) ?? []),
       ]}
-      probe={<InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />}
+      mobileFab={canCreateObject ? (
+        <button type="button" className="fab" aria-label="New object" disabled={busy || !canWrite}
+          onClick={() => setCreating({ type: null })}>
+          <Icon name="plus" />
+        </button>
+      ) : undefined}
+      probe={(
+        <>
+          <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
+          {creating && canCreateObject && (
+            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
+              onClose={() => setCreating(null)}
+              onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
+          )}
+        </>
+      )}
     >
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 

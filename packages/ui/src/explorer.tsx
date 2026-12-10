@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { errorMessage, type FolderEntry, type NoteHost } from "./host";
-import { Icon } from "./icons";
+import { errorMessage, type FolderEntry, type NoteHost, type ObjectType } from "./host";
+import { Icon, iconFor } from "./icons";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -111,9 +111,85 @@ export function Explorer({ host, current, open, refresh = 0, disabled }: {
   }
 
   return (
-    <section className="explorer" aria-labelledby="files-heading">
-      <h2 id="files-heading" className="cap">Files</h2>
-      <nav aria-label="Files">{render("", 0)}</nav>
+    <nav aria-label="Files">{render("", 0)}</nav>
+  );
+}
+
+export type ExplorerMode = "files" | "objects";
+
+const MODE_KEY = "pkm-explorer-mode";
+
+function loadMode(): ExplorerMode {
+  try { return localStorage.getItem(MODE_KEY) === "objects" ? "objects" : "files"; } catch { return "files"; }
+}
+
+/** The object types, each opening its base (or saying there is none yet). */
+function ObjectsList({ host, types, current, open, refresh }: {
+  host: NoteHost; types: ObjectType[]; current?: string; open: (path: string) => void; refresh: number;
+}) {
+  const [missing, setMissing] = useState("");
+  async function choose(type: ObjectType) {
+    try {
+      if (!(await host.listPaths()).includes(type.base)) {
+        setMissing(`${type.name} has no base yet. It is created with the first object.`);
+        return;
+      }
+    } catch { /* open it and let the base view say what is wrong */ }
+    setMissing("");
+    open(type.base);
+  }
+  useEffect(() => setMissing(""), [refresh]);
+  return (
+    <nav aria-label="Objects">
+      {types.length === 0 && <p className="tree-note">No object types yet. Add one in Settings → Objects.</p>}
+      <ul className="tree">
+        {types.map((type) => (
+          <li key={type.name}>
+            <button type="button" className="row tree-row" data-base={type.base} aria-current={type.base === current}
+              style={{ paddingLeft: 10 }} onClick={() => void choose(type)}>
+              <Icon name={iconFor(type.icon)} /><span>{type.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {missing && <p className="tree-note" role="status">{missing}</p>}
+    </nav>
+  );
+}
+
+/**
+ * The sidebar's explorer: a switch between Files (the tree), Tags (not built
+ * yet: shown as a disabled placeholder), and Objects (the types, when the
+ * host has them). The chosen segment is kept on this device.
+ */
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects }: {
+  host: NoteHost;
+  current?: string;
+  open: (path: string) => void;
+  refresh?: number;
+  disabled?: boolean;
+  /** The vault's object types, or null when the host has none. */
+  objects: ObjectType[] | null;
+}) {
+  const [stored, setMode] = useState<ExplorerMode>(loadMode);
+  const mode = stored === "objects" && objects ? "objects" : "files";
+  function choose(next: ExplorerMode) {
+    setMode(next);
+    try { localStorage.setItem(MODE_KEY, next); } catch { /* not kept */ }
+  }
+  return (
+    <section className="explorer" aria-label="Explorer">
+      <div className="explorer-head">
+        <h2 className="cap">Explorer</h2>
+        <div className="seg" role="group" aria-label="Explorer mode">
+          <button type="button" aria-pressed={mode === "files"} onClick={() => choose("files")}>Files</button>
+          <button type="button" aria-pressed={false} disabled title="Coming later">Tags</button>
+          {objects && <button type="button" aria-pressed={mode === "objects"} onClick={() => choose("objects")}>Objects</button>}
+        </div>
+      </div>
+      {mode === "files"
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} />
+        : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
     </section>
   );
 }

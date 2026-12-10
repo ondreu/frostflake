@@ -335,6 +335,31 @@ fn caller_variables_render_and_fill_properties() {
 }
 
 #[test]
+fn caller_values_are_written_by_the_kind_of_their_property() {
+    // Desktop, web, and MCP pass every value as text; a checkbox, a number,
+    // and a list must still land as a YAML boolean, number, and sequence.
+    let set = person();
+    let mut vars = BTreeMap::new();
+    vars.insert("active".to_owned(), "false".to_owned());
+    vars.insert("rating".to_owned(), "4.5".to_owned());
+    vars.insert("roles".to_owned(), "lead,  author ,".to_owned());
+    vars.insert("met".to_owned(), "2026-03-01".to_owned());
+    let planned = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &vars).unwrap();
+    let frontmatter = planned.source.split("---\n").nth(1).unwrap();
+    assert_eq!(
+        frontmatter,
+        "type: Person\ncompany: \nmet: 2026-03-01\nactive: false\nrating: 4.5\nroles:\n  - lead\n  - author\nproject:\n"
+    );
+    // Text that is not a value of the kind stays text for the user to fix.
+    let mut odd = BTreeMap::new();
+    odd.insert("active".to_owned(), "maybe".to_owned());
+    odd.insert("rating".to_owned(), "many".to_owned());
+    let planned = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &odd).unwrap();
+    assert!(planned.source.contains("active: maybe\n"), "{}", planned.source);
+    assert!(planned.source.contains("rating: many\n"), "{}", planned.source);
+}
+
+#[test]
 fn an_unknown_variable_and_a_broken_rendered_frontmatter_are_refused() {
     let set = person();
     let error = plan(&set, "Person", "Ada", "{{nope}}\n", &no_vars()).unwrap_err();

@@ -288,6 +288,43 @@ try {
   await page.screenshot({ path: join(outDir, "phone-dark.png") });
   await context.close();
 
+  // New objects on the phone: the floating button on Home (the sidebar's own
+  // button stays hidden), the explorer's Files / Tags / Objects switch, and a
+  // sheet that creates a Person from the fixture's synthetic type.
+  const objects = await openPhone(browser, url);
+  await importFixture(objects.page);
+  const home = objects.page;
+  await home.getByRole("button", { name: "New object", exact: true }).waitFor();
+  assert.equal(await home.locator(".phone-list .new-object-row").evaluate((row) => getComputedStyle(row).display), "none",
+    "Home shows the floating button, not the sidebar's");
+  const switcher = home.getByRole("group", { name: "Explorer mode" });
+  assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
+  assert.equal(await switcher.getByRole("button", { name: "Tags" }).isDisabled(), true, "Tags is a disabled placeholder");
+  await switcher.getByRole("button", { name: "Objects" }).click();
+  await home.locator('nav[aria-label="Objects"] button[data-base="People/Person.base"]').waitFor();
+  await switcher.getByRole("button", { name: "Files" }).click();
+  await home.locator('nav[aria-label="Files"] button[title="Archive"]').waitFor();
+  await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });
+  await home.getByRole("button", { name: "New object", exact: true }).click();
+  const sheet = home.getByRole("dialog", { name: "New object" });
+  await sheet.getByLabel("Title", { exact: true }).fill("Grace Example");
+  await sheet.getByLabel("company", { exact: true }).fill("Analytical Engines");
+  await sheet.getByLabel("met", { exact: true }).fill("2026-12-01");
+  await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone-new.png") });
+  await sheet.getByRole("button", { name: "Create", exact: true }).click();
+  const graceNote = "People/Grace Example.md";
+  await home.locator(`.phone-doc .note-header[data-path="${graceNote}"]`).waitFor({ state: "attached" });
+  const grace = (await bytes(home, graceNote)).toString("utf8");
+  assert.match(grace, /^---\ntype: Person\ntags: \[person\]\n/);
+  assert.match(grace, /\ncompany: Analytical Engines\n/);
+  assert.match(grace, /\nmet: 2026-12-01\n/);
+  assert.match(grace, /\nactive: true\n/);
+  assert.match(grace, /\n# Grace Example\n/);
+  await home.getByText("Created People/Grace Example.md. Its base People/Person.base was created.").waitFor();
+  assert.ok(await bytes(home, "People/Person.base"), "the type's base was written");
+  assert.deepEqual(objects.page.errors, []);
+  await objects.context.close();
+
   // No horizontal scroll at 360 px.
   const narrow = await openPhone(browser, url, 360, 800);
   await importFixture(narrow.page);
