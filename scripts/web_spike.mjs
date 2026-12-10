@@ -1727,6 +1727,8 @@ async function objects(kind, url) {
     await dialog.getByRole("button", { name: "Create" }).click();
     assert.equal(await dialog.getByRole("alert").textContent(), "Give the object a title.");
     await dialog.getByLabel("Title").fill("Ada Example");
+    // Typing a title clears the message about the missing title.
+    assert.equal(await dialog.getByRole("alert").count(), 0, "a fixed field clears its message");
     await dialog.getByLabel("company", { exact: true }).fill("Analytical Engines");
     await dialog.getByLabel("met", { exact: true }).fill("2026-12-01");
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-new.png") });
