@@ -202,7 +202,12 @@ jobs:
           # The default list still names the removed 'tools' package, which fails.
           packages: platform-tools
       - name: Install Android SDK packages
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1'
+          # Tauri otherwise picks the runner's preinstalled NDK 30; force the
+          # NDK used by the local Bazzite builds and verified on main's lockfile.
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -234,7 +239,7 @@ jobs:
             printf 'storeFile=%s\n' "$keystore"
           } > apps/desktop/src-tauri/gen/android/keystore.properties
           chmod 600 apps/desktop/src-tauri/gen/android/keystore.properties
-          scripts/android_nightly_sign.sh
+          bash scripts/android_nightly_sign.sh
       - name: Build the signed aarch64 APK
         run: (cd apps/desktop && npx tauri android build --target aarch64 --apk)
       - name: Verify and stage the APK
