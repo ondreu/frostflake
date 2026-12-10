@@ -45,6 +45,16 @@ pub const DISCOVERY_PORT: u16 = 7421;
 /// not what is in it.
 const KIT_HEADER: &str = "Frostflake device group recovery kit. Keep this file private and safe; it can restore access if devices are lost.";
 
+/// The suggested name of the saved kit on every platform.
+pub const KIT_FILE_NAME: &str = "Frostflake recovery kit.txt";
+
+/// The exact bytes of a saved kit: one header line, then the words on one
+/// line. Kept apart from the file so an Android content URI can write the
+/// same bytes; the words never go through a log or an error message.
+pub fn kit_file_bytes(words: &[&str]) -> Vec<u8> {
+    format!("{KIT_HEADER}\n{}\n", words.join(" ")).into_bytes()
+}
+
 /// A recovery kit made for a new device group, kept in memory until the
 /// group exists. It deliberately has no Debug, Display, or Serialize.
 pub struct KitDraft {
@@ -96,6 +106,12 @@ impl KitDraft {
             .all(|(position, answer)| answer.trim().eq_ignore_ascii_case(words[*position]))
     }
 
+    /// The bytes a save dialog writes, whether the target is a path or an
+    /// Android content URI.
+    pub fn file_bytes(&self) -> Vec<u8> {
+        kit_file_bytes(&self.kit.words())
+    }
+
     /// Saves the words to a new file only the user can read. Refuses an
     /// existing file.
     pub fn save(&self, file: &Path) -> io::Result<()> {
@@ -104,9 +120,7 @@ impl KitDraft {
         #[cfg(unix)]
         options.mode(0o600);
         let mut handle = options.open(file)?;
-        let words = self.kit.words().join(" ");
-        writeln!(handle, "{KIT_HEADER}")?;
-        writeln!(handle, "{words}")?;
+        handle.write_all(&self.file_bytes())?;
         handle.sync_all()
     }
 
@@ -650,5 +664,33 @@ mod tests {
     fn a_concrete_host_is_shown_as_written() {
         assert_eq!(addresses_for("127.0.0.1", 7421), vec!["127.0.0.1:7421"]);
         assert_eq!(addresses_for("::1", 7421), vec!["[::1]:7421"]);
+    }
+
+    #[test]
+    fn kit_file_name_is_stable() {
+        assert_eq!(KIT_FILE_NAME, "Frostflake recovery kit.txt");
+    }
+
+    #[test]
+    fn kit_bytes_have_one_header_line_and_one_word_line() {
+        let bytes = kit_file_bytes(&["alpha", "beta", "gamma"]);
+        let text = String::from_utf8(bytes).expect("the kit is UTF-8");
+        assert_eq!(text, format!("{KIT_HEADER}\nalpha beta gamma\n"));
+    }
+
+    #[test]
+    fn save_writes_the_same_bytes_and_refuses_to_overwrite() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join(KIT_FILE_NAME);
+        let draft = KitDraft::new();
+        draft.save(&path).expect("the first save works");
+        assert!(
+            std::fs::read(&path).expect("the file is readable") == draft.file_bytes(),
+            "saved bytes differ from the kit bytes"
+        );
+        assert!(
+            draft.save(&path).is_err(),
+            "a second save must not overwrite a kit"
+        );
     }
 }
