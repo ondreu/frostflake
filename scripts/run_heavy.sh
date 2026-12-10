@@ -70,7 +70,9 @@ if [ -d "$ff_root" ]; then
   export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$ff_root/avd}"
   export FROSTFLAKE_DATA_ROOT="$ff_root"
   root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-  name=$(basename "$root")
+  # Unique per checkout path: many checkouts share the name rust-pkm, and a
+  # shared target can check a stale crate from another checkout.
+  name="$(basename "$root")-$(printf '%s' "$root" | sha256sum | cut -c1-12)"
   if [ ! -e "$root/target" ] && [ ! -L "$root/target" ]; then
     mkdir -p "$ff_root/target/$name"
     ln -s "$ff_root/target/$name" "$root/target"
