@@ -1,0 +1,73 @@
+# Frostflake sync server behind Caddy. See docs/self-hosting.md.
+#
+#   1. In .env next to this file, set SYNC_HOST to the name clients use,
+#      such as sync.example.com (public, with a DNS record pointing here) or
+#      a LAN name or IP address, and SYNC_TLS to "internal" or an email
+#      address for Let's Encrypt. SYNC_HTTPS_PORT and SYNC_HTTP_PORT change
+#      the published ports (443 and 80) when they are taken.
+#   2. docker compose up -d --build
+#
+# The project name is fixed, so volumes are pkm-sync_sync-data and so on;
+# pass -p NAME to every command to run a second copy.
+name: pkm-sync
+
+services:
+  sync:
+    image: rust-pkm-sync-server
+    build:
+      context: ../..
+      dockerfile: Dockerfile.sync-server
+    restart: unless-stopped
+    environment:
+      # Host names the server answers to, besides localhost.
+      PKM_SYNC_ALLOWED_HOSTS: ${SYNC_HOST:?set SYNC_HOST in .env}
+      # Web app addresses allowed to sync from a browser (comma-separated),
+      # such as https://notes.example.com; empty allows none.
+      PKM_SYNC_ALLOWED_ORIGINS: ${SYNC_WEB_ORIGINS:-}
+    # Caddy has a fixed address on the private network below; only it may
+    # forward client addresses (X-Forwarded-For) used by the rate limits
+    # and the scheme of join links.
+    command: ["serve", "0.0.0.0:8080", "--trusted-proxy", "172.30.80.2"]
+    volumes:
+      - sync-data:/data
+    networks:
+      - internal
+    # Not published: only Caddy reaches it.
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - sync
+    environment:
+      SYNC_HOST: ${SYNC_HOST}
+      # "internal" for a private CA (LAN), or your email address for a
+      # public certificate from Let's Encrypt.
+      SYNC_TLS: ${SYNC_TLS:?set SYNC_TLS in .env}
+    ports:
+      - "${SYNC_HTTPS_PORT:-443}:443"
+      # Redirects to HTTPS; Let's Encrypt also needs it reachable on port 80.
+      - "${SYNC_HTTP_PORT:-80}:80"
+    networks:
+      internal:
+        ipv4_address: 172.30.80.2
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.80.0/24
+          # Docker hands out addresses from here only, so the sync container
+          # (started first) never takes Caddy's fixed 172.30.80.2.
+          ip_range: 172.30.80.128/25
+
+volumes:
+  sync-data:
+  caddy-data:
+  caddy-config:

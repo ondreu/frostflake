@@ -1,0 +1,701 @@
+import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type DailySettings, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
+import { localNow, type Core } from "./core.ts";
+import { SyntaxWorker } from "./syntax.ts";
+import type { NoteStore } from "./storage.ts";
+
+const messages = {
+  invalid_range: "The selection must start and end at character boundaries.",
+  invalid_utf8: "The note is not valid UTF-8.",
+  invalid_revision: "The revision is malformed.",
+  overlapping_patches: "The edits overlap, so none was saved.",
+};
+
+/** One worker per page; created on the first syntax request. */
+let syntaxReader: SyntaxWorker | undefined;
+
+function failed(code: string, message: string): CommandError {
+  return { kind: "failed", code, message };
+}
+
+function describe(error: unknown) {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
+  // Keep the BOM in the source so byte offsets match the stored note.
+  const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  return { path, source, revision };
+}
+
+/**
+ * Blob URLs for attachments in server mode, where the session's store is
+ * in memory and its URLs are revoked when the session ends.
+ */
+export type AttachmentSource = {
+  objectUrl?: (path: string, type: string) => Promise<string | null>;
+  releaseUrl?: (url: string) => void;
+};
+
+/**
+ * The daily-notes settings when the caller passes none: one note per day in
+ * `Daily/`, no template, no carry-over.
+ */
+const DEFAULT_DAILY: DailySettings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false };
+
+/** Where a Frostflake vault keeps its object types (docs/objects.md). */
+const TYPES_PATH = ".frostflake/types.json";
+
+/** The vault's `.frostflake/types.json` text, or null when it has none. */
+async function typesText(store: NoteStore): Promise<string | null> {
+  const bytes = await store.readBytes(TYPES_PATH);
+  if (bytes === null) return null;
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
+/** A path key that treats case and Unicode form as one name, as case-insensitive disks do. */
+function sameNameKey(path: string): string {
+  return path.normalize("NFC").toLowerCase();
+}
+
+/** A core `{code, message}` refusal as the host's failed command error. */
+function shapedObject(error: unknown): CommandError {
+  const shaped = error as { code?: string; message?: string } | null;
+  return failed(shaped?.code ?? "object_failed", shaped?.message ?? describe(error));
+}
+
+/**
+ * Writes the type's base when it is missing. A base that differs is the
+ * user's file: reported as base_modified, never overwritten.
+ */
+async function writeBase(store: NoteStore, core: Core, path: string, source: string): Promise<ObjectBase> {
+  const bytes = new TextEncoder().encode(source);
+  const current = await store.readBytes(path);
+  if (current !== null) {
+    const same = current.length === bytes.length && current.every((byte, index) => byte === bytes[index]);
+    return same ? { status: "unchanged", path } : { status: "base_modified", path };
+  }
+  try {
+    await store.writeIf(path, bytes, null);
+  } catch (error) {
+    return { status: "failed", path, message: describe(error) };
+  }
+  return { status: "created", path, revision: core.revision(bytes) };
+}
+
+/** Largest attachment the browser loads into a blob URL, as the desktop does. */
+const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+/** Largest text file shown read-only, as the desktop does. */
+const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+/** How long a download's or a tab's blob URL lives: long enough for the browser to start it. */
+const RELEASE_AFTER_MS = 60_000;
+
+/** A note host backed by browser storage and the shared core compiled to WebAssembly. */
+export function browserHost(
+  core: Core, store: NoteStore, onWrite: () => void = () => {}, attachments: AttachmentSource = {},
+): NoteHost {
+  /** Download URLs not yet released; all are revoked when the page goes away. */
+  const downloads = new Set<string>();
+  let listening = false;
+  const releaseDownload = (url: string) => {
+    if (downloads.delete(url)) (attachments.releaseUrl ?? URL.revokeObjectURL)(url);
+  };
+  /** A blob URL and its release: idempotent, so a second release is a no-op. */
+  const holdUrl = (url: string, release: (url: string) => void): AttachmentUrl => {
+    let released = false;
+    return {
+      url,
+      release() {
+        if (released) return;
+        released = true;
+        release(url);
+      },
+    };
+  };
+  const revokeUrl = (url: string) => URL.revokeObjectURL(url);
+  const notFound = (path: string) => failed("not_found", `${path} is not in this vault.`);
+  /**
+   * The file an orphan copy's note was probably renamed or moved to. Files
+   * with the copy's extension outside hidden folders are read (at most
+   * 5,000); the shared core applies the rest of the rule.
+   */
+  const movedNote = async (copy: string, bytes: Uint8Array, paths: string[]) => {
+    const extension = (path: string) => /\.[^./]*$/.exec(path.split("/").pop()!)?.[0].toLowerCase() ?? "";
+    const wanted = extension(copy);
+    const conflicted = new Set(core.conflicts(paths).map((item) => item.copy));
+    const candidates: [string, Uint8Array][] = [];
+    for (const path of paths) {
+      if (candidates.length >= 5000) break;
+      if (path === copy || conflicted.has(path) || extension(path) !== wanted
+        || path.split("/").some((part) => part.startsWith(".")) || path.startsWith("Conflicts/Resolved/")) continue;
+      try {
+        candidates.push([path, (await store.read(path)).bytes]);
+      } catch {
+        // Gone since it was listed.
+      }
+    }
+    return candidates.length ? core.movedNote(copy, bytes, candidates) : null;
+  };
+  return {
+    async capabilities() {
+      return { write: true, batch: false, recover: false, search: true };
+    },
+    async readNote(path) {
+      try {
+        const note = await store.read(path);
+        return snapshot(path, note.bytes, note.revision);
+      } catch (error) {
+        throw failed("not_found", `The note could not be read: ${describe(error)}`);
+      }
+    },
+    async editNote({ path, revision, patches }) {
+      let result;
+      try {
+        result = await store.edit({ path, expectedRevision: revision, patches });
+      } catch (error) {
+        throw failed("storage_failed", `The browser could not save the note. The draft is kept. ${describe(error)}`);
+      }
+      if (result.ok) {
+        onWrite();
+        return snapshot(path, result.bytes, result.revision);
+      }
+      if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
+      throw failed(result.error, messages[result.error]);
+    },
+    async moveNote(path, revision, newPath) {
+      try {
+        await store.renameIf(path, newPath, revision);
+      } catch (error) {
+        throw failed("move_failed", `The note could not be moved: ${describe(error)}`);
+      }
+      onWrite();
+      const moved = await store.read(newPath);
+      return snapshot(newPath, moved.bytes, moved.revision);
+    },
+    async blocks(source) {
+      return core.blocks(source);
+    },
+    async planTransaction(source, steps) {
+      return core.planTransaction(source, steps);
+    },
+    syntax(source, start, end, maxBytes) {
+      syntaxReader ??= new SyntaxWorker();
+      return syntaxReader.parse(source, start, end, maxBytes);
+    },
+    async listPaths() {
+      return (await store.list())
+        .filter((path) => /\.(md|base|csv|canvas|excalidraw)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
+        .sort();
+    },
+    async search(query) {
+      const notes: { path: string; source: string; revision: string }[] = [];
+      for (const path of await this.listPaths()) {
+        if (!path.toLowerCase().endsWith(".md")) continue;
+        try {
+          const stored = await store.read(path);
+          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+          notes.push({ path, source, revision: stored.revision });
+        } catch {
+          // Gone or not UTF-8 since it was listed; native search skips it too.
+        }
+      }
+      return core.search(notes, query, null, 20);
+    },
+    async listFolder(folder) {
+      return folderPage(await store.list(), folder);
+    },
+    async fileKind(path) {
+      const bytes = await store.readBytes(path);
+      // A lazy attachment has no bytes yet; its name still classifies it, and
+      // attachmentUrl will materialize it when a view opens it.
+      return core.fileKind(path, bytes ? bytes.subarray(0, 512) : new Uint8Array());
+    },
+    async attachmentUrl(path, mime) {
+      if (attachments.objectUrl) {
+        const url = await attachments.objectUrl(path, mime);
+        if (!url) throw notFound(path);
+        return holdUrl(url, attachments.releaseUrl ?? revokeUrl);
+      }
+      const bytes = await store.readBytes(path);
+      if (!bytes) throw notFound(path);
+      if (bytes.length > MAX_ATTACHMENT_BYTES) {
+        throw failed("too_large", "This file is larger than 64 MiB, so it is not shown.");
+      }
+      const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime }));
+      return holdUrl(url, revokeUrl);
+    },
+    // Browsers show only the images they decode natively.
+    async convertImage() {
+      return null;
+    },
+    async readText(path) {
+      const bytes = await store.readBytes(path);
+      if (!bytes) throw notFound(path);
+      if (bytes.length > MAX_TEXT_BYTES) throw failed("too_large", "This file is larger than 2 MiB, so it is not shown.");
+      if (bytes.includes(0)) throw failed("not_text", "This file is not text.");
+      try {
+        return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      } catch {
+        throw failed("not_text", "This file is not UTF-8 text.");
+      }
+    },
+    async openExternal(path) {
+      const bytes = await store.readBytes(path);
+      if (!bytes) throw notFound(path);
+      const kind: FileKind = core.fileKind(path, bytes.subarray(0, 512));
+      // Only images, PDFs, and media keep their type; everything else downloads as bytes.
+      const type = kind.kind === "pdf" ? "application/pdf"
+        : kind.kind === "image" || kind.kind === "media" ? kind.mime : "application/octet-stream";
+      // In server mode the session makes the URL, so a wipe revokes it too.
+      const url = attachments.objectUrl
+        ? await attachments.objectUrl(path, type)
+        : URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
+      if (!url) throw notFound(path);
+      if (!listening) {
+        listening = true;
+        window.addEventListener("pagehide", () => {
+          for (const pending of downloads) (attachments.releaseUrl ?? URL.revokeObjectURL)(pending);
+          downloads.clear();
+        });
+      }
+      downloads.add(url);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = path.split("/").pop() ?? "download";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => releaseDownload(url), RELEASE_AFTER_MS);
+      return "downloaded";
+    },
+    openExternalLabel: "Download",
+    async openUrl(url) {
+      // Only web addresses: the URL is parsed first, so a relative or odd string fails here.
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw failed("bad_url", "Only web addresses open in the browser.");
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw failed("bad_url", "Only web addresses open in the browser.");
+      }
+      window.open(parsed.href, "_blank", "noopener,noreferrer");
+    },
+    canOpenInTab: true,
+    revealInFolder: null,
+    async properties(source) {
+      return core.properties(source);
+    },
+    async sheet(source) {
+      return core.sheet(source);
+    },
+    async planCellEdit(source, row, column, value) {
+      return core.planCellEdit(source, row, column, value);
+    },
+    async resolveLink(source, target) {
+      // A wikilink may name any visible file: notes, bases, sheets,
+      // canvases, and attachments such as docx, PDF, PNG, and CSV.
+      const paths = (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")));
+      return core.resolveLink(paths, source, target);
+    },
+    async listConflicts() {
+      const paths = await store.list();
+      const copies = core.conflicts(paths);
+      for (const copy of copies.filter((item) => !item.note_exists)) {
+        const moved = await movedNote(copy.copy, (await store.read(copy.copy)).bytes, paths);
+        if (moved) copy.moved_to = moved;
+      }
+      return copies;
+    },
+    async compareConflict(copy) {
+      const path = core.conflicts([copy])[0]?.note;
+      if (!path) throw failed("not_a_conflict_copy", "This file is not a conflict copy.");
+      const copied = await store.read(copy);
+      const note = (await store.list()).includes(path) ? await store.read(path) : null;
+      const text = (bytes: Uint8Array) => {
+        try {
+          return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          return null;
+        }
+      };
+      const [noteText, copyText] = [note ? text(note.bytes) : "", text(copied.bytes)];
+      const comparable = noteText !== null && copyText !== null;
+      const compared = comparable ? core.compare(noteText, copyText) : null;
+      return {
+        copy_revision: copied.revision,
+        note_revision: note?.revision ?? null,
+        text: comparable,
+        lines: compared?.lines ?? null,
+        unrelated: note ? core.kinship(note.bytes, copied.bytes) === "unrelated" : false,
+      };
+    },
+    async resolveConflict(copy, copyRevision, keep, noteRevision) {
+      // Each step is revision checked; the version not kept is written to
+      // Conflicts/Resolved/ (visible, synced) before anything is removed.
+      const path = core.conflicts([copy])[0]?.note;
+      if (!path) throw failed("not_a_conflict_copy", "This file is not a conflict copy.");
+      const stale = (current: string) => ({ kind: "conflict", current_revision: current });
+      const copied = await store.read(copy);
+      if (copied.revision !== copyRevision) throw stale(copied.revision);
+      const paths = new Set(await store.list());
+      const note = paths.has(path) ? await store.read(path) : null;
+      const guard = async (step: () => Promise<void>) => {
+        try {
+          await step();
+        } catch (error) {
+          throw failed("storage_failed", `The conflict could not be resolved: ${describe(error)}`);
+        }
+      };
+      if (keep === "restore") {
+        if (note) throw failed("note_exists", "The note exists; keep it or use the copy instead.");
+        const moved = await movedNote(copy, copied.bytes, [...paths]);
+        if (moved) {
+          throw failed("conflict_note_moved", `The note seems to be at ${moved} now, renamed or moved; restoring the copy would duplicate it, so nothing was written.`);
+        }
+        await guard(() => store.renameIf(copy, path, copyRevision));
+        onWrite();
+        return { note_revision: copyRevision };
+      }
+      if (keep === "copy" && !note) {
+        throw failed("not_found", "The note no longer exists; restore the copy as the note instead.");
+      }
+      if (note && (keep === "copy" || noteRevision !== undefined) && note.revision !== noteRevision) {
+        throw stale(note.revision);
+      }
+      if (keep === "copy" && core.kinship(note!.bytes, copied.bytes) === "unrelated") {
+        throw failed("conflict_note_replaced", "The note at this path shares almost no text with the copy, so it may be a different note; nothing was written.");
+      }
+      const name = copy.split("/").pop()!;
+      const dot = name.lastIndexOf(".");
+      const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+      let resolved = `Conflicts/Resolved/${name}`;
+      for (let number = 2; paths.has(resolved); number += 1) resolved = `Conflicts/Resolved/${stem} (${number})${extension}`;
+      if (keep === "note") {
+        await guard(() => store.renameIf(copy, resolved, copyRevision));
+        onWrite();
+        return { resolved_to: resolved, note_revision: note?.revision ?? "" };
+      }
+      await guard(() => store.writeIf(resolved, note!.bytes, null));
+      await guard(() => store.writeIf(path, copied.bytes, note!.revision));
+      await guard(() => store.removeIf(copy, copyRevision));
+      onWrite();
+      return { resolved_to: resolved, note_revision: copyRevision };
+    },
+    async planCanvasEdit(source, edit) {
+      return core.planCanvasEdit(source, edit);
+    },
+    async planCanvasChanges(source, changes) {
+      return core.planCanvasChanges(source, changes);
+    },
+    async readDrawing(path, source) {
+      return core.drawingRead(path, source);
+    },
+    async planDrawingSave(path, source, scene) {
+      return core.drawingSave(path, source, scene);
+    },
+    async createDrawing(path) {
+      // A blank drawing from the core, then the create the object path uses: the file must not exist.
+      const text = core.drawingNew(path, "");
+      const wanted = sameNameKey(path);
+      const clash = (await store.list()).find((other) => sameNameKey(other) === wanted);
+      if (clash !== undefined) {
+        throw clash === path
+          ? failed("exists", `${path} is already in this vault.`)
+          : failed("equivalent_exists", `${path} collides with ${clash}.`);
+      }
+      const bytes = new TextEncoder().encode(text);
+      try {
+        await store.writeIf(path, bytes, null);
+      } catch (error) {
+        throw failed("storage_failed", `The browser could not save the drawing. ${describe(error)}`);
+      }
+      onWrite();
+      return { path, source: text, revision: core.revision(bytes) };
+    },
+    async planTableCellEdit(source, unit, row, column, value) {
+      return core.planTableCellEdit(source, unit.start, unit.end, row, column, value);
+    },
+    async planPropertyEdit(source, edit) {
+      return core.planPropertyEdit(source, edit);
+    },
+    async listTasks(filter) {
+      // Every note the browser stores outside hidden folders, read as text;
+      // the core reads its tasks, this host attaches path and revision and
+      // orders them like the vault query (due date, path, position).
+      const tasks: VaultTask[] = [];
+      for (const path of await store.list()) {
+        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
+        const stored = await store.read(path).catch(() => null);
+        if (!stored) continue;
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+        } catch {
+          continue; // Removed meanwhile, or not UTF-8: not a note.
+        }
+        for (const task of core.listTasks(text, filter.globalFilter)) {
+          tasks.push({ ...task, path, revision: stored.revision });
+        }
+      }
+      tasks.sort((left, right) => {
+        const due = (left.due ?? "~").localeCompare(right.due ?? "~");
+        if (due !== 0) return due;
+        if (left.path !== right.path) return left.path.localeCompare(right.path);
+        return left.start_byte - right.start_byte;
+      });
+      return tasks;
+    },
+    async planTaskEdit(source, task, edit) {
+      return core.planTaskEdit(source, task, edit);
+    },
+    async graph(center, depth) {
+      // Every note the browser stores outside hidden folders, read as text.
+      const notes = [];
+      for (const path of await store.list()) {
+        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
+        try {
+          const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode((await store.read(path)).bytes);
+          notes.push({ path, text });
+        } catch {
+          continue; // Removed meanwhile, or not UTF-8: not a note.
+        }
+      }
+      try {
+        return core.graph(notes, center, Math.min(3, Math.max(1, depth)));
+      } catch (error) {
+        throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
+      }
+    },
+    async dailyNote(date, chosen) {
+      const settings = chosen ?? DEFAULT_DAILY;
+      const shape = (error: unknown): CommandError => {
+        const shaped = error as { code?: string; message?: string } | null;
+        return failed(shaped?.code ?? "daily_failed", shaped?.message ?? describe(error));
+      };
+      let path: string;
+      try {
+        path = core.dailyPath(date, settings);
+      } catch (error) {
+        throw shape(error);
+      }
+      try {
+        await store.read(path);
+        return { path, created: false };
+      } catch {
+        // Not there yet: the template and the earlier notes follow.
+      }
+      let template: string | null = null;
+      if (settings.template !== null) {
+        try {
+          template = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+            .decode((await store.read(settings.template)).bytes);
+        } catch {
+          const folder = settings.template.split("/").slice(0, -1).join("/");
+          const folder_exists = folder === ""
+            || (await store.list()).some((stored) => stored.startsWith(`${folder}/`));
+          throw failed(
+            folder_exists ? "template_missing" : "template_folder_missing",
+            folder_exists
+              ? `The template note ${settings.template} is not in this vault.`
+              : `The template folder ${folder} is not in this vault.`,
+          );
+        }
+      }
+      let earlier: { path: string; source: string }[] = [];
+      if (settings.carryOver) {
+        const paths = (await store.list()).filter((stored) =>
+          /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
+        const before = core.dailyDates(settings, paths)
+          .filter((note) => note.date < date)
+          .sort((a, b) => (a.date === b.date
+            ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
+            : (a.date < b.date ? 1 : -1)));
+        const latest = before[0];
+        if (latest) {
+          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+            .decode((await store.read(latest.path)).bytes);
+          earlier = [{ path: latest.path, source }];
+        }
+      }
+      const now = new Date();
+      const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      let plan: { path: string; source: string; carried: number };
+      try {
+        plan = core.dailyPlan({ date, time, settings, template, earlier });
+      } catch (error) {
+        throw shape(error);
+      }
+      try {
+        // The store's create: the file must not exist, as the sync import writes.
+        await store.writeIf(plan.path, new TextEncoder().encode(plan.source), null);
+      } catch (error) {
+        try {
+          await store.read(plan.path);
+          return { path: plan.path, created: false };
+        } catch {
+          throw failed("storage_failed", `The browser could not save the daily note. ${describe(error)}`);
+        }
+      }
+      onWrite();
+      return { path: plan.path, created: true };
+    },
+    async listDailyNotes(cursor, limit = 100, chosen) {
+      const settings = chosen ?? DEFAULT_DAILY;
+      const paths = (await store.list()).filter((stored) =>
+        /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
+      const notes = core.dailyDates(settings, paths).sort((a, b) => (a.date === b.date
+        ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
+        : (a.date < b.date ? 1 : -1)));
+      let start = 0;
+      if (cursor !== undefined) {
+        const [date, path] = cursor.split("\t");
+        const index = notes.findIndex((note) => note.date === date && note.path === path);
+        if (index < 0) throw failed("invalid_cursor", "The daily notes have changed. List them again.");
+        start = index + 1;
+      }
+      const page = notes.slice(start, start + Math.max(1, Math.min(100, limit)));
+      const last = page[page.length - 1];
+      const next = last !== undefined && start + page.length < notes.length
+        ? `${last.date}\t${last.path}`
+        : undefined;
+      return next === undefined ? { notes: page } : { notes: page, next };
+    },
+    async objectTypes() {
+      try {
+        return core.objectTypes(await typesText(store));
+      } catch (error) {
+        throw shapedObject(error);
+      }
+    },
+    async objectTypesFile() {
+      const bytes = await store.readBytes(TYPES_PATH);
+      if (bytes === null) return { source: null, revision: null };
+      let source: string;
+      try {
+        source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      } catch {
+        throw failed("invalid_json", "types.json is not UTF-8 text");
+      }
+      return { source, revision: core.revision(bytes) };
+    },
+    async saveObjectTypes(source, revision) {
+      // Validate with the core first: invalid text writes nothing.
+      try {
+        core.objectTypes(source);
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      const bytes = new TextEncoder().encode(source);
+      // A missing file reads as the revision of empty text, as in the native core.
+      const currentRevision = async () => {
+        const current = await store.readBytes(TYPES_PATH);
+        return core.revision(current ?? new Uint8Array());
+      };
+      const stale = async () => ({ kind: "conflict", current_revision: await currentRevision() });
+      const current = await store.readBytes(TYPES_PATH);
+      if (revision === null ? current !== null : current === null || core.revision(current) !== revision) {
+        throw await stale();
+      }
+      try {
+        await store.writeIf(TYPES_PATH, bytes, revision);
+      } catch (error) {
+        // Changed between the check and the write: report it as a conflict.
+        const now = await store.readBytes(TYPES_PATH);
+        if (revision === null ? now !== null : now === null || core.revision(now) !== revision) throw await stale();
+        throw failed("storage_failed", `The browser could not save the object types. ${describe(error)}`);
+      }
+      onWrite();
+      return { revision: core.revision(bytes) };
+    },
+    async createObject(request) {
+      const types = await typesText(store);
+      if (types === null) {
+        throw failed("unknown_type", "This vault declares no object types: .frostflake/types.json is missing.");
+      }
+      let set: ObjectTypes;
+      try {
+        set = core.objectTypes(types);
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      const type = set.types.find((candidate) => candidate.name === request.type);
+      if (type === undefined) {
+        throw failed("unknown_type", `This vault has no object type called ${request.type}.`);
+      }
+      const template = await store.readBytes(type.template);
+      if (template === null) {
+        throw failed("missing_template", `The template note ${type.template} is not in this vault.`);
+      }
+      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(template);
+      let plan: { path: string; source: string; base: { path: string; source: string } };
+      try {
+        plan = core.createObject({
+          types,
+          type: type.name,
+          title: request.title,
+          properties: request.properties ?? {},
+          template: source,
+          now: localNow(),
+        });
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      // A name that differs only by case or Unicode form is the same note on
+      // a case-insensitive disk; the store itself compares exact bytes.
+      const wanted = sameNameKey(plan.path);
+      const clash = (await store.list()).find((path) => sameNameKey(path) === wanted);
+      if (clash !== undefined) {
+        throw clash === plan.path
+          ? failed("exists", `${plan.path} is already in this vault.`)
+          : failed("equivalent_exists", `${plan.path} collides with ${clash}.`);
+      }
+      const bytes = new TextEncoder().encode(plan.source);
+      try {
+        // The store's create: the file must not exist, as the sync import writes.
+        await store.writeIf(plan.path, bytes, null);
+      } catch (error) {
+        throw failed("storage_failed", `The browser could not save the object. ${describe(error)}`);
+      }
+      const base = await writeBase(store, core, plan.base.path, plan.base.source);
+      onWrite();
+      return { path: plan.path, revision: core.revision(bytes), base };
+    },
+    async queryBase(base, view) {
+      // Every file the browser stores outside hidden folders: notes read as
+      // text, other files with file facts only; local wall-clock time.
+      const offset = -new Date().getTimezoneOffset() * 60_000;
+      const paths = (await store.list()).filter((path) =>
+        !path.split("/").some((part) => part.startsWith(".")));
+      const notes = [];
+      for (const path of paths) {
+        const { bytes } = await store.read(path);
+        if (!/\.md$/i.test(path)) {
+          notes.push({ path, size: bytes.length, mtime_ms: null, ctime_ms: null, text: "" });
+          continue;
+        }
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          continue; // Not UTF-8: not a note, as on the desktop.
+        }
+        notes.push({ path, size: bytes.length, mtime_ms: null, ctime_ms: null, text });
+      }
+      let source: string | null = null;
+      if (base !== null) {
+        try {
+          source = new TextDecoder().decode((await store.read(base)).bytes);
+        } catch (error) {
+          throw failed("note_not_found", `The base ${base} could not be read: ${describe(error)}`);
+        }
+      }
+      try {
+        // A saved base passes its path so `this` refers to it.
+        return core.queryBase(source, view, Date.now() + offset, notes, base ?? undefined);
+      } catch (error) {
+        throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
+      }
+    },
+  };
+}

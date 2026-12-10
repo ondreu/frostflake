@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useState } from "react";
+import { errorMessage, type FolderEntry, type NoteHost, type ObjectType } from "./host";
+import { Icon, iconFor } from "./icons";
+import { drawingName } from "./drawing-model";
+import { useSettings } from "./settings";
+
+// The file explorer: the vault's folders and notes as a tree, loaded one
+// folder at a time. Which folders are open is kept on this device.
+
+type Listing = { entries: FolderEntry[]; next: string | null; error?: string };
+
+const OPEN_KEY = "pkm-explorer-open";
+
+function loadOpen(): Set<string> {
+  try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]")); } catch { return new Set(); }
+}
+
+function ancestors(path: string): string[] {
+  const parts = path.split("/").slice(0, -1);
+  return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+}
+
+export function Explorer({ host, current, open, refresh = 0, disabled, newDrawing }: {
+  host: NoteHost;
+  current?: string;
+  open: (path: string) => void;
+  /** Changes when files may have been added, moved, or removed. */
+  refresh?: number;
+  disabled?: boolean;
+  /** Creates a drawing in a folder ("" is the root); shown only when the app can write drawings. */
+  newDrawing?: (folder: string) => void;
+}) {
+  const { settings } = useSettings();
+  const [listings, setListings] = useState<Map<string, Listing>>(new Map());
+  const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
+
+  const load = useCallback(async (folder: string, cursor?: string | null) => {
+    try {
+      const page = await host.listFolder(folder, cursor);
+      setListings((all) => {
+        const next = new Map(all);
+        const before = cursor ? next.get(folder)?.entries ?? [] : [];
+        next.set(folder, { entries: [...before, ...page.entries], next: page.next_cursor });
+        return next;
+      });
+    } catch (error) {
+      setListings((all) => new Map(all).set(folder, { entries: [], next: null, error: errorMessage(error) }));
+    }
+  }, [host]);
+
+  // The root and every open folder, again whenever files may have changed.
+  useEffect(() => {
+    void load("");
+    for (const folder of expanded) void load(folder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load, refresh]);
+
+  // Show where the open note is.
+  useEffect(() => {
+    if (!current) return;
+    const missing = ancestors(current).filter((folder) => !expanded.has(folder));
+    if (!missing.length) return;
+    setExpanded((all) => new Set([...all, ...missing]));
+    for (const folder of missing) void load(folder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current]);
+
+  useEffect(() => {
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify([...expanded])); } catch { /* not kept */ }
+  }, [expanded]);
+
+  function toggle(folder: string) {
+    const next = new Set(expanded);
+    if (next.has(folder)) next.delete(folder);
+    else {
+      next.add(folder);
+      if (!listings.has(folder)) void load(folder);
+    }
+    setExpanded(next);
+  }
+
+  function render(folder: string, depth: number) {
+    const listing = listings.get(folder);
+    if (!listing) return <p className="tree-note" style={{ paddingLeft: depth * 14 + 8 }}>Loading…</p>;
+    if (listing.error) return <p className="tree-note" role="alert">{listing.error}</p>;
+    if (!listing.entries.length) {
+      return <p className="tree-note" style={{ paddingLeft: depth * 14 + 26 }}>{folder ? "Empty folder" : "No notes yet"}</p>;
+    }
+    return (
+      <ul className="tree" role={depth === 0 ? undefined : "group"}>
+        {listing.entries.map((entry) => entry.kind === "folder" ? (
+          <li key={entry.path}>
+            <button type="button" className="row tree-row" aria-expanded={expanded.has(entry.path)} title={entry.path}
+              style={{ paddingLeft: depth * 14 + 6 }} onClick={() => toggle(entry.path)}>
+              <span className="twist" aria-hidden="true"><Icon name="chevron" /></span>
+              <Icon name="folder" /><span>{entry.name}</span>
+            </button>
+            {newDrawing && expanded.has(entry.path) && (
+              <button type="button" className="ghost drawing-new-here" style={{ marginLeft: depth * 14 + 22 }}
+                disabled={disabled} onClick={() => newDrawing(entry.path)}>
+                New drawing here
+              </button>
+            )}
+            {expanded.has(entry.path) && render(entry.path, depth + 1)}
+          </li>
+        ) : (
+          <li key={entry.path}>
+            <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path}
+              disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }} onClick={() => open(entry.path)}>
+              <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table" : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing" : "file"} />
+              <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
+            </button>
+          </li>
+        ))}
+        {listing.next && (
+          <li>
+            <button type="button" className="ghost tree-more" style={{ marginLeft: depth * 14 + 22 }}
+              onClick={() => void load(folder, listing.next)}>Show more</button>
+          </li>
+        )}
+      </ul>
+    );
+  }
+
+  return (
+    <>
+      {newDrawing && (
+        <div className="explorer-actions">
+          <button type="button" className="ghost" disabled={disabled} onClick={() => newDrawing(settings.excalidrawFolder)}>
+            <Icon name="drawing" /><span>New drawing</span>
+          </button>
+        </div>
+      )}
+      <nav aria-label="Files">{render("", 0)}</nav>
+    </>
+  );
+}
+
+export type ExplorerMode = "files" | "objects";
+
+const MODE_KEY = "pkm-explorer-mode";
+
+function loadMode(): ExplorerMode {
+  try { return localStorage.getItem(MODE_KEY) === "objects" ? "objects" : "files"; } catch { return "files"; }
+}
+
+/** The object types, each opening its base (or saying there is none yet). */
+function ObjectsList({ host, types, current, open, refresh }: {
+  host: NoteHost; types: ObjectType[]; current?: string; open: (path: string) => void; refresh: number;
+}) {
+  const [missing, setMissing] = useState("");
+  async function choose(type: ObjectType) {
+    try {
+      if (!(await host.listPaths()).includes(type.base)) {
+        setMissing(`${type.name} has no base yet. It is created with the first object.`);
+        return;
+      }
+    } catch { /* open it and let the base view say what is wrong */ }
+    setMissing("");
+    open(type.base);
+  }
+  useEffect(() => setMissing(""), [refresh]);
+  return (
+    <nav aria-label="Objects">
+      {types.length === 0 && <p className="tree-note">No object types yet. Add one in Settings → Objects.</p>}
+      <ul className="tree">
+        {types.map((type) => (
+          <li key={type.name}>
+            <button type="button" className="row tree-row" data-base={type.base} aria-current={type.base === current}
+              style={{ paddingLeft: 10 }} onClick={() => void choose(type)}>
+              <Icon name={iconFor(type.icon)} /><span>{type.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {missing && <p className="tree-note" role="status">{missing}</p>}
+    </nav>
+  );
+}
+
+/**
+ * The sidebar's explorer: a switch between Files (the tree), Tags (not built
+ * yet: shown as a disabled placeholder), and Objects (the types, when the
+ * host has them). The chosen segment is kept on this device.
+ */
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing }: {
+  host: NoteHost;
+  current?: string;
+  open: (path: string) => void;
+  refresh?: number;
+  disabled?: boolean;
+  /** The vault's object types, or null when the host has none. */
+  objects: ObjectType[] | null;
+  /** Creates a drawing in a folder; absent when the host cannot create drawings. */
+  newDrawing?: (folder: string) => void;
+}) {
+  const [stored, setMode] = useState<ExplorerMode>(loadMode);
+  const mode = stored === "objects" && objects ? "objects" : "files";
+  function choose(next: ExplorerMode) {
+    setMode(next);
+    try { localStorage.setItem(MODE_KEY, next); } catch { /* not kept */ }
+  }
+  return (
+    <section className="explorer" aria-label="Explorer">
+      <div className="explorer-head">
+        <h2 className="cap">Explorer</h2>
+        <div className="seg" role="group" aria-label="Explorer mode">
+          <button type="button" aria-pressed={mode === "files"} onClick={() => choose("files")}>Files</button>
+          <button type="button" aria-pressed={false} disabled title="Coming later">Tags</button>
+          {objects && <button type="button" aria-pressed={mode === "objects"} onClick={() => choose("objects")}>Objects</button>}
+        </div>
+      </div>
+      {mode === "files"
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} newDrawing={newDrawing} />
+        : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
+    </section>
+  );
+}

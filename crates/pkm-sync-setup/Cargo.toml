@@ -1,0 +1,15 @@
+[package]
+name = "pkm-sync-setup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Sans-IO server sync setup state machine"
+
+[dependencies]
+base64 = "0.23"
+pkm-pairing = { path = "../pkm-pairing" }
+pkm-sync = { path = "../pkm-sync" }
+rand_core = { version = "0.6", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

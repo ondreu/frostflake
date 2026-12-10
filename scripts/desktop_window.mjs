@@ -1,0 +1,699 @@
+#!/usr/bin/env node
+// Drives the native desktop window through tauri-driver and WebKitWebDriver on
+// Linux, against a synthetic vault shared with pkm-mcp and test recovery.
+//
+// Example, from the repository root, inside a disposable graphical session:
+//   npm --prefix apps/desktop run build
+//   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+//   cargo build --locked -p pkm-mcp
+//   tauri-driver &   # listens on 127.0.0.1:4444
+//   node scripts/desktop_window.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug/pkm-mcp
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const [desktopBinary, mcpBinary] = process.argv.slice(2).map((path) => resolve(path));
+assert.ok(desktopBinary && mcpBinary, "usage: desktop_window.mjs PKM_DESKTOP PKM_MCP");
+const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
+// The inbox captures and the tasks note in the shared fixture belong to the
+// web Inbox and Tasks checks, and the object type with its template belongs to
+// the Objects check below (which starts without types.json and adds the type
+// through Settings); this window check keeps its four notes and the three
+// Markdown drawings (the drawing check below opens Pump).
+const TEMPLATE = "Templates/Person.md";
+const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
+  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
+const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
+const fixture = Object.fromEntries(Object.entries(
+  JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
+  .filter(([path]) => !INBOX_CAPTURES.has(path)));
+const DAILY = "Daily/2026-12-05.md";
+const ARCHIVED = "Archive/Old survey.md";
+const SOURCES = "Research/Café sources.md";
+const RENAMED = "Research/Survey sources.md";
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const encode = (text) => Buffer.from(text, "utf8");
+const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
+const SHIFT = "";
+
+async function webdriver(method, path, body) {
+  const response = await fetch(`${driver}${path}`, {
+    method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
+  });
+  const { value } = await response.json();
+  if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(value)}`);
+  return value;
+}
+
+class Window {
+  constructor(id) {
+    this.id = id;
+  }
+  call(method, path, body) {
+    return webdriver(method, `/session/${this.id}${path}`, body);
+  }
+  async find(using, value) {
+    const found = await this.call("POST", "/element", { using, value });
+    if (!found?.[ELEMENT]) throw new Error(`Unexpected element for ${value}: ${JSON.stringify(found)}`);
+    return found[ELEMENT];
+  }
+  css(selector) {
+    return this.find("css selector", selector);
+  }
+  button(text) {
+    return this.find("xpath", `//button[normalize-space()='${text}']`);
+  }
+  run(script, ...args) {
+    return this.call("POST", "/execute/sync", { script, args });
+  }
+  /** Calls a Tauri command the way the app does: `{ok}` or `{error}`. */
+  invoke(command, args = {}) {
+    return this.call("POST", "/execute/async", {
+      script: `const done = arguments[arguments.length - 1];
+        window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])
+          .then((ok) => done({ ok }), (error) => done({ error }));`,
+      args: [command, args],
+    });
+  }
+  async click(element) {
+    // WebKitWebDriver does not scroll nested scroll areas (the context panel)
+    // before its interactability check, so bring the element into view first.
+    await this.call("POST", "/execute/sync", {
+      script: "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+      args: [{ [ELEMENT]: element }],
+    });
+    await this.call("POST", `/element/${element}/click`, {});
+  }
+  async type(element, text) {
+    await this.call("POST", `/element/${element}/value`, { text });
+  }
+  async clear(element) {
+    await this.call("POST", `/element/${element}/clear`, {});
+  }
+  /** Opens a file through the quick switcher (the exact path ranks first). */
+  async goTo(path) {
+    await this.click(await this.css("button.switch-open"));
+    await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
+  }
+  async until(script, ...args) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      // A click can reload the page while we poll; those errors mean "not yet".
+      let value;
+      try { value = await this.run(script, ...args); } catch (error) {
+        if (!/no such frame|before the unload event|stale element/.test(String(error))) throw error;
+      }
+      if (value) return value;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error(`Timed out waiting for ${script}`);
+  }
+  status() {
+    return this.run("return document.querySelector('p.status').textContent");
+  }
+}
+
+class Mcp {
+  constructor(vault, state) {
+    this.process = spawn(mcpBinary, [vault, "--allow-write"], {
+      stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, PKM_TEST_RECOVERY_STATE: state },
+    });
+    this.lines = createInterface({ input: this.process.stdout })[Symbol.asyncIterator]();
+    this.nextId = 1;
+  }
+  send(message) {
+    this.process.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+  }
+  async call(method, params) {
+    const id = this.nextId++;
+    this.send({ id, method, params });
+    const response = JSON.parse((await this.lines.next()).value);
+    assert.ok(response.result, JSON.stringify(response));
+    return response.result;
+  }
+  async init() {
+    await this.call("initialize", {
+      protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "desktop-window", version: "0.1.0" },
+    });
+    this.send({ method: "notifications/initialized" });
+    return this;
+  }
+  async tool(name, args) {
+    return (await this.call("tools/call", { name, arguments: args })).structuredContent;
+  }
+  async close() {
+    this.process.stdin.end();
+    await new Promise((done) => this.process.on("exit", done));
+  }
+}
+
+async function files(directory) {
+  const result = {};
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) {
+      const path = join(entry.parentPath, entry.name);
+      result[relative(directory, path)] = sha256(await readFile(path));
+    }
+  }
+  return result;
+}
+
+const ESCAPE = "\uE00C";
+
+/** Shows the source view with the byte-range tools. */
+async function sourceView(window) {
+  await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
+  await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
+}
+
+async function select(window, text) {
+  const field = await window.css(".editor textarea[readonly]");
+  await window.run(`
+    const field = arguments[0];
+    const start = field.value.indexOf(arguments[1]);
+    if (start < 0) throw new Error("Missing " + arguments[1]);
+    field.focus();
+    field.setSelectionRange(start, start + arguments[1].length);
+  `, { [ELEMENT]: field }, text);
+  await window.type(field, SHIFT);
+}
+
+async function save(window) {
+  const before = await window.status();
+  await window.run("document.querySelector('.editor textarea[readonly]').dataset.beforeSave = 'true'");
+  await window.click(await window.button("Save change"));
+  return window.until(`
+    const text = document.querySelector('p.status').textContent;
+    const remounted = !document.querySelector('textarea[data-before-save]');
+    return text !== '' && (text !== arguments[0] || remounted) && text;
+  `, before);
+}
+
+const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-window-"));
+const vault = join(workspace, "vault");
+const state = join(workspace, "recovery");
+let session;
+try {
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(vault, path)), { recursive: true });
+    await writeFile(join(vault, path), encode(text));
+  }
+  await mkdir(state, { mode: 0o700 });
+  await chmod(state, 0o700);
+  const wrapper = join(workspace, "pkm-desktop-test");
+  await writeFile(wrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${state}'\nexec '${desktopBinary}' '${vault}' --allow-write\n`);
+  await chmod(wrapper, 0o755);
+  const original = await files(vault);
+
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
+  })).sessionId;
+  const window = new Window(session);
+  await window.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  // Desktop keeps every panel: search, batch, and recovery. (Section titles
+  // are styled in capitals, which innerText applies.)
+  for (const text of ["Search the vault", "Batch changes", "Recovery records"]) {
+    await window.until("return document.body.innerText.toLowerCase().includes(arguments[0].toLowerCase())", text);
+  }
+
+  // The explorer mode is kept in the app's storage between runs (the Objects
+  // check below leaves Objects); start on Files whatever an earlier run chose.
+  await window.click(await window.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
+  // The file explorer lists the vault's folders from the core's listing.
+  await window.until(`return [...document.querySelectorAll('nav[aria-label="Files"] button')]
+    .some((button) => button.title === 'Daily' && button.getAttribute('aria-expanded') !== null)`);
+
+  // Bases: the automatic view, evaluated by the core's query_base command,
+  // lists every note; reading it writes nothing.
+  await window.click(await window.find("xpath", "//nav[@aria-labelledby='bases-heading']//button[normalize-space()='All notes']"));
+  // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
+  await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
+    [DAILY, "Drawings/Agent.excalidraw.md", "Research/Café sources.md", "Inbox/Decomposed accents.md",
+      "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
+  const { ok: saved } = await window.invoke("query_base", { base: null, view: 0, nowMs: Date.now(), utcOffsetMinutes: 0 });
+  assert.equal(saved.total, 7);
+  assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "status", "updated"]);
+  assert.deepEqual(await files(vault), original);
+
+  // A CSV file opens as a grid (the core's sheet_grid command); a cell edit
+  // through the keyboard is one patch (plan_cell_edit), every other byte kept.
+  const sheetPath = "Data/Parts.csv";
+  const sheetText = "\ufeffItem;Qty;Note\r\nValve;2;\"Use \"\"new\"\" seals\"\r\nPump;1;\r\n";
+  await mkdir(join(vault, "Data"));
+  await writeFile(join(vault, sheetPath), encode(sheetText));
+  await window.goTo(sheetPath);
+  await window.until("return document.querySelector('[role=grid][aria-label=Sheet]') !== null");
+  assert.equal(await window.run("return document.querySelector('[data-row=\"1\"][data-column=\"2\"]').textContent"), 'Use "new" seals');
+  const target = await window.css('[data-row="2"][data-column="2"]');
+  await window.click(target);
+  await window.type(target, "\uE007");
+  const field = await window.css("input[aria-label='Cell C3']");
+  await window.type(field, "Spare; check\uE007");
+  await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+  assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
+  const { ok: plan } = await window.invoke("plan_cell_edit", { source: "a,b\n", row: 0, column: 1, value: "x,y" });
+  assert.deepEqual(JSON.parse(plan), { start_byte: 2, end_byte: 3, replacement: '"x,y"' });
+  const tableNote = "| a | b |\n|---|---|\n| x |  |\n";
+  const { ok: tablePlan } = await window.invoke("plan_table_cell_edit",
+    { source: tableNote, start: 0, end: tableNote.length, row: 1, column: 1, value: "c|d" });
+  assert.deepEqual(JSON.parse(tablePlan), { start_byte: 25, end_byte: 27, replacement: " c\\|d " });
+  // A canvas card move: only the position values change.
+  const canvasSource = '{"nodes":[{"id":"a","type":"text","text":"t","x":0,"y":5,"width":9,"height":9}]}';
+  const { ok: canvasPlan } = await window.invoke("plan_canvas_edit", { source: canvasSource, id: "a", x: 40, y: -2 });
+  assert.deepEqual(JSON.parse(canvasPlan), { start_byte: 49, end_byte: 56, replacement: '40,"y":-2' });
+  const { ok: noCard } = await window.invoke("plan_canvas_edit", { source: canvasSource, id: "zz", x: 1 });
+  assert.equal(JSON.parse(noCard).error, "node_not_found");
+  // A list of canvas changes: the same core plan as one patch.
+  const { ok: changesPlan } = await window.invoke("plan_canvas_changes",
+    { source: canvasSource, request: JSON.stringify({ ops: [{ op: "move", ids: ["a"], dx: 40, dy: -7 }] }) });
+  assert.deepEqual(JSON.parse(changesPlan), { start_byte: 49, end_byte: 56, replacement: '40,"y":-2' });
+  const { ok: noEdge } = await window.invoke("plan_canvas_changes",
+    { source: canvasSource, request: JSON.stringify({ ops: [{ op: "disconnect", id: "e" }] }) });
+  assert.equal(JSON.parse(noEdge).error, "edge_not_found");
+  // Wikilinks resolve over IPC among the files this window may read.
+  const { ok: linked } = await window.invoke("resolve_link", { source: DAILY, target: "Café sources#Notes" });
+  assert.deepEqual(linked, { path: "Research/Café sources.md", heading: "Notes" });
+  const { ok: nowhere } = await window.invoke("resolve_link", { source: DAILY, target: "Nope" });
+  assert.equal(nowhere, null);
+  // The note graph from the core over IPC: the daily note links to its sources.
+  const { ok: graph } = await window.invoke("note_graph", { center: DAILY, depth: 1 });
+  assert.deepEqual(graph.nodes.map((node) => node.id).sort(), [DAILY, "Research/Café sources.md"]);
+  assert.equal(graph.edges.length, 1);
+  await rm(join(vault, "Data"), { recursive: true });
+  assert.deepEqual(await files(vault), original);
+
+  // HTML embeds and table full screen, under the desktop's own CSP (tauri.conf.json).
+  // The synthetic note sits in its own folder, removed again below.
+  const FRAMES = "Embeds/Frames.md";
+  const framesText = "# Frames\n\n```artefact\n<p id=\"x\">Hello embed</p><style>#x{color:rgb(1,2,3)}</style><p id=\"y\" style=\"color:rgb(4,5,6)\">Styled</p><script>document.body.dataset.ran='yes'</script>\n```\n\n"
+    + "| Part | Qty |\n|---|---|\n| Valve | 2 |\n| Pump | 1 |\n";
+  await mkdir(join(vault, "Embeds"));
+  await writeFile(join(vault, FRAMES), encode(framesText));
+  await window.goTo(FRAMES);
+  await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await window.until("return document.querySelector('.preview iframe[title=\"HTML embed\"]') !== null");
+  const frame = await window.css('.preview iframe[title="HTML embed"]');
+  assert.equal(await window.call("GET", `/element/${frame}/attribute/sandbox`), "", "the frame has an empty sandbox");
+  // Inside the frame: the HTML shows, and its script did not run.
+  await window.call("POST", "/frame", { id: { [ELEMENT]: frame } });
+  await window.until("return document.querySelector('#x')?.textContent === 'Hello embed'");
+  // The embed's own <style> element and style attribute apply inside the frame:
+  // the desktop's policy (tauri.conf.json) must not block them.
+  const styleColor = await window.run("return getComputedStyle(document.querySelector('#x')).color");
+  const attributeColor = await window.run("return getComputedStyle(document.querySelector('#y')).color");
+  assert.equal(styleColor, "rgb(1, 2, 3)", "a <style> element applies in the frame");
+  assert.equal(attributeColor, "rgb(4, 5, 6)", "a style attribute applies in the frame");
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(await window.run("return document.body.hasAttribute('data-ran')"), false, "the frame's script did not run");
+  await window.call("POST", "/frame", { id: null });
+  // Full screen opens the frame as a dialog; Escape closes it.
+  await window.click(await window.find("xpath", "//figure[contains(@class, 'artefact')]//button[normalize-space()='Full screen']"));
+  await window.until("return document.querySelector('[role=dialog][aria-label=\"HTML embed\"]') !== null");
+  await window.type(await window.find("xpath", "//div[@role='dialog'][@aria-label='HTML embed']//button[normalize-space()='Close']"), ESCAPE);
+  await window.until("return document.querySelector('[role=dialog][aria-label=\"HTML embed\"]') === null");
+  // A Markdown table's full screen: a read-only grid with its cells; Close shuts it.
+  await window.click(await window.find("xpath", "//div[contains(@class, 'table-tools')]/button[normalize-space()='Full screen']"));
+  await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody td')].map((cell) => cell.textContent)"),
+    ["Valve", "2", "Pump", "1"]);
+  await window.click(await window.find("xpath", "//div[@role='dialog'][@aria-label='Table']//button[normalize-space()='Close']"));
+  await window.until("return document.querySelector('[role=dialog][aria-label=Table]') === null");
+  await rm(join(vault, "Embeds"), { recursive: true });
+  assert.deepEqual(await files(vault), original);
+
+  // A drawing opens in Excalidraw's editor (the desktop's CSP allows the app's own fonts),
+  // and the drawing file on disk stays byte for byte.
+  const PUMP_DRAWING = "Drawings/Pump.excalidraw.md";
+  const drawingsBefore = await files(vault);
+  // The explorer's rows arrive from the core's listing, so each one is waited for.
+  const row = (title) => `return [...document.querySelectorAll("nav[aria-label='Files'] button")].some((button) => button.title === '${title}')`;
+  await window.until(row("Drawings"));
+  const drawingsExpanded = await window.run("return document.querySelector(\"nav[aria-label='Files'] button[title='Drawings']\").getAttribute('aria-expanded')");
+  if (drawingsExpanded !== "true") await window.click(await window.find("xpath", "//nav[@aria-label='Files']//button[@title='Drawings']"));
+  await window.until(row(PUMP_DRAWING));
+  await window.click(await window.find("xpath", `//nav[@aria-label='Files']//button[@title='${PUMP_DRAWING}']`));
+  await window.until(`const editor = document.querySelector('.drawing-editor .excalidraw');
+    return editor !== null && editor.offsetHeight > 0`);
+  await new Promise((done) => setTimeout(done, 1500));
+  assert.deepEqual(await readFile(join(vault, PUMP_DRAWING)), encode(fixture[PUMP_DRAWING]), "opening the drawing writes nothing");
+  assert.deepEqual(await files(vault), drawingsBefore);
+
+  // Open the BOM and CRLF note and replace a selected range with typed English text.
+  await window.goTo(DAILY);
+  await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  // The live preview opens first; rendering it writes nothing.
+  await window.until("return document.querySelectorAll('.preview [data-unit]').length === 5");
+  assert.deepEqual(await files(vault), original);
+
+  // Typing in the live preview (units from the core's note_blocks command)
+  // writes one byte patch: the BOM, CRLF, and every other byte stay.
+  await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
+  // The Tiptap editor: caret at the end of the paragraph's text, then type.
+  await window.run(`
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".preview .unit[data-unit='paragraph'] p"));
+    range.collapse(false);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    return true`);
+  await window.until("return document.activeElement?.closest(\"[aria-label='Note text']\") != null");
+  const unitField = await window.css(".preview .ProseMirror");
+  await window.type(unitField, " Then lunch.");
+  await window.type(unitField, ESCAPE);
+  let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
+  await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+  assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
+
+  await sourceView(window);
+  await select(window, "plan the review");
+  await window.type(await window.css(".replacement textarea"), "outline the weekly review with Zoë");
+  assert.equal(await save(window), "Change saved.");
+  daily = daily.replace("plan the review", "outline the weekly review with Zoë");
+  assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
+  const afterSave = await files(vault);
+  for (const path of Object.keys(original).filter((path) => path !== DAILY)) assert.equal(afterSave[path], original[path]);
+  assert.ok(await window.run("return [...document.querySelectorAll('a')].some((a) => a.textContent === 'Review recovery record')"));
+
+  // MCP reads the desktop revision, then its edit makes the desktop draft stale.
+  const mcp = await new Mcp(vault, state).init();
+  const read = await mcp.tool("read_note", { path: DAILY });
+  assert.equal(read.revision, sha256(encode(daily)));
+  await select(window, "Draft the outline");
+  const draft = await window.css(".replacement textarea");
+  await window.type(draft, "Draft the outline and the summary");
+  const at = encode(daily).indexOf(encode("- [x]"));
+  const agent = await mcp.tool("edit_note", {
+    path: DAILY, expected_revision: read.revision, start_byte: at, end_byte: at,
+    replacement: "- [ ] Agent task [due:: 2026-12-07]\r\n",
+  });
+  daily = daily.replace("- [x]", "- [ ] Agent task [due:: 2026-12-07]\r\n- [x]");
+  assert.equal(agent.revision, sha256(encode(daily)));
+  assert.equal(await save(window), "The note changed outside this editor. Reload the latest version and select the range again. Your draft replacement is still available.");
+  assert.equal(await window.run("return arguments[0].value", { [ELEMENT]: draft }), "Draft the outline and the summary");
+  assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
+
+  // Reload, reselect, and apply the kept draft on top of the agent edit.
+  await window.click(await window.button("Reload latest version"));
+  await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await select(window, "Draft the outline");
+  assert.equal(await save(window), "Change saved.");
+  daily = daily.replace("Draft the outline", "Draft the outline and the summary");
+  assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
+  assert.equal((await mcp.tool("read_note", { path: DAILY })).revision, sha256(encode(daily)));
+  const recoveries = await mcp.tool("list_recoveries", {});
+  await mcp.close();
+
+  // Cleanup lists records first; nothing in a fresh run is old enough, so
+  // nothing is offered for removal and the recovery state is unchanged.
+  const beforeCleanup = await files(state);
+  await window.click(await window.find("xpath", "//button[normalize-space()='Find old records']"));
+  await window.until(`return [...document.querySelectorAll('#recovery p[role=status]')]
+    .some((p) => p.textContent === 'No old records to remove.')`);
+  assert.equal(await window.run("return document.querySelector('#recovery .cleanup')"), null);
+  assert.deepEqual(await files(state), beforeCleanup, "listing old records changed the recovery state");
+
+  // Search shows the ranking and each hit's title, headings, date, and archive flag.
+  const beforeSearch = await files(vault);
+  await window.type(await window.find("xpath", "//label[contains(., 'Search the vault')]/input"), "survey interviews");
+  await window.click(await window.find("xpath", "//form[.//label[contains(., 'Search the vault')]]//button"));
+  const results = await window.until(`
+    const items = [...document.querySelectorAll('.search-results li')];
+    return items.length > 0 && {
+      ranking: document.querySelector('.search-ranking').textContent,
+      hits: items.map((item) => ({
+        path: item.querySelector('button').textContent,
+        context: item.querySelector('.search-context').textContent,
+      })),
+    };
+  `);
+  assert.match(results.ranking, /^Ranking: (Keyword and meaning \(local model\)|Keyword only)$/);
+  const archived = results.hits.find((hit) => hit.path === ARCHIVED);
+  assert.ok(archived, JSON.stringify(results));
+  assert.equal(archived.context, "Old survey › Method · Note updated 2025-03-14 · Archived");
+  assert.deepEqual(await files(vault), beforeSearch, "searching changed the vault");
+
+  // Record which browser storage APIs this WebView offers to a future shared web store.
+  const webview = await window.run(`return {
+    user_agent: navigator.userAgent,
+    secure_context: isSecureContext,
+    opfs: typeof navigator.storage?.getDirectory === "function",
+    writable_streams: typeof FileSystemFileHandle !== "undefined" && "createWritable" in FileSystemFileHandle.prototype,
+    web_locks: "locks" in navigator,
+    indexeddb: typeof indexedDB !== "undefined",
+  }`);
+
+  const finalFiles = await files(vault);
+  assert.deepEqual(Object.keys(finalFiles).sort(), Object.keys(original).sort());
+
+  // Moves need batch state (test-recovery mode refuses them): a second
+  // session on a fresh copy previews a rename, lists the link update, and
+  // applies exactly that plan.
+  await webdriver("DELETE", `/session/${session}`);
+  session = undefined;
+  const moveVault = join(workspace, "move-vault");
+  const batchState = join(workspace, "batch");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(moveVault, path)), { recursive: true });
+    await writeFile(join(moveVault, path), encode(text));
+  }
+  await mkdir(batchState, { mode: 0o700 });
+  const moveWrapper = join(workspace, "pkm-desktop-move");
+  // A vault profile outside the vault, for the typed-note check below.
+  const profile = join(workspace, "profile.json");
+  await writeFile(profile, JSON.stringify({
+    preset: "kepano", nesting: 0, structure: 0,
+    custom_types: [{
+      name: "Meeting", folder: "Meetings/{{year}}", file_name: "{{date}} {{title}}",
+      metadata: [["date", "{{date}}"], ["attendees", []]], required: ["attendees"],
+    }],
+  }));
+  await writeFile(moveWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${batchState}'\nexec '${desktopBinary}' '${moveVault}' --allow-write --profile '${profile}'\n`);
+  await chmod(moveWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: moveWrapper } } },
+  })).sessionId;
+  const mover = new Window(session);
+  await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+  await mover.goTo(SOURCES);
+  await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await sourceView(mover);
+  await mover.type(await mover.find("xpath", "//form[contains(@class, 'move-note')]//input"), RENAMED);
+  await mover.click(await mover.button("Preview move"));
+  const planned = await mover.until(`
+    const items = [...document.querySelectorAll('[aria-label="Link updates"] li')];
+    return items.length > 0 && items.map((item) => item.textContent);
+  `);
+  assert.deepEqual(planned, ["Daily/2026-12-05.md → Research/Survey sources"]);
+  const beforeMove = await files(moveVault);
+  await mover.click(await mover.button("Confirm move"));
+  await mover.until("return document.body.innerText.includes('Moved to Research/Survey sources.md.')");
+  const moved = await files(moveVault);
+  const expectedMove = { ...beforeMove };
+  delete expectedMove[SOURCES];
+  expectedMove[RENAMED] = beforeMove[SOURCES];
+  expectedMove[DAILY] = sha256(encode(fixture[DAILY].replace("[[Research/Café sources|", "[[Research/Survey sources|")));
+  assert.deepEqual(moved, expectedMove);
+
+  // Typed notes through the app's own commands and the shared core.
+  const types = await mover.invoke("note_types");
+  const meeting = types.ok?.types.find((kind) => kind.name === "Meeting");
+  assert.ok(meeting?.available && meeting.required[0] === "attendees", JSON.stringify(types));
+  const typed = (metadata, batch_id) => mover.invoke("apply_batch", { request: {
+    batch_id, now: "2026-03-07T09:05:00+01:00",
+    items: [{ item_id: "meeting", operation: {
+      kind: "create_note", note_type: "Meeting", title: "Standup", metadata } }],
+  } });
+  const missing = await typed({}, "typed-0");
+  assert.equal(missing.error?.code, "missing_required", JSON.stringify(missing));
+  const created = await typed({ attendees: ["Ada"] }, "typed-1");
+  const meetingPath = "Meetings/2026/2026-03-07 Standup.md";
+  assert.equal(created.ok?.items[0].status, "applied", JSON.stringify(created));
+  assert.equal(created.ok.items[0].path, meetingPath);
+  const afterTyped = await files(moveVault);
+  assert.ok(afterTyped[meetingPath], JSON.stringify(Object.keys(afterTyped)));
+  delete afterTyped[meetingPath];
+  assert.deepEqual(afterTyped, moved, "a typed create changes no other file");
+
+  // Daily: opening it from the sidebar creates today's note in the vault through
+  // the core's `daily_note` command, once; previous / Today / next move between
+  // days (the day before is created when it is opened); the outliner lists the
+  // days newest first. A fresh copy of the fixture keeps the checks above intact.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const dailyVault = join(workspace, "daily-vault");
+  const dailyState = join(workspace, "daily-recovery");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(dailyVault, path)), { recursive: true });
+    await writeFile(join(dailyVault, path), encode(text));
+  }
+  await mkdir(dailyState, { mode: 0o700 });
+  await chmod(dailyState, 0o700);
+  const dailyWrapper = join(workspace, "pkm-desktop-daily");
+  await writeFile(dailyWrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${dailyState}'\nexec '${desktopBinary}' '${dailyVault}' --allow-write\n`);
+  await chmod(dailyWrapper, 0o755);
+  const dailyOriginal = await files(dailyVault);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: dailyWrapper } } },
+  })).sessionId;
+  const calendar = new Window(session);
+  await calendar.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  const [today, yesterday] = await calendar.run(`
+    const pad = (value) => String(value).padStart(2, "0");
+    const iso = (date) => date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+    const before = new Date();
+    before.setDate(before.getDate() - 1);
+    return [iso(new Date()), iso(before)];
+  `);
+  const dailyDay = (day) => `return document.querySelector('.daily-editor')?.dataset.date === '${day}'`;
+  const dailyFiles = async () => Object.keys(await files(dailyVault)).filter((path) => /^Daily\/\d{4}-\d{2}-\d{2}\.md$/.test(path)).sort();
+  assert.deepEqual(await dailyFiles(), [DAILY], "the fixture has one daily note");
+  await calendar.until("return document.querySelector('button.daily-open') !== null");
+  await calendar.click(await calendar.css("button.daily-open"));
+  await calendar.until(dailyDay(today));
+  assert.equal(await readFile(join(dailyVault, `Daily/${today}.md`), "utf8"), "", "today's note is created empty");
+  assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "today's note is one new file");
+  const afterToday = await files(dailyVault);
+  delete afterToday[`Daily/${today}.md`];
+  assert.deepEqual(afterToday, dailyOriginal, "opening Daily changes no other file");
+  await calendar.click(await calendar.css("button[aria-label='Previous day']"));
+  await calendar.until(dailyDay(yesterday));
+  assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${yesterday}.md`, `Daily/${today}.md`].sort());
+  await calendar.click(await calendar.button("Today"));
+  await calendar.until(dailyDay(today));
+  assert.equal((await dailyFiles()).length, 3, "going back to today does not make another note");
+  await calendar.click(await calendar.button("Outliner"));
+  await calendar.until("return document.querySelectorAll('.daily-outliner .daily-day').length === 3");
+  assert.deepEqual(
+    await calendar.run("return [...document.querySelectorAll('.daily-outliner .daily-day')].map((section) => section.dataset.date)"),
+    [today, yesterday, "2026-12-05"].sort().reverse());
+  // The view choice is kept on the device; leave it as found.
+  await calendar.click(await calendar.button("Editor"));
+  await calendar.until(dailyDay(today));
+
+  // Objects: a vault with a template note and no types.json. Settings -> Objects
+  // adds the Person type (the core validates and writes .frostflake/types.json),
+  // a refused edit leaves the file's bytes alone, and New object creates the note and
+  // the type's base through the shared core. Every other file stays as it was.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const objectsVault = join(workspace, "objects-vault");
+  const objectsState = join(workspace, "objects-recovery");
+  for (const [path, text] of Object.entries({ ...fixture, [TEMPLATE]: personTemplate })) {
+    await mkdir(dirname(join(objectsVault, path)), { recursive: true });
+    await writeFile(join(objectsVault, path), encode(text));
+  }
+  await mkdir(objectsState, { mode: 0o700 });
+  await chmod(objectsState, 0o700);
+  const objectsWrapper = join(workspace, "pkm-desktop-objects");
+  await writeFile(objectsWrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${objectsState}'\nexec '${desktopBinary}' '${objectsVault}' --allow-write\n`);
+  await chmod(objectsWrapper, 0o755);
+  const objectsOriginal = await files(objectsVault);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: objectsWrapper } } },
+  })).sessionId;
+  const objectsWindow = new Window(session);
+  await objectsWindow.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  // No types: no New object button; the explorer still offers Objects.
+  await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
+  assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj') === null"), true, "no types, no New object");
+  // Sets an input's value the way a user's typing does, for React.
+  const setValue = async (selector, value) => {
+    const element = await objectsWindow.css(selector);
+    await objectsWindow.run(`
+      const field = arguments[0];
+      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, arguments[1]);
+      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    `, { [ELEMENT]: element }, value);
+  };
+  const inDialog = (name, text) => `//dialog[@aria-label='${name}']//button[normalize-space()='${text}']`;
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
+  await objectsWindow.until("return document.body.innerText.includes('No object types yet')");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a type")));
+  const form = "form[aria-label='New type']";
+  await setValue(`${form} input[placeholder='Person']`, "Person");
+  await setValue(`${form} input[placeholder='People']`, "People");
+  await setValue(`${form} input[placeholder='Templates/Person.md']`, TEMPLATE);
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 1 key']", "company");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 2 key']", "met");
+  await setValue("select[aria-label='Property 2 kind']", "date");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 3 key']", "active");
+  await setValue("select[aria-label='Property 3 kind']", "checkbox");
+  await setValue("select[aria-label='Property 3 default']", "true");
+  await setValue(`${form} input[list]:not([aria-label])`, "user");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add type")));
+  await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
+  const typesPath = join(objectsVault, ".frostflake", "types.json");
+  const personType = {
+    name: "Person", icon: "user", folder: "People", template: TEMPLATE,
+    properties: [{ key: "company", kind: "text" }, { key: "met", kind: "date" }, { key: "active", kind: "checkbox", default: true }],
+  };
+  const typesBytes = await readFile(typesPath);
+  assert.equal(typesBytes.toString("utf8"), JSON.stringify({ version: 1, types: [personType] }, null, 2) + "\n");
+  // The core refuses a key with a space, in words, and writes nothing.
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 4 key']", "bad key");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
+  await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
+    document.querySelector("dialog.settings [role=alert]")?.textContent ?? "")`);
+  assert.ok((await readFile(typesPath)).equals(typesBytes), "a refused edit writes nothing");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
+
+  // New object: from the sidebar button, with the type's properties.
+  await objectsWindow.until("return document.querySelector('button.new-obj') !== null");
+  await objectsWindow.click(await objectsWindow.css("button.new-obj"));
+  await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
+  await setValue("dialog.new-object input[type=text]:not([placeholder='Ada Example'])", "Analytical Engines");
+  await setValue("dialog.new-object input[type=date]", "2026-12-01");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
+  const ada = "People/Ada Example.md";
+  await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null
+    && document.querySelector('p.status')?.textContent === 'Created ${ada}. Its base Person.base was created.'`);
+  assert.equal(await readFile(join(objectsVault, ada), "utf8"),
+    "---\ntype: Person\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n");
+  assert.match(await readFile(join(objectsVault, "Person.base"), "utf8"), /type == "Person"/);
+  const afterObject = await files(objectsVault);
+  for (const path of [".frostflake/types.json", ada, "Person.base"]) {
+    assert.ok(afterObject[path], `${path} was written`);
+    delete afterObject[path];
+  }
+  assert.deepEqual(afterObject, objectsOriginal, "types, the object, and its base are the only changes");
+  // A second one with the same title is refused in words; the explorer's Objects list opens the base.
+  await objectsWindow.click(await objectsWindow.css("button.new-obj"));
+  await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
+  await objectsWindow.until(`return /^A note with this name already exists/.test(
+    document.querySelector("dialog.new-object [role=alert]")?.textContent ?? "")`);
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Cancel")));
+  await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
+  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='Person.base']"));
+  await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
+  // Leave the explorer on Files, as a fresh install starts.
+  await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
+  console.log(JSON.stringify({
+    objects: { type: personType.name, note: ada, base: "Person.base" },
+    moved_link_updates: planned,
+    typed_note: meetingPath,
+    daily_revision: sha256(encode(daily)),
+    unchanged_files: Object.keys(original).filter((path) => finalFiles[path] === original[path]).length,
+    recovery_records: recoveries.records?.length ?? recoveries,
+    search: results,
+    webview,
+  }, null, 2));
+  console.log("Desktop window checks passed.");
+} finally {
+  if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  await rm(workspace, { recursive: true, force: true });
+}

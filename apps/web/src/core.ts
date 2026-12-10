@@ -1,0 +1,543 @@
+// Loads the pkm-web WebAssembly module and wraps its linear-memory ABI.
+
+type Exports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_revision(ptr: number, len: number): number;
+  pkm_apply_patches(
+    sourcePtr: number, sourceLen: number,
+    revisionPtr: number, revisionLen: number,
+    patchesPtr: number, patchesLen: number,
+  ): number;
+  pkm_plan_transaction(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_new_note(ptr: number, len: number): number;
+  pkm_note_types(ptr: number, len: number): number;
+  pkm_profile_presets(): number;
+  pkm_blocks(ptr: number, len: number): number;
+  pkm_syntax_range(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_properties(ptr: number, len: number): number;
+  pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_tasks(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_task_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_query_base(ptr: number, len: number): number;
+  pkm_search(ptr: number, len: number): number;
+  pkm_index_clear(): number;
+  pkm_index_upsert(ptr: number, len: number): number;
+  pkm_index_remove(ptr: number, len: number): number;
+  pkm_index_search(ptr: number, len: number): number;
+  pkm_sheet(ptr: number, len: number): number;
+  pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_canvas_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_canvas_changes(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_drawing_read(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number): number;
+  pkm_drawing_save(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number, scenePtr: number, sceneLen: number): number;
+  pkm_drawing_new(pathPtr: number, pathLen: number, scenePtr: number, sceneLen: number): number;
+  pkm_resolve_link(ptr: number, len: number): number;
+  pkm_graph(ptr: number, len: number): number;
+  pkm_conflicts(ptr: number, len: number): number;
+  pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
+  pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
+  pkm_moved_note(headerPtr: number, headerLen: number, bytesPtr: number, bytesLen: number): number;
+  pkm_file_kind(pathPtr: number, pathLen: number, headPtr: number, headLen: number): number;
+  pkm_daily_path(ptr: number, len: number): number;
+  pkm_daily_plan(ptr: number, len: number): number;
+  pkm_daily_dates(ptr: number, len: number): number;
+  pkm_object_types(ptr: number, len: number): number;
+  pkm_create_object(ptr: number, len: number): number;
+};
+
+export type EditResult =
+  | { ok: true; revision: string; bytes: Uint8Array }
+  | { ok: false; error: "conflict"; current_revision: string }
+  | { ok: false; error: "invalid_range" | "invalid_utf8" | "invalid_revision" | "overlapping_patches" };
+
+/** A property value: text, or a list of text (a YAML list). */
+export type PropertyValue = string | string[];
+
+/** A note "new note" would create; the app writes it with its revision-checked create. */
+export type NewNote = {
+  path: string;
+  source: string;
+  metadata: [string, PropertyValue][];
+  missing_required: string[];
+};
+
+export type NewNoteRequest = {
+  /** The vault's profile (as stored in app config), or null for the plain default. */
+  profile: unknown | null;
+  type: string;
+  title: string;
+  /** The user's local wall-clock time; the same for every note of one action. */
+  now: { year: number; month: number; day: number; hour: number; minute: number };
+  metadata?: Record<string, string | number | boolean | null | (string | number | boolean | null)[]>;
+  body?: string;
+};
+
+/** The same codes MCP and the desktop report. */
+export type NoteTypeError = { code: string; message: string };
+
+import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
+import type { DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+
+/** How the apps open a vault file: defined once in the shared UI (host.ts). */
+export type { FileKind };
+
+/** A note for a base query: its path, size, times (local wall clock, ms), and text. */
+export type BaseNote = { path: string; size: number; mtime_ms: number | null; ctime_ms: number | null; text: string };
+
+/** A task of one note, before the host attaches its path and revision. */
+export type NoteTask = Omit<VaultTask, "path" | "revision">;
+
+export type Core = {
+  revision(bytes: Uint8Array): string;
+  /** Applies every patch or none, against `expectedRevision`. */
+  applyPatches(bytes: Uint8Array, expectedRevision: string, patches: Patch[]): EditResult;
+  /** The sorted, non-overlapping byte patches for an editor transaction; throws `{code}`. */
+  planTransaction(source: string, steps: Step[]): Patch[];
+  newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
+  noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
+  /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
+  presets(): { presets: PresetChoice[]; max: number };
+  /** The note's edit units, with UTF-8 byte offsets. */
+  blocks(source: string): Unit[];
+  /**
+   * The note's syntax tree as versioned JSON for the byte range `start..end`
+   * (default: the whole note), at most `maxBytes` (default 16 MiB). Refused,
+   * never truncated: `{ok: false, error: "too_large" | "invalid_range"}`.
+   */
+  syntax(source: string, start?: number, end?: number, maxBytes?: number): SyntaxResult;
+  /** The note's properties, typed and in source order. */
+  properties(source: string): Properties;
+  /** One byte patch for a property edit, or null when nothing changes; throws `{code}`. */
+  planPropertyEdit(source: string, edit: PropertyEdit): Patch | null;
+  /**
+   * The tasks of one note under a global filter tag (matched exactly; null
+   * for every checkbox). Throws `{code}`.
+   */
+  listTasks(source: string, globalFilter: string | null): NoteTask[];
+  /**
+   * One byte patch on the task line at `task.start_byte..end_byte` for a
+   * status or field edit, or null when nothing changes; throws `{code}`.
+   */
+  planTaskEdit(source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit): Patch | null;
+  /** Full-text search over saved notes, with the native BM25 ranking. */
+  search(notes: { path: string; source: string; revision: string }[], query: string, cursor?: string | null, limit?: number): SearchPage;
+  /** Empties the persistent search index. */
+  indexClear(): void;
+  /** Adds or replaces notes in the persistent index; all or nothing. Throws `{code}`. */
+  indexUpsert(notes: { path: string; source: string; revision: string }[]): void;
+  /** Removes the notes at these paths from the persistent index; unknown paths are ignored. */
+  indexRemove(paths: string[]): void;
+  /** Searches the persistent index with the same ranking and pages as `search`. Throws `{code}`. */
+  indexSearch(query: string, cursor?: string | null, limit?: number): SearchPage;
+  /**
+   * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
+   * is the local wall-clock time. Throws `{message}` in words.
+   */
+  queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): BaseResult;
+  /** A sheet's grid (CSV text), or `{error}` in words. */
+  sheet(source: string): SheetGrid;
+  /** One byte patch for a cell edit, or null when nothing changes; throws `{message}`. */
+  planCellEdit(source: string, row: number, column: number, value: string): Patch | null;
+  /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
+  planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
+  planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
+  /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
+  planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
+  /** A drawing's form and scene (JSON text) from the file at `path`; throws `{kind, code, message}`. */
+  drawingRead(path: string, source: string): DrawingData;
+  /** One byte patch that saves `scene` into the drawing, or null when nothing changes; throws `{kind, code, message}`. */
+  drawingSave(path: string, source: string, scene: string): Patch | null;
+  /** The file text of a new drawing at `path` (an empty `scene` means a blank drawing); throws `{kind, code, message}`. */
+  drawingNew(path: string, scene: string): string;
+  resolveLink(paths: string[], source: string, target: string): LinkTarget | null;
+  /** The note graph over `notes`; throws `{message}`. */
+  graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
+  /** The conflict copies among `paths`, by the same naming rule as native devices. */
+  conflicts(paths: string[]): ConflictCopy[];
+  /**
+   * The lines of a note and its conflict copy, marked by version (null when
+   * too long), and whether they share too little to be one note.
+   */
+  compare(note: string, copy: string): { lines: ComparedLine[] | null; unrelated: boolean };
+  /** Whether a note and its copy look like one note, by the shared rule. */
+  kinship(note: Uint8Array, copy: Uint8Array): "related" | "unrelated" | "unknown";
+  /** Among `candidates`, the note an orphan copy's note was probably renamed to. */
+  movedNote(copy: string, bytes: Uint8Array, candidates: [string, Uint8Array][]): string | null;
+  /** The kind of a vault file from its path and its first bytes (at most 512 are used). */
+  fileKind(path: string, head: Uint8Array): FileKind;
+  /** The vault path of the daily note for `date` (YYYY-MM-DD); throws `{code, message}`. */
+  dailyPath(date: string, settings: DailySettings): string;
+  /**
+   * The daily note to write: its path, source (template with `time`, then the
+   * unfinished tasks of the latest earlier note when carry-over is on), and
+   * how many tasks were carried over. Throws `{code, message}`.
+   */
+  dailyPlan(request: {
+    date: string; time: string; settings: DailySettings;
+    template: string | null; earlier: { path: string; source: string }[];
+  }): { path: string; source: string; carried: number };
+  /** The daily notes among `paths`, in order; other files are skipped. Throws `{code, message}`. */
+  dailyDates(settings: DailySettings, paths: string[]): { date: string; path: string }[];
+  /**
+   * The vault's object types from the `.frostflake/types.json` text (`null`
+   * when the vault has none). Throws `{code, message}`: invalid_json,
+   * unsupported_version, invalid_type.
+   */
+  objectTypes(typesJson: string | null): ObjectTypes;
+  /**
+   * The object to write: its path and source, and the type's base path and
+   * source, planned from the types text, the template note's source, and the
+   * caller's local wall-clock time. The host writes both files itself.
+   * Throws `{code, message}`: unknown_type, missing_template,
+   * invalid_template, invalid_title, unsafe_path.
+   */
+  createObject(request: {
+    types: string; type: string; title: string; properties?: Record<string, string>;
+    template: string; now: NewNoteRequest["now"];
+  }): { path: string; source: string; base: { path: string; source: string } };
+};
+
+/** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
+export function localNow(date = new Date()): NewNoteRequest["now"] {
+  return {
+    year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(),
+    hour: date.getHours(), minute: date.getMinutes(),
+  };
+}
+
+const ERRORS = { 2: "invalid_range", 3: "invalid_utf8", 4: "invalid_revision", 8: "overlapping_patches" } as const;
+
+export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`): Promise<Core> {
+  const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+  const wasm = instance.exports as unknown as Exports;
+
+  function withInputs<T>(inputs: Uint8Array[], run: (args: number[]) => T): T {
+    const allocations = inputs.map((bytes) => {
+      const ptr = wasm.pkm_alloc(bytes.length);
+      new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+      return [ptr, bytes.length] as const;
+    });
+    try {
+      return run(allocations.flat());
+    } finally {
+      for (const [ptr, len] of allocations) wasm.pkm_free(ptr, len);
+    }
+  }
+
+  function result(): Uint8Array {
+    return new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
+  }
+
+  // A search page from the module's JSON result, or a thrown `{code}`.
+  function toPage(status: number): SearchPage {
+    const output = JSON.parse(new TextDecoder().decode(result())) as {
+      hits?: { citation: { path: string }; title: string; excerpt: string }[];
+      next_cursor?: string | null;
+      code?: string;
+    };
+    if (status !== 0) throw { code: output.code ?? "invalid_request" };
+    return {
+      hits: (output.hits ?? []).map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })),
+      next_cursor: output.next_cursor ?? null,
+    } satisfies SearchPage;
+  }
+
+  // Throws `{code}` for a failed index call; index calls succeed silently.
+  function checkIndex(status: number): void {
+    if (status === 0) return;
+    const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string };
+    throw { code: output.code ?? "invalid_request" };
+  }
+
+  const ascii = new TextDecoder();
+  return {
+    revision(bytes) {
+      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_revision(ptr, len));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      return ascii.decode(result());
+    },
+    applyPatches(bytes, expectedRevision, patches) {
+      const inputs = [bytes, new TextEncoder().encode(expectedRevision), new TextEncoder().encode(JSON.stringify(patches))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl, pp, pl]) =>
+        wasm.pkm_apply_patches(sp, sl, rp, rl, pp, pl));
+      const output = result();
+      if (status === 0) return { ok: true, revision: ascii.decode(output.subarray(0, 64)), bytes: output.slice(64) };
+      if (status === 1) return { ok: false, error: "conflict", current_revision: ascii.decode(output) };
+      return { ok: false, error: ERRORS[status as 2 | 3 | 4 | 8] };
+    },
+    planTransaction(source, steps) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ steps }))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_plan_transaction(sp, sl, rp, rl));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      const output = JSON.parse(new TextDecoder().decode(result())) as { patches?: Patch[]; error?: string };
+      if (output.error !== undefined) throw { code: output.error };
+      return output.patches ?? [];
+    },
+    newNote(request) {
+      const input = new TextEncoder().encode(JSON.stringify(request));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_new_note(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      return status === 0 ? { ok: true, note: output as NewNote } : { ok: false, error: output as NoteTypeError };
+    },
+    noteTypes(profile) {
+      const input = new TextEncoder().encode(JSON.stringify(profile));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_note_types(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      return status === 0 ? { ok: true, types: output } : { ok: false, error: output as NoteTypeError };
+    },
+    presets() {
+      wasm.pkm_profile_presets();
+      return JSON.parse(new TextDecoder().decode(result())) as { presets: PresetChoice[]; max: number };
+    },
+    blocks(source) {
+      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_blocks(ptr, len));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      return JSON.parse(new TextDecoder().decode(result())) as Unit[];
+    },
+    syntax(source, start, end, maxBytes) {
+      const bytes = new TextEncoder().encode(source);
+      const request = JSON.stringify({
+        start: start ?? 0,
+        end: end ?? bytes.length,
+        max_bytes: maxBytes ?? 16 * 1024 * 1024,
+      });
+      const status = withInputs(
+        [bytes, new TextEncoder().encode(request)],
+        ([sp, sl, rp, rl]) => wasm.pkm_syntax_range(sp, sl, rp, rl),
+      );
+      if (status === 7) return { ok: false, error: "too_large" } as const;
+      if (status === 2) return { ok: false, error: "invalid_range" } as const;
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      return { ok: true, json: new TextDecoder().decode(result()) } as const;
+    },
+    properties(source) {
+      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_properties(ptr, len));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      return JSON.parse(new TextDecoder().decode(result())) as Properties;
+    },
+    planPropertyEdit(source, edit) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_frontmatter_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    listTasks(source, globalFilter) {
+      const inputs = [
+        new TextEncoder().encode(source),
+        new TextEncoder().encode(JSON.stringify({ global_filter: globalFilter })),
+      ];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_tasks(sp, sl, rp, rl));
+      if (status !== 0) throw { code: "invalid_request" };
+      const raw = JSON.parse(new TextDecoder().decode(result())) as Record<string, string | number | string[] | null>[];
+      return raw.map((task) => {
+        const note: Record<string, unknown> = {
+          line: task.line,
+          start_byte: task.start_byte,
+          end_byte: task.end_byte,
+          status: task.status,
+          text: task.text,
+          tags: task.tags,
+        };
+        for (const key of ["due", "scheduled", "start", "created", "completion", "priority", "repeat"]) {
+          if (task[key] != null) note[key] = task[key];
+        }
+        return note as unknown as NoteTask;
+      });
+    },
+    planTaskEdit(source, task, edit) {
+      const request = { start_byte: task.start_byte, end_byte: task.end_byte, edit };
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_task_edit(sp, sl, rp, rl));
+      const text = new TextDecoder().decode(result());
+      const output = text ? JSON.parse(text) : null;
+      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    search(notes, query, cursor = null, limit = 5) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, query, cursor, limit }));
+      return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_search(ptr, len)));
+    },
+    indexClear() {
+      checkIndex(wasm.pkm_index_clear());
+    },
+    indexUpsert(notes) {
+      const request = new TextEncoder().encode(JSON.stringify(notes));
+      checkIndex(withInputs([request], ([ptr, len]) => wasm.pkm_index_upsert(ptr, len)));
+    },
+    indexRemove(paths) {
+      const request = new TextEncoder().encode(JSON.stringify(paths));
+      checkIndex(withInputs([request], ([ptr, len]) => wasm.pkm_index_remove(ptr, len)));
+    },
+    indexSearch(query, cursor = null, limit = 5) {
+      const request = new TextEncoder().encode(JSON.stringify({ query, cursor, limit }));
+      return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_index_search(ptr, len)));
+    },
+    queryBase(base, view, nowMs, notes, path) {
+      // `path` is the saved base's vault path, which `this` refers to; the
+      // automatic view has none and sends none.
+      const body = path === undefined ? { base, view, now_ms: nowMs, notes } : { base, path, view, now_ms: nowMs, notes };
+      const request = new TextEncoder().encode(JSON.stringify(body));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_query_base(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? "The base could not be evaluated." };
+      return output as BaseResult;
+    },
+    sheet(source) {
+      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_sheet(ptr, len));
+      if (status !== 0) return { error: "The sheet is not valid UTF-8." };
+      return JSON.parse(new TextDecoder().decode(result())) as SheetGrid;
+    },
+    planCellEdit(source, row, column, value) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ row, column, value }))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_cell_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    graph(notes, center, depth) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, center, depth }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_graph(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? "The graph could not be built." };
+      return output as GraphData;
+    },
+    planTableCellEdit(source, start, end, row, column, value) {
+      const request = JSON.stringify({ start, end, row, column, value });
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_table_cell_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    resolveLink(paths, source, target) {
+      const request = new TextEncoder().encode(JSON.stringify({ paths, source, target }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_resolve_link(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: "The link could not be followed." };
+      return output as LinkTarget | null;
+    },
+    conflicts(paths) {
+      const request = new TextEncoder().encode(JSON.stringify(paths));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_conflicts(ptr, len));
+      if (status !== 0) throw { message: "The conflict copies could not be listed." };
+      return JSON.parse(new TextDecoder().decode(result())) as ConflictCopy[];
+    },
+    compare(note, copy) {
+      const inputs = [new TextEncoder().encode(note), new TextEncoder().encode(copy)];
+      const status = withInputs(inputs, ([np, nl, cp, cl]) => wasm.pkm_compare(np, nl, cp, cl));
+      if (status !== 0) throw { message: "The versions could not be compared." };
+      const output = JSON.parse(new TextDecoder().decode(result())) as { lines?: ComparedLine[]; unrelated?: boolean };
+      return { lines: output.lines ?? null, unrelated: output.unrelated === true };
+    },
+    kinship(note, copy) {
+      const status = withInputs([note, copy], ([np, nl, cp, cl]) => wasm.pkm_kinship(np, nl, cp, cl));
+      if (status !== 0) throw { message: "The versions could not be compared." };
+      return (JSON.parse(new TextDecoder().decode(result())) as { kinship: "related" | "unrelated" | "unknown" }).kinship;
+    },
+    movedNote(copy, bytes, candidates) {
+      const header = new TextEncoder().encode(JSON.stringify({
+        copy, copy_len: bytes.length, candidates: candidates.map(([path, data]) => [path, data.length]),
+      }));
+      const joined = new Uint8Array(bytes.length + candidates.reduce((sum, [, data]) => sum + data.length, 0));
+      joined.set(bytes);
+      let at = bytes.length;
+      for (const [, data] of candidates) {
+        joined.set(data, at);
+        at += data.length;
+      }
+      const status = withInputs([header, joined], ([hp, hl, bp, bl]) => wasm.pkm_moved_note(hp, hl, bp, bl));
+      if (status !== 0) throw { message: "The conflict copies could not be listed." };
+      return (JSON.parse(new TextDecoder().decode(result())) as { moved_to: string | null }).moved_to;
+    },
+    planCanvasEdit(source, edit) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_canvas_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) throw { message: output?.message ?? "The card could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    planCanvasChanges(source, changes) {
+      const request = JSON.stringify({ ops: changes });
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_canvas_changes(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) throw { message: output?.message ?? "The canvas could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    drawingRead(path, source) {
+      const inputs = [new TextEncoder().encode(path), new TextEncoder().encode(source)];
+      const status = withInputs(inputs, ([pp, pl, sp, sl]) => wasm.pkm_drawing_read(pp, pl, sp, sl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) {
+        throw { kind: "failed", code: output?.error ?? "invalid_request", message: output?.message ?? "The drawing could not be read." };
+      }
+      // The scene arrives as an object; hosts take it as JSON text.
+      return { kind: output.kind, compressed: output.compressed, scene: JSON.stringify(output.scene) } as DrawingData;
+    },
+    drawingSave(path, source, scene) {
+      const inputs = [new TextEncoder().encode(path), new TextEncoder().encode(source), new TextEncoder().encode(scene)];
+      const status = withInputs(inputs, ([pp, pl, sp, sl, cp, cl]) => wasm.pkm_drawing_save(pp, pl, sp, sl, cp, cl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) {
+        throw { kind: "failed", code: output?.error ?? "invalid_request", message: output?.message ?? "The drawing could not be saved." };
+      }
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    drawingNew(path, scene) {
+      const inputs = [new TextEncoder().encode(path), new TextEncoder().encode(scene)];
+      const status = withInputs(inputs, ([pp, pl, sp, sl]) => wasm.pkm_drawing_new(pp, pl, sp, sl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) {
+        throw { kind: "failed", code: output?.error ?? "invalid_request", message: output?.message ?? "The drawing could not be created." };
+      }
+      return output.text as string;
+    },
+    fileKind(path, head) {
+      const inputs = [new TextEncoder().encode(path), head];
+      const status = withInputs(inputs, ([pp, pl, hp, hl]) => wasm.pkm_file_kind(pp, pl, hp, hl));
+      if (status !== 0) throw new Error("The path is not valid UTF-8.");
+      return JSON.parse(ascii.decode(result())) as FileKind;
+    },
+    dailyPath(date, settings) {
+      const request = new TextEncoder().encode(JSON.stringify({ date, settings }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_daily_path(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily note path could not be made." };
+      return output.path as string;
+    },
+    dailyPlan(request) {
+      const body = new TextEncoder().encode(JSON.stringify(request));
+      const status = withInputs([body], ([ptr, len]) => wasm.pkm_daily_plan(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily note could not be planned." };
+      return output as { path: string; source: string; carried: number };
+    },
+    dailyDates(settings, paths) {
+      const request = new TextEncoder().encode(JSON.stringify({ settings, paths }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_daily_dates(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily notes could not be listed." };
+      return output.notes as { date: string; path: string }[];
+    },
+    objectTypes(typesJson) {
+      const request = new TextEncoder().encode(JSON.stringify({ json: typesJson }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_object_types(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_json", message: output?.message ?? "The object types could not be read." };
+      return output as ObjectTypes;
+    },
+    createObject(request) {
+      const input = new TextEncoder().encode(JSON.stringify(request));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_create_object(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_template", message: output?.message ?? "The object could not be planned." };
+      return output as { path: string; source: string; base: { path: string; source: string } };
+    },
+  };
+}

@@ -1,0 +1,161 @@
+//! The shared template engine: variables, safe file names, and YAML text.
+
+use std::collections::BTreeMap;
+
+use pkm_template::{LocalTime, VARIABLES, Vars, file_name_part, render, yaml_key, yaml_scalar};
+
+const NOW: LocalTime = LocalTime {
+    year: 2026,
+    month: 3,
+    day: 7,
+    hour: 9,
+    minute: 5,
+};
+
+fn vars<'a>(extra: &'a BTreeMap<String, String>) -> Vars<'a> {
+    Vars::new("Ada Lovelace", "Person", NOW)
+        .with_extra(extra)
+        .unwrap()
+}
+
+#[test]
+fn every_builtin_renders_from_the_local_time() {
+    let extra = BTreeMap::new();
+    let pattern = "{{title}}|{{type}}|{{date}}|{{year}}|{{month}}|{{day}}|{{time}}|{{datetime}}";
+    assert_eq!(
+        render(pattern, &vars(&extra), str::to_owned).unwrap(),
+        "Ada Lovelace|Person|2026-03-07|2026|03|07|09.05|2026-03-07T09:05"
+    );
+    assert_eq!(VARIABLES.len(), 8);
+}
+
+#[test]
+fn extra_variables_render_and_spaces_inside_braces_are_ignored() {
+    let mut extra = BTreeMap::new();
+    extra.insert("project".to_owned(), "Frostflake".to_owned());
+    assert_eq!(
+        render("{{ project }} / {{title}}", &vars(&extra), str::to_owned).unwrap(),
+        "Frostflake / Ada Lovelace"
+    );
+}
+
+#[test]
+fn an_unknown_variable_names_the_pattern() {
+    let extra = BTreeMap::new();
+    let error = render("{{yaer}}", &vars(&extra), str::to_owned).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "unknown variable {{yaer}}; use one of title, type, date, year, month, day, time, datetime"
+    );
+    assert_eq!(error.code(), "invalid_template");
+}
+
+#[test]
+fn an_unclosed_brace_is_an_error_not_text() {
+    let extra = BTreeMap::new();
+    let error = render("Plan {{title", &vars(&extra), str::to_owned).unwrap_err();
+    assert_eq!(error.to_string(), "\"Plan {{title\" has {{ without }}");
+}
+
+#[test]
+fn extra_names_cannot_shadow_a_builtin_or_be_unusable() {
+    let extra = BTreeMap::new();
+    let base = Vars::new("T", "Note", NOW);
+    for name in ["title", "date", "", "with space", "with-dash", "ünïcode"] {
+        let mut map = extra.clone();
+        map.insert(name.to_owned(), "x".to_owned());
+        assert!(
+            base.clone().with_extra(&map).is_err(),
+            "{name:?} should be refused"
+        );
+    }
+    let mut good = extra.clone();
+    good.insert("project_2".to_owned(), "x".to_owned());
+    assert!(base.with_extra(&good).is_ok());
+}
+
+#[test]
+fn the_escape_function_applies_to_values_only() {
+    let extra = BTreeMap::new();
+    let escaped = render("People/{{title}}.md", &vars(&extra), file_name_part).unwrap();
+    assert_eq!(escaped, "People/Ada Lovelace.md");
+}
+
+#[test]
+fn file_names_are_safe_on_every_platform() {
+    assert_eq!(
+        file_name_part("a/b\\c:d*e?f\"g<h>i|j"),
+        "a-b-c-d-e-f-g-h-i-j"
+    );
+    assert_eq!(file_name_part("#tag ^ [x]"), "tag x");
+    assert_eq!(file_name_part("  .hidden.  "), "hidden");
+    assert_eq!(file_name_part("CON"), "_CON");
+    assert_eq!(file_name_part("lpt1.txt"), "_lpt1.txt");
+    assert_eq!(file_name_part("Cafe\u{301}"), "Cafe\u{301}");
+    assert_eq!(file_name_part(&"x".repeat(300)).len(), 120);
+}
+
+#[test]
+fn yaml_keys_and_scalars_are_quoted_only_when_needed() {
+    assert_eq!(yaml_key("plain-key_1"), "plain-key_1");
+    assert_eq!(yaml_key("with space"), "\"with space\"");
+    assert_eq!(yaml_scalar("Acme"), "Acme");
+    assert_eq!(yaml_scalar("2026-03-07"), "2026-03-07");
+    assert_eq!(yaml_scalar("true"), "\"true\"");
+    assert_eq!(yaml_scalar("12"), "\"12\"");
+    assert_eq!(yaml_scalar("a: b"), "\"a: b\"");
+    assert_eq!(yaml_scalar("#tag"), "\"#tag\"");
+    assert_eq!(yaml_scalar("say \"hi\""), "\"say \\\"hi\\\"\"");
+}
+
+// ------------------------------------------------------- daily-note helpers
+
+#[test]
+fn moment_formats_render_and_parse_back() {
+    assert_eq!(
+        pkm_template::format_date("2026-12-09", "ddd dddd MMM MMMM").unwrap(),
+        "Wed Wednesday Dec December"
+    );
+    assert_eq!(
+        pkm_template::format_date("2026-12-09", "YYYY/MM/DD").unwrap(),
+        "2026/12/09"
+    );
+    assert_eq!(
+        pkm_template::format_date("2023-02-29", "YYYY")
+            .unwrap_err()
+            .code(),
+        "invalid_date"
+    );
+    let parts = pkm_template::date_parts("YYYY/MM/MMMM/dddd/YYYY-MM-DD").unwrap();
+    let name = pkm_template::format_parts((2026, 12, 9), &parts);
+    assert_eq!(name, "2026/12/December/Wednesday/2026-12-09");
+    assert_eq!(
+        pkm_template::parse_parts(&name, &parts),
+        Some((2026, 12, 9))
+    );
+    assert_eq!(
+        pkm_template::date_parts("YYYY [daily]").unwrap_err().code(),
+        "invalid_settings"
+    );
+}
+
+#[test]
+fn keeping_unknown_renders_date_formats_and_leaves_the_rest() {
+    let vars = Vars::new("2026-12-09", "", NOW).with_time("14:05");
+    let recognized = ["date", "title", "time"];
+    let pattern = "# {{title}}\nDate: {{date}} ({{date:dddd, MMMM DD}})\n{{weather}} {{date:}} {{time}}\n{{unclosed";
+    assert_eq!(
+        pkm_template::render_keeping_unknown(pattern, &vars, &recognized, str::to_owned).unwrap(),
+        "# 2026-12-09\nDate: 2026-03-07 (Saturday, March 07)\n{{weather}} {{date:}} 14:05\n{{unclosed"
+    );
+    let error =
+        pkm_template::render_keeping_unknown("{{date:HH}}", &vars, &recognized, str::to_owned)
+            .unwrap_err();
+    assert_eq!(error.code(), "invalid_template");
+    // A built-in that the daily template does not recognize stays written.
+    assert_eq!(
+        pkm_template::render_keeping_unknown("{{type}}", &vars, &recognized, str::to_owned)
+            .unwrap(),
+        "{{type}}"
+    );
+}

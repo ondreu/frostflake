@@ -1,0 +1,1385 @@
+# Verification
+
+What is checked, how to run it, and the latest result of each check. The
+dated history, with the bugs each run found, is in `plan.md` under
+**Status**. Update the table below whenever a check is run on a new
+commit. Use synthetic vaults only.
+
+## Regression checks on every push
+
+`scripts/check.sh` runs every check that needs no root, display, or other
+machine. CI (`.github/workflows/check.yml`) runs it on each push to `main`.
+Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. First green CI run: `26216a9`, 2026-12-06.
+
+| Check | Command (inside `check.sh`) | What it guards |
+| --- | --- | --- |
+| Format, Clippy | `cargo fmt --check`, `cargo clippy -D warnings` | Style and lints |
+| Unit and integration tests | `cargo test --workspace` | Core edits and byte preservation, merge, sync engine (including server rewinds, lost pushes, and the size limit), sync store, vault writes, scopes, audit, batches, recovery, search |
+| WASM, Windows | `cargo check` for `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu`; CI job `windows` (`windows-latest`, NTFS) runs `cargo test -p pkm-core -p pkm-vault-fs -p pkm-mcp` | Web and Windows builds keep compiling; durable writes, locks, sharing retries, and path rules on real Windows |
+| MCP smoke | `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Read-only mode, saves, external edits, batches and replay, moves, scopes and audit, recovery review |
+| MCP over HTTP | `scripts/smoke_mcp_http.py` | Tokens, Host and Origin checks, sessions, per-client scopes |
+| Crash points | `scripts/crash_mcp.py` | Process aborts at 9 points of a write; old-or-new bytes, `--check`, replay |
+| Sync failures | `scripts/sync_fault_mcp.py` | fsync failures at 8 points |
+| Sync server | `scripts/smoke_sync_server.py` | Auth, blobs, compare-and-swap, replay, groups, paging, rewound history, long poll, SSE, prompt shutdown with open long polls and SSE, restart, CORS origin allowlist (preflight, allowed and refused origins). The unauthenticated source offer `GET /v1/about` (`tests/about_http.rs`, unclaimed server: 200, the four fields, no auth header) is checked by `cargo test` |
+| Two vaults | `scripts/sync_two_vaults.py` | Two client processes through a real server: notes and attachments (image, non-UTF-8 note, 5 MiB PDF) byte for byte, hidden files untouched, merge, conflict copies for a note and an attachment, a file over the size limit kept on its device and reported, rename, delete, latency |
+| MCP with sync | `scripts/sync_mcp.py` | `pkm-mcp --sync` with a server behind HTTPS with a private CA (a client without the CA refuses it) and a second device; tokens written by `add-device --token-file`, never printed; one owner per replica, background pull, edits both ways within seconds (long poll), server outage with warnings and retries, conflict copy in `sync_status` and `list_sync_conflicts`, scopes, no secrets in output, `sync` audit entries |
+| Power cut (kills) | `scripts/power_cut.py --cut kill` | The power-cut harness itself, with process kills |
+| Self-hosting image | `scripts/docker_sync_server.py` (CI job `docker`, not in `check.sh`) | The image: non-root private `/data`, admin through `docker exec`, no tokens in logs, allowed hosts, sync, prompt `docker stop`, restart; the Compose file with Caddy internal TLS for an IP address (no SNI), ports from `.env`, CA required, long poll through Caddy, the guide's backup and restore commands (private archive; devices send back what a restored server lost) |
+| Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
+| Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
+
+## Excalidraw drawings
+
+Branch `claude/inspiring-brown-4uek9d`; design and limits in `docs/excalidraw.md`.
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | 2026-12-10, `79d6a9b` (on `main` at `17bc4cf`; the embedding model in the cache, so desktop and MCP search ran hybrid): exit 0, including the new search tests (a drawing's scene data is not indexed; a vault with a drawing and a note embeds 2 passages, not 12, and finds both) (`All checks passed.`), including `pkm-excalidraw` (format golden tests on six synthetic files with byte-exact no-op saves, LZ-String goldens from lz-string 1.5.0, agent operations, the agent fixture, host JSON), `pkm-web` drawing ABI tests, `pkm-vault-fs` `.excalidraw` read, edit, create, and listing tests, the `pkm-mcp` drawing tools (create and read back, edit by id with bound arrows, conflict, no-op, Obsidian header and Embedded Files kept, resend replay of create and edit, scopes, read-only, dry run, MCP output equal to the app fixture), and `smoke_mcp.py` with its drawing round trip |
+| `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | 2026-12-10, `79d6a9b`: exit 0. `pkm_web.wasm` 506,588 Brotli bytes (cap 570,000; 493,066 before the drawing exports). Web spike: a fixture drawing opens in Excalidraw without a write or a CSP violation (only Excalidraw's CDN font fallbacks are refused); New drawing in `Excalidraw/`; a rectangle and the text "Hello" drawn with the pointer save in the plugin's format (frontmatter, `## Text Elements` with `Hello ^id`, `compressed-json`) and parse back through the core; reopening writes nothing; the agent-created drawing opens; both embeds render in the rich editor and open the editor; an embed typed into a note with the keyboard saves as `![[Pump.excalidraw]]` and shows the preview; an external change gives the conflict notice, and Reload shows it. Phone: the editor fills at least 80 % of the viewport, and a touch-drawn rectangle is saved |
+| `scripts/desktop_checks.sh` | 2026-12-10, `79d6a9b`: exit 0 (`Desktop checks passed.`) with the embedding model in the cache (hybrid search). Before the search fix, `a5294f9` timed out with the model at the window check's search (`.search-results li`), reproduced here.`, 10 s), which passed alone and in the rerun. Desktop window: `Drawings/Pump.excalidraw.md` opens in the Excalidraw editor, and the file on disk is byte-identical afterwards; grid and note counts include the three Markdown drawings |
+
+The heavy jobs ran in the session container without `scripts/run_heavy.sh`, which needs the Bazzite desktop's user systemd bus and lock folder. They ran with the same job and thread limits but without the memory scope.
+
+## UI slices 4 and 5: Daily, Objects, phone dock
+
+Branch `claude/kind-davinci-bjvawj`, code at `3d10aff` (session container,
+gates run one after another on a clean tree at that commit).
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | 2026-12-10, `3d10aff`: exit 0 (`All checks passed.`), including the new `pkm-vault-fs` objects tests (types.json read and save: create, replace at revision, stale and malformed revisions, the three validation codes with nothing written, read-only and out of scope, round trip, symlinked `.frostflake` not followed), the `pkm-objects` caller-value test, and the UI node tests (daily and objects models) |
+| `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | 2026-12-10, `3d10aff`: exit 0. `pkm_web.wasm` 493,377 Brotli bytes (cap 570,000). Web spike (OPFS and IndexedDB): Daily creates today's note once, previous / next / Today, typing saves, the outliner pages 26 days newest first, invalid settings and a missing template in words; Objects: Settings lists, adds and refuses types (file bytes unchanged), conflict and Reload, New object with exact note bytes and base created / unchanged / edited by hand, duplicate titles, the explorer's Objects list opens the base. Phone: dock Home, Inbox, Tasks, Daily, Agent with badges, Daily opens today, an object created from the floating button |
+| `scripts/desktop_checks.sh` | 2026-12-10, `3d10aff`: exit 0. Desktop window: Daily creates today's note on disk and nothing else, previous and Today, the outliner; Objects: a type saved through Settings (types.json bytes on disk), a bad key refused with the file unchanged, an object created with its note and base, a duplicate refused, the base opened from the explorer. On `2dbc629` it failed because the explorer mode an earlier run left in the app's storage hid the Files tree; the check now selects Files first |
+
+## Windows recovery store
+
+Branch `claude/windows-recovery` (stacked on `claude/windows-durability`),
+code at `4b4b152`. Design and the tests' names: `docs/windows.md`,
+**Recovery**.
+
+| Check | Where | Latest result |
+| --- | --- | --- |
+| `scripts/check.sh` | Session container (Linux) | 2026-12-09, `4b4b152`: exit 0 (`All checks passed.`) |
+| `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | Session container | 2026-12-09, `4b4b152`: exit 0 on the second run. The first run failed in `web_server_rotation.mjs:321` (`page.evaluate` on `logout(true)` lost its context to the navigation): a race in that test, unrelated to this branch, which changes no web code. It passed on `6704d42` as well. |
+| Windows recovery tests under Wine | Session container, Wine 9.0, `scripts/wine_runner.sh` | 2026-12-09, `4b4b152`: the 10 `recovery::` tests on Windows passed, including the 8 `windows_*` tests |
+| Workspace tests under Wine (`--workspace --exclude pkm-mesh-iroh`) | Session container, Wine 9.0 | 2026-12-09, `6704d42`: 753 passed, 1 failed (`vector_store::tests::a_held_lock_skips_persistence_without_blocking`, the known Wine lock bug). `pkm-mesh-iroh` cannot link under mingw. The desktop workspace was not run. |
+| CI `windows` (`windows-latest`, NTFS: `cargo test -p pkm-core -p pkm-vault-fs -p pkm-mcp`) | GitHub Actions | 2026-12-09, run 48372879462 on `4b4b152`: passed, 261 passed and 0 failed, all 8 `windows_*` recovery tests included. The earlier run 48368720042 on `6704d42` failed one test that relied on Wine's refusal to delete a held link; real NTFS deletes it (see `docs/windows.md`). |
+| CI check, web, desktop, docker | GitHub Actions | 2026-12-09, run 48372879462 on `4b4b152`: all passed |
+| Real Windows VM checklist, step 14 (recovery) | Iris VM | Not run. NTFS power cuts, antivirus holds, and FAT/exFAT volumes stay on the checklist. |
+
+## Checks that need root, a display, or other machines
+
+| Check | Command | Where | Latest result |
+| --- | --- | --- | --- |
+| Power cut | `sudo python3 scripts/power_cut.py target/debug --cut flakey --rounds 10 --work /var/tmp` | X13 (the user runs it; Iris prepares the checkout and reads the log) | 2026-12-06, `0562848`: 30 of 30 rounds passed (vault, server, client), seed 750427521 |
+| Full disk | `scripts/enospc_mcp.py` on a small tmpfs | Session container (root) | 2026-12-06: passed |
+| Embed styles, web | `scripts/web_checks.sh` (`web_spike.mjs`, computed colors of an embed's `<style>` and `style=""`) | Session container | 2026-12-07, this commit: passed (try 3; tries 1 and 2 failed at the known table step, line 876). Before the policy change both were blocked (`rgb(0, 0, 0)`). |
+| Embed styles, desktop | `scripts/desktop_checks.sh` (`desktop_window.mjs`, same colors through WebDriver) | Session container | 2026-12-07, this commit: passed. Before the policy change both were blocked (`rgb(0, 0, 0)`). |
+
+**Embed styles.** An HTML embed is an `<iframe sandbox="" srcdoc>`, and a srcdoc document inherits the embedding page's policy. The web app (`apps/web/vite.config.ts`) and the desktop (`apps/desktop/src-tauri/tauri.conf.json`) had `style-src 'self'`, which blocked the embed's own `<style>` and `style=""`. Both now have `style-src 'self' 'unsafe-inline'`, and nothing else in either policy changed. This is safe because React never renders raw HTML into the app DOM and scripts stay blocked by `script-src` and the sandbox. The web self-test that proves the CSP watcher now uses an `img-src` violation, since inline styles are allowed.
+| Desktop window | `scripts/desktop_checks.sh` (`desktop_window.mjs`, `desktop_sync.mjs`) with tauri-driver under Xvfb | CI job `desktop`; session container after installing WebKitGTK; earlier Iris on the X13 | 2026-12-07, session container: both passed. `desktop_sync.mjs`: an empty vault filled byte for byte, the device name in Settings → Sync opened from the top-bar pill, window edit reached the other device, the open note reloaded on its own 0.56 s after the other device's edit, the pill in its trouble tone saying offline with the server down, the pill saying "1 change to review" and Settings → Sync listing the conflict copy, which opens and closes the dialog, a file over the size limit listed in Settings. Iris at `aaa273d`: sync_failed message shown |
+| Web sync | `scripts/web_checks.sh` (`web_spike.mjs`, `web_sync.mjs`) | CI job `web` (Chromium); session container | 2026-12-07, session container, Chromium: both passed (the sync form in Settings → Sync, the top-bar pill in its ok tone saying Up to date). Earlier, 2026-12-06: `web_sync.mjs`: first pull with exact bytes (BOM note, 70 KB attachment), the engine in a dedicated worker, an idle round that reads no file (revision cache), browser edit to a native client, native edit to the browser in 0.6 to 0.8 s by long poll, backoff while a write fails (at most 4 rounds in 4 s), one syncing tab per browser with writes from a second tab and handover when the first closes, offline retry keeping the edit, conflict copy on both devices, the built app under its Content Security Policy with no violations and plain HTTP to a remote host blocked, no secrets in status or page. Iris on the X13 at `4b87122`: Firefox 159 passed both (long-poll pull in 0.96 s). WebKit 27.2 in a rootless Ubuntu 24.04 container (the host lacks Playwright's libraries): `web_spike.mjs` passed; `web_sync.mjs` timed out waiting for the sync panel, because WebKit offers OPFS only to persistent storage and the script used an ephemeral context. With a persistent profile and an explicit OPFS check, Iris's rerun at `eebca95` passed every step in WebKit on OPFS (long-poll pull in 0.41 s). CI job `web` passed at `363932f` |
+| Android build and smoke | `scripts/android_smoke.sh` with `android_smoke_cdp.mjs`; `scripts/android_share_intent.sh`; `scripts/check.sh` | Bazzite desktop, rootless container, Android 35 x86_64 emulator with KVM | 2026-12-08, `92e1320`: the x86_64 debug APK is 660,161,464 bytes, SHA-256 `cbf90c64361212fa7b01731ba17dc68bf212a9f4d897d9c9f35fdf61853914c0`, package `cz.frostflake.desktop`, min SDK 24, target SDK 37. On Android 35 x86_64 with `-gpu off`: install, launch, create the `Smoke` vault, seed a BOM+CRLF note, open via phone search, save, and the byte check passed (49 bytes, SHA-256 `3b02098326e8283116d7676ea5eccccaf3b3282e2edf9a67ee32a967db146075`); conflict passed (external change kept byte for byte, save refused, draft retained); reload passed (external change shown and bytes unchanged); draft failed because the unsaved replacement did not survive force-stop/start (empty field after restart; no AndroidRuntime/FATAL/logcat error). The share-intent helper now merges Tauri's existing `onCreate` and calls `deliverShare` with the String; the CDP driver uses the phone shell and adds conflict/reload/draft checks. Proposed draft fix: persist the replacement keyed by note path and revision in host storage, restore it on reopen, invalidate it on a revision conflict. No app code was changed for the failing draft. Full `scripts/check.sh` ended with `All checks passed.` on the exact scripts commit; logcat had no linkat/SELinux denial. |
+| Typed notes | `cargo test -p pkm-vault-fs --test typed_notes`, the batch unit test for the journal time, `scripts/smoke_mcp.py` typed scenario (in `scripts/check.sh`) | Session container | 2026-12-06: passed. A meeting lands in new dated folders with other bytes unchanged; resend byte-identical; missing required, undeclared, and reserved properties, same-name notes, case-variant folders, and symlinked folders write nothing; a resend keeps the first attempt's time. MCP: `list_note_types` with profile hash and availability, dry run, `create_note`, idempotent resend, duplicate name, undeclared property, the profile from app config without `--profile` (same hash) and the built-in default without a file. Desktop window (`scripts/desktop_checks.sh`, session container): `note_types` lists the Meeting type as available, a create without the required property is refused with `missing_required`, and a typed create lands in `Meetings/2026/` with every other file unchanged. Iris at `6ea6caa` (X13 container, agent-side): all behaved except two bugs since fixed (a refused create without `isError`; a duplicated title heading) |
+| Automatic merge | `cargo test -p pkm-core merge` (in `scripts/check.sh`) | Session container; Iris | 2026-12-07: 16 passed, including Iris's adversarial cases (no word merges in `$$` blocks, quoted fences, inline math, or code spans; separate adjacent lines merging in block scalars, setext headings, list continuations, table rows, and fenced code; quoted tag sets); the three new tests fail on the previous code. Iris at `9d15060` (her clone): 13 and `pkm-mesh` 70 passed; 14 of her 17 extra cases failed then, 3 of them wrong merges, all fixed since. Earlier the same day, 13 passed: one-sided, identical, different lines and sentences, both sides appending, a checkbox toggle with a text edit on the same line, no word merges in fenced or indented code, tables, raw HTML, math, link reference definitions, or frontmatter values, a word change touching link, wikilink, or emphasis syntax is a conflict, frontmatter merging by key (adjacent keys, edit beats removal in its place, new keys on both sides theirs first, same scalar a conflict, frontmatter with body edits), set-valued keys (`tags`, `aliases`) taking both sides' additions and removals in flow and block form, other lists not. Mutation checks: prose everywhere fails 1 test; no syntax, no frontmatter rules fails 3. `pkm-mesh` and `pkm-sync` tests passed with `MERGE_ALGORITHM` 4 |
+| Bases | `cargo test -p pkm-retrieval --test bases`, `cargo test -p pkm-vault-fs --test bases`, `scripts/smoke_mcp.py` (`query_base`), `scripts/web_checks.sh` (`web_core_abi.mjs` golden parity, `web_spike.mjs` Views), `scripts/desktop_checks.sh` | Session container | 2026-12-07 (after Iris's Obsidian review): passed. Core 10, the new one covering `groupOrder`/`summaries` reported, `isEmpty` without trimming, a lazy `if()`, the new functions and methods, compound durations and `duration()`, and display names for both column spellings; every file is a row, other files with file facts only, ties by file name. Vault 5, the new one with a PDF and a PNG as rows with sizes and scopes applied to them; the automatic base stays notes only. MCP: `offset` paging (`returned`, `next_offset`, `view_limited`) joins pages to the full list. Web: a saved base's second view lists the `.base` file. Earlier the same day, core 9: `and`/`or`/`not` filters, `file.*` fields (nested and inline tags, folders, links by name or alias, backlinks), dates with durations (month ends clamp), typed sort with empty values last and ties by path, groups, limit, formulas with a self-reference reported, unsupported fields, view types, functions, and syntax errors named, the automatic base with a view per type and columns by use; golden requests give identical JSON natively and in WASM. Vault 4: listings show `.base` files only for all kinds and never under a tag filter, scopes apply to rows and counts, a `.base` outside the scope is refused, a linked `.base` is not followed, invalid files are `invalid_base`, a query writes nothing. MCP: automatic and saved base, `limit`, unsupported parts, `invalid_base` for a note. Web (OPFS and IndexedDB): the Views list opens All notes with every fixture note, a status cell edit is one property patch byte for byte, a row opens its note, a saved `.base` opens from the explorer with its view and one matching row. Desktop window: the same view through the `query_base` command, nothing written |
+| Bases list and cards views | `scripts/web_checks.sh` (`web_spike.mjs` bases step) | Session container (Chromium, OPFS and IndexedDB) | 2026-12-07: passed. A saved base's list view shows the matching note with only its set properties; the cards view shows them as labeled values; the title opens the note; no table is drawn for these views |
+| Canvas change lists | `cargo test -p pkm-core --lib canvas` (with the seeded property test), `cargo test -p pkm-vault-fs --test sheets`, `cargo test -p pkm-mcp`, `scripts/smoke_mcp.py` (three configurations), `cargo test -p pkm-web --test canvas`, `scripts/web_checks.sh` (`web_core_abi.mjs`), `scripts/desktop_checks.sh` (`desktop_window.mjs`) | Session container | 2026-12-07: passed. Edit, group move with nested groups (a partly inside node stays), add, remove with edges, connect, disconnect as one byte patch in compact, indented, CRLF, and BOM files; output equals a JSON model on 4,000 generated cases; revision checks, no write on failure, read-only MCP without the tool |
+| Canvas view editing | shared UI tests (`packages/ui/tests/canvas.test.ts`), `scripts/web_checks.sh` (`web_spike.mjs` canvas step), `scripts/desktop_checks.sh` | Session container (Chromium, OPFS and IndexedDB; desktop window) | 2026-12-07: passed. A group's keyboard move moves the nodes entirely inside it and nothing else; a card is added with text, connected by Connect, and deleted with its connection; a focused connection is deleted with Delete; the file keeps its tab-indented layout |
+| HTML embeds and full-screen views | `scripts/web_checks.sh` (`web_spike.mjs` artefact and table steps), `scripts/desktop_checks.sh` (`desktop_window.mjs` embed and table steps) | Session container (Chromium; desktop window under the Tauri CSP) | 2026-12-07: passed. Desktop window: the frame has `sandbox=""`, its text is found by WebDriver inside the frame and its script did not run, Full screen opens a dialog that Escape closes, and a table's Full screen shows its four cells and closes; no CSP change was needed. Built web app (`web_spike.mjs`): the same embed, and no policy message other than the frame's own blocked image. An ```artefact fence renders in an iframe with `sandbox=""` and a CSP that blocks network loads: its HTML shows, its script does not run (app title unchanged), an external image never leaves the browser (route check, CSP violation logged). Full screen opens a modal dialog with the same frame; Escape closes it and focus returns to the button. A Markdown table opens full screen as a read-only grid with a sticky header and the right cells | Flaky: the table step `[data-cell="1:1"]` text "3" timed out in 3 of 5 `web_spike.mjs` runs, the unmodified script too (1 of 3); not yet fixed |
+| Table cell edit across a save | `scripts/web_checks.sh` (`web_spike.mjs` "Data/Table saves.md" step) | Session container (Chromium) | 2026-12-07: passed. A held store write is released while the next cell's editor is open; the typed text survives the table's redraw and is saved byte for byte. Fails without the fix (the table remounted and its open editor committed the old cell text). `web_spike.mjs` passed 10 of 10 runs after the fix (4 of 6 before); `waitForBytes` now really waits |
+| Edits across a held save (all surfaces) | `scripts/web_checks.sh` (`web_spike.mjs` held-write scenarios) | Session container (Chromium) | 2026-12-07: passed, 5 runs in a row. With a store write held and released mid-typing, typed text survives and saves byte for byte in the properties card, canvas connection labels, preview paragraphs and headings, the CSV grid, base table cells, and canvas card text. The properties and canvas label scenarios fail without their fixes; the other five guard regressions |
+| Property chips and Add property across a held save | `scripts/web_checks.sh` (`web_spike.mjs` held tags, list, and add scenarios) | Session container (Chromium) | 2026-12-07: passed, 5 runs in a row. Two quick tag removals save `tags: [c]` and two list removals `aliases: [three]` (before: the first removed value came back); Add property is disabled while its save is held, then a second property saves byte for byte. All three fail without the fix |
+| Add property across the first frontmatter | `scripts/web_checks.sh` (`web_spike.mjs` add-form scenario) | Session container (Chromium) | 2026-12-07: passed, 5 runs in a row. Text typed into Add property on a note without frontmatter survives an external write that adds frontmatter, and submitting it saves byte for byte into the new block. Fails without the fix (the form unmounted) |
+| Desktop sync setup | `cargo test -p pkm-mesh-native --test setup` (Iris, X13), `cargo test --lib` in `apps/desktop/src-tauri`, `scripts/desktop_checks.sh` (`desktop_mesh_setup.mjs`) | Session container | 2026-12-07: passed. Group created with the recovery kit (wrong words refused, words gone from page and config, 0600 kit file, existing file refused), a laptop added by code with approval and matching fingerprint (vault byte for byte), autostart after restart, a second config joined by address and code |
+| Moving sheets, canvases, and bases | `cargo test -p pkm-vault-fs --test move_files`, `cargo test -p pkm-vault-fs -p pkm-core -p pkm-retrieval`, `scripts/smoke_mcp.py` (three configurations), `scripts/desktop_checks.sh` | Session container | 2026-12-07: passed. Byte-exact moves with revision, exists, and kind checks; links in several styles and canvas file cards updated; a canvas changed between preview and apply refused; invalid canvases skipped; scope problems reported |
+| Sheets (CSV grid) | `cargo test -p pkm-core sheet`, `cargo test -p pkm-vault-fs --test sheets --test moves`, `node --test packages/ui/tests` (column letters, folder pages), `scripts/web_checks.sh` (`web_core_abi.mjs` sheet exports, `web_spike.mjs` grid), `scripts/desktop_checks.sh` (grid in the window), `scripts/smoke_mcp.py` (sheet paged with `read_sheet`, set with `set_cell`, `edit_note` refused) | Session container | 2026-12-07: passed. Core 3: quoted fields with doubled quotes and line breaks, delimiter detection, cell edits as one patch (quoting, short rows, new rows, no-op). Vault: a `.csv` is listed as kind `sheet` and not as a note, read and edited with BOM, CRLF, and every other byte kept, an external change is a conflict with nothing written, it is not searched, `.txt` is still refused, a note cannot be moved to `.csv`. Web (OPFS and IndexedDB) and desktop window: keyboard navigation and edits byte for byte, a new row appended, Escape and Delete. MCP in normal and Linux test-recovery mode. After Iris's review: batch items on a sheet rejected as `not_a_note` with nothing changed, `read_sheet` paging and totals, `set_cell` quoting, `old_value`, no-op, stale revision, and invalid CSV; MCP smoke in normal, batch, and recovery mode (`read_sheet`, `set_cell`, `edit_note` refused on a sheet) |
+| Markdown table cells | `cargo test -p pkm-core table`, `scripts/web_checks.sh` (`web_core_abi.mjs`, `web_spike.mjs` table in the preview), `scripts/desktop_checks.sh` (`plan_table_cell_edit`) | Session container | 2026-12-07: passed. Core 3: padding, alignment row, and CRLF kept; an empty padded cell keeps its width; pipes escaped and escaped pipes respected; rows without outer pipes; short rows and tight cells grow; out-of-range cells and non-tables refused. Web (OPFS and IndexedDB): click, type, Enter; Tab to the next cell with a pipe escaped; Escape; byte for byte with BOM and CRLF. Desktop: the command over IPC |
+| JSON Canvas | `cargo test -p pkm-core canvas`, `node --test packages/ui/tests` (canvas model), `cargo test -p pkm-vault-fs --test sheets` (listing, refusals, card edits), `scripts/smoke_mcp.py` (`edit_canvas_card`), `scripts/web_checks.sh` (`web_core_abi.mjs` `pkm_canvas_edit`, `web_spike.mjs` canvas), `scripts/desktop_checks.sh` (`plan_canvas_edit` over IPC) | Session container | 2026-12-07: passed. Model: nodes, edges, skipped parts named, invalid JSON reported. Core edits: only the changed values replaced, whole numbers as integers, text escaped, a missing field added, no-op on equal values, error codes, deep nesting refused. Vault: listed as kind `canvas`, not searched, batch items refused, a card edit byte for byte, stale revision and missing card write nothing. MCP: `edit_canvas_card` byte for byte, `node_not_found`, `edit_note` refused, in normal, batch, and recovery mode. Web (OPFS and IndexedDB): drawn and fitted, drag, double-click text edit, and arrow-key move each byte for byte, a file card opens its note. Desktop: `plan_canvas_edit` over IPC; no window drag test yet |
+| Mermaid diagrams (Pele) | shared UI tests, `scripts/web_checks.sh` (`web_spike.mjs` diagrams), `scripts/desktop_checks.sh` | Session container | 2026-12-07: passed. Pele 1.13.0 draws a flowchart and a sequence diagram with their labels in the theme's panel color; a parse mistake and an unknown kind show their code with a note; nothing scripted in the SVG; no CSP violation (the watcher sees a probe violation). OPFS and IndexedDB; desktop window checks passed |
+| Excalidraw drawings (read-only) | `node --test packages/ui/tests` (unpacking and reading the fixture), `scripts/web_checks.sh` (`web_spike.mjs` drawing) | Session container | 2026-12-07: passed. LZ-String base64 unpacking (cross-checked against LZ-String 1.5.0, 500 random round trips, during development), shapes, arrows, text, fills, stroke styles, deleted elements left out, simplifications named, a plain `json` block, a missing block, damaged data. Web (OPFS and IndexedDB): drawn with its elements, fill, and arrowhead, images named, no text editor, the note unchanged |
+| Conflict review | `cargo test -p pkm-vault-fs --test conflicts`, `cargo test -p pkm-sync-server --test engine hidden`, `cargo test -p pkm-core`, shared UI tests, `scripts/web_checks.sh` (`web_core_abi.mjs` `pkm_conflicts` and `pkm_compare`, `web_spike.mjs` conflicts), `scripts/desktop_checks.sh` (`desktop_sync.mjs` step 5) | Session container | 2026-12-07: passed. Copies of both naming schemes listed with revisions; keep, use (exact bytes, attachments as bytes), and restore; the version not kept in `Conflicts/Resolved/`; stale revisions write nothing; scopes. Web (OPFS and IndexedDB) and the desktop window after a real sync conflict; hidden folders no longer synced from the web |
+| Conflict review: renamed or replaced note | `cargo test -p pkm-core --lib compare`, `cargo test -p pkm-vault-fs --test conflicts`, `scripts/web_checks.sh` (`web_core_abi.mjs`, `web_spike.mjs` conflicts), `scripts/desktop_checks.sh` | Session container | 2026-12-07: passed. An orphan copy whose note was renamed names the new path and is not restored; a copy whose path now holds a different note is not used; both refused by the vault and the browser host with nothing written; keeping the note still works |
+| Desktop mesh and device map | `cargo test -p pkm-mesh-native` (map, config), shared UI tests (`devices.test.ts`), `scripts/desktop_checks.sh` (`desktop_mesh.mjs`) | Session container | 2026-12-07: passed. The desktop with `--mesh` synced a paired laptop's vault byte for byte; the map showed the laptop seen recently over the local network with its fingerprint and a phone added by the laptop, never met; no key, address, or state path on the page; a second app on the same mesh device stopped with the owner-lock message; Settings → Vault → Switch vault stopped the mesh and released the device. Services stop on request (`cargo test -p pkm-mesh-native`, `-p pkm-sync-native`) |
+| Server sync pairing step 1 | `cargo test -p pkm-pairing`, `cargo test -p pkm-mesh --test pairing --test key_vectors`, `cargo test -p pkm-sync-server`, `scripts/check.sh` | Session container; X13 (Bluefin, Rust 1.100.1, Node 26) | 2026-12-07, the pairing commit: 13 server pairing tests passed: a full pairing between two in-process clients through a real HTTP server and the sealed setup envelope; a wrong code cancels the slot; a second unauthenticated poster is refused and cannot read frames; a replayed joiner PAKE frame ends the slot; expiry and either-side cancel; approval required before a token exists; a revoked token gets 404 and its `/changes` and `/events` polls close; the setup code is single-use and neither it nor the content key appears in state files or CLI stderr; one active slot; message size and count caps; setup and slot rate limits. 3 envelope tests passed (open, tamper, channel binding); 7 mesh pairing tests and the mesh-root/server-content-key vector passed, so the mesh wire behavior is unchanged. Full `scripts/check.sh` on the X13 ended with `All checks passed.` and exit 0. |
+| Device wrapping-key registration (rotation 2a slice) | `cargo test -p pkm-sync-native --test wrapping`, `cargo test -p pkm-sync-server --test store --test epochs_http` | Bazzite desktop (Ryzen 5 5500, 31 GiB), exact `35c798e` tree | 2026-12-08: 1 native test passed: the X25519 wrapping key is generated once, kept across a store reopen, has a 64-hex public half, and `wrapping.key` is 0600. 5 store tests passed, including public-key registration, invalid hex, and clearing on revoke. 2 HTTP epoch tests passed, including `PUT /devices/self/wrapping-key` returning 204 and storing the public key, and a malformed key returning 400. The pre-change tree has no `WrappingKey`, `FileStateStore::wrapping_key`, column, or route, so these tests cannot compile or pass there. |
+| Native wrapping key and epoch keyring (rotation 2a slice A) | `cargo test -p pkm-sync-native --test setup --test wrapping`, `cargo test -p pkm-sync-setup` | Bazzite desktop (Ryzen 5 5500, 31 GiB), exact `8751dec` tree | 2026-12-08: 7 setup integration tests passed, including a joiner whose advertised public key is stored by the server, fetching its own wrapped epoch after joining, opening the epoch key, and opening a content chunk sealed under it; a bad wrap makes `keyring_from_epochs` fail. 2 wrapping tests passed: key persistence/mode and wrap/unwrap only for the recipient and epoch. The setup tests and new wrap test fail on the pre-change tree (no `ServerCredentials.wrapping_key`, `join_with_public`, `ApiTransport::epochs`, or unwrap). |
+| Server-path rotation trigger and resume (rotation 2b) | `cargo test -p pkm-sync-native --test rotation` | Bazzite desktop (Ryzen 5 5500, 31 GiB), exact `bb5d7df` tree | 2026-12-08: 8 tests passed, including two new tests. `removing_a_device_starts_the_rotation` starts a `SyncService`, revokes C, calls `request_rotation`, waits for `key_rotation.done`, and checks both heads under the new epoch. `a_restart_resumes_a_pending_rotation` rotates one head, drops the store, starts a fresh service, and checks the same epoch and both heads finish. Status progress carries epoch and counts only; the existing serialization test rejects a key-hex field and a 64-hex secret. Without the trigger/resume changes the two new tests time out at the initial epoch. Full `scripts/check.sh` ended with `All checks passed.` on the exact commit. |
+| Server-path rotation job (rotation 2b) | `cargo test -p pkm-sync-native --test rotation` | Session container, exact `66b0005` tree | 2026-12-08: 5 tests passed. Besides the 4 below, `a_write_during_rotation_is_rotated_too`: a device on the old epoch writes the note between the job's heads read and its push; the job reads the heads again and rotates the new head, which opens to the new bytes. On the `3433b08` code that test fails with `the head changed during rotation; retry` after the 5 s poll, the error CI hit on `964d5b6`. Full `scripts/check.sh` ended with `All checks passed.` on `66b0005`. Earlier, Bazzite at `3433b08`: a removed device cannot read new blobs while both remaining devices can; a resumed rotation keeps one epoch; two concurrent rotations settle on one epoch; reports and status carry no key material. |
+| Server key epochs (rotation part 1) | `cargo test -p pkm-sync -p pkm-sync-server` | Bazzite desktop (Ryzen 5 5500, 31 GiB), exact `90223f7` tree | 2026-12-08: 14 `pkm-sync` unit tests, 1 epoch keyring test, 1 server API unit test, 13 engine tests, 4 server epoch tests, and 1 HTTP epoch endpoint test passed. The epoch tests cover a member with initial and new keys opening both versions, an active-but-unwrapped device with no new-epoch wrap and refused new-epoch blob/version access, a revoked token failing authentication, lowest-epoch publish tie-break in both arrival orders, and reopen-and-retry idempotence. The HTTP test publishes and lists an epoch. |
+| Sync server behind a proxy, CLI messages, file modes | `cargo test -p pkm-sync-server`, `scripts/smoke_sync_server.py` | Session container | 2026-12-07: passed (38 tests). `--trusted-proxy`: X-Forwarded-For and X-Forwarded-Proto count only from a trusted peer, so behind Caddy each client gets its own rate-limit bucket and a spoofed header is ignored; `revoke-device` with an unknown ID and `setup-code` on a set-up server exit non-zero with plain messages; the database is created 0600 under umask 022. Each test fails without its fix. The Compose file pins Caddy at 172.30.80.2 and trusts it; Docker itself was not run here. `docs/self-hosting.md` commands ran on the session container (build, first start, single-use setup code, revoke, backup and restore); the Caddy example was not run here |
+| Lock files current | `scripts/check.sh` step "lock files" (`cargo metadata --locked` for the desktop and syntax-harness workspaces) | Session container | 2026-12-07: passed after regenerating `apps/desktop/src-tauri/Cargo.lock` (it lacked pkm-pairing, so `--locked` desktop builds failed since 10cfb1c). The step fails on the stale lock |
+| Mesh setup from an app | `cargo test -p pkm-mesh-native --test setup`, `cargo test -p pkm-mesh-native --lib setup`, `cargo clippy -p pkm-mesh-native --all-targets -- -D warnings` | Session container, two synthetic vaults over localhost UDP discovery and TCP/Noise | 2026-12-07: 10 integration tests passed: the 24-word kit and 3-position challenge, a 0600 saved kit that refuses an existing file, group creation, a full pairing that delivers the vault, wrong code (`WrongCode`, no newcomer state, listener closed), refusal (`Declined`), cancel under 2 s with the listener closed and the service `Arc` back to its pre-host count, 1-second expiry, an existing state folder refused before connecting, no recovery phrase, code, or device secret in status/errors/logs/settings, and `MeshConfig::for_app` with a 0600 file, 0700 folder, relative `state`, and round-trip. Unit: a concrete listen host is shown as written |
+| Desktop welcome and vaults at runtime | `cargo test --lib` in `apps/desktop/src-tauri` (vault list), `cargo test -p pkm-vault-fs --lib config_dir`, `scripts/desktop_checks.sh` (`desktop_welcome.mjs`) | Session container | 2026-12-07: passed. A vault created through the window (preset, slider, folder) with its profile in app config and a writable list entry; a non-empty folder refused with nothing written; reopened from Recent vaults after a restart; a folder from another app opened read-only and left byte for byte |
+| Web welcome and vaults | `node --experimental-strip-types --test apps/web/tests/*.test.ts` (in `scripts/check.sh`), `cargo test -p pkm-web --test typed`, `scripts/web_checks.sh` (`web_core_abi.mjs` presets, `web_welcome.mjs`) | Session container (Chromium) | 2026-12-07: passed. Vaults created in the browser's storage, each in its own OPFS store, with the chosen preset; a note survives a reload; duplicate names refused; most recently opened first (also within one second); unknown `?vault=` shows the list; Delete asks first and removes only that vault's store; the spike's `?store=` checks and web sync still pass |
+| Following links | `cargo test -p pkm-retrieval wikilink`, `scripts/web_checks.sh` (`web_core_abi.mjs` `pkm_resolve_link`, `web_spike.mjs` links), `scripts/desktop_checks.sh` (`resolve_link` over IPC) | Session container | 2026-12-07: passed. Wikilinks by name (own folder first, then shortest path), folder paths, other file kinds, headings, nested headings, blocks, same-note headings, missing targets. Web (OPFS and IndexedDB): a heading in another folder opened and scrolled into view, a missing note named, a same-note heading. Desktop: resolved over IPC within the read scope |
+| Quick switcher | `node --test packages/ui/tests` (ranking), `cargo test -p pkm-vault-fs --test sheets` (`list_paths`), `scripts/web_checks.sh`, `scripts/desktop_checks.sh` | Session container | 2026-12-07: passed. Ranking by exact path, name prefix, name, path, and letters in order, accents and Unicode forms ignored, recent first; the vault list holds notes, sheets, and bases only, never hidden folders. Web: Ctrl+K and the button, Enter opens, Escape closes. Desktop: every file the window and sync tests open goes through the switcher |
+| Note graph (explicit links) | `cargo test -p pkm-retrieval --test graph`, `cargo test -p pkm-vault-fs --test bases` (graph test), `node --test packages/ui/tests` (layout), `scripts/web_checks.sh` (`web_core_abi.mjs`, `web_spike.mjs` Graph), `scripts/desktop_checks.sh` (`note_graph`) | Session container | 2026-12-07: passed. Core: heading, alias, and relative Markdown links resolve; duplicates and self-links dropped; ghosts for missing notes, not for attachments; neighbourhoods to depth 1 and 2; the limit keeps hubs and the center; JSON shape. Vault: scope applies (an out-of-scope note is a ghost), non-UTF-8 notes skipped, nothing written. Layout deterministic and framed. Web: local graph, whole vault, opening a node. Desktop: the command over IPC |
+| Color schemes | `node --test packages/ui/tests` (`themeVariables`), `scripts/web_checks.sh` (Settings → Color scheme) | Session container | 2026-12-07: passed. Default sets no colors; Catppuccin and Solarized set canvas, panel, text, and accent per mode, with the rest derived; a swatch afterwards changes only its color; Reset returns to Default; the choice persists |
+| Mesh sync model | `cargo test -p pkm-mesh` (in `scripts/check.sh`); `PKM_MESH_SEEDS=3000` for the long search | Session container; Iris on the X13 | 2026-12-06: 21 passed (case and Unicode spellings are one file, as on Windows and Android: concurrent creations conflict, a rename by case, random schedules mixing spellings never show two files with one identity; mutation check without folding fails 4), including 10,000 files on five devices converging in 1.6 s (debug), rename and recreation cases, and copy-name collisions; 40 random four-device schedules with dropped connections converging to identical files and an order-independent rebuild; fork refusal, restore with a new incarnation, merge and conflict-copy determinism, delete versus edit, long-offline device. Mutation checks: canonical head order (3 failures) and fork check (1 failure). Membership (`tests/membership.rs`): 19 passed (a removed device's remove is refused and the kit removes instead; `remove_stolen` takes the devices a thief admitted; a removal wins over a concurrent re-approval of the same device, fails without the fix; a stolen device re-adding itself during its removal stays removed, found by Iris, fails without the fix; devices a stolen device admitted are found and removed with it; a removed device never receives what is written after its removal, over 40 random five-device schedules with connections dropping part way, including between membership and notes; mutation checks: no membership check fails at seed 1, notes before membership fails at seed 18) (signed entries, a forged entry refused, a stolen device's later writes hidden everywhere, edits built on them still syncing; mutation check of hiding fails 1), including approval, removal of a stolen device, a thief's attacker refused, mutual removal restored by the recovery kit, order independence, tampered and foreign operations; mutation checks of the dispute rule and the signer check fail 2 tests each. Iris at `0a63ba7` (X13 Ubuntu container): 3,000 random four-device schedules passed in release (10.9 s) and debug (99 s), no failing seed. Iris at `b114fc6` (signed entries and membership, X13 Ubuntu container): 3,000 seeds with both test files passed in release (68 s) and debug (12 s). No transport yet; the mesh needs no key rotation (`docs/p2p.md`, **Removal without key rotation**) |
+| Mesh saved state and crashes | `cargo test -p pkm-mesh --test durability` (in `scripts/check.sh`); `PKM_MESH_SEEDS` for a longer search | Session container | 2026-12-06: 5 passed: read back after a restart (view, frontier, members, same log), non-vault bytes refused, 40 random three-device schedules with crashes between connections and torn saves never fork and converge, sending an unsaved entry then crashing forks (why `connect` saves first), a damaged byte keeps the prefix and starts a new incarnation (mutation check without the new incarnation fails). Not covered: restore from a backup copy; writing views to disk |
+| Mesh vault folders | `cargo test -p pkm-mesh --test disk` (in `scripts/check.sh`) | Session container (in-memory folders, Linux-like and Windows-like) | 2026-12-06: 9 passed: byte-exact copies, edits in the middle, deletions, concurrent edits, an editor saving during a write never overwritten (mutation: recording on current heads fails it), lost or damaged `Applied`, folder and case spellings, shadowed Linux files, crash after a reconcile (mutation: no save before writing fails it), 40 random schedules ending in step. Not yet on a real vault (`Vault::sync_*`) |
+| Mesh between processes | `cargo test -p pkm-mesh-native --test processes` (in `scripts/check.sh`); Iris's LAN run (X13 and NAS) | Session container, two `pkm-mesh` processes over localhost TCP with Noise; Iris on the X13 and the NAS over the LAN | 2026-12-06: 5 passed: pair by six-digit code with approval typed on the member's terminal, byte-exact sync, merge of edits on both sides, a removed device refused with nothing new in its vault; sync without `--allow-write` refused; two `pkm-mesh run` processes pass an edit made while they run. A wrong code and a refusal leave the new device outside (no key saved, nothing written). Two `run` processes without `--peers` find each other by UDP broadcast (`--discover`) and sync; `tests/discovery.rs` (3) covers the datagram (same vault only, own datagrams ignored, hourly tag, clock skew of an hour). Iris, X13 and NAS over the LAN (2026-12-06, `2b30be7` to `d75570d`): all steps passed: byte-identical sync with `.obsidian` left out, merge, the same conflict copy on both, removal refused with nothing new on the NAS, `run` delivering edits in about 2 to 5 s and catching up after a killed process, code pairing and a wrong code refused with no key saved. Iris at `e5da4d0`: `--discover` between the X13 and the NAS found the NAS from the X13 by broadcast (the NAS heard nothing) and both ways with unicast `--announce`; edits crossed in 0.8 to 5.3 s, files ended identical, 2 expected simultaneous-dial failures per side in 3 minutes |
+| Web typed notes | `cargo test -p pkm-web --test typed` (in `scripts/check.sh`); `node scripts/web_core_abi.mjs` (in `scripts/web_checks.sh`) | Session container | 2026-12-06: 3 passed: the web binding makes the same notes as `Vault::plan_note` (PARA Note, Meeting with a list, Project), the same error codes as MCP (`unknown_type`, `invalid_title`, `invalid_metadata` for a reserved key and a nested value), the plain default and the type list; the release module has no imports and its new exports work from Node |
+| Mesh device map data | `cargo test -p pkm-mesh-native --test state --test processes` (in `scripts/check.sh`) | Session container | 2026-12-06: passed: this device, members, and removed devices listed with names, admitter, and the last session's time, path (LAN or internet), and counts; kept across a restart and a removal; a torn contacts file loses only broken lines; `pkm-mesh devices` after real sessions shows the removed laptop with 2 LAN sessions; an iroh session on relay-only endpoints reports the relay at both ends and a direct one does not (`pkm-mesh-iroh` `tests/relay.rs`). Sync servers not recorded yet |
+| Android type-check | `cargo check --target aarch64-linux-android` (in `scripts/check.sh` when the target is installed) | Session container, no NDK | 2026-12-06: `pkm-core`, `pkm-vault-fs`, `pkm-mesh`, `pkm-mesh-native`, `pkm-profile`, `pkm-sync` pass; `pkm-mesh-iroh` (ring) and `pkm-sync-native` (aws-lc) need the NDK |
+| Mesh over iroh | `cargo test -p pkm-mesh-iroh` (in `scripts/check.sh`; Windows cross-check too) | Session container, endpoints on localhost; an `iroh-relay` server on localhost with a self-signed certificate | 2026-12-06: 8 passed: sync dialed by device key with direct addresses, wrong key at an address refused, another vault refused, channel binding shared by both ends and new per connection, sync through the user's own relay knowing only the key (4 s), an untrusted relay certificate refused; two `pkm-mesh-net run` processes sync through the user's relay knowing only the members (byte-exact note and an edit while running; fails without the relay's CA) and directly at a given address. Iris at `09e6649`: `iroh-relay` on the NAS from `docs/self-hosting.md` as written; X13 and NAS synced through it knowing only keys (0.25 to 5.2 s, byte-identical); a key not on the allowlist and a device without the CA could not use it. Not yet: two networks, NAT |
+| Mesh pairing | `cargo test -p pkm-mesh --test pairing` (in `scripts/check.sh`) | Session container (two threads over channels) | 2026-12-06: 7 passed: right code plus approval brings the device in with the vault over one connection, wrong code refused before anyone is asked, declined device learns nothing, relay joining two connections refused even with the code, control characters in names refused, removed device cannot approve, six-digit codes. Mutation checks: accepting any tag fails 2, binding left out of the tag fails 1 |
+| Mesh sync session | `cargo test -p pkm-mesh --test session` (in `scripts/check.sh`) | Session container (two threads over channels) | 2026-12-06: 5 passed: full sync, removed device learns of its removal and receives nothing, a relay joining two connections refused (channel-bound proofs), another vault refused, 20 random schedules with sessions dropping after any message (no leak, members converge). Mutation checks: no verdict fails 2, no proof check fails 1. No real transport yet |
+| MCP with serverless sync | `python3 scripts/mesh_mcp.py target/debug` and `cargo test -p pkm-mesh-native --test agent_races --test service` (in `scripts/check.sh`) | Session container, `pkm-mcp --mesh` and `pkm-mesh run` over localhost on synthetic vaults; Iris, NAS (`pkm-mcp`) and X13 (`pkm-mesh run`) on the LAN | 2026-12-07: Iris at `e04ab8c` passed every step (edit out 1.60 s, in 2.09 s, conflict copy in both tools, busy second owner, no secrets). Session container passed: pairing, notes outside the scopes arrive, status shows names and fingerprints only, edits out in 1.1 to 1.4 s and in in 1.1 to 1.5 s, a conflict copy in `sync_status` and `list_sync_conflicts`, no secrets printed, audit clients `agent` and `mesh`; agent-versus-mesh races in both directions and a batch (3 passed); status never waits for a session |
+| Mesh device owner lock | `cargo test -p pkm-mesh-native --test state` (in `scripts/check.sh`) | Session container | 2026-12-07: passed: a second open or create of an open device fails as busy; reopening after close works |
+| Shared UI shell (`packages/ui`) | `scripts/web_checks.sh`, `scripts/desktop_checks.sh`, `node --experimental-strip-types --test packages/ui/tests/*.test.ts` (in `scripts/check.sh`) | Session container: Chromium 158; WebKitGTK 2.52.6 with tauri-driver under Xvfb | 2026-12-07: passed: both apps in the shared shell, web stores, quota, private mode, web sync, no CSP violations, desktop window, recovery, moves, desktop sync; selection tests 2 passed |
+| Mobile phone shell (`packages/ui/src/mobile.tsx`) | `scripts/web_checks.sh` (`web_mobile.mjs`) | Bazzite desktop, Playwright 1.65.2 with its bundled Chromium 159.0.8154.6; 412×915 and 360×800 at deviceScaleFactor 1 | 2026-12-08: passed (`web_checks.sh` exit 0): list → note → list and note → search → note through history/back; a source edit saved byte for byte with BOM and CRLF intact; Settings opened from the list with a 44 px tab; the Markdown toolbar stayed above the focused textarea; no horizontal scroll at 360 px; screenshots `test-results/web-mobile/phone-light.png`, `phone-dark.png`, `phone-list-light.png`. Desktop window checks passed on the same tree (desktop window, sync, welcome, mesh, mesh setup, server setup). Phone search is full text through `host.search`: the Tauri host uses the desktop search command, and the web host sends saved notes to the shared `pkm-retrieval` BM25 search through the pkm-web WASM ABI. The `web_mobile.mjs` check searches `Zoë`, a word that appears only in a note body, and gets its matching line. |
+| WASM full-text search | `cargo test -p pkm-web --test search`; `scripts/web_checks.sh` (`web_mobile.mjs`) | Bazzite desktop, Playwright 1.65.2 Chromium 159.0.8154.6; pkm-web release WASM | 2026-12-08: native and WASM result lists, excerpts, cursors, and ranking are identical on a synthetic vault for `cafe`, `Zoë`, `grid stability`, `duplicate line`, and `RÉSUMÉ`; `cafe` matches `café` by the shared fold while the old browser scan did not. pkm-web WASM grew from 2,085,264 to 2,178,604 bytes (+93,340, +4.48%); 500-note synthetic search median 6.906 ms (min 6.463, max 8.226) in WASM. |
+| Android back and share target | `scripts/web_mobile.mjs`; `cargo check`; `scripts/android_share_intent.sh` | Chromium 159 for history back; Bazzite desktop compile; Android intent script not run without an Android project | 2026-12-08: the phone shell's history back passed in Chromium (top-bar button and `page.goBack()`); `save_shared_text` compiled in `scripts/check.sh`; the ACTION_SEND text filter and MainActivity handler are in `scripts/android_share_intent.sh` and called by `android_smoke.sh`; on-device share verification waits for KVM/SVM. |
+| Live-preview editor (`packages/ui/src/preview.tsx`, `units.ts`) | `node --experimental-strip-types --test packages/ui/tests/*.test.ts` (in `scripts/check.sh`), `scripts/web_spike.mjs`, `scripts/desktop_window.mjs` | Session container: Node 22, Chromium 158, WebKitGTK 2.52.6 | 2026-12-07: settings dialog (theme mode, accent, persistence) checked in `web_spike.mjs`; units tests 12 passed (session patches across CRLF and LF, Iris's duplicate-line case, inserted lines, no final newline, surrogate pairs, 3,000 random edits equal one patch per hunk); `web_spike.mjs` passed on OPFS and IndexedDB (every fixture note renders without writing; typing, a one-byte task toggle, rebase over an external change, the changed-elsewhere banner, and appending, each checked byte for byte); `desktop_window.mjs` passed with a preview edit through the core's `note_blocks` checked on disk |
+| Mesh on real vault folders | `cargo test -p pkm-mesh-native` (in `scripts/check.sh`; Windows cross-check too) | Session container, two synthetic vaults in temporary folders; Iris on the X13 host (btrfs) at `dd488c8`: 3 passed, and `--test disk --test durability` at 500 seeds passed (14 tests) | 2026-12-06: 7 passed (state folder: restart with nothing new recorded, torn record cut off, 0700/0600 permissions and the secret never in the log, two devices syncing across a restart), byte-exact notes and attachments, an edit in the middle with every other byte kept, deletions, concurrent edits merging, a conflict copy file for overlapping edits, `.obsidian` untouched |
+| Web stores | `scripts/web_spike.mjs --browser chromium/firefox/webkit` | Iris, X13 | 2026-12-05, `439dfe2`: passed in all three. 2026-12-08, `6787b0b`, session container, Chromium: `web_checks.sh` passed; a read or edit of a missing note rejects without an uncaught page error in both stores (it failed in IndexedDB without the fix). |
+| Web foundations (IndexedDB sync and frame-ancestors) | `scripts/web_sync.mjs --store indexeddb`; `scripts/web_headers.mjs` (both in `web_checks.sh`) | Bazzite desktop, Playwright 1.65.2 Chromium 159.0.8154.6; Vite preview | 2026-12-08: IndexedDB sync passed first pull with exact bytes (BOM note and 70 KB attachment), browser and laptop edits both ways, second-tab handover, offline retry, conflict copy, and reload; the pre-change form refused IndexedDB and timed out. `frame-ancestors 'none'` was served by Vite preview; `deploy/web/Caddyfile` and `docs/self-hosting.md` carry the header for static hosting. IndexedDB has no file modification time, so its idle rounds reread files; the OPFS zero-read cache remains checked. |
+| Sync with the server on the NAS | `pkm-sync-server serve` on the NAS, two `pkm-sync-client` on the X13 | Iris | 2026-12-06, `4c15e65`: bytes, merge, conflict copy, rename, 0.287 s latency, server SIGKILL recovery |
+| MCP with sync on the NAS | `pkm-mcp --sync` behind Caddy over HTTPS (`tls internal`, `ca_file`), second device on the NAS host | Iris | 2026-12-06, `9c47adf`: MCP edit to the other device 1.318 s, the reverse 0.804 s (other device on a 1 s watch), client without the CA refused (`UnknownIssuer`), outage warning and recovery, tokens only in 0600 files, no secrets in logs. Earlier at `0cdffa1` over HTTP: harness passed, second owner refused |
+| Self-hosting guide on the NAS | `docs/self-hosting.md` followed step by step | Iris, NAS (Docker 26.1, Compose 2.26) | 2026-12-06, `e60d199`: works, edits 0.5 to 1.8 s, outage and update recovery; 11 guide problems found and fixed at the next commit (ports, project name, `-T`, HOME, IP address with internal TLS, backup permissions, restore procedure) |
+| MCP through Hermes | Hermes `MCPServerTask` over stdio and HTTP behind Caddy | Iris, NAS | 2026-12-05: passed |
+| Search latency | `scripts/search_latency.py --notes 2000` | Iris, NAS | See `plan.md` |
+| RAG evaluation | `scripts/evaluate_rag.py` | Session container | See `docs/rag-evaluation.md` |
+
+Not run yet: power cuts on the NAS's own storage, real power cuts on the
+Bazzite desktop, Caddy with SSE, sleep and resume, network changes, Windows
+and Android on real devices.
+
+## Syntax tree A0
+
+See the [A0 decision record](syntax-tree.md#december-7-a0-decision) and
+the [probe commands](../crates/pkm-syntax/spike/README.md).
+
+| Check | Latest result |
+| --- | --- |
+| Standalone offset probe | 2026-12-07, session container: formatting and Clippy passed. Six tests passed, including byte reconstruction on 11 synthetic fixtures, both fallback paths, the fence swallowed by a comment, and reference definitions in opaque comment and math cases. The permitted wrapper failed the block precedence check. |
+| Upstream parser baseline | 2026-12-07: CommonMark ranges projected on 652/652 examples. The upstream HTML renderer matched 652/652 after normalizing text quote escaping, and 8/24 GFM extension examples. All 11 GFM literal autolink examples failed. |
+| Native and Chromium offset probe | 2026-12-07: 16/16 fingerprints matched, zero imports. On a 1 MB note, native cold/warm 22.072/13.232 ms with 18,628 KiB peak RSS, Chromium 120.8/17.5 ms with 23,789,568 bytes of WASM memory. Pathological 1 MB native 83.284/64.005 ms with 45,028 KiB peak RSS. Repeated depth-limit input native 54.927/44.694 ms with 37,456 KiB peak RSS. |
+| Release WASM size and editor baseline | 2026-12-07, `8b05756`: original `pkm_web.wasm` 1,280,365 bytes, 1,528,003 bytes with the probe linked in a scratch build (+247,638, above the 200 KB cap), zero imports in each. The original `web_core_abi.mjs` smoke passed, and all 11 probe fixtures were run through the original `pkm_blocks` to capture unit and content ranges. Repeated on rebased main `22ec202`: 1,294,601 bytes original, 1,534,747 bytes with the probe (+240,146), zero imports and a passing ABI smoke in each. |
+| Full pre-push suite | 2026-12-07, rebased on `22ec202`: `scripts/check.sh` passed, 339 Rust tests and 36 UI tests. WASM type checks, rootless harnesses, and frontend type checks passed. The earlier run at `8b05756` also passed (337 Rust tests). Windows and Android targets were absent on this container. |
+
+## Parser-independent syntax checks
+
+Commands and the candidate interface are in the [harness README](../crates/pkm-syntax/harness/README.md).
+
+| Check | Latest result |
+| --- | --- |
+| Fixture matrix and agreement catalogs | 2026-12-07: 113 matrix cases and 110 fixed agreement cases loaded. The matrix includes five cases in each direction of comment/fence precedence and covers hidden reference definitions with and without a later visible definition. The deterministic legacy generators produced 3,000 block samples and 2,000 merge inputs. Harness format and Clippy passed. |
+| Spec runner | 2026-12-07: the pinned source hashes matched. Loaded 652 CommonMark 0.31.2 and 24 GFM 0.29-gfm extension examples. The runner explicitly excluded 11 literal-autolink examples, leaving 13 GFM examples. Harness tests checked counts and discrepancy reporting with a mock renderer. |
+| Trait fuzz entry point | 2026-12-07: seven harness tests passed, including rejection of gaps, overlaps, invalid UTF-8 endpoints, unordered node ranges, and invalid parents. The seed exporter wrote 234 files, including two empty fixtures. The stable libFuzzer build ran 10,000 calls using the synthetic partitioner with seed 73, without coverage instrumentation. Full parser fuzzing awaits a candidate. |
+| Release WASM size recording | 2026-12-07: `pkm_web.wasm` on `df88f27` was 1,423,586 raw bytes and 341,079 Brotli bytes (quality 11), with zero imports. The preceding `c042287` measurement was 1,294,601 raw bytes and 320,110 Brotli bytes with zero imports. The CI summary reporter was verified locally with both builds. |
+| Full pre-push suite | 2026-12-07: `scripts/check.sh` passed on the `c042287` baseline (339 Rust tests, 36 UI tests) and after rebasing the harness onto `df88f27` (361 Rust tests, 36 UI tests). Windows and Android targets were absent on this container. |
+
+## Syntax tree A1 checkpoint
+
+December 7, 2026, session container from `origin/main` at `9f86c23`.
+The prototype pins comrak 1.3.0 with Cargo default features disabled.
+These results describe the original unforked checkpoint. It was later rebased and published at `92cb9f8` and `1fc3e83`.
+
+| Check | Result |
+| --- | --- |
+| CommonMark 0.31.2 | 652/652 passed. The runner renders the same comrak AST used to build the tree and checks projected byte tiling separately. A renderer from the projected tree is pending. |
+| GFM 0.29-gfm | 13/13 in scope passed, 11 literal-autolink cases excluded. The test renderer supplies the tagfilter rule and canonical checkbox HTML. |
+| Obsidian matrix | The original 113 cases and the new single mid-paragraph comment case passed, including opaque-region order and reference hiding. Final matrix: 114/116. The two additional mid-paragraph regressions below fail. |
+| Legacy agreement | 102/110 passed. Remaining cases cover hard breaks, spaced inline math, same-line display math, an invalid reference definition with an unquoted title, and four malformed frontmatter cases. |
+| Gap tokens | A synthetic round trip recovered every byte across list and quote markers, table delimiters and a missing cell, link tails, frontmatter entries and comments, footnote labels, and callout prefixes. The missing cell has a zero-width node and contributes no leaf. The document root covers its final newline. |
+| Projection limits | Reduced depth and node limits and the 5,000 generated agreement input smoke passed. The projection retains a later heading after an over-depth quote and preserves the source as Unknown when the node budget is exhausted. The stable libFuzzer smoke ran 10,000 calls (seed 73, 235 nonempty seeds), with no coverage instrumentation. |
+| Independent oracle | Dev-only pulldown-cmark 0.13.6 agreed with projected block nesting and link/image destinations on 200/200 generated plain CommonMark notes. |
+| Formatting and lint | Workspace formatting and pkm-syntax Clippy passed during the prototype run. |
+
+The line-start closer in the single mid-paragraph comment can hide a fence
+and a reference definition while preserving the heading after the closer.
+With two such comments, the initial AST hides the second opener. The
+first comment and heading survive, while the second closing marker and
+heading are projected as Unknown. Flattening the comment in
+`[label](<before%%hidden\\n%%>)` makes comrak recognize a Markdown link
+whose destination crosses an original line break. A separate
+line-preserving mask leaves an empty line inside a comment visible to
+the block parser, which can split a paragraph and change setext heading
+attachment. The narrow parser fork is the next A1 step.
+
+The diagnostic blocks projection compared all 237 synthetic notes with
+`pkm_blocks`. Every projected unit tiled the source. 198 cases matched
+in kind, unit range, and content range. Overlapping differences include
+18 unit-range cases, 26 content-range cases, and 32 kind cases.
+
+- In `a0-containers`, the projected list item owns `0..61` and contains
+  the nested quote. The legacy splitter emitted a list item at `0..21`
+  and a separate quote at `21..61`.
+- In `a0-bytes`, the projected lone CR at `12..13` separates the quote
+  at `13..21`. The legacy LF-based splitter emitted one paragraph at
+  `12..21`.
+- Inner fence closers in list fixtures stay with the nested fence.
+  Custom task content starts after the checkbox. Footnotes and math
+  have explicit kinds. Malformed fences become Unknown.
+- The legacy splitter recognizes the unquoted-title example in
+  `merge-31` as a reference. Comrak treats it as prose. The new chained
+  comment regression exposes a prototype bug in the visible heading.
+
+The comparison uses a test-only projection. The production editor still
+calls the existing splitter. The initial local checkpoint predated the full push gate. Before publication, `scripts/check.sh` passed twice after rebasing, most recently at `1fc3e83` with 40 UI tests. `git ls-remote origin main` confirmed `1fc3e83` after the push.
+
+Release `pkm_web.wasm` on this container, Rust 1.100.1, Brotli quality 11
+
+| Build | Raw bytes | Brotli bytes | Imports |
+| --- | ---: | ---: | ---: |
+| Baseline `9f86c23` | 1,458,473 | 347,449 | 0 |
+| A1 prototype | 1,959,248 | 459,357 | 0 |
+| Growth | 500,775 | 111,908 | 0 |
+
+The earlier estimate of about 134 KB compressed measured the standalone
+comrak probe. The release module delta above includes the projection and
+ABI. The zero-import core ABI smoke passed, including syntax JSON and
+invalid UTF-8 result handling.
+
+SHA-256 of exact native and WASM versioned JSON matched on all 237
+synthetic notes, 652 CommonMark example inputs, and 24 GFM example
+inputs. The ABI runs note mode on both targets for parity.
+
+Release timings on an Intel Xeon Platinum 8573C session with a two-CPU
+quota, Rust 1.100.1, and Chromium 156.0.8078.79. The benchmark measures
+parsing and token traversal, excluding JSON serialization. Cold is the
+first parse. Warm is the median of ten repeats. The table shows the
+repeat run started with no compiler active.
+
+| Input | Native cold / warm (ms) | Chromium WASM cold / warm (ms) | Peak RSS (KiB) | WASM memory (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MB note | 103.591 / 56.187 | 349.0 / 49.3 | 54,768 | 60,489,728 |
+| 1 MB pathological note | 1,114.603 / 864.866 | 1,037.5 / 720.5 | 136,552 | 90,898,432 |
+| 256 nested quotes, 518 bytes | 0.481 / 0.030 | 0.2 / <0.1 | 18,676 | 1,310,720 |
+| 1 MB repeated 256-deep quotes | 210.706 / 186.599 | 297.6 / 71.2 | 158,792 | 144,375,808 |
+
+The prototype exceeds the cold 1 MB native and browser targets and the
+native pathological and repeated-depth targets. The first run also
+exceeded these targets. Profiling should separate upstream parse cost
+from the projection's field scan, which currently searches the remaining
+text for each unmatched opener.
+
+## Syntax tree A1 fork
+
+December 7, 2026. The vendored comrak 1.3.0 source patch changes 291
+lines in four files (237 added, 54 removed), excluding the archive
+import and patch log.
+
+| Check | Result |
+| --- | --- |
+| Obsidian matrix | 126/126, including all 116 checkpoint cases. Exact source ranges passed for chained comments, a blank line and setext heading, hidden fences/headings/reference definitions, multiline inline comments, invalid multiline angle destinations, and unclosed EOF comments. Additional coverage includes CRLF and quote prefixes, code and escape precedence, a chained opener on a closing line, math in both orders, and table header opacity. |
+| CommonMark and GFM | CommonMark 652/652. GFM 13/13 in scope, with 11 literal-autolink exclusions. The renderer uses the comrak AST that feeds the projection and the runner checks projected byte tiling separately. |
+| Legacy agreement and differential | 110/110 fixed cases and 200/200 dev-only pulldown block-and-link comparisons. An unquoted optional reference title remains ordinary prose under CommonMark. The diagnostic editor projection compared 247 notes, with 205 exact matches, 20 unit-range differences, 28 content-range differences, and 35 kind differences. Counts overlap. |
+| Fuzz and limits | Both caps, gap tiling, 5,000 generated inputs, and a 10,000-call stable libFuzzer smoke passed (seed 73, 245 nonempty seeds, without coverage instrumentation). |
+| Native/WASM | Exact versioned tree hashes matched across 923 inputs (247 notes, 652 CommonMark and 24 GFM inputs parsed in Note mode). The release ABI smoke passed. |
+| Release WASM | 2,079,591 raw bytes and 472,433 Brotli quality-11 bytes, with zero imports. The unforked checkpoint measured 1,959,248 raw and 459,357 Brotli bytes. |
+| Harness lint | Clippy passed with warnings denied. |
+
+The fork opens multiline comments during block collection and preserves
+the source through inline parsing. The math block fixtures passed with
+the upstream math implementation. The formatter-based spec checks and
+the independent block-and-link comparisons complement the range fixtures.
+A test HTML renderer driven solely by the projected tree, longer
+instrumented fuzzing, and production consumer migration remain future work.
+
+### Cold-time breakdown
+
+Intel Xeon Platinum 8573C, two-CPU quota, Rust 1.100.1, Chromium
+156.0.8078.79. The benchmark times parse, projection, and token traversal.
+Warm is the median of ten calls after the first. Measurements exclude
+JSON export.
+
+| Input | Native cold / warm (ms) | WASM cold / warm (ms) | Peak RSS (KiB) | WASM memory (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MB note | 113.582 / 69.158 | 379.9 / 62.65 | 55,212 | 60,620,800 |
+| 1 MB pathological note | 1,008.690 / 767.845 | 1,026.2 / 802.05 | 136,664 | 90,898,432 |
+| 256 nested quotes, 518 bytes | 0.200 / 0.025 | 0.3 / <0.1 | 18,704 | 1,310,720 |
+| 1 MB repeated 256-deep quotes | 253.921 / 151.530 | 403.3 / 82.6 | 128,756 | 144,572,416 |
+
+| First-call stage (ms) | Native 1 MB | WASM 1 MB | Native pathological | WASM pathological |
+| --- | ---: | ---: | ---: | ---: |
+| Module compilation | — | 5.9 | — | 1.7 |
+| Instance creation | — | 1.2 | — | 0.7 |
+| Input buffer allocation | 0.005 | 4.2 | 0.013 | 3.4 |
+| Input read or copy | 3.460 | 0.1 | 5.405 | 0.1 |
+| First full parse | 113.582 | 379.9 | 1,008.690 | 1,026.2 |
+| Empty first parse, separate process or instance | 0.135 | <0.1 | 0.300 | <0.1 |
+| First full parse after the empty call | 81.045 | 204.4 | 1,326.581 | 1,028.9 |
+
+The empty call measures one initialization control. Its difference from
+the first full parse also reflects run-to-run variance and, in Chromium,
+tiering and process-level compilation caches. Parser-internal allocation
+and lazy compilation remain part of the full-parse time. The cold and
+pathological times miss the A2 targets. Profiling needs to distinguish
+comrak, projection allocation, field scanning, and comment discovery.
+The last of these can reparse earlier inline input for repeated
+same-line comments in one long paragraph.
+
+The release ABI and native parity probes cover the new integration.
+The desktop window check requires WebKitGTK, WebKitWebDriver, and Xvfb,
+which were unavailable on the session container. Final publication
+requires the full `scripts/check.sh` gate on the published revision.
+| Server sync setup, Push A | 2026-12-07, Bazzite desktop (Ryzen 5 5500, 31 GiB): `scripts/check.sh` passed; 5 native setup tests, 20 server pairing tests, and 7 mesh pairing tests passed. The desktop Cargo.lock includes the new `pkm-sync` dependency. |
+| SPAKE2 state machines | 2026-12-08, Bazzite desktop, `f7dcddc`: `scripts/check.sh` passed; three transcript tests cover step-by-step agreement, wrong-code failure at the tag, and truncated messages; the existing nine mesh pairing tests pass unchanged. |
+| Server sync setup, Push B | 2026-12-08, Bazzite desktop (Ryzen 5 5500, 31 GiB): exact-tree `scripts/check.sh` and `scripts/desktop_checks.sh` passed. The desktop server test created a vault through the recovery kit, joined a second window by link and code, synced notes both ways byte for byte, and showed the plain removed state after the first device revoked the second. |
+| Web server-key store | 2026-12-08, Bazzite desktop, `cc93bac`: `scripts/check.sh` passed and `scripts/web_checks.sh` passed with Playwright 1.65.2/Chromium 159. The web store test proves wrapped AES-GCM secrets, non-extractable keys, no plaintext in IndexedDB/localStorage, and clear removing access. Chromium 151 failed the unrelated quota assertion; plain origin/main failed the same way. |
+| Web server setup (browser) | `scripts/check.sh`, `scripts/web_checks.sh` (`web_server_setup.mjs`) | Bazzite desktop (Ryzen 5 5500, 31 GiB), Playwright 1.65.2/Chromium 159, exact `6111657` tree | 2026-12-08: passed. Claim through Settings → Sync with the setup code and recovery kit; the kit downloads as `Frostflake recovery kit.txt` and `kit-key` derives its 32-byte server key; a native `pkm-sync-client join` pairs through the browser's approval; the BOM/CRLF note and the 70 KB attachment match byte for byte on both sides; the saved sync starts again after a reload; Remove revokes the laptop and its next round fails; the strict scan finds no plaintext kit phrase, three-word run, token, content key, derived key, or setup code in localStorage, IndexedDB, the DOM, or console errors; a corrupted wrapped key is reported in Settings instead of leaving sync silently off. Peak browser-run memory 1.59 GiB over the whole process tree (largest process 829 MiB); `scripts/assert_lint.mjs` refuses the byte-array `deepEqual` that once grew Node past 15 GB. |
+| Web server mode engine | `scripts/check.sh`, `scripts/web_checks.sh` (`web_server_mode.mjs`, `web_server_large.mjs`) | Session container, exact `2b441a7` tree | 2026-12-09: passed. Session devices, memory-only store and storage guard, rotation_due, paged heads; the large-vault run (2,000 notes, 3.6 MiB) was ready in 23.4 s with peak browser RSS 708.8 MiB (+246.1 over baseline), and a 1 MB budget refused before downloading note bodies (17 requests, none for bodies). |
+| Web server mode part 2 (extension, web rotation) | `scripts/check.sh`, `scripts/web_checks.sh` (`web_server_mode.mjs` scenario 7, `web_server_rotation.mjs`, `web_server_large.mjs`) | Session container (4 CPUs, 15 GiB), Playwright 1.65.2/Chromium, exact `0b6aa8e` tree | 2026-12-09: passed, both logs end with `exit 0`. Extension from `ready` (pushes aborted by routing) and from `expired` with an unsent edit: the edit reached the laptop byte for byte, no conflict or numbered copy, old token refused (`404 not_found`), no storage use. A durable browser device rotated after a session ended: every head under the new epoch, the laptop read them, no wrap of the new epoch for the ended session, the session sent no epoch publish, the checkpoint sealed (no file in OPFS); a second ended session's rotation was refused with 429 and waited 298 s (`Retry-After`). Large vault: 2,000 notes ready in 27.4 s, peak browser RSS 689.3 MiB. Chromium only; Firefox and WebKit not run. |
+| Web server mode browsers | `PKM_BROWSER=firefox` or `webkit` with `scripts/web_server_mode.mjs` and `scripts/web_server_rotation.mjs` | Iris, Bazzite desktop, Playwright Firefox 159.0 and WebKit 27.2, `2cad6ec` | 2026-12-09: all scenarios passed in both. WebKit: OPFS could not be enumerated (`getDirectory()` transient error), every other storage API empty after logout. |
+| Server command responsiveness | 2026-12-08, Bazzite desktop (Ryzen 5 5500, 31 GiB), `71a9c8c`: `scripts/check.sh` passed and `scripts/desktop_checks.sh` passed three times. The server setup test now closes the second window, clicks Settings → Remove device with a 2 s delay on the server DELETE, and asserts the click returns in under 1 s; the second device reopens and shows the plain removed state. |
+| Mesh pairing server key | 2026-12-08, `55b103a` (Bazzite desktop): mesh pairing response version 2 carries the 32-byte server content key inside the sealed payload; version 1 still pairs and yields no key. Tests: 9 `pkm-mesh` pairing tests and 11 `pkm-mesh-native` setup tests passed, including v1 compatibility and a scan that the key is absent from errors, status, and logs. |
+
+## Syntax tree A2 performance checkpoint
+
+December 7, 2026. A1 baseline `33b377b` contains the accepted `9524f00`
+parser. The native and Chromium release probes used an Intel Xeon Platinum
+8573C session with a two-CPU quota, Rust 1.100.1, and Chromium 156.0.8078.79.
+Only synthetic inputs were used. The timers include parse, projection, token
+traversal, and teardown. They exclude JSON.
+
+`perf record -e cpu-clock:u -g` failed with `perf_event_open: EPERM` on this
+container. Gperftools 2.16 sampled the same release binaries at 100 Hz.
+Previously 422 of 598 samples (70.6%) were in projection traversal and its
+callees, including the repeated search for inline-field closers. After the
+fix, projection traversal and its callees accounted for 6 of 154 samples
+(3.9%) and comrak's parse stack accounted for 130 (84.4%). The projection
+now reuses the next closer or line break per delimiter and stops scanning an
+invalid field key early. Entity lookahead is bounded to the accepted entity
+length. The existing comment patch now scans for the first same-line closer
+or line break in one pass, so a comment near the beginning of a long line
+avoids a search over its unconsumed suffix.
+
+Release stage timers in a scratch build isolate the mixed 1 MB note.
+The warm call spent 148.0 ms in comrak, 7.1 ms in projection, and 16.9 ms
+freeing the AST. Suppressing the comment extension for the same input
+gave 149.7 ms in comrak, 7.0 ms in projection, and 15.4 ms freeing the AST.
+The mixed input has no comment delimiters. Comrak alone exceeds the 100 ms
+target in this control. The separate repeated-depth input spent 94.1 ms
+building the AST on its first call, before projection and teardown.
+The reference-collision case still spends about 43–47 ms in projection,
+which includes confirming omitted definitions, and about 60 ms in the
+parser. The pinned upstream parser remains the same version.
+
+### Native cases
+
+The 25 active cases below come from the two input dictionaries in
+[cmark 0.31.2 pathological_tests.py](https://github.com/commonmark/cmark/blob/0.31.2/test/pathological_tests.py).
+The script's commented-out case is excluded. Cases keep cmark's original
+bytes and are separate from the exact 1 MB mixed note used for the gate.
+Cold is the first parse in a fresh process. Warm is the median of the next
+three calls. † The process reached the 40-second cutoff after two warm
+calls, and the median uses those two. Cold times can vary with CPU
+scheduling and memory allocation.
+
+| Input | Bytes | A1 cold / warm (ms) | A2 cold / warm (ms) |
+| --- | ---: | ---: | ---: |
+| nested strong emph | 455,001 | 89.1 / 73.9 | 84.9 / 73.4 |
+| many emph closers with no openers | 97,500 | 21.3 / 13.9 | 22.6 / 12.3 |
+| many emph openers with no closers | 97,500 | 23.9 / 9.2 | 20.8 / 10.1 |
+| many link closers with no openers | 65,000 | 13.7 / 10.9 | 20.2 / 13.8 |
+| many link openers with no closers | 65,000 | 1,273.2 / 1,271.2 | 19.6 / 9.1 |
+| mismatched openers and closers | 100,000 | 29.2 / 25.4 | 31.3 / 22.5 |
+| issue #389 | 160,000 | 38.9 / 20.4 | 35.7 / 17.9 |
+| openers and closers multiple of 3 | 75,004 | 14.4 / 8.7 | 15.3 / 8.8 |
+| link openers and emph closers | 100,000 | 1,545.3 / 1,526.6 | 22.5 / 14.5 |
+| Pattern `[ (](` repeated | 200,000 | 9,785.6 / 10,089.3 † | 43.9 / 23.1 |
+| Pattern `![[]()` repeated | 960,000 | 351.7 / 139.0 | 169.8 / 214.9 |
+| hard link/emph case | 16 | 0.101 / 0.003 | 0.097 / 0.004 |
+| nested brackets | 50,001 | 384.5 / 372.1 | 10.0 / 6.6 |
+| nested block quotes | 50,001 | 3.4 / 3.1 | 3.4 / 3.2 |
+| deeply nested lists | 251,500 | 1.6 / 1.2 | 1.3 / 1.3 |
+| U+0000 in input | 7 | 0.078 / 0.001 | 0.070 / 0.002 |
+| backticks | 3,126,249 | 29.0 / 25.8 | 29.4 / 26.5 |
+| unclosed links A | 180,000 | 3,032.2 / 3,461.7 | 50.9 / 26.0 |
+| unclosed links B | 150,000 | 3,446.0 / 2,612.9 | 40.7 / 25.7 |
+| Unclosed `<!--` | 1,200,002 | 334.5 / 295.1 | 750.3 / 297.5 |
+| empty lines in deeply nested lists | 90,001 | 22.1 / 20.7 | 25.4 / 20.6 |
+| empty lines in deeply nested lists in blockquote | 120,004 | 26.3 / 22.5 | 28.9 / 20.9 |
+| emph in deep blockquote | 300,000 | 81.2 / 57.2 | 82.7 / 54.7 |
+| reference collisions | 568,036 | 114.5 / 105.0 | 116.9 / 109.7 |
+| nested inlines | 40,001 | 1.3 / 0.858 | 1.3 / 0.963 |
+| normal-1mb | 1,000,000 | 68.3 / 60.9 | 75.5 / 67.1 |
+| pathological-1mb | 1,000,000 | 657.7 / 643.5 | 187.8 / 175.0 |
+| depth-256 | 518 | 0.180 / 0.025 | 0.147 / 0.027 |
+| depth-256-1mb | 1,000,000 | 181.4 / 141.2 | 149.9 / 128.3 |
+| same-line comments | 999,999 | 54.6 / 34.2 | 49.6 / 32.3 |
+| nested inline fields | 50,015 | 2,250.8 / 2,230.9 | 12.6 / 7.7 |
+
+### Cold allocation and Chromium
+
+The separate 11-call harness run measures cold and ten warm calls for each
+input. These are separate processes from the native per-case run. Native
+memory is peak RSS. Browser memory is the linear-memory high-water mark.
+Native and Chromium token counts matched for these four inputs and the
+probe had zero WASM imports.
+
+| Input | Native cold / warm before (ms) | Native cold / warm after (ms) | WASM cold / warm before (ms) | WASM cold / warm after (ms) | After native peak RSS (KiB) | After WASM memory (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal-1mb | 68.1 / 63.6 | 94.2 / 65.7 | 400.5 / 51.3 | 324.4 / 59.0 | 55,264 | 60,620,800 |
+| pathological-1mb | 1,105.7 / 733.3 | 416.6 / 179.7 | 940.0 / 1,396.6 | 387.5 / 113.2 | 136,684 | 90,898,432 |
+| depth-256 | 0.552 / 0.036 | 0.180 / 0.024 | 0.300 / 0.100 | 0.400 / 0.000 | 18,704 | 1,310,720 |
+| depth-256-1mb | 215.1 / 148.9 | 149.1 / 122.4 | 288.8 / 182.5 | 362.3 / 89.2 | 128,744 | 144,572,416 |
+
+| First-call stage (ms) | Normal native before → after | Normal WASM before → after | Pathological native before → after | Pathological WASM before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Module compilation | — | 4.6 → 5.2 | — | 1.7 → 1.8 |
+| Instance creation | — | 0.700 → 0.800 | — | 0.900 → 0.700 |
+| Input allocation | 0.003 → 0.004 | 3.4 → 1.0 | 0.005 → 0.004 | 2.3 → 0.000 |
+| Input read or copy | 1.5 → 3.2 | 0.100 → 3.2 | 1.5 → 3.6 | 0.100 → 3.3 |
+| Empty first call | 0.128 → 0.115 | 0.000 → 0.000 | 0.129 → 0.109 | 0.100 → 0.000 |
+| First full parse after empty call | 112.1 → 70.5 | 153.7 → 159.2 | 1,042.9 → 275.0 | 2,113.8 → 162.4 |
+
+A separate native allocator probe timed allocation, reallocation, and
+deallocation during the first parse. The normal note made 204,659
+allocation requests for 94.5 MB cumulatively, including reallocations.
+The instrumented allocator took 23.9 ms to allocate and 10.4 ms to free.
+The mixed note made 615,754 requests for 199.1 MB cumulatively, with
+48.4 ms in allocation and 92.5 ms in deallocation. These are instrumented
+wall times with per-call timer overhead and scheduling variance. Cumulative
+requested bytes are independent of the peak RSS above.
+
+The WASM probe reserves space without zero-filling it, matching the
+production allocator. The host writes the bytes once. Allocation time moved
+into the first write as pages were touched. An empty call is an initialization
+control. Its following parse is also affected by first-use allocations, WASM
+tiering and process-level compilation caches, and the variance between
+processes. The normal note remains above the cold targets, and the mixed
+and repeated-depth inputs remain above the native 100 ms target.
+
+The release unit suite passed six tests, including inline-field precedence
+and exact ranges for repeated comments. The syntax harness passed 15 tests.
+That covers 126 matrix fixtures, 110 agreement cases, 652 CommonMark
+examples, 13 in-scope GFM examples, and the pulldown differential. The
+deterministic fuzz smoke submitted 5,472 inputs across the two catalogs
+and their byte prefixes, the block generator (3,000), and the merge
+generator (2,000).
+The long fuzz run is pending.
+
+A2 is awaiting the latency-gate decision. The worker and native background
+API, interaction measurements, expanded matrix, limit hardening, JSON
+verification, and Brotli cap are pending.
+
+Full `scripts/check.sh` passed on the checkpoint rebased onto `ce9f759`,
+including 450 Rust tests, WASM checks, the rootless integration harnesses,
+frontend type checks, and 40 shared UI tests. The optional Windows and
+Android targets were unavailable on this container.
+
+## Syntax tree A2 latency gates
+
+December 7, 2026. The latency gate decision replacing acceptance item 8's
+50/100 ms targets, and `scripts/syntax_bench.sh`. The benchmark regenerates
+the active cmark 0.31.2 `pathological_tests.py` cases, the two extension
+scanner cases from the A2 profile (`same-line comments`, `nested inline
+fields`), and the A0 gate notes. It runs the release native probe cold plus
+three warm calls per case, and the four gate inputs in Chromium WASM. A case
+fails above twice its `b39df91` warm time (10 ms floor) and the absolute
+gates fail a normal 1 MB note above 100 ms warm natively or 150 ms warm in
+WASM, and any other case above 500 ms warm or 1 s cold natively. The script
+is a milestone benchmark, not a `check.sh` or CI step.
+
+Machine: Bazzite desktop, AMD Ryzen 5 5500 (12 threads), 31 GiB, Linux 6.12,
+Rust 1.100.1, release profile; Chromium 149.0.7827.55 driven by Playwright
+1.61.0 with `chromium-1228`. No other build was running; the first run of the
+same tree gave normal-1mb 70.2/66.2 ms and pathological-1mb 144.8/94.9 ms
+native, so the two runs agree within normal variance. Cold is the first parse
+in a fresh process; warm is the median of the next three.
+
+| Input | Bytes | Native cold / warm (ms) | Chromium WASM cold / warm (ms) |
+| --- | ---: | ---: | ---: |
+| nested strong emph | 455,001 | 62.8 / 39.8 | — |
+| many emph closers with no openers | 97,500 | 17.3 / 11.9 | — |
+| many emph openers with no closers | 97,500 | 17.2 / 11.6 | — |
+| many link closers with no openers | 65,000 | 11.9 / 9.4 | — |
+| many link openers with no closers | 65,000 | 12.5 / 10.6 | — |
+| mismatched openers and closers | 100,000 | 26.3 / 19.8 | — |
+| issue #389 | 160,000 | 31.4 / 16.7 | — |
+| openers and closers multiple of 3 | 75,004 | 13.5 / 8.9 | — |
+| link openers and emph closers | 100,000 | 17.0 / 14.6 | — |
+| pattern `[ (](` repeated | 200,000 | 35.7 / 33.0 | — |
+| pattern `![[]()` repeated | 960,000 | 151.9 / 117.1 | — |
+| hard link/emph case | 16 | 0.1 / 0.0 | — |
+| nested brackets | 50,001 | 7.9 / 6.8 | — |
+| nested block quotes | 50,001 | 3.1 / 1.4 | — |
+| deeply nested lists | 251,500 | 1.3 / 1.1 | — |
+| U+0000 in input | 7 | 0.1 / 0.0 | — |
+| backticks | 3,126,249 | 22.4 / 18.5 | — |
+| unclosed links A | 180,000 | 38.4 / 28.9 | — |
+| unclosed links B | 150,000 | 30.2 / 27.4 | — |
+| Unclosed `<!--` | 1,200,002 | 234.4 / 229.3 | — |
+| empty lines in deeply nested lists | 90,001 | 16.2 / 13.7 | — |
+| empty lines in deeply nested lists in blockquote | 120,004 | 17.8 / 14.3 | — |
+| emph in deep blockquote | 300,000 | 83.3 / 66.0 | — |
+| reference collisions | 568,036 | 111.1 / 103.6 | — |
+| nested inlines | 40,001 | 1.4 / 0.6 | — |
+| same-line comments | 999,999 | 60.9 / 32.0 | — |
+| nested inline fields | 50,015 | 4.6 / 3.3 | — |
+| normal-1mb | 1,000,000 | 67.2 / 69.8 | 102.3 / 42.7 |
+| pathological-1mb | 1,000,000 | 154.0 / 95.7 | 108.6 / 75.3 |
+| depth-256 | 518 | 0.1 / 0.0 | 0.1 / 0.1 |
+| depth-256-1mb | 1,000,000 | 110.9 / 122.8 | 101.4 / 53.4 |
+| record-limit | 1,000,001 | 79.0 / 83.5 | — |
+
+All gates pass. The worst case is unclosed `<!--` at 229.3 ms warm and
+234.4 ms cold natively. `record-limit` is the 1,000,001-blank-line limit
+input: the projection refuses it as one opaque node and spends 83.5 ms warm.
+
+## Syntax tree A2 background parsing
+
+December 7, 2026. The background-parsing API phase B will use, without moving
+any consumer onto it yet. `NoteHost.syntax(source, start?, end?, maxBytes?)`
+returns the versioned range-scoped JSON or a refusal (`too_large`,
+`invalid_range`); `packages/ui` calls it `host.syntax()`.
+
+- Web: `apps/web/src/syntax-worker.ts` runs `pkm_web.wasm` in a dedicated
+  worker and coalesces requests (a request replaced before it runs answers
+  `superseded`; the latest always runs). `apps/web/src/syntax.ts` is the
+  message client and parses nothing. The ABI gained `pkm_syntax_range`
+  (`{"start","end","max_bytes"}`, each optional) next to `pkm_syntax`.
+- Native: `apps/desktop/src-tauri` command `syntax_tree` validates the range
+  and parses in `tauri::async_runtime::spawn_blocking`, so the WebKit UI
+  thread stays free. The shared host API is implemented by `tauri-host.ts`.
+- TypeScript still parses no Markdown: the worker only forwards bytes to the
+  Rust core.
+
+Tests: `crates/pkm-web/tests/syntax.rs` (5 passed: versioned schema and exact
+field order, whole-document parity with `pkm_syntax`, range scoping, a byte
+cap that refuses instead of truncating, invalid ranges/requests); the desktop
+crate's `syntax_tests` (3 passed: export and range validation, byte-budget
+refusal, and a check that the command's work runs on a different thread than
+the caller). `scripts/web_syntax_bg.mjs` asserts worker coalescing and that
+the export's root covers the whole 1 MB source.
+
+Interaction measurements. Both used the 1 MB pathological input while a small
+note stayed open and editable, so the numbers isolate background parsing from
+rendering a 1 MB note. Machine: Bazzite desktop, AMD Ryzen 5 5500 (12
+threads).
+
+- Web, Chromium 149.0.7827.55, the built app on OPFS: the worker parsed the
+  pathological note 108 times in 1,277 ms while the page received 45 typed
+  keys and scrolled. Frame gaps: median 16.7 ms, p95 16.8 ms, max 16.8 ms
+  (the same as the no-parse baseline); keydown to input: median 0.4 ms, max
+  0.7 ms; no page errors.
+- Native, WebKitGTK 2.54.2 under Xvfb via tauri-driver 2.2.0, debug desktop
+  build: 12 full parses in 1,546 ms while typing 45 keys and scrolling. Frame
+  gaps: median 16 ms, p95 24 ms, max 77 ms; the no-parse baseline was median
+  16 ms, p95 23 ms, max 70 ms. Keydown to input: median 1 ms, max 1 ms
+  (baseline max 2 ms). The debug build's one-off 70 ms frame also appears
+  without parsing, so parsing adds no visible stall.
+
+The desktop command tests ran with `cargo test --manifest-path
+apps/desktop/src-tauri/Cargo.toml --lib syntax_tests` inside the rootless
+Fedora 44 rig; the workspace `check.sh` does not build that separate
+workspace.
+
+## Syntax tree A2 hardening and acceptance
+
+December 7, 2026. The remaining A2 acceptance work on top of the background
+parsing commit.
+
+**Fixture matrix.** `tags.json` grew from one case to ten (nested, Unicode,
+numeric-only, code, link targets, boundaries and trailing slashes, a line-start
+tag beside headings, frontmatter, escaped and emphasized tags), and the
+harness still requires at least five cases for every extension and
+interaction. The catalogs now hold 135 matrix cases and 110 agreement cases.
+The pinned suites pass: CommonMark 652/652 and GFM 13/24 in scope (11 autolink
+exclusions).
+
+**Limits.** The first long fuzz run found a depth-cap leak: with a small cap,
+a leaf whose content was emitted as gap tokens pushed `Marker` tokens one
+level below the boundary (the fuzz input `1\n1\n>[<ctrl>%%1=&>:#0>#g#1` with
+a cap of 2 produced `depth 3 (cap 2) has Marker at 5..22`). `projection::
+children` now collapses the whole subtree at the boundary before pushing
+anything, `frontmatter` does the same for its body and entries, and the depth
+is clamped to at least 1. The regression test fails without the fix with that
+exact message and passes with it; a node-cap test asserts an overflowing parse
+returns exactly one `Unknown` node covering the source. Four proptest
+properties (512 cases each) check tiling, UTF-8 boundaries and containment,
+valid-or-refused JSON within budget, reduced limits that drop no bytes, and a
+two-node budget returning one opaque node. The fuzz target also checks every
+export is valid JSON within budget or refused.
+
+**Long fuzz run.** `cargo +nightly fuzz run tiling -- -max_total_time=1800
+-print_final_stats=1` on the Bazzite desktop, starting from the previous
+corpus (13,134 units, 534 KB) plus the crash input: 2,446,943 executions in
+1,801 s, 17,174 new units, final corpus 30,974 files (121 MB), peak RSS
+653 MB, exit 0, no crashes. The crash from the first run is fixed and kept as
+a corpus seed and a regression test.
+
+**JSON export (item 9).** Six `pkm-web` tests cover the exact schema version
+and field order, whole-document parity with `pkm_syntax`, range scoping,
+determinism with parent/containment ordering, refusal at the exact byte
+boundary, and invalid ranges, requests, and UTF-8. The export returns an
+error instead of a partial string; the fuzz target asserts the same.
+
+**Browser module size.** Release `pkm_web.wasm`: 2,082,555 raw bytes, 472,741
+Brotli bytes at quality 11, zero imports. The cap is 520,000 Brotli bytes,
+enforced by `crates/pkm-syntax/harness/wasm-size.mjs` in CI; the raw size is
+recorded beside it.
+
+**Editor parity (item 7).** On 256 fixture, agreement, and A0 notes, 214
+match the old splitter exactly; 20 differ in unit ranges, 28 in content
+ranges, and 35 in unit kinds (counts overlap). The categories and a synthetic
+example each are recorded under acceptance item 7 in `docs/syntax-tree.md`.
+
+**Benchmark after the projection change.** `scripts/syntax_bench.sh` passed
+all absolute gates and every twice-the-checkpoint regression guard on the
+idle Bazzite desktop (Ryzen 5 5500, Chromium 149.0.7827.55):
+
+| Input | Native cold / warm (ms) | WASM cold / warm (ms) |
+| --- | ---: | ---: |
+| normal-1mb | 64.2 / 60.6 | 112.1 / 42.3 |
+| pathological-1mb | 136.3 / 91.4 | 105.0 / 71.2 |
+| depth-256 | 0.1 / 0.0 | 0.2 / 0.1 |
+| depth-256-1mb | 107.5 / 119.4 | 99.1 / 50.6 |
+| record-limit | 78.6 / 84.9 | — |
+
+The worst case remains unclosed `<!--` at 209.2 ms cold and 227.3 ms warm
+natively. Every other pathological case stayed under 140 ms warm.
+
+Full `scripts/check.sh` passed on the final A2 tree after rebasing onto
+`b26db42`, including the workspace tests, the WASM checks, the rootless
+integration harnesses, the frontend type checks, and the shared UI tests; the
+log ends with `All checks passed.`
+
+## Phase B step 1: consumer queries
+
+`pkm_syntax::query` adds `links`, `tags`, `tasks`, `headings`, and
+`prose_ranges` over `(source, &Tree)`, with ten unit tests in the crate and
+two proptest properties over arbitrary Unicode input: every returned range is
+a valid slice of the source (so on UTF-8 boundaries and inside it), and the
+prose spans are sorted, disjoint, and merged.
+
+The comparison test `crates/pkm-syntax/harness/tests/consumer_parity.rs`
+runs the old extractors (`pkm_retrieval::metadata` and `pkm_core::blocks`)
+and the queries over all 245 harness cases (135 fixtures plus 110 agreement)
+and fails if the tree misses an old link, task, or heading. Results:
+0 missed links, tasks agree 47/47, 0 missed headings. The remaining
+differences are recorded in `docs/syntax-tree.md` under phase B item 1:
+52 frontmatter tags (out of scope for the inline query), two old tag quirks
+(a numeric tag and a trailing slash), four tags the old scanner missed,
+13 tree-only external or non-note links, and four old false headings inside
+comments or math. No consumer is switched yet.
+
+## Phase B step 2: consumers on the tree
+
+`pkm-retrieval::metadata` answers tags, links, links_to, and tasks from
+`pkm_syntax::query`, and `parse_note` builds heading paths from
+`headings`. The graph and backlinks, bases, tag list, task list, search and
+listing, note info, moves, the MCP tools, and the web ABI read through those
+functions and keep their outputs. `pkm_syntax::SyntaxCache` keys a parse by
+revision; `metadata` keeps a thread-local instance, so one note revision is
+parsed once per index pass.
+
+Tests: `pkm-retrieval` 19 unit tests (including the two tag quirks, tags
+inside wikilinks, and headings inside comments or math); `pkm-vault-fs` 53
+library tests plus 8 move and 5 move-file tests, including a fenced link that
+a move leaves byte for byte. The old scanners are removed, so the step 1
+parity harness is deleted; its numbers remain in `docs/syntax-tree.md`.
+
+Warm timing of `crates/pkm-retrieval/examples/vault_bench.rs` on the
+synthetic 500-note vault (about 2 KB per note, best of three): Bazzite
+desktop (Ryzen 5 5500) graph 4.1 → 2.8 ms and metadata pass 3.7 → 2.4 ms;
+2-CPU session container 4.9 → 4.5 ms and 4.6 → 4.1 ms.
+
+## Phase B step 3: merge on the tree
+
+`pkm_core::merge` builds its prose mask from
+`pkm_syntax::query::prose_ranges`; frontmatter stays on merge's own byte scan
+because `pkm-retrieval` now depends on `pkm-core` (calling it would be a
+cycle), and entries stay opaque text. The mask is
+byte-range based: a line merges by words only when prose spans cover it and no
+code span, math, inline HTML, or comment intersects it. `MERGE_ALGORITHM` is
+5, and a peer on 4 is refused with the existing error
+(`session::tests::an_older_merge_algorithm_is_refused`).
+
+All existing merge tests pass unchanged (21 in `pkm-core`). New tests: a fence
+inside a list item and a multi-line HTML comment fail with the old line mask
+and pass now; inline code in a prose line stays a conflict (a guard); two
+edits in one paragraph merge; a 200-case generated check proves the bytes of a
+fenced block and a comment survive and the result equals base with both word
+edits.
+
+Warm merge time on the 500-note synthetic vault: 6.0 ms before, 4.8 ms after
+on the Bazzite desktop (Ryzen 5 5500), best of four.
+
+## Phase B step 4 (partial): preview data on the tree
+
+`pkm_syntax::unit::unit_data` returns inline spans, table cells with ranges,
+and column alignment for one unit; `blocks_json` adds them per unit without
+sending the tree. Tests: `pkm-syntax` unit tests cover a paragraph with marks
+and a table (header plus body rows, delimiter row excluded, alignment read
+from the delimiter line); `pkm-core` compiles and the web build passes. The
+preview still uses the old TypeScript path, so nothing visible changes; the
+parity harness, measurements, and the switch follow.
+
+## Sans-IO setup core
+
+`crates/pkm-sync-setup` holds `SetupState`, `build_request`,
+`handle_response`, and `Next` with the same claim, join, host, device-list, and
+remove request shapes as the native client. `PakeJoiner`/`PakeHost` plug in
+directly; randomness is injected and the header Debug output redacts
+`Authorization` and `X-Pairing-Secret`.
+
+Tests: a full claim/join/add/remove transcript against an in-memory responder,
+the 404/409/410/429/401 status mapping, and a marker secret absent from every
+Debug, error, and status string. Four tests pass; the full `scripts/check.sh`
+log on `f91836b` ends with `All checks passed.` The worker is not ported yet.
+
+## Phase B step 4: preview on the tree
+
+The preview renders from `unit.inline`, `unit.cells`, and `unit.aligns`. The
+old TypeScript `inline` and `tableCells` remain for `scripts/preview_parity.mjs`,
+which `web_checks.sh` runs: 1604 units from the fixtures and a 200-note
+synthetic corpus, 401 differences, all tree-right (a code-span pipe in a table
+cell that the old splitter turned into an extra cell, and parenthesised link
+targets it truncated), plus a fixture paragraph of raw control bytes. Three
+assertions prove the old path wrong: the parenthesised href, the code-span
+pipe cell, and the quote-marker guard. `cargo test -p pkm-syntax unit`,
+`pkm-core` tests, the web build, and the wasm parity all pass.
+
+## Phase B slice 4: Tiptap node views
+
+Latest result, December 9, 2026, commit `7c86ee3` (branch
+`claude/exciting-hawking-9ahkum`), in the coding session's container:
+`scripts/check.sh` exit 0 ("All checks passed."; 139 UI unit tests, 53 of
+them `packages/ui/tests/edit-map.test.ts`); `scripts/web_checks.sh` exit 0
+(WASM Brotli 529,899 bytes, under the 532,500 cap; `web_spike.mjs` with the
+editor scenarios); `scripts/desktop_checks.sh` exit 0 ("Desktop checks
+passed.", WebKitGTK and tauri-driver installed in the container, no Iris
+run). Editor scenarios in `web_spike.mjs` on a synthetic BOM/CRLF note:
+typing at the end of a unit, a task box, a table cell, Enter splitting a
+paragraph and typing in the new one, Backspace joining it back, and Add row,
+each checked against the exact stored bytes; the existing preview scenarios
+(stale-save rebase, text kept on a changed unit, Add text, held saves for
+cells, text and headings, and a second cell saved while the first save is
+held). `desktop_window.mjs` types in the editor through WebDriver and checks
+the file bytes. Not run: `web_syntax_bg.mjs` and `desktop_syntax_bg.mjs`
+(latency measurements, not gates; their selectors were updated for the
+editor), and Android.
+
+## Native setup worker on the sans-IO core
+
+`crates/pkm-sync-native/src/setup.rs` now sends one `HttpRequest` through
+ureq, passes the status and body to `handle_response`, and maps `Next` to the
+existing `PairingHost`/`MemberStatus` surfaces. `pkm-sync-setup` gained offer
+expiry, cancellation, `PairingOffer`, and `MemberStatus`; it also advances the
+mailbox sequence and handles the wrong-code frame in both joiner phases.
+
+Tests: all six existing native setup integration tests pass unchanged,
+including wrong code, expiry, revoke, join by link, and join by bare address.
+Five core tests pass. Full `scripts/check.sh` on `22038ec` ends with
+`All checks passed.` The host has no WebKitGTK development packages, so the
+desktop gate is the CI desktop job.
+## Phase B step 5: old preview parsers removed
+
+`inline`, `tableCells`, `properties`, `PAIRS`, and `PropertyValue` are gone
+from `packages/ui/src/units.ts`; grep shows no remaining callers. The parity
+harness now pins six fixed expectations from the tree payload instead of
+comparing with the old path: the parenthesised href, the code-span pipe cell
+and alignment, hidden quote markers, a heading, a styled paragraph, and a
+task with a wikilink and tag. `web_checks.sh` still runs it after the core
+ABI check.
+
+
+## WASM setup binding
+
+`pkm-sync-web::SetupSession` wraps the shared setup core for the browser. It
+offers claim, join, pairing, devices, and remove constructors; `next()`
+returns one JSON request; `handleResponse()` returns request, wait, approval,
+done, or failure JSON. Tokens and keys stay in the sync worker's memory; only
+the worker receives the done payload and stores it through the wrapped
+`server-keys.ts` boundary.
+
+Tests: three Rust tests cover a claim request, a join mailbox request, and the
+pairing offer/status response. Full `scripts/check.sh` on the final commit.
+
+
+## Web server setup worker and host
+
+`apps/web/src/setup-worker.ts` runs `SetupSession` in a dedicated worker and
+performs each fetch there. It loads and stores the token and content key only
+through `server-keys.ts`; the page receives public settings and status only.
+`apps/web/src/setup-host.ts` provides the `SyncSetupHost` server methods, and
+Settings renders the existing `packages/ui/src/sync-setup.tsx` unchanged.
+
+The browser check `scripts/web_server_setup.mjs` (run by `web_checks.sh`)
+now drives the whole flow against a real `pkm-sync-server`: it claims the
+server through Settings → Sync with the setup code and recovery kit,
+downloads the kit, joins a native `pkm-sync-client`, exchanges exact bytes
+both ways (a BOM/CRLF note and a 70 KB attachment), reloads with the saved
+sync starting again, removes the device, and scans localStorage, IndexedDB,
+the DOM, and console errors for the whole kit phrase, every run of three
+recovery words, the token, content key, derived key, and setup code. A
+corrupted wrapped key must be reported in Settings, not leave the app with
+no sync and no message.
+
+The check found and the slice fixed: a missing `Content-Type` on setup
+requests (the worker now copies the request header array), a pairing status
+that did not advance during polling, an approval that did not report
+`added`, a stale device list, and a base64 content key where the app expects
+hex. Saved sync now starts through one single-flight owner
+(`apps/web/src/sync-start.ts`) with a retry and a visible problem in
+Settings; the old IIFE and Settings effect both lacked a catch, so one
+failed settings load left no engine running. A blocked secret store rejects
+instead of waiting. The rebuilt web module stays under the raised 530,000
+Brotli-byte cap. The browser run passed on `6111657`; peak memory over the
+whole process tree was 1.59 GiB, and `scripts/assert_lint.mjs` guards the
+byte-array comparison that once grew Node past 15 GB.
+
+
+## Web recovery kit and setup worker
+
+`pkm-sync-web::SetupKit` wraps the same `pkm_mesh::RecoveryKit` as desktop:
+24 words, the challenge, confirmation, and the server content key. The fixed
+vector test matches the desktop key
+`748407e9…11d6`. The worker keeps the draft key; the page receives the words
+only for the kit step and saves them as `Frostflake recovery kit.txt` through
+a Blob download. No words are written to localStorage or IndexedDB.
+
+The web bundle builds. The shared `ServerCreate` screen has no “enter an
+existing kit” path, so that accepted requirement is reported as a UI gap, not
+invented here.
+
+## Table formulas
+
+`crates/pkm-formula` and `pkm_core::table_recalc` (design:
+`docs/table-formulas.md`), checked on rustc 1.100.1.
+
+| Check | Latest result |
+| --- | --- |
+| Engine unit tests (parser, numbers, proptests) | 58 passed |
+| Engine integration (`tests/engine.rs`: operators, functions, references and errors, upstream error propagation, exact LOOKUP in an unsorted column, golden Czech-format invoice, cycles, 20,000-cell chain, order independence, evaluator proptest) | 11 passed |
+| 2,000 × 30 timing (`--release -- --ignored`) | best of 5: 9.8 ms (target < 50 ms) |
+| Core recalculation and byte preservation | 6 passed |
+| WASM export and golden fixture (`crates/pkm-web/tests/table_recalc.rs`) | 4 passed; `web_core_abi.mjs` matched the fixture byte for byte |
+| MCP `recalculate_table` | 5 tests passed; smoke (plain, batch, recovery) passed with dry runs read-only and a write plus a no-change second call |
+| Desktop `recalculate_table` command | 1 test passed (stale revision refused, values written, second run writes nothing) |
+| `scripts/check.sh` | exit 0 on `c2129cd` |
+| `scripts/web_checks.sh` (Chromium) | exit 0 on `c2129cd`: ABI with the recalculation golden case, spike, sync (OPFS and IndexedDB), welcome, mobile, server keys |
+
+## Nested tags
+
+Design and decisions: [docs/tags.md](tags.md). Branch `claude/nested-tags`, December 8, 2026, on a synthetic vault only.
+
+| Check | Command | Latest result |
+| --- | --- | --- |
+| Shared matching, normalization, tree, rename planner | `cargo test -p pkm-retrieval tags::` | 11 tests passed: hierarchy and sibling prefixes, exact mode, case and NFC/NFD, empty segments, invalid targets, inline bytes only (code, comments, links, URLs untouched), frontmatter flow, block, and string forms with quotes and comments, merge, fallback, combining marks |
+| Filters in listing, search, tasks | `cargo test -p pkm-vault-fs --test vault`, `tasks` unit test | Passed: descendants by default, exact on request, NFD filter, cursor expires when the mode changes |
+| Tag tree and subtree renames on a vault | `cargo test -p pkm-vault-fs --test tags`, batch unit tests | 8 + 2 tests passed: counts once per note, scopes, cache refresh after an external edit, BOM/CRLF/Czech/emoji byte preservation, dry run writes nothing, stale plan (`tags_changed`), write-scope skips, unreadable notes never reported, replay after an interruption, external change during the rename (`tag_conflicts`), round trip |
+| Native and WASM agree | `tests/tags.rs` golden test, `node scripts/web_core_abi.mjs` | Native tree = web JSON = `scripts/fixtures/tag_tree_golden.json`; the built module matches |
+| MCP | `pkm-mcp` unit tests, `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Passed: `list_tags`, `tag_match`, `rename_tag` dry run read-only, write with plan, resend, stale plan, scope skips, refused in recovery mode |
+| Tag tree latency, 2,000 notes | `python3 scripts/tag_tree_latency.py target/release/pkm-mcp --notes 2000` | Cold 94.9 ms (first call, reads every note), warm median 6.4 ms (max 7.5), prefix median 6.0 ms; 2,000 tagged notes |
+| Full checks on the handed-over code | `scripts/check.sh`, `scripts/web_checks.sh` | `check.sh` exit 0 (rustc 1.100.1). `web_checks.sh` exit 1 at the module size step only: 521,233 Brotli bytes over the 520,000 cap (see [Blocked](tags.md#blocked--needs-follow-up-web-module-size-cap)); every later step (`web_core_abi`, `preview_parity`, `web_spike`, `web_sync` with both stores, `web_welcome`, `web_mobile`, `web_headers`, `web_server_keys`) was run separately on the same commit and passed |
+
+## Editor windowed reparse
+
+December 8, 2026. `pkm_syntax::reparse` now applies an edit to the previous
+tree and reparses only a safe byte window. The window is the top-level
+block(s) the edit touches, grown over list and quote continuations within two
+lines; a fragment is parsed with absolute byte ranges and spliced back, so
+nodes outside the window keep their ids and ranges. The windowed path is used
+only for an insertion or deletion in one paragraph, heading, or list item with
+an ordinary replacement character. Everything else falls back to a full
+parse: BOM edits, fences and fence info, frontmatter, table delimiter rows,
+tables, reference and footnote definitions, unknown blocks, block-starting
+characters (`\n`, `\r`, `|`, backtick, `#`, `-`, `>`, `*`, `[`, `]`, `:`, `~`,
+`<`), documents without blocks, and boundary failures. The fallback result is
+the same `Reparsed` shape with `full: true`.
+
+Tests: `crates/pkm-core/tests/reparse_equivalence.rs`: 2,000 generated
+document/edit cases compare every unit and the complete blocks JSON with a
+fresh parse, plus document-edge cases and explicit tests that a plain
+paragraph takes the window and a table or block-starting replacement takes the
+full parse. Six tests passed and the 50,000-case long run stayed ignored; the
+saved proptest regressions are checked in. The astral test exposed a real
+existing bug in `pkm_syntax::unit`: a table cell's trimmed end used `+ 1`
+instead of the final character's UTF-8 length, so an emoji in a cell sliced
+inside it. The fix uses `char_indices().rev()` and the equivalence test fails
+without it.
+
+Release benchmark on the Bazzite desktop (Ryzen 5 5500, 31 GiB), 5,000-line
+synthetic note (317,780 bytes), 6,621 insertion positions: windowed path
+6,545 of 6,621, p50 2.525 ms and p95 2.678 ms; windows p50/p95 63 bytes. The
+full-parse fallback (block-starting `|` at the same positions) had p50
+5.738 ms and p95 5.827 ms. Across a mixed character set 82.0% of edits took
+the fallback. Full `scripts/check.sh` passed on the code commit; this section
+is the docs-only record.
+## Obsidian tag rules (December 9, 2026)
+
+The inline tag scanner now accepts a slash in an otherwise numeric nested tag
+and keeps Unicode category M (combining) marks in the tag stride. A tag is
+valid when it contains a letter or `_`, or a `/`; this accepts `#2026/12`,
+`#12/a`, and `#a/2026`, while `#2026` and `#2026-12-07` stay plain text. The
+editor, metadata, tag tree, and rename all use the same pkm-syntax scanner.
+
+Obsidian findings and sources are in [tags.md](tags.md#obsidian-tag-findings-december-9-2026):
+the Help page requires at least one non-numerical character and rejects
+`#1984`; a forum report demonstrates numeric nested dates working as
+`#2022/02/28`; the mixed cases follow that rule. Emoji are documented by
+Obsidian as allowed Unicode tag characters, but were deliberately not changed
+in this slice.
+
+Tests: 137/137 fixture cases (two new tag fixtures) and 112/112 agreement
+cases; `crates/pkm-retrieval/tests/tags_followup.rs` has three integration
+tests (numeric nested tags, NFD/NFC equivalence, and byte preservation outside
+an NFD rename). The three integration tests and the two new fixtures fail on
+the old scanner; the rename test now proves NFD bytes outside the tag are
+untouched. `rename_tag` no longer reports `combining_mark`.
+
+The web module measured 2,174,992 raw and 522,897 Brotli bytes in
+`scripts/web_checks.sh`, under the 530,000 cap; the browser checks passed.
+## Mesh non-blocking handshake (December 9, 2026)
+
+`running_devices_find_each_other_on_the_local_network` failed once with
+`session failed: Io(Os { code: 11, kind: WouldBlock, message: "Resource
+temporarily unavailable" })` after discovery and the pre-session reconcile.
+The cause was an accepted `TcpStream` carrying the listener's non-blocking
+mode into `NoiseConn::handshake`, which set a read timeout but never cleared
+`O_NONBLOCK`; the first blocking protocol read or write then returned EAGAIN.
+
+`NoiseConn::handshake` now calls `stream.set_nonblocking(false)` before
+`set_nodelay` and the read timeout. This covers both accepted and dialed
+streams and keeps the protocol blocking.
+
+Regression: `handshake_and_session_work_when_an_accepted_stream_is_nonblocking`
+creates a non-blocking listener, marks both sides of the accepted connection
+non-blocking, runs the Noise handshake on each side, and exchanges one framed
+message. On the old code both handshakes fail with `WouldBlock`; with the fix
+the test passes. The existing process test is unchanged. Full
+`scripts/check.sh` passed on the code commit `c0a4fc7`; this section is the
+documentation record.
+
+## Rotation 2b slice 3 cleanup
+
+December 9, 2026. Server-side cleanup after a completed rotation.
+
+| Check | Command | Latest result |
+| --- | --- | --- |
+| Old-blob retention and deletion | `cargo test -p pkm-sync-server --test epochs` | 7 passed: the referenced old blob survives, an unreferenced old blob is removed, and a GC/push race never accepts a visible version with a missing blob |
+| Epoch publish rate limit | `cargo test -p pkm-sync-server --test epochs_http` | 3 passed: a second publish while the first epoch is in flight returns HTTP 429 `epoch_rate_limited` with `Retry-After` |
+| Offline recipient | `cargo test -p pkm-sync-native --test rotation` | 10 passed, including a device offline across the rotation that fetches the new epoch and opens every head |
+| Full checks | `scripts/check.sh` | exit 0 on `96ceece`; the check includes formatting, Clippy, 41 UI checks and the workspace tests |
+
+The retention decision is in [docs/sync.md](sync.md#retention-and-garbage-collection-after-rotation): every version row is retained, so old head blobs remain protected by their retained versions. Collection is limited to unreferenced non-current-epoch blobs older than the one-hour grace period, after the canonical epoch has taken every head. Keyring pruning is deliberately not implemented while those versions exist. The server also rejects a second publish while the canonical epoch has no version yet or while an old head remains, and enforces a five-minute quiet interval; the client treats `epoch_rate_limited` as a retryable transport error and uses its existing backoff.
+## Emoji tags (December 9, 2026)
+
+Obsidian's Help lists "commonly accepted Unicode characters, including
+emojis and other symbols" and requires at least one non-numerical character;
+the forum reports show emoji tags in the tag pane and attribute some
+click/search failures to a plugin, not the parser (sources in
+[tags.md](tags.md#obsidian-tag-findings-december-9-2026)). Following the user's
+December 9 decision, inline tags now accept emoji as Obsidian does. The scanner
+uses the emoji property tables from `unicode-properties` (the Unicode
+`Emoji`/`Emoji_Component` data behind Obsidian's Extended_Pictographic
+allowance), including ZWJ sequences, variation selectors, skin-tone
+modifiers, regional indicators, tag characters, and complete keycaps; a bare
+keycap base such as `1` is not an emoji, so `#123` and `#2026` remain invalid.
+`#🎉` is a valid emoji-only tag, and `#party/🎉` keeps its nested name. The tag
+name retains the exact code-point sequence; NFC normalization does not split a
+ZWJ or keycap sequence.
+
+Rename now accepts emoji targets because the inline parser reads them; the
+old refusal was only the parser's tag test. A rename rewrites the tag bytes
+and leaves an identical emoji outside the tag untouched.
+
+Tests: the A2 fixture matrix has `tags-emoji` with `#🎉`, a ZWJ family, `#☀️`,
+`#👍🏽`, `#1️⃣`, and `#party/🎉`; 138/138 fixtures and 113/113 agreement cases
+pass. `crates/pkm-retrieval/tests/emoji_followup.rs` has three integration
+tests: exact sequences, emoji-only tags (including a keycap), and a rename
+that preserves the identical emoji outside the tag. On the old scanner the
+fixture fails (no tag for emoji and a split `#party`) and the integration
+tests fail (missing tags and `invalid_tag` for the rename), so every new case
+is a regression test. The focused rename unit test now expects emoji targets
+to be accepted.
+
+The web module measured 2,184,866 raw and 523,474 Brotli bytes in
+`scripts/web_checks.sh`, under the 530,000 cap; the browser checks passed.
+
+## Windows durability (December 9, 2026)
+
+Branch `claude/windows-durability`; design, audit, and the Iris checklist
+in [docs/windows.md](windows.md).
+
+| Check | Result |
+| --- | --- |
+| `scripts/check.sh` | Passed on `812c0af`, `803b5f3`, `db314cc`, and the commit that adds this section (exit 0). |
+| `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | Passed on `812c0af` (exit 0, `pkm_web.wasm` 510,876 Brotli bytes) and on the commit that adds this section. |
+| Wine 9.0, `x86_64-pc-windows-gnu` | All workspace crates except `pkm-mesh-iroh` (mingw cannot link it) pass; one failure is a Wine `LockFileEx` bug (`a_held_lock_skips_persistence_without_blocking`), which passes on real Windows. Per-crate table in `docs/windows.md`. |
+| CI `windows` job | `812c0af`: failed, 5 `move_files` tests rejected with `audit_unavailable` (an append-only audit-log handle cannot be locked on Windows; Wine passed it). `803b5f3` (fix): passed in 12 minutes on a cold cache, 251 passed, 0 failed, 2 ignored benchmarks, including `windows::tests` and the lock test. All other jobs (check, web, desktop, docker) green on both runs. |
+| Linux recovery | `scripts/check.sh` runs the recovery-state MCP smoke and crash points (`PKM_TEST_RECOVERY_STATE` flow); unchanged and passing. The Linux code paths are unchanged apart from `drop` of read handles before a replace. |
+
+Not run: any check on a Windows machine by hand, power cuts on NTFS, FAT or
+exFAT volumes, ReFS, antivirus holding files, and `pkm-mesh-native` on
+Windows (its state-log fix ran only under Wine). These are the Iris
+checklist.
+
+## Self-hosting on the NAS
+
+December 9, 2026. Synthetic data only; Bazzite build, NAS Docker, Caddy HTTPS,
+browser and native clients.
+
+| Step | Command / result |
+| --- | --- |
+| Image build (Bazzite) | `podman build --format docker --network host --pull=never --volume ~/.cargo/registry:/usr/local/cargo/registry:ro,z --env CARGO_NET_OFFLINE=true -f Dockerfile.sync-server -t pkm-sync-server:nas-test .` after transferring `rust:1.100.1-slim-bookworm` and `debian:bookworm-slim` base images from the NAS; 84,104,296-byte image |
+| Transfer | `podman save --format docker-archive ... | ssh nas 'docker load'`, then `docker tag localhost/pkm-sync-server:nas-test rust-pkm-sync-server:latest` |
+| Compose/Caddy | project `pkm-sync-selfhost-test`, ports 18443/18080, `SYNC_HOST=192.168.0.5`, internal CA; server started and `/v1/about` returned 200 with name, version, AGPL and source |
+| Browser setup | headless Chromium on Bazzite at `http://127.0.0.1:4173`, `ignoreHTTPSErrors`; claim, 24-word kit download, Add device, native join, browser approval, exact BOM and 70,000-byte binary attachment both ways |
+| Rotation/removal | native `pkm-sync-client rotate` moved heads to a new epoch; browser read old and new bytes and wrote under the new epoch; browser Remove revoked the native client and its next sync was refused |
+| Teardown | Compose `down -v`, project directory, server image, Bazzite build image, temporary CA/wrapper and synthetic state removed; ports free; Qwen/Hermes untouched |
+
+Guide gaps fixed in `docs/self-hosting.md`:
+
+- The guide assumed Docker on the build host and did not describe building on
+  another machine and transferring the image. It now has Podman/Docker build,
+  `save`/`load`, and the required `rust-pkm-sync-server` tag.
+- `SYNC_WEB_ORIGINS` was missing from the `.env` example and from the browser
+  explanation; without it the browser gets a CORS error. The exact origin is
+  now documented.
+- The Caddy root-certificate copy command and the browser trust/headless
+  distinction are now explicit.
+- The native CLI `join` needed a CA option at the time of this run; it is now
+  implemented with `--ca-file` and `SSL_CERT_FILE` on branch
+  `iris/client-ca-file`.
+- The status text and “not re-run” notes were stale; they now record the
+  December 9 NAS run.
+- The guide’s default ports 80/443 were occupied by UGOS; ports
+  18443/18080 were used and the guide already documents `SYNC_HTTPS_PORT` and
+  `SYNC_HTTP_PORT`.
+
+Timing: image build and transfer about 20 minutes including the stalled Docker
+Hub base pull; Compose start under a minute; browser/native setup and sync
+about two minutes; teardown under a minute.
+
+## Client CA file for a private server
+
+December 9, 2026. Branch `iris/client-ca-file`, synthetic TLS test only.
+
+`pkm-sync-client` now accepts `--ca-file <PEM>` on every command that talks to
+the server: `join`, `sync` (the vault command), `rotate`, `add-session`, and
+`remove-device`. The PEM's certificates are added to the normal public roots
+(Mozilla's `webpki-root-certs` list plus the private CA); they do not replace
+the public roots and never turn verification off. Without `--ca-file`, the
+client uses `SSL_CERT_FILE` if set.
+
+The TLS integration test starts the normal sync router behind a fresh
+rcgen-generated CA and a CA-signed localhost certificate, then runs the real
+`pkm-sync-client join` binary:
+
+- without `--ca-file`, joining fails with the same `The sync server could not
+  be reached.` error seen against Caddy's `tls internal`;
+- with `--ca-file`, the pairing reaches approval and the join succeeds.
+
+The invalid-PEM unit test writes a bad certificate and asserts that the error
+names the file and does not echo its certificate contents. Certificates are
+also DER-validated with `rustls::RootCertStore`, so a PEM frame containing
+garbage is rejected rather than accepted as a trust root.
+
+`scripts/check.sh` on `9e34e56` (the last code commit before this record)
+ended with `All checks passed.`, exit 0; `client_ca` 2/2 and the invalid-PEM
+unit 1/1 passed. The docs-only follow-up is checked again on its exact commit.
+
+## Attachments (open by type)
+
+Branch `claude/attachments-open`; design in [attachments.md](attachments.md).
+Runs in the session container (4 cores, Ubuntu 24.04, WebKitGTK 2.52 installed
+per AGENTS.md, tauri-driver 2.2.0).
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | `553404a` (code complete; later commits change Markdown and the desktop window scripts only): `All checks passed.`, exit 0. The final commit is rerun before the push. |
+| `scripts/web_checks.sh` (Chromium, `NODE_OPTIONS=--max-old-space-size=4096`) | `b1b5c8b`: exit 0. `pkm_web.wasm` 536,532 Brotli bytes (cap 540,000; 0 imports). `web_attachments.mjs` passed: PNG, BMP, GIF, WebP, JPEG and SVG embeds with nonzero natural size, `\|40` width, the SVG's script and `onload` not run, no request to the remote image's host, image view and full screen, JSON as text, CSV grid, docx download with exact bytes, every embed URL revoked after leaving the note. `web_server_mode.mjs` passed with the embed through the session's object URL; storage guard green. |
+| `scripts/desktop_checks.sh` | `b1b5c8b`: exit 0, every step. `desktop_attachments.mjs` passed: PNG embeds, a TIFF embed rendered through `decode_image` after the webview refused it (blob URL, 4×3, width 40), remote image as a link, explorer TIFF view, JSON text view, docx external action shown (not clicked), no page errors. |
+| Unit tests | In `check.sh`: `pkm-core` file kinds, `pkm-syntax` embed and image spans, `pkm-vault-fs` attachment reads, listing and `external_path` refusals (`..`, absolute, hidden, scope, directory, symlinks in and out), `pkm-image` conversions and budgets, desktop resolution and attachment link targets. |
+| Android APK with `scripts/android_open_intent.sh` | Not run: no Android SDK in the container. Commands for Iris in [attachments.md](attachments.md#not-verified). |
+| Windows open with default app | Not run (`\\?\` paths from `canonicalize` unchecked with the opener). |
+## Web embeds (December 9, 2026)
+
+Branch `claude/web-embeds`; design in [web-embeds.md](web-embeds.md). Runs in
+the session container (4 cores, Ubuntu 24.04, WebKitGTK 2.52, tauri-driver
+2.2.0, Chromium 158).
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | `dcc1a7c`: `All checks passed.`, exit 0 (also at `da43ba7`). Includes `web-embed-url.test.ts` (17 tests: iframe allowlist, refused `javascript:`/`data:`/`file:`/`blob:`/`about:`/`tauri:`/Tauri hosts (with a trailing dot)/credentials/own origin, YouTube nocookie with `start=42`, X, image URLs stay images). |
+| `scripts/web_checks.sh` (Chromium, `NODE_OPTIONS=--max-old-space-size=4096`) | `dcc1a7c`: exit 0. `pkm_web.wasm` 511,256 Brotli bytes (unchanged: no core change; cap 532,500). `web_embeds.mjs` passed: frame attributes, isolation asserted inside the frame (parent storage, DOM, globals throw; own storage empty), refused `javascript:` src, YouTube rewrite, remote image loads, canvas link frame inert, setting off: no request until Load. `web_attachments.mjs`: its remote route now really matches (it never did), image loads by default. `web_server_mode.mjs`: embed off by default, Load works, its own storage trips no guard; 6 sessions passed. `web_spike.mjs`: CSP watcher probe is now a refused stylesheet. At `da43ba7` the spike failed on the old image probe (fixed in `dcc1a7c`). |
+| `scripts/desktop_checks.sh` | `da43ba7`: exit 0, every step (the later commit changes `web_spike.mjs` only). `desktop_embeds.mjs`: framed page has no `__TAURI_INTERNALS__`/`__TAURI__`/`ipc`, parent access throws, IPC probes `http://ipc.localhost` rejected and `ipc://localhost` unanswered (Tauri drops a wrong invoke key), canvas frame inert, no request with the setting off. `desktop_attachments.mjs`: remote image loads from a local server by default. |
+| GitHub CI | Run 48282081459, dispatched for `dcc1a7c` (CI runs automatically only on `main`): check, web, desktop, docker all success. |
+| Real YouTube, X, Android, Windows | Not run (no network to those hosts; no Android SDK; no Windows host). |
+
+## Wasm profile opt-level measurement (December 9, 2026)
+
+Branch `iris/wasm-opt-s`. Measured on the Bazzite desktop (AMD Ryzen 5 5500,
+12 hardware threads, Chromium 159.0.8154.6) with the same `[profile.wasm]`,
+the same `wasm-size.mjs` and the same `syntax_bench.py` harness for each
+variant. The native release profile was not involved.
+
+| `[profile.wasm]` opt-level | Raw bytes | Brotli bytes (q11) | Imports |
+| --- | ---: | ---: | ---: |
+| default (release-effective 3) | 2,213,109 | 531,483 | 0 |
+| `s` | 2,279,298 | 507,195 | 0 |
+| `z` | 2,376,171 | 486,835 | 0 |
+
+Timings on the documented 5,000-line synthetic note (317,780 bytes); the
+windowed reparse is `crates/pkm-core/tests/reparse_bench.rs`, and the parse
+rows are the documented gate cases through `syntax_bench.py` in Chromium.
+p50/p95 in milliseconds:
+
+| Harness / case | default | `s` | `z` |
+| --- | ---: | ---: | ---: |
+| Windowed reparse, native | 2.372 / 2.498 | 3.175 / 3.391 | 5.609 / 5.815 |
+| Parse normal-1mb, native | 56.786 / 60.553 | 66.558 / 68.180 | not measured |
+| Parse pathological-1mb, native | 85.691 / 114.833 | 93.055 / 124.008 | not measured |
+| Parse depth-256-1mb, native | 116.249 / 118.845 | 124.589 / 126.418 | not measured |
+| Parse normal-1mb, WASM | 35.600 / 36.600 | 44.500 / 46.200 | not measured |
+| Parse pathological-1mb, WASM | 63.800 / 64.600 | 80.600 / 81.400 | not measured |
+| Parse depth-256-1mb, WASM | 43.600 / 44.800 | 60.700 / 61.300 | not measured |
+
+The native windowed-reparse budget is p95 ≤ 4 ms; `s` measures 3.391 ms, a
+0.609 ms (15.2%) margin, and a repeat measured 3.369 ms. `z` measures
+5.815 ms and fails the reparse budget, so it is rejected. Normal-1mb WASM
+parse is p95 46.2 ms against the 150 ms gate; native parse is 68.2 ms against
+100 ms. `[profile.wasm]` now uses `opt-level = "s"`; the cap is 532,500 Brotli
+bytes, which is the measured `s` size plus 4.99%. The cap and decision are in
+[tags.md](tags.md#blocked--needs-follow-up-web-module-size-cap).
+## Linear first pull (December 9, 2026)
+
+`Engine::apply` no longer lists the whole replica for every pulled version. One
+`LocalView` is built at the start of a pull, indexed by folded path key, updated
+by the engine's own writes, and used by apply, rewind, settle, and merge. If a
+conditional write fails, the per-version state and report are restored, the
+replica is listed once, and the version is applied from the fresh view; an
+external edit is therefore merged or kept as a conflict copy exactly as if it
+had been present when the pull began. Existing conflict, collision, rewind,
+attachment, and external-edit tests pass unchanged; the new external-edit test
+changes a file between the listing and the conditional write and gets the same
+merged bytes.
+
+The counting test in `crates/pkm-sync` pulls 12 independent versions into an
+empty replica through a counting replica. `origin/main` listed it 13 times; the
+branch lists it at most 4. The test fails on `origin/main`.
+
+A Chromium profile (`PKM_PROFILE=1` in `scripts/web_server_large.mjs`) showed
+the page 75% idle, the server worker 82% idle, and the search worker 98% idle;
+the time was in waiting for `/heads`. The server had no index on
+`heads(vault_id, seq)`, so each 200-head page scanned the whole heads table;
+the 20 pages at 2,000 notes took 18.0 s of the 25.3 s bootstrap. The
+`heads_by_sequence` index and the store test verifying it are part of this
+change. Search-index batches are now read concurrently
+(`apps/web/src/index-batch.ts`); the Node test fails with the old one-at-a-time
+reader.
+
+Measured with the large-vault harness (debug server, release WASM, Chromium):
+
+| Notes | origin/main native | origin/main browser ready | branch native | branch browser ready |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 40.2 s | 25.9 s | 3.7 s | 5.8 s |
+| 5,000 | 298.6 s | 267.0 s | 10.9 s | 15.2 s |
+
+`scripts/check.sh` passes on the change (including 62 UI checks), and
+`scripts/web_checks.sh` passes with the 2000-note large-vault check. The web
+module is 2,213,109 raw and 531,483 Brotli bytes, under the 540,000 cap.
+## Editor transactions (slice 3, December 9, 2026)
+
+Branch `claude/editor-transactions`. Editor steps (unit hash, UTF-16 range,
+text) are planned into sorted, non-overlapping byte patches by
+`pkm_core::transaction`, and the hosts write them with one revision-checked
+`editNote({ path, revision, patches })` (Tauri, WASM, MCP). Decisions and
+the error codes are in [syntax-tree.md](syntax-tree.md#slice-3-record-december-9-2026).
+
+Tests:
+- `pkm-core` `transaction` unit tests (13): each planning error, a two-unit
+  transaction as two sorted patches, duplicate units, CRLF/BOM/astral bytes
+  kept outside the patches, a table cell pipe escaped, embeds and images
+  read-only inside, boundary insertions of two units merged, JSON shape.
+- `crates/pkm-core/tests/transaction_props.rs`: 1,500 random synthetic notes
+  (BOM, CRLF, astral characters, tables, duplicate paragraphs) with up to
+  three steps. The patched note equals the visible-text edit, and every byte
+  outside the patches is the source's. The test found boundary insertions
+  of two adjacent units refused as `overlap`; they are now merged in unit
+  order, and the saved regression replays the case.
+- `crates/pkm-core/tests/transaction_fixture.rs`: the shared two-unit fixture
+  (`tests/fixtures/transaction/two-unit.json`, synthetic, BOM + CRLF +
+  astral characters + an escaped table pipe). Its patches and expected
+  bytes were computed independently in Python and agree with the core.
+- `crates/pkm-vault-fs/tests/edit_patches.rs` (10 + 1 child): fixture bytes
+  on disk with every byte outside the patches kept; stale revision; an
+  external change after planning is a `conflict` and is kept; overlapping
+  and out-of-range lists write nothing; a crash at `staged` (child process)
+  leaves the original bytes; recovery mode applies and returns a recovery
+  ID; an empty list writes nothing; a two-patch transaction is one audited
+  write (one intent/result pair over the covering range, with batch state
+  on). A patch-by-patch write would fail that last test.
+- The same fixture writes the same bytes (SHA-256 `a75ca73a…b710`)
+  everywhere. Desktop: `transaction_tests` in `apps/desktop/src-tauri`
+  (plan, write, stale revision, stale unit; `cargo test` 19 passed, run in
+  this container with WebKitGTK installed; `scripts/desktop_checks.sh` was
+  not run). Web: `scripts/web_core_abi.mjs` ("Web core transactions
+  passed") and `crates/pkm-web/tests/boundary.rs`. MCP: two tests in
+  `pkm-mcp`, and the `transaction_smoke` step of `scripts/smoke_mcp.py` in
+  all three state modes (plain, `PKM_BATCH_STATE`,
+  `PKM_TEST_RECOVERY_STATE`).
+
+Latency (release, 5,000-line note, 317,780 bytes, 6,621 insertions; coding
+session container, 4 vCPU, not the Ryzen 5 5500 reference):
+
+| Measurement | p50 | p95 |
+| --- | ---: | ---: |
+| native `plan_transaction` | 0.751 ms | 0.886 ms |
+| native plan + reparse | 4.901 ms | 6.031 ms |
+| native reparse alone (same run; reference machine p95 2.678 ms) | 3.210 ms | 4.477 ms |
+| WASM `pkm_plan_transaction` (Node 22, V8; copies the note per call) | 1.241 ms | 1.732 ms |
+
+The 4 ms budget is the reference machine's. This container measures reparse
+alone about 1.7 times slower, so the 4 ms gate is **not verified** here; a run
+of `cargo test --release -p pkm-core --test transaction_bench -- --ignored
+--nocapture` on the Bazzite desktop is open. WASM reparse has no export yet,
+so the WASM column is planning only (its 10 ms budget covers both).
+
+Web module: 2,352,001 raw and 517,369 Brotli bytes, 0 imports (was 512,010;
+cap 532,500).
+
+Runs: `scripts/check.sh` exit 0 and `scripts/web_checks.sh`
+(`NODE_OPTIONS=--max-old-space-size=4096`) exit 0, both on the final
+working tree of the branch.
+
+
+## Android attachment opening (December 9, 2026)
+
+The Android bridge was rebuilt on Bazzite with the generated project from
+`tauri android init`, `scripts/android_share_intent.sh`,
+`scripts/android_open_intent.sh`, and the verification-only
+`scripts/android_test_viewer.sh`. The test viewer runs in `android:process=":viewer"`
+so the chooser does not start it in, or kill, the app's main process.
+
+The APK was installed on the `pkm_test` x86_64 emulator with
+`adb install -r -t`. Synthetic files in the app-storage vault
+`vaults/Smoke` were `doc.docx` (319 bytes), `photo.png`, `data.csv`,
+`Smoke.md`, and a symlink `escape.docx` to
+`/data/local/tmp/pkm-attach/outside.docx`.
+
+`doc.docx` opened from the explorer produced:
+
+```text
+ActivityTaskManager: START u0 {act=android.intent.action.VIEW
+  dat=content://cz.frostflake.desktop.open/open/doc.docx
+  typ=application/vnd.openxmlformats-officedocument.wordprocessingml.document
+  flg=0x3000001 cmp=cz.frostflake.desktop/.TestViewerActivity}
+
+FrostflakeTestViewer: uri=content://cz.frostflake.desktop.open/open/doc.docx
+  authority=cz.frostflake.desktop.open grantRead=true flags=0x3000001
+  bytes=319 sha256=234fe1b5f368c16fd6b82be00dc015cb5fd887b95de7e6f218e62b157d578d53
+```
+
+The same SHA-256 was read from `vaults/Smoke/doc.docx` and
+`cache/open/doc.docx` with `run-as`; the vault file's size and hash were
+unchanged after the open. The `.open` authority is served by the distinct
+class `FrostflakeOpenProvider`; using `androidx.core.content.FileProvider` for
+both the Tauri and bridge providers resulted in only `.fileprovider` being
+registered.
+
+A direct `window.FrostflakeOpener.open` call for the symlink
+`/data/user/0/cz.frostflake.desktop/vaults/Smoke/escape.docx` returned `false`.
+No `FrostflakeTestViewer` log, `ACTION_VIEW`, or `cache/open` entry appeared.
+An embedded `photo.png` rendered in-app as `img.att-image.att-embed` with a
+`blob:` URL, and disabling the viewer made the same docx show
+`No app on this device opens this file type.` with no intent.
+
+Not part of this run: CSV in the grid (optional), AVIF in Android WebView,
+and a UI note link for `doc.docx`: the exact text `[[doc.docx]]` in
+`Smoke.md` showed "No file named “doc.docx” yet." even though the explorer
+opened the file. That link-resolution observation is left for the coding
+session.
+
+## Capture, object types, Android vault id (December 9, 2026)
+
+| Change | Commit | Result |
+| --- | --- | --- |
+| MCP `capture` | `f1ef93d` | `check.sh` and `web_checks.sh` exit 0 on that commit; `pkm-mcp` tests 30 passed; MCP smoke (plain, batch, recovery) passed |
+| Object types core | `b90b8a7` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on the pre-rebase commit (rebased only over the SVG banner) |
+| Android vault id | `0e379bc` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; emulator: create, pair, restart, reopen from Recent vaults with one entry (Iris) |
+## Mid-line display math (December 9, 2026, branch `iris/syntax-tags`)
+
+Bazzite desktop, inside `scripts/run_heavy.sh --wait` with the shared
+`CARGO_TARGET_DIR`: `cargo fmt --check` exit 0; `cargo clippy --workspace
+--all-targets -- -D warnings` exit 0; `cargo test -p pkm-syntax -p
+pkm-retrieval` exit 0; the full separate syntax harness (`cargo test --locked
+--manifest-path crates/pkm-syntax/harness/Cargo.toml`, including
+`fixture_matrix`, `legacy_agreement`, and `fuzz_smoke_visits_corpus_and_generated_inputs`)
+exit 0; the wasm build exit 0. `node crates/pkm-syntax/harness/wasm-size.mjs`
+reported 2,492,714 raw / 542,469 Brotli bytes at quality 11, 0 imports, exit
+0 against the 570,000 cap. The fixture catalog passed 143/143 cases after the
+continuation fixture was aligned with the node ranges.
+
+The paragraph-continuation case `Para one` / `more $$` / `a` / `$$` failed
+before the fix (exit 101: paragraph 0..18 and an `Unknown` maths region) and
+passes after it (paragraph 0..14, math block 14..21). Root cause: comrak's
+`handle_table` claims every open-paragraph continuation line, so the mid-line
+math handler was never reached; the opener is now detected where paragraph
+continuation is decided, with the cached closing-fence lookahead. Rule and
+forum evidence: [tags.md](tags.md) and [syntax-tree.md](syntax-tree.md).
+| Mid-line math and object bindings | `26a2e34` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; `pkm-mcp` tests 36 passed; WASM 566,622 Brotli bytes |
+| Web module size (strip, abort) | `23e9a3d` | `check.sh`, `web_checks.sh` exit 0 on that commit; 494,555 Brotli bytes, 0 imports |
+
+## Object replay (December 10, 2026, branch `iris/object-replay`)
+
+Bazzite desktop, inside `scripts/run_heavy.sh --wait`, code commit `9d3d001`:
+`cargo fmt --all -- --check` and `cargo fmt --check` exit 0;
+`cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0;
+`cargo test --locked -p pkm-vault-fs -p pkm-mcp` exit 0 (39 + 77 + the other
+workspace test binaries, no failures); `cargo build --locked -p pkm-mcp` exit
+0; and all three MCP smokes exit 0 (plain, `PKM_BATCH_STATE`,
+`PKM_TEST_RECOVERY_STATE`).
+
+RED evidence: with the production files of `crates/pkm-vault-fs` reverted to
+`6b43dd7` and the new tests kept,
+`cargo test --locked -p pkm-vault-fs --test objects a_late_resend_of_an_object_replays_the_first_result`
+exited 101 with `BatchIdReused`. During implementation, leaving capture's time
+out of the batch request made both new capture replay tests fail with
+`idempotency_key_reuse` (exit 101); freezing it in the journal made them pass.
+
+Design: a batch journal now stores a fingerprint of the caller's inputs and
+the first attempt's time. `create_object` and `capture` resolve `now` through
+`Vault::batch_time` before planning, then apply with
+`apply_batch_with_fingerprint`. The given `now` is a time hint, not an
+identity input, so a resend two minutes later replays; type, title,
+properties, body, source, folder and tags are identity inputs, so a changed
+title still gives `idempotency_key_reuse`.
+| Windows pruning, Windows clippy, Android kit save | `5cd72f2` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; kit save not yet run on the emulator |
+| Object and capture replay, desktop crate fmt | `526c11e` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; Iris showed the late-resend test failing before the fix |
+| Windows recovery pruning | `24b477c` (branch CI run 48467459545) | check, web, desktop, docker, windows success on that commit |
+| Android plugin registration | `1eb7e35` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; emulator rerun pending |
+| UI slices 4 and 5 (Daily, Objects, phone dock) | `112f76c` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit |
+| Tiptap round 2, hidden-folder sync rule, New object defaults, nightly workflow | `1c2e981` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 210) |
+| Android kit save on the emulator | `887aba1` | Iris: kit file written (273 bytes), Synced shown, no panic in logcat |
+
+## Mesh simultaneous-dial stall (December 10, 2026, branch `iris/mesh-wouldblock`)
+
+Code commit `8936650`; Bazzite desktop, every command inside
+`scripts/run_heavy.sh --wait`. The intermittent CI failure in
+`running_devices_find_each_other_on_the_local_network` was not an inherited
+`O_NONBLOCK`: `NoiseConn::handshake` already clears it. After discovery, both
+devices dial at the same moment. `session` used a blocking `state.lock()` for
+an initiator while the incoming session on that device had to wait for the
+state; each side held its state in a session waiting for the peer's first
+message, so both sides waited out the 60-second socket read timeout, which
+Linux reports as `WouldBlock` (EAGAIN).
+
+Fix: both sides now take the device state with the brief, polling
+`wait_briefly`; a round that loses the race ends at once and the next round
+syncs. New regression
+`simultaneous_rounds_after_discovery_sync_both_ways` drives two services
+through simultaneous rounds and asserts neither stalls and both converge.
+
+RED: with `running.rs` reverted, the regression exited 101 after 61.673 s,
+with `round 0 stalled` and both logs showing
+`session failed: Io(Os { code: 11, kind: WouldBlock, message: "Resource temporarily unavailable" })`.
+GREEN: with the fix, the same test exited 0 in 2.08 s.
+
+Verified on `8936650`: `cargo fmt --all -- --check` exit 0;
+`cargo clippy -p pkm-mesh-native -p pkm-mesh-iroh --all-targets -- -D warnings`
+exit 0; `cargo test -p pkm-mesh-native` exit 0 (41 tests, 0 failures); the
+original process test 30/30 exit 0. Windows CI job `148964214434` on that
+commit succeeded.
+| Excalidraw drawings and MCP drawing tools (Opus), drawing search fix | `f510c4c` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 214) |
+| Nightly workflow fixes (Iris) | `ea329a9` | `check.sh`, `web_checks.sh` exit 0 on that commit; GitHub nightly run 48510355527 green on all six jobs |
+| Mesh simultaneous-session fix | `7f42687` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 213) |
+| web_sync null read during sync | `4b81acf` | `check.sh`, `web_checks.sh` exit 0 on that commit (gate 216) |

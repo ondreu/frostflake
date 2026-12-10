@@ -1,0 +1,266 @@
+//! The note graph from explicit links: notes, ghost nodes for links to
+//! notes that do not exist, and directed edges, for the whole vault or the
+//! neighbourhood of one note. No I/O: the caller passes the notes it may
+//! read, natively or in WebAssembly, and the apps only lay it out.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+use serde::{Deserialize, Serialize};
+
+use crate::links::LinkResolver;
+use crate::metadata::{self, LinkKind};
+
+/// A note as the graph reads it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GraphNote {
+    pub path: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Node {
+    /// The note's path, or the link target as written for a ghost.
+    pub id: String,
+    /// The file name without `.md`, or the ghost's target.
+    pub name: String,
+    /// A link target with no note behind it.
+    pub ghost: bool,
+    pub tags: Vec<String>,
+    /// Edges from and to this node in the whole graph.
+    pub degree: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Edge {
+    /// Indexes into `nodes`.
+    pub source: usize,
+    pub target: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Graph {
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+    /// Nodes in the requested graph before `limit`.
+    pub total: usize,
+}
+
+/// What [`build`] shows.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GraphOptions {
+    /// Only the notes within `depth` links of this note, either direction.
+    #[serde(default)]
+    pub center: Option<String>,
+    #[serde(default = "default_depth")]
+    pub depth: usize,
+    /// Show links to notes that do not exist.
+    #[serde(default = "yes")]
+    pub ghosts: bool,
+    /// The most nodes returned, best connected first (the center always).
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+}
+
+fn default_depth() -> usize {
+    1
+}
+fn yes() -> bool {
+    true
+}
+fn default_limit() -> usize {
+    400
+}
+
+impl Default for GraphOptions {
+    fn default() -> Self {
+        Self {
+            center: None,
+            depth: default_depth(),
+            ghosts: true,
+            limit: default_limit(),
+        }
+    }
+}
+
+fn is_note(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+/// Files that links point to but that are not notes.
+const ATTACHMENTS: &[&str] = &[
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "svg",
+    "bmp",
+    "avif",
+    "pdf",
+    "mp3",
+    "wav",
+    "ogg",
+    "m4a",
+    "flac",
+    "mp4",
+    "webm",
+    "mov",
+    "mkv",
+    "canvas",
+    "base",
+    "csv",
+    "excalidraw",
+    "zip",
+];
+
+/// Whether an unresolved target names a note (not an attachment such as
+/// `pic.png`).
+fn names_a_note(target: &str) -> bool {
+    std::path::Path::new(target.trim())
+        .extension()
+        .is_none_or(|extension| {
+            let extension = extension.to_string_lossy().to_lowercase();
+            !ATTACHMENTS.contains(&extension.as_str())
+        })
+}
+
+fn name_of(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md")
+        .or_else(|| name.strip_suffix(".MD"))
+        .unwrap_or(name)
+        .to_owned()
+}
+
+/// Builds the graph of `notes` (other files are ignored).
+pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
+    let notes: Vec<&GraphNote> = notes.iter().filter(|note| is_note(&note.path)).collect();
+    let resolver = LinkResolver::new(notes.iter().map(|note| note.path.clone()));
+    let mut nodes: Vec<Node> = notes
+        .iter()
+        .map(|note| Node {
+            id: note.path.clone(),
+            name: name_of(&note.path),
+            ghost: false,
+            tags: metadata::tags(&note.text),
+            degree: 0,
+        })
+        .collect();
+    let index: HashMap<String, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.id.clone(), i))
+        .collect();
+    let mut ghosts: HashMap<String, usize> = HashMap::new();
+    let mut edges: BTreeMap<(usize, usize), ()> = BTreeMap::new();
+    for (from, note) in notes.iter().enumerate() {
+        for link in metadata::links(&note.text) {
+            let to = match resolver.resolve(&note.path, &link) {
+                Some(path) => match index.get(&path) {
+                    Some(&to) => to,
+                    None => continue,
+                },
+                None => {
+                    if !options.ghosts
+                        || link.kind == LinkKind::Markdown
+                        || !names_a_note(&link.target)
+                    {
+                        continue;
+                    }
+                    let key = link.target.trim().to_lowercase();
+                    let key = key.strip_suffix(".md").unwrap_or(&key).to_owned();
+                    *ghosts.entry(key).or_insert_with(|| {
+                        let target = link.target.trim();
+                        nodes.push(Node {
+                            id: target.to_owned(),
+                            name: name_of(target),
+                            ghost: true,
+                            tags: Vec::new(),
+                            degree: 0,
+                        });
+                        nodes.len() - 1
+                    })
+                }
+            };
+            if to != from {
+                edges.insert((from, to), ());
+            }
+        }
+    }
+    for &(from, to) in edges.keys() {
+        nodes[from].degree += 1;
+        nodes[to].degree += 1;
+    }
+    // The nodes to show: the neighbourhood of the center, or all.
+    let mut keep: Vec<usize> = match options.center.as_ref().and_then(|center| index.get(center)) {
+        Some(&center) => {
+            let mut near: HashMap<usize, Vec<usize>> = HashMap::new();
+            for &(from, to) in edges.keys() {
+                near.entry(from).or_default().push(to);
+                near.entry(to).or_default().push(from);
+            }
+            let mut distance = HashMap::from([(center, 0)]);
+            let mut queue = VecDeque::from([center]);
+            while let Some(node) = queue.pop_front() {
+                if distance[&node] >= options.depth {
+                    continue;
+                }
+                for &next in near.get(&node).into_iter().flatten() {
+                    if !distance.contains_key(&next) {
+                        distance.insert(next, distance[&node] + 1);
+                        queue.push_back(next);
+                    }
+                }
+            }
+            let mut keep: Vec<usize> = distance.into_keys().collect();
+            keep.sort_by_key(|&node| (node != center, std::cmp::Reverse(nodes[node].degree), node));
+            keep
+        }
+        None if options.center.is_some() => Vec::new(),
+        None => {
+            let mut keep: Vec<usize> = (0..nodes.len()).collect();
+            keep.sort_by_key(|&node| (std::cmp::Reverse(nodes[node].degree), node));
+            keep
+        }
+    };
+    let total = keep.len();
+    keep.truncate(options.limit.max(1));
+    keep.sort_unstable();
+    let position: HashMap<usize, usize> = keep
+        .iter()
+        .enumerate()
+        .map(|(i, &node)| (node, i))
+        .collect();
+    Graph {
+        edges: edges
+            .keys()
+            .filter_map(|(from, to)| {
+                Some(Edge {
+                    source: *position.get(from)?,
+                    target: *position.get(to)?,
+                })
+            })
+            .collect(),
+        nodes: keep.into_iter().map(|node| nodes[node].clone()).collect(),
+        total,
+    }
+}
+
+/// The request [`graph_json`] reads.
+#[derive(Debug, Deserialize)]
+pub struct GraphRequest {
+    pub notes: Vec<GraphNote>,
+    #[serde(flatten)]
+    pub options: GraphOptions,
+}
+
+/// Builds a graph from JSON (for WebAssembly and the desktop):
+/// [`GraphRequest`] in, [`Graph`] out. Errors are in words.
+pub fn graph_json(request: &str) -> Result<String, String> {
+    let request: GraphRequest = serde_json::from_str(request)
+        .map_err(|error| format!("The graph request is invalid: {error}"))?;
+    serde_json::to_string(&build(&request.notes, &request.options))
+        .map_err(|error| error.to_string())
+}

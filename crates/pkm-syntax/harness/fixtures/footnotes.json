@@ -1,0 +1,7 @@
+[
+  {"id": "footnotes-1", "origin": "https://help.obsidian.md/syntax", "source": "See [^a].\n\n[^a]: Brief note.\n", "covers": ["footnotes"], "expect": [{"kind": "FootnoteReference", "text": "[^a]", "occurrence": 0}, {"kind": "FootnoteDefinition", "text": "Brief note."}]},
+  {"id": "footnotes-2", "origin": "https://help.obsidian.md/syntax", "source": "Review [^two].\n\n[^two]: First line.\n    Continued line.\n", "covers": ["footnotes"], "expect": [{"kind": "FootnoteReference", "text": "[^two]", "occurrence": 0}, {"kind": "FootnoteDefinition", "text": "First line.\n    Continued line."}]},
+  {"id": "footnotes-3", "origin": "https://help.obsidian.md/syntax", "source": "Read [^3].\n\n[^3]: With **strong** text.\n", "covers": ["footnotes"], "expect": [{"kind": "FootnoteReference", "text": "[^3]", "occurrence": 0}, {"kind": "FootnoteDefinition", "text": "With **strong** text."}]},
+  {"id": "footnotes-4", "origin": "https://help.obsidian.md/syntax", "source": "Compare [^plan].\n\n[^plan]: - Nested item\n", "covers": ["footnotes"], "expect": [{"kind": "FootnoteReference", "text": "[^plan]", "occurrence": 0}, {"kind": "FootnoteDefinition", "text": "- Nested item"}]},
+  {"id": "footnotes-5", "origin": "https://help.obsidian.md/syntax", "source": "Finish [^detail].\n\n[^detail]: With `code`.\n", "covers": ["footnotes"], "expect": [{"kind": "FootnoteReference", "text": "[^detail]", "occurrence": 0}, {"kind": "FootnoteDefinition", "text": "With `code`."}]}
+]

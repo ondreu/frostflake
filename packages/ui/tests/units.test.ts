@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  applyPatch, dateLink, diff, findUnit, hunks, relativeDate, lineEnding, sessionPatch, sliceBytes, taskToggle,
+  utf8Length, visible, type Unit,
+} from "../src/units.ts";
+
+/** Applies a patch to a whole note (bytes from 0). */
+function apply(source: string, patch: ReturnType<typeof sessionPatch>) {
+  assert.ok(patch);
+  return applyPatch(source, 0, patch);
+}
+
+test("a session patch touches only the changed bytes and keeps other line endings", () => {
+  const note = "# Plan\r\n\r\nFirst line\r\nsecond Zoë line\nthird\r\n";
+  const at = utf8Length("# Plan\r\n\r\n");
+  const base = note.slice("# Plan\r\n\r\n".length);
+  // Typed in the visible text: one word changed, one line added.
+  const edited = visible(base).replace("second Zoë", "second Zoë 👩‍👩‍👧").replace("third", "third\nfourth");
+  const patch = sessionPatch(at, base, edited, lineEnding(base));
+  const after = apply(note, patch);
+  assert.equal(after, "# Plan\r\n\r\nFirst line\r\nsecond Zoë 👩‍👩‍👧 line\nthird\r\nfourth\r\n");
+  // Only the changed span differs; the LF line kept its LF.
+  assert.ok(patch!.startByte > at);
+  assert.equal(sliceBytes(after, 0, patch!.startByte), sliceBytes(note, 0, patch!.startByte));
+});
+
+test("no change, or retyping the same text, sends nothing", () => {
+  assert.equal(sessionPatch(0, "a\r\nb\r\n", "a\nb\n", "\r\n"), null);
+  assert.equal(sessionPatch(5, "", "", "\n"), null);
+});
+
+test("duplicate lines with different endings keep their own endings (Iris's case)", () => {
+  const base = "a\r\nx\r\nx\nc\r\n";
+  const patch = sessionPatch(0, base, "A\nx\nx\nC\n", "\r\n");
+  assert.equal(apply(base, patch), "A\r\nx\r\nx\nC\r\n");
+  // An inserted line between duplicates: only the new line is new.
+  const inserted = sessionPatch(0, base, "a\nx\nnew\nx\nc\n", "\r\n");
+  assert.equal(apply(base, inserted), "a\r\nx\r\nnew\r\nx\nc\r\n");
+  // No final newline stays without one.
+  assert.equal(apply("a\r\nb", sessionPatch(0, "a\r\nb", "A\nb\nD", "\r\n")), "A\r\nb\r\nD");
+});
+
+test("hunks are exact and keep surrogate pairs whole", () => {
+  assert.deepEqual(hunks("abcdef", "aXcdeY"), [{ start: 1, end: 2, text: "X" }, { start: 5, end: 6, text: "Y" }]);
+  assert.deepEqual(hunks("same", "same"), []);
+  for (const [before, after] of [["a😀b", "a😃b"], ["😀😀", "😀😃"], ["x👩‍👩‍👧y", "x👩‍👩‍👦y"]]) {
+    for (const hunk of hunks(before, after)) {
+      assert.ok(!/^[\uDC00-\uDFFF]/.test(before.slice(hunk.start)) || hunk.start === before.length, JSON.stringify(hunk));
+      assert.ok(!/^[\uDC00-\uDFFF]/.test(before.slice(hunk.end)) || hunk.end === before.length, JSON.stringify(hunk));
+    }
+  }
+});
+
+test("deleting across a CRLF removes both bytes", () => {
+  const base = "one\r\ntwo\r\n";
+  const patch = sessionPatch(0, base, "onetwo\n", "\r\n");
+  assert.equal(apply(base, patch), "onetwo\r\n");
+  assert.deepEqual(patch, { startByte: 3, endByte: 5, replacement: "" });
+});
+
+test("the diff never splits a surrogate pair", () => {
+  const change = diff("a👩b", "a👨b");
+  assert.equal(change.text.length, 2);
+  assert.equal(change.end - change.start, 2);
+  const tail = diff("x😀", "x😃");
+  assert.equal(tail.text, "😃");
+});
+
+test("a task toggle is one byte, and a unit is found again by its hash", () => {
+  assert.deepEqual(taskToggle({ offset: 13, checked: true }), { startByte: 13, endByte: 14, replacement: " " });
+  assert.deepEqual(taskToggle({ offset: 3, checked: false }), { startByte: 3, endByte: 4, replacement: "x" });
+  const unit = (start: number, hash: string): Unit => ({
+    kind: "paragraph", start, end: start + 1, content_start: start, content_end: start + 1,
+    level: 0, ordered: false, task: null, hash,
+  });
+  const units = [unit(0, "a"), unit(10, "b"), unit(40, "b")];
+  assert.equal(findUnit(units, "b", 35)?.start, 40);
+  assert.equal(findUnit(units, "c", 0), null);
+});
+
+test("random edits: the patched note reads as typed, and kept lines keep their endings", () => {
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31);
+  const pieces = ["a", "Zoë", "👩‍👩‍👧", " ", "\n", "\r\n", "x", "line"];
+  for (let round = 0; round < 3000; round += 1) {
+    let base = "";
+    for (let k = next() % 12; k > 0; k -= 1) base += pieces[next() % pieces.length];
+    let edited = visible(base);
+    for (let k = 1 + (next() % 3); k > 0; k -= 1) {
+      const chars = Array.from(edited);
+      const at = next() % (chars.length + 1);
+      const cut = Math.min(chars.length - at, next() % 3);
+      chars.splice(at, cut, ...(next() % 2 ? [pieces[next() % 5].replace("\r\n", "\n")] : []));
+      edited = chars.join("");
+    }
+    const prefix = "﻿head\r\n";
+    const at = utf8Length(prefix);
+    const patch = sessionPatch(at, base, edited, "\r\n");
+    const result = patch ? applyPatch(prefix + base, 0, patch) : prefix + base;
+    assert.equal(visible(result.slice(prefix.length)), edited, JSON.stringify({ base, edited }));
+    assert.ok(result.startsWith(prefix));
+    // Same bytes as one patch per hunk, applied from the last.
+    let separate = base;
+    for (const hunk of hunks(visible(base), edited).reverse()) {
+      const index = (v: number) => { let s2 = 0, r = 0; while (s2 < v && r < base.length) { r += base.startsWith("\r\n", r) ? 2 : 1; s2 += 1; } return r; };
+      separate = separate.slice(0, index(hunk.start)) + hunk.text.replace(/\n/g, "\r\n") + separate.slice(index(hunk.end));
+    }
+    assert.equal(result.slice(prefix.length), separate, JSON.stringify({ base, edited }));
+    // A line kept whole keeps its own ending when it is the only line of
+    // its content on both sides.
+    for (const line of visible(base).split("\n").slice(0, -1)) {
+      if (!line || visible(base).split("\n").filter((l) => l === line).length !== 1) continue;
+      if (edited.split("\n").filter((l) => l === line).length !== 1) continue;
+      if (!edited.includes(line + "\n")) continue;
+      const own = new RegExp(`(?:^|\\n)${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\r\\n|\\n)`).exec(base)?.[1];
+      const now = new RegExp(`(?:^|\\n)${line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\r\\n|\\n)`).exec(result.slice(prefix.length))?.[1];
+      if (own && now) assert.equal(now, own, JSON.stringify({ base, edited, result, line }));
+    }
+  }
+});
+
+test("date links read as relative dates", () => {
+  const today = new Date(2026, 11, 7, 23, 30); // local time, late evening
+  assert.equal(dateLink("2026-12-05"), "2026-12-05");
+  assert.equal(dateLink("Daily/2026-12-05.md"), "2026-12-05");
+  assert.equal(dateLink("2026-02-30"), null);
+  assert.equal(dateLink("Meeting 2026-12-05"), null);
+  assert.equal(relativeDate("2026-12-07", today), "Today");
+  assert.equal(relativeDate("2026-12-06", today), "Yesterday");
+  assert.equal(relativeDate("2026-12-08", today), "Tomorrow");
+  assert.equal(relativeDate("2026-12-04", today), "3 days ago");
+  assert.equal(relativeDate("2026-12-10", today), "In 3 days");
+  assert.equal(relativeDate("2026-11-20", today), "Nov 20");
+  assert.equal(relativeDate("2025-12-05", today), "Dec 5, 2025");
+});
+
+test("folder pages from flat paths: folders first, hidden skipped, every other file by name", async () => {
+  const { folderPage } = await import("../src/tree.ts");
+  const paths = ["b.md", "A.md", "Daily/2026-12-05.md", "Daily/Old/x.md", ".obsidian/app.json", "pic.png", "Zeta/y.md", "Tasks.base", "Parts.csv", "Map.canvas"];
+  assert.deepEqual(folderPage(paths, ""), {
+    folder: "",
+    entries: [
+      { kind: "folder", path: "Daily", name: "Daily" },
+      { kind: "folder", path: "Zeta", name: "Zeta" },
+      { kind: "note", path: "A.md", name: "A.md" },
+      { kind: "note", path: "b.md", name: "b.md" },
+      { kind: "canvas", path: "Map.canvas", name: "Map.canvas" },
+      { kind: "sheet", path: "Parts.csv", name: "Parts.csv" },
+      { kind: "file", path: "pic.png", name: "pic.png", file_kind: { kind: "image", mime: "image/png" } },
+      { kind: "base", path: "Tasks.base", name: "Tasks.base" },
+    ],
+    next_cursor: null,
+  });
+  assert.deepEqual(folderPage(paths, "Daily").entries.map((entry) => entry.path), ["Daily/Old", "Daily/2026-12-05.md"]);
+});
+
+test("sheet columns are named like a spreadsheet's", async () => {
+  const { columnName, isSheet } = await import("../src/grid.ts");
+  assert.deepEqual([0, 1, 25, 26, 27, 51, 52, 701, 702].map(columnName),
+    ["A", "B", "Z", "AA", "AB", "AZ", "BA", "ZZ", "AAA"]);
+  assert.equal(isSheet("Data/Parts.CSV"), true);
+  assert.equal(isSheet("Data/Parts.md"), false);
+});
+
+test("the quick switcher ranks names before paths and finds accents", async () => {
+  const { rankPaths } = await import("../src/switch.ts");
+  const paths = [
+    "Daily/2026-12-05.md", "Research/Café sources.md", "Archive/Old survey.md",
+    "Research/Survey plan.md", "Data/Parts.csv", "Views/Surveys.base", "Inbox/Cáfé ideas.md",
+  ];
+  assert.deepEqual(rankPaths(paths, "survey"),
+    ["Views/Surveys.base", "Research/Survey plan.md", "Archive/Old survey.md"]);
+  // Accents and either Unicode form are ignored.
+  assert.deepEqual(rankPaths(paths, "cafe"), ["Inbox/Cáfé ideas.md", "Research/Café sources.md"]);
+  // An exact path comes first; letters in order match as a last resort.
+  assert.equal(rankPaths(paths, "daily/2026-12-05.md")[0], "Daily/2026-12-05.md");
+  assert.equal(rankPaths(paths, "Daily/2026-12-05")[0], "Daily/2026-12-05.md");
+  assert.deepEqual(rankPaths(paths, "dprts"), ["Data/Parts.csv"]);
+  // Several words must all match.
+  assert.deepEqual(rankPaths(paths, "survey plan"), ["Research/Survey plan.md"]);
+  assert.deepEqual(rankPaths(paths, "nothing here"), []);
+  // Nothing typed: recent files first, then by path.
+  assert.deepEqual(rankPaths(paths, "", ["Data/Parts.csv"], 3),
+    ["Data/Parts.csv", "Archive/Old survey.md", "Daily/2026-12-05.md"]);
+});
+
+test("the graph layout is deterministic, inside the frame, and keeps links short", async () => {
+  const { layout } = await import("../src/graph-layout.ts");
+  // Two triangles joined by one edge, plus a node on its own.
+  const edges = [[0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 3], [2, 3]].map(([source, target]) => ({ source, target }));
+  const first = layout(7, edges);
+  assert.deepEqual(layout(7, edges), first);
+  for (const point of first) {
+    assert.ok(point.x >= 0.07 && point.x <= 0.93 && point.y >= 0.07 && point.y <= 0.93, JSON.stringify(point));
+  }
+  const distance = (a: number, b: number) => Math.hypot(first[a].x - first[b].x, first[a].y - first[b].y);
+  const linked = edges.reduce((sum, { source, target }) => sum + distance(source, target), 0) / edges.length;
+  assert.ok(linked < distance(0, 5), `linked ${linked} vs apart ${distance(0, 5)}`);
+  // No two nodes on top of each other.
+  for (let a = 0; a < 7; a += 1) for (let b = a + 1; b < 7; b += 1) assert.ok(distance(a, b) > 0.05);
+  assert.deepEqual(layout(0, []), []);
+  assert.deepEqual(layout(1, []), [{ x: 0.5, y: 0.5 }]);
+});
+
+test("color schemes set the base colors and derive the rest", async () => {
+  const { themeVariables } = await import("../src/theme.ts");
+  const base = { accent: "frost", canvas: "dirty", shadows: true, bodySize: 16, lineWidth: 760 };
+  // The default look sets no colors at all, from either spelling.
+  for (const settings of [base, { ...base, theme: "default", accent: "theme", canvas: "theme" }]) {
+    const vars = themeVariables(settings, false);
+    assert.deepEqual(Object.keys(vars).sort(), ["--body-size", "--line-width"]);
+  }
+  // Catppuccin in dark mode: its canvas, panel, text, and accent exactly.
+  const mocha = themeVariables({ ...base, theme: "catppuccin", accent: "theme", canvas: "theme" }, true);
+  assert.equal(mocha["--bg"], "#11111B");
+  assert.equal(mocha["--panel"], "#1E1E2E");
+  assert.equal(mocha["--ink"], "#CDD6F4");
+  assert.equal(mocha["--accent"], "#CBA6F7");
+  assert.equal(mocha["--on-accent"], "#0F1B19");
+  assert.match(mocha["--muted"], /^color-mix\(in oklab, #CDD6F4 66%, #1E1E2E\)$/);
+  // A swatch chosen under a scheme replaces only the accent.
+  const solarized = themeVariables({ ...base, theme: "solarized", accent: "moss", canvas: "theme" }, false);
+  assert.equal(solarized["--accent"], "#5C7A4A");
+  assert.equal(solarized["--bg"], "#EEE8D5");
+  assert.equal(solarized["--ink"], "#586E75");
+  // A custom accent is lifted in dark mode; shadows can be turned off.
+  const custom = themeVariables({ ...base, accent: "#123456", shadows: false }, true);
+  assert.equal(custom["--accent"], "color-mix(in oklab, #123456 70%, white)");
+  assert.equal(custom["--shadow"], "none");
+  assert.equal(custom["--ink"], undefined);
+});
+
+test("a canvas file is read into nodes and edges, skipping what cannot be drawn", async () => {
+  const { parseCanvas, canvasColor, bounds, fit, edgeGeometry, facing, isCanvas } = await import("../src/canvas.ts");
+  const source = "\uFEFF" + JSON.stringify({
+    nodes: [
+      { id: "t", type: "text", text: "# Pump\n\nCheck seals", x: 0, y: 0, width: 200, height: 100, color: "4" },
+      { id: "g", type: "group", label: "Plant", x: -40, y: -40, width: 600, height: 300 },
+      { id: "f", type: "file", file: "Research/Spills.md", subpath: "#Steps", x: 300, y: 0, width: 200, height: 100 },
+      { id: "l", type: "link", url: "https://example.org", x: 0, y: 400, width: 200, height: 60, color: "#ABC" },
+      { id: "t", type: "text", text: "duplicate", x: 0, y: 0, width: 10, height: 10 },
+      { id: "s", type: "sticker", x: 0, y: 0, width: 10, height: 10 },
+      { id: "n", type: "text", text: "no size", x: 0, y: 0 },
+    ],
+    edges: [
+      { id: "e1", fromNode: "t", toNode: "f", label: "see" },
+      { id: "e2", fromNode: "f", fromSide: "bottom", toNode: "l", toSide: "top", fromEnd: "arrow", toEnd: "none", color: "1" },
+      { id: "e3", fromNode: "t", toNode: "missing" },
+    ],
+  });
+  const canvas = parseCanvas(source);
+  // The file's order, which is the z-order.
+  assert.deepEqual(canvas.nodes.map((node) => node.id), ["t", "g", "f", "l"]);
+  assert.deepEqual(canvas.edges.map((edge) => [edge.id, edge.fromArrow, edge.toArrow]), [["e1", false, true], ["e2", true, false]]);
+  assert.equal(canvas.problems.length, 4);
+  assert.match(canvas.problems.join(" "), /share the id t/);
+  assert.match(canvas.problems.join(" "), /does not join/);
+  assert.equal(canvasColor("4"), "#3E9B4F");
+  assert.equal(canvasColor("#ABC"), "#ABC");
+  assert.equal(canvasColor("red"), undefined);
+  assert.equal(canvasColor("7"), undefined);
+  assert.deepEqual(bounds(canvas.nodes), { x: -40, y: -40, width: 600, height: 500 });
+  const view = fit(bounds(canvas.nodes), 1000, 600);
+  assert.ok(view.scale > 0 && view.scale <= 1);
+  // The box lands inside the view.
+  assert.ok(view.x + -40 * view.scale >= 0 && view.y + -40 * view.scale >= 0);
+  const [t, f] = [canvas.nodes[0], canvas.nodes[2]];
+  assert.equal(facing(t, f), "right");
+  assert.equal(facing(f, t), "left");
+  assert.match(edgeGeometry(t, f).path, /^M 200 50 C /);
+  assert.ok(edgeGeometry(t, f).path.endsWith("300 50"));
+  assert.equal(isCanvas("Maps/Plant.Canvas"), true);
+  assert.deepEqual(parseCanvas(""), { nodes: [], edges: [], problems: [] });
+  assert.throws(() => parseCanvas("{nodes:"), /not valid JSON/);
+  assert.throws(() => parseCanvas("[1]"), /not a canvas/);
+  // Iris's review: nothing dropped silently.
+  const quiet = parseCanvas(JSON.stringify({
+    nodes: [
+      { id: "a", type: "text", x: 0, y: 0, width: 10, height: 10 },
+      { id: "g", type: "group", label: "G", background: "bg.png", backgroundStyle: "cover", x: 0, y: 0, width: 99, height: 99 },
+    ],
+    edges: [
+      { id: "e", fromNode: "a", toNode: "g", toEnd: "triangle" },
+      { id: "e", fromNode: "g", toNode: "a" },
+    ],
+  }));
+  assert.equal(quiet.nodes[0].type === "text" && quiet.nodes[0].text, "");
+  assert.equal(quiet.edges.length, 1);
+  assert.equal(quiet.edges[0].toArrow, true);
+  assert.equal(quiet.problems.length, 4);
+  assert.match(quiet.problems.join(" "), /no text.*background image of the group G.*“triangle”.*share the id e/s);
+});
+
+/** A synthetic Obsidian Excalidraw note (its packed block is the core's to unpack) and its scene JSON. */
+const DRAWING_NOTE = (await import("node:fs")).readFileSync(new URL("./fixtures/Pump.excalidraw.md", import.meta.url), "utf8");
+const DRAWING_SCENE = (await import("node:fs")).readFileSync(new URL("./fixtures/pump-scene.json", import.meta.url), "utf8");
+
+test("an Excalidraw scene is read for the preview; what is not drawn is named", async () => {
+  const { isDrawing, parseDrawing, drawingBounds } = await import("../src/excalidraw.ts");
+  assert.equal(isDrawing(DRAWING_NOTE), true);
+  assert.equal(isDrawing("# Plain\n\nexcalidraw-plugin: no front matter\n"), false);
+  const drawing = parseDrawing(DRAWING_SCENE);
+  assert.deepEqual(drawing.elements.map((element) => `${element.type}:${element.id}`),
+    ["rectangle:box", "text:label", "ellipse:oval", "arrow:arrow", "text:note"]);
+  const [box, label, oval, arrow, note] = drawing.elements;
+  assert.equal(box.fill, "#a5d8ff");
+  assert.equal(box.rounded, true);
+  assert.equal(oval.strokeStyle, "dashed");
+  assert.ok(arrow.type === "arrow" && arrow.endArrow === "triangle" && arrow.startArrow === null);
+  assert.ok(label.type === "text" && label.align === "center" && label.text === "Pump");
+  assert.ok(note.type === "text" && note.text === "Check seals\nbefore winter");
+  assert.equal(drawing.background, "#ffffff");
+  assert.deepEqual(drawing.problems, ["The hand-drawn look is drawn with clean lines.", "Images are not shown."]);
+  assert.deepEqual(drawingBounds(drawing.elements), { x: 0, y: 0, width: 460, height: 170 });
+  // Damaged or empty scene data, in words.
+  assert.throws(() => parseDrawing("{}"), /no elements/);
+  assert.throws(() => parseDrawing("{not json"), /not valid JSON/);
+});

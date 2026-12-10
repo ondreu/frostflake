@@ -1,0 +1,132 @@
+// Drawing helpers that need no React, so `node --test` runs them: the file
+// names of drawings, creating one, the scene the editor loads, and the scene
+// it saves. The file format itself is the shared core's; this module only
+// moves the scene JSON between the file and Excalidraw.
+
+import type { NoteHost, Snapshot } from "./host";
+
+/** An Excalidraw drawing: an Obsidian `.excalidraw.md` note or a plain `.excalidraw` JSON file. */
+export function isDrawingPath(path: string): boolean {
+  return /\.excalidraw(\.md)?$/i.test(path);
+}
+
+/** The name a drawing shows as: `Pump.excalidraw.md` is `Pump`. */
+export function drawingName(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.excalidraw(\.md)?$/i, "");
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+/**
+ * The default name of a new drawing, as the Obsidian Excalidraw plugin
+ * writes it: `Drawing YYYY-MM-DD HH.mm.ss.excalidraw.md`, in local time.
+ */
+export function newDrawingName(now: Date): string {
+  const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}.${pad(now.getMinutes())}.${pad(now.getSeconds())}`;
+  return `Drawing ${day} ${time}.excalidraw.md`;
+}
+
+/** The name for attempt `attempt` (1 is the plain name): ` 2`, ` 3`, ... before `.excalidraw.md`. */
+export function drawingAttemptName(name: string, attempt: number): string {
+  if (attempt <= 1) return name;
+  return name.replace(/\.excalidraw\.md$/i, ` ${attempt}.excalidraw.md`);
+}
+
+/** A vault path in `folder` (`""` is the vault root); slashes at the ends of the folder are dropped. */
+export function joinPath(folder: string, name: string): string {
+  const clean = folder.trim().replace(/^\/+|\/+$/g, "");
+  return clean ? `${clean}/${name}` : name;
+}
+
+/** Attempts at a free name before giving up; a folder with this many drawings made in one second is unlikely. */
+const CREATE_ATTEMPTS = 50;
+
+/**
+ * Creates a drawing in `folder` ("" is the vault root) and returns its
+ * snapshot. A taken name (`exists`, or `equivalent_exists` on a case-insensitive
+ * disk) tries the next suffix; any other failure is thrown as it is.
+ */
+export async function createDrawing(host: NoteHost, folder: string, now: Date = new Date()): Promise<Snapshot> {
+  if (!host.createDrawing) throw { kind: "failed", code: "read_only", message: "This app cannot create drawings." };
+  const create = host.createDrawing.bind(host);
+  const name = newDrawingName(now);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await create(joinPath(folder, drawingAttemptName(name, attempt)));
+    } catch (error) {
+      const failure = error as { kind?: string; code?: string } | null;
+      const taken = failure?.kind === "failed" && (failure.code === "exists" || failure.code === "equivalent_exists");
+      if (!taken || attempt >= CREATE_ATTEMPTS) throw error;
+    }
+  }
+}
+
+/** Excalidraw's own default for a scene's `source`. */
+export const DEFAULT_SCENE_SOURCE = "https://excalidraw.com";
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The scene a drawing file holds, as Excalidraw's own scene JSON (not reduced). */
+export type DrawingScene = {
+  source: string;
+  elements: unknown[];
+  appState: Record<string, unknown>;
+  files: Record<string, unknown>;
+};
+
+/** Excalidraw's imperative API, the parts the editor uses. */
+export type DrawingApi = {
+  getSceneElementsIncludingDeleted(): readonly unknown[];
+  getAppState(): Record<string, unknown>;
+  getFiles(): Record<string, unknown>;
+  updateScene(scene: { elements?: readonly unknown[]; appState?: Record<string, unknown>; files?: Record<string, unknown> }): void;
+};
+
+/** Parses a scene's JSON text. Throws in words when it is not a scene. */
+export function parseScene(text: string): DrawingScene {
+  let data: unknown;
+  try { data = JSON.parse(text); } catch { throw new Error("The drawing data is not valid JSON; its text is under Source."); }
+  if (!isObject(data) || !Array.isArray(data.elements)) throw new Error("The drawing data has no elements.");
+  return {
+    source: typeof data.source === "string" ? data.source : DEFAULT_SCENE_SOURCE,
+    elements: data.elements,
+    appState: isObject(data.appState) ? data.appState : {},
+    files: isObject(data.files) ? data.files : {},
+  };
+}
+
+/** What Excalidraw starts from: the file's scene, shown in the app's theme (the file keeps its own theme). */
+export function initialScene(scene: DrawingScene, theme: "light" | "dark") {
+  return {
+    elements: scene.elements,
+    appState: { ...scene.appState, theme },
+    files: scene.files,
+    scrollToContent: true as const,
+  };
+}
+
+/**
+ * The scene to save, from the file's scene and what Excalidraw holds now.
+ * Deleted elements stay (Excalidraw keeps them for undo and collaboration
+ * data). The file's own appState is kept, so its theme stays the file's;
+ * only the background and grid come from Excalidraw.
+ */
+export function sceneForSave(
+  base: Pick<DrawingScene, "source" | "appState">,
+  current: { elements: readonly unknown[]; appState: Record<string, unknown>; files: Record<string, unknown> },
+): Record<string, unknown> {
+  return {
+    type: "excalidraw",
+    version: 2,
+    source: base.source,
+    elements: [...current.elements],
+    appState: {
+      ...base.appState,
+      viewBackgroundColor: current.appState.viewBackgroundColor,
+      gridSize: current.appState.gridSize ?? null,
+    },
+    files: current.files,
+  };
+}

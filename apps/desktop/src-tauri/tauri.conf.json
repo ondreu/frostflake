@@ -1,0 +1,24 @@
+{
+  "productName": "Frostflake",
+  "version": "0.1.0",
+  "identifier": "cz.frostflake.desktop",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{
+      "title": "Frostflake",
+      "width": 960,
+      "height": 700,
+      "minWidth": 550,
+      "minHeight": 480
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https: http:; media-src 'self' blob:; frame-src https: http:; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

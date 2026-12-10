@@ -1,0 +1,22 @@
+{
+  "description": "Frozen retrieval configuration for the sealed held-out v2 run. Chosen on rag_english_dev.json and rag_english_dev2.json only; do not change it after the held-out run starts.",
+  "local_models": ["bge-small-en-v1.5", "snowflake-arctic-embed-xs", "nomic-embed-text-v1.5", "embeddinggemma-300m"],
+  "chunks": ["line", "title"],
+  "fusions": ["rrf", "zscore:0.7"],
+  "reranker": "ms-marco-MiniLM-L-6-v2",
+  "threads": 1,
+  "constants": {
+    "bm25_k1": 1.2, "bm25_b": 0.75, "rrf_k": 60, "rank_depth": 20, "rerank_depth": 20,
+    "top_k": 3, "deep_k": 10, "cited_k": 5,
+    "title_template": "{title} > {heading} > ...: {line}",
+    "dense_weight_meaning": "fusion weight W is the dense share; BM25 gets 1 - W"
+  },
+  "abstention": "answer step with citations; no retrieval threshold",
+  "decision_rule": [
+    "Primary metric: MRR@10 on answerable queries, with Hit@3, distractor-above-evidence, and multi-passage completeness as secondary metrics.",
+    "Default candidate: the permissive model (snowflake-arctic-embed-xs or bge-small-en-v1.5) whose zscore:0.7 hybrid has the higher MRR@10, using the chunk template with the higher MRR@10 for that model.",
+    "Hybrid stays the default over dense alone unless dense is better with non-overlapping 95% intervals, because BM25 covers identifiers in real vaults.",
+    "nomic-embed-text-v1.5 replaces the permissive small model only if its interval does not overlap; EmbeddingGemma stays optional either way.",
+    "The reranker becomes the default only if it beats the default candidate with non-overlapping intervals; otherwise it remains optional."
+  ]
+}

@@ -1,0 +1,342 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createRoot } from "react-dom/client";
+import fixture from "../../../scripts/fixtures/web_fixture.json";
+import { Editor } from "../../../packages/ui/src/editor.tsx";
+import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
+import type { NoteHost } from "../../../packages/ui/src/host.ts";
+import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings.tsx";
+import { ServerAddDevice, ServerDevices, SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
+import { SyncPill } from "../../../packages/ui/src/shell.tsx";
+import { Welcome } from "../../../packages/ui/src/welcome.tsx";
+import "../../../packages/ui/src/tokens.css";
+import "../../../packages/ui/src/ui.css";
+import { browserHost } from "./browser-host.ts";
+import { loadCore } from "./core.ts";
+import { openStore, type NoteStore } from "./storage.ts";
+import { webVaultHost } from "./vault-host.ts";
+import { VaultList, type BrowserVault } from "./vaults.ts";
+import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type SyncSettings, type SyncStatus } from "./sync.ts";
+import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
+import { createStarter, type SyncStarter } from "./sync-start.ts";
+import { webSetupHost } from "./setup-host.ts";
+
+const SYNC_FIELDS: { name: "server" | "vault_id" | "device" | "token" | "key"; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
+  { name: "server", label: "Server address", hint: "The address of your sync server.", placeholder: "https://sync.example.com" },
+  { name: "vault_id", label: "Vault ID", hint: "From the server's add-device step." },
+  { name: "device", label: "Device name", hint: "How this browser appears to your other devices.", placeholder: "Browser" },
+  { name: "token", label: "Device token", hint: "From the server's add-device step.", secret: true },
+  { name: "key", label: "Vault key", hint: "The vault's 64-character key from one of your devices.", secret: true },
+];
+
+/** Why the settings cannot start sync, in words; null when they can. */
+function syncProblem(settings: SyncSettings): string | null {
+  const missing = SYNC_FIELDS.filter((field) => !settings[field.name].trim()).map((field) => field.label.toLowerCase());
+  if (missing.length) return `Enter the ${missing.join(", ")}.`;
+  if (!/^https?:\/\/\S+$/i.test(settings.server.trim())) return "The server address starts with https:// (or http:// on this computer).";
+  if (!/^[0-9a-f]{64}$/i.test(settings.key.trim())) return "The vault key is 64 characters, digits and the letters a to f.";
+  return null;
+}
+
+const SYNC_STATES: Record<SyncStatus["state"], string> = {
+  starting: "Starting…", syncing: "Syncing…", idle: "Up to date", retrying: "Offline, retrying", stopped: "Stopped",
+};
+
+/** The browser's one sync session, shared by the top-bar pill and Settings → Sync. */
+const syncStore = (() => {
+  let sync: WebSync | null = null;
+  let status: SyncStatus | null = null;
+  let problem: string | null = null;
+  const listeners = new Set<() => void>();
+  const emit = () => listeners.forEach((listener) => listener());
+  return {
+    get: () => status,
+    sync: () => sync,
+    problem: () => problem,
+    report(next: string | null) {
+      problem = next;
+      emit();
+    },
+    set(next: WebSync) {
+      if (sync && sync !== next) sync.stop();
+      sync = next;
+      problem = null;
+      next.subscribe(() => { status = next.current(); emit(); });
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+})();
+
+function useWebSync() {
+  return useSyncExternalStore(syncStore.subscribe, syncStore.get);
+}
+
+function useSyncProblem() {
+  return useSyncExternalStore(syncStore.subscribe, syncStore.problem);
+}
+
+function syncSummary(status: SyncStatus): string {
+  if (status.other_tab) return "Another tab is syncing this vault";
+  return SYNC_STATES[status.state] ?? status.state;
+}
+
+/** The top-bar pill: synced or not, and the error when there is one. */
+function WebSyncPill({ note, open, refreshFiles, conflicts }: {
+  note: { path: string } | undefined; open: (path: string) => Promise<void>; refreshFiles: () => void;
+  conflicts: ConflictStore;
+}) {
+  const status = useWebSync();
+  const copies = useConflicts(conflicts);
+  const seen = useRef<{ pulled: number; sequence: number } | null>(null);
+  const noteRef = useRef(note);
+  noteRef.current = note;
+  useEffect(() => {
+    if (!status) return;
+    const before = seen.current;
+    seen.current = { pulled: status.pulled, sequence: status.server_sequence };
+    // Pulled changes may add or remove files, or change the open note.
+    if (!before || before.sequence !== status.server_sequence) {
+      refreshFiles();
+      void conflicts.refresh();
+    }
+    if (before && status.pulled > before.pulled && noteRef.current) void open(noteRef.current.path);
+  }, [status, open, refreshFiles, conflicts]);
+  if (!status) return null;
+  const trouble = status.state === "retrying" || status.state === "stopped" || Boolean(status.last_error);
+  const tone = trouble || copies.length ? "trouble"
+    : status.other_tab || (status.state === "idle" && !status.pending) ? "ok" : "busy";
+  const label = copies.length && !trouble ? reviewLabel(copies.length) : syncSummary(status);
+  return <SyncPill tone={tone} label={label} detail={status.last_error || undefined} state={status.state} />;
+}
+
+/** Settings → Sync: a form, then the state in words. */
+/** Settings → Vault: which vault is open, where it is kept, and the way back to the list. */
+function VaultSettings({ vault, detail }: { vault: BrowserVault | null; detail: string }) {
+  return (
+    <section className="vault-settings-view" aria-label="Vault">
+      <h3>{vault?.name ?? "Browser vault"}</h3>
+      <p className="instruction">{detail}</p>
+      {vault && (
+        <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
+          Switch vault…
+        </button>
+      )}
+    </section>
+  );
+}
+
+function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePrefix, syncStart }: {
+  host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean;
+  refreshFiles: () => void;
+  /** The sync state's name, before the server's vault ID. */
+  statePrefix: string;
+  /** Starts (and reports a failure to start) the one sync session. */
+  syncStart: SyncStarter<WebSync>;
+}) {
+  const { close } = useSettings();
+  const [settings, setSettings] = useState<SyncSettings>({ server: "", vault_id: "", device: "Browser", token: "", key: "" });
+  const status = useWebSync();
+  const problem = useSyncProblem();
+  // The form waits for the saved settings: filling it in while they load
+  // would put the saved value under the caret and double what was typed.
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setLoaded(false);
+    void loadSyncConfig(statePrefix).then((saved) => {
+      if (!live) return;
+      if (saved) setSettings(saved);
+      setLoaded(true);
+    }, () => { if (live) setLoaded(true); });
+    return () => { live = false; };
+  }, [statePrefix]);
+  const [message, setMessage] = useState("");
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [devicesRefresh, setDevicesRefresh] = useState(0);
+  useEffect(() => {
+    setConfigured(loadSyncPublicConfig(statePrefix) !== null);
+  }, [statePrefix]);
+  async function startSaved() {
+    const sync = await syncStart.start();
+    if (!sync) return;
+    setConfigured(true);
+    setMessage("");
+  }
+  const setupHost = useMemo(() => webSetupHost(statePrefix, () => { void startSaved(); }), [statePrefix, syncStart]);
+  useEffect(() => {
+    if (!configured || syncStore.sync()) return;
+    let live = true;
+    void syncStart.start().then((sync) => { if (live && sync) setConfigured(true); });
+    return () => { live = false; };
+  }, [configured, syncStart]);
+  async function start() {
+    const trimmed = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.trim()])) as SyncSettings;
+    const problem = syncProblem(trimmed);
+    if (problem) {
+      setMessage(problem);
+      return;
+    }
+    try {
+      await saveSyncConfig(statePrefix, trimmed);
+      const sync = await syncStart.start();
+      if (!sync) {
+        setMessage(syncStart.problem() ?? "Sync could not start.");
+        return;
+      }
+      setConfigured(true);
+      setMessage("");
+    } catch (error) {
+      setMessage(`Sync could not start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return (
+    <div className="sync-settings-view">
+      {problem && <p className="sync-start-problem" role="alert">{problem}</p>}
+      {status || syncStore.sync() ? (
+        <>
+          <p className="sync-summary" role="status" data-state={status?.state ?? "starting"} data-pending={status?.pending ?? 0}>
+            {status ? syncSummary(status) : SYNC_STATES.starting}
+            {status?.last_error ? `: ${status.last_error}` : ""}
+          </p>
+          {status && (
+            <dl className="sync-details">
+              <dt>This device</dt><dd>{status.device}</dd>
+              <dt>Waiting to send</dt><dd>{status.pending}</dd>
+              <dt>Received</dt><dd>{status.pulled}</dd>
+              <dt>Sent</dt><dd>{status.pushed}</dd>
+            </dl>
+          )}
+          {configured && <ServerAddDevice host={setupHost} onAdded={() => setDevicesRefresh((value) => value + 1)} />}
+          {configured && <ServerDevices host={setupHost} refreshKey={devicesRefresh} />}
+        </>
+      ) : !loaded ? (
+        <p className="sync-summary" role="status">Loading sync settings…</p>
+      ) : (
+        <>
+        <SyncSetup host={setupHost} onStarted={() => { void startSaved(); }} />
+        <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
+          {SYNC_FIELDS.map((field) => (
+            <label key={field.name}>
+              {field.label}
+              <input type={field.secret ? "password" : field.name === "server" ? "url" : "text"} name={field.name}
+                autoComplete="off" spellCheck={false} placeholder={field.placeholder} value={settings[field.name]}
+                onChange={(event) => setSettings({ ...settings, [field.name]: event.currentTarget.value })} />
+              <small>{field.hint}</small>
+            </label>
+          ))}
+          <button type="submit">Start sync</button>
+        </form>
+        </>
+      )}
+      {message && <p role="alert">{message}</p>}
+      <ConflictReview host={host} store={conflicts} canWrite busy={busy}
+        open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
+    </div>
+  );
+}
+
+/** Synthetic data for trying the app; the notes appear in the file explorer. */
+function SampleData({ store, refresh, busy }: { store: NoteStore; refresh: () => void; busy: boolean }) {
+  const [status, setStatus] = useState("");
+  async function importFixture() {
+    try {
+      for (const [path, text] of Object.entries(fixture.files)) await store.put(path, new TextEncoder().encode(text));
+      refresh();
+      setStatus("Imported the synthetic fixture.");
+    } catch (error) {
+      setStatus(`The fixture could not be stored: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return (
+    <section className="notes" aria-labelledby="sample-heading">
+      <h2 id="sample-heading" className="cap">Sample notes</h2>
+      <button type="button" className="secondary" disabled={busy} onClick={() => void importFixture()}>
+        Import synthetic fixture
+      </button>
+      <p role="status">{status}</p>
+    </section>
+  );
+}
+
+const root = createRoot(document.getElementById("root")!);
+
+/** Shows the welcome screen, or the vault the address names. */
+async function start() {
+  const core = await loadCore();
+  const params = new URLSearchParams(location.search);
+  const vaults = new VaultList(localStorage);
+  // `?store=` opens the spike's store, for the automated checks.
+  const legacy = params.get("store");
+  const vault = legacy === null ? vaults.touch(params.get("vault") ?? "") : null;
+  if (legacy === null && !vault) {
+    root.render(
+      <SettingsProvider>
+        <Welcome host={webVaultHost(vaults, () => core.presets())} onOpened={() => {}} />
+      </SettingsProvider>,
+    );
+    return;
+  }
+  const { store, fallbackReason } = vault
+    ? await openStore(core, vault.store, vault.location)
+    : await openStore(core, legacy);
+  if (vault) document.title = `${vault.name} – Frostflake`;
+  const persisted = (await navigator.storage?.persisted?.()) ?? false;
+  const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
+  // The sidebar header carries the vault's name; where the notes are kept
+  // (and why, when the primary storage was unavailable) is a Settings detail.
+  const storageDetail = `Storage: ${name}${fallbackReason ? ` (fallback: ${fallbackReason})` : ""}. ` +
+    (persisted ? "The browser keeps this storage persistently." : "The browser may clear this storage under pressure.");
+  const vaultName = vault?.name ?? "Browser vault";
+  const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
+    { core, store, fallbackReason, persisted };
+  const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite());
+  const conflicts = conflictStore(() => host.listConflicts());
+  void conflicts.refresh();
+  Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });
+  Object.defineProperty(spike, "host", { value: host, enumerable: true });
+  const statePrefix = vault ? `${vault.id}-` : "vault-";
+  const syncStart = createStarter<SyncSettings, WebSync>({
+    load: () => loadSyncConfig(statePrefix),
+    current: () => syncStore.sync(),
+    create: (saved) => new WebSync(saved, workerRunner({
+      kind: store.kind === "memory" ? "opfs" : store.kind, vault: store.name, state: `${statePrefix}${saved.vault_id}`,
+      maxFileBytes: DEFAULT_MAX_FILE_BYTES, secrets: statePrefix,
+    }), rotationTiming(location.search)),
+    set: (sync) => syncStore.set(sync),
+    start: (sync) => sync.start(),
+    report: (problem) => syncStore.report(problem),
+  });
+  void syncStart.start();
+  root.render(
+    <Editor host={host} subtitle={vaultName}
+      sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
+      status={(context) => (
+        <WebSyncPill note={context.note} open={context.openPath} refreshFiles={context.refreshFiles}
+          conflicts={conflicts} />
+      )}
+      settings={(context) => [
+        { id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} detail={storageDetail} /> },
+        {
+          id: "sync", name: "Sync", icon: "sync",
+          render: () => <SyncSettingsView host={host} conflicts={conflicts}
+            open={(path) => void context.openPath(path)} busy={context.busy} refreshFiles={context.refreshFiles}
+            statePrefix={statePrefix} syncStart={syncStart} />,
+        },
+      ]} />,
+  );
+  // Test hooks for the automated checks; the UI above is the primary path.
+  Object.assign(window, { pkmSpike: spike });
+}
+
+try {
+  await start();
+} catch (error) {
+  root.render(
+    <main>
+      <h1>Frostflake</h1>
+      <p role="alert">This browser does not allow local note storage here. {String(error)}</p>
+    </main>,
+  );
+}
