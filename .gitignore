@@ -2,3 +2,4 @@
 __pycache__/
 apps/web/src/generated/
 /target-agents/
+test-results/
