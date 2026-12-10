@@ -99,6 +99,9 @@ const noCore: Core = {
   graph() {
     throw new Error("the sync worker does not build graphs");
   },
+  similarPairs() {
+    throw new Error("the sync worker does not build similar pairs");
+  },
   planTableCellEdit() {
     throw new Error("the sync worker does not edit notes");
   },
