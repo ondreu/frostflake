@@ -57,7 +57,7 @@ Why a settings file and not one note per type:
 notes). A vault without `.frostflake/types.json` has no object types; the app
 offers plain notes. Nothing here ever creates that file in a vault Frostflake
 did not create, so other people's vaults stay untouched. Settings writes it
-later; this task only reads it.
+later through `Vault::save_object_types` (validated, revision-checked, staged and synced, audited as `save_object_types`; `object_types_file` reads the raw text and revision).
 
 **Schema rules.** `name` is unique, non-empty, without `/`, control
 characters, or a leading/trailing space. `icon` is a short token such as

@@ -465,6 +465,45 @@ async fn object_types(
     .await
 }
 
+/// The raw `.frostflake/types.json` and its revision; both null when the
+/// vault has none.
+#[tauri::command]
+async fn object_types_file(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        vault
+            .object_types_file()
+            .map(|(source, revision)| serde_json::json!({"source": source, "revision": revision}))
+    })
+    .await
+}
+
+/// Validates and writes `.frostflake/types.json` through the shared core,
+/// only while the file is at `revision` (null: it must not exist).
+#[tauri::command]
+async fn save_object_types(
+    session: tauri::State<'_, Session>,
+    source: String,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let writable = session.allow_write;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .save_object_types(&source, revision.as_deref(), writable)
+            .map(|revision| serde_json::json!({"revision": revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// What `create_object` takes: the type's name, the title, and values for
 /// the type's declared properties as text.
 #[derive(serde::Deserialize)]
@@ -1721,6 +1760,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_daily_notes,
         note_types,
         object_types,
+        object_types_file,
+        save_object_types,
         create_object,
         note_blocks,
         offset,
