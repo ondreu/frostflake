@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ObjectType } from "../src/host.ts";
 import {
-  createdSentence, defaultFromText, defaultToText, emptyTypeForm, formFromType, initialInput, linkedFrom, startingInputs,
+  createdSentence, defaultFromText, defaultToText, emptyTypeForm, formFromType, initialInput, linkedFrom, startingInputs, startingTypeName,
   objectErrorMessage, precheckObject, precheckType, propertyValues, serializeTypes, typeFromForm, withType,
 } from "../src/objects-model.ts";
 
@@ -125,6 +125,17 @@ test("the New object dialog starts with the type's defaults, and with nothing wi
   assert.equal(inputs.roles, "a, b");
   assert.equal(inputs.company, "");
   assert.deepEqual(startingInputs(undefined), {});
+});
+
+test("the New object dialog picks its type once the types arrive, and keeps a chosen one", () => {
+  const company: ObjectType = { ...person, name: "Company" };
+  // Opened before the types were read: nothing to show yet.
+  assert.equal(startingTypeName([], "Person", ""), "");
+  // The types arrive: the requested type, else the first.
+  assert.equal(startingTypeName([company, person], "Person", ""), "Person");
+  assert.equal(startingTypeName([company, person], null, ""), "Company");
+  // A type the user chose stays when the types are read again.
+  assert.equal(startingTypeName([company, person], "Person", "Company"), "Company");
 });
 
 test("the base status gets its own sentence", () => {
