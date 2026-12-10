@@ -36,7 +36,8 @@ comes from the design, not from explanatory text everywhere:
   vault, never the other way round: it detects what is there (the daily notes
   folder and date format, templates, property names and types, task format,
   bases) and offers it as the choice, so turning a feature on is one
-  confirmation, not a configuration. Nothing is created or rewritten without the
+  confirmation, not a configuration. The vault is edited only after the user
+  confirms editing, in its own structure; nothing is created or rewritten without the
   user asking, a feature that cannot work with the vault says why in plain words,
   and the rest of the app keeps working.
 
@@ -45,7 +46,7 @@ comes from the design, not from explanatory text everywhere:
 | Kind | What the app adds |
 | --- | --- |
 | Frostflake vault (created by the app) | Inbox, Tasks, Daily, and object types, configured in Settings; their bases and templates are files in the vault. |
-| Other people's vaults (opened, Obsidian or plain Markdown) | Nothing is created or written for these views. The sidebar shows the vault's own bases (all of them, or those in a folder the user picks) instead of Inbox and object views. Tasks and Daily work only when the user turns them on and points them at the vault's conventions. |
+| Other people's vaults (opened, Obsidian or plain Markdown) | Opened read-only; editing starts after one confirmation, and from then on notes are edited in place following the vault's own structure, never ours (user decision, December 10). Features adapt as far as the vault allows: the file explorer and tags work as is; object types are detected from the vault's folders, templates and properties where possible, otherwise the app asks or skips them, and then the sidebar shows all of the vault's bases and New object creates a note from a template the user picks. Tasks and Daily are offered from the conventions the app detects (folder, date format, task format), turned on with one confirmation. |
 
 ## Desktop shell
 
