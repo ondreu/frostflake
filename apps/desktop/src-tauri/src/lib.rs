@@ -409,15 +409,7 @@ async fn daily_note(
     let writable = session.allow_write;
     let vault = Arc::clone(&session.vault);
     let settings = settings.unwrap_or_default();
-    let result = vault_task(move || {
-        vault.daily_note(
-            &date,
-            &settings,
-            None,
-            writable,
-        )
-    })
-    .await;
+    let result = vault_task(move || vault.daily_note(&date, &settings, None, writable)).await;
     if result.as_ref().is_ok_and(|receipt| receipt.created) {
         session.wrote();
     }
@@ -436,14 +428,8 @@ async fn list_daily_notes(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     let settings = settings.unwrap_or_default();
-    vault_task(move || {
-        vault.list_daily_notes(
-            &settings,
-            cursor.as_deref(),
-            limit.unwrap_or(100),
-        )
-    })
-    .await
+    vault_task(move || vault.list_daily_notes(&settings, cursor.as_deref(), limit.unwrap_or(100)))
+        .await
 }
 
 /// The vault's object types from `.frostflake/types.json`, the definitions
