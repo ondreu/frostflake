@@ -1300,3 +1300,5 @@ the first attempt's time. `create_object` and `capture` resolve `now` through
 identity input, so a resend two minutes later replays; type, title,
 properties, body, source, folder and tags are identity inputs, so a changed
 title still gives `idempotency_key_reuse`.
+| Windows pruning, Windows clippy, Android kit save | `5cd72f2` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; kit save not yet run on the emulator |
+| Object and capture replay, desktop crate fmt | `526c11e` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; Iris showed the late-resend test failing before the fix |
