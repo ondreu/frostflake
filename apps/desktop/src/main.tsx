@@ -10,6 +10,8 @@ import { appPlatform, closeVault, currentVault, mobileVaults, tauriVaults, type 
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
+import "../../../packages/ui/src/highlight.css";
+import "katex/dist/katex.min.css";
 
 const root = createRoot(document.getElementById("root")!);
 

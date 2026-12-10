@@ -7,7 +7,8 @@
 
 export type UnitKind =
   | "bom" | "frontmatter" | "blank" | "heading" | "paragraph" | "list_item" | "list_paragraph"
-  | "quote" | "table" | "fence" | "indented_code" | "html" | "rule" | "reference";
+  | "quote" | "table" | "fence" | "indented_code" | "html" | "rule" | "reference"
+  | "footnote_definition" | "math_block";
 
 export type Unit = {
   kind: UnitKind;
@@ -238,13 +239,78 @@ export type Inline =
   | { t: "tag"; tag: string; start: number; end: number }
   | { t: "field"; key: string; value: string; start: number; end: number }
   | { t: "comment"; text: string; start: number; end: number }
+  | { t: "footnote"; id: string; label: string; start: number; end: number }
+  | { t: "math"; tex: string; display: boolean; start: number; end: number }
   | { t: "br"; start: number; end: number };
 
 export type Cell = { start: number; end: number; inline: Inline[] };
 
-/** Links that may open: web and mail only. */
+/** Links that may be shown: web and mail only. */
 export function safeHref(href: string): string | null {
   return /^(https?:|mailto:)/i.test(href.trim()) ? href.trim() : null;
+}
+
+/** http(s) addresses safe to hand to the host's `openUrl`; everything else refused. */
+export function webHref(href: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(href.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username || url.password) return null;
+  return url.href;
+}
+
+/**
+ * Display numbers for list items. `raw[i]` is the marker exactly as typed in
+ * the note (`1.`, `5)`, `-`). Markdown allows `1.` on every line, so numbering
+ * follows the order and indent level here only: nothing writes the note back.
+ * A list paragraph continues its item; any other unit ends the list.
+ */
+export function displayMarkers(units: Unit[], raw: string[]): string[] {
+  const out: string[] = new Array(units.length).fill("");
+  type Counter = { next: number; suffix: string };
+  const counters = new Map<number, Counter>();
+  for (let i = 0; i < units.length; i += 1) {
+    const unit = units[i];
+    if (unit.kind !== "list_item") {
+      if (unit.kind !== "list_paragraph") counters.clear();
+      continue;
+    }
+    const marker = raw[i] ?? "";
+    if (!unit.ordered) {
+      counters.delete(unit.level);
+      out[i] = "•";
+      continue;
+    }
+    // An item at a shallower level closes the deeper lists.
+    for (const level of [...counters.keys()]) if (level > unit.level) counters.delete(level);
+    let counter = counters.get(unit.level);
+    if (!counter) {
+      const match = /^(\d+)([.)])/.exec(marker);
+      counter = { next: match ? Number(match[1]) : 1, suffix: match?.[2] ?? "." };
+      counters.set(unit.level, counter);
+    }
+    out[i] = `${counter.next}${counter.suffix}`;
+    counter.next += 1;
+  }
+  return out;
+}
+
+/** A `[^id]: body` footnote definition at the start of a unit. Display-only. */
+export function footnoteDefinition(text: string): { id: string; body: string } | null {
+  const match = /^\s*\[\^([^\]\s]+)\]:\s?/.exec(text);
+  return match ? { id: match[1], body: text.slice(match[0].length) } : null;
+}
+
+/** The tex of a `$$...$$` block, or null for inline math and ordinary text. */
+export function mathBlockOf(text: string): string | null {
+  const trimmed = text.trim();
+  return trimmed.length >= 5 && trimmed.startsWith("$$") && trimmed.endsWith("$$")
+    ? trimmed.slice(2, -2).trim()
+    : null;
 }
 
 /** The ISO date a link names (`2026-12-05`, or a path ending in one), else null. */

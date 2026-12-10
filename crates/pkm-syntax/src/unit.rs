@@ -90,6 +90,22 @@ pub enum Inline {
         start: usize,
         end: usize,
     },
+    /// `[^id]`: `id` is the note identifier as comrak exposes it, `label`
+    /// the visible label (usually the same). Byte-exact like every span.
+    Footnote {
+        id: String,
+        label: String,
+        start: usize,
+        end: usize,
+    },
+    /// `$tex$` (`display: false`) or `$$tex$$` (`display: true`); `tex` is
+    /// the content between the delimiters. Byte-exact like every span.
+    Math {
+        tex: String,
+        display: bool,
+        start: usize,
+        end: usize,
+    },
     Br {
         start: usize,
         end: usize,
@@ -180,6 +196,7 @@ fn is_token(kind: Kind) -> bool {
             | Kind::Embed
             | Kind::Tag
             | Kind::InlineField
+            | Kind::FootnoteReference
             | Kind::InlineMath
             | Kind::Comment
             | Kind::HtmlInline
@@ -297,7 +314,26 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
             start,
             end,
         }),
-        Kind::InlineMath | Kind::HtmlInline => push_text(out, raw, start, end),
+        Kind::FootnoteReference => match tree.detail(id) {
+            // Without a usable id there is nothing to link; keep the raw text.
+            Some(name) if !name.is_empty() => out.push(Inline::Footnote {
+                id: name.to_owned(),
+                label: footnote_label(raw, name),
+                start,
+                end,
+            }),
+            _ => push_text(out, raw, start, end),
+        },
+        Kind::InlineMath => match split_math(raw) {
+            Some((tex, display)) => out.push(Inline::Math {
+                tex,
+                display,
+                start,
+                end,
+            }),
+            None => push_text(out, raw, start, end),
+        },
+        Kind::HtmlInline => push_text(out, raw, start, end),
         _ => push_text(out, raw, start, end),
     }
 }
@@ -423,6 +459,34 @@ fn render_children(source: &str, tree: &Tree, id: NodeId, range: Range<usize>) -
         push_text(&mut out, &source[at..range.end], at, range.end);
     }
     out
+}
+
+/// The visible label of a footnote reference (`[^label]`), usually the same
+/// as the note identifier comrak exposes; falls back to it.
+fn footnote_label(raw: &str, id: &str) -> String {
+    raw.strip_prefix("[^")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .unwrap_or(id)
+        .to_owned()
+}
+
+/// The tex between the `$` delimiters: `$$tex$$` is display math, `$tex$`
+/// is inline. `None` when `raw` has no usable delimiters.
+fn split_math(raw: &str) -> Option<(String, bool)> {
+    if let Some(inner) = raw
+        .strip_prefix("$$")
+        .and_then(|rest| rest.strip_suffix("$$"))
+    {
+        let tex = inner.trim();
+        (!tex.is_empty()).then(|| (tex.to_owned(), true))
+    } else if raw.starts_with('$') && raw.ends_with('$') && raw.len() >= 2 {
+        let tex = raw[1..raw.len() - 1].trim();
+        (!tex.is_empty()).then(|| (tex.to_owned(), false))
+    } else {
+        None
+    }
 }
 
 fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
@@ -587,6 +651,8 @@ mod unit_tests {
                     | Inline::Tag { start, end, .. }
                     | Inline::Field { start, end, .. }
                     | Inline::Comment { start, end, .. }
+                    | Inline::Footnote { start, end, .. }
+                    | Inline::Math { start, end, .. }
                     | Inline::Br { start, end } => (*start, *end),
                 };
                 assert!(start < end && end <= source.len(), "{node:?}");
@@ -823,6 +889,63 @@ mod unit_tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn footnote_reference_and_inline_math_emit_display_variants() {
+        let source = "See ref[^1] and math $x^2$ here.\n\n[^1]: The note text.\n";
+        let tree = parse(source);
+        let data = unit_data(source, &tree, 0..source.len());
+        let footnote = data
+            .inline
+            .iter()
+            .find_map(|node| match node {
+                Inline::Footnote {
+                    id,
+                    label,
+                    start,
+                    end,
+                } => Some((id.clone(), label.clone(), *start, *end)),
+                _ => None,
+            })
+            .expect("a footnote variant for [^1]");
+        assert_eq!((footnote.0.as_str(), footnote.1.as_str()), ("1", "1"));
+        assert_eq!(&source[footnote.2..footnote.3], "[^1]");
+        let math = data
+            .inline
+            .iter()
+            .find_map(|node| match node {
+                Inline::Math {
+                    tex,
+                    display,
+                    start,
+                    end,
+                } => Some((tex.clone(), *display, *start, *end)),
+                _ => None,
+            })
+            .expect("a math variant for $x^2$");
+        assert_eq!((math.0.as_str(), math.1), ("x^2", false));
+        assert_eq!(&source[math.2..math.3], "$x^2$");
+        assert_eq!(
+            serde_json::to_value(Inline::Footnote {
+                id: "1".to_owned(),
+                label: "1".to_owned(),
+                start: 0,
+                end: 4,
+            })
+            .unwrap(),
+            serde_json::json!({"t": "footnote", "id": "1", "label": "1", "start": 0, "end": 4}),
+        );
+        assert_eq!(
+            serde_json::to_value(Inline::Math {
+                tex: "x^2".to_owned(),
+                display: false,
+                start: 0,
+                end: 5,
+            })
+            .unwrap(),
+            serde_json::json!({"t": "math", "tex": "x^2", "display": false, "start": 0, "end": 5}),
+        );
     }
 
     #[test]

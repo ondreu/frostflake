@@ -10,6 +10,8 @@ import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
+import "../../../packages/ui/src/highlight.css";
+import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
 import { loadCore, type Core } from "./core.ts";
 import { COPY, ServerSession, type ServerState } from "./server-session.ts";

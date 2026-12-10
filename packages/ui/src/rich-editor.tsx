@@ -1,15 +1,16 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
-import { Plugin, Selection, TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
-import type { EditorView } from "@tiptap/pm/view";
+import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
 import { PropertiesCard } from "./properties";
-import { findUnit, lineEnding, safeHref, visible, type Inline, type Patch, type Unit } from "./units";
+import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, visible, webHref, type Inline, type Patch, type Unit } from "./units";
 import { useSettings } from "./settings";
+import { highlightTokens } from "./highlight";
 import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, enterBreak, fenceBody,
@@ -66,7 +67,9 @@ type Env = {
 
 const SAVE_AFTER_MS = 700;
 const TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item", "quote"]);
-const BLOCK_KINDS = new Set(["fence", "indented_code", "html", "reference", "rule"]);
+const BLOCK_KINDS = new Set([
+  "fence", "indented_code", "html", "reference", "rule", "footnote_definition", "math_block",
+]);
 const PENDING_ATTRS = { kind: "paragraph", level: 0, hash: "", checked: null, marker: "", ordered: false };
 const PROPERTY_ERRORS: Record<string, string> = {
   invalid_frontmatter: "The properties can't be read, so nothing was changed. Fix them in the Source view.",
@@ -78,6 +81,7 @@ const CONFLICT_TASK = "The note changed elsewhere. The latest version is shown; 
 const CONFLICT_CELL = "The note changed elsewhere. The latest version is shown; change the cell again if it still applies.";
 const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is shown; try the table change again if it still applies.";
 const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
+const highlightKey = new PluginKey<DecorationSet>("frostflakeHighlight");
 const CHANGED_ELSEWHERE = "This part of the note changed elsewhere. The latest version is shown; your text is below.";
 const RECOVERY = "Review the saved recovery versions before editing again.";
 
@@ -249,7 +253,8 @@ class TextUnitView implements NodeView {
       this.box.disabled = !this.ctl.env.canWrite;
       this.box.setAttribute("aria-label", checked ? "Done; reopen the task" : "Mark the task done");
     }
-    if (this.marker) this.marker.textContent = attrs.ordered ? String(attrs.marker) : "•";
+    if (this.marker) this.marker.textContent = attrs.ordered
+      ? String(attrs.displayMarker || attrs.marker || "1.") : "•";
     if (this.textSpan) this.textSpan.className = checked ? "u-text done" : "u-text";
   }
 
@@ -427,10 +432,24 @@ class NoteController {
         handleDOMEvents: {
           pointerdown: () => { this.rejectedNotice = false; return false; },
           keyup: () => { this.rejectedNotice = false; return false; },
+          click: (_view, event) => {
+            // #14: a web link opens outside the app; other schemes are refused.
+            if (!(event.target instanceof Element)) return false;
+            const anchor = event.target.closest("a[href]");
+            if (!anchor) return false;
+            const href = webHref(anchor.getAttribute("href") ?? "");
+            if (!href) return false;
+            event.preventDefault();
+            void this.env.host.openUrl(href);
+            return true;
+          },
         },
       },
       onUpdate: ({ transaction }) => {
-        if (!transaction.getMeta("frostflake")) this.scheduleSave();
+        if (!transaction.getMeta("frostflake")) {
+          this.scheduleSave();
+          this.paintHighlight();
+        }
         this.updateMenu();
       },
       onSelectionUpdate: () => { this.updateMenu(); },
@@ -460,6 +479,7 @@ class NoteController {
           hash: { default: "", rendered: false },
           checked: { default: null, rendered: false },
           marker: { default: "", rendered: false },
+          displayMarker: { default: "", rendered: false },
           ordered: { default: false, rendered: false },
         };
       },
@@ -530,7 +550,23 @@ class NoteController {
         return [ctl.guard()];
       },
     });
-    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard];
+    // #18: token colours are decorations, so the editable code text and its
+    // byte ranges are never changed by highlighting.
+    const highlight = Extension.create({
+      name: "frostflakeHighlight",
+      addProseMirrorPlugins() {
+        return [new Plugin<DecorationSet>({
+          key: highlightKey,
+          state: {
+            init: () => DecorationSet.empty,
+            apply: (tr, set) => (tr.getMeta(highlightKey) as DecorationSet | undefined)
+              ?? set.map(tr.mapping, tr.doc),
+          },
+          props: { decorations: (state) => highlightKey.getState(state) ?? DecorationSet.empty },
+        })];
+      },
+    });
+    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight];
   }
 
   /** Rejects every user change that is not a plain inline edit inside one text or code unit. */
@@ -625,11 +661,47 @@ class NoteController {
     return this.entries[index]?.unit ?? null;
   }
 
+  private highlightGeneration = 0;
+
+  /** #18: colours code tokens as decorations; the editable text and bytes stay as they are. */
+  private paintHighlight(): void {
+    const generation = ++this.highlightGeneration;
+    const jobs: Promise<Decoration[]>[] = [];
+    this.editor.state.doc.forEach((node, offset) => {
+      if (node.type.name !== "codeUnit") return;
+      const lang = String(node.attrs.info ?? "").split(/\s+/)[0] ?? "";
+      jobs.push(highlightTokens(node.textContent, lang).then((tokens) => tokens.map((token) =>
+        Decoration.inline(offset + 1 + token.from, offset + 1 + token.to, { class: token.className }))));
+    });
+    const before = highlightKey.getState(this.editor.state);
+    if (jobs.length === 0 && (!before || before.find().length === 0)) return;
+    void Promise.all(jobs).then((groups) => {
+      if (generation !== this.highlightGeneration || this.editor.isDestroyed) return;
+      const { view } = this.editor;
+      const set = DecorationSet.create(view.state.doc, groups.flat());
+      view.dispatch(view.state.tr.setMeta(highlightKey, set)
+        .setMeta("frostflake", "highlight").setMeta("addToHistory", false));
+    });
+  }
+
   // ---- Building nodes and syncing the document -----------------------------
 
-  private build(unit: Unit, bytes: Uint8Array): { node: PMNode; entry: Entry } | null {
+  private build(unit: Unit, bytes: Uint8Array, displayMarker = ""): { node: PMNode; entry: Entry } | null {
     const schema = this.editor.schema;
     if (unit.kind === "bom" || unit.kind === "blank" || unit.kind === "frontmatter") return null;
+    // #26/#27: definitions and $$ blocks are read-only rendered atoms. Their
+    // bytes stay in the note; only the view changes.
+    if (unit.kind === "paragraph") {
+      const shownText = visibleOf(bytes, unit.start, unit.end);
+      const kind = mathBlockOf(shownText) !== null ? "math_block"
+        : footnoteDefinition(shownText) ? "footnote_definition" : null;
+      if (kind) {
+        return {
+          node: schema.nodes.atomUnit.create({ kind, hash: unit.hash }),
+          entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
+        };
+      }
+    }
     if (TEXT_KINDS.has(unit.kind)) {
       const built = buildUnit(bytes, unit);
       const marker = unit.kind === "list_item"
@@ -641,6 +713,7 @@ class NoteController {
         hash: unit.hash,
         checked: unit.task?.checked ?? null,
         marker,
+        displayMarker,
         ordered: unit.ordered,
       }, this.contentNodes(built.pieces));
       return {
@@ -733,6 +806,12 @@ class NoteController {
     this.generation += 1;
     const { editor } = this;
     const bytes = encoder.encode(snapshot.source);
+    // #12: numbering is display-only. Compute it over the whole note; the
+    // bytes keep the `1.` the user typed on every line.
+    const rawMarkers = units.map((unit) => unit.kind === "list_item"
+      ? /^\s*(\d+[.)]|[-*+])/.exec(visibleOf(bytes, unit.start, unit.content_start))?.[1] ?? "-"
+      : "");
+    const markers = displayMarkers(units, rawMarkers);
     const oldDoc = editor.state.doc;
     const oldNodes: PMNode[] = [];
     oldDoc.forEach((node) => { oldNodes.push(node); });
@@ -772,10 +851,13 @@ class NoteController {
       const keep = kept.get(u);
       if (keep) {
         keep.entry.unit = unit;
+        if (keep.node.type.name === "textUnit" && String(keep.node.attrs.displayMarker ?? "") !== markers[u]) {
+          keep.node = keep.node.type.create({ ...keep.node.attrs, displayMarker: markers[u] }, keep.node.content);
+        }
         slots.push({ node: keep.node, entry: keep.entry, first: u, last: keep.last, pendings: [] });
         return;
       }
-      const made = this.build(unit, bytes);
+      const made = this.build(unit, bytes, markers[u]);
       if (made) slots.push({ node: made.node, entry: made.entry, first: u, last: u, pendings: [] });
     });
 
@@ -847,6 +929,7 @@ class NoteController {
       editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
     }
     this.env.changed();
+    this.paintHighlight();
   }
 
   /** The byte under the cursor of a node that is about to be replaced, moved with its unit. */

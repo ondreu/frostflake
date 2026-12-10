@@ -1,0 +1,27 @@
+:root {
+  --code-keyword: var(--accent-ink);
+  --code-string: var(--green);
+  --code-comment: var(--muted);
+  --code-number: var(--sand);
+  --code-function: var(--slate);
+  --code-attr: var(--moss);
+  --code-tag: var(--clay);
+}
+
+:root[data-theme="dark"] {
+  --code-keyword: var(--accent-ink);
+  --code-string: var(--green);
+  --code-comment: var(--muted);
+  --code-number: var(--sand);
+  --code-function: var(--slate);
+  --code-attr: var(--moss);
+  --code-tag: var(--clay);
+}
+
+.u-code .hljs-keyword, .u-code .hljs-built_in { color: var(--code-keyword); }
+.u-code .hljs-string, .u-code .hljs-regexp, .u-code .hljs-symbol { color: var(--code-string); }
+.u-code .hljs-comment, .u-code .hljs-quote, .u-code .hljs-doctag { color: var(--code-comment); font-style: italic; }
+.u-code .hljs-number, .u-code .hljs-literal { color: var(--code-number); }
+.u-code .hljs-title, .u-code .hljs-title\.function_, .u-code .hljs-function { color: var(--code-function); }
+.u-code .hljs-attr, .u-code .hljs-attribute, .u-code .hljs-variable, .u-code .hljs-params { color: var(--code-attr); }
+.u-code .hljs-tag, .u-code .hljs-name, .u-code .hljs-selector-tag { color: var(--code-tag); }

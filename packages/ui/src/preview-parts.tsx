@@ -7,9 +7,11 @@ import { AttachmentImage } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
 import type { FileKind, NoteHost, Unit } from "./host";
 import type { TableOp } from "./edit-map";
-import { dateLink, relativeDate, safeHref, sliceBytes, type Cell, type Inline } from "./units";
+import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
 import { fenceKind } from "./fence-info";
 import { sanitizeHtmlBlock } from "./sanitized-html";
+import { highlightedParts, highlightTokens, type HighlightToken } from "./highlight";
+import { MathSpan } from "./math";
 import { markdownImageEmbed, safeWebUrl, iframeEmbed } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
 import { DrawingEmbed } from "./drawing-embed";
@@ -129,10 +131,12 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
     }
     // Off: the link opens the address in a new tab, and the image is never fetched.
     const href = safeHref(src);
+    const web = webHref(src);
     return (
       <span className="att-remote">
         {size.alt}
-        {href && <>{" "}<a href={href} target="_blank" rel="noreferrer noopener">{size.alt || href}</a></>}
+        {href && <>{" "}<a href={href} target="_blank" rel="noreferrer noopener"
+          onClick={web ? (event) => { event.preventDefault(); void host.openUrl(web); } : undefined}>{size.alt || href}</a></>}
       </span>
     );
   }
@@ -364,6 +368,54 @@ export function FullScreenTable({ head, rows, align, render, tools }: {
   );
 }
 
+/** #26: a reference links down to its definition; the definition links back. */
+function FootnoteRef({ id, label }: { id: string; label: string }): ReactNode {
+  return (
+    <sup className="footnote-ref" data-footnote-ref={id}>
+      <a href={`#fn-${id}`} aria-label={`Footnote ${label}`}
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById(`fn-${id}`)?.scrollIntoView();
+        }}>{label}</a>
+    </sup>
+  );
+}
+
+function FootnoteDef({ id, body }: { id: string; body: string }): ReactNode {
+  return (
+    <div className="footnote-def" id={`fn-${id}`}>
+      <span className="footnote-label">[^{id}]:</span> {body}{" "}
+      <a href={`#fnref-${id}`} className="footnote-backref" aria-label="Back to the footnote reference"
+        onClick={(event) => {
+          event.preventDefault();
+          const escaped = typeof CSS !== "undefined" ? CSS.escape(id) : id;
+          document.querySelector(`[data-footnote-ref="${escaped}"]`)?.scrollIntoView();
+        }}>↩</a>
+    </div>
+  );
+}
+
+/** #18: highlighted code, loaded lazily; the source text is never changed. */
+function CodeBlock({ code, info }: { code: string; info: string }): ReactNode {
+  const lang = (info.split(/\s+/)[0] ?? "").replace(/^\./, "");
+  const [tokens, setTokens] = useState<HighlightToken[]>([]);
+  useEffect(() => {
+    let live = true;
+    setTokens([]);
+    void highlightTokens(code, lang).then((next) => { if (live) setTokens(next); });
+    return () => { live = false; };
+  }, [code, lang]);
+  const parts = highlightedParts(code, tokens);
+  return (
+    <figure className="u-code">
+      {info && <figcaption>{info}</figcaption>}
+      <pre><code>{parts.map((part, i) => part.className
+        ? <span key={i} className={part.className}>{part.text}</span>
+        : part.text)}</code></pre>
+    </figure>
+  );
+}
+
 /** One inline atom (wikilink, embed, image, tag, field, comment, br) exactly as InlineView renders it. */
 export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext }): ReactNode {
   switch (node.t) {
@@ -396,6 +448,8 @@ export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext 
       <MarkdownImage host={ctx.host} from={ctx.notePath} src={node.src} alt={node.alt}
         open={ctx.openPath} loadRemote={ctx.settings.loadRemote} />
     );
+    case "footnote": return <FootnoteRef id={node.id} label={node.label || node.id} />;
+    case "math": return <MathSpan tex={node.tex} display={node.display} />;
     default: return null;
   }
 }
@@ -412,8 +466,11 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
       case "mark": return <mark key={index}><InlineView nodes={node.children} ctx={ctx} /></mark>;
       case "link": {
         const href = safeHref(node.href);
+        const web = webHref(node.href);
         return href
-          ? <a key={index} href={href} target="_blank" rel="noreferrer noopener"><InlineView nodes={node.children} ctx={ctx} /></a>
+          ? <a key={index} href={href} target="_blank" rel="noreferrer noopener"
+              onClick={web ? (event) => { event.preventDefault(); void ctx.host.openUrl(web); } : undefined}>
+              <InlineView nodes={node.children} ctx={ctx} /></a>
           : <span key={index} className="link-local" title={node.href}><InlineView nodes={node.children} ctx={ctx} /></span>;
       }
       case "br":
@@ -423,6 +480,8 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
       case "wikilink":
       case "embed":
       case "image":
+      case "footnote":
+      case "math":
         return <InlineAtomView key={index} node={node} ctx={ctx} />;
     }
   });
@@ -558,15 +617,20 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
           : <figure className="u-code"><figcaption>base</figcaption>
             <p className="diagram-note">Name a .base file inside the fence.</p></figure>;
       }
-      return (
-        <figure className="u-code">
-          {info && <figcaption>{info}</figcaption>}
-          <pre><code>{code}</code></pre>
-        </figure>
-      );
+      return <CodeBlock code={code} info={info} />;
     }
     case "indented_code":
-      return <figure className="u-code"><pre><code>{content.replace(/^( {4}|\t)/gm, "")}</code></pre></figure>;
+      return <CodeBlock code={content.replace(/^( {4}|\t)/gm, "")} info="" />;
+    case "footnote_definition": {
+      const definition = footnoteDefinition(content);
+      return definition
+        ? <FootnoteDef id={definition.id} body={definition.body} />
+        : <pre className="u-raw">{content}</pre>;
+    }
+    case "math_block": {
+      const tex = mathBlockOf(content);
+      return tex === null ? <pre className="u-raw">{content}</pre> : <MathSpan tex={tex} display />;
+    }
     case "rule":
       return <hr />;
     case "html": {

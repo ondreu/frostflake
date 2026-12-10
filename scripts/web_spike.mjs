@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [] };
 
 // Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
 // Each file is written as exact bytes and checked again after it was viewed.
@@ -2604,6 +2604,85 @@ async function taskSettings(kind, url) {
     assert.ok(tasks.some((task) => task.text === "Call Ada daily"), JSON.stringify(tasks));
     assert.ok(!tasks.some((task) => task.text === "Ordinary checkbox"), JSON.stringify(tasks));
     assert.deepEqual(page.errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+// #12, #14, #26, #27, #18: the shared renderer in the browser. Each note is
+// opened in Preview with its exact bytes, the rendered DOM is asserted, and
+// the stored bytes are checked again after viewing (all display-only).
+const RENDER_PATH = "Inbox/Render checks.md";
+
+async function renderNote(page, source) {
+  await putExternal(page, RENDER_PATH, encode(source));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, RENDER_PATH, "preview");
+  const unchanged = async () => assert.deepEqual((await exportStore(page))[RENDER_PATH], encode(source));
+  await unchanged();
+  return unchanged;
+}
+
+async function rendering(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext();
+    const page = await openPage(context, url, kind);
+
+    // #12: 1. on every line numbers 1..3, a list from 5 continues, nested
+    // lists have their own counters. The note keeps the typed `1.`s.
+    let unchanged = await renderNote(page, "1. one\n1. two\n1. three\n\n"
+      + "5. five\n1. six\n1. seven\n\n1. parent\n    1. child one\n    1. child two\n1. parent two\n");
+    assert.deepEqual(await page.locator('.preview [data-unit="list_item"] .u-marker').allTextContents(),
+      ["1.", "2.", "3.", "5.", "6.", "7.", "1.", "1.", "2.", "2."]);
+    await unchanged();
+
+    // #14: a web link opens through the host; other schemes are refused.
+    unchanged = await renderNote(page, "[web](https://example.org/path?q=1)\n\n"
+      + "[unsafe](javascript:alert(1))\n\n[mail](mailto:a@b.c)\n");
+    await page.evaluate(() => {
+      window.__opened = null;
+      window.open = (address, target, features) => {
+        window.__opened = { address, target, features };
+        return null;
+      };
+    });
+    await page.locator('.preview a[href="https://example.org/path?q=1"]').click();
+    assert.deepEqual(await page.evaluate(() => window.__opened),
+      { address: "https://example.org/path?q=1", target: "_blank", features: "noopener,noreferrer" });
+    assert.equal(await page.locator(".preview .link-local").count(), 1, "unsafe scheme is not an anchor");
+    await page.locator('.preview a[href="mailto:a@b.c"]').click();
+    assert.deepEqual(await page.evaluate(() => window.__opened),
+      { address: "https://example.org/path?q=1", target: "_blank", features: "noopener,noreferrer" },
+      "mailto is refused by openUrl");
+    await unchanged();
+
+    // #26: references and a definition, with a working back-link.
+    unchanged = await renderNote(page, "A note[^1] and another[^1].\n\n[^1]: The footnote body.\n");
+    await page.locator(".preview .footnote-ref").first().waitFor();
+    assert.equal(await page.locator(".preview .footnote-ref").count(), 2);
+    assert.equal(await page.locator(".preview .footnote-def").count(), 1);
+    assert.match(await page.locator(".preview .footnote-def").textContent(), /The footnote body\./);
+    assert.equal(await page.locator(".preview .footnote-ref a").first().getAttribute("href"), "#fn-1");
+    assert.equal(await page.locator(".preview .footnote-backref").getAttribute("href"), "#fnref-1");
+    await unchanged();
+
+    // #27: inline and display math are rendered locally (no CDN request).
+    unchanged = await renderNote(page, "Inline $x^2$ here.\n\n$$x + y$$\n");
+    await page.locator(".preview .u-math-inline .katex").waitFor();
+    await page.locator(".preview .u-math-display .katex-display").waitFor();
+    await unchanged();
+
+    // #18: fenced code is tokenised; the code text itself stays the same.
+    unchanged = await renderNote(page, "```js\nconst answer = 42; // comment\n```\n");
+    await page.locator(".preview .u-code .hljs-keyword").first().waitFor();
+    assert.equal(await page.locator(".preview .u-code .hljs-keyword").first().textContent(), "const");
+    assert.equal((await page.locator(".preview .u-code code").textContent()).trim(), "const answer = 42; // comment");
+    await unchanged();
+
+    assert.deepEqual(page.errors, []);
+    report.rendering.push({ store: page.store.kind, lists: true, links: true, footnotes: true, math: true, highlight: true });
     await context.close();
   } finally {
     await browser.close();
@@ -2617,12 +2696,14 @@ try {
   const only = process.env.WEB_SPIKE_ONLY;
   for (const kind of ["opfs", "indexeddb"]) {
     if (only === "objects") { await objects(kind, url); continue; }
+    if (only === "rendering") { await rendering(kind, url); continue; }
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
     await taskSettings(kind, url);
     await objects(kind, url);
+    await rendering(kind, url);
   }
   const browser = await browserType.launch();
   report.browser_version = browser.version();

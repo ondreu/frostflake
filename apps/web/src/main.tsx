@@ -11,6 +11,8 @@ import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { Welcome } from "../../../packages/ui/src/welcome.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
+import "../../../packages/ui/src/highlight.css";
+import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
 import { loadCore } from "./core.ts";
 import { openStore, type NoteStore } from "./storage.ts";
