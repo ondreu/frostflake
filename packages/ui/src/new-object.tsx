@@ -108,7 +108,10 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
   const [typeName, setTypeName] = useState(() => types.find((type) => type.name === initialType)?.name ?? types[0]?.name ?? "");
   const type = types.find((candidate) => candidate.name === typeName);
   const [title, setTitle] = useState("");
-  const [inputs, setInputs] = useState<Record<string, string | boolean>>({});
+  // Each type starts with its own defaults, set with the type so no frame shows empty values.
+  const defaults = (next: ObjectType | undefined) =>
+    Object.fromEntries((next?.properties ?? []).map((property) => [property.key, initialInput(property)]));
+  const [inputs, setInputs] = useState<Record<string, string | boolean>>(() => defaults(type));
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [paths, setPaths] = useState<string[] | null>(null);
@@ -123,12 +126,6 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
     void host.listPaths().then((next) => { if (live) setPaths(next); }, () => {});
     return () => { live = false; };
   }, [host]);
-  // A new type starts with its own defaults.
-  useEffect(() => {
-    if (!type) return;
-    setInputs(Object.fromEntries(type.properties.map((property) => [property.key, initialInput(property)])));
-    setProblem("");
-  }, [typeName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function create() {
     if (!type || !host.createObject || busy) return;
@@ -157,7 +154,12 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
         </header>
         <div className="new-object-fields">
           <label>Type
-            <select value={typeName} onChange={(event) => setTypeName(event.currentTarget.value)}>
+            <select value={typeName} onChange={(event) => {
+              const next = event.currentTarget.value;
+              setTypeName(next);
+              setInputs(defaults(types.find((candidate) => candidate.name === next)));
+              setProblem("");
+            }}>
               {types.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
             </select>
           </label>

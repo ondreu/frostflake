@@ -1720,8 +1720,19 @@ async function objects(kind, url) {
     await page.locator('nav[aria-label="Files"]').waitFor();
 
     // New object from the sidebar: the type's properties, the created note's bytes, and the base.
+    // The dialog's first frame already shows the type's defaults (CI once read
+    // the checkbox before an effect had filled them in).
+    await page.evaluate(() => {
+      window.__firstActive = undefined;
+      const observer = new MutationObserver(() => {
+        const box = document.querySelector("dialog.new-object input[type=checkbox]");
+        if (box && window.__firstActive === undefined) { window.__firstActive = box.checked; observer.disconnect(); }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
     await page.getByRole("button", { name: "New object", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New object" });
+    assert.equal(await page.evaluate(() => window.__firstActive), true, "the first frame shows the default");
     assert.equal(await dialog.getByLabel("Type").inputValue(), "Person");
     assert.equal(await dialog.getByLabel("active", { exact: true }).isChecked(), true, "the type's default");
     await dialog.getByRole("button", { name: "Create" }).click();
