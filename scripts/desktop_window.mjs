@@ -220,6 +220,9 @@ try {
     await window.until("return document.body.innerText.toLowerCase().includes(arguments[0].toLowerCase())", text);
   }
 
+  // The explorer mode is kept in the app's storage between runs (the Objects
+  // check below leaves Objects); start on Files whatever an earlier run chose.
+  await window.click(await window.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
   // The file explorer lists the vault's folders from the core's listing.
   await window.until(`return [...document.querySelectorAll('nav[aria-label="Files"] button')]
     .some((button) => button.title === 'Daily' && button.getAttribute('aria-expanded') !== null)`);
@@ -651,6 +654,8 @@ try {
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
   await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='Person.base']"));
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
+  // Leave the explorer on Files, as a fresh install starts.
+  await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
   console.log(JSON.stringify({
     objects: { type: personType.name, note: ada, base: "Person.base" },
     moved_link_updates: planned,

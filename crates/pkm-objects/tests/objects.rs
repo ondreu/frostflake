@@ -355,8 +355,16 @@ fn caller_values_are_written_by_the_kind_of_their_property() {
     odd.insert("active".to_owned(), "maybe".to_owned());
     odd.insert("rating".to_owned(), "many".to_owned());
     let planned = plan(&set, "Person", "Ada", PERSON_TEMPLATE, &odd).unwrap();
-    assert!(planned.source.contains("active: maybe\n"), "{}", planned.source);
-    assert!(planned.source.contains("rating: many\n"), "{}", planned.source);
+    assert!(
+        planned.source.contains("active: maybe\n"),
+        "{}",
+        planned.source
+    );
+    assert!(
+        planned.source.contains("rating: many\n"),
+        "{}",
+        planned.source
+    );
 }
 
 #[test]
