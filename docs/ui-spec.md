@@ -50,6 +50,10 @@ tabs), context, and the agent dock under the context panel.
   inline code; H2, H3, quote; list, task, task query; link, table, image,
   Mermaid diagram; undo, redo; full screen; more.
 - **Table "Grid" button** opens the table in the full-screen grid.
+- **Version history** (user request, December 10). A note's earlier versions
+  on every device: a list with time and device, a compare view, and restore
+  as a new version. It reads the versions sync already keeps (the server keeps
+  every version; the mesh keeps append-only logs), not git.
 - **Markdown as you type** (user, December 10). Markdown typed in the rich
   editor becomes structure: `### ` makes a level-3 heading, and `- `, `1. `,
   `> `, `- [ ] `, and a code fence work the same way. The bytes are what
@@ -237,6 +241,7 @@ One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
 7. Agent chat over MCP.
 8. Slash menu and @ menu in the rich editor (after the Tiptap slice merges).
 9. Excalidraw drawings compatible with the Obsidian Excalidraw plugin (later).
+10. Version history per note, from the versions sync keeps.
 
 ## Fidelity backlog
 
