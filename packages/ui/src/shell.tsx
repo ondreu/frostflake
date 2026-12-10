@@ -45,6 +45,8 @@ export type ShellProps = {
   mobileMenu?: MobileMenuItem[];
   /** The phone note screen's status line. */
   mobileStatus?: string;
+  /** A floating action on the phone's Home (New object). */
+  mobileFab?: ReactNode;
   /** Settings sections the app adds (Sync, ...). */
   settingsSections?: SettingsSection[];
   /** Renders nothing visible; mounted inside the settings provider so it can read the settings (counts for the dock). */
@@ -71,7 +73,7 @@ export function Shell(props: ShellProps) {
         <MobileShell title={props.mobileTitle ?? "Frostflake"} docPath={props.mobileDocPath}
           sidebar={props.sidebar} topRight={props.topRight}
           panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
-          status={props.mobileStatus}>
+          status={props.mobileStatus} fab={props.mobileFab}>
           {props.children}
         </MobileShell>
       ) : <Frame {...props} />}

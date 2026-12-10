@@ -594,7 +594,7 @@ fn assemble(
         }
         let from_caller = caller
             .get(&property.key)
-            .map(|value| Json::String(value.clone()));
+            .map(|value| caller_value(property.kind, value));
         match from_caller.as_ref().or(property.default.as_ref()) {
             Some(value) => written.push_str(&yaml_line(&property.key, value, eol)),
             None => written.push_str(&empty_line(&property.key, property.kind, eol)),
@@ -676,6 +676,41 @@ fn frontmatter_keys(frontmatter: &str) -> Result<BTreeSet<String>, ObjectError> 
         Some(_) => Err(ObjectError::InvalidTemplate(
             "the template's frontmatter is not a set of keys".into(),
         )),
+    }
+}
+
+/// A caller's text as the value of its property's kind: `true` or `false`
+/// for a checkbox, a number, a comma-separated list. Text that is not a value
+/// of the kind stays text, so the note shows what was typed.
+fn caller_value(kind: PropertyKind, text: &str) -> Json {
+    let trimmed = text.trim();
+    match kind {
+        PropertyKind::Checkbox => match trimmed {
+            "true" => Json::Bool(true),
+            "false" => Json::Bool(false),
+            _ => Json::String(text.to_owned()),
+        },
+        PropertyKind::Number => trimmed
+            .parse::<i64>()
+            .map(Json::from)
+            .ok()
+            .or_else(|| {
+                trimmed
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Json::Number)
+            })
+            .unwrap_or_else(|| Json::String(text.to_owned())),
+        PropertyKind::List => Json::Array(
+            trimmed
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(|item| Json::String(item.to_owned()))
+                .collect(),
+        ),
+        _ => Json::String(text.to_owned()),
     }
 }
 

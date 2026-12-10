@@ -30,9 +30,19 @@ const paths = {
   check: "M5 12.5l4.5 4.5L19 7.5",
   dots: "M5 12h.01 M12 12h.01 M19 12h.01",
   refresh: "M20 11a8 8 0 0 0-14.3-4.9L4 8 M4 4v4h4 M4 13a8 8 0 0 0 14.3 4.9L20 16 M20 20v-4h-4",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0",
+  objects: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M15.5 13l4.5 3.5-4.5 3.5-4.5-3.5z",
 } as const;
 
 export type IconName = keyof typeof paths;
+
+/** Every icon name, for pickers. */
+export const ICON_NAMES = Object.keys(paths) as IconName[];
+
+/** The icon a type names by token, or a plain file icon for an unknown token. */
+export function iconFor(token: string): IconName {
+  return (ICON_NAMES as string[]).includes(token) ? (token as IconName) : "file";
+}
 
 export function Icon({ name, className }: { name: IconName; className?: string }) {
   return (

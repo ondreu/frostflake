@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [] };
 
 class Mcp {
   constructor(vault) {
@@ -135,6 +135,7 @@ async function openPage(context, url, kind) {
 }
 
 const status = (page) => page.locator("p.status");
+const statusIs = (page, text) => page.waitForFunction((wanted) => document.querySelector("p.status")?.textContent === wanted, text);
 const markdown = (page) => page.getByLabel("Markdown");
 const replacementField = (page) => page.getByLabel("Replacement");
 
@@ -479,9 +480,9 @@ async function scenario(kind, url, workspace) {
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
     [DAILY, "Inbox/Agent capture one.md", "Inbox/Agent capture two.md", "Inbox/Already handled.md",
-      "Research/Café sources.md", "Inbox/Decomposed accents.md", "Inbox/Mobile capture.md", "Archive/Old survey.md", TASKS]);
+      "Research/Café sources.md", "Inbox/Decomposed accents.md", "Inbox/Mobile capture.md", "Archive/Old survey.md", "Templates/Person.md", TASKS]);
   assert.deepEqual(await grid.locator("thead th").allTextContents(),
-    ["Name", "created", "inbox", "status", "aliases", "processed", "tags", "updated"]);
+    ["Name", "created", "inbox", "status", "tags", "aliases", "processed", "updated"]);
   const OLD = "Archive/Old survey.md";
   const oldBytes = (await exportStore(page))[OLD];
   await grid.getByLabel(`Edit status of ${OLD}`).focus();
@@ -1330,7 +1331,7 @@ async function scenario(kind, url, workspace) {
     [DAILY, "Research/Café sources.md"]);
   assert.equal(await graphView.locator("svg.graph line").count(), 1);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
-  await graphView.getByText("9 notes").waitFor();
+  await graphView.getByText("10 notes").waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   assert.equal(await graphView.count(), 0);
@@ -1583,6 +1584,258 @@ async function daily(kind, url) {
   }
 }
 
+// Objects: Settings -> Objects (list, add a type, the core's refusals, a changed
+// file), New object from the sidebar, the arrow menu and the quick switcher, the type's
+// base (created, unchanged, hand-edited), the explorer's Files / Tags / Objects
+// switch, and a vault without types.json. The types come from the shared fixture
+// (Person); every check reads the stored bytes.
+async function objects(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    const TYPES = ".frostflake/types.json";
+    const typesOf = async () => JSON.parse((await exportStore(page))[TYPES].toString("utf8"));
+    const original = (await exportStore(page))[TYPES];
+    assert.deepEqual(JSON.parse(original.toString("utf8")).types.map((type) => type.name), ["Person"]);
+
+    // Settings -> Objects lists the fixture's type with its folder and property count.
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Objects", exact: true }).click();
+    const list = settings.getByRole("list", { name: "Object types" });
+    await list.locator('li[data-type="Person"]').waitFor();
+    assert.match(await list.locator('li[data-type="Person"]').textContent(), /Person.*People\/ · 3 properties/);
+
+    // Add a second type through the form; the file on storage parses and has both.
+    await settings.getByRole("button", { name: "Add a type" }).click();
+    const form = settings.getByRole("form", { name: "New type" });
+    await form.getByRole("button", { name: "Add type" }).click();
+    assert.equal(await settings.getByRole("alert").textContent(), "Give the type a name.", "instant feedback before the core");
+    await form.getByLabel("Name", { exact: true }).fill("Project");
+    await form.getByLabel("Folder", { exact: true }).fill("Projects");
+    await form.getByLabel("Template note", { exact: true }).fill("Templates/Project.md");
+    await form.getByLabel("Icon", { exact: true }).fill("table");
+    await form.getByRole("button", { name: "Add a property" }).click();
+    await form.getByLabel("Property 1 key").fill("status");
+    await form.getByRole("button", { name: "Add a property" }).click();
+    await form.getByLabel("Property 2 key").fill("owner");
+    await form.getByLabel("Property 2 kind").selectOption("link");
+    await form.getByLabel("Property 2 target type").fill("Person");
+    await form.getByRole("button", { name: "Add a property" }).click();
+    await form.getByLabel("Property 3 key").fill("done");
+    await form.getByLabel("Property 3 kind").selectOption("checkbox");
+    await form.getByLabel("Property 3 default").selectOption("false");
+    await form.getByRole("button", { name: "Remove property 3" }).click();
+    assert.equal(await form.getByLabel("Property 3 key").count(), 0, "a property can be removed");
+    await form.getByRole("button", { name: "Add type" }).click();
+    await settings.getByText("Saved Project.").waitFor();
+    let types = await typesOf();
+    assert.deepEqual(types.types.map((type) => type.name), ["Person", "Project"]);
+    const project = types.types[1];
+    assert.equal(project.folder, "Projects");
+    assert.equal(project.icon, "table");
+    assert.deepEqual(project.properties, [
+      { key: "status", kind: "text" }, { key: "owner", kind: "link", target: "Person" }]);
+    assert.equal(project.file_name ?? "{{title}}", "{{title}}");
+    assert.match((await exportStore(page))[TYPES].toString("utf8"), /^\{\n  "version": 1,\n  "types": \[\n/);
+    assert.ok((await exportStore(page))[TYPES].toString("utf8").endsWith("\n"));
+    await list.locator('li[data-type="Project"]').waitFor();
+
+    // Refusals: the core's message in words, and the file's bytes stay as they were.
+    const saved = (await exportStore(page))[TYPES];
+    await settings.getByRole("button", { name: "Edit Project" }).click();
+    let edit = settings.getByRole("form", { name: "Edit Project" });
+    await edit.getByRole("button", { name: "Add a property" }).click();
+    await edit.getByLabel("Property 3 key").fill("bad key");
+    await edit.getByRole("button", { name: "Save type" }).click();
+    const alert = settings.getByRole("alert");
+    await alert.waitFor();
+    assert.match(await alert.textContent(), /^This type definition is not valid: .*Project.*bad key/s);
+    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-settings.png") });
+    assert.ok((await exportStore(page))[TYPES].equals(saved), "an invalid key writes nothing");
+    await edit.getByLabel("Property 3 key").fill("reviewer");
+    await edit.getByLabel("Property 3 kind").selectOption("link");
+    await edit.getByLabel("Property 3 target type").fill("Nobody");
+    await edit.getByRole("button", { name: "Save type" }).click();
+    await page.waitForFunction(() => /not a declared type/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    assert.match(await alert.textContent(), /^This type definition is not valid: .*Nobody/s);
+    assert.ok((await exportStore(page))[TYPES].equals(saved), "an unknown link target writes nothing");
+
+    // The file changed on disk since it was read: a conflict with a Reload button.
+    const external = Buffer.from(saved.toString("utf8").replace('"icon": "table"', '"icon": "spark"'));
+    await putExternal(page, TYPES, external);
+    await edit.getByLabel("Property 3 target type").fill("Person");
+    await edit.getByRole("button", { name: "Save type" }).click();
+    await page.waitForFunction(() => /changed on disk/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    assert.match(await alert.textContent(), /^types\.json changed on disk\. Reload and try again\./);
+    assert.ok((await exportStore(page))[TYPES].equals(external), "the conflicting save writes nothing");
+    await alert.getByRole("button", { name: "Reload" }).click();
+    await alert.waitFor({ state: "detached" });
+    assert.equal(await settings.getByRole("form").count(), 0, "Reload drops the stale form");
+    await settings.getByRole("button", { name: "Edit Project" }).click();
+    edit = settings.getByRole("form", { name: "Edit Project" });
+    assert.equal(await edit.getByLabel("Icon", { exact: true }).inputValue(), "spark", "the form shows the file as it is now");
+    await edit.getByRole("button", { name: "Add a property" }).click();
+    await edit.getByLabel("Property 3 key").fill("reviewer");
+    await edit.getByLabel("Property 3 kind").selectOption("link");
+    await edit.getByLabel("Property 3 target type").fill("Person");
+    await edit.getByRole("button", { name: "Save type" }).click();
+    await settings.getByText("Saved Project.").waitFor();
+    types = await typesOf();
+    assert.equal(types.types[1].icon, "spark", "the other change survived");
+    assert.deepEqual(types.types[1].properties.map((property) => property.key), ["status", "owner", "reviewer"]);
+
+    // Removing a type asks first; the type the others link to is refused by the core.
+    await settings.getByRole("button", { name: "Edit Person" }).click();
+    edit = settings.getByRole("form", { name: "Edit Person" });
+    await edit.getByRole("button", { name: "Remove type…" }).click();
+    await settings.getByRole("alertdialog", { name: "Remove Person" }).getByRole("button", { name: "Remove type" }).click();
+    await page.waitForFunction(() => /not a declared type/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    assert.deepEqual((await typesOf()).types.map((type) => type.name), ["Person", "Project"]);
+    await edit.getByRole("button", { name: "Cancel" }).click();
+    await settings.getByRole("button", { name: "Edit Project" }).click();
+    edit = settings.getByRole("form", { name: "Edit Project" });
+    await edit.getByRole("button", { name: "Remove type…" }).click();
+    await settings.getByRole("alertdialog", { name: "Remove Project" }).getByRole("button", { name: "Keep it" }).click();
+    assert.deepEqual((await typesOf()).types.map((type) => type.name), ["Person", "Project"], "Keep it removes nothing");
+    await edit.getByRole("button", { name: "Remove type…" }).click();
+    await settings.getByRole("alertdialog", { name: "Remove Project" }).getByRole("button", { name: "Remove type" }).click();
+    await settings.getByText("Removed Project.").waitFor();
+    assert.deepEqual((await typesOf()).types.map((type) => type.name), ["Person"]);
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await settings.waitFor({ state: "detached" });
+
+    // The explorer's switch: Tags is a disabled placeholder; Objects lists Person, but its base does not exist yet.
+    const explorer = page.getByRole("group", { name: "Explorer mode" });
+    assert.deepEqual(await explorer.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
+    assert.equal(await explorer.getByRole("button", { name: "Tags" }).isDisabled(), true);
+    assert.equal(await explorer.getByRole("button", { name: "Tags" }).getAttribute("title"), "Coming later");
+    await explorer.getByRole("button", { name: "Objects" }).click();
+    const objectsNav = page.getByRole("navigation", { name: "Objects" });
+    await objectsNav.getByRole("button", { name: "Person" }).click();
+    await objectsNav.getByText("Person has no base yet. It is created with the first object.").waitFor();
+    await explorer.getByRole("button", { name: "Files" }).click();
+    await page.locator('nav[aria-label="Files"]').waitFor();
+
+    // New object from the sidebar: the type's properties, the created note's bytes, and the base.
+    await page.getByRole("button", { name: "New object", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "New object" });
+    assert.equal(await dialog.getByLabel("Type").inputValue(), "Person");
+    assert.equal(await dialog.getByLabel("active", { exact: true }).isChecked(), true, "the type's default");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    assert.equal(await dialog.getByRole("alert").textContent(), "Give the object a title.");
+    await dialog.getByLabel("Title").fill("Ada Example");
+    await dialog.getByLabel("company", { exact: true }).fill("Analytical Engines");
+    await dialog.getByLabel("met", { exact: true }).fill("2026-12-01");
+    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-new.png") });
+    await dialog.getByRole("button", { name: "Create" }).click();
+    const ADA = "People/Ada Example.md";
+    await page.locator(`.note-header[data-path="${ADA}"]`).waitFor({ state: "attached" });
+    await dialog.waitFor({ state: "detached" });
+    let stored = await exportStore(page);
+    assert.equal(stored[ADA].toString("utf8"),
+      "---\ntype: Person\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n");
+    await statusIs(page, "Created People/Ada Example.md. Its base People/Person.base was created.");
+    const baseText = stored["People/Person.base"].toString("utf8");
+    assert.match(baseText, /type == "Person"/);
+
+    // The arrow menu lists the types; a second Person leaves the base alone; the checkbox is sent as a boolean.
+    await page.getByRole("button", { name: "Choose an object type" }).click();
+    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person" }).click();
+    await dialog.getByLabel("Title").fill("Alan Example");
+    await dialog.getByLabel("active", { exact: true }).uncheck();
+    await dialog.getByRole("button", { name: "Create" }).click();
+    const ALAN = "People/Alan Example.md";
+    await page.locator(`.note-header[data-path="${ALAN}"]`).waitFor({ state: "attached" });
+    stored = await exportStore(page);
+    assert.match(stored[ALAN].toString("utf8"), /\ntype: Person\ntags: \[person\]\ncompany:\s*\nmet:\s*\nactive: false\n/);
+    await statusIs(page, "Created People/Alan Example.md.");
+    assert.ok(stored["People/Person.base"].equals(Buffer.from(baseText)), "the base is unchanged");
+
+    // A title that exists, or that differs only by capitals, is refused with a sentence; nothing is written.
+    const before = await exportStore(page);
+    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await dialog.getByLabel("Title").fill("Ada Example");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await dialog.getByRole("alert").waitFor();
+    assert.match(await dialog.getByRole("alert").textContent(), /^A note with this name already exists/);
+    await dialog.getByLabel("Title").fill("ada example");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await page.waitForFunction(() => /differs only by capitals/.test(document.querySelector("dialog.new-object [role=alert]")?.textContent ?? ""));
+    assert.deepEqual(Object.keys(await exportStore(page)).sort(), Object.keys(before).sort());
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    // The quick switcher offers New object… and one command per type.
+    await page.getByRole("button", { name: /Go to file/ }).click();
+    const switcher = page.getByRole("dialog", { name: "Go to file" });
+    await switcher.getByRole("combobox", { name: "File name" }).fill("new");
+    assert.deepEqual(await switcher.getByRole("option").locator(".switcher-name").allTextContents().then((names) => names.slice(0, 2)),
+      ["New object…", "New Person"]);
+    await switcher.getByRole("option", { name: /New Person/ }).click();
+    await dialog.waitFor();
+    assert.equal(await dialog.getByLabel("Type").inputValue(), "Person");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // A hand-edited base is never overwritten: the object is created and the status says so.
+    const edited = Buffer.from(baseText + "# my own note\n");
+    await putExternal(page, "People/Person.base", edited);
+    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await dialog.getByLabel("Title").fill("Grace Example");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await page.locator('.note-header[data-path="People/Grace Example.md"]').waitFor({ state: "attached" });
+    await statusIs(page, "Created People/Grace Example.md. The base People/Person.base was edited by hand, so it was left as it is.");
+    assert.ok((await exportStore(page))["People/Person.base"].equals(edited));
+
+    // The explorer's Objects tab opens the type's base, which lists the created objects; the choice is kept.
+    await explorer.getByRole("button", { name: "Objects" }).click();
+    await page.getByRole("navigation", { name: "Objects" }).getByRole("button", { name: "Person" }).click();
+    const grid = page.locator("table.base-grid");
+    await grid.waitFor();
+    assert.deepEqual((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).sort(),
+      [ADA, ALAN, "People/Grace Example.md"]);
+    assert.deepEqual((await grid.locator("thead th").allTextContents()).slice(0, 4), ["Name", "company", "met", "active"]);
+    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-explorer.png") });
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await explorer.getByRole("button", { name: "Objects" }).waitFor();
+    assert.equal(await explorer.getByRole("button", { name: "Objects" }).getAttribute("aria-pressed"), "true", "the segment is remembered");
+    assert.deepEqual(page.errors, []);
+    await context.close();
+
+    // A vault without types.json: no New object button, an empty state, and writing creates the file.
+    const fresh = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const bare = await openPage(fresh, url, kind);
+    assert.deepEqual(Object.keys(await exportStore(bare)), []);
+    assert.equal(await bare.getByRole("button", { name: "New object", exact: true }).count(), 0);
+    assert.equal(await bare.getByRole("group", { name: "Explorer mode" }).getByRole("button", { name: "Objects" }).count(), 1,
+      "the host has object types, so the Objects segment shows even before the first type");
+    await bare.getByRole("button", { name: "Settings" }).click();
+    const bareSettings = bare.getByRole("dialog", { name: "Settings" });
+    await bareSettings.getByRole("button", { name: "Objects", exact: true }).click();
+    await bareSettings.getByText("No object types yet").waitFor();
+    await bareSettings.getByRole("button", { name: "Add a type" }).click();
+    const bareForm = bareSettings.getByRole("form", { name: "New type" });
+    await bareForm.getByLabel("Name", { exact: true }).fill("Book");
+    await bareForm.getByLabel("Template note", { exact: true }).fill("Templates/Book.md");
+    await bareForm.getByRole("button", { name: "Add type" }).click();
+    await bareSettings.getByText("Saved Book.").waitFor();
+    const created = (await exportStore(bare))[TYPES].toString("utf8");
+    assert.equal(created, JSON.stringify({
+      version: 1, types: [{ name: "Book", icon: "file", template: "Templates/Book.md", properties: [] }],
+    }, null, 2) + "\n");
+    await bareSettings.getByRole("button", { name: "Close settings" }).click();
+    await bare.getByRole("button", { name: "New object", exact: true }).waitFor();
+    assert.deepEqual(bare.errors, []);
+    await fresh.close();
+    report.objects.push({ requested: kind, store: page.store.kind });
+  } finally {
+    await browser.close();
+  }
+}
+
 // A non-persistent context stands in for private browsing: storage works while
 // the context lives and is gone afterwards. Chromium also checks quota exhaustion.
 async function ephemeral(kind, url) {
@@ -1632,10 +1885,14 @@ async function ephemeral(kind, url) {
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
+  // WEB_SPIKE_ONLY=objects runs just that scenario (a development shortcut; CI runs all).
+  const only = process.env.WEB_SPIKE_ONLY;
   for (const kind of ["opfs", "indexeddb"]) {
+    if (only === "objects") { await objects(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
+    await objects(kind, url);
   }
   const browser = await browserType.launch();
   report.browser_version = browser.version();

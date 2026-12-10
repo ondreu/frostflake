@@ -9,6 +9,8 @@
     "Inbox/Already handled.md": "---\ninbox: agent\nprocessed: true\ncreated: 2026-12-06\n---\n\n# Handled capture\n\nProcessed already, so it stays out of the inbox.\n",
     "Archive/Old survey.md": "---\nupdated: 2025-03-14\nstatus: archived\n---\n\n# Old survey\n\n## Method\n\nThe earlier survey covered 8 interviews.\n",
     "Tasks fixture.md": "# Tasks fixture\n\n- [ ] Write the spike note #task [due:: 2026-12-12] [priority:: high]\n- [/] Review the fixture #task [due:: 2026-12-09]\n- [x] Import the fixture #task [completion:: 2026-12-08]\n- [ ] Ordinary checkbox\n",
-    ".obsidian/app.json": "{\"promptDelete\": false}\n"
+    ".obsidian/app.json": "{\"promptDelete\": false}\n",
+    ".frostflake/types.json": "{\n  \"version\": 1,\n  \"types\": [\n    {\n      \"name\": \"Person\",\n      \"icon\": \"user\",\n      \"folder\": \"People\",\n      \"template\": \"Templates/Person.md\",\n      \"base\": \"People/Person.base\",\n      \"properties\": [\n        {\n          \"key\": \"company\",\n          \"kind\": \"text\"\n        },\n        {\n          \"key\": \"met\",\n          \"kind\": \"date\"\n        },\n        {\n          \"key\": \"active\",\n          \"kind\": \"checkbox\",\n          \"default\": true\n        }\n      ]\n    }\n  ]\n}\n",
+    "Templates/Person.md": "---\ntags: [person]\n---\n\n# {{title}}\n\nNotes about {{title}}.\n"
   }
 }

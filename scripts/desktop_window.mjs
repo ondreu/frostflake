@@ -22,10 +22,13 @@ const [desktopBinary, mcpBinary] = process.argv.slice(2).map((path) => resolve(p
 assert.ok(desktopBinary && mcpBinary, "usage: desktop_window.mjs PKM_DESKTOP PKM_MCP");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 // The inbox captures and the tasks note in the shared fixture belong to the
-// web Inbox and Tasks checks;
-// this window check keeps its original four-note vault.
+// web Inbox and Tasks checks, and the object type with its template belongs to
+// the Objects check below (which starts without types.json and adds the type
+// through Settings); this window check keeps its original four-note vault.
+const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
-  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md"]);
+  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
+const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
   .filter(([path]) => !INBOX_CAPTURES.has(path)));
@@ -543,7 +546,113 @@ try {
   // The view choice is kept on the device; leave it as found.
   await calendar.click(await calendar.button("Editor"));
   await calendar.until(dailyDay(today));
+
+  // Objects: a vault with a template note and no types.json. Settings -> Objects
+  // adds the Person type (the core validates and writes .frostflake/types.json),
+  // a refused edit leaves the file's bytes alone, and New object creates the note and
+  // the type's base through the shared core. Every other file stays as it was.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const objectsVault = join(workspace, "objects-vault");
+  const objectsState = join(workspace, "objects-recovery");
+  for (const [path, text] of Object.entries({ ...fixture, [TEMPLATE]: personTemplate })) {
+    await mkdir(dirname(join(objectsVault, path)), { recursive: true });
+    await writeFile(join(objectsVault, path), encode(text));
+  }
+  await mkdir(objectsState, { mode: 0o700 });
+  await chmod(objectsState, 0o700);
+  const objectsWrapper = join(workspace, "pkm-desktop-objects");
+  await writeFile(objectsWrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${objectsState}'\nexec '${desktopBinary}' '${objectsVault}' --allow-write\n`);
+  await chmod(objectsWrapper, 0o755);
+  const objectsOriginal = await files(objectsVault);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: objectsWrapper } } },
+  })).sessionId;
+  const objectsWindow = new Window(session);
+  await objectsWindow.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  // No types: no New object button; the explorer still offers Objects.
+  await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
+  assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj') === null"), true, "no types, no New object");
+  // Sets an input's value the way a user's typing does, for React.
+  const setValue = async (selector, value) => {
+    const element = await objectsWindow.css(selector);
+    await objectsWindow.run(`
+      const field = arguments[0];
+      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, arguments[1]);
+      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    `, { [ELEMENT]: element }, value);
+  };
+  const inDialog = (name, text) => `//dialog[@aria-label='${name}']//button[normalize-space()='${text}']`;
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
+  await objectsWindow.until("return document.body.innerText.includes('No object types yet')");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a type")));
+  const form = "form[aria-label='New type']";
+  await setValue(`${form} input[placeholder='Person']`, "Person");
+  await setValue(`${form} input[placeholder='People']`, "People");
+  await setValue(`${form} input[placeholder='Templates/Person.md']`, TEMPLATE);
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 1 key']", "company");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 2 key']", "met");
+  await setValue("select[aria-label='Property 2 kind']", "date");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 3 key']", "active");
+  await setValue("select[aria-label='Property 3 kind']", "checkbox");
+  await setValue("select[aria-label='Property 3 default']", "true");
+  await setValue(`${form} input[list]:not([aria-label])`, "user");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add type")));
+  await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
+  const typesPath = join(objectsVault, ".frostflake", "types.json");
+  const personType = {
+    name: "Person", icon: "user", folder: "People", template: TEMPLATE,
+    properties: [{ key: "company", kind: "text" }, { key: "met", kind: "date" }, { key: "active", kind: "checkbox", default: true }],
+  };
+  const typesBytes = await readFile(typesPath);
+  assert.equal(typesBytes.toString("utf8"), JSON.stringify({ version: 1, types: [personType] }, null, 2) + "\n");
+  // The core refuses a key with a space, in words, and writes nothing.
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 4 key']", "bad key");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
+  await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
+    document.querySelector("dialog.settings [role=alert]")?.textContent ?? "")`);
+  assert.ok((await readFile(typesPath)).equals(typesBytes), "a refused edit writes nothing");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
+
+  // New object: from the sidebar button, with the type's properties.
+  await objectsWindow.until("return document.querySelector('button.new-obj') !== null");
+  await objectsWindow.click(await objectsWindow.css("button.new-obj"));
+  await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
+  await setValue("dialog.new-object input[type=text]:not([placeholder='Ada Example'])", "Analytical Engines");
+  await setValue("dialog.new-object input[type=date]", "2026-12-01");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
+  const ada = "People/Ada Example.md";
+  await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null
+    && document.querySelector('p.status')?.textContent === 'Created ${ada}. Its base Person.base was created.'`);
+  assert.equal(await readFile(join(objectsVault, ada), "utf8"),
+    "---\ntype: Person\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n");
+  assert.match(await readFile(join(objectsVault, "Person.base"), "utf8"), /type == "Person"/);
+  const afterObject = await files(objectsVault);
+  for (const path of [".frostflake/types.json", ada, "Person.base"]) {
+    assert.ok(afterObject[path], `${path} was written`);
+    delete afterObject[path];
+  }
+  assert.deepEqual(afterObject, objectsOriginal, "types, the object, and its base are the only changes");
+  // A second one with the same title is refused in words; the explorer's Objects list opens the base.
+  await objectsWindow.click(await objectsWindow.css("button.new-obj"));
+  await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
+  await objectsWindow.until(`return /^A note with this name already exists/.test(
+    document.querySelector("dialog.new-object [role=alert]")?.textContent ?? "")`);
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Cancel")));
+  await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
+  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='Person.base']"));
+  await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
   console.log(JSON.stringify({
+    objects: { type: personType.name, note: ada, base: "Person.base" },
     moved_link_updates: planned,
     typed_note: meetingPath,
     daily_revision: sha256(encode(daily)),
