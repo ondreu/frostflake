@@ -93,7 +93,18 @@ async function exportStore(page) {
   const entries = await page.evaluate(async () => {
     const { store } = window.pkmSpike;
     const result = {};
-    for (const path of await store.list()) result[path] = Array.from((await store.read(path)).bytes);
+    for (const path of await store.list()) {
+      // A save in progress can list a staged file that is renamed away before
+      // it is read; skip a file that vanished between listing and reading.
+      let file;
+      try {
+        file = await store.read(path);
+      } catch (error) {
+        if (error?.name === "NotFoundError") continue;
+        throw error;
+      }
+      if (file) result[path] = Array.from(file.bytes);
+    }
     return result;
   });
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
