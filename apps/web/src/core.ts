@@ -24,6 +24,10 @@ type Exports = {
   pkm_task_filter(ptr: number, len: number): number;
   pkm_add_task(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_task_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_comments(ptr: number, len: number): number;
+  pkm_comment_add(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_comment_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_comment_remove(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_query_base(ptr: number, len: number): number;
   pkm_search(ptr: number, len: number): number;
   pkm_index_clear(): number;
@@ -85,7 +89,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -144,6 +148,14 @@ export type Core = {
    * status or field edit, or null when nothing changes; throws `{code}`.
    */
   planTaskEdit(source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit): Patch | null;
+  /** The note's Obsidian comments, with their anchors. Throws `{code}`. */
+  comments(source: string): Comment[];
+  /** The byte patch that adds a comment on `start..end`; throws `{error, message}`. */
+  planCommentAdd(source: string, start: number, end: number, text: string): Patch;
+  /** The byte patch that replaces a comment's text; throws `{error, message}`. */
+  planCommentEdit(source: string, comment: Comment, text: string): Patch;
+  /** The byte patch that removes a comment; throws `{error, message}`. */
+  planCommentRemove(source: string, comment: Comment): Patch;
   /** Full-text search over saved notes, with the native BM25 ranking. */
   search(notes: { path: string; source: string; revision: string }[], query: string, cursor?: string | null, limit?: number): SearchPage;
   /** Empties the persistent search index. */
@@ -408,6 +420,35 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = text ? JSON.parse(text) : null;
       if (status !== 0) throw { code: output?.code ?? "invalid_request" };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    comments(source) {
+      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_comments(ptr, len));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      return JSON.parse(new TextDecoder().decode(result())) as Comment[];
+    },
+    planCommentAdd(source, start, end, text) {
+      const request = { start_byte: start, end_byte: end, text };
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_comment_add(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { error: output?.error ?? "invalid_request", message: output?.message };
+      return { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } as Patch;
+    },
+    planCommentEdit(source, comment, text) {
+      const request = { comment, text };
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_comment_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { error: output?.error ?? "invalid_request", message: output?.message };
+      return { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } as Patch;
+    },
+    planCommentRemove(source, comment) {
+      const request = { comment };
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_comment_remove(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { error: output?.error ?? "invalid_request", message: output?.message };
+      return { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } as Patch;
     },
     search(notes, query, cursor = null, limit = 5) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, query, cursor, limit }));

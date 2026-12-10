@@ -206,6 +206,119 @@ struct EditNote {
     reason: Option<String>,
 }
 
+/// One comment as the core reports it: the input subset edit_comment and
+/// remove_comment take back, and what list_comments returns.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+struct CommentRef {
+    /// The comment text, between its `%%` markers.
+    text: String,
+    /// Inclusive UTF-8 byte offset of the comment's opening `%%`.
+    start_byte: usize,
+    /// Exclusive UTF-8 byte offset just past the comment's closing `%%`.
+    end_byte: usize,
+    /// Inclusive byte offset of the `%%>%%` range marker, or null.
+    marker_start_byte: Option<usize>,
+    /// Exclusive byte offset just past the marker, or null.
+    marker_end_byte: Option<usize>,
+    /// Inclusive byte offset of the annotated text, or null for a block
+    /// comment.
+    anchor_start_byte: Option<usize>,
+    /// Exclusive byte offset just past the annotated text, or null.
+    anchor_end_byte: Option<usize>,
+    /// How the comment anchors: range, word, or block.
+    kind: String,
+    /// Inclusive byte offset of the containing block.
+    block_start_byte: usize,
+    /// Exclusive byte offset just past the containing block.
+    block_end_byte: usize,
+}
+
+impl From<&pkm_core::comments::Comment> for CommentRef {
+    fn from(comment: &pkm_core::comments::Comment) -> Self {
+        Self {
+            text: comment.text.clone(),
+            start_byte: comment.range.start,
+            end_byte: comment.range.end,
+            marker_start_byte: comment.marker.as_ref().map(|range| range.start),
+            marker_end_byte: comment.marker.as_ref().map(|range| range.end),
+            anchor_start_byte: comment.anchor.as_ref().map(|range| range.start),
+            anchor_end_byte: comment.anchor.as_ref().map(|range| range.end),
+            kind: comment.kind.name().to_owned(),
+            block_start_byte: comment.block.start,
+            block_end_byte: comment.block.end,
+        }
+    }
+}
+
+impl From<&CommentRef> for pkm_core::comments::Comment {
+    fn from(reference: &CommentRef) -> Self {
+        let range = |start: Option<usize>, end: Option<usize>| Some(start?..end?);
+        Self {
+            text: reference.text.clone(),
+            range: reference.start_byte..reference.end_byte,
+            marker: range(reference.marker_start_byte, reference.marker_end_byte),
+            anchor: range(reference.anchor_start_byte, reference.anchor_end_byte),
+            kind: match reference.kind.as_str() {
+                "range" => pkm_core::comments::CommentKind::Range,
+                "block" => pkm_core::comments::CommentKind::Block,
+                _ => pkm_core::comments::CommentKind::Word,
+            },
+            block: reference.block_start_byte..reference.block_end_byte,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListComments {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AddComment {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the source being edited.
+    expected_revision: String,
+    /// Inclusive UTF-8 byte offset of the text to annotate.
+    start_byte: usize,
+    /// Exclusive UTF-8 byte offset just past the annotated text.
+    end_byte: usize,
+    /// The comment text. Must not contain `%%`.
+    text: String,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditComment {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the source being edited.
+    expected_revision: String,
+    /// The comment to change, as list_comments reported it.
+    comment: CommentRef,
+    /// The new comment text. Must not contain `%%`.
+    text: String,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RemoveComment {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the source being edited.
+    expected_revision: String,
+    /// The comment to remove, as list_comments reported it.
+    comment: CommentRef,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct ReadSheet {
     /// Path to a .csv sheet relative to the vault root.
@@ -712,6 +825,9 @@ impl Server {
         }
         if !allow_write {
             tool_router.remove_route("edit_note");
+            tool_router.remove_route("add_comment");
+            tool_router.remove_route("edit_comment");
+            tool_router.remove_route("remove_comment");
             tool_router.remove_route("set_cell");
             tool_router.remove_route("edit_canvas_card");
             tool_router.remove_route("change_canvas");
@@ -1767,6 +1883,130 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Canvas change task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "List a Markdown note's Obsidian comments (`%%…%%`), in order. Each entry has its text, its byte range, the annotated range (`anchor_start_byte`, `anchor_end_byte`, or null for a block comment), how it anchors (`kind`: range when an empty `%%>%%` marker before it starts the commented range, word when it annotates the preceding word, block for a comment spanning lines), the marker's range when it has one, and the containing block's range. A `%%` inside code is not a comment, and an unclosed `%%` is plain text. Read the note with read_note first; this changes nothing.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_comments(
+        &self,
+        Parameters(input): Parameters<ListComments>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.list_comments(&input.path).map(|found| {
+                let refs: Vec<CommentRef> = found.iter().map(CommentRef::from).collect();
+                json!({"path": input.path, "comments": refs})
+            })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Comment list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Add an Obsidian comment on a byte range of a Markdown note: writes `%%>%%` before the range and `%%text%%` right after it, so other editors simply hide both. The range must lie inside one block, must not overlap or touch an existing comment, and must not sit in code; the text must not contain `%%`. A stale expected_revision returns a conflict with the current revision: read_note again. Only the insertion changes; every other byte stays. Returns the note at its new revision.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn add_comment(
+        &self,
+        Parameters(input): Parameters<AddComment>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .add_comment(
+                    &input.path,
+                    revision,
+                    input.start_byte,
+                    input.end_byte,
+                    &input.text,
+                )
+                .map(|receipt| {
+                    let mut snapshot = NoteSnapshot::new(input.path, receipt.note);
+                    snapshot.recovery_id = receipt.recovery_id;
+                    snapshot
+                })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Comment add task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Replace the text of one Obsidian comment of a Markdown note, given as list_comments reported it. The comment, its marker, and the annotated text are otherwise unchanged, and every other byte stays. The new text must not contain `%%`. A stale expected_revision returns a conflict with the current revision: read_note again. Returns the note at its new revision.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_comment(
+        &self,
+        Parameters(input): Parameters<EditComment>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let comment = pkm_core::comments::Comment::from(&input.comment);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .edit_comment(&input.path, revision, &comment, &input.text)
+                .map(|receipt| {
+                    let mut snapshot = NoteSnapshot::new(input.path, receipt.note);
+                    snapshot.recovery_id = receipt.recovery_id;
+                    snapshot
+                })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Comment edit task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Remove one Obsidian comment of a Markdown note, given as list_comments reported it: its `%%>%%` marker (for a range comment) and the comment itself go, and the annotated text stays byte for byte. A stale expected_revision returns a conflict with the current revision: read_note again. Returns the note at its new revision.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn remove_comment(
+        &self,
+        Parameters(input): Parameters<RemoveComment>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let comment = pkm_core::comments::Comment::from(&input.comment);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .remove_comment(&input.path, revision, &comment)
+                .map(|receipt| {
+                    let mut snapshot = NoteSnapshot::new(input.path, receipt.note);
+                    snapshot.recovery_id = receipt.recovery_id;
+                    snapshot
+                })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Comment remove task failed", None))?;
         self.written(vault_result(result))
     }
 

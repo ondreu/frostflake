@@ -26,6 +26,7 @@ mod batch;
 mod busy;
 mod canvases;
 mod check;
+mod comments;
 mod conflicts;
 mod conventions;
 mod daily;
@@ -200,6 +201,8 @@ pub enum VaultError {
     InvalidSheet(String),
     /// A canvas card edit that cannot be planned.
     Canvas(pkm_core::canvas::CanvasError),
+    /// A comment edit the shared core refused (its range, target, or text).
+    Comment(pkm_core::comments::CommentError),
     /// An attachment larger than the caller's limit (`size` is the file's
     /// size, or the bytes seen when it grew while being read).
     TooLarge {
@@ -278,6 +281,7 @@ impl fmt::Display for VaultError {
                 Ok(())
             }
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
+            Self::Comment(error) => fmt::Display::fmt(error, formatter),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
             Self::Daily(error) => fmt::Display::fmt(error, formatter),
             Self::DailyRejected(reason) => {
@@ -365,6 +369,7 @@ impl VaultError {
             Self::TooLarge { .. } => "too_large",
             Self::NotText => "not_text",
             Self::Canvas(error) => error.code(),
+            Self::Comment(error) => error.code(),
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Edit(EditError::OverlappingPatches) => "overlapping_patches",
