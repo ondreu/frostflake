@@ -9,6 +9,13 @@ import type { Plugin } from "vite";
 // points: copied into the build output, and served by the dev server. The
 // fonts are not committed; they come from node_modules at build time. The
 // stylesheet's own font (Assistant) is bundled by Vite as usual.
+//
+// Xiaolai (the CJK fallback, 13 of the folder's 14 MB) is left out so the
+// desktop and Android packages stay small; Chinese, Japanese, and Korean text
+// in a drawing falls back to the system's fonts (docs/excalidraw.md, Limits).
+
+/** Font folders not shipped. */
+const SKIPPED = new Set(["Xiaolai"]);
 
 const TYPES: Record<string, string> = { ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf" };
 
@@ -32,7 +39,7 @@ export function excalidrawFonts(appRoot: string): Plugin {
         const relative = decodeURIComponent((request.url ?? "").split("?")[0]).replace(/^\/+/, "");
         const file = normalize(join(fonts, relative));
         const type = TYPES[relative.slice(relative.lastIndexOf("."))];
-        if (!file.startsWith(fonts + sep) || !type || !existsSync(file) || !statSync(file).isFile()) return next();
+        if (!file.startsWith(fonts + sep) || SKIPPED.has(relative.split("/")[0]) || !type || !existsSync(file) || !statSync(file).isFile()) return next();
         response.setHeader("Content-Type", type);
         response.setHeader("Cache-Control", "no-cache");
         createReadStream(file).pipe(response);
@@ -40,7 +47,7 @@ export function excalidrawFonts(appRoot: string): Plugin {
     },
     closeBundle() {
       if (!existsSync(fonts)) this.warn(`Excalidraw fonts not found at ${fonts}; drawing text will use fallback fonts.`);
-      else cpSync(fonts, join(outDir, "fonts"), { recursive: true });
+      else cpSync(fonts, join(outDir, "fonts"), { recursive: true, filter: (source) => !SKIPPED.has(source.slice(fonts.length + 1).split(sep)[0]) });
     },
   };
 }
