@@ -127,6 +127,10 @@ pub struct PruneReport {
     pub pruned: Vec<String>,
     /// Candidates kept because they changed while being removed.
     pub changed: Vec<String>,
+    /// Candidates kept because a file was held by another process. They are
+    /// tried again on the next pass; empty on Linux, where open files can be
+    /// removed.
+    pub held: Vec<String>,
 }
 
 impl Vault {

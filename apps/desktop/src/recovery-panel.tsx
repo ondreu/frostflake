@@ -25,6 +25,7 @@ type Prune = {
   candidates: (Summary & { writable: boolean; last_modified_ms: number })[];
   pruned: string[];
   changed: string[];
+  held: string[];
 };
 
 /** Records older than this many days, beyond the newest three of each note. */
@@ -109,7 +110,8 @@ export function RecoveryPanel({ selected, select }: {
       } else {
         setCleanup(undefined);
         setStatus(`Removed ${result.pruned.length} old records.`
-          + (result.changed.length ? ` Kept ${result.changed.length} that changed meanwhile.` : ""));
+          + (result.changed.length ? ` Kept ${result.changed.length} that changed meanwhile.` : "")
+          + (result.held.length ? ` Kept ${result.held.length} that are held open; try again later.` : ""));
         setRefresh((value) => value + 1);
       }
     } catch (error) {
