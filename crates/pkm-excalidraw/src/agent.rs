@@ -158,7 +158,7 @@ pub fn list(scene: &Value) -> Result<Vec<ElementView>, AgentError> {
 
 /// A new scene (the plugin's blank scene) holding `elements`.
 pub fn create_scene(elements: &[ElementInput], cx: &Context) -> Result<Value, AgentError> {
-    let mut scene = blank_scene();
+    let mut scene = crate::format::blank_scene();
     let ops: Vec<EditOp> = elements
         .iter()
         .cloned()
@@ -201,13 +201,8 @@ const DEFAULT_SHAPE_HEIGHT: f64 = 80.0;
 const DEFAULT_STROKE: &str = "#1e1e1e";
 const DEFAULT_BACKGROUND: &str = "transparent";
 const ID_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-const BLANK_SCENE: &str = r##"{"type":"excalidraw","version":2,"source":"https://github.com/zsviczian/obsidian-excalidraw-plugin/releases/tag/2.30.0","elements":[],"appState":{"gridSize":null,"viewBackgroundColor":"#ffffff"}}"##;
 /// CSS named colors (matched case-insensitively).
 const CSS_COLOR_NAMES: &str = "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen";
-
-fn blank_scene() -> Value {
-    serde_json::from_str(BLANK_SCENE).unwrap_or(Value::Null)
-}
 
 // --- element JSON helpers ---------------------------------------------------
 
