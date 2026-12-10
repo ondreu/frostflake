@@ -15,10 +15,10 @@ fn parse(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON: {e}: {text}"))
 }
 
-/// Applies a patch (`startByte`, `endByte`, `replacement`) to `source`.
+/// Applies a patch (`start_byte`, `end_byte`, `replacement`) to `source`.
 fn patched(source: &str, patch: &Value) -> String {
-    let start = patch["startByte"].as_u64().unwrap() as usize;
-    let end = patch["endByte"].as_u64().unwrap() as usize;
+    let start = patch["start_byte"].as_u64().unwrap() as usize;
+    let end = patch["end_byte"].as_u64().unwrap() as usize;
     format!(
         "{}{}{}",
         &source[..start],
@@ -70,7 +70,7 @@ fn drawing_save_plans_one_patch_or_nothing() {
     assert_eq!(code, status::OK);
     let patch = parse(&planned);
     assert!(
-        patch["startByte"].is_u64() && patch["endByte"].is_u64(),
+        patch["start_byte"].is_u64() && patch["end_byte"].is_u64(),
         "{planned}"
     );
     let saved = patched(MARKDOWN, &patch);
