@@ -6,7 +6,7 @@ use std::{
     fs,
     net::{IpAddr, SocketAddr},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::Command,
     sync::Arc,
     thread,
     time::Duration,
@@ -952,8 +952,10 @@ async fn join_url_takes_its_scheme_from_forwarded_proto_only_from_a_trusted_prox
 }
 
 /// Kills the server process when the test ends, even on failure.
-struct Running(Child);
+#[cfg(unix)]
+struct Running(std::process::Child);
 
+#[cfg(unix)]
 impl Drop for Running {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -1030,7 +1032,7 @@ fn database_files_are_owner_only_even_under_a_permissive_umask() {
         .arg(binary)
         .arg(root.path())
         .args(["serve", "127.0.0.1:0"])
-        .stderr(Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     let mut running = Running(child);

@@ -66,9 +66,10 @@ step "wasm (pkm-sync, pkm-web, pkm-sync-web, pkm-profile, pkm-mesh)"
 cargo check --locked --target wasm32-unknown-unknown -p pkm-sync -p pkm-web -p pkm-sync-web -p pkm-profile -p pkm-mesh
 if rustup target list --installed 2>/dev/null | grep -q x86_64-pc-windows-gnu \
     && command -v x86_64-w64-mingw32-gcc >/dev/null; then
-  step "windows"
-  cargo check --locked --target x86_64-pc-windows-gnu \
-    -p pkm-core -p pkm-vault-fs -p pkm-mcp -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native -p pkm-mesh-iroh
+  step "windows (clippy)"
+  cargo clippy --locked --target x86_64-pc-windows-gnu --all-targets \
+    -p pkm-core -p pkm-vault-fs -p pkm-mcp -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native -p pkm-mesh-iroh \
+    -- -D warnings
 fi
 
 if rustup target list --installed 2>/dev/null | grep -q aarch64-linux-android; then

@@ -415,8 +415,10 @@ fn named_streams(file: &File) -> io::Result<Vec<(OsString, u64)>> {
             return Err(io::Error::other("malformed stream information"));
         }
         let name: Vec<u16> = bytes[name_start..name_start + name_bytes]
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         let name = OsString::from_wide(&name);
         if name != "::$DATA" {

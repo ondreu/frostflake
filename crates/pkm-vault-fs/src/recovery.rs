@@ -2389,12 +2389,12 @@ mod tests {
         let skipped = vault.prune_recovery(&options, None)?;
         PRUNE_FILE_HELD.with(|held| held.set(false));
         assert!(skipped.pruned.is_empty(), "{skipped:?}");
-        assert_eq!(skipped.held, [report.id.clone()]);
+        assert_eq!(skipped.held, std::slice::from_ref(&report.id));
         assert!(fixture.state.join(&report.id).exists());
         assert_eq!(fs::read_to_string(fixture.vault.join(NAME))?, PROPOSED);
 
         let retried = vault.prune_recovery(&options, None)?;
-        assert_eq!(retried.pruned, [report.id.clone()]);
+        assert_eq!(retried.pruned, std::slice::from_ref(&report.id));
         assert!(retried.held.is_empty(), "{retried:?}");
         assert!(!fixture.state.join(&report.id).exists());
         Ok(())
@@ -2432,13 +2432,13 @@ mod tests {
         PRUNE_FILE_HELD.with(|held| held.set(true));
         let skipped = vault.prune_recovery(&options, None)?;
         PRUNE_FILE_HELD.with(|held| held.set(false));
-        assert_eq!(skipped.held, [report.id.clone()]);
+        assert_eq!(skipped.held, std::slice::from_ref(&report.id));
         assert!(skipped.pruned.is_empty());
         assert!(fixture.state.join(&report.id).join(EXCHANGE).exists());
 
         drop(holder);
         let retried = vault.prune_recovery(&options, None)?;
-        assert_eq!(retried.pruned, [report.id.clone()]);
+        assert_eq!(retried.pruned, std::slice::from_ref(&report.id));
         assert!(retried.held.is_empty());
         assert!(!fixture.state.join(&report.id).exists());
         Ok(())
