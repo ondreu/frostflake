@@ -331,8 +331,12 @@ try {
   // and the drawing file on disk stays byte for byte.
   const PUMP_DRAWING = "Drawings/Pump.excalidraw.md";
   const drawingsBefore = await files(vault);
-  const drawingsFolder = await window.run("return document.querySelector(\"nav[aria-label='Files'] button[title='Drawings']\")?.getAttribute('aria-expanded')");
-  if (drawingsFolder !== "true") await window.click(await window.find("xpath", "//nav[@aria-label='Files']//button[@title='Drawings']"));
+  // The explorer's rows arrive from the core's listing, so each one is waited for.
+  const row = (title) => `return [...document.querySelectorAll("nav[aria-label='Files'] button")].some((button) => button.title === '${title}')`;
+  await window.until(row("Drawings"));
+  const drawingsExpanded = await window.run("return document.querySelector(\"nav[aria-label='Files'] button[title='Drawings']\").getAttribute('aria-expanded')");
+  if (drawingsExpanded !== "true") await window.click(await window.find("xpath", "//nav[@aria-label='Files']//button[@title='Drawings']"));
+  await window.until(row(PUMP_DRAWING));
   await window.click(await window.find("xpath", `//nav[@aria-label='Files']//button[@title='${PUMP_DRAWING}']`));
   await window.until(`const editor = document.querySelector('.drawing-editor .excalidraw');
     return editor !== null && editor.offsetHeight > 0`);
