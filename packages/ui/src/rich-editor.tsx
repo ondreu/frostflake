@@ -346,7 +346,13 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
   const kind = String(node.attrs.kind);
   if (!view) return <NodeViewWrapper className={`unit k-${kind}`} data-unit={kind} />;
-  const unit = view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && u.kind === kind) ?? null;
+  // Definitions and $$ blocks are display-only synthetic kinds: the core still
+  // sends them as paragraph units, so find them by hash when the position is
+  // not available yet.
+  const synthetic = kind === "footnote_definition" || kind === "math_block";
+  const unit = synthetic
+    ? view.units.find((u) => u.hash === node.attrs.hash) ?? view.unitAt(getPos())
+    : view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && u.kind === kind) ?? null;
   const text = (start: number, end: number) => visibleOf(view.bytes, start, end);
   let body: ReactNode = null;
   if (unit) {
