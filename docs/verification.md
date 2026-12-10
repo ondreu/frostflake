@@ -1338,3 +1338,32 @@ title still gives `idempotency_key_reuse`.
 | UI slices 4 and 5 (Daily, Objects, phone dock) | `112f76c` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit |
 | Tiptap round 2, hidden-folder sync rule, New object defaults, nightly workflow | `1c2e981` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 210) |
 | Android kit save on the emulator | `887aba1` | Iris: kit file written (273 bytes), Synced shown, no panic in logcat |
+
+## Mesh simultaneous-dial stall (December 10, 2026, branch `iris/mesh-wouldblock`)
+
+Code commit `8936650`; Bazzite desktop, every command inside
+`scripts/run_heavy.sh --wait`. The intermittent CI failure in
+`running_devices_find_each_other_on_the_local_network` was not an inherited
+`O_NONBLOCK`: `NoiseConn::handshake` already clears it. After discovery, both
+devices dial at the same moment. `session` used a blocking `state.lock()` for
+an initiator while the incoming session on that device had to wait for the
+state; each side held its state in a session waiting for the peer's first
+message, so both sides waited out the 60-second socket read timeout, which
+Linux reports as `WouldBlock` (EAGAIN).
+
+Fix: both sides now take the device state with the brief, polling
+`wait_briefly`; a round that loses the race ends at once and the next round
+syncs. New regression
+`simultaneous_rounds_after_discovery_sync_both_ways` drives two services
+through simultaneous rounds and asserts neither stalls and both converge.
+
+RED: with `running.rs` reverted, the regression exited 101 after 61.673 s,
+with `round 0 stalled` and both logs showing
+`session failed: Io(Os { code: 11, kind: WouldBlock, message: "Resource temporarily unavailable" })`.
+GREEN: with the fix, the same test exited 0 in 2.08 s.
+
+Verified on `8936650`: `cargo fmt --all -- --check` exit 0;
+`cargo clippy -p pkm-mesh-native -p pkm-mesh-iroh --all-targets -- -D warnings`
+exit 0; `cargo test -p pkm-mesh-native` exit 0 (41 tests, 0 failures); the
+original process test 30/30 exit 0. Windows CI job `148964214434` on that
+commit succeeded.
