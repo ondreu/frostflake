@@ -2351,14 +2351,14 @@ mod property_edit_tests {
     #[test]
     fn a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message() {
         let note = "\u{feff}---\r\n# owner\r\ntype: Person\r\nage: 41\r\n---\r\nBody\r\n";
-        let wrong = format!(r#"{{"set":{{"age":"soon"}},"types":{TYPES}}}"#);
+        let wrong = serde_json::json!({"set": {"age": "soon"}, "types": TYPES}).to_string();
         let (code, output) = frontmatter_edit(note.as_bytes(), wrong.as_bytes());
         assert_eq!(code, status::INVALID_REQUEST, "{output}");
         let error: serde_json::Value = serde_json::from_str(&output).unwrap();
         assert_eq!(error["code"], "property_kind_mismatch");
         assert_eq!(error["message"], "Age must be a number.");
 
-        let right = format!(r#"{{"set":{{"age":"42"}},"types":{TYPES}}}"#);
+        let right = serde_json::json!({"set": {"age": "42"}, "types": TYPES}).to_string();
         let (code, output) = frontmatter_edit(note.as_bytes(), right.as_bytes());
         assert_eq!(code, status::OK, "{output}");
         let plan: serde_json::Value = serde_json::from_str(&output).unwrap();

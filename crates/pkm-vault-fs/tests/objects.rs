@@ -516,7 +516,7 @@ fn a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file() {
     fs::write(&path, note.as_bytes()).unwrap();
     let before = snapshot(fixture.root.path());
 
-    let request = format!(r#"{{"set":{{"age":"soon"}},"types":{types}}}"#);
+    let request = serde_json::json!({"set": {"age": "soon"}, "types": types}).to_string();
     let error = pkm_retrieval::metadata::frontmatter_edit_json(note, &request).unwrap_err();
     assert_eq!(error, "property_kind_mismatch");
     assert_eq!(snapshot(fixture.root.path()), before);
