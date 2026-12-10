@@ -4564,6 +4564,42 @@ mod tests {
         ])
     }
 
+    /// The app tests open `Drawings/Agent.excalidraw.md` from the web
+    /// fixture (`scripts/fixtures/web_fixture.json`); this is the drawing an
+    /// agent creates through MCP with the same inputs, byte for byte.
+    #[tokio::test]
+    async fn create_drawing_writes_the_agent_fixture_the_app_opens() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Drawings/Agent.excalidraw.md";
+        let created = server
+            .create_drawing(drawing_create(json!({
+                "path": path,
+                "batch_id": "fixture",
+                "now": "2025-12-10T07:00:00Z",
+                "elements": [
+                    {"id": "pump", "type": "rectangle", "x": 0, "y": 0, "text": "Pump"},
+                    {"id": "tank", "type": "ellipse", "x": 300, "y": 0},
+                    {"id": "flow", "type": "arrow", "x": 0, "y": 0, "start": "pump", "end": "tank"},
+                    {"id": "note", "type": "text", "x": 0, "y": 150, "text": "Agent drawing"},
+                ],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(created.is_error, Some(true), "{created:?}");
+        let written = std::fs::read_to_string(root.path().join(path)).unwrap();
+        let fixture = include_str!("../../pkm-excalidraw/tests/fixtures/Agent.excalidraw.md");
+        assert_eq!(written, fixture, "MCP and the app fixture must agree");
+        let files: serde_json::Value =
+            serde_json::from_str(include_str!("../../../scripts/fixtures/web_fixture.json"))
+                .unwrap();
+        assert_eq!(
+            files["files"][path], fixture,
+            "the web fixture holds the same file"
+        );
+    }
+
     async fn create_pump(server: &Server, path: &str, batch: &str) -> serde_json::Value {
         let created = server
             .create_drawing(drawing_create(json!({

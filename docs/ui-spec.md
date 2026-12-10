@@ -240,7 +240,7 @@ One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
 6. Mobile dock and toolbar states.
 7. Agent chat over MCP.
 8. Slash menu and @ menu in the rich editor (after the Tiptap slice merges).
-9. Excalidraw drawings compatible with the Obsidian Excalidraw plugin (later).
+9. Excalidraw drawings compatible with the Obsidian Excalidraw plugin (built December 10 on `claude/inspiring-brown-4uek9d`; see `docs/excalidraw.md`).
 10. Version history per note, from the versions sync keeps.
 
 ## Fidelity backlog
