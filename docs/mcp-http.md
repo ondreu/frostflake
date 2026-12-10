@@ -81,7 +81,12 @@ pkm-mcp /srv/pkm/vault --allow-write --read-scope Projects \
 ## Tools
 
 Tools are ordinary MCP tools; each tool's description and input schema are the
-reference. The write tools share one batch path with preview and audit:
+reference. `detect_conventions` is a read-only tool offered to every client: it
+reports the daily-note folder, date format and template, templates folder, task
+syntax and counts, likely object types, and `.base` paths that an existing
+vault already uses, plus the files it read and skipped. It never writes, so a
+host can offer Tasks and Daily as one confirmation in a vault it did not create.
+The write tools share one batch path with preview and audit:
 `edit_note`, `apply_batch` (with `preview_batch`), `create_note`, `capture`, and
 `rename_tag`. `capture` drops a note into the inbox folder (`Inbox` by
 default) with `inbox: <source>`, `created` in UTC, and optional tags, and

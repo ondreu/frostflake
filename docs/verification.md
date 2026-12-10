@@ -1413,3 +1413,29 @@ commit succeeded.
 | Settings → Sync (branch `iris/sync-settings-ui`) | `78581996` | Bazzite desktop: `check.sh` exit 0 and `web_checks.sh` exit 0 on that commit. `desktop_checks.sh` on `28d48a1a` reached the new sync-settings step and failed on a Settings button selector (exit 1); the selector was fixed in `78581996`. The rerun was stopped before completion: concurrent jobs held both heavy slots and free space on `/var/home` fell to 12 MB, so the desktop gate has no result on `78581996`. Branch CI on the rebased branch: the desktop job failed twice and found two real bugs, fixed by the coding session: the toggles were missing before sync was set up (`9087e43`), and desktop `read_text` refused the hidden `.frostflake/` path, so Settings always showed the defaults and a toggle saved them over the vault's rule (`b44644f`, config reads through `Vault::read_config`, core test `config_read_returns_the_written_bytes_and_refuses_other_paths`). All five jobs passed on `b44644f` (run 48548428919); merged. `web_spike` wrote `.frostflake/sync.json` as 26 bytes, exactly `{\n  "sync_trash": false\n}\n`. |
 | Property kinds and slash menu (branch CI) | `dcf3131` | GitHub CI run 48558926449: check, web, desktop, docker and windows succeeded on the stacked commit (property kinds rebased onto `3aa7f49`, the slash menu rebased onto it). Iris's own runs: property kinds `check.sh` exit 0 on `75f2ab4` and CI 5/5 on `e6f800f`; slash menu `check.sh`, `web_checks.sh`, `web_mobile.mjs` and `desktop_checks.sh` exit 0 on `ea662b1f`. |
 | Android ⇄ desktop sync end to end | `1909c9d` (+ harness `372e3f3`) | Iris, Android 35 x86_64 emulator on the Bazzite desktop: pairing, PAKE join, seed of 4 notes, both edit directions, conflict copy and restart all matched by SHA-256 on both devices; secret scan 0 hits. The explorer listed synced notes only after a restart (open bug). |
+
+## External vault convention detection (December 10, 2026, branch `iris/vault-conventions`)
+
+Read-only detection of an external vault's own conventions. Pure rules and
+types are in `pkm-core::conventions`; one bounded walk in `pkm-vault-fs` reads
+at most 500 notes, 8 KiB per note (frontmatter prefix) and 64 KiB per config
+file. Invalid or unknown configs are skipped and reported, never errors. No
+file is written, including `.frostflake/`.
+
+Synthetic-vault tests in `crates/pkm-vault-fs/tests/conventions.rs`:
+`obsidian_configs_and_templater_are_detected_read_only`,
+`plain_markdown_date_names_are_inferred_with_a_share`,
+`shared_type_value_becomes_an_object_candidate_with_a_template`,
+`folder_with_shared_keys_becomes_an_object_candidate`,
+`broken_configs_are_skipped_and_other_config_is_still_used`,
+`empty_vault_has_no_conventions_and_no_files`,
+`detection_reads_at_most_the_documented_number_of_notes`,
+`oversized_config_is_skipped_and_not_read`.
+Every one snapshots the whole fixture before and after and asserts identical
+bytes and no new files. Pure-rule unit tests in `crates/pkm-core/src/conventions.rs`
+cover config precedence, invalid JSON, date inference and share, task counts,
+property kinds, object grouping, non-ASCII safety and the documented limits. The MCP test
+`detect_conventions_is_read_only_and_reports_detected_rules` checks the tool's
+route, read-only annotation, result and the same byte preservation.
+
+Gate results are recorded below after the full checks on the final commit.

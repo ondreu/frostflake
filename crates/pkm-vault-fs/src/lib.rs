@@ -27,6 +27,7 @@ mod busy;
 mod canvases;
 mod check;
 mod conflicts;
+mod conventions;
 mod daily;
 mod durable;
 mod link_update;
@@ -78,6 +79,10 @@ pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};
+pub use pkm_core::conventions::{
+    Confidence, Conventions, DailyConventions, ObjectCandidate, PropertyHint, PropertyKind,
+    SkippedFile, TaskCounts, TaskSyntax,
+};
 pub use pkm_daily::{DailyError, DailySettings};
 pub use pkm_retrieval::metadata::Task;
 pub use pkm_retrieval::metadata::{Frontmatter, Link, LinkKind};

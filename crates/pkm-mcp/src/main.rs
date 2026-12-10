@@ -816,6 +816,25 @@ impl Server {
     }
 
     #[tool(
+        description = "Detect the conventions this vault already uses, without writing anything: daily-note folder, date format and template (from Obsidian's daily-notes.json or Periodic Notes, otherwise inferred from date-named notes with a match share), the templates folder (Obsidian Templates or Templater), task syntax and counts (Tasks-plugin emoji fields, Dataview inline fields, or plain checkboxes), likely object types from shared type/category values or folders with common properties, and every .base path. Also reports which files were read and which were skipped. Use this before turning Tasks or Daily on in a vault the app did not create; the vault stays byte for byte unchanged.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn detect_conventions(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result =
+            tokio::task::spawn_blocking(move || serde_json::to_value(vault.detect_conventions()))
+                .await
+                .map_err(|_| ErrorData::internal_error("Convention detection task failed", None))?;
+        match result {
+            Ok(value) => Ok(CallToolResult::structured(value)),
+            Err(_) => Err(ErrorData::internal_error(
+                "Result serialization failed",
+                None,
+            )),
+        }
+    }
+
+    #[tool(
         description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, of a .canvas file, JSON Canvas 1.0, or of a .base file, whose revision an apply_batch move of the base expects; a base is read whole, without a range, metadata, or backlinks). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -5367,5 +5386,78 @@ mod tests {
             none.structured_content.unwrap(),
             json!({"version": 1, "types": []})
         );
+    }
+
+    fn convention_files(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(directory: &std::path::Path, prefix: &str, files: &mut BTreeMap<String, Vec<u8>>) {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if entry.file_type().unwrap().is_dir() {
+                    walk(&entry.path(), &format!("{prefix}{name}/"), files);
+                } else {
+                    files.insert(
+                        format!("{prefix}{name}"),
+                        std::fs::read(entry.path()).unwrap(),
+                    );
+                }
+            }
+        }
+        let mut files = BTreeMap::new();
+        walk(root, "", &mut files);
+        files
+    }
+
+    #[tokio::test]
+    async fn detect_conventions_is_read_only_and_reports_detected_rules() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+        std::fs::create_dir_all(root.path().join("Journal")).unwrap();
+        fs_write(
+            &root.path().join(".obsidian/daily-notes.json"),
+            r#"{"folder":"Journal","format":"YYYY-MM-DD","template":"Templates/Day.md"}"#,
+        );
+        fs_write(
+            &root.path().join("Journal/2026-03-07.md"),
+            "- [ ] plan 📅 2026-03-08\n",
+        );
+        fs_write(&root.path().join("Notes.base"), "views: []\n");
+        let before = convention_files(root.path());
+
+        let readonly = server(root.path(), false);
+        let writable = server(root.path(), true);
+        for candidate in [&readonly, &writable] {
+            assert!(candidate.tool_router.has_route("detect_conventions"));
+            let tool = candidate
+                .tool_router
+                .list_all()
+                .into_iter()
+                .find(|tool| tool.name == "detect_conventions")
+                .unwrap();
+            assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+            assert!(
+                tool.description
+                    .unwrap_or_default()
+                    .contains("without writing")
+            );
+        }
+
+        let result = readonly.detect_conventions().await.unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["daily"]["folder"], "Journal");
+        assert_eq!(value["daily"]["date_format"], "YYYY-MM-DD");
+        assert_eq!(value["daily"]["template"], "Templates/Day.md");
+        assert_eq!(value["daily"]["confidence"], "configured");
+        assert_eq!(value["tasks"]["tasks_plugin"], 1);
+        assert_eq!(value["bases"][0], "Notes.base");
+        assert!(
+            value["read_files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|path| path.as_str() == Some(".obsidian/daily-notes.json"))
+        );
+        assert_eq!(convention_files(root.path()), before);
     }
 }
