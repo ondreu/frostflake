@@ -489,6 +489,34 @@ function enclosingContainers(map: CharMap, p: number): Container[] {
     && Number.isFinite(map.right[c.from]) && Number.isFinite(map.left[c.to]));
 }
 
+/** The mark delimiters a break at `p` closes before itself and reopens after itself. */
+function markSplit(bytes: Uint8Array, map: CharMap, p: number): { close: string; open: string } | null {
+  const split = enclosingContainers(map, p);
+  return split.length > 0 ? splitDelimiters(bytes, map, split) : null;
+}
+
+/**
+ * The single Enter insertion: `typed` goes into the editor, `patchText` is the
+ * same break written to the note, with the mark delimiters it closes and
+ * reopens. The write and the rebase both use `patchText`, so the map follows
+ * the bytes that were actually saved.
+ */
+export function enterBreak(
+  bytes: Uint8Array,
+  unit: UnitLike | null,
+  map: CharMap | null,
+  p: number,
+): { typed: string; close: string; open: string; patchText: string } {
+  let typed: string;
+  if (unit?.kind === "list_item") typed = `\n${continuation(decode(bytes, unit.start, unit.content_start))}`;
+  else if (unit?.kind === "quote") typed = "\n> ";
+  else typed = "\n\n";
+  const split = map ? markSplit(bytes, map, p) : null;
+  const close = split?.close ?? "";
+  const open = split?.open ?? "";
+  return { typed, close, open, patchText: close + typed + open };
+}
+
 /** Opening and closing delimiter bytes of nested containers, merged where they overlap. */
 function splitDelimiters(bytes: Uint8Array, map: CharMap, containers: Container[]): { open: string; close: string } {
   const merge = (segments: { start: number; end: number }[]): string => {
@@ -625,7 +653,7 @@ export function changes(oldText: string, oldMarks: string[], newText: string, ne
   return out;
 }
 
-/** One change with its bytes in the old note, its inserted text and its mark key. `patchText` is the bytes actually written when a break splits a mark. */
+/** One change with its bytes in the old note, its editor text, its mark key and the bytes written. `text` is a contiguous part of `patchText`. */
 export type Planned = { change: Change; startByte: number; endByte: number; text: string; key: string; patchText?: string };
 
 /**
@@ -657,11 +685,8 @@ export function planUnit(
       // Enter carries no marks. When it lands inside a marked run, close the
       // run at the caret and reopen it after the break in the same patch.
       if (key === "" && inserted.includes("\n")) {
-        const split = enclosingContainers(map, change.from);
-        if (split.length > 0) {
-          const { open, close } = splitDelimiters(bytes, map, split);
-          patchText = close + inserted + open;
-        }
+        const split = markSplit(bytes, map, change.from);
+        if (split) patchText = split.close + inserted + split.open;
       }
     }
     planned.push({ change, startByte, endByte, text: inserted, key, patchText });
@@ -700,8 +725,13 @@ export function rebaseMap(map: CharMap, planned: Planned[], newMarks: string[], 
 
   const emit = (index: number): void => {
     const p = planned[index];
-    let at = p.startByte + shift;
-    const startAt = at;
+    const startAt = p.startByte + shift;
+    let at = startAt;
+    // Rebase follows what was written, not just the editor's text: a break
+    // inside a mark writes its delimiters around the two inserted newlines.
+    const written = p.patchText ?? p.text;
+    const atText = written.indexOf(p.text);
+    if (atText > 0) at += encoder.encode(written.slice(0, atText)).length;
     const t = p.text;
     for (let j = 0; j < t.length; j += 1) {
       const c = t.charCodeAt(j);
@@ -727,6 +757,7 @@ export function rebaseMap(map: CharMap, planned: Planned[], newMarks: string[], 
         leftAfter.push(at);
       }
     }
+    if (atText >= 0) at += encoder.encode(written.slice(atText + p.text.length)).length;
     deltas[index] = at - startAt - (p.endByte - p.startByte);
     shift += deltas[index];
   };
@@ -829,16 +860,8 @@ function stepAt(bytes: Uint8Array, unitHash: string, start: number, end: number,
  */
 export function enterStep(bytes: Uint8Array, unit: UnitLike, map: CharMap, p: number, key: string): Step {
   const at = insertByte(map, p, key);
-  let text: string;
-  if (unit.kind === "list_item") text = `\n${continuation(decode(bytes, unit.start, unit.content_start))}`;
-  else if (unit.kind === "quote") text = "\n> ";
-  else text = "\n\n";
-  const split = enclosingContainers(map, p);
-  if (split.length > 0) {
-    const { open, close } = splitDelimiters(bytes, map, split);
-    text = close + text + open;
-  }
-  return stepAt(bytes, unit.hash, at, at, text);
+  const { patchText } = enterBreak(bytes, unit, map, p);
+  return stepAt(bytes, unit.hash, at, at, patchText);
 }
 
 /**

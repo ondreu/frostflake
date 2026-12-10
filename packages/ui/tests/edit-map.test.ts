@@ -601,6 +601,38 @@ test("planUnit writes an unmarked break inside a bold run as one close/reopen pa
   assert.equal(planned[0].text, "\n\n");
 });
 
+test("planUnit then rebaseMap put the caret after the reopened mark, so the next key lands in the split run", () => {
+  const source = "x **bold** y";
+  const para = unit({ kind: "paragraph", hash: "p", start: 0, end: 12, inline: [
+    { t: "text", text: "x ", start: 0, end: 2 },
+    { t: "strong", children: [{ t: "text", text: "bold", start: 4, end: 8 }], start: 2, end: 10 },
+    { t: "text", text: " y", start: 10, end: 12 },
+  ] });
+  const bytes = bytesOf(source);
+  const map = buildUnit(bytes, para).map;
+  const newText = "x bo\n\nld y";
+  const newMarks = ["", "", "strong", "strong", "", "", "strong", "strong", "", ""];
+  const { steps, planned } = planUnit(bytes, "p", map, newText, newMarks);
+  const saved = applyStep(source, steps[0], "\n");
+  assert.equal(saved, "x **bo**\n\n**ld** y");
+  const rebased = rebaseMap(map, planned, newMarks, "\n");
+  assert.equal(rebased.text, newText);
+  // The editor inserts only "\n\n"; the patch also writes "**" on each side.
+  // Position 6 is the first character of "ld", at byte 12 (after the reopened mark).
+  assert.equal(rebased.right[6], 12);
+  assert.equal(insertByte(rebased, 6, "strong"), 12);
+
+  const savedBytes = bytesOf(saved);
+  const second = unit({ kind: "paragraph", hash: "p2", start: 10, end: saved.length, inline: [
+    { t: "strong", children: [{ t: "text", text: "ld", start: 12, end: 14 }], start: 10, end: 16 },
+    { t: "text", text: " y", start: 16, end: 18 },
+  ] });
+  const map2 = buildUnit(savedBytes, second).map;
+  const { steps: nextSteps } = planUnit(savedBytes, "p2", map2, "Xld y", ["strong", "strong", "strong", "", ""]);
+  assert.deepEqual(nextSteps, [{ unitHash: "p2", startUtf16: 12, endUtf16: 12, text: "X" }]);
+  assert.equal(applyStep(saved, nextSteps[0], "\n"), "x **bo**\n\n**Xld** y");
+});
+
 test("joinSteps joins a paragraph to the paragraph before it across a blank line", () => {
   const source = "A\r\n\r\nB\r\n";
   const units = [

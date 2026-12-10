@@ -1237,8 +1237,9 @@ Decisions made without the user (each with its alternative):
    run (strong, em, link, code span) Enter closes the enclosing containers at
    the caret and reopens them after the break in the same byte patch:
    `x **bold** y` after `bo` becomes `x **bo**\n\n**ld** y`, with the link's
-   href kept. Nested marks reuse their merged delimiter bytes; a caret at a
-   container edge does not split it. No byte outside the edit changes. A join is
+   href kept. The caret lands after the reopened delimiters, so the next
+   keystroke goes into the second half of the run (`**Xld**`). Nested marks reuse
+   their merged delimiter bytes; a caret at a container edge does not split it. No byte outside the edit changes. A join is
    one `plan_transaction` with one step per unit touched: the previous unit's line
    ending, every blank unit between, and the current unit's prefix (`# `,
    `- [ ] `), applied atomically by one `editNote`. Chosen over replacing the

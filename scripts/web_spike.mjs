@@ -293,6 +293,27 @@ async function markdownStructure(page) {
   }
 }
 
+// Enter inside a marked run closes the mark before the break and reopens it
+// after; the caret lands after the reopened delimiters, so the next keystroke
+// goes into the second half of the run ("ld", not before its "**").
+const MARK_BREAK = "Data/Enter inside mark.md";
+async function enterInsideMark(page) {
+  const source = "x **bold** y\n";
+  await putExternal(page, MARK_BREAK, encode(source));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, MARK_BREAK, "preview");
+  const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "bold" }).first();
+  await para.click();
+  await caretToStart(para);
+  // x, space, b, o: the caret sits between "bo" and "ld" inside the strong run.
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("X");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, MARK_BREAK, encode("x **bo**\n\n**Xld** y\n"));
+}
+
 async function importFixture(page) {
   await page.getByRole("button", { name: "Import synthetic fixture" }).click();
   await page.getByText("Imported the synthetic fixture.").waitFor();
@@ -1556,6 +1577,7 @@ async function scenario(kind, url, workspace) {
   });
   assert.deepEqual(missing, ["rejected", "rejected"]);
   await markdownStructure(page);
+  await enterInsideMark(page);
   await page.waitForTimeout(200);
   assert.deepEqual(page.errors, []);
 

@@ -12,7 +12,7 @@ import { findUnit, lineEnding, safeHref, visible, type Inline, type Patch, type 
 import { useSettings } from "./settings";
 import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
-  ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, continuation, fenceBody,
+  ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, enterBreak, fenceBody,
   joinNextSteps, joinSteps, markKey, matchPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
@@ -1306,15 +1306,9 @@ class NoteController {
       this.insertPendingAt(index + 1, unit ?? entry.after ?? null);
       return true;
     }
-    let typed: string;
-    if (kind === "list_item" && unit && this.base) {
-      typed = `\n${continuation(visibleOf(this.base.bytes, unit.start, unit.content_start))}`;
-    } else if (kind === "quote") {
-      typed = "\n> ";
-    } else {
-      typed = "\n\n";
-    }
-    // The text is typed without marks, so a split never carries emphasis into the new block.
+    // One Enter function for the editor's text and the bytes it writes; the
+    // break's mark delimiters are written by planUnit from the same map.
+    const { typed } = enterBreak(this.base?.bytes ?? new Uint8Array(0), unit, entry.map, p);
     this.editor.view.dispatch(state.tr.insert(sel.from, state.schema.text(typed)));
     void this.flush({ restore: { entry, position: p + typed.length } });
     return true;
