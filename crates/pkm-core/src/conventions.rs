@@ -741,13 +741,14 @@ pub fn detect_from_files(input: DetectionFiles) -> Conventions {
     for (path, text) in &input.files {
         paths.insert(path.clone());
         if DETECTION_CONFIGS.contains(&path.as_str()) {
+            // A malformed config was still read; report it in both lists.
+            found.read_files.push(path.clone());
             if serde_json::from_str::<serde_json::Value>(text).is_err() {
                 found.skipped_files.push(SkippedFile {
                     path: path.clone(),
                     reason: "invalid_json".to_owned(),
                 });
             } else {
-                found.read_files.push(path.clone());
                 configs.insert(path, text);
             }
             continue;
