@@ -10,9 +10,30 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use crate::{Vault, VaultError};
+
 /// The folder that holds vaults created on this device.
 pub fn vaults_root(app_data: &Path) -> PathBuf {
     app_data.join("vaults")
+}
+
+/// The batch journal directory of one vault: a subfolder per vault id in
+/// the app's private data, never inside any vault. The caller-planned write
+/// path needs an existing directory outside the vault, and two vaults must
+/// never share a journal. Created here because opening canonicalizes it.
+pub fn batch_state_dir(app_data: &Path, vault_id: &str) -> io::Result<PathBuf> {
+    let dir = app_data.join("batch-state").join(vault_name(vault_id)?);
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Opens a vault for an app that owns it, with its batch journal in the
+/// app's private data. Both the desktop welcome screen and the mobile
+/// entry point reach this through the same `switch_to`/`open_vault_at`
+/// path, so every write command works without a state variable or a setting
+/// inside the vault.
+pub fn open_app_vault(root: &Path, app_data: &Path, vault_id: &str) -> Result<Vault, VaultError> {
+    Vault::open_with_batch_state(root, batch_state_dir(app_data, vault_id)?)
 }
 
 /// A vault name as one folder name: no separators, no `.`/`..`, not empty.
@@ -89,6 +110,22 @@ fn invalid(message: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_state_is_outside_every_vault_and_separate_per_id() {
+        let app = tempfile::tempdir().unwrap();
+        let vault = vault_path(app.path(), "Notes").unwrap();
+        fs::create_dir_all(&vault).unwrap();
+        let first = super::batch_state_dir(app.path(), "id-one").unwrap();
+        let second = super::batch_state_dir(app.path(), "id-two").unwrap();
+        assert!(first.is_dir());
+        assert!(second.is_dir());
+        assert_ne!(first, second);
+        assert!(!first.starts_with(&vault));
+        assert!(!second.starts_with(&vault));
+        assert!(first.starts_with(app.path()));
+        assert!(super::batch_state_dir(app.path(), "../escape").is_err());
+    }
 
     #[test]
     fn names_are_single_folder_names() {

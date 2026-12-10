@@ -56,7 +56,10 @@ mod vector_store;
 #[cfg(windows)]
 mod windows;
 pub use access::FolderScope;
-pub use app_vaults::{remove_vault, vault_location, vault_name, vault_path, vaults_root};
+pub use app_vaults::{
+    batch_state_dir, open_app_vault, remove_vault, vault_location, vault_name, vault_path,
+    vaults_root,
+};
 pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };

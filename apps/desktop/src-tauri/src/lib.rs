@@ -719,8 +719,10 @@ async fn switch_to(
         })?;
     let writable = known.writable;
     let opened = path.clone();
+    let data = config.data.clone();
+    let vault_id = known.id.clone();
     let (vault, audit) = tauri::async_runtime::spawn_blocking(move || {
-        let (vault, audit) = open_vault_at(&opened, writable, None)?;
+        let (vault, audit) = open_vault_at(&opened, writable, None, Some(&data), &vault_id)?;
         Ok::<_, AnyError>((finish_vault(vault, &opened), audit))
     })
     .await
@@ -1945,7 +1947,13 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
         }
         None => None,
     };
-    let (vault, audit_log) = open_vault_at(&path, allow_write, profile.as_deref())?;
+    let (vault, audit_log) = open_vault_at(
+        &path,
+        allow_write,
+        profile.as_deref(),
+        None,
+        &pkm_vault_fs::vault_id(&path),
+    )?;
     let sync = match sync {
         Some((config, store)) => {
             let mut replica = vault.view()?;
@@ -2029,13 +2037,26 @@ fn open_vault_at(
     path: &std::path::Path,
     allow_write: bool,
     profile: Option<&std::path::Path>,
+    app_data: Option<&std::path::Path>,
+    vault_id: &str,
 ) -> Result<(Vault, Option<Arc<pkm_vault_fs::FileAuditLog>>), AnyError> {
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
-    let mut vault = Vault::open_session(
-        path.to_path_buf(),
-        session_state("PKM_BATCH_STATE"),
-        session_state("PKM_TEST_RECOVERY_STATE"),
-    )?;
+    let recovery = session_state("PKM_TEST_RECOVERY_STATE");
+    let mut vault = if let Some(state) = session_state("PKM_BATCH_STATE") {
+        // Harness state is shared with MCP on the desktop; it stays explicit.
+        Vault::open_session(path.to_path_buf(), Some(state), recovery)?
+    } else if recovery.is_some() {
+        Vault::open_session(path.to_path_buf(), None, recovery)?
+    } else if allow_write {
+        // Both entry points use this path: the journal is in the app's
+        // private data, keyed by the vault id, never inside the vault.
+        match app_data {
+            Some(data) => pkm_vault_fs::open_app_vault(path, data, vault_id)?,
+            None => Vault::open(path.to_path_buf())?,
+        }
+    } else {
+        Vault::open(path.to_path_buf())?
+    };
     // The vault profile lives in app config, outside the vault, shared with MCP.
     if let Some(profile) = pkm_vault_fs::find_profile(path, profile)? {
         eprintln!(

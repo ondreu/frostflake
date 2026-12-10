@@ -41,13 +41,11 @@ fn create(vault: &Vault, id: &str, path: &str, source: &str) -> Result<()> {
         time_zone: None,
     };
     let result = vault.apply_batch(request)?;
-    assert!(
-        matches!(
-            result.items.first().map(|item| &item.outcome),
-            Some(BatchOutcome::Applied { .. })
-        ),
-        "{result:?}"
+    let applied = matches!(
+        result.items.first().map(|item| &item.outcome),
+        Some(BatchOutcome::Applied { .. })
     );
+    assert!(applied, "the batch item was not applied");
     Ok(())
 }
 
@@ -71,7 +69,7 @@ fn an_app_opened_vault_creates_a_daily_note_without_an_environment_state() -> Re
 
 #[test]
 fn an_app_opened_vault_creates_an_object_through_the_batch_path() -> Result<()> {
-    let (app, root, vault) = app_open()?;
+    let (_app, root, vault) = app_open()?;
     fs::create_dir_all(root.join(".frostflake"))?;
     fs::write(
         root.join(".frostflake/types.json"),
@@ -89,7 +87,6 @@ fn an_app_opened_vault_creates_an_object_through_the_batch_path() -> Result<()> 
     )?;
     assert_eq!(created.path, "People/Ada.md");
     assert!(root.join(&created.path).exists());
-    let _ = app;
     Ok(())
 }
 
