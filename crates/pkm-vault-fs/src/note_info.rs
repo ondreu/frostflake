@@ -5,6 +5,7 @@ use std::io;
 
 use serde::Serialize;
 
+use pkm_retrieval::backlink_context::BacklinkContext;
 use pkm_retrieval::metadata::{self, Frontmatter, Link};
 
 use crate::search::visit_notes;
@@ -26,6 +27,8 @@ pub struct Backlink {
     pub revision: String,
     #[serde(flatten)]
     pub link: Link,
+    /// The block around the link, for showing the sentence it sits in.
+    pub link_context: BacklinkContext,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,10 +99,16 @@ impl Vault {
         for (source_path, note) in &sources {
             for link in metadata::links(note.source()) {
                 if resolver.resolve(source_path, &link).as_deref() == Some(path) {
+                    let link_context = pkm_retrieval::backlink_context::for_link_range(
+                        note.source(),
+                        link.start_byte,
+                        link.end_byte,
+                    );
                     found.push(Backlink {
                         path: source_path.clone(),
                         revision: note.revision().to_string(),
                         link,
+                        link_context,
                     });
                 }
             }

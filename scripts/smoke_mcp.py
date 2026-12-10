@@ -153,6 +153,21 @@ async def smoke(command, root, *, batches=False, recovery=False):
             ("wikilink", "Research", None)], part
         assert part["metadata"]["frontmatter"] is None and part["metadata"]["tags"] == [], part
         assert part["backlinks"] == [], part
+        # A linked neighbour brings its block context (item #11).
+        source_note = root / "Links.md"
+        source_note.write_text("See [[Today]] in context here.\n")
+        linked = (await client.tool("read_note", {
+            "path": "Today.md", "include_backlinks": True}))["structuredContent"]
+        hits = [b for b in linked["backlinks"] if b["path"] == "Links.md"]
+        assert len(hits) == 1, linked["backlinks"]
+        hit = hits[0]
+        assert hit["link_context"]["context"] == "See [[Today]] in context here.", hit
+        hl = hit["link_context"]["highlight"]
+        assert hit["link_context"]["context"][hl["utf16_start"]:hl["utf16_end"]] == "[[Today]]", hit
+        assert hit["link_context"]["context"].encode()[hl["byte_start"]:hl["byte_end"]] == b"[[Today]]", hit
+        assert hit["link_context"]["block_start_byte"] == 0, hit
+        assert hit["link_context"]["block_end_byte"] == len("See [[Today]] in context here."), hit
+        source_note.unlink()
         # global_filter null: the smoke note's checkbox carries no #task tag.
         task_page = (await client.tool("list_tasks", {"global_filter": None}))["structuredContent"]
         [task] = task_page["tasks"]

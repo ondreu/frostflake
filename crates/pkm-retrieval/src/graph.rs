@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use crate::backlink_context::{self, BacklinkContext};
 use crate::links::LinkResolver;
 use crate::metadata::{self, LinkKind};
 
@@ -35,6 +36,19 @@ pub struct Edge {
     /// Indexes into `nodes`.
     pub source: usize,
     pub target: usize,
+    /// The block the link sits in, for showing its sentence.
+    pub context: BacklinkContext,
+}
+
+/// One link before node limiting: like [`Edge`] but with node indexes into
+/// the unfiltered node list, so several links between the same pair of
+/// notes stay separate hits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphEdge {
+    pub source: usize,
+    pub target: usize,
+    pub link_start_byte: usize,
+    pub context: BacklinkContext,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -154,9 +168,10 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
         .map(|(i, node)| (node.id.clone(), i))
         .collect();
     let mut ghosts: HashMap<String, usize> = HashMap::new();
-    let mut edges: BTreeMap<(usize, usize), ()> = BTreeMap::new();
+    let mut hits: Vec<GraphEdge> = Vec::new();
     for (from, note) in notes.iter().enumerate() {
         for link in metadata::links(&note.text) {
+            let link_start_byte = link.start_byte;
             let to = match resolver.resolve(&note.path, &link) {
                 Some(path) => match index.get(&path) {
                     Some(&to) => to,
@@ -185,11 +200,24 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
                 }
             };
             if to != from {
-                edges.insert((from, to), ());
+                hits.push(GraphEdge {
+                    source: from,
+                    target: to,
+                    link_start_byte,
+                    context: backlink_context::for_link_range(
+                        &note.text,
+                        link.start_byte,
+                        link.end_byte,
+                    ),
+                });
             }
         }
     }
-    for &(from, to) in edges.keys() {
+    let degrees: BTreeMap<(usize, usize), ()> = hits
+        .iter()
+        .map(|hit| ((hit.source, hit.target), ()))
+        .collect();
+    for &(from, to) in degrees.keys() {
         nodes[from].degree += 1;
         nodes[to].degree += 1;
     }
@@ -197,9 +225,9 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
     let mut keep: Vec<usize> = match options.center.as_ref().and_then(|center| index.get(center)) {
         Some(&center) => {
             let mut near: HashMap<usize, Vec<usize>> = HashMap::new();
-            for &(from, to) in edges.keys() {
-                near.entry(from).or_default().push(to);
-                near.entry(to).or_default().push(from);
+            for hit in &hits {
+                near.entry(hit.source).or_default().push(hit.target);
+                near.entry(hit.target).or_default().push(hit.source);
             }
             let mut distance = HashMap::from([(center, 0)]);
             let mut queue = VecDeque::from([center]);
@@ -234,12 +262,13 @@ pub fn build(notes: &[GraphNote], options: &GraphOptions) -> Graph {
         .map(|(i, &node)| (node, i))
         .collect();
     Graph {
-        edges: edges
-            .keys()
-            .filter_map(|(from, to)| {
+        edges: hits
+            .iter()
+            .filter_map(|hit| {
                 Some(Edge {
-                    source: *position.get(from)?,
-                    target: *position.get(to)?,
+                    source: *position.get(&hit.source)?,
+                    target: *position.get(&hit.target)?,
+                    context: hit.context.clone(),
                 })
             })
             .collect(),

@@ -168,12 +168,24 @@ export type BaseResult = {
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
 
-/** The note graph from explicit links, from the shared core. */
+/** The note graph from explicit links, from the shared core. One edge per
+ * link, so a note pair linked twice appears twice. */
 export type GraphData = {
   nodes: { id: string; name: string; ghost: boolean; tags: string[]; degree: number }[];
-  edges: { source: number; target: number }[];
+  edges: { source: number; target: number; context: BacklinkContext }[];
   /** Nodes before the limit. */
   total: number;
+};
+
+/** The block around a link, trimmed for display (item #11). */
+export type BacklinkContext = {
+  /** The block text around the link (about 280 chars max, `…` where cut). */
+  context: string;
+  /** Where the link sits inside `context`: UTF-16 code units and bytes. */
+  highlight: { utf16_start: number; utf16_end: number; byte_start: number; byte_end: number };
+  /** The block's byte range in the source note. */
+  block_start_byte: number;
+  block_end_byte: number;
 };
 
 /**

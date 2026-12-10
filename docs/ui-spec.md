@@ -111,7 +111,12 @@ tabs), context, and the agent dock under the context panel.
 
 Follows what the document shows: for a note its card (type, title, path,
 words, revision, sync state), properties (frontmatter, editable), backlinks,
-and similar notes (from the local embedding index, with the score). For other
+and similar notes (from the local embedding index, with the score). Each
+backlink row shows the surrounding sentence or block with the link
+highlighted: the core returns `context` (the block text, trimmed to about
+280 characters around the link with an ellipsis marker where cut),
+`highlight` (the link's place in it, in UTF-16 code units and in bytes),
+and the block's byte range in the source note. For other
 views it explains and filters that view (graph legend and filters, canvas
 counts, task details, inbox view settings). It collapses to the right edge.
 

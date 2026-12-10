@@ -232,10 +232,31 @@ assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", t
       { id: "C.md", name: "C", ghost: false, tags: [], degree: 1 },
       { id: "B", name: "B", ghost: true, tags: [], degree: 1 },
     ],
-    edges: [{ source: 0, target: 1 }, { source: 0, target: 2 }],
+    edges: [
+      { source: 0, target: 1, context: { context: "[[B]] [[C]]", highlight: { utf16_start: 0, utf16_end: 5, byte_start: 0, byte_end: 5 }, block_start_byte: 0, block_end_byte: 11 } },
+      { source: 0, target: 2, context: { context: "[[B]] [[C]]", highlight: { utf16_start: 6, utf16_end: 11, byte_start: 6, byte_end: 11 }, block_start_byte: 0, block_end_byte: 11 } },
+    ],
     total: 3,
   }]);
 assert.equal(callRaw("pkm_graph", "{}")[0], 5);
+// The same context fields over Czech diacritics and an emoji: UTF-16 and
+// byte highlights differ, and both cut the link out of the context.
+const [graphStatus, graph] = callRaw("pkm_graph", JSON.stringify({
+  notes: [
+    { path: "A.md", text: "Příliš [[Cíl]] 👩 text." },
+    { path: "Cíl.md", text: "" },
+  ],
+}));
+assert.equal(graphStatus, 0, JSON.stringify(graph));
+const [edge] = graph.edges;
+assert.equal(edge.context.context, "Příliš [[Cíl]] 👩 text.");
+assert.equal(edge.context.highlight.utf16_start, 7);
+assert.equal(edge.context.highlight.utf16_end, 14);
+assert.equal(edge.context.highlight.byte_start, 10);
+assert.equal(edge.context.highlight.byte_end, 18);
+assert.equal(edge.context.context.slice(edge.context.highlight.utf16_start, edge.context.highlight.utf16_end), "[[Cíl]]");
+assert.equal(new TextEncoder().encode(edge.context.context).subarray(edge.context.highlight.byte_start, edge.context.highlight.byte_end).length,
+  new TextEncoder().encode("[[Cíl]]").length);
 // The tag tree: the same JSON as the native build for the golden notes, with and without a prefix.
 const tagGolden = JSON.parse(readFileSync(new URL("./fixtures/tag_tree_golden.json", import.meta.url), "utf8"));
 assert.deepEqual(callRaw("pkm_tag_tree", JSON.stringify({ notes: tagGolden.notes })), [0, tagGolden.expected]);

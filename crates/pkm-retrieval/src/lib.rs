@@ -9,6 +9,7 @@
 //! passages are the non-blank lines outside the frontmatter that are not ATX
 //! headings, indexed as `Title > Heading > Subheading: line`.
 
+pub mod backlink_context;
 pub mod bases;
 pub mod graph;
 pub mod links;

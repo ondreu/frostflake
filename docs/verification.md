@@ -1542,3 +1542,28 @@ is unchanged at 718.61 kB (180.76 kB gzip); the rich-editor chunk grew
 unchanged from baseline, where mermaid already pulled it); lowlight is a new
 lazy chunk of 956.72 kB raw / 301.52 kB gzip, loaded only when a code block
 is viewed. No renderer loads a library from a CDN.
+## Backlink context (December 10, 2026, branch `iris/backlink-context`)
+
+Review item #11, section D (core part): every backlink hit carries the
+surrounding block's text with the link highlighted, so the UI can show the
+sentence. One shared builder in the core
+(`pkm_retrieval::backlink_context`) serves every host: `Vault::backlinks`
+(native and MCP `read_note` with `include_backlinks`) returns `link_context`
+per hit, and the note graph (`pkm_graph` on web, `note_graph` on desktop)
+returns one edge per link, each with the same `context` object; the shared
+UI gathers them as `contexts` per backlink row in `context-links.ts`.
+
+Field contract: `context` (block text, at most 280 characters around the
+link, `…` where cut, never cutting inside a UTF-8 char or the link),
+`highlight` (`utf16_start`/`utf16_end` and `byte_start`/`byte_end` inside
+`context`), `block_start_byte`/`block_end_byte` (the block's byte range in
+the source note, line ending excluded). Links inside code spans, fenced
+blocks, and `%%comments%%` are not backlinks — the syntax link query never
+yields them, kept as it was and pinned by test.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-10: `pkm-retrieval --test backlink_context` (compile error, no module), `pkm-vault-fs --test backlink_context` (`no field link_context`), graph context tests, shared UI context test. |
+| Green after the fix | 2026-12-10: `pkm-retrieval` backlink/graph tests, `pkm-vault-fs` backlink tests, shared UI tests, MCP smoke and web ABI context assertions pass. |
+| `scripts/check.sh` | 2026-12-10, `ba59219f` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
+| `scripts/web_checks.sh` | 2026-12-10, `ba59219f` through `scripts/run_heavy.sh --wait --exclusive` with `NODE_PATH=/var/home/ondreu/pkm-a2-tools/node_modules`: exit 0 (ABI with the new context fields, stores, preview, properties, server sync, welcome, mobile, rotation, large vault). |

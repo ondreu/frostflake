@@ -849,7 +849,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, of a .canvas file, JSON Canvas 1.0, or of a .base file, whose revision an apply_batch move of the base expects; a base is read whole, without a range, metadata, or backlinks). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks.",
+        description = "Read the exact Markdown source and revision of an existing vault note (or the raw text of a .csv sheet, which read_sheet reads as rows and cells, of a .canvas file, JSON Canvas 1.0, or of a .base file, whose revision an apply_batch move of the base expects; a base is read whole, without a range, metadata, or backlinks). Optionally read only the lines around a byte range (start_byte, end_byte, context_lines; the revision still covers the whole note, so edits use offsets from a full read or from range.start_byte), and add metadata (frontmatter, tags, resolved outgoing links) or backlinks (each with its block context: the surrounding sentence, the link highlight in UTF-16 and byte offsets, and the block byte range).",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_note(
