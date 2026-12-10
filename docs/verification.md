@@ -76,6 +76,14 @@ gates run one after another on a clean tree at that commit).
 | `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | 2026-12-10, `3d10aff`: exit 0. `pkm_web.wasm` 493,377 Brotli bytes (cap 570,000). Web spike (OPFS and IndexedDB): Daily creates today's note once, previous / next / Today, typing saves, the outliner pages 26 days newest first, invalid settings and a missing template in words; Objects: Settings lists, adds and refuses types (file bytes unchanged), conflict and Reload, New object with exact note bytes and base created / unchanged / edited by hand, duplicate titles, the explorer's Objects list opens the base. Phone: dock Home, Inbox, Tasks, Daily, Agent with badges, Daily opens today, an object created from the floating button |
 | `scripts/desktop_checks.sh` | 2026-12-10, `3d10aff`: exit 0. Desktop window: Daily creates today's note on disk and nothing else, previous and Today, the outliner; Objects: a type saved through Settings (types.json bytes on disk), a bad key refused with the file unchanged, an object created with its note and base, a duplicate refused, the base opened from the explorer. On `2dbc629` it failed because the explorer mode an earlier run left in the app's storage hid the Files tree; the check now selects Files first |
 
+## Desktop window recovery-cleanup wait (merged December 10)
+
+| Check | Latest result |
+| --- | --- |
+| Deterministic reproduction (`list_recoveries` delayed 3 s, desktop only) | 2026-12-10: old test failed 1 of 1 at the status wait; fixed test passed 1 of 1 |
+| `desktop_window.mjs` loop with the fix | 2026-12-10: 12 of 12 passed |
+| `check.sh`, `web_checks.sh`, `desktop_checks.sh` (Iris, `run_heavy.sh`) | 2026-12-10, `330c9e3`: exit 0 each |
+
 ## Task filter setting + add_task (merged `9ccda90`, December 10)
 
 Read-only external vault proof (`scripts/desktop_window.mjs`): the `list_tasks` and Tasks-view step runs after the CSV edit; it was not reached because the window check timed out earlier at the base-grid wait (see below), so its expected listing is recorded here as an unproven step, not a pass. The core, MCP and web-spike read paths for `- [ ] Call Ada #task` were exercised by the crate tests below and the web spike's task toggle.
