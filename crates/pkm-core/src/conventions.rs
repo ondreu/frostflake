@@ -685,6 +685,135 @@ pub fn template_path(templates_folder: Option<&str>, name: &str) -> Option<Strin
     })
 }
 
+/// Obsidian's core daily-notes configuration, read by both filesystem and
+/// browser hosts.
+pub const DAILY_NOTES: &str = ".obsidian/daily-notes.json";
+/// The Periodic Notes plugin's configuration.
+pub const PERIODIC_NOTES: &str = ".obsidian/plugins/periodic-notes/data.json";
+/// Obsidian's core Templates configuration.
+pub const TEMPLATES: &str = ".obsidian/templates.json";
+/// The Templater plugin's configuration.
+pub const TEMPLATER: &str = ".obsidian/plugins/templater-obsidian/data.json";
+
+const DETECTION_CONFIGS: [&str; 4] = [DAILY_NOTES, PERIODIC_NOTES, TEMPLATES, TEMPLATER];
+
+/// What a host without a filesystem feeds to [`detect_from_files`].
+///
+/// The host owns storage and reading: it supplies UTF-8 text for the files it
+/// could read (note entries carry only a bounded prefix), every note path it
+/// can see, and the files it skipped. Nothing here reads or writes a file.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct DetectionFiles {
+    /// Vault-relative path and text, in the host's own order. Config files
+    /// should come first so their rules win over sampled note names.
+    pub files: Vec<(String, String)>,
+    /// Every visible note path, including notes whose prefix was not sampled.
+    #[serde(default)]
+    pub note_names: Vec<String>,
+    /// Files the host saw but could not use, with a short reason.
+    #[serde(default)]
+    pub skipped: Vec<SkippedFile>,
+}
+
+fn detection_prefix(text: &str) -> &str {
+    if text.len() <= MAX_BYTES_PER_NOTE {
+        return text;
+    }
+    let mut end = MAX_BYTES_PER_NOTE;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &text[..end];
+    head.rfind('\n').map_or(head, |at| &head[..at + 1])
+}
+
+/// Applies the same detection rules to files a host read itself.
+///
+/// Read-only and bounded by [`MAX_NOTES`] and [`MAX_BYTES_PER_NOTE`]. Invalid
+/// configuration is reported in `skipped_files`, never returned as an error.
+pub fn detect_from_files(input: DetectionFiles) -> Conventions {
+    let mut found = Conventions::default();
+    let mut configs: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut sampled: Vec<NoteFacts> = Vec::new();
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+
+    for (path, text) in &input.files {
+        paths.insert(path.clone());
+        if DETECTION_CONFIGS.contains(&path.as_str()) {
+            if serde_json::from_str::<serde_json::Value>(text).is_err() {
+                found.skipped_files.push(SkippedFile {
+                    path: path.clone(),
+                    reason: "invalid_json".to_owned(),
+                });
+            } else {
+                found.read_files.push(path.clone());
+                configs.insert(path, text);
+            }
+            continue;
+        }
+        let md = path
+            .rsplit('.')
+            .next()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        if md {
+            names.insert(path.clone());
+            if sampled.len() < MAX_NOTES {
+                found.read_files.push(path.clone());
+                let mut facts = parse_note_prefix(detection_prefix(text));
+                facts.path = path.clone();
+                sampled.push(facts);
+            }
+        } else if path
+            .rsplit('.')
+            .next()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("base"))
+        {
+            found.bases.push(path.clone());
+        }
+    }
+    for path in &input.note_names {
+        names.insert(path.clone());
+        paths.insert(path.clone());
+    }
+    let names: Vec<String> = names.into_iter().collect();
+
+    found.daily = daily_from_configs(
+        configs.get(DAILY_NOTES).copied(),
+        configs.get(PERIODIC_NOTES).copied(),
+    );
+    found.templates_folder = templates_from_configs(
+        configs.get(TEMPLATES).copied(),
+        configs.get(TEMPLATER).copied(),
+    );
+    if found.daily.is_none() {
+        found.daily = infer_daily(&names);
+    }
+    for facts in &sampled {
+        found.tasks.merge(&facts.tasks);
+    }
+    found.object_candidates = object_candidates(&sampled, found.templates_folder.as_deref())
+        .into_iter()
+        .map(|candidate| ObjectCandidate {
+            template: found
+                .templates_folder
+                .as_deref()
+                .and_then(|folder| template_path(Some(folder), &candidate.name))
+                .filter(|path| paths.contains(path)),
+            ..candidate
+        })
+        .collect();
+    found.skipped_files.extend(input.skipped);
+    found.bases.sort();
+    found.bases.dedup();
+    found.read_files.sort();
+    found.read_files.dedup();
+    found
+        .skipped_files
+        .sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.reason.cmp(&b.reason)));
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

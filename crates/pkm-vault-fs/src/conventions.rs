@@ -3,7 +3,8 @@
 //! One walk collects note names, `.base` paths, and a bounded prefix of up to
 //! [`MAX_NOTES`] notes; configuration files are read directly by path before
 //! the walk. Nothing here creates, changes, or deletes a file, not even inside
-//! `.frostflake/`. All interpretation lives in [`pkm_core::conventions`].
+//! `.frostflake/`. All interpretation lives in [`pkm_core::conventions`], so a
+//! browser host can feed the same rules from its own store.
 //!
 //! Obsidian configuration files are read by path and are global to the vault:
 //! they are reported even when the client's read scope covers only part of the
@@ -14,17 +15,11 @@ use std::io::Read;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
 use pkm_core::conventions::{
-    MAX_BYTES_PER_NOTE, MAX_CONFIG_BYTES, MAX_NOTES, NoteFacts, ObjectCandidate, SkippedFile,
-    daily_from_configs, infer_daily, object_candidates, parse_note_prefix, template_path,
-    templates_from_configs,
+    DAILY_NOTES, DetectionFiles, MAX_BYTES_PER_NOTE, MAX_CONFIG_BYTES, MAX_NOTES, PERIODIC_NOTES,
+    SkippedFile, TEMPLATER, TEMPLATES, detect_from_files,
 };
 
 use crate::{Vault, search::visit_files};
-
-const DAILY_NOTES: &str = ".obsidian/daily-notes.json";
-const PERIODIC_NOTES: &str = ".obsidian/plugins/periodic-notes/data.json";
-const TEMPLATES: &str = ".obsidian/templates.json";
-const TEMPLATER: &str = ".obsidian/plugins/templater-obsidian/data.json";
 
 impl Vault {
     /// Detects the conventions already present in this vault.
@@ -34,18 +29,15 @@ impl Vault {
     /// skipped and named in `skipped_files`; they never fail detection. The
     /// result's `read_files` says which files were actually read.
     pub fn detect_conventions(&self) -> pkm_core::conventions::Conventions {
-        let mut found = pkm_core::conventions::Conventions::default();
+        let mut input = DetectionFiles::default();
 
-        let daily_config = self.read_detection_config(DAILY_NOTES, &mut found);
-        let periodic_config = self.read_detection_config(PERIODIC_NOTES, &mut found);
-        let templates_config = self.read_detection_config(TEMPLATES, &mut found);
-        let templater_config = self.read_detection_config(TEMPLATER, &mut found);
-        found.daily = daily_from_configs(daily_config.as_deref(), periodic_config.as_deref());
-        found.templates_folder =
-            templates_from_configs(templates_config.as_deref(), templater_config.as_deref());
+        for path in [DAILY_NOTES, PERIODIC_NOTES, TEMPLATES, TEMPLATER] {
+            if let Some(text) = self.read_detection_config(path, &mut input) {
+                input.files.push((path.to_owned(), text));
+            }
+        }
 
-        let mut names: Vec<String> = Vec::new();
-        let mut sampled: Vec<NoteFacts> = Vec::new();
+        let mut sampled_notes = 0;
         if let Err(error) = visit_files(
             &self.root,
             "",
@@ -56,7 +48,7 @@ impl Vault {
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("base"))
                 {
-                    found.bases.push(path.to_owned());
+                    input.files.push((path.to_owned(), String::new()));
                     return Ok(());
                 }
                 if !std::path::Path::new(name)
@@ -65,18 +57,16 @@ impl Vault {
                 {
                     return Ok(());
                 }
-                names.push(path.to_owned());
-                if sampled.len() >= MAX_NOTES {
+                input.note_names.push(path.to_owned());
+                if sampled_notes >= MAX_NOTES {
                     return Ok(());
                 }
                 match read_prefix(directory, name) {
                     Ok(prefix) => {
-                        found.read_files.push(path.to_owned());
-                        let mut facts = parse_note_prefix(&prefix);
-                        facts.path = path.to_owned();
-                        sampled.push(facts);
+                        sampled_notes += 1;
+                        input.files.push((path.to_owned(), prefix));
                     }
-                    Err(reason) => found.skipped_files.push(SkippedFile {
+                    Err(reason) => input.skipped.push(SkippedFile {
                         path: path.to_owned(),
                         reason,
                     }),
@@ -84,51 +74,21 @@ impl Vault {
                 Ok(())
             },
         ) {
-            found.skipped_files.push(SkippedFile {
+            input.skipped.push(SkippedFile {
                 path: ".".to_owned(),
                 reason: format!("walk_error: {error}"),
             });
         }
 
-        if found.daily.is_none() {
-            found.daily = infer_daily(&names);
-        }
-        for facts in &sampled {
-            found.tasks.merge(&facts.tasks);
-        }
-        found.object_candidates = object_candidates(&sampled, found.templates_folder.as_deref())
-            .into_iter()
-            .map(|candidate| {
-                let template = found
-                    .templates_folder
-                    .as_deref()
-                    .and_then(|folder| template_path(Some(folder), &candidate.name))
-                    .filter(|path| self.root.symlink_metadata(path).is_ok());
-                ObjectCandidate {
-                    template,
-                    ..candidate
-                }
-            })
-            .collect();
-        found.bases.sort();
-        found.read_files.sort();
-        found.read_files.dedup();
-        found
-            .skipped_files
-            .sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.reason.cmp(&b.reason)));
-        found
+        detect_from_files(input)
     }
 
-    /// Reads one small configuration file, recording it whether or not it parses.
-    fn read_detection_config(
-        &self,
-        path: &str,
-        found: &mut pkm_core::conventions::Conventions,
-    ) -> Option<String> {
+    /// Reads one small configuration file, recording it when it cannot be used.
+    fn read_detection_config(&self, path: &str, input: &mut DetectionFiles) -> Option<String> {
         let metadata = match self.root.symlink_metadata(path) {
             Ok(metadata) if metadata.is_file() => metadata,
             Ok(_) => {
-                found.skipped_files.push(SkippedFile {
+                input.skipped.push(SkippedFile {
                     path: path.to_owned(),
                     reason: "unreadable: not a regular file".to_owned(),
                 });
@@ -137,27 +97,16 @@ impl Vault {
             Err(_) => return None,
         };
         if metadata.len() > MAX_CONFIG_BYTES {
-            found.skipped_files.push(SkippedFile {
+            input.skipped.push(SkippedFile {
                 path: path.to_owned(),
                 reason: format!("too_large: {} bytes", metadata.len()),
             });
             return None;
         }
         match self.root.read_to_string(path) {
-            Ok(contents) => {
-                found.read_files.push(path.to_owned());
-                // Unknown or malformed configuration is skipped, never an error.
-                if serde_json::from_str::<serde_json::Value>(&contents).is_err() {
-                    found.skipped_files.push(SkippedFile {
-                        path: path.to_owned(),
-                        reason: "invalid_json".to_owned(),
-                    });
-                    return None;
-                }
-                Some(contents)
-            }
+            Ok(contents) => Some(contents),
             Err(error) => {
-                found.skipped_files.push(SkippedFile {
+                input.skipped.push(SkippedFile {
                     path: path.to_owned(),
                     reason: format!("unreadable: {error}"),
                 });

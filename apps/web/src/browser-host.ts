@@ -1,5 +1,5 @@
-import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type DailySettings, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
-import { localNow, type Core } from "./core.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type Conventions, type DailySettings, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
+import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
 
@@ -50,6 +50,69 @@ async function typesText(store: NoteStore): Promise<string | null> {
   const bytes = await store.readBytes(TYPES_PATH);
   if (bytes === null) return null;
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
+// Bounds from pkm_core::conventions, applied before bytes reach the core.
+const DETECTION_CONFIGS = [
+  ".obsidian/daily-notes.json",
+  ".obsidian/plugins/periodic-notes/data.json",
+  ".obsidian/templates.json",
+  ".obsidian/plugins/templater-obsidian/data.json",
+];
+const DETECTION_NOTES = 500;
+const DETECTION_NOTE_BYTES = 8 * 1024;
+const DETECTION_CONFIG_BYTES = 64 * 1024;
+
+/**
+ * Reads the vault through the same `NoteStore` API the sync settings use.
+ * `readBytes` sees hidden paths such as `.obsidian/`, so no store exception is
+ * needed: a missing config means the vault has no such setting.
+ */
+async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
+  const files: [string, string][] = [];
+  const noteNames: string[] = [];
+  const skipped: { path: string; reason: string }[] = [];
+  const decode = (bytes: Uint8Array) =>
+    new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  for (const path of DETECTION_CONFIGS) {
+    const bytes = await store.readBytes(path);
+    if (bytes === null) continue;
+    if (bytes.length > DETECTION_CONFIG_BYTES) {
+      skipped.push({ path, reason: `too_large: ${bytes.length} bytes` });
+      continue;
+    }
+    try {
+      files.push([path, decode(bytes)]);
+    } catch {
+      skipped.push({ path, reason: "unreadable: invalid utf8" });
+    }
+  }
+  let sampled = 0;
+  for (const path of await store.list()) {
+    if (/\.base$/i.test(path)) {
+      files.push([path, ""]);
+    } else if (/\.md$/i.test(path)) {
+      noteNames.push(path);
+      if (sampled >= DETECTION_NOTES) continue;
+      const bytes = await store.readBytes(path);
+      if (bytes === null) {
+        skipped.push({ path, reason: "unreadable: missing" });
+        continue;
+      }
+      let head = bytes.subarray(0, DETECTION_NOTE_BYTES);
+      if (head.length === DETECTION_NOTE_BYTES) {
+        const lastNewline = head.lastIndexOf(10);
+        if (lastNewline >= 0) head = head.subarray(0, lastNewline + 1);
+      }
+      try {
+        files.push([path, decode(head)]);
+        sampled += 1;
+      } catch {
+        skipped.push({ path, reason: "unreadable: invalid utf8 prefix" });
+      }
+    }
+  }
+  return { files, note_names: noteNames, skipped };
 }
 
 /** A path key that treats case and Unicode form as one name, as case-insensitive disks do. */
@@ -145,6 +208,14 @@ export function browserHost(
         return snapshot(path, note.bytes, note.revision);
       } catch (error) {
         throw failed("not_found", `The note could not be read: ${describe(error)}`);
+      }
+    },
+    async detectConventions(): Promise<Conventions> {
+      try {
+        return core.detectConventions(await detectionRequest(store));
+      } catch (error) {
+        const shaped = error as { code?: string; message?: string };
+        throw failed(shaped.code ?? "invalid_request", shaped.message ?? "The conventions could not be detected.");
       }
     },
     async editNote({ path, revision, patches }) {

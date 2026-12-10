@@ -9,7 +9,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path"]) {
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_detect_conventions"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -345,3 +345,23 @@ assert.equal(dailyBadStatus, 9);
 assert.equal(dailyBad.code, "invalid_date");
 
 console.log("Web core daily notes passed: path formatting, template and carry-over from a BOM/CRLF note, daily dates, and a typed invalid_date.");
+
+// Convention detection: the same shared rules over files the browser read.
+const [conventionsStatus, conventions] = call("pkm_detect_conventions", {
+  files: [
+    [".obsidian/daily-notes.json", '{"folder":"Diary","format":"YYYY-MM-DD"}'],
+    ["Diary/2026-03-07.md", "- [ ] water the plants 📅 2026-03-08\n"],
+  ],
+});
+assert.equal(conventionsStatus, 0, JSON.stringify(conventions));
+assert.equal(conventions.daily.folder, "Diary");
+assert.equal(conventions.daily.date_format, "YYYY-MM-DD");
+assert.equal(conventions.daily.confidence, "configured");
+assert.equal(conventions.tasks.tasks_plugin, 1);
+assert.deepEqual(conventions.object_candidates, []);
+
+const [badConventionsStatus, badConventions] = call("pkm_detect_conventions", { files: "not a list" });
+assert.equal(badConventionsStatus, 5);
+assert.equal(badConventions.code, "invalid_request");
+
+console.log("Web core conventions passed: configured daily notes, task counts and a typed invalid_request over host-read files.");

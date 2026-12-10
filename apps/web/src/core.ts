@@ -49,6 +49,7 @@ type Exports = {
   pkm_object_types(ptr: number, len: number): number;
   pkm_create_object(ptr: number, len: number): number;
   pkm_config_path(ptr: number, len: number): number;
+  pkm_detect_conventions(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -82,7 +83,14 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+import type { Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+
+/** Files the browser store read, passed to the shared detection rules. */
+export type DetectionRequest = {
+  files: [string, string][];
+  note_names?: string[];
+  skipped?: { path: string; reason: string }[];
+};
 
 /** How the apps open a vault file: defined once in the shared UI (host.ts). */
 export type { FileKind };
@@ -208,6 +216,11 @@ export type Core = {
   }): { path: string; source: string; base: { path: string; source: string } };
   /** Refuses a host config path outside `.frostflake/`; throws `{code, message}`. */
   configPath(path: string): void;
+  /**
+   * Applies the shared convention rules to files the host read itself.
+   * Read-only: no storage access and no writes. Throws `{code, message}`.
+   */
+  detectConventions(request: DetectionRequest): Conventions;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -562,6 +575,15 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
         const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string; message?: string };
         throw { code: output.code ?? "invalid_config_path", message: output.message ?? "The config path was refused." };
       }
+    },
+    detectConventions(request) {
+      const bytes = new TextEncoder().encode(JSON.stringify(request));
+      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_detect_conventions(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string; message?: string };
+      if (status !== 0) {
+        throw { code: output.code ?? "invalid_request", message: output.message ?? "The conventions could not be detected." };
+      }
+      return output as Conventions;
     },
   };
 }

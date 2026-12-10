@@ -24,6 +24,9 @@ const noCore: Core = {
   configPath() {
     throw new Error("the sync worker does not write config files");
   },
+  detectConventions() {
+    throw new Error("the sync worker does not detect conventions");
+  },
   revision() {
     throw new Error("the sync worker does not edit notes");
   },

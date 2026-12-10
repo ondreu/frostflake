@@ -549,6 +549,23 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(Object.keys(stored), Object.keys(fixture).sort());
   for (const [path, text] of Object.entries(fixture)) assert.equal(sha256(stored[path]), sha256(encode(text)), path);
 
+  // Conventions: the shared read-only call reads .obsidian config through the
+  // same store API as sync settings. It writes nothing: after dropping the
+  // extra config every stored byte still matches the original snapshot.
+  const DETECTION_CONFIG = ".obsidian/daily-notes.json";
+  await page.evaluate((path) => window.pkmSpike.store.put(path, new TextEncoder().encode(
+    '{"folder":"Daily","format":"YYYY-MM-DD"}\n')), DETECTION_CONFIG);
+  const conventions = await page.evaluate(() => window.pkmSpike.host.detectConventions());
+  assert.equal(conventions.daily.folder, "Daily");
+  assert.equal(conventions.daily.confidence, "configured");
+  assert.equal(conventions.daily.date_format, "YYYY-MM-DD");
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), DETECTION_CONFIG);
+  const afterConventions = await exportStore(page);
+  assert.deepEqual(Object.keys(afterConventions).sort(), Object.keys(stored).sort());
+  for (const [path, bytes] of Object.entries(stored)) {
+    assert.ok(Buffer.from(afterConventions[path]).equals(Buffer.from(bytes)), path);
+  }
+
   // Settings → Sync: a toggle writes the vault config, byte for byte.
   await page.getByRole("button", { name: "Settings" }).click();
   const syncSettings = page.getByRole("dialog", { name: "Settings" });
