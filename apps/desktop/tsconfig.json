@@ -38,6 +38,15 @@
       ],
       "@excalidraw/excalidraw": [
         "./node_modules/@excalidraw/excalidraw/dist/types/excalidraw/index.d.ts"
+      ],
+      "katex": [
+        "./node_modules/katex"
+      ],
+      "katex/*": [
+        "./node_modules/katex/*"
+      ],
+      "lowlight": [
+        "./node_modules/lowlight"
       ]
     }
   },

@@ -17,6 +17,8 @@ type Inline =
   | { t: "tag"; tag: string; start: number; end: number }
   | { t: "field"; key: string; value: string; start: number; end: number }
   | { t: "comment"; text: string; start: number; end: number }
+  | { t: "footnote"; id: string; label: string; start: number; end: number }
+  | { t: "math"; tex: string; display: boolean; start: number; end: number }
   | { t: "br"; start: number; end: number };
 
 /** The parts of a unit this module reads. */
