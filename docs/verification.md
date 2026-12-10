@@ -40,6 +40,8 @@ and web) and by every `set_frontmatter` batch item (the MCP property edit tool).
 | --- | --- |
 | Red first | 2026-12-10: `pkm-objects` 3 failures (number, date, checkbox), `pkm-mcp` 2 failures (a wrong-kind `create_object` and a wrong-kind `apply_batch` both wrote the note), shared UI test 1 failure. |
 | Green after the fix | 2026-12-10: `pkm-objects --test objects` 29 passed; `pkm-vault-fs` all tests passed; `pkm-mcp` 55 passed; `packages/ui` tests 15 passed. The two MCP refusal tests compare every vault file byte for byte before and after the refused call. |
+| `scripts/check.sh` | 2026-12-10, `75f2ab4` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
+| Branch CI | 2026-12-10, `75f2ab4`, [run 48547657345](https://github.com/ondreu/frostflake/actions/runs/48547657345): `check`, `web`, `desktop`, `docker`, and `windows` all success. |
 
 ## Excalidraw drawings
 
