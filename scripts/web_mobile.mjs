@@ -377,6 +377,24 @@ try {
   assert.ok(scrollWidth <= 360, `horizontal scroll at 360 px: ${scrollWidth}`);
   await narrow.context.close();
 
+  // Slash menu on the phone: open it in the empty daily note, check that the
+  // card fits the viewport, and pick an item by touch.
+  const slash = await openPhone(browser, url);
+  await importFixture(slash.page);
+  await slash.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Daily/ }).click();
+  const slashDay = slash.page.locator(".daily-editor");
+  await slashDay.getByRole("button", { name: "Add text" }).click();
+  await slash.page.keyboard.type("/task");
+  const card = slash.page.locator('[data-slash-kind="items"]');
+  await card.waitFor();
+  const box = await card.boundingBox();
+  assert.ok(box && box.x >= 0 && box.x + box.width <= 412, `the card fits 412 px: ${JSON.stringify(box)}`);
+  await card.screenshot({ path: join(outDir, "slash-phone.png") });
+  await card.getByRole("option", { name: /Task/ }).tap();
+  await waitForBytes(slash.page, todayPath, Buffer.from("- [ ] \n"));
+  assert.deepEqual(slash.page.errors, []);
+  await slash.context.close();
+
   const errors = [...page.errors];
   assert.deepEqual(errors, [], `page errors: ${errors.map((error) => error.message).join("; ")}`);
   console.log(JSON.stringify({ passed: true, notePath, bytes: after.length, sha256: sha256(after), screenshots: [join(outDir, "phone-light.png"), join(outDir, "phone-dark.png")] }));
