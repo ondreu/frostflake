@@ -635,3 +635,40 @@ fn type_cannot_change_and_delete_of_missing_fails() {
     .expect_err("missing");
     assert_eq!(err.code(), "element_not_found");
 }
+
+#[test]
+fn an_update_without_effect_leaves_the_scene_unchanged() {
+    use pkm_excalidraw::agent::{Context, EditOp, ElementInput, Shape, apply, create_scene};
+    let cx = Context {
+        seed: "same".into(),
+        now_ms: 1_000,
+    };
+    let scene = create_scene(
+        &[ElementInput {
+            id: Some("box".into()),
+            shape: Some(Shape::Rectangle),
+            x: Some(10.0),
+            y: Some(20.0),
+            ..Default::default()
+        }],
+        &cx,
+    )
+    .unwrap();
+    let mut edited = scene.clone();
+    let later = Context {
+        seed: "later".into(),
+        now_ms: 2_000,
+    };
+    let ops = [EditOp::Update {
+        id: "box".into(),
+        changes: ElementInput {
+            x: Some(10.0),
+            ..Default::default()
+        },
+    }];
+    apply(&mut edited, &ops, &later).unwrap();
+    assert_eq!(
+        edited, scene,
+        "same values must not bump version, nonce, or time"
+    );
+}
