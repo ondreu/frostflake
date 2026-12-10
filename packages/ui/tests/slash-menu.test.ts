@@ -30,7 +30,7 @@ test("filtering is case-insensitive and keeps the menu order", () => {
   assert.deepEqual(ids(""), SLASH_ITEMS.map((item) => item.id));
   assert.deepEqual(ids("HEAD"), ["h1", "h2", "h3"]);
   assert.deepEqual(ids("ta"), ["task", "table"]);
-  assert.deepEqual(ids("co"), ["code"]);
+  assert.deepEqual(ids("co"), ["code", "table"]);
   assert.deepEqual(ids("zzz"), []);
 });
 

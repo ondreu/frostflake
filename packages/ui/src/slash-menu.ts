@@ -1,0 +1,96 @@
+// The slash menu's model: items, their order, filtering, and the exact Markdown
+// each one inserts. Self-contained (no imports) so `node --experimental-strip-types`
+// runs the unit tests directly, like edit-map.ts.
+
+export type SlashGroup = "Text" | "Lists" | "Blocks";
+
+export type SlashItem = {
+  id: string;
+  label: string;
+  group: SlashGroup;
+  /** An icon token from icons.tsx; the model itself stays renderer-free. */
+  icon: string;
+  description: string;
+  keywords: string[];
+  /** The Markdown written when the item is chosen (code takes a language). */
+  insert: string;
+};
+
+export const SLASH_GROUPS: SlashGroup[] = ["Text", "Lists", "Blocks"];
+
+// Declaration order is the menu order: by group, then top to bottom in it.
+export const SLASH_ITEMS: SlashItem[] = [
+  { id: "h1", label: "Heading 1", group: "Text", icon: "type",
+    description: "A top-level section heading", keywords: ["heading", "title", "h1"], insert: "# " },
+  { id: "h2", label: "Heading 2", group: "Text", icon: "type",
+    description: "A second-level section heading", keywords: ["heading", "h2"], insert: "## " },
+  { id: "h3", label: "Heading 3", group: "Text", icon: "type",
+    description: "A third-level section heading", keywords: ["heading", "h3"], insert: "### " },
+  { id: "quote", label: "Quote", group: "Text", icon: "panel",
+    description: "Set a line apart as a quotation", keywords: ["blockquote", "cite"], insert: "> " },
+  { id: "divider", label: "Divider", group: "Text", icon: "dots",
+    description: "A rule between sections", keywords: ["rule", "separator", "hr"], insert: "---" },
+  { id: "bulleted", label: "Bulleted list", group: "Lists", icon: "list",
+    description: "An unordered list item", keywords: ["bullet", "ul", "unordered"], insert: "- " },
+  { id: "numbered", label: "Numbered list", group: "Lists", icon: "list",
+    description: "An ordered list item", keywords: ["ordered", "ol", "number"], insert: "1. " },
+  { id: "task", label: "Task", group: "Lists", icon: "check",
+    description: "A checkbox you can tick off", keywords: ["checkbox", "todo", "done"], insert: "- [ ] " },
+  { id: "code", label: "Code block", group: "Blocks", icon: "file",
+    description: "Fenced code with a language", keywords: ["fence", "snippet", "programming"],
+    insert: "```\n\n```" },
+  { id: "table", label: "Table", group: "Blocks", icon: "table",
+    description: "A three-column, two-row table", keywords: ["grid", "columns"],
+    insert: "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |" },
+  { id: "mermaid", label: "Mermaid block", group: "Blocks", icon: "graph",
+    description: "A diagram drawn from Mermaid text", keywords: ["diagram", "flowchart"],
+    insert: "```mermaid\n\n```" },
+  { id: "math", label: "Math block", group: "Blocks", icon: "spark",
+    description: "A display equation", keywords: ["formula", "latex", "equation"], insert: "$$\n\n$$" },
+];
+
+/** Common languages for the code picker, in a stable order. */
+export const CODE_LANGUAGES: string[] = [
+  "javascript", "typescript", "python", "rust", "go", "java", "c", "cpp", "csharp",
+  "ruby", "php", "swift", "kotlin", "sql", "html", "css", "json", "yaml", "markdown",
+  "bash", "shell", "powershell", "plaintext", "tex",
+];
+
+/** Items whose label, id or keywords contain the filter, in menu order. */
+export function filterItems(query: string): SlashItem[] {
+  const q = query.trim().toLowerCase();
+  if (q === "") return SLASH_ITEMS.slice();
+  return SLASH_ITEMS.filter((item) => [item.label, item.id, ...item.keywords]
+    .some((value) => value.toLowerCase().includes(q)));
+}
+
+/** Languages containing the filter, in picker order. */
+export function filterLanguages(query: string): string[] {
+  const q = query.trim().toLowerCase();
+  return CODE_LANGUAGES.filter((language) => language.includes(q));
+}
+
+/**
+ * The Markdown an item writes. A code block puts the chosen language after the
+ * backticks; no language gives a plain fence.
+ */
+export function insertFor(item: SlashItem, language?: string): string {
+  if (item.id !== "code") return item.insert;
+  return `\`\`\`${language ?? ""}\n\n\`\`\``;
+}
+
+/**
+ * The slash being typed in the text before the caret: start of a line or just
+ * after whitespace, followed only by filter characters. `from` is the slash's
+ * position in that text, so the caller can replace exactly "/query".
+ */
+export function slashQuery(before: string): { from: number; query: string } | null {
+  const match = /(^|\s)\/([^\s/]*)$/.exec(before);
+  return match ? { from: match.index + match[1].length, query: match[2] } : null;
+}
+
+/** Up/Down movement with wrapping; zero length keeps the selection at zero. */
+export function moveIndex(current: number, delta: number, length: number): number {
+  if (length <= 0) return 0;
+  return ((current + delta) % length + length) % length;
+}
