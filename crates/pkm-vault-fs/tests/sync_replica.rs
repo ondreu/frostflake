@@ -216,6 +216,7 @@ fn whole_file_operations_check_revisions_and_preserve_other_bytes() {
             ("create", "applied"),
             ("create", "applied"),
             ("create", "failed"),
+            ("create", "applied"),
             ("move", "failed"),
             ("move", "failed"),
             ("move", "applied"),
