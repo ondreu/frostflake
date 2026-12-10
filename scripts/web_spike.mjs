@@ -252,12 +252,12 @@ const STRUCTURE = "Data/Markdown structure.md";
 const STRUCTURE_BASE = "Base paragraph.\n";
 async function markdownStructure(page) {
   const cases = [
-    { name: "heading3", prefix: "### ", token: "###", kind: "heading", heading: "h3" },
-    { name: "bullet", prefix: "- ", token: "-", kind: "list_item" },
-    { name: "ordered", prefix: "1. ", token: "1.", kind: "list_item", marker: "1." },
-    { name: "quote", prefix: "> ", token: ">", kind: "quote" },
-    { name: "task", prefix: "- [ ] ", token: "- [ ]", kind: "list_item", task: true },
-    { name: "fence", prefix: "```", token: "```", kind: "fence", enter: true },
+    { name: "heading3", prefix: "### ", kind: "heading", heading: "h3" },
+    { name: "bullet", prefix: "- ", kind: "list_item" },
+    { name: "ordered", prefix: "1. ", kind: "list_item", marker: "1." },
+    { name: "quote", prefix: "> ", kind: "quote" },
+    { name: "task", prefix: "- [ ] ", kind: "list_item", task: true },
+    { name: "fence", prefix: "```", kind: "fence", enter: true },
   ];
   for (const position of ["existing", "new"]) {
     for (const c of cases) {
@@ -275,20 +275,29 @@ async function markdownStructure(page) {
       await page.keyboard.type(c.prefix);
       if (c.enter) await page.keyboard.press("Enter");
       await page.keyboard.press("Escape");
-      const bytes = await waitForStored(page, STRUCTURE, (text) => text.includes(c.token));
-      await page.reload();
-      await page.waitForFunction(() => window.pkmSpike);
-      await openNote(page, STRUCTURE, "preview");
+      // Exact source bytes, not "contains a token": a misplaced prefix or a
+      // lost trailing space is a failure here.
+      const expected = position === "existing"
+        ? `${c.prefix}${c.enter ? "\n\n" : ""}${STRUCTURE_BASE}`
+        : `${STRUCTURE_BASE}\n${c.prefix}\n`;
+      await waitForBytes(page, STRUCTURE, encode(expected));
+      // Read the live editor after the save. A reload would discard a pending
+      // node and hide the very state this check is about.
+      const kinds = position === "existing" ? [c.kind] : ["paragraph", c.kind];
+      await page.waitForFunction((wanted) => {
+        const actual = [...document.querySelectorAll(".preview .unit")].map((unit) => unit.dataset.unit ?? "");
+        return JSON.stringify(actual) === JSON.stringify(wanted);
+      }, kinds, { timeout: 10_000 });
       const units = await renderedUnits(page);
-      const match = units.find((unit) => unit.kind === c.kind);
-      const result = { case: c.name, position, bytes, kinds: units.map((unit) => unit.kind),
-        kind: match?.kind ?? null, heading: match?.heading ?? "", marker: match?.marker ?? "", task: match?.task ?? false };
-      report.structure.push(result);
-      assert.ok(bytes.includes("Base paragraph."), `${c.name} at ${position}: the original text was lost`);
-      assert.ok(match, `${c.name} at ${position}: no ${c.kind} node; got ${result.kinds.join(",")}`);
-      if (c.heading) assert.equal(result.heading, c.heading, `${c.name} at ${position}: heading level`);
-      if (c.marker) assert.ok(result.marker.startsWith(c.marker), `${c.name} at ${position}: marker`);
-      if (c.task) assert.equal(result.task, true, `${c.name} at ${position}: task box`);
+      const at = position === "existing" ? 0 : 1;
+      report.structure.push({ case: c.name, position, bytes: expected, kinds: units.map((unit) => unit.kind),
+        kind: units[at]?.kind ?? null, heading: units[at]?.heading ?? "",
+        marker: units[at]?.marker ?? "", task: units[at]?.task ?? false });
+      assert.deepEqual(units.map((unit) => unit.kind), kinds, `${c.name} at ${position}: exact kinds in order`);
+      assert.equal(units[at].text, position === "existing" ? "Base paragraph." : "", `${c.name} at ${position}: unit text`);
+      if (c.heading) assert.equal(units[at].heading, c.heading, `${c.name} at ${position}: heading level`);
+      if (c.marker) assert.equal(units[at].marker, c.marker, `${c.name} at ${position}: marker`);
+      if (c.task) assert.equal(units[at].task, true, `${c.name} at ${position}: task box`);
     }
   }
 }
