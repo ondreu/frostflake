@@ -449,7 +449,13 @@ try {
 
   // Cleanup lists records first; nothing in a fresh run is old enough, so
   // nothing is offered for removal and the recovery state is unchanged.
+  // The panel disables its buttons while the list/detail refresh triggered
+  // by the save above is still running, and WebKitWebDriver accepts a click
+  // on a disabled button without firing it, so wait until the button is
+  // enabled before clicking.
   const beforeCleanup = await files(state);
+  await window.until(`return [...document.querySelectorAll('#recovery button')]
+    .some((button) => button.textContent.trim() === 'Find old records' && !button.disabled)`);
   await window.click(await window.find("xpath", "//button[normalize-space()='Find old records']"));
   await window.until(`return [...document.querySelectorAll('#recovery p[role=status]')]
     .some((p) => p.textContent === 'No old records to remove.')`);
