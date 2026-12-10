@@ -14,6 +14,32 @@ app: tasks are Markdown checkboxes, the inbox and object views are bases,
 daily notes are notes, canvases are JSON Canvas files. A vault opened in
 Obsidian keeps working.
 
+## Design principle: clear by design (user, December 10)
+
+Frostflake is for everyday users as much as for power users. The first APK
+felt like a typical self-hosted, developer-focused app: rough, and you have
+to work things out yourself. Everything must be clear and easy, and that
+comes from the design, not from explanatory text everywhere:
+
+- Sensible defaults that work without setup; settings only refine them.
+- One obvious next step on each screen; secondary options stay out of the way.
+- Labels in plain words, never internal names, paths, variables or error
+  codes (no "configure PKM_BATCH_STATE"); a problem says what happened and
+  offers the fix as a button.
+- Pick from what exists (notes, folders, fields, templates) instead of typing
+  paths; create in place what does not exist yet.
+- Help text only where a choice has consequences that design alone cannot show.
+- Power features (MCP, sync internals, patterns) stay available but behind
+  an Advanced section or a second step.
+- The same ease holds in vaults that do not follow our layout (an existing
+  Obsidian or plain Markdown vault; see Vault kinds). The app adapts to the
+  vault, never the other way round: it detects what is there (the daily notes
+  folder and date format, templates, property names and types, task format,
+  bases) and offers it as the choice, so turning a feature on is one
+  confirmation, not a configuration. Nothing is created or rewritten without the
+  user asking, a feature that cannot work with the vault says why in plain words,
+  and the rest of the app keeps working.
+
 ## Vault kinds
 
 | Kind | What the app adds |
