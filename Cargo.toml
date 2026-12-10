@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pkm-core", "crates/pkm-daily", "crates/pkm-formula", "crates/pkm-syntax", "crates/pkm-vault-fs", "crates/pkm-mcp", "crates/pkm-web", "crates/pkm-embed", "crates/pkm-retrieval", "crates/pkm-sync", "crates/pkm-sync-server", "crates/pkm-sync-native", "crates/pkm-sync-setup", "crates/pkm-sync-web", "crates/pkm-sync-keys","crates/pkm-profile", "crates/pkm-template", "crates/pkm-objects", "crates/pkm-pairing", "crates/pkm-mesh", "crates/pkm-mesh-native", "crates/pkm-mesh-iroh", "crates/pkm-image"]
+members = ["crates/pkm-core", "crates/pkm-daily", "crates/pkm-formula", "crates/pkm-syntax", "crates/pkm-vault-fs", "crates/pkm-mcp", "crates/pkm-web", "crates/pkm-embed", "crates/pkm-retrieval", "crates/pkm-sync", "crates/pkm-sync-server", "crates/pkm-sync-native", "crates/pkm-sync-setup", "crates/pkm-sync-web", "crates/pkm-sync-keys","crates/pkm-profile", "crates/pkm-template", "crates/pkm-objects", "crates/pkm-pairing", "crates/pkm-mesh", "crates/pkm-mesh-native", "crates/pkm-mesh-iroh", "crates/pkm-image", "crates/pkm-excalidraw"]
 exclude = ["third_party/comrak"]
 resolver = "3"
 
