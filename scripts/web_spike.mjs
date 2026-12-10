@@ -37,7 +37,38 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [] };
+
+// Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
+// Each file is written as exact bytes and checked again after it was viewed.
+const RENDER = {
+  note: "Data/Render embeds.md",
+  target: "Data/Render target.md",
+  cycleA: "Data/Render cycle A.md",
+  cycleB: "Data/Render cycle B.md",
+  images: "Data/Render images.md",
+  pixel: "Data/render-pixel.png",
+  html: "Data/Render html.md",
+  artifact: "Data/Render artifact.md",
+  baseNote: "Data/Render base embeds.md",
+  base: "Data/Render.base",
+  mermaid: "Data/Render mermaid.md",
+};
+const RENDER_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+const renderFiles = {
+  [RENDER.target]: encode("# Target note\n\nTarget intro.\n\n## Target heading\n\nTarget heading body.\n\nA block sentence ^render-block\n"),
+  [RENDER.note]: encode("![[Render target]]\n\n![[Render target#Target heading]]\n\n![[Render target#^render-block]]\n"),
+  [RENDER.cycleA]: encode("Cycle A.\n\n![[Render cycle B]]\n"),
+  [RENDER.cycleB]: encode("Cycle B.\n\n![[Render cycle A]]\n"),
+  [RENDER.images]: encode("![[render-pixel.png|300]]\n\n![[render-pixel.png|300x200]]\n\n![alt|300](render-pixel.png)\n\n![[render-pixel.png|2000]]\n"),
+  [RENDER.pixel]: RENDER_PNG,
+  [RENDER.html]: encode("<pre><code>const answer = 42;</code></pre>\n\n<script>window.__renderPwned = true;</script>\n\n<p onclick=\"window.__renderPwned = true\">unsafe</p>\n"),
+  [RENDER.artifact]: encode("```artifact\n<p id=\"artifact-check\">Artifact frame works</p>\n```\n"),
+  [RENDER.base]: encode("filters: 'file.name == \"Render target.md\"'\nviews:\n  - type: table\n    name: T\n    order: [file.name]\n"),
+  [RENDER.baseNote]: encode("![[Render.base]]\n\n```base\nData/Render.base\n```\n"),
+  [RENDER.mermaid]: encode("```mermaid\ngraph TD\n  A-->B\n```\n"),
+};
 
 class Mcp {
   constructor(vault) {
@@ -105,6 +136,18 @@ async function exportStore(page) {
       }
       if (file) result[path] = Array.from(file.bytes);
     }
+    return result;
+  });
+  return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
+}
+
+// Exports every stored file as exact bytes, without asking the store to
+// decode a binary attachment as UTF-8.
+async function exportBytes(page) {
+  const entries = await page.evaluate(async () => {
+    const { store } = window.pkmSpike;
+    const result = {};
+    for (const path of await store.list()) result[path] = Array.from(await store.readBytes(path) ?? []);
     return result;
   });
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
@@ -501,6 +544,150 @@ async function boundedStorageCall(page, method) {
 
 const CONFLICT = "The note changed outside this editor. Reload the latest version and select the range again. Your draft replacement is still available.";
 
+/**
+ * The six Markdown rendering items from docs/ui-review-2026-12-10.md, chunk D.
+ * Each step views a note, asserts the DOM the shared renderer produced, and
+ * re-reads every byte it wrote. WEB_SPIKE_RENDER_ITEM runs one item while
+ * developing; CI runs them all.
+ */
+async function renderBugs(page) {
+  const only = process.env.WEB_SPIKE_RENDER_ITEM;
+  const run = (item) => !only || only === item;
+  for (const [path, bytes] of Object.entries(renderFiles)) {
+    // The binary attachment is added only for the image item: the web host
+    // reads every stored file as text while evaluating a base.
+    if (path !== RENDER.pixel) await putExternal(page, path, bytes);
+  }
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  const unchanged = async (item) => {
+    const stored = await exportBytes(page);
+    for (const [path, bytes] of Object.entries(renderFiles)) {
+      if (stored[path] === undefined) continue;
+      assert.deepEqual(stored[path], bytes, `#${item}: ${path} bytes unchanged after viewing`);
+    }
+    for (const [path, text] of Object.entries(fixture)) {
+      assert.equal(sha256(stored[path]), sha256(encode(text)), `#${item}: fixture ${path} bytes unchanged`);
+    }
+  };
+
+  if (run("10")) {
+    await openNote(page, RENDER.note, "preview");
+    await page.waitForFunction(() => document.querySelectorAll(".preview [data-embed-note]").length >= 3);
+    await page.waitForFunction(() => document.querySelectorAll(".preview .embed-body").length >= 3);
+    const embeds = page.locator(".preview [data-embed-note]");
+    const texts = await embeds.allTextContents();
+    assert.equal(await page.locator(".preview .embed-open").count(), 3, "each note embed has an Open link");
+    assert.match(texts[0], /Target intro/, "a plain embed shows the note's content");
+    assert.match(texts[1], /Target heading body/, "a heading embed shows that section");
+    assert.doesNotMatch(texts[1], /Target intro/, "a heading embed does not show earlier sections");
+    assert.match(texts[2], /A block sentence/, "a block embed shows that block");
+    assert.equal(await embeds.nth(2).getAttribute("data-embed-block"), "render-block");
+    await openNote(page, RENDER.cycleA, "preview");
+    await page.waitForFunction(() => document.querySelectorAll(".preview [data-embed-note]").length > 0);
+    const nested = await page.locator(".preview [data-embed-note]").count();
+    assert.ok(nested <= 4, `an embed cycle is bounded by the depth limit (saw ${nested})`);
+    await unchanged(10);
+    report.render.push({ item: 10, store: page.store.kind, embeds: texts.length, cycle_depth: nested });
+  }
+
+  if (run("13")) {
+    await putExternal(page, RENDER.pixel, RENDER_PNG);
+    await openNote(page, RENDER.images, "preview");
+    await page.waitForFunction(() => document.querySelectorAll(".preview img.att-image").length >= 4, null, { timeout: 15000 });
+    const sizes = await page.locator(".preview img.att-image").evaluateAll((images) => images.map((image) => {
+      const box = image.getBoundingClientRect();
+      const column = image.closest(".doc-inner")?.getBoundingClientRect() ?? box;
+      return { width: image.getAttribute("width"), height: image.getAttribute("height"),
+        rendered: Math.round(box.width), column: Math.round(column.width) };
+    }));
+    assert.deepEqual(sizes.map((size) => size.width), ["300", "300", "300", "2000"],
+      "wiki, wiki with height, Markdown and oversized images all carry their width");
+    assert.equal(sizes[1].height, "200", "300x200 sets both dimensions");
+    for (const size of sizes) assert.ok(size.rendered <= size.column + 1,
+      `an image never exceeds the text column (${size.rendered} > ${size.column})`);
+    await unchanged(13);
+    report.render.push({ item: 13, store: page.store.kind, sizes });
+    await page.evaluate((path) => window.pkmSpike.store.remove(path), RENDER.pixel);
+  }
+
+  if (run("17")) {
+    await openNote(page, RENDER.html, "preview");
+    await page.locator(".preview .u-html pre code").waitFor();
+    assert.match(await page.locator(".preview .u-html pre code").textContent(), /const answer = 42/,
+      "a raw HTML <pre><code> block renders as code");
+    assert.equal(await page.locator(".preview .u-html script").count(), 0, "scripts are removed");
+    assert.equal(await page.locator(".preview .u-html [onclick]").count(), 0, "event handlers are removed");
+    assert.equal(await page.evaluate(() => window.__renderPwned ?? null), null, "no inline script ran");
+    await unchanged(17);
+    report.render.push({ item: 17, store: page.store.kind, html: "sanitized" });
+  }
+
+  if (run("50")) {
+    await openNote(page, RENDER.artifact, "preview");
+    const frame = page.locator('.preview iframe[title="HTML embed"]');
+    await frame.waitFor();
+    assert.equal(await page.locator(".preview figure[data-artefact]").count(), 1, "the artifact fence is an HTML embed");
+    await page.frameLocator('.preview iframe[title="HTML embed"]').getByText("Artifact frame works").waitFor();
+    assert.equal(await frame.getAttribute("sandbox"), "", "the frame keeps the strict sandbox");
+    await unchanged(50);
+    report.render.push({ item: 50, store: page.store.kind, framed: true });
+  }
+
+  if (run("51")) {
+    await openNote(page, RENDER.baseNote, "preview");
+    await page.waitForFunction(() => document.querySelectorAll(".preview [data-base-embed]").length === 2);
+    const bases = page.locator(".preview [data-base-embed]");
+    for (const base of await bases.all()) {
+      assert.equal(await base.getAttribute("data-base-path"), RENDER.base);
+      await base.locator(".base-view").waitFor();
+      assert.match(await base.textContent(), /Render target\.md/, "the base is evaluated and shows its row");
+      assert.equal(await base.locator("input").count(), 0, "the embedded base is read-only");
+    }
+    await unchanged(51);
+    report.render.push({ item: 51, store: page.store.kind, bases: 2 });
+  }
+
+  if (run("29")) {
+    await openNote(page, RENDER.mermaid, "preview");
+    const figure = page.locator(".preview figure.mermaid");
+    await page.waitForFunction(() => Boolean(document.querySelector(".preview .mermaid-frame svg")), null, { timeout: 15000 });
+    const box = await figure.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const column = element.closest(".doc-inner")?.getBoundingClientRect() ?? element.getBoundingClientRect();
+      return { background: style.backgroundColor, padding: style.paddingLeft, radius: style.borderTopLeftRadius,
+        width: Math.round(element.getBoundingClientRect().width), column: Math.round(column.width) };
+    });
+    assert.equal(box.background, "rgba(0, 0, 0, 0)", "the diagram has no background box");
+    assert.equal(box.padding, "0px", "the diagram has no card padding");
+    assert.equal(box.radius, "0px", "the diagram has no card radius");
+    assert.ok(box.width <= box.column + 1, `the diagram respects the line width (${box.width} > ${box.column})`);
+    await unchanged(29);
+    report.render.push({ item: 29, store: page.store.kind, ...box });
+  }
+
+  for (const path of Object.keys(renderFiles)) {
+    await page.evaluate(async (path) => {
+      try { await window.pkmSpike.store.remove(path); } catch { /* already gone */ }
+    }, path);
+  }
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+}
+
+async function renderOnly(kind, url, workspace) {
+  const profile = join(workspace, `render-profile-${kind}`);
+  const context = await browserType.launchPersistentContext(profile);
+  try {
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    await renderBugs(page);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function scenario(kind, url, workspace) {
   const profile = join(workspace, `profile-${kind}`);
   const vault = join(workspace, `vault-${kind}`);
@@ -586,6 +773,9 @@ async function scenario(kind, url, workspace) {
   for (const [path, bytes] of Object.entries(stored)) {
     assert.ok(Buffer.from(afterConventions[path]).equals(Buffer.from(bytes)), path);
   }
+
+  // Markdown rendering: each view is checked and the exact bytes are re-read.
+  await renderBugs(page);
 
   // Settings → Sync: a toggle writes the vault config, byte for byte.
   await page.getByRole("button", { name: "Settings" }).click();
@@ -1325,13 +1515,15 @@ async function scenario(kind, url, workspace) {
   const sequence = page.getByRole("img", { name: "Diagram: sequenceDiagram" });
   await sequence.locator("svg.pele-sequence").waitFor();
   assert.match(await sequence.textContent(), /hi/);
-  // The theme reaches the drawing: Pele's background is the panel color.
+  // The theme reaches the drawing: Pele's text color is the ink color. Its
+  // background is transparent here: diagrams are inline, with no card box.
   const colors = await flow.locator("svg").evaluate((svg) => {
     const box = getComputedStyle(svg.closest("figure"));
-    return { pele: box.getPropertyValue("--pele-bg").trim(), panel: box.getPropertyValue("--panel-2").trim(), own: svg.style.getPropertyValue("--_bg") };
+    return { pele: box.getPropertyValue("--pele-fg").trim(), ink: box.getPropertyValue("--ink").trim(),
+      own: svg.style.getPropertyValue("--_bg") };
   });
-  assert.equal(colors.pele, colors.panel, "Pele draws on the panel color");
-  assert.ok(colors.panel, "the panel color is defined");
+  assert.equal(colors.pele, colors.ink, "Pele draws with the ink color");
+  assert.ok(colors.ink, "the ink color is defined");
   assert.match(colors.own, /var\(--pele-bg/, "Pele's own style attribute was applied through the CSSOM");
   const notes = await page.locator(".preview .diagram-note").allTextContents();
   assert.equal(notes.length, 2);
@@ -2377,6 +2569,7 @@ try {
   const only = process.env.WEB_SPIKE_ONLY;
   for (const kind of ["opfs", "indexeddb"]) {
     if (only === "objects") { await objects(kind, url); continue; }
+    if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);

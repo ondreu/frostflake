@@ -17,6 +17,7 @@ import {
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import type { Anchor, PreviewProps } from "./preview";
+import { fenceKind } from "./fence-info";
 import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
 import {
   SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
@@ -649,7 +650,7 @@ class NoteController {
     }
     if (unit.kind === "fence") {
       const body = fenceBody(bytes, unit);
-      if (!/^(mermaid|artefact)\b/i.test(body.info)) {
+      if (fenceKind(body.info) === "code") {
         const built = buildPlain(bytes, body.start, body.end);
         const content = built.map.text ? [schema.text(built.map.text)] : [];
         const node = schema.nodes.codeUnit.create({ hash: unit.hash, info: body.info }, content);

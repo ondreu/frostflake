@@ -713,15 +713,15 @@ span.canvas-file { color: var(--muted); cursor: default; }
 .scheme-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--line-2); }
 .scheme-dots i + i { margin-left: -4px; }
 
-/* Mermaid diagrams, drawn by Pele in the theme's colors. */
+/* Mermaid diagrams are inline in the text column, not cards with a background. */
 figure.mermaid {
-  margin: 0; padding: 14px; overflow-x: auto; background: var(--panel-2); border-radius: 12px;
-  --pele-bg: var(--panel-2); --pele-fg: var(--ink); --pele-muted: var(--muted); --pele-line: var(--muted);
+  display: inline-block; max-width: 100%; margin: 0; padding: 0; background: none; border-radius: 0;
+  --pele-bg: transparent; --pele-fg: var(--ink); --pele-muted: var(--muted); --pele-line: var(--muted);
   --pele-surface: var(--panel); --pele-surface-alt: var(--panel-3); --pele-border: var(--line-2);
   --pele-accent: var(--accent); --pele-font: inherit; --pele-radius: 6px;
 }
 .mermaid-frame { min-height: 24px; }
-.mermaid-frame svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.mermaid-frame svg { display: block; max-width: 100%; height: auto; margin: 0; }
 .diagram-note { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .u-code .diagram-note { margin: 0 0 8px; padding: 0 12px; }
 
@@ -839,6 +839,15 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 
 /* Attachments: keep images inside their column; text blocks scroll sideways. */
 .att-image { max-width: 100%; height: auto; }
+.preview img { max-width: 100%; height: auto; }
+
+/* Embedded notes and bases: read-only content with a link to the source. */
+.embed-note, .base-embed { max-width: 100%; margin: 10px 0; border-left: 2px solid var(--line-2); padding: 4px 0 4px 12px; }
+.embed-head { display: flex; align-items: baseline; gap: 8px; color: var(--muted); font-size: 13px; }
+.embed-open { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; }
+.embed-body { overflow-wrap: anywhere; }
+.embed-heading { margin: 8px 0 4px; }
+.embed-line { margin: 4px 0; }
 .att-text { overflow: auto; margin: 0; }
 
 /* Context panel: backlinks, links, similar notes (quiet rows, hairlines). */

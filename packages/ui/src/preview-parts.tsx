@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import { ArtefactFrame } from "./artefact-view";
+import { BaseView } from "./bases";
 import { FullScreen } from "./fullscreen";
 import { AttachmentImage } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
-import type { FileKind, NoteHost } from "./host";
+import type { FileKind, NoteHost, Unit } from "./host";
 import type { TableOp } from "./edit-map";
-import { dateLink, relativeDate, safeHref, type Cell, type Inline, type Unit } from "./units";
+import { dateLink, relativeDate, safeHref, sliceBytes, type Cell, type Inline } from "./units";
+import { fenceKind } from "./fence-info";
+import { sanitizeHtmlBlock } from "./sanitized-html";
 import { markdownImageEmbed, safeWebUrl, iframeEmbed } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
 import { DrawingEmbed } from "./drawing-embed";
@@ -24,6 +27,57 @@ export type PartsContext = {
   follow: (target: string) => void;
   openPath: (path: string) => void;
 };
+
+/** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
+export function imageSizeFromAlt(alt: string): { alt: string; width?: number; height?: number } {
+  const parts = alt.split("|");
+  if (parts.length < 2) return { alt };
+  const last = parts[parts.length - 1].trim();
+  const size = /^(\d+)(?:x(\d+))?$/i.exec(last);
+  if (!size) return { alt };
+  return {
+    alt: parts.slice(0, -1).join("|"),
+    width: Number(size[1]),
+    ...(size[2] ? { height: Number(size[2]) } : {}),
+  };
+}
+
+type EmbedAnchor = { heading?: string; block?: string };
+
+/** Note embeds nested in note embeds stop at this depth, before a cycle repeats forever. */
+const EmbedDepth = createContext(0);
+const MAX_EMBED_DEPTH = 3;
+
+function inlineText(nodes: Inline[]): string {
+  return nodes.map((node) => {
+    if (node.t === "text" || node.t === "code") return node.text;
+    if ("children" in node) return inlineText(node.children);
+    return "";
+  }).join("");
+}
+
+const normalized = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** The units an embed shows: all of them, one block, or a heading and its section. */
+function embeddedUnits(units: Unit[], source: string, anchor: EmbedAnchor): Unit[] {
+  if (anchor.block) {
+    const escaped = anchor.block.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`\\^${escaped}\\s*$`);
+    const at = units.findIndex((unit) => pattern.test(sliceBytes(source, unit.start, unit.end)));
+    return at < 0 ? [] : [units[at]];
+  }
+  if (!anchor.heading) return units;
+  const wanted = normalized(anchor.heading);
+  const at = units.findIndex((unit) => unit.kind === "heading" && normalized(inlineText(unit.inline)) === wanted);
+  if (at < 0) return [];
+  const level = units[at].level;
+  const section = [units[at]];
+  for (let index = at + 1; index < units.length; index += 1) {
+    if (units[index].kind === "heading" && units[index].level <= level) break;
+    section.push(units[index]);
+  }
+  return section;
+}
 
 /** A vault image's file, confirmed by the core: its MIME type, or "missing" when it is not an image. */
 function useImageFile(host: NoteHost, path: string | null): { mime: string } | "missing" | null {
@@ -62,6 +116,7 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
   const path = isRemoteSource(src) || hasScheme(src) ? null : imageSrcToVaultPath(from, src);
   const image = useImageFile(host, path);
   const embed = markdownImageEmbed(src, location.origin);
+  const size = imageSizeFromAlt(alt);
   if (embed) {
     return <WebEmbed embed={embed} load={loadRemote} openUrl={(url) => void host.openUrl(url)} />;
   }
@@ -69,27 +124,110 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
     const url = safeWebUrl(src, location.origin)?.href;
     if (loadRemote && url) {
       // Remote images load only when the setting is on; no referrer is sent to the site.
-      return <img src={url} alt={alt} referrerPolicy="no-referrer" loading="lazy" className="att-markdown"
-        data-remote-image="" />;
+      return <img src={url} alt={size.alt} width={size.width} height={size.height} referrerPolicy="no-referrer"
+        loading="lazy" className="att-markdown" data-remote-image="" />;
     }
     // Off: the link opens the address in a new tab, and the image is never fetched.
     const href = safeHref(src);
     return (
       <span className="att-remote">
-        {alt}
-        {href && <>{" "}<a href={href} target="_blank" rel="noreferrer noopener">{alt || href}</a></>}
+        {size.alt}
+        {href && <>{" "}<a href={href} target="_blank" rel="noreferrer noopener">{size.alt || href}</a></>}
       </span>
     );
   }
-  if (hasScheme(src)) return <span className="link-local">{alt}</span>;
-  if (!path) return <span className="att-missing">{alt || src}</span>;
-  if (image === null) return <span className="att-pending">{alt}</span>;
-  if (image === "missing") return <span className="att-missing">{alt || path}</span>;
-  return <AttachmentImage host={host} path={path} mime={image.mime} alt={alt}
-    className="att-markdown" onActivate={() => open(path)} />;
+  if (hasScheme(src)) return <span className="link-local">{size.alt}</span>;
+  if (!path) return <span className="att-missing">{size.alt || src}</span>;
+  if (image === null) return <span className="att-pending">{size.alt}</span>;
+  if (image === "missing") return <span className="att-missing">{size.alt || path}</span>;
+  return <AttachmentImage host={host} path={path} mime={image.mime} alt={size.alt}
+    width={size.width} height={size.height} className="att-markdown" onActivate={() => open(path)} />;
 }
 
-/** An embed (`![[target]]`): an image or a drawing's preview shown inline; anything else as the link it was before. */
+/** The read-only units of an embedded note, drawn with the same inline parts as the note itself. */
+function EmbeddedBlocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: PartsContext }) {
+  return <>{units.map((unit, index) => {
+    if (unit.kind === "bom" || unit.kind === "frontmatter" || unit.kind === "blank") return null;
+    if (unit.kind === "heading") {
+      const Tag = `h${Math.min(6, Math.max(1, unit.level))}` as "h1";
+      return <Tag key={index} className="embed-heading"><InlineView nodes={unit.inline} ctx={ctx} /></Tag>;
+    }
+    if (unit.kind === "fence" || unit.kind === "indented_code") {
+      return <pre key={index}><code>{sliceBytes(source, unit.start, unit.end)}</code></pre>;
+    }
+    if (unit.kind === "html") {
+      return <div key={index} className="u-html"
+        dangerouslySetInnerHTML={{ __html: sanitizeHtmlBlock(sliceBytes(source, unit.content_start, unit.content_end)) }} />;
+    }
+    return <p key={index} className="embed-line"><InlineView nodes={unit.inline} ctx={ctx} /></p>;
+  })}</>;
+}
+
+/** `![[Note]]`, `![[Note#Heading]]` and `![[Note#^block]]`: read-only content and an Open link. */
+export function NoteEmbed({ host, path, anchor, ctx }: {
+  host: NoteHost; path: string; anchor: EmbedAnchor; ctx: PartsContext;
+}) {
+  const depth = useContext(EmbedDepth);
+  const [note, setNote] = useState<{ source: string; units: Unit[] } | "missing" | null>(null);
+  useEffect(() => {
+    let live = true;
+    setNote(null);
+    host.readNote(path).then(async (snapshot) => {
+      const units = await host.blocks(snapshot.source);
+      if (live) setNote({ source: snapshot.source, units });
+    }, () => { if (live) setNote("missing"); });
+    return () => { live = false; };
+  }, [host, path]);
+  const open = <button type="button" className="embed-open" onClick={() => ctx.openPath(path)}>Open {path}</button>;
+  const depthReached = depth >= MAX_EMBED_DEPTH;
+  const shown = note && note !== "missing" ? embeddedUnits(note.units, note.source, anchor) : [];
+  const nested = useMemo(() => ({ ...ctx, notePath: path }), [ctx, path]);
+  return (
+    <article className="embed-note" data-embed-note="" data-embed-path={path} data-embed-depth={depth}
+      data-embed-heading={anchor.heading} data-embed-block={anchor.block}>
+      <header className="embed-head">{open}<span>{path}</span></header>
+      {depthReached ? <p className="diagram-note">Embedding depth limit reached.</p>
+        : note === null ? <p className="att-pending">Loading {path}…</p>
+          : note === "missing" ? <p className="att-missing">No file named “{path}” yet.</p>
+            : shown.length === 0 ? <p className="att-missing">Nothing found in {path}.</p>
+              : <div className="embed-body">
+                <EmbedDepth.Provider value={depth + 1}>
+                  <EmbeddedBlocks units={shown} source={note.source} ctx={nested} />
+                </EmbedDepth.Provider>
+              </div>}
+    </article>
+  );
+}
+
+/** A `.base` file embedded in a note: the core's own evaluation, read-only. */
+export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; ctx: PartsContext }) {
+  const [found, setFound] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    setFound(null);
+    host.readText(path).then(() => { if (live) setFound(true); }, () => { if (live) setFound(false); });
+    return () => { live = false; };
+  }, [host, path]);
+  return (
+    <article className="base-embed" data-base-embed="" data-base-path={path}>
+      <header className="embed-head">
+        <button type="button" className="embed-open" onClick={() => ctx.openPath(path)}>Open {path}</button>
+        <span>{path}</span>
+      </header>
+      {found === null ? <p className="att-pending">Loading {path}…</p>
+        : found === false ? <p className="att-missing">No file named “{path}” yet.</p>
+          : <BaseView host={host} target={{ base: path, view: 0 }} canWrite={false} refresh={0}
+            onOpen={ctx.openPath} onTarget={() => undefined} />}
+    </article>
+  );
+}
+
+type FoundEmbed =
+  | { path: string; mime: string }
+  | { path: string; kind: "note" | "base"; heading?: string; block?: string }
+  | "missing" | "other" | null;
+
+/** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
 export function EmbedSpan({ host, from, target, label, width, height, follow, open }: {
   host: NoteHost;
   from: string;
@@ -100,7 +238,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   follow: (target: string) => void;
   open: (path: string) => void;
 }) {
-  const [found, setFound] = useState<{ path: string; mime: string } | "missing" | "other" | null>(null);
+  const [found, setFound] = useState<FoundEmbed>(null);
   useEffect(() => {
     let live = true;
     setFound(null);
@@ -114,7 +252,38 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
         return;
       }
       if (!link) {
+        // A bare `.base` name does not get an implicit `.md` from the link
+        // resolver; look for the base in the note's folder as Obsidian does.
+        if (/\.base$/i.test(target)) {
+          const folder = from.split("/").slice(0, -1).join("/");
+          for (const candidate of [target, folder && `${folder}/${target}`]) {
+            const exists = await host.readText(candidate).then(() => true, () => false);
+            if (exists) {
+              if (live) setFound({ path: candidate, kind: "base" });
+              return;
+            }
+          }
+        }
+        // A bare image name gets the same folder preference as a base.
+        if (!link && /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(target)) {
+          const folder = from.split("/").slice(0, -1).join("/");
+          for (const candidate of [target, folder && `${folder}/${target}`]) {
+            const kind = await host.fileKind(candidate).catch(() => null);
+            if (kind?.kind === "image") {
+              if (live) setFound({ path: candidate, mime: kind.mime });
+              return;
+            }
+          }
+        }
         setFound("missing");
+        return;
+      }
+      if (/\.base$/i.test(link.path)) {
+        setFound({ path: link.path, kind: "base" });
+        return;
+      }
+      if (/\.md$/i.test(link.path)) {
+        setFound({ path: link.path, kind: "note", heading: link.heading, block: link.block });
         return;
       }
       if (!isImageName(link.path)) {
@@ -128,7 +297,18 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     });
     return () => { live = false; };
   }, [host, from, target]);
-  if (found !== null && found !== "missing" && found !== "other" && found.mime === DRAWING) {
+  if (found !== null && typeof found === "object" && "kind" in found
+    && (found.kind === "note" || found.kind === "base")) {
+    const ctx: PartsContext = {
+      host, notePath: from,
+      settings: { relativeDates: false, loadRemote: false },
+      follow, openPath: open,
+    };
+    return found.kind === "note"
+      ? <NoteEmbed host={host} path={found.path} anchor={{ heading: found.heading, block: found.block }} ctx={ctx} />
+      : <BaseEmbed host={host} path={found.path} ctx={ctx} />;
+  }
+  if (found !== null && typeof found === "object" && "mime" in found && found.mime === DRAWING) {
     return <DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} />;
   }
   if (found === null) return <span className="att-pending">{label}</span>;
@@ -136,6 +316,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   if (found === "other") {
     return <>!<button type="button" className="wikilink" title={target} onClick={() => follow(target)}>{label}</button></>;
   }
+  if (!("mime" in found)) return <span className="att-missing">{target}</span>;
   return <AttachmentImage host={host} path={found.path} mime={found.mime} alt={label} width={width} height={height}
     className="att-embed" onActivate={() => open(found.path)} />;
 }
@@ -367,8 +548,16 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       const info = lines[0].replace(/^\s*(`{3,}|~{3,})/, "").trim();
       const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
       const code = lines.slice(1, closed ? -1 : undefined).join("\n");
-      if (/^mermaid\b/i.test(info)) return <MermaidDiagram code={code} id={String(unit.start)} />;
-      if (/^artefact\b/i.test(info)) return <ArtefactFrame html={code} id={String(unit.start)} />;
+      const kind = fenceKind(info);
+      if (kind === "mermaid") return <MermaidDiagram code={code} id={String(unit.start)} />;
+      if (kind === "artifact") return <ArtefactFrame html={code} id={String(unit.start)} />;
+      if (kind === "base") {
+        const path = code.trim().split("\n")[0]?.trim() ?? "";
+        return path
+          ? <BaseEmbed host={ctx.host} path={path} ctx={ctx} />
+          : <figure className="u-code"><figcaption>base</figcaption>
+            <p className="diagram-note">Name a .base file inside the fence.</p></figure>;
+      }
       return (
         <figure className="u-code">
           {info && <figcaption>{info}</figcaption>}
@@ -381,7 +570,9 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
     case "rule":
       return <hr />;
     case "html": {
-      // A raw HTML block that is exactly one iframe shows as a web embed; anything else stays text.
+      // A raw HTML block that is exactly one iframe shows as a web embed.
+      // Everything else is sanitized HTML, as in Obsidian: markup becomes
+      // markup, with no scripts, event handlers, styles or remote loads.
       const result = iframeEmbed(content, location.origin);
       if (result && "embed" in result) {
         return <WebEmbed embed={result.embed} load={ctx.settings.loadRemote}
@@ -395,7 +586,7 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
           </>
         );
       }
-      return <pre className="u-raw">{content}</pre>;
+      return <div className="u-html" dangerouslySetInnerHTML={{ __html: sanitizeHtmlBlock(content) }} />;
     }
     case "reference":
       return <pre className="u-raw">{content}</pre>;
