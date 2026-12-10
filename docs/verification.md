@@ -1474,3 +1474,19 @@ rejection and hidden-note scope. Independent review of `a2981415`: PASS on all
 risks. Known low-severity divergence: above 500 notes, desktop samples in
 filesystem order and the browser in store-list order, so task counts and object
 candidates can differ between hosts.
+
+## Markdown rendering bugs, part 2 (`iris/render-bugs-2`, code commit `33afa97`)
+
+| Check | Latest result |
+| --- | --- |
+| `scripts/check.sh` | 2026-12-10, `33afa97` through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
+| `scripts/web_checks.sh` | 2026-12-10, `33afa97` through `scripts/run_heavy.sh --wait --exclusive`: exit 0, `Web spike checks passed.`; `pkm_web.wasm` 535,030 Brotli bytes, unchanged from its parent (the fixes are TypeScript and CSS). |
+| `scripts/desktop_checks.sh` | 2026-12-10, `33afa97` in the WebKitGTK rig (`localhost/pkm-a2-rig:1`) through `scripts/run_heavy.sh --wait --exclusive`: exit 0, `Desktop checks passed.` |
+
+`scripts/web_spike.mjs` has one DOM step per finding (#10 note and heading/block
+embeds with an Open link and a depth limit; #13 image widths capped by the
+text column; #17 sanitized HTML; #50 `artifact` fences in the sandboxed frame;
+#51 embedded and fenced bases; #29 inline Mermaid). Every step was red before
+its renderer change and green after, and re-reads the exact note bytes after
+viewing. Both OPFS and IndexedDB ran. The stale Mermaid theme assertion about
+a panel-coloured box was updated to the new inline diagram.
