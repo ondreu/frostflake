@@ -317,14 +317,18 @@ jobs:
       - name: Replace the ${{ needs.decide.outputs.tag }} release and tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No checkout in this job: gh needs the repository named.
+          GH_REPO: ${{ github.repository }}
           DRAFT: ${{ needs.decide.outputs.draft }}
+          SHA: ${{ needs.decide.outputs.sha }}
           SHORT: ${{ needs.decide.outputs.short }}
           DATE: ${{ needs.decide.outputs.date }}
         run: |
           set -euo pipefail
           gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
-          args=(--title "Nightly ${SHORT} (${DATE})" --notes-file notes.md --prerelease)
+          # The tag goes on the commit that was built, not on main's head now.
+          args=(--target "$SHA" --title "Nightly ${SHORT} (${DATE})" --notes-file notes.md --prerelease)
           if [ "$DRAFT" = true ]; then args+=(--draft); fi
           mapfile -t assets < <(find nightly-assets -type f | sort)
           gh release create "$TAG" "${args[@]}" "${assets[@]}"
