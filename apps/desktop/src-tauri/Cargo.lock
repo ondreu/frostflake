@@ -3978,6 +3978,7 @@ dependencies = [
  "ndk-context",
  "pkm-core",
  "pkm-embed",
+ "pkm-excalidraw",
  "pkm-image",
  "pkm-mesh",
  "pkm-mesh-native",
@@ -4005,6 +4006,15 @@ dependencies = [
  "sha2 0.10.9",
  "tokenizers",
  "tract-onnx",
+]
+
+[[package]]
+name = "pkm-excalidraw"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

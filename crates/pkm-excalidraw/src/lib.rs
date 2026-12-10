@@ -6,6 +6,8 @@
 //!   `## Drawing` block as `compressed-json` or `json`) and plain
 //!   `.excalidraw` JSON files; plan a save as one byte patch that touches only
 //!   the text-element and drawing parts.
+//! - [`host`]: the JSON results the hosts share (read, plan a save, new
+//!   file), so the web and the desktop return identical text.
 //! - [`lz`]: LZ-String's Base64 form, which the plugin uses for
 //!   `compressed-json`.
 //! - [`agent`]: a compact, agent-friendly view of the elements and simple
@@ -18,4 +20,5 @@
 
 pub mod agent;
 pub mod format;
+pub mod host;
 pub mod lz;

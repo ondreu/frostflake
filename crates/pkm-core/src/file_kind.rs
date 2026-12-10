@@ -154,7 +154,8 @@ fn kind_of_extension(ext: &str) -> Option<FileKind> {
         "mov" => media("video/quicktime"),
         "mkv" => media("video/x-matroska"),
         "ogv" => media("video/ogg"),
-        "json" | "jsonc" => text("json"),
+        // A plain Excalidraw drawing is JSON text; `.excalidraw.md` is a note.
+        "json" | "jsonc" | "excalidraw" => text("json"),
         "yaml" | "yml" => text("yaml"),
         "toml" => text("toml"),
         "xml" => text("xml"),
@@ -556,6 +557,17 @@ mod tests {
             classify_name("Drawings/board.excalidraw.md"),
             FileKind::Note
         );
+    }
+
+    #[test]
+    fn plain_excalidraw_files_are_json_text() {
+        assert_eq!(classify_name("Drawings/board.excalidraw"), text("json"));
+        assert_eq!(
+            classify("Board.EXCALIDRAW", b"{\"elements\":[]}"),
+            text("json")
+        );
+        // A drawing with a NUL byte is binary, as any other text file is.
+        assert_eq!(classify("Board.excalidraw", b"{\0}"), other(OCTET_STREAM));
     }
 
     #[test]

@@ -18,9 +18,10 @@ use pkm_mesh_native::{
 };
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    BatchItem, BatchOperation, BatchPreview, BatchRequest, BatchResult, Citation, CitationResult,
-    ConflictCopy, ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution,
-    ResolveReceipt, SearchPage, TagTree, TaskHit, TaskQuery, TaskStateFilter, Vault, VaultError,
+    BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, Citation,
+    CitationResult, ConflictCopy, ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary,
+    Resolution, ResolveReceipt, SearchPage, TagTree, TaskHit, TaskQuery, TaskStateFilter, Vault,
+    VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
@@ -1409,6 +1410,103 @@ fn plan_canvas_changes(source: String, request: String) -> String {
     pkm_core::canvas::canvas_changes_json(&source, &request)
 }
 
+/// Reads an Excalidraw drawing from its path and the text `read_note` returned:
+/// `{"kind", "compressed", "scene"}`, or `{"error", "message"}` (see
+/// `pkm_excalidraw::host::read_json`).
+#[tauri::command]
+fn read_drawing(path: String, source: String) -> String {
+    pkm_excalidraw::host::read_json(&path, &source)
+}
+
+/// Plans the save of a drawing scene (JSON) into the drawing's text: the byte
+/// patch (JSON, `null` for no change, or `{"error", "message"}`); the drawing
+/// view writes it with `edit_note` (see `pkm_excalidraw::host::save_json`).
+#[tauri::command]
+fn plan_drawing_save(path: String, source: String, scene: String) -> String {
+    pkm_excalidraw::host::save_json(&path, &source, &scene)
+}
+
+/// Creates a blank drawing at `path` (`.excalidraw.md` or `.excalidraw`)
+/// through the shared batch write, and returns it as `read_note` does. A name
+/// that is taken is `exists`.
+#[tauri::command]
+async fn create_drawing(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    if !pkm_excalidraw::host::is_drawing_path(&path) {
+        return Err(CommandError::Failed {
+            code: "not_a_drawing",
+            message: "A drawing is named .excalidraw.md or .excalidraw.".into(),
+        });
+    }
+    let text = pkm_excalidraw::format::new_file(&path, &pkm_excalidraw::format::blank_scene())
+        .map_err(|error| CommandError::Failed {
+            code: error.code(),
+            message: error.to_string(),
+        })?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_nanos())
+        .unwrap_or(0);
+    let request = BatchRequest {
+        batch_id: format!("drawing-{stamp}"),
+        items: vec![BatchItem {
+            item_id: "drawing".into(),
+            path: path.clone(),
+            operation: BatchOperation::Create {
+                source: text,
+                create_folders: true,
+            },
+        }],
+        reason: Some("New drawing".into()),
+        now: None,
+        time_zone: None,
+    };
+    let vault = Arc::clone(&session.vault);
+    // The inner result is the rejection reason when the item was not applied.
+    let created = vault_task(move || {
+        let result = vault.apply_batch(request)?;
+        match result.items.first().map(|item| &item.outcome) {
+            Some(BatchOutcome::Applied { .. }) => {
+                let note = vault.read_note(&path)?;
+                Ok(Ok(Snapshot::new(path, note)))
+            }
+            Some(BatchOutcome::Rejected { reason, .. }) => Ok(Err(reason.clone())),
+            _ => Ok(Err("not_created".to_owned())),
+        }
+    })
+    .await?;
+    match created {
+        Ok(snapshot) => {
+            session.wrote();
+            Ok(snapshot)
+        }
+        Err(reason)
+            if matches!(
+                reason.as_str(),
+                "exists" | "equivalent_exists" | "case_collision"
+            ) =>
+        {
+            Err(CommandError::Failed {
+                code: "exists",
+                message: "A file with this name already exists.".into(),
+            })
+        }
+        Err(reason) => Err(CommandError::Failed {
+            code: "create_failed",
+            message: reason,
+        }),
+    }
+}
+
 /// Evaluates a base over the notes this session may read: the `.base` file
 /// at `base`, or the automatic base. `now_ms` and `utc_offset_minutes` come
 /// from the window, so dates follow the user's clock.
@@ -1766,6 +1864,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         recalculate_table,
         plan_canvas_edit,
         plan_canvas_changes,
+        read_drawing,
+        plan_drawing_save,
+        create_drawing,
         resolve_link,
         query_base,
         sync_status,

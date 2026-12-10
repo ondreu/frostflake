@@ -95,6 +95,12 @@ pub(crate) fn is_canvas(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("canvas"))
 }
 
+pub(crate) fn is_excalidraw(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("excalidraw"))
+}
+
 pub(crate) fn is_sheet(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
@@ -114,7 +120,12 @@ impl Vault {
     pub fn list_paths(&self) -> Result<Vec<String>, VaultError> {
         let mut paths = Vec::new();
         crate::search::visit_files(&self.root, "", &self.access, false, &mut |_, name, path| {
-            if is_markdown(name) || is_base(name) || is_sheet(name) || is_canvas(name) {
+            if is_markdown(name)
+                || is_base(name)
+                || is_sheet(name)
+                || is_canvas(name)
+                || is_excalidraw(name)
+            {
                 paths.push(path.to_owned());
             }
             Ok(())
