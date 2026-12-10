@@ -390,9 +390,14 @@ impl BatchStore {
 struct Journal {
     request_hash: String,
     entries: Vec<Option<Entry>>,
-    /// The resolved `now` of a batch with `create_note` items.
+    /// The resolved `now` of a batch with `create_note` items, or the time a
+    /// caller-planned batch first used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     now: Option<String>,
+    /// Identity of the caller inputs of a caller-planned batch (an object or
+    /// a capture). A resend with the same fingerprint keeps this journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_fingerprint: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -502,6 +507,19 @@ impl Prepared {
             reason,
         }
     }
+}
+
+/// A stable identity for the caller inputs of a caller-planned write. `now`
+/// is deliberately absent: it is a time hint fixed at the first attempt in
+/// the journal, not part of the request's identity.
+pub fn batch_fingerprint(inputs: &impl serde::Serialize) -> Result<String, VaultError> {
+    let text = serde_json::to_string(inputs).map_err(io::Error::other)?;
+    Ok(Note::from_source(text).revision().to_string())
+}
+
+fn journal_name(store: &BatchStore, batch_id: &str) -> String {
+    let key = Note::from_source(batch_id.to_owned()).revision();
+    format!("{}-{key}.json", store.journals)
 }
 
 impl Vault {
@@ -697,6 +715,49 @@ impl Vault {
     }
 
     pub fn apply_batch(&self, request: BatchRequest) -> Result<BatchResult, VaultError> {
+        self.apply_batch_inner(request, None)
+    }
+
+    /// Applies a batch planned from caller inputs. The fingerprint names
+    /// those inputs in the journal; build the request with the time from
+    /// [`Vault::batch_time`] so a resend is byte-identical.
+    pub fn apply_batch_with_fingerprint(
+        &self,
+        request: BatchRequest,
+        fingerprint: &str,
+    ) -> Result<BatchResult, VaultError> {
+        self.apply_batch_inner(request, Some(fingerprint))
+    }
+
+    /// The time a caller-planned resend must use: the first attempt's when
+    /// this batch id and input fingerprint are already journaled, the given
+    /// time otherwise. A journal with different inputs is a reused key.
+    pub fn batch_time(
+        &self,
+        batch_id: &str,
+        fingerprint: &str,
+        now: &str,
+    ) -> Result<String, VaultError> {
+        let store = self
+            .batch_store
+            .as_ref()
+            .ok_or(VaultError::BatchUnavailable)?;
+        let name = journal_name(store, batch_id);
+        let _guard = store.lock()?;
+        match store.load(&name)? {
+            Some(journal) if journal.input_fingerprint.as_deref() == Some(fingerprint) => {
+                Ok(journal.now.unwrap_or_else(|| now.to_owned()))
+            }
+            Some(_) => Err(VaultError::BatchIdReused),
+            None => Ok(now.to_owned()),
+        }
+    }
+
+    fn apply_batch_inner(
+        &self,
+        request: BatchRequest,
+        fingerprint: Option<&str>,
+    ) -> Result<BatchResult, VaultError> {
         let store = self
             .batch_store
             .as_ref()
@@ -716,19 +777,27 @@ impl Vault {
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let _journal_guard = store.lock()?;
-        let key = Note::from_source(request.batch_id.clone()).revision();
-        let name = format!("{}-{key}.json", store.journals);
+        let name = journal_name(store, &request.batch_id);
         let payload = serde_json::to_string(&request).map_err(io::Error::other)?;
         let request_hash = Note::from_source(payload).revision().to_string();
         let mut journal = match store.load(&name)? {
-            Some(journal) if journal.request_hash == request_hash => journal,
+            Some(journal)
+                if journal.request_hash == request_hash
+                    && journal.input_fingerprint.as_deref() == fingerprint =>
+            {
+                journal
+            }
             Some(_) => return Err(VaultError::BatchIdReused),
             None => Journal {
                 request_hash,
                 entries: request.items.iter().map(|_| None).collect(),
                 now: None,
+                input_fingerprint: fingerprint.map(str::to_owned),
             },
         };
+        if fingerprint.is_some() && journal.now.is_none() {
+            journal.now = request.now.clone();
+        }
         if journal.entries.len() != request.items.len() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid batch journal").into());
         }
@@ -1712,6 +1781,7 @@ mod tests {
             &name,
             &Journal {
                 now: None,
+                input_fingerprint: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
@@ -1807,6 +1877,7 @@ mod tests {
             &name,
             &Journal {
                 now: None,
+                input_fingerprint: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
@@ -1907,6 +1978,7 @@ mod tests {
             &name,
             &Journal {
                 now: None,
+                input_fingerprint: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
@@ -2032,6 +2104,7 @@ mod tests {
             &name,
             &Journal {
                 now: None,
+                input_fingerprint: None,
                 request_hash: hash,
                 entries: vec![
                     Some(Entry::Pending {
@@ -2111,6 +2184,7 @@ mod tests {
             &name,
             &Journal {
                 now: None,
+                input_fingerprint: None,
                 request_hash: hash,
                 entries: vec![Some(Entry::Pending {
                     after_revision: prepared.revision(),
@@ -2169,6 +2243,7 @@ mod tests {
             &name,
             &Journal {
                 now: Some("2020-01-02T03:04:00+00:00".into()),
+                input_fingerprint: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
