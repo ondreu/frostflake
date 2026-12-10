@@ -17,6 +17,10 @@ import {
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import type { Anchor, PreviewProps } from "./preview";
+import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
+import {
+  SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
+} from "./slash-menu";
 
 // The live-preview editor. The note's units become a ProseMirror document with
 // one top-level node per shown unit; the core plans every write as byte patches
@@ -42,6 +46,9 @@ type Base = { path: string; source: string; revision: string; bytes: Uint8Array;
 
 type SaveOptions = { restore?: { entry: Entry; position: number } };
 type SyncOptions = { restoreByte?: number; discard?: Set<Entry> };
+
+/** The open slash card: `from`/`to` are document positions around "/query". */
+type MenuState = SlashMenuState & { from: number; to: number };
 
 /** What the React shell passes in on every render. */
 type Env = {
@@ -400,6 +407,8 @@ class NoteController {
   entries: Entry[] = [];
   /** Checkboxes of the text units, kept in step with `canWrite`. */
   readonly boxes = new Set<HTMLInputElement>();
+  /** The slash card, open while the caret holds a "/query". */
+  menu: MenuState | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private timer: number | undefined;
   private generation = 0;
@@ -421,8 +430,10 @@ class NoteController {
       },
       onUpdate: ({ transaction }) => {
         if (!transaction.getMeta("frostflake")) this.scheduleSave();
+        this.updateMenu();
       },
-      onBlur: () => { void this.flush(); },
+      onSelectionUpdate: () => { this.updateMenu(); },
+      onBlur: () => { this.closeMenu(); void this.flush(); },
     });
   }
 
@@ -497,10 +508,12 @@ class NoteController {
       addKeyboardShortcuts() {
         // Slice 5: undo and redo, and IME composition, hook in here.
         return {
-          Enter: () => ctl.enter(),
-          Backspace: () => ctl.backspace(),
+          Enter: () => (ctl.menu ? ctl.chooseFromMenu() : ctl.enter()),
+          Backspace: () => (ctl.menu?.kind === "languages" ? ctl.removeLanguageChar() : ctl.backspace()),
+          ArrowUp: () => ctl.moveMenu(-1),
+          ArrowDown: () => ctl.moveMenu(1),
           Delete: () => ctl.deleteForward(),
-          Escape: () => ctl.escape(),
+          Escape: () => (ctl.menu ? ctl.closeMenu() : ctl.escape()),
         };
       },
     });
@@ -516,6 +529,16 @@ class NoteController {
   /** Rejects every user change that is not a plain inline edit inside one text or code unit. */
   private guard(): Plugin {
     return new Plugin({
+      props: {
+        // While the language picker is open, typed letters filter it instead
+        // of entering the note, so "/code" stays until a language is chosen.
+        handleTextInput: (_view, from, to, text) => {
+          if (this.menu?.kind !== "languages" || from !== to) return false;
+          this.menu = { ...this.menu, query: this.menu.query + text, selected: 0 };
+          this.env.changed();
+          return true;
+        },
+      },
       filterTransaction: (tr) => {
         if (!tr.docChanged || tr.getMeta("frostflake")) return true;
         const allowed = tr.steps.every((step, i) => {
@@ -1381,6 +1404,124 @@ class NoteController {
     return true;
   }
 
+  // ---- Slash menu -----------------------------------------------------------
+
+  /** Reads "/query" at the caret, or closes the card when it is not there. */
+  updateMenu(): void {
+    if (this.menu?.kind === "languages") return;
+    const { state } = this.editor;
+    const sel = state.selection;
+    if (!this.editor.isEditable || !(sel instanceof TextSelection) || !sel.empty
+      || sel.$from.depth !== 1 || sel.$from.parent.type.name !== "textUnit") {
+      this.closeMenu();
+      return;
+    }
+    const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, "", ATOM);
+    const found = slashQuery(before);
+    if (!found) {
+      this.closeMenu();
+      return;
+    }
+    const from = sel.from - before.length + found.from;
+    const coords = this.editor.view.coordsAtPos(sel.from);
+    const x = coords.left;
+    const y = coords.bottom + 6;
+    const previous = this.menu;
+    if (previous && previous.from === from && previous.query === found.query
+      && previous.to === sel.from && previous.x === x && previous.y === y) return;
+    const sameQuery = previous?.from === from && previous.query === found.query;
+    this.menu = {
+      kind: "items", from, to: sel.from, query: found.query,
+      selected: sameQuery ? previous!.selected : 0, x, y,
+    };
+    this.env.changed();
+  }
+
+  closeMenu(): boolean {
+    if (!this.menu) return false;
+    this.menu = null;
+    this.env.changed();
+    return true;
+  }
+
+  moveMenu(delta: number): boolean {
+    const menu = this.menu;
+    if (!menu) return false;
+    const length = menu.kind === "items" ? filterItems(menu.query).length : filterLanguages(menu.query).length;
+    if (length > 0) {
+      this.menu = { ...menu, selected: moveIndex(menu.selected, delta, length) };
+      this.env.changed();
+    }
+    return true;
+  }
+
+  hoverMenu(index: number): void {
+    const menu = this.menu;
+    if (menu && menu.selected !== index) {
+      this.menu = { ...menu, selected: index };
+      this.env.changed();
+    }
+  }
+
+  pickMenu(index: number): void {
+    if (!this.menu) return;
+    this.menu = { ...this.menu, selected: index };
+    this.chooseFromMenu();
+  }
+
+  removeLanguageChar(): boolean {
+    const menu = this.menu;
+    if (!menu || menu.kind !== "languages") return false;
+    this.menu = { ...menu, query: menu.query.slice(0, -1), selected: 0 };
+    this.env.changed();
+    return true;
+  }
+
+  /** Enter: pick an item, or open the language picker for a code block. */
+  private chooseFromMenu(): boolean {
+    const menu = this.menu;
+    if (!menu || !this.editor.isEditable) return false;
+    const { state } = this.editor;
+    const sel = state.selection;
+    if (!(sel instanceof TextSelection) || !sel.empty || sel.$from.depth !== 1
+      || sel.$from.parent.type.name !== "textUnit") return false;
+    if (menu.kind === "languages") {
+      const language = filterLanguages(menu.query)[menu.selected];
+      const code = SLASH_ITEMS.find((candidate) => candidate.id === "code");
+      if (language && code) this.insertMarkdown(insertFor(code, language));
+      return true;
+    }
+    const item = filterItems(menu.query)[menu.selected];
+    if (!item) return true;
+    if (item.id === "code") {
+      this.menu = { ...menu, kind: "languages", query: "", selected: 0 };
+      this.env.changed();
+      return true;
+    }
+    this.insertMarkdown(insertFor(item));
+    return true;
+  }
+
+  /** Replaces exactly "/query" with the Markdown and saves through the one write queue. */
+  private insertMarkdown(markdown: string): void {
+    const { state } = this.editor;
+    const sel = state.selection;
+    const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, "", ATOM);
+    const found = slashQuery(before);
+    this.menu = null;
+    if (!found) {
+      this.env.changed();
+      return;
+    }
+    const from = sel.from - before.length + found.from;
+    let tr = state.tr.insertText(markdown, from, sel.from);
+    const at = tr.mapping.map(sel.from);
+    tr = tr.setSelection(Selection.near(tr.doc.resolve(at)));
+    this.editor.view.dispatch(tr);
+    this.env.changed();
+    void this.flush();
+  }
+
   /** Saves what is open and drops the editor (after the queue is empty). */
   dispose(): void {
     window.clearTimeout(this.timer);
@@ -1477,6 +1618,17 @@ export default function RichEditor(props: PreviewProps) {
   useEffect(() => {
     controller.setWritable();
   }, [controller, canWrite]);
+
+  // A pointer outside the card closes it without changing the typed text.
+  useEffect(() => {
+    if (!controller.menu) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.closest(".slash-menu")) controller.closeMenu();
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [controller, controller.menu]);
 
   // The note changed (on load, or from outside): the editor follows it.
   useEffect(() => {
@@ -1575,6 +1727,10 @@ export default function RichEditor(props: PreviewProps) {
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
       </ViewContext.Provider>
+      {canWrite && controller.menu && (
+        <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
+          onPick={(index) => controller.pickMenu(index)} />
+      )}
       {empty && <p className="instruction">This note is empty.</p>}
       {canWrite && base !== null && !controller.hasPending() && (
         <button type="button" className="secondary add-text" onClick={() => controller.addAtEnd()}>
