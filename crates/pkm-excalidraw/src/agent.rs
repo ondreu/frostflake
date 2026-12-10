@@ -172,12 +172,32 @@ pub fn create_scene(elements: &[ElementInput], cx: &Context) -> Result<Value, Ag
 /// is unchanged.
 pub fn apply(scene: &mut Value, ops: &[EditOp], cx: &Context) -> Result<(), AgentError> {
     let mut elems = read_elements(scene)?;
+    let originals = elems.clone();
     let mut session = Session::new(cx, &elems);
     for op in ops {
         match op {
             EditOp::Add { element } => add(&mut elems, &mut session, element)?,
             EditOp::Update { id, changes } => update(&mut elems, &mut session, id, changes)?,
             EditOp::Delete { id } => delete(&mut elems, &mut session, id)?,
+        }
+    }
+    // An element the ops left as it was keeps its version, nonce, and time,
+    // so an edit without effect plans no save.
+    let unchanged = |before: &Obj, after: &Obj| {
+        let strip = |o: &Obj| {
+            let mut o = o.clone();
+            for key in ["version", "versionNonce", "updated"] {
+                o.remove(key);
+            }
+            o
+        };
+        strip(before) == strip(after)
+    };
+    for elem in &mut elems {
+        if let Some(before) = originals.iter().find(|o| id_of(o) == id_of(elem))
+            && unchanged(before, elem)
+        {
+            *elem = before.clone();
         }
     }
     write_elements(scene, elems);

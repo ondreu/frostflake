@@ -753,6 +753,38 @@ impl Vault {
         }
     }
 
+    /// What a batch planned from caller inputs recorded, item by item, when
+    /// `batch_id` was journaled with this input fingerprint: `Some` with each
+    /// finished item's outcome (`None` for an item not finished), or `None`
+    /// when no such batch was journaled. A caller that plans its patch from
+    /// the note as it was (such as MCP `edit_drawing`) uses this to replay a
+    /// resend after the note moved on, instead of reporting a conflict.
+    pub fn journaled_outcomes(
+        &self,
+        batch_id: &str,
+        fingerprint: &str,
+    ) -> Result<Option<Vec<Option<BatchOutcome>>>, VaultError> {
+        let store = self
+            .batch_store
+            .as_ref()
+            .ok_or(VaultError::BatchUnavailable)?;
+        let name = journal_name(store, batch_id);
+        let _guard = store.lock()?;
+        Ok(match store.load(&name)? {
+            Some(journal) if journal.input_fingerprint.as_deref() == Some(fingerprint) => Some(
+                journal
+                    .entries
+                    .iter()
+                    .map(|entry| match entry {
+                        Some(Entry::Done(outcome)) => Some(outcome.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+    }
+
     fn apply_batch_inner(
         &self,
         request: BatchRequest,

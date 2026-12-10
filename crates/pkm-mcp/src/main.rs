@@ -2403,30 +2403,6 @@ fn merged(mut base: serde_json::Value, extra: serde_json::Value) -> serde_json::
     base
 }
 
-/// Whether two scenes hold the same drawing. The agent operations stamp
-/// `version`, `versionNonce`, and `updated` on every element they name, even
-/// when the values stay the same, so those three are left out: an operation
-/// that changes nothing else changes nothing.
-fn same_content(before: &serde_json::Value, after: &serde_json::Value) -> bool {
-    fn without_stamps(scene: &serde_json::Value) -> serde_json::Value {
-        let mut scene = scene.clone();
-        if let Some(elements) = scene
-            .get_mut("elements")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for element in elements {
-                if let Some(fields) = element.as_object_mut() {
-                    for key in ["version", "versionNonce", "updated"] {
-                        fields.remove(key);
-                    }
-                }
-            }
-        }
-        scene
-    }
-    without_stamps(before) == without_stamps(after)
-}
-
 /// The batch's time for a drawing write, and its Unix milliseconds. The
 /// caller's `now` is checked first; a resend gets the first attempt's time.
 fn drawing_time(
@@ -2557,24 +2533,34 @@ fn edit_drawing_value(vault: &Arc<Vault>, edit: DrawingEdit, dry_run: bool) -> D
     let note = vault.read_note(&path)?;
     let revision = note.revision();
     if revision != expected {
+        // A resend of an edit that was applied: the note moved on because of
+        // this very batch, so report its result again instead of a conflict.
+        if !dry_run
+            && let Some(outcomes) = vault.journaled_outcomes(&batch_id, &fingerprint)?
+            && let Some(Some(BatchOutcome::Applied {
+                revision: applied, ..
+            })) = outcomes.first()
+        {
+            return Ok(json!({
+                "path": path,
+                "revision": applied,
+                "changed": true,
+                "replayed": true,
+            }));
+        }
         return Err(DrawingFailure::Error(json!({
             "error": "conflict",
             "current_revision": revision.to_string(),
         })));
     }
     let drawing = pkm_excalidraw::format::parse(&path, note.source())?;
-    let original = drawing.scene.clone();
     let mut scene = drawing.scene;
     let context = pkm_excalidraw::agent::Context {
         seed: batch_id.clone(),
         now_ms,
     };
     pkm_excalidraw::agent::apply(&mut scene, &ops, &context)?;
-    let patch = if same_content(&original, &scene) {
-        None
-    } else {
-        pkm_excalidraw::format::plan_save(&path, note.source(), &scene)?
-    };
+    let patch = pkm_excalidraw::format::plan_save(&path, note.source(), &scene)?;
     let Some(patch) = patch else {
         return Ok(merged(
             json!({"path": path, "revision": revision.to_string(), "changed": false}),
@@ -4767,6 +4753,42 @@ mod tests {
         assert!(elements.iter().all(|element| element["id"] != "tank"));
         assert!(element(&last["elements"], "flow")["end"].is_null());
         assert_eq!(element(&last["elements"], "note")["text"], "Check the seal");
+    }
+
+    #[tokio::test]
+    async fn edit_drawing_resend_replays_the_applied_edit() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), state.path(), true);
+        let path = "Excalidraw/Pump.excalidraw.md";
+        create_pump(&server, path, "drawings-edit-resend").await;
+        let before = read_value(&server, path).await["revision"].clone();
+        let request = json!({
+            "path": path,
+            "expected_revision": before,
+            "batch_id": "drawings-edit-resend-1",
+            "now": "2026-03-07T09:08:00Z",
+            "ops": [{"op": "update", "id": "pump", "x": 40}],
+        });
+        let first = server
+            .edit_drawing(drawing_edit(request.clone()))
+            .await
+            .unwrap();
+        assert_ne!(first.is_error, Some(true), "{first:?}");
+        let first = first.structured_content.unwrap();
+        let bytes = std::fs::read(root.path().join(path)).unwrap();
+
+        // The reply was lost; the agent sends the same request again.
+        let again = server.edit_drawing(drawing_edit(request)).await.unwrap();
+        assert_ne!(
+            again.is_error,
+            Some(true),
+            "a resend is not a conflict: {again:?}"
+        );
+        let again = again.structured_content.unwrap();
+        assert_eq!(again["revision"], first["revision"]);
+        assert_eq!(again["replayed"], true);
+        assert_eq!(std::fs::read(root.path().join(path)).unwrap(), bytes);
     }
 
     #[tokio::test]
