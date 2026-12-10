@@ -190,8 +190,10 @@ try {
     const { store } = window.pkmSpike;
     const result = {};
     for (const { path } of await store.files()) {
-      // Sync may replace or remove a file between the listing and the read.
-      const bytes = await store.readBytes(path);
+      // Sync may replace or remove a file between the listing and the read:
+      // IndexedDB then returns null, OPFS throws NotFoundError.
+      let bytes = null;
+      try { bytes = await store.readBytes(path); } catch (error) { if (error?.name !== "NotFoundError") throw error; }
       if (bytes) result[path] = Array.from(bytes);
     }
     return result;
