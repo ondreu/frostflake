@@ -189,7 +189,11 @@ try {
   const browserFiles = () => tab.evaluate(async () => {
     const { store } = window.pkmSpike;
     const result = {};
-    for (const { path } of await store.files()) result[path] = Array.from(await store.readBytes(path));
+    for (const { path } of await store.files()) {
+      // Sync may replace or remove a file between the listing and the read.
+      const bytes = await store.readBytes(path);
+      if (bytes) result[path] = Array.from(bytes);
+    }
     return result;
   }).then((entries) => Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)])));
   const sameFiles = async () => {
