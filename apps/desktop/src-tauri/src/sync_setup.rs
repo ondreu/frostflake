@@ -460,7 +460,7 @@ pub async fn server_new_kit(session: tauri::State<'_, Session>) -> Result<KitVie
                 "This vault already has a server setup.",
             ));
         }
-        if !open.allow_write {
+        if !open.allow_write() {
             return Err(failed(
                 "sync_unavailable",
                 "Sync needs a vault this app can edit.",
@@ -752,7 +752,7 @@ pub fn start_mesh(
 /// opens). A vault whose settings went missing gets them again; a failure
 /// is kept for Settings → Sync and the vault opens without sync.
 pub fn autostart(open: &Open) {
-    let (Some(files), true) = (&open.sync_files, open.allow_write) else {
+    let (Some(files), true) = (&open.sync_files, open.allow_write()) else {
         return;
     };
     if files.has_server() {
@@ -820,7 +820,7 @@ fn not_offered(open: &Open) -> Option<String> {
     if open.mesh().is_some() {
         return Some("This vault already syncs with your devices.".into());
     }
-    if !open.allow_write {
+    if !open.allow_write() {
         return Some("Sync writes what your other devices change, so it needs a vault this app can edit. A folder from another app opens read-only.".into());
     }
     if open.sync_files.is_none() {
@@ -1036,7 +1036,7 @@ pub async fn mesh_create_group(
                 format!("The device group could not be created: {error}"),
             )
         })?;
-        if let Some(id) = &open.info.id {
+        if let Some(id) = &open.info().id {
             save_server_key(id, kit.server_content_key())?;
         }
         // The words are no longer needed by the app.
@@ -1239,7 +1239,7 @@ pub async fn mesh_join(
                     };
                     failed(code, error.to_string())
                 })?;
-        if let (Some(id), Some(key)) = (&open.info.id, server_key) {
+        if let (Some(id), Some(key)) = (&open.info().id, server_key) {
             save_server_key(id, key)?;
         }
         // The device exists now; its settings follow (and are written

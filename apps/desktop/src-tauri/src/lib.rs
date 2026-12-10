@@ -26,15 +26,18 @@ use pkm_vault_fs::{
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
 
-/// An open vault and the services that belong to it.
+/// An open vault and the services that belong to it. `info` and
+/// `allow_write` change together when the user confirms or revokes
+/// editing (`set_allow_write`); sync and mesh reads go through the
+/// same fields, so a revoked vault stops being written by them too.
 struct Open {
-    info: VaultInfo,
+    info: std::sync::Mutex<VaultInfo>,
     vault: Arc<Vault>,
     /// The vault's folder.
     path: PathBuf,
     /// Where writes are recorded, when they are (`PKM_AUDIT_LOG`).
     audit: Option<Arc<pkm_vault_fs::FileAuditLog>>,
-    allow_write: bool,
+    allow_write: std::sync::atomic::AtomicBool,
     /// Background sync, when the app owns the vault's replica (`--sync`).
     sync: std::sync::RwLock<Option<Arc<SyncService>>>,
     /// Serverless sync between the user's devices (`--mesh`, or set up in
@@ -112,11 +115,11 @@ impl Session {
 impl Open {
     fn new(info: VaultInfo, vault: Arc<Vault>, path: PathBuf, allow_write: bool) -> Self {
         Self {
-            info,
+            info: std::sync::Mutex::new(info),
             vault,
             path,
             audit: None,
-            allow_write,
+            allow_write: std::sync::atomic::AtomicBool::new(allow_write),
             sync: std::sync::RwLock::new(None),
             mesh: std::sync::RwLock::new(None),
             sync_files: None,
@@ -152,6 +155,31 @@ impl Open {
             .mesh
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(run);
+    }
+
+    /// Confirms (or revokes) editing this vault, in the session and in
+    /// what the UI shows; the registry keeps it across restarts.
+    fn set_allow_write(&self, writable: bool) {
+        let mut info = self
+            .info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        info.writable = writable;
+        self.allow_write
+            .store(writable, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// What the UI shows about the open vault.
+    fn info(&self) -> VaultInfo {
+        self.info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether writes are allowed (the user's editing confirmation).
+    fn allow_write(&self) -> bool {
+        self.allow_write.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Starts a sync round soon after a write.
@@ -223,21 +251,21 @@ impl From<VaultError> for CommandError {
 
 #[tauri::command]
 fn can_write(session: tauri::State<'_, Session>) -> bool {
-    session.get().is_some_and(|open| open.allow_write)
+    session.get().is_some_and(|open| open.allow_write())
 }
 
 #[tauri::command]
 fn can_batch(session: tauri::State<'_, Session>) -> bool {
     session
         .get()
-        .is_some_and(|open| open.allow_write && open.vault.can_batch())
+        .is_some_and(|open| open.allow_write() && open.vault.can_batch())
 }
 
 #[tauri::command]
 fn can_recover(session: tauri::State<'_, Session>) -> bool {
     session
         .get()
-        .is_some_and(|open| open.allow_write && open.vault.can_recover())
+        .is_some_and(|open| open.allow_write() && open.vault.can_recover())
 }
 
 #[tauri::command]
@@ -266,6 +294,7 @@ async fn acknowledge_recovery(
     review_revision: String,
 ) -> Result<RecoveryReport, CommandError> {
     let session = session.current()?;
+    require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || vault.acknowledge_recovery(&id, &review_revision)).await
 }
@@ -279,6 +308,7 @@ async fn prune_recovery(
     ids: Option<Vec<String>>,
 ) -> Result<pkm_vault_fs::PruneReport, CommandError> {
     let session = session.current()?;
+    require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
     let options = pkm_vault_fs::PruneOptions {
         quiet: std::time::Duration::from_secs(u64::from(quiet_days) * 24 * 60 * 60),
@@ -364,12 +394,7 @@ async fn save_shared_text(
     text: String,
 ) -> Result<String, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
-        return Err(CommandError::Failed {
-            code: "read_only",
-            message: "The vault is open in read-only mode.".into(),
-        });
-    }
+    require_writable(&session)?;
     let text = text.trim();
     if text.is_empty() {
         return Err(CommandError::Failed {
@@ -418,9 +443,11 @@ async fn daily_note(
     settings: Option<pkm_vault_fs::DailySettings>,
 ) -> Result<pkm_vault_fs::DailyNoteReceipt, CommandError> {
     let session = session.current()?;
-    let writable = session.allow_write;
     let vault = Arc::clone(&session.vault);
     let settings = settings.unwrap_or_default();
+    // An existing daily note opens without writing; creating a missing one
+    // goes through the shared write path, which refuses while read-only.
+    let writable = session.allow_write();
     let result = vault_task(move || vault.daily_note(&date, &settings, None, writable)).await;
     if result.as_ref().is_ok_and(|receipt| receipt.created) {
         session.wrote();
@@ -488,11 +515,11 @@ async fn save_object_types(
     revision: Option<String>,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
-    let writable = session.allow_write;
+    require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .save_object_types(&source, revision.as_deref(), writable)
+            .save_object_types(&source, revision.as_deref(), true)
             .map(|revision| serde_json::json!({"revision": revision}))
     })
     .await;
@@ -521,12 +548,7 @@ async fn create_object(
     request: CreateObjectRequest,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
-        return Err(CommandError::Failed {
-            code: "read_only",
-            message: "The vault is open in read-only mode.".into(),
-        });
-    }
+    require_writable(&session)?;
     let now = pkm_vault_fs::resolve_now(None, None)?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -582,12 +604,7 @@ async fn apply_batch(
     request: BatchRequest,
 ) -> Result<BatchResult, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
-        return Err(CommandError::Failed {
-            code: "read_only",
-            message: "The vault is open in read-only mode.".into(),
-        });
-    }
+    require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || vault.apply_batch(request)).await;
     session.wrote();
@@ -603,7 +620,7 @@ fn sync_status(session: tauri::State<'_, Session>) -> Option<SyncStatus> {
 /// The open vault, or `None` while the welcome screen shows.
 #[tauri::command]
 fn current_vault(session: tauri::State<'_, Session>) -> Option<VaultInfo> {
-    session.get().map(|open| open.info.clone())
+    session.get().map(|open| open.info())
 }
 
 /// What this build can do: mobile hides the folder picker until Android's
@@ -659,6 +676,24 @@ fn failed(code: &'static str, message: impl Into<String>) -> CommandError {
     CommandError::Failed {
         code,
         message: message.into(),
+    }
+}
+
+/// The read-only refusal every write command answers with while the user
+/// has not confirmed editing the open vault.
+fn read_only() -> CommandError {
+    CommandError::Failed {
+        code: "read_only",
+        message: "The vault is open in read-only mode.".into(),
+    }
+}
+
+/// Refuses with `read_only` while the user has not confirmed editing.
+fn require_writable(open: &Open) -> Result<(), CommandError> {
+    if open.allow_write() {
+        Ok(())
+    } else {
+        Err(read_only())
     }
 }
 
@@ -840,6 +875,54 @@ async fn create_vault(
     switch_to(&session, &config, path, name, VaultKind::App).await
 }
 
+/// Confirms (or revokes) editing the open vault: the one switch behind
+/// "Allow editing" for a folder from another app. The decision is kept
+/// per vault in the registry (`vaults.json`), so it survives restarts;
+/// the open vault is re-opened through the same path as any open, with
+/// the new permission, so its writes go to its own folders in place.
+/// A vault named on the command line is not in the list: its `--allow-write`
+/// flag stays the decision, and sync is refused rather than changed.
+#[tauri::command]
+async fn set_vault_writable(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+    writable: bool,
+) -> Result<VaultInfo, CommandError> {
+    let current = session.current()?;
+    let Some(id) = current.info().id else {
+        return Err(failed(
+            "not_in_list",
+            "This vault was opened from the command line; pass --allow-write to edit it.",
+        ));
+    };
+    let known = config
+        .registry
+        .set_writable(&current.path, writable)
+        .map_err(|error| {
+            failed(
+                "config_failed",
+                format!("The vault list could not be saved: {error}"),
+            )
+        })?;
+    if known.id != id {
+        return Err(failed(
+            "config_failed",
+            "The vault list changed while it was being saved.",
+        ));
+    }
+    // Re-open through the same path as any open, with the new permission,
+    // so its batch journal and search index match the decision (a revoked
+    // vault must not keep writing through a journal opened earlier).
+    switch_to(
+        &session,
+        &config,
+        current.path.clone(),
+        &known.name,
+        known.kind,
+    )
+    .await
+}
+
 /// Opens a folder: a known vault as it was, any other folder read-only
 /// (it belongs to another app, such as Obsidian).
 #[tauri::command]
@@ -993,12 +1076,7 @@ async fn resolve_conflict(
     note_revision: Option<String>,
 ) -> Result<ResolveReceipt, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
-        return Err(CommandError::Failed {
-            code: "read_only",
-            message: "The vault is open in read-only mode.".into(),
-        });
-    }
+    require_writable(&session)?;
     let copy_revision = parse_revision(&copy_revision)?;
     let note_revision = note_revision.as_deref().map(parse_revision).transpose()?;
     let resolution = match (keep.as_str(), note_revision) {
@@ -1315,19 +1393,19 @@ struct AddTaskRequest {
 }
 
 /// Appends a task to today's daily note (or `target`) through the shared
-/// write path, creating the daily note when it is missing.
+/// write path, creating the daily note when it is missing; refused while
+/// the vault is read-only.
 #[tauri::command]
 async fn add_task(
     session: tauri::State<'_, Session>,
     request: AddTaskRequest,
 ) -> Result<AddTaskReceipt, CommandError> {
     let session = session.current()?;
+    require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
-    let writable = session.allow_write;
-    let result = vault_task(move || {
-        vault.add_task(&request.text, request.target.as_deref(), None, writable)
-    })
-    .await;
+    let result =
+        vault_task(move || vault.add_task(&request.text, request.target.as_deref(), None, true))
+            .await;
     if result.is_ok() {
         session.wrote();
     }
@@ -1554,12 +1632,7 @@ async fn recalculate_table(
     end: usize,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
-        return Err(CommandError::Failed {
-            code: "read_only",
-            message: "The vault is open in read-only mode.".into(),
-        });
-    }
+    require_writable(&session)?;
     let revision = revision
         .parse::<Revision>()
         .map_err(|error| CommandError::Failed {
@@ -1621,12 +1694,7 @@ async fn write_config(
     text: String,
 ) -> Result<(), CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
-        return Err(CommandError::Failed {
-            code: "read_only",
-            message: "The vault is open in read-only mode.".into(),
-        });
-    }
+    require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         let expected = vault.config_revision(&path)?;
@@ -1696,12 +1764,7 @@ async fn create_drawing(
     path: String,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
-        return Err(CommandError::Failed {
-            code: "read_only",
-            message: "The vault is open in read-only mode.".into(),
-        });
-    }
+    require_writable(&session)?;
     if !pkm_excalidraw::host::is_drawing_path(&path) {
         return Err(CommandError::Failed {
             code: "not_a_drawing",
@@ -1829,7 +1892,7 @@ async fn resolve_link(
 async fn note_types(session: tauri::State<'_, Session>) -> Result<NoteTypes, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    let can_create = session.allow_write && vault.can_batch();
+    let can_create = session.allow_write() && vault.can_batch();
     vault_task(move || vault.note_types(can_create)).await
 }
 
@@ -1898,12 +1961,7 @@ async fn edit_note(
     patches: Vec<pkm_core::transaction::Patch>,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
-        return Err(CommandError::Failed {
-            code: "read_only",
-            message: "The vault is open in read-only mode.".into(),
-        });
-    }
+    require_writable(&session)?;
     let revision = revision
         .parse::<Revision>()
         .map_err(|error| CommandError::Failed {
@@ -2075,6 +2133,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         profile_presets,
         create_vault,
         open_vault,
+        set_vault_writable,
         forget_vault,
         close_vault,
         sync_setup::sync_setup_state,

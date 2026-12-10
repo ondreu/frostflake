@@ -116,6 +116,26 @@ impl Registry {
         Ok(entry)
     }
 
+    /// Sets whether this app may edit the vault at `path`, and returns the
+    /// updated entry: the user's "allow editing" confirmation for an
+    /// external vault, or its revocation. Only the permission changes;
+    /// the vault keeps its ID, kind, name, and place in the list order.
+    /// An unknown path is an error, never a new entry.
+    pub fn set_writable(&self, path: &Path, writable: bool) -> io::Result<KnownVault> {
+        let path = canonical(path);
+        let mut vaults = self.list();
+        let entry = vaults
+            .iter_mut()
+            .find(|vault| canonical(&vault.location) == path)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "that vault is not in the list")
+            })?;
+        entry.writable = writable;
+        let known = entry.clone();
+        self.save(&vaults)?;
+        Ok(known)
+    }
+
     /// Forgets `path` (the folder itself is not touched).
     pub fn forget(&self, path: &Path) -> io::Result<()> {
         let path = canonical(path);
@@ -208,6 +228,52 @@ mod tests {
         // A damaged file reads as no vaults and is replaced on the next save.
         fs::write(dir.path().join("config").join(FILE), "{").unwrap();
         assert!(registry.list().is_empty());
+    }
+
+    #[test]
+    fn editing_permission_is_per_vault_and_survives_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let external = dir.path().join("External");
+        let app = dir.path().join("App");
+        fs::create_dir_all(&external).unwrap();
+        fs::create_dir_all(&app).unwrap();
+        let config = dir.path().join("config");
+        Registry::new(config.clone())
+            .remember(&external, "External", VaultKind::External)
+            .unwrap();
+        Registry::new(config.clone())
+            .remember(&app, "App", VaultKind::App)
+            .unwrap();
+
+        // Allowing editing flips only that vault, and a fresh registry over
+        // the same folder (the next app start) reads it back.
+        Registry::new(config.clone())
+            .set_writable(&external, true)
+            .unwrap();
+        let reloaded = Registry::new(config.clone()).list();
+        let by_name = |name: &str| reloaded.iter().find(|v| v.name == name).unwrap();
+        assert!(by_name("External").writable);
+        assert!(by_name("App").writable);
+
+        // Reopening the vault keeps the permission; revoking works too and
+        // leaves the other vault untouched.
+        Registry::new(config.clone())
+            .remember(&external, "External", VaultKind::External)
+            .unwrap();
+        Registry::new(config.clone())
+            .set_writable(&external, false)
+            .unwrap();
+        let reloaded = Registry::new(config.clone()).list();
+        let by_name = |name: &str| reloaded.iter().find(|v| v.name == name).unwrap();
+        assert!(!by_name("External").writable);
+        assert!(by_name("App").writable);
+
+        // A path the registry does not know is refused, never added.
+        assert!(
+            Registry::new(config.clone())
+                .set_writable(&dir.path().join("Unknown"), true)
+                .is_err()
+        );
     }
 
     #[cfg(unix)]

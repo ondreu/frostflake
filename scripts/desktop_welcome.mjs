@@ -50,6 +50,15 @@ class Window {
   css(selector) { return this.find("css selector", selector); }
   button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
+  /** Calls a Tauri command the way the app does: `{ok}` or `{error}`. */
+  invoke(command, args = {}) {
+    return this.call("POST", "/execute/async", {
+      script: `const done = arguments[arguments.length - 1];
+        window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])
+          .then((ok) => done({ ok }), (error) => done({ error }));`,
+      args: [command, args],
+    });
+  }
   click(element) { return this.call("POST", `/element/${element}/click`, {}); }
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
@@ -169,6 +178,99 @@ try {
   known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
   assert.deepEqual(known.map((vault) => [vault.name, vault.kind, vault.writable]).sort(),
     [["Field notes", "app", true], ["Obsidian vault", "external", false]]);
+
+  // 5. An external vault refuses every write until editing is confirmed,
+  // and after confirmation writes in place; revoking refuses again. The
+  // bytes on disk are checked after each refusal.
+  const readonlyNote = join(obsidian, "Plan.md");
+  const readonlySource = await readFile(readonlyNote, "utf8");
+  const shaOf = async (path) => (await readFile(path)).toString("hex");
+  const planNow = await shaOf(readonlyNote);
+  const invoke = async (command, args = {}) => window.invoke(command, args);
+  assert.equal((await invoke("can_write")).ok, false);
+  // read_note + edit_note: a one-byte append at the end, refused.
+  const read = (await invoke("read_note", { path: "Plan.md" })).ok;
+  assert.ok(read, "Plan.md must read in the external vault");
+  const refused = await invoke("edit_note", {
+    path: "Plan.md", revision: read.revision,
+    patches: [{ startByte: read.source.length, endByte: read.source.length, replacement: "!" }],
+  });
+  assert.equal(refused.error?.code, "read_only", `edit_note must refuse read-only: ${JSON.stringify(refused)}`);
+  assert.equal(await shaOf(readonlyNote), planNow, "a refused edit must not change a byte");
+  // add_task, write_config, save_object_types, apply_batch (create), daily_note (create).
+  const refusedAdd = await invoke("add_task", { request: { text: "- [ ] probe", target: "Plan.md" } });
+  assert.equal(refusedAdd.error?.code, "read_only", `add_task must refuse: ${JSON.stringify(refusedAdd)}`);
+  const refusedCfg = await invoke("write_config", { path: ".frostflake/tasks.json", text: "{}" });
+  assert.equal(refusedCfg.error?.code, "read_only", `write_config must refuse: ${JSON.stringify(refusedCfg)}`);
+  const refusedTypes = await invoke("save_object_types", { source: '{"version":1,"types":[]}', revision: null });
+  assert.equal(refusedTypes.error?.code, "read_only", `save_object_types must refuse: ${JSON.stringify(refusedTypes)}`);
+  const batch = {
+    batch_id: "ext-edit-probe", reason: "external edit probe",
+    items: [{ item_id: "probe", path: "Probe.md", operation: { kind: "create", source: "# Probe\n" } }],
+  };
+  const refusedBatch = await invoke("apply_batch", { request: batch });
+  assert.equal(refusedBatch.error?.code, "read_only", `apply_batch must refuse: ${JSON.stringify(refusedBatch)}`);
+  const refusedDaily = await invoke("daily_note", { date: "2026-12-10" });
+  assert.equal(refusedDaily.error?.code, "read_only", `daily_note must refuse: ${JSON.stringify(refusedDaily)}`);
+  assert.deepEqual(await files(obsidian), before, "read-only refusals must write nothing anywhere");
+  assert.equal((await invoke("can_batch")).ok, false);
+
+  // Confirm editing through the command the UI will call.
+  const confirmed = await invoke("set_vault_writable", { writable: true });
+  assert.ok(confirmed.ok, `set_vault_writable must confirm: ${JSON.stringify(confirmed)}`);
+  assert.equal(confirmed.ok.writable, true);
+  assert.equal(confirmed.ok.kind, "external");
+  // The page still shows the vault it loaded with; a reload picks up the
+  // confirmation, exactly as the UI will do after its button calls this.
+  await window.run("window.location.reload()");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
+  assert.equal((await invoke("can_write")).ok, true);
+  assert.equal((await invoke("can_batch")).ok, true);
+  // The edit now works in place, in the vault's own structure.
+  const edited = await invoke("edit_note", {
+    path: "Plan.md", revision: read.revision,
+    patches: [{ startByte: read.source.length, endByte: read.source.length, replacement: "!" }],
+  });
+  assert.ok(edited.ok, `edit_note must write after confirmation: ${JSON.stringify(edited)}`);
+  // Appended at the last text byte: the file's trailing CRLF stays after it.
+  assert.equal(await readFile(readonlyNote, "utf8"),
+    `${readonlySource.slice(0, -2)}!${readonlySource.slice(-2)}`);
+  // A batch create lands in the vault root, with no Frostflake folder made.
+  const applied = await invoke("apply_batch", { request: batch });
+  assert.ok(applied.ok, `apply_batch must write after confirmation: ${JSON.stringify(applied)}`);
+  assert.equal(await readFile(join(obsidian, "Probe.md"), "utf8"), "# Probe\n");
+  const afterEdit = await files(obsidian);
+  assert.ok(!Object.keys(afterEdit).some((path) => path.startsWith(".frostflake/")),
+    "no .frostflake/ may be created by an edit or a batch");
+  known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
+  assert.deepEqual(known.filter((vault) => vault.name === "Obsidian vault").map((vault) => [vault.kind, vault.writable]),
+    [["external", true]]);
+
+  // Restart: the decision survived, and the vault opens writable with no
+  // confirmation. Revoking makes it read-only again, byte for byte.
+  window = await launch(obsidian);
+  await window.until("return document.querySelector('.welcome h1') !== null");
+  await window.click(await window.button("Open a folder…"));
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
+  assert.equal((await invoke("can_write")).ok, true, "the confirmation must survive a restart");
+  const revoked = await invoke("set_vault_writable", { writable: false });
+  assert.ok(revoked.ok, `set_vault_writable must revoke: ${JSON.stringify(revoked)}`);
+  assert.equal(revoked.ok.writable, false);
+  await window.run("window.location.reload()");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault · read-only'");
+  assert.equal((await invoke("can_write")).ok, false);
+  assert.equal((await invoke("can_batch")).ok, false);
+  const beforeRevoke = await files(obsidian);
+  const readAgain = (await invoke("read_note", { path: "Plan.md" })).ok;
+  const refusedAgain = await invoke("edit_note", {
+    path: "Plan.md", revision: readAgain.revision,
+    patches: [{ startByte: readAgain.source.length, endByte: readAgain.source.length, replacement: "?" }],
+  });
+  assert.equal(refusedAgain.error?.code, "read_only");
+  assert.deepEqual(await files(obsidian), beforeRevoke, "a revoked vault must not be written");
+  known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
+  assert.deepEqual(known.filter((vault) => vault.name === "Obsidian vault").map((vault) => [vault.kind, vault.writable]),
+    [["external", false]]);
 
   console.log("Desktop welcome checks passed: a vault created with a preset and a slider (folder, profile in app config, "
     + "writable entry), reopened from Recent vaults after a restart; a non-empty folder refused with nothing written; "
