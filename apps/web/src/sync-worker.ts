@@ -21,6 +21,9 @@ const noCore: Core = {
   createObject() {
     throw new Error("the sync worker does not create objects");
   },
+  configPath() {
+    throw new Error("the sync worker does not write config files");
+  },
   revision() {
     throw new Error("the sync worker does not edit notes");
   },

@@ -48,6 +48,7 @@ type Exports = {
   pkm_daily_dates(ptr: number, len: number): number;
   pkm_object_types(ptr: number, len: number): number;
   pkm_create_object(ptr: number, len: number): number;
+  pkm_config_path(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -200,6 +201,8 @@ export type Core = {
     types: string; type: string; title: string; properties?: Record<string, string>;
     template: string; now: NewNoteRequest["now"];
   }): { path: string; source: string; base: { path: string; source: string } };
+  /** Refuses a host config path outside `.frostflake/`; throws `{code, message}`. */
+  configPath(path: string): void;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -538,6 +541,14 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { code: output?.code ?? "invalid_template", message: output?.message ?? "The object could not be planned." };
       return output as { path: string; source: string; base: { path: string; source: string } };
+    },
+    configPath(path) {
+      const bytes = new TextEncoder().encode(path);
+      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_config_path(ptr, len));
+      if (status !== 0) {
+        const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string; message?: string };
+        throw { code: output.code ?? "invalid_config_path", message: output.message ?? "The config path was refused." };
+      }
     },
   };
 }

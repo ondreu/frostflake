@@ -169,6 +169,7 @@ export const tauriHost: NoteHost = {
     }
   },
   readText: (path) => invoke<string>("read_text", { path }),
+  writeConfig: (path, text) => invoke<void>("write_config", { path, text }),
   async openExternal(path) {
     const result = await invoke<{ how: "opened" } | { how: "android"; path: string; mime: string }>("open_external", { path });
     if (result.how !== "android") return "opened";

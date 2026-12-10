@@ -161,6 +161,21 @@ export function browserHost(
       if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
       throw failed(result.error, messages[result.error]);
     },
+    async writeConfig(path, text) {
+      try {
+        core.configPath(path);
+      } catch {
+        throw failed("invalid_config_path", "A vault config path must be under .frostflake/.");
+      }
+      const bytes = new TextEncoder().encode(text);
+      try {
+        const current = await store.readBytes(path);
+        await store.writeIf(path, bytes, current === null ? null : core.revision(current));
+        onWrite();
+      } catch (error) {
+        throw failed("sync_failed", `The config could not be saved. ${describe(error)}`);
+      }
+    },
     async moveNote(path, revision, newPath) {
       try {
         await store.renameIf(path, newPath, revision);

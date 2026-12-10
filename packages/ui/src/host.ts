@@ -334,6 +334,12 @@ export interface NoteHost {
   convertImage(path: string): Promise<AttachmentUrl | null>;
   /** A text file's content, read-only (at most 2 MiB). Throws {kind:"failed", code: "too_large" | "not_text"}. */
   readText(path: string): Promise<string>;
+  /**
+   * Writes a vault config file under `.frostflake/` exactly as given,
+   * checking the revision read here; a missing file is created on the first
+   * change. Throws `{kind:"failed", code:"invalid_config_path" | "conflict" | "read_only"}`.
+   */
+  writeConfig(path: string, text: string): Promise<void>;
   /** Desktop: the system's default app ("opened"); Android: an ACTION_VIEW intent ("opened"); browser: a download ("downloaded"). */
   openExternal(path: string): Promise<"opened" | "downloaded">;
   /** The label of the openExternal button: "Open with default app" (desktop), "Open with another app" (Android), "Download" (browser). */

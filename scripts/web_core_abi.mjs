@@ -9,6 +9,9 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path"]) {
+  assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
+}
 
 function call(name, json) {
   const input = new TextEncoder().encode(JSON.stringify(json));

@@ -36,6 +36,8 @@ pub mod status {
     /// An object-type or object-create call was refused (result:
     /// `{"code", "message"}`).
     pub const OBJECT_ERROR: i32 = 10;
+    /// A config path was not under `.frostflake/`.
+    pub const INVALID_CONFIG_PATH: i32 = 11;
 }
 
 /// Result of an edit, independent of the WebAssembly ABI.
@@ -1941,6 +1943,27 @@ pub fn create_object(request: &[u8]) -> (i32, String) {
     }
 }
 
+/// Checks a host's config path with the same rule the native core uses
+/// before it stages a write. The host stores the bytes; this decides whether
+/// the path may be written at all.
+pub fn config_path(path: &[u8]) -> (i32, String) {
+    let Ok(path) = std::str::from_utf8(path) else {
+        return (
+            status::INVALID_REQUEST,
+            r#"{"code":"invalid_request","message":"a path must be UTF-8"}"#.to_owned(),
+        );
+    };
+    if pkm_core::paths::is_config_path(path) {
+        (status::OK, String::new())
+    } else {
+        (
+            status::INVALID_CONFIG_PATH,
+            r#"{"code":"invalid_config_path","message":"a vault config path must be under .frostflake/"}"#
+                .to_owned(),
+        )
+    }
+}
+
 /// [`object_types`] over the WebAssembly ABI.
 ///
 /// # Safety
@@ -1949,6 +1972,18 @@ pub fn create_object(request: &[u8]) -> (i32, String) {
 pub unsafe extern "C" fn pkm_object_types(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = object_types(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// [`config_path`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_config_path(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = config_path(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
@@ -1963,6 +1998,31 @@ pub unsafe extern "C" fn pkm_create_object(ptr: *const u8, len: usize) -> i32 {
     let (code, json) = create_object(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn config_path_only_accepts_frostflake_files() {
+        assert_eq!(config_path(b".frostflake/sync.json").0, status::OK);
+        assert_eq!(config_path(b".frostflake/sub/sync.json").0, status::OK);
+        for path in [
+            "sync.json",
+            ".frostflake",
+            ".frostflake/../note.md",
+            "/tmp/sync.json",
+            ".frostflake\\sync.json",
+            ".obsidian/app.json",
+        ] {
+            assert_eq!(
+                config_path(path.as_bytes()).0,
+                status::INVALID_CONFIG_PATH,
+                "{path}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1378,6 +1378,31 @@ fn recalculate_in_vault(
     Ok(snapshot)
 }
 
+/// Writes one `.frostflake/` config file with the shared core's staged,
+/// revision-checked write; refused when the vault is read-only.
+#[tauri::command]
+async fn write_config(
+    session: tauri::State<'_, Session>,
+    path: String,
+    text: String,
+) -> Result<(), CommandError> {
+    let session = session.current()?;
+    if !session.allow_write {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let expected = vault.config_revision(&path)?;
+        vault.write_config(&path, expected, &text)
+    })
+    .await;
+    session.wrote();
+    result.map_err(CommandError::from)
+}
+
 /// Plans one canvas card edit (move, resize, or text) as a byte patch
 /// (JSON, `null` for no change, or `{"error", "message"}`); the canvas view
 /// writes it with `edit_note`.
@@ -1836,6 +1861,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         prune_recovery,
         read_note,
         edit_note,
+        write_config,
         plan_transaction,
         search,
         resolve_citation,
