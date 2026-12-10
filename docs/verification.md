@@ -43,6 +43,16 @@ and web) and by every `set_frontmatter` batch item (the MCP property edit tool).
 | `scripts/check.sh` | 2026-12-10, `75f2ab4` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
 | Branch CI | 2026-12-10, `75f2ab4`, [run 48547657345](https://github.com/ondreu/frostflake/actions/runs/48547657345): `check`, `web`, `desktop`, `docker`, and `windows` all success. |
 
+Branch `iris/property-editor-kinds`, follow-up: the visual property editor plans its patch through a separate host command (`plan_property_edit` on desktop, `pkm_frontmatter_edit` on web). That planner now takes the vault's `.frostflake/types.json` text, reads the note's declared `type`, and normalizes every `set` value with the same `pkm_objects::property_value` rule as object creation and batch writes. It returns `property_kind_mismatch` with the readable sentence before a byte patch exists; desktop reports `CommandError::Failed` and web throws `{kind, code, message}`, which the shared UI already shows.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-10, `6d2e25c`: 4 failures — `a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned` and `a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte` (planner wrote `age: soon` and `age: "42"`), `a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file` (planner returned a patch), and `a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message` (status 0 instead of `INVALID_REQUEST`). |
+| Green after the fix | 2026-12-10, `78ef263`: the same four tests passed. The vault test snapshots every file byte for byte before and after the refused call; the planner and host tests apply the right-kind patch and check that the BOM, CRLF, comment line, and body are unchanged. |
+| `scripts/check.sh` | 2026-12-10, `78ef263` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
+| `scripts/web_checks.sh` | 2026-12-10, `78ef263` through `scripts/run_heavy.sh --wait --exclusive` with `NODE_PATH=/var/home/ondreu/pkm-a2-tools/node_modules`: exit 0 (ABI, stores, preview, properties, server sync, and welcome screen). |
+| `scripts/desktop_checks.sh` | 2026-12-10, `78ef263`: exit 0 (`Desktop checks passed.`) in the rootless `localhost/pkm-a2-rig:1` container through `scripts/run_heavy.sh --wait --exclusive` (the Bazzite host itself has no `glib-2.0.pc`, so the native attempt at the same commit failed at `glib-sys` before any test; the rig supplies glib/WebKitGTK/Xvfb and the host's cargo and `tauri-driver`). Window, attachments, embeds, sync, welcome, mesh, mesh setup, and server setup all passed. |
+
 ## Excalidraw drawings
 
 Branch `claude/inspiring-brown-4uek9d`; design and limits in `docs/excalidraw.md`.
