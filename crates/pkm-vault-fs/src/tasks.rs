@@ -175,6 +175,79 @@ impl Vault {
     }
 }
 
+pub use pkm_core::tasks::{DEFAULT_GLOBAL_FILTER, TASKS_SETTINGS_PATH};
+
+/// What [`Vault::add_task`] wrote.
+#[derive(Debug, Serialize)]
+pub struct AddTaskReceipt {
+    pub path: String,
+    pub revision: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+impl Vault {
+    /// The global filter tag of this vault: `#task` when it has no setting,
+    /// or the `filter` string of `.frostflake/tasks.json`. An empty filter
+    /// makes every checkbox a task. Config files are outside folder scopes.
+    pub fn task_filter(&self) -> Result<String, VaultError> {
+        pkm_core::tasks::task_filter(self.read_config(TASKS_SETTINGS_PATH)?.as_deref())
+            .map_err(VaultError::InvalidTaskSettings)
+    }
+
+    /// Appends one checkbox line to `target`, or to today's daily note when
+    /// no target is given. A missing daily note is created through the daily
+    /// notes path; the append is one revision-checked patch through the
+    /// shared write path, so every other byte of the note stays.
+    pub fn add_task(
+        &self,
+        text: &str,
+        target: Option<&str>,
+        now: Option<&str>,
+        writable: bool,
+    ) -> Result<AddTaskReceipt, VaultError> {
+        if !writable {
+            return Err(VaultError::ReadOnly);
+        }
+        let text = text.trim();
+        if text.is_empty() || text.contains(['\n', '\r']) {
+            return Err(VaultError::InvalidTaskText(
+                "task text must be one non-empty line".to_owned(),
+            ));
+        }
+        let now = crate::typed::resolve_now(now, None)?;
+        let clock = crate::typed::local_time(&now)?;
+        let today = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
+        let settings = pkm_daily::DailySettings::default();
+        let daily_path = pkm_daily::daily_path(&today, &settings).map_err(VaultError::Daily)?;
+        let path = target
+            .map(str::to_owned)
+            .unwrap_or_else(|| daily_path.clone());
+        let (source, revision) = match self.read_note(&path) {
+            Ok(note) => (note.source().to_owned(), note.revision()),
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                if target.is_some() && path != daily_path {
+                    return Err(VaultError::Io(error));
+                }
+                let receipt = self.daily_note(&today, &settings, Some(&now), writable)?;
+                let note = self.read_note(&receipt.path)?;
+                (note.source().to_owned(), note.revision())
+            }
+            Err(error) => return Err(error),
+        };
+        let filter = self.task_filter()?;
+        let (start, replacement) = pkm_core::tasks::append_line(&source, text, &filter)
+            .map_err(|message| VaultError::InvalidTaskText(message.to_owned()))?;
+        let note = self.edit_note(&path, revision, start..start, &replacement)?;
+        Ok(AddTaskReceipt {
+            path,
+            revision: note.revision().to_string(),
+            start_byte: start,
+            end_byte: start + replacement.len(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

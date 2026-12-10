@@ -148,7 +148,11 @@ default) with `inbox: <source>`, `created` (UTC), and `tags` when given.
 
 The Obsidian Tasks plugin's model, in its Dataview format: a task is a
 checkbox line that carries the global filter (default `#task`), so ordinary
-checkboxes stay checkboxes. Dates, priority, and recurrence are Dataview-style
+checkboxes stay checkboxes. The filter is a vault setting in
+`.frostflake/tasks.json` (`{"filter": "#task"}`); an empty filter makes every
+checkbox a task. Hosts read it through `taskFilter()` and write it through
+`writeConfig`; the Settings control belongs to the UI slice. Dates, priority,
+and recurrence are Dataview-style
 inline fields (`[due:: 2026-12-12]`, `[priority:: high]`, `[repeat:: every
 week]`, `[completion:: ...]`), as the Tasks plugin writes them in Dataview
 mode. The app never shows the raw fields: it renders a checkbox, the text, and
@@ -182,8 +186,10 @@ type VaultTask = {
   priority?: TaskPriority;
   repeat?: string;
 };
-type TaskFilter = { globalFilter: string | null };   // default "#task"; null = every checkbox
+type TaskFilter = { globalFilter: string | null };   // vault setting from taskFilter(), default "#task"; null = every checkbox
 listTasks(filter: TaskFilter): Promise<VaultTask[]>;
+taskFilter(): Promise<string>;                       // reads .frostflake/tasks.json
+addTask(text: string, target?: string): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
 planTaskEdit(source: string, task: { start_byte: number; end_byte: number },
   edit: { kind: "status"; status: TaskStatus; today: string }      // done adds [completion:: today], reopening removes it
       | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null },
