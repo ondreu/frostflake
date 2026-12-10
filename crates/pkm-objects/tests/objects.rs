@@ -466,3 +466,12 @@ fn a_configured_sort_kind_and_name_are_used() {
     assert!(text.contains("direction: DESC\n"), "{text}");
     assert!(text.contains("- property: added\n"), "{text}");
 }
+
+#[test]
+fn the_serialized_form_parses_again_to_the_same_set() {
+    let set = person();
+    let text = serde_json::to_string_pretty(&set).unwrap();
+    assert_eq!(TypeSet::parse(&text).unwrap(), set);
+    let compact = serde_json::to_string(&set).unwrap();
+    assert_eq!(TypeSet::parse(&compact).unwrap(), set);
+}

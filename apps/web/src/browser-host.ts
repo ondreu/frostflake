@@ -543,6 +543,46 @@ export function browserHost(
         throw shapedObject(error);
       }
     },
+    async objectTypesFile() {
+      const bytes = await store.readBytes(TYPES_PATH);
+      if (bytes === null) return { source: null, revision: null };
+      let source: string;
+      try {
+        source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      } catch {
+        throw failed("invalid_json", "types.json is not UTF-8 text");
+      }
+      return { source, revision: core.revision(bytes) };
+    },
+    async saveObjectTypes(source, revision) {
+      // Validate with the core first: invalid text writes nothing.
+      try {
+        core.objectTypes(source);
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      const bytes = new TextEncoder().encode(source);
+      // A missing file reads as the revision of empty text, as in the native core.
+      const currentRevision = async () => {
+        const current = await store.readBytes(TYPES_PATH);
+        return core.revision(current ?? new Uint8Array());
+      };
+      const stale = async () => ({ kind: "conflict", current_revision: await currentRevision() });
+      const current = await store.readBytes(TYPES_PATH);
+      if (revision === null ? current !== null : current === null || core.revision(current) !== revision) {
+        throw await stale();
+      }
+      try {
+        await store.writeIf(TYPES_PATH, bytes, revision);
+      } catch (error) {
+        // Changed between the check and the write: report it as a conflict.
+        const now = await store.readBytes(TYPES_PATH);
+        if (revision === null ? now !== null : now === null || core.revision(now) !== revision) throw await stale();
+        throw failed("storage_failed", `The browser could not save the object types. ${describe(error)}`);
+      }
+      onWrite();
+      return { revision: core.revision(bytes) };
+    },
     async createObject(request) {
       const types = await typesText(store);
       if (types === null) {

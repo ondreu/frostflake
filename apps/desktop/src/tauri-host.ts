@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, CreateObjectRequest, DailyNote, DailyNotePage, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, CreateObjectRequest, DailyNote, DailyNotePage, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -90,6 +90,8 @@ export const tauriHost: NoteHost = {
     return page.next ? { notes: page.notes, next: page.next } : { notes: page.notes };
   },
   objectTypes: () => invoke<ObjectTypes>("object_types"),
+  objectTypesFile: () => invoke<ObjectTypesFile>("object_types_file"),
+  saveObjectTypes: (source, revision) => invoke<{ revision: string }>("save_object_types", { source, revision }),
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   queryBase: (base, view) => invoke<BaseResult>("query_base", {

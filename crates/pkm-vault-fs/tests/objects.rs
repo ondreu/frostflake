@@ -340,3 +340,166 @@ fn a_resend_of_an_object_with_a_different_title_is_refused() {
     assert_eq!(code(error), "idempotency_key_reuse");
     assert_eq!(snapshot(fixture.root.path()), before, "nothing was written");
 }
+
+const TYPES_PATH: &str = ".frostflake/types.json";
+
+const SMALL: &str = "{\n  \"version\": 1,\n  \"types\": [\n    { \"name\": \"Book\", \"folder\": \"Books\", \"template\": \"Templates/Book.md\" }\n  ]\n}\n";
+
+fn types_bytes(fixture: &Fixture) -> Vec<u8> {
+    fs::read(fixture.root.path().join(TYPES_PATH)).unwrap()
+}
+
+#[test]
+fn the_types_file_is_read_raw_with_its_revision() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let (source, revision) = vault.object_types_file().unwrap();
+    assert_eq!(source.as_deref(), Some(TYPES));
+    let revision = revision.unwrap();
+    assert_eq!(revision.len(), 64);
+    // A hand-broken file is still shown, not refused.
+    fs::write(fixture.root.path().join(TYPES_PATH), "{ nope").unwrap();
+    assert_eq!(
+        vault.object_types_file().unwrap().0.as_deref(),
+        Some("{ nope")
+    );
+    // No file: both none.
+    fs::remove_dir_all(fixture.root.path().join(".frostflake")).unwrap();
+    assert_eq!(vault.object_types_file().unwrap(), (None, None));
+}
+
+#[test]
+fn saving_creates_the_types_file_and_its_folder_when_missing() {
+    let fixture = fixture();
+    fs::remove_dir_all(fixture.root.path().join(".frostflake")).unwrap();
+    let vault = open(&fixture);
+    let revision = vault.save_object_types(SMALL, None, true).unwrap();
+    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
+    let (source, read) = vault.object_types_file().unwrap();
+    assert_eq!(source.as_deref(), Some(SMALL));
+    assert_eq!(read.as_deref(), Some(revision.as_str()));
+    assert_eq!(vault.object_types().unwrap().types[0].name, "Book");
+    // Creating again, with no revision, is a conflict.
+    let error = vault.save_object_types(TYPES, None, true).unwrap_err();
+    assert_eq!(code(error), "conflict");
+    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
+}
+
+#[test]
+fn saving_replaces_the_file_at_the_right_revision_with_exact_bytes() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let (_, revision) = vault.object_types_file().unwrap();
+    let other_note = fixture.root.path().join("Templates/Person.md");
+    let note_before = fs::read(&other_note).unwrap();
+    let new = vault
+        .save_object_types(SMALL, revision.as_deref(), true)
+        .unwrap();
+    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
+    assert_ne!(Some(new.clone()), revision);
+    assert_eq!(vault.object_types_file().unwrap().1, Some(new));
+    assert_eq!(fs::read(&other_note).unwrap(), note_before);
+    // No staging leftovers.
+    let names: Vec<_> = fs::read_dir(fixture.root.path().join(".frostflake"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["types.json"]);
+}
+
+#[test]
+fn a_stale_revision_is_a_conflict_and_leaves_the_file_alone() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let (_, revision) = vault.object_types_file().unwrap();
+    fs::write(fixture.root.path().join(TYPES_PATH), SMALL).unwrap();
+    let error = vault
+        .save_object_types(TYPES, revision.as_deref(), true)
+        .unwrap_err();
+    match error {
+        VaultError::Edit(pkm_core::EditError::StaleRevision { actual }) => {
+            assert_eq!(
+                Some(actual.to_string()),
+                vault.object_types_file().unwrap().1
+            );
+        }
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
+    // An unparsable revision is stale too.
+    let error = vault
+        .save_object_types(TYPES, Some("abc"), true)
+        .unwrap_err();
+    assert_eq!(code(error), "conflict");
+    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
+}
+
+#[test]
+fn invalid_type_files_are_refused_with_stable_codes_and_write_nothing() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let (_, revision) = vault.object_types_file().unwrap();
+    let before = snapshot(fixture.root.path());
+    for (source, expected) in [
+        ("{ not json", "invalid_json"),
+        ("{\"version\": 2, \"types\": []}", "unsupported_version"),
+        (
+            "{\"version\": 1, \"types\": [{\"name\": \"a/b\", \"folder\": \"X\", \"template\": \"T.md\"}]}",
+            "invalid_type",
+        ),
+    ] {
+        let error = vault
+            .save_object_types(source, revision.as_deref(), true)
+            .unwrap_err();
+        assert_eq!(code(error), expected, "{source}");
+        assert_eq!(snapshot(fixture.root.path()), before, "{source}");
+    }
+}
+
+#[test]
+fn a_read_only_or_out_of_scope_client_cannot_save_the_types_file() {
+    let fixture = fixture();
+    let mut vault = open(&fixture);
+    let (_, revision) = vault.object_types_file().unwrap();
+    let before = snapshot(fixture.root.path());
+    let error = vault
+        .save_object_types(SMALL, revision.as_deref(), false)
+        .unwrap_err();
+    assert_eq!(code(error), "read_only");
+    vault
+        .set_scopes(
+            Some(FolderScope::new(&[""]).unwrap()),
+            Some(FolderScope::new(&["Archive"]).unwrap()),
+        )
+        .unwrap();
+    let error = vault
+        .save_object_types(SMALL, revision.as_deref(), true)
+        .unwrap_err();
+    assert_eq!(code(error), "out_of_scope");
+    assert_eq!(snapshot(fixture.root.path()), before);
+}
+
+#[test]
+fn the_normalized_form_the_ui_gets_round_trips_through_save() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let set = vault.object_types().unwrap();
+    let normalized = serde_json::to_string_pretty(&set).unwrap();
+    let (_, revision) = vault.object_types_file().unwrap();
+    vault
+        .save_object_types(&normalized, revision.as_deref(), true)
+        .unwrap();
+    assert_eq!(vault.object_types().unwrap(), set);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_settings_folder_is_not_followed() {
+    let fixture = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    fs::remove_dir_all(fixture.root.path().join(".frostflake")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), fixture.root.path().join(".frostflake")).unwrap();
+    let vault = open(&fixture);
+    assert!(vault.save_object_types(SMALL, None, true).is_err());
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}

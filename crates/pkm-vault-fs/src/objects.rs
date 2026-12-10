@@ -10,6 +10,7 @@
 
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
     io::{self, Read, Write},
     path::Path,
 };
@@ -17,7 +18,7 @@ use std::{
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
 use cap_tempfile::TempDir;
-use pkm_core::Note;
+use pkm_core::{EditError, Note, Revision};
 use pkm_objects::{ObjectTemplate, ObjectType, TypeSet, plan_object, plan_type_base};
 use serde::Serialize;
 
@@ -25,6 +26,7 @@ use crate::{
     Vault, VaultError,
     audit::PlannedWrite,
     batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest, BatchResult},
+    staging::StagedFile,
 };
 
 /// Where a Frostflake vault keeps its object types, relative to the root.
@@ -101,6 +103,134 @@ impl Vault {
         let text = String::from_utf8(bytes)
             .map_err(|_| object_error("invalid_json", "types.json is not UTF-8 text"))?;
         TypeSet::parse(&text).map_err(|error| object_error(error.code(), error.to_string()))
+    }
+
+    /// The raw text of `.frostflake/types.json` and its revision (the same
+    /// scheme as a note's); both `None` when the vault has no such file.
+    /// Unlike [`Vault::object_types`] it does not validate, so the settings
+    /// editor can show a hand-broken file.
+    pub fn object_types_file(&self) -> Result<(Option<String>, Option<String>), VaultError> {
+        let Some(bytes) = self.read_vault_file(TYPES_PATH, MAX_DEFINITION_BYTES)? else {
+            return Ok((None, None));
+        };
+        let text = String::from_utf8(bytes)
+            .map_err(|_| object_error("invalid_json", "types.json is not UTF-8 text"))?;
+        let revision = Note::from_source(text.clone()).revision().to_string();
+        Ok((Some(text), Some(revision)))
+    }
+
+    /// Validates `source` as an object type file and writes it as
+    /// `.frostflake/types.json` by a staged, synced write, only while the
+    /// file is at `expected_revision` (`None`: it must not exist). Returns
+    /// the new revision.
+    ///
+    /// Errors, all before any write: `read_only` (`writable` is false),
+    /// `out_of_scope` (the client may not write the file), `invalid_json`,
+    /// `unsupported_version`, `invalid_type`, `too_large`, and `conflict`
+    /// for a stale revision (the current one is in the error, as for a note;
+    /// a missing file reads as the revision of empty text, an unparsable
+    /// expected revision as stale).
+    pub fn save_object_types(
+        &self,
+        source: &str,
+        expected_revision: Option<&str>,
+        writable: bool,
+    ) -> Result<String, VaultError> {
+        if !writable {
+            return Err(VaultError::ReadOnly);
+        }
+        self.check_write(Path::new(TYPES_PATH))?;
+        TypeSet::parse(source).map_err(|error| object_error(error.code(), error.to_string()))?;
+        if source.len() as u64 > MAX_DEFINITION_BYTES {
+            return Err(VaultError::TooLarge {
+                size: source.len() as u64,
+                limit: MAX_DEFINITION_BYTES,
+            });
+        }
+        let planned = Note::from_source(source.to_owned()).revision();
+        let expected = expected_revision.map(str::parse::<Revision>);
+        let write = || self.write_types_file(source, expected.as_ref());
+        self.audited(
+            PlannedWrite {
+                kind: "save_object_types",
+                batch: None,
+                path: TYPES_PATH,
+                new_path: None,
+                base: expected
+                    .as_ref()
+                    .and_then(|expected| expected.as_ref().ok().copied()),
+                planned,
+                start: 0,
+                end: 0,
+                inserted: source.len(),
+                reason: None,
+            },
+            write,
+            |_| None,
+        )?;
+        Ok(planned.to_string())
+    }
+
+    fn write_types_file(
+        &self,
+        source: &str,
+        expected: Option<&Result<Revision, pkm_core::InvalidRevision>>,
+    ) -> Result<(), VaultError> {
+        let stale = |current: Option<&[u8]>| -> VaultError {
+            let actual = Revision::of(current.unwrap_or_default());
+            EditError::StaleRevision { actual }.into()
+        };
+        let folder = TYPES_PATH.split('/').next().unwrap_or_default();
+        let name = TYPES_PATH.rsplit('/').next().unwrap_or_default();
+        let directory = match self.root.open_dir_nofollow(folder) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if expected.is_some() {
+                    return Err(stale(None));
+                }
+                match self.root.create_dir(folder) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error.into()),
+                }
+                self.root.open_dir_nofollow(folder)?
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let current = self.read_vault_file(TYPES_PATH, MAX_DEFINITION_BYTES)?;
+        match (&current, expected) {
+            (None, None) => {
+                let mut staged = StagedFile::new_named(&directory)?;
+                staged.write_all(source.as_bytes())?;
+                crate::durable::sync_file(staged.as_file(), "saved_types")?;
+                staged.commit_new(OsStr::new(name)).map_err(|error| {
+                    if error.kind() == io::ErrorKind::AlreadyExists {
+                        // Created between the check and the link.
+                        stale(Some(b""))
+                    } else {
+                        error.into()
+                    }
+                })?;
+            }
+            (Some(bytes), Some(Ok(expected))) if Revision::of(bytes) == *expected => {
+                let permissions = directory.metadata(name)?.permissions();
+                if permissions.readonly() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "types.json is read-only",
+                    )
+                    .into());
+                }
+                let mut staged = StagedFile::new(&directory)?;
+                staged.write_all(source.as_bytes())?;
+                staged.as_file().set_permissions(permissions)?;
+                crate::durable::sync_file(staged.as_file(), "saved_types")?;
+                staged.replace(name)?;
+            }
+            _ => return Err(stale(current.as_deref())),
+        }
+        crate::durable::sync_directory_after(&directory, "saved_types_directory")?;
+        Ok(())
     }
 
     /// Creates one object of `type_name`: the type's folder and file name,
