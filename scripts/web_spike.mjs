@@ -1138,6 +1138,9 @@ async function scenario(kind, url, workspace) {
   // An embed typed in the rich editor saves as Obsidian writes it and shows the drawing's preview.
   const TYPED = "Drawings/Typed embed.md";
   await putExternal(page, TYPED, encode("Sketch:\n"));
+  // The explorer lists a file put into the store once the page reads the vault again.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, TYPED, "preview");
   const sketch = page.locator(".preview .unit", { hasText: "Sketch:" }).first();
   await sketch.click();
