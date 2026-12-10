@@ -1379,3 +1379,7 @@ Verified on `8936650`: `cargo fmt --all -- --check` exit 0;
 exit 0; `cargo test -p pkm-mesh-native` exit 0 (41 tests, 0 failures); the
 original process test 30/30 exit 0. Windows CI job `148964214434` on that
 commit succeeded.
+| Excalidraw drawings and MCP drawing tools (Opus), drawing search fix | `f510c4c` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 214) |
+| Nightly workflow fixes (Iris) | `ea329a9` | `check.sh`, `web_checks.sh` exit 0 on that commit; GitHub nightly run 48510355527 green on all six jobs |
+| Mesh simultaneous-session fix | `7f42687` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 213) |
+| web_sync null read during sync | `4b81acf` | `check.sh`, `web_checks.sh` exit 0 on that commit (gate 216) |
