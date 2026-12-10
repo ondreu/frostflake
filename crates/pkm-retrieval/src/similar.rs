@@ -97,7 +97,7 @@ fn note_counts(path: &str, text: &str) -> HashMap<String, usize> {
 }
 
 /// The dot product of two count vectors weighted by `idf` twice (once per
-/// side), for [`cosine`] with precomputed norms.
+/// side); the norms come from [`weighted_norm`].
 fn weighted_dot(
     left: &HashMap<String, usize>,
     right: &HashMap<String, usize>,
@@ -129,24 +129,6 @@ fn weighted_norm(counts: &HashMap<String, usize>, idf: &HashMap<String, f64>) ->
         })
         .sum::<f64>()
         .sqrt()
-}
-
-/// The TF-IDF cosine of two count vectors; 0 when either side is empty.
-fn cosine(
-    left: &HashMap<String, usize>,
-    right: &HashMap<String, usize>,
-    idf: &HashMap<String, f64>,
-) -> f64 {
-    let dot = weighted_dot(left, right, idf);
-    if dot <= 0.0 {
-        return 0.0;
-    }
-    let (ln, rn) = (weighted_norm(left, idf), weighted_norm(right, idf));
-    if ln <= 0.0 || rn <= 0.0 {
-        0.0
-    } else {
-        (dot / (ln * rn)).min(1.0)
-    }
 }
 
 fn round6(value: f64) -> f64 {
@@ -295,10 +277,11 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_vector_scores_zero() {
+    fn an_empty_vector_has_no_self_similarity() {
         let idf = HashMap::new();
         let empty: HashMap<String, usize> = HashMap::new();
-        assert_eq!(cosine(&empty, &empty, &idf), 0.0);
+        assert_eq!(weighted_dot(&empty, &empty, &idf), 0.0);
+        assert_eq!(weighted_norm(&empty, &idf), 0.0);
     }
 
     #[test]
