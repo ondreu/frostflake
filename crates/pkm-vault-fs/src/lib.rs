@@ -528,7 +528,7 @@ impl Vault {
         }
         let mut parts = rest.split('/').collect::<Vec<_>>();
         let name = parts.pop().ok_or(VaultError::InvalidConfigPath)?.to_owned();
-        let folders = std::iter::once(pkm_core::paths::CONFIG_FOLDER).chain(parts.into_iter());
+        let folders = std::iter::once(pkm_core::paths::CONFIG_FOLDER).chain(parts);
         let mut directory = self.root.try_clone()?;
         for folder in folders {
             match directory.open_dir_nofollow(folder) {
