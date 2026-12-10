@@ -1446,3 +1446,4 @@ points); `scripts/web_checks.sh` exit 0 (`pkm_web.wasm` 513,133 Brotli bytes,
 below the 570,000 cap). Earlier runs on `261ac4cc` found a Clippy
 `collapsible_if` and `manual_is_multiple_of`/`redundant_guards` finding; each
 was fixed and the final run was clean.
+| Explorer refresh after sync (branch CI) | `e170a9a` | GitHub CI: all five jobs succeeded. Iris on `eef86cd`: `check.sh`, `web_checks.sh`, `desktop_checks.sh` exit 0; `desktop_sync.mjs` step 3b red before the fix (timed out waiting for the synced note in the explorer), green after. |
