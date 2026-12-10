@@ -14,26 +14,30 @@ function loadKatex(): Promise<Katex | null> {
   return loading;
 }
 
+/** Renders tex with the bundled KaTeX, or null when it is unavailable or invalid. */
+export async function renderMathHtml(tex: string, display: boolean): Promise<string | null> {
+  const katex = await loadKatex();
+  if (!katex) return null;
+  try {
+    return katex.renderToString(tex, {
+      displayMode: display,
+      throwOnError: false,
+      strict: "ignore",
+      trust: false,
+      output: "html",
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Inline `$...$` or display `$$...$$`, rendered locally with bundled KaTeX. */
 export function MathSpan({ tex, display = false }: { tex: string; display?: boolean }): ReactNode {
   const [html, setHtml] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     setHtml(null);
-    void loadKatex().then((katex) => {
-      if (!live || !katex) return;
-      try {
-        setHtml(katex.renderToString(tex, {
-          displayMode: display,
-          throwOnError: false,
-          strict: "ignore",
-          trust: false,
-          output: "html",
-        }));
-      } catch {
-        // Invalid tex stays as the literal text below.
-      }
-    });
+    void renderMathHtml(tex, display).then((next) => { if (live) setHtml(next); });
     return () => { live = false; };
   }, [tex, display]);
   if (html === null) return <code className="u-math-pending">{tex}</code>;

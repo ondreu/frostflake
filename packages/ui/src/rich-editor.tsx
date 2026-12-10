@@ -11,6 +11,7 @@ import { PropertiesCard } from "./properties";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, visible, webHref, type Inline, type Patch, type Unit } from "./units";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
+import { renderMathHtml } from "./math";
 import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, enterBreak, fenceBody,
@@ -328,6 +329,64 @@ class CodeUnitView implements NodeView {
   }
 }
 
+/**
+ * #26/#27: a read-only display unit drawn with plain DOM. Unlike the React
+ * atom views these carry their own content, so a footnote definition or a $$
+ * block cannot depend on a context lookup or a later hydration pass.
+ */
+class DisplayUnitView implements NodeView {
+  readonly dom: HTMLElement;
+  private node: PMNode;
+
+  constructor(node: PMNode) {
+    this.node = node;
+    const kind = String(node.attrs.kind);
+    const outer = document.createElement("div");
+    outer.className = `unit k-${kind}`;
+    outer.dataset.unit = kind;
+    if (kind === "footnote_definition") {
+      const id = String(node.attrs.id ?? "");
+      const definition = document.createElement("div");
+      definition.className = "footnote-def";
+      definition.id = `fn-${id}`;
+      const label = document.createElement("span");
+      label.className = "footnote-label";
+      label.textContent = `[^${id}]:`;
+      const body = document.createElement("span");
+      body.textContent = ` ${String(node.attrs.content ?? "")} `;
+      const back = document.createElement("a");
+      back.className = "footnote-backref";
+      back.href = `#fnref-${id}`;
+      back.textContent = "↩";
+      back.setAttribute("aria-label", "Back to the footnote reference");
+      back.addEventListener("click", (event) => {
+        event.preventDefault();
+        document.querySelector(`[data-footnote-ref="${CSS.escape(id)}"]`)?.scrollIntoView();
+      });
+      definition.append(label, body, back);
+      outer.append(definition);
+    } else {
+      const tex = String(node.attrs.content ?? "");
+      const box = document.createElement("div");
+      box.className = "u-math-display";
+      box.textContent = tex;
+      void renderMathHtml(tex, true).then((html) => { if (html) box.innerHTML = html; });
+      outer.append(box);
+    }
+    this.dom = outer;
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type !== this.node.type || node.attrs.kind !== this.node.attrs.kind) return false;
+    this.node = node;
+    return true;
+  }
+
+  ignoreMutation(): boolean {
+    return true;
+  }
+}
+
 /** What the atom views need from the note view: the latest units and source, and the write handlers. */
 type ViewState = {
   units: Unit[];
@@ -509,16 +568,20 @@ class NoteController {
         return ({ node }) => new CodeUnitView(node);
       },
     });
+    const atomNodeView = ReactNodeViewRenderer(AtomUnitNode, { stopEvent: () => true });
     const atomUnit = Node.create({
       name: "atomUnit",
       group: "block",
       atom: true,
       addAttributes() {
-        return { kind: { default: "", rendered: false }, hash: { default: "", rendered: false } };
+        return { kind: { default: "", rendered: false }, hash: { default: "", rendered: false },
+          content: { default: "", rendered: false }, id: { default: "", rendered: false } };
       },
       renderHTML: ({ node }) => ["div", { "data-unit": node.attrs.kind }],
       addNodeView() {
-        return ReactNodeViewRenderer(AtomUnitNode, { stopEvent: () => true });
+        return (props) => ["footnote_definition", "math_block"].includes(String(props.node.attrs.kind))
+          ? new DisplayUnitView(props.node)
+          : atomNodeView(props);
       },
     });
     const inlineAtom = Node.create({
@@ -699,11 +762,13 @@ class NoteController {
     // bytes stay in the note; only the view changes.
     if (unit.kind === "paragraph") {
       const shownText = visibleOf(bytes, unit.start, unit.end);
-      const kind = mathBlockOf(shownText) !== null ? "math_block"
-        : footnoteDefinition(shownText) ? "footnote_definition" : null;
+      const mathTex = mathBlockOf(shownText);
+      const definition = footnoteDefinition(shownText);
+      const kind = mathTex !== null ? "math_block" : definition ? "footnote_definition" : null;
       if (kind) {
         return {
-          node: schema.nodes.atomUnit.create({ kind, hash: unit.hash }),
+          node: schema.nodes.atomUnit.create({ kind, hash: unit.hash,
+            content: mathTex ?? definition?.body ?? "", id: definition?.id ?? "" }),
           entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
         };
       }
