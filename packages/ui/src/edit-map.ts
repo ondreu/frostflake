@@ -337,12 +337,12 @@ const SHOWN_TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "lis
 const HIDDEN_KINDS = new Set(["bom", "blank", "frontmatter"]);
 
 /** The unit a just-saved pending paragraph became: a shown text unit after `minByte` with the same visible or raw text. */
-export function matchPending(
+export function matchPending<T extends UnitLike>(
   bytes: Uint8Array,
-  units: UnitLike[],
+  units: T[],
   text: string,
   minByte: number,
-): { unit: UnitLike; map: CharMap } | null {
+): { unit: T; map: CharMap } | null {
   for (const unit of units) {
     if (unit.start < minByte || HIDDEN_KINDS.has(unit.kind) || !SHOWN_TEXT_KINDS.has(unit.kind)) continue;
     const built = buildUnit(bytes, unit);
