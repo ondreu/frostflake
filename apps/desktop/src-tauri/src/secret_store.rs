@@ -175,11 +175,11 @@ mod android {
     use std::sync::OnceLock;
 
     use jni::{
-        objects::{GlobalRef, JClass, JObject, JString, JValue, JValueOwned},
         JNIEnv, JavaVM,
+        objects::{GlobalRef, JClass, JObject, JString, JValue, JValueOwned},
     };
 
-    use super::{android_helper_class_name, SecretError, SecretStore};
+    use super::{SecretError, SecretStore, android_helper_class_name};
 
     /// The helper class, resolved once through the app's own class loader.
     static HELPER: OnceLock<GlobalRef> = OnceLock::new();
@@ -348,7 +348,7 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use super::{android_helper_class_name, SecretError, SecretStore};
+    use super::{SecretError, SecretStore, android_helper_class_name};
 
     #[derive(Default)]
     struct MemoryStore {

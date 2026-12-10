@@ -225,10 +225,18 @@ mod tests {
 
         let registry = Registry::new(dir.path().join("config"));
         let created = registry
-            .remember(&dir.path().join("real/vaults/Verify"), "Verify", VaultKind::App)
+            .remember(
+                &dir.path().join("real/vaults/Verify"),
+                "Verify",
+                VaultKind::App,
+            )
             .unwrap();
         let opened = registry
-            .remember(&dir.path().join("linked/vaults/Verify"), "Verify", VaultKind::App)
+            .remember(
+                &dir.path().join("linked/vaults/Verify"),
+                "Verify",
+                VaultKind::App,
+            )
             .unwrap();
         assert_eq!(created.id, opened.id);
         assert_eq!(registry.list().len(), 1);

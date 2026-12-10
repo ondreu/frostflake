@@ -58,6 +58,8 @@ node scripts/assert_lint.mjs
 scripts/android_open_intent_test.sh
 step "format"
 cargo fmt --all -- --check
+# The desktop crate is its own workspace, so the root check misses it.
+cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check
 step "clippy"
 cargo clippy --locked --workspace --all-targets -- -D warnings
 step "tests"

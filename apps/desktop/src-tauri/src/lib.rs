@@ -451,8 +451,11 @@ async fn object_types(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || match vault.object_types() {
-        Ok(set) => serde_json::to_value(set).map_err(|error| VaultError::from(std::io::Error::other(error))),
-        Err(error) if error.code() == "unknown_type" => Ok(serde_json::json!({"version": 1, "types": []})),
+        Ok(set) => serde_json::to_value(set)
+            .map_err(|error| VaultError::from(std::io::Error::other(error))),
+        Err(error) if error.code() == "unknown_type" => {
+            Ok(serde_json::json!({"version": 1, "types": []}))
+        }
         Err(error) => Err(error),
     })
     .await
@@ -492,7 +495,13 @@ async fn create_object(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .create_object(&batch_id, &request.type_name, &request.title, &now, &request.properties)
+            .create_object(
+                &batch_id,
+                &request.type_name,
+                &request.title,
+                &now,
+                &request.properties,
+            )
             .map(object_receipt)
     })
     .await;
@@ -512,7 +521,9 @@ fn object_receipt(created: pkm_vault_fs::ObjectCreate) -> serde_json::Value {
             serde_json::json!({"status": "created", "path": path, "revision": revision})
         }
         BaseOutcome::Unchanged { path } => serde_json::json!({"status": "unchanged", "path": path}),
-        BaseOutcome::Modified { path } => serde_json::json!({"status": "base_modified", "path": path}),
+        BaseOutcome::Modified { path } => {
+            serde_json::json!({"status": "base_modified", "path": path})
+        }
         BaseOutcome::Failed { path, message } => {
             serde_json::json!({"status": "failed", "path": path, "message": message})
         }
