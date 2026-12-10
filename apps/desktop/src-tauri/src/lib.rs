@@ -1869,30 +1869,25 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|error| error as Box<dyn std::error::Error>)?,
         None => Session::default(),
     };
-    with_commands(
-        tauri::Builder::default()
-            .plugin(tauri_plugin_dialog::init())
-            .plugin(tauri_plugin_fs::init())
-            .plugin(tauri_plugin_opener::init()),
-    )
-    .manage(session)
-    .setup(|app| {
-        use tauri::Manager;
-        // Known vaults live in app config beside the vault profiles
-        // (shared with MCP); tests point it elsewhere.
-        let dir = match pkm_vault_fs::app_config_dir() {
-            Some(dir) => dir,
-            None => app.path().app_config_dir()?,
-        };
-        let data = app.path().app_data_dir()?;
-        app.manage(AppConfig {
-            registry: Registry::new(dir.clone()),
-            dir,
-            data,
-        });
-        Ok(())
-    })
-    .run(tauri::generate_context!())?;
+    with_commands(with_plugins(tauri::Builder::default()))
+        .manage(session)
+        .setup(|app| {
+            use tauri::Manager;
+            // Known vaults live in app config beside the vault profiles
+            // (shared with MCP); tests point it elsewhere.
+            let dir = match pkm_vault_fs::app_config_dir() {
+                Some(dir) => dir,
+                None => app.path().app_config_dir()?,
+            };
+            let data = app.path().app_data_dir()?;
+            app.manage(AppConfig {
+                registry: Registry::new(dir.clone()),
+                dir,
+                data,
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())?;
     Ok(())
 }
 
@@ -1936,6 +1931,17 @@ fn finish_vault(vault: Vault, path: &std::path::Path) -> Arc<Vault> {
     vault
 }
 
+/// The plugins every build registers, desktop and Android alike: the kit
+/// save calls the dialog and file plugins on both, so a list kept per
+/// platform drifts (December 10: Android lacked the dialog plugin and the
+/// kit save panicked).
+fn with_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+}
+
 /// Mobile entry point: like the desktop without a vault named on the command
 /// line, it starts on the welcome screen. Vaults live in the app's private
 /// storage (`<app data>/vaults/<name>`) because Android folder picking is not
@@ -1943,7 +1949,7 @@ fn finish_vault(vault: Vault, path: &std::path::Path) -> Arc<Vault> {
 #[cfg(mobile)]
 #[tauri::mobile_entry_point]
 pub fn run_mobile() {
-    with_commands(tauri::Builder::default().plugin(tauri_plugin_opener::init()))
+    with_commands(with_plugins(tauri::Builder::default()))
         .setup(|app| {
             use tauri::Manager;
             // Android has no HOME/XDG, so point the shared profile and
@@ -1964,4 +1970,21 @@ pub fn run_mobile() {
         })
         .run(tauri::generate_context!())
         .expect("the mobile app failed to start");
+}
+
+#[cfg(test)]
+mod plugin_tests {
+    /// Both entry points take their plugins from one list.
+    #[test]
+    fn desktop_and_mobile_register_the_same_plugins() {
+        let source = include_str!("lib.rs");
+        for entry in ["pub fn run_mobile() {", "pub fn run_desktop() ->"] {
+            let body = source.split(entry).nth(1).expect("entry point");
+            let start: String = body.chars().take(1200).collect();
+            assert!(
+                start.contains("with_plugins(tauri::Builder::default())"),
+                "{entry} must register plugins through with_plugins"
+            );
+        }
+    }
 }
