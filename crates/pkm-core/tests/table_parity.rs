@@ -318,7 +318,10 @@ fn crlf_tables_stay_crlf_through_structural_edits() {
             values: vec!["9".to_owned(), "8".to_owned()],
         },
     );
-    assert!(!columned.contains("\n|") || columned.contains("\r\n"), "{columned:?}");
+    assert!(
+        !columned.contains("\n|") || columned.contains("\r\n"),
+        "{columned:?}"
+    );
     assert_eq!(columned.matches("\r\n").count(), 4, "{columned:?}");
 }
 
@@ -327,7 +330,8 @@ fn crlf_tables_stay_crlf_through_structural_edits() {
 /// recalculation never panics or invents values.
 #[test]
 fn ragged_rows_recalculate_and_edit_without_panicking() {
-    let note = "| A | B | C |\n|---|---|---|\n| 1 | 2 | 5 |\n| 3 | 4 |\n| 0 | 0 | 0 %% =SUM(C2:C3) %% |\n";
+    let note =
+        "| A | B | C |\n|---|---|---|\n| 1 | 2 | 5 |\n| 3 | 4 |\n| 0 | 0 | 0 %% =SUM(C2:C3) %% |\n";
     let out = recalculated(note);
     assert!(out.contains("5 %% =SUM(C2:C3) %%"), "{out}");
     let moved = edited(
@@ -379,10 +383,7 @@ fn empty_and_header_only_tables_are_refused_cleanly() {
 fn delimiter_alignment_travels_with_its_column() {
     let note = "| A | B | C |\n|:--|--:|:-:|\n| 1 | 2 | 3 |\n";
     let moved = edited(note, &TableEdit::MoveColumn { from: 0, to: 2 });
-    assert_eq!(
-        moved,
-        "| B | C | A |\n|--:|:-:|:--|\n| 2 | 3 | 1 |\n"
-    );
+    assert_eq!(moved, "| B | C | A |\n|--:|:-:|:--|\n| 2 | 3 | 1 |\n");
     let inserted = edited(
         note,
         &TableEdit::InsertColumn {

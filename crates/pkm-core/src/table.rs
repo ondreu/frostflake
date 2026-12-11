@@ -419,7 +419,8 @@ fn parse_table(source: &str, range: Range<usize>) -> Result<Parsed, TableError> 
 fn cell_value(source: &str, content: &Range<usize>) -> String {
     let text = &source[content.clone()];
     if let Some(body) = text.strip_suffix("%%")
-        && let Some(open) = crate::table_recalc::trailing_formula_open(body).or_else(|| body.rfind("%%"))
+        && let Some(open) =
+            crate::table_recalc::trailing_formula_open(body).or_else(|| body.rfind("%%"))
     {
         return shown(body[..open].trim_end_matches([' ', '\t', '\u{a0}']));
     }
