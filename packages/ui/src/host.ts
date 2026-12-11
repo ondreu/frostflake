@@ -233,7 +233,11 @@ export type TableEdit =
   | { op: "insert_column"; column: number; header?: string; values?: string[] }
   | { op: "delete_column"; column: number }
   | { op: "move_column"; from: number; to: number }
-  | { op: "sort"; column: number; direction?: "ascending" | "descending" };
+  | { op: "sort"; column: number; direction?: "ascending" | "descending" }
+  | { op: "fill_down"; column: number; from_row: number; to_row: number }
+  | { op: "duplicate_row"; row: number }
+  | { op: "duplicate_column"; column: number }
+  | { op: "set_alignment"; column: number; alignment: "left" | "center" | "right" | "none" };
 
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };

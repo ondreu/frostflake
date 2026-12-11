@@ -501,6 +501,45 @@ async def smoke(command, root, *, batches=False, recovery=False):
             assert recalculated["changed"] is True, recalculated
             assert tabled.read_bytes() == after_move.replace("0 %% =B3*10", "20 %% =B3*10").replace(
                 "0 %% =B2*10", "10 %% =B2*10").encode(), tabled.read_bytes()
+            # Fill down, duplicate, and set alignment (T2/T5) over MCP:
+            # fill the Total formula down (relative A1 copies verbatim),
+            # duplicate the Pump row (references rewrite like an
+            # insert), duplicate the Qty column (uniquely suffixed header),
+            # and center the Qty column's delimiter.
+            after_recalc = after_move.replace("0 %% =B3*10", "20 %% =B3*10").replace(
+                "0 %% =B2*10", "10 %% =B2*10")
+            filled = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": recalculated["revision"], "table_index": 0,
+                "op": "fill_down", "column": 2, "from_row": 1, "to_row": 2}))["structuredContent"]
+            assert filled["changed"] is True, filled
+            after_fill = after_recalc.replace("| Valve | 2 | 10 %% =B2*10 %% |",
+                                              "| Valve | 2 | 20 %% =B3*10 %% |")
+            assert tabled.read_bytes() == after_fill.encode(), tabled.read_bytes()
+            duplicated = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": filled["revision"], "table_index": 0,
+                "op": "duplicate_row", "row": 1}))["structuredContent"]
+            assert duplicated["changed"] is True, duplicated
+            after_dup = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
+                         "| Pump | 1 | 20 %% =B4*10 %% |\n| Pump | 1 | 20 %% =B4*10 %% |\n"
+                         "| Valve | 2 | 20 %% =B4*10 %% |\n")
+            assert tabled.read_bytes() == after_dup.encode(), tabled.read_bytes()
+            dup_col = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": duplicated["revision"], "table_index": 0,
+                "op": "duplicate_column", "column": 1}))["structuredContent"]
+            assert dup_col["changed"] is True, dup_col
+            aligned = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": dup_col["revision"], "table_index": 0,
+                "op": "set_alignment", "column": 1, "alignment": "center"}))["structuredContent"]
+            assert aligned["changed"] is True, aligned
+            after_align = ("# Tabled\n\n| Item | Qty | Qty 2 | Total |\n|---|:--:|--:|--:|\n"
+                           "| Pump | 1 | 1 | 20 %% =B4*10 %% |\n| Pump | 1 | 1 | 20 %% =B4*10 %% |\n"
+                           "| Valve | 2 | 2 | 20 %% =B4*10 %% |\n")
+            assert tabled.read_bytes() == after_align.encode(), tabled.read_bytes()
+            # Out-of-range requests are refused by code, not by a crash.
+            refused = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": aligned["revision"], "table_index": 0,
+                "op": "fill_down", "column": 0, "from_row": 2, "to_row": 1, "dry_run": True}))["structuredContent"]
+            assert refused.get("error") == "out_of_range", refused
         finally:
             tabled.unlink()
 
