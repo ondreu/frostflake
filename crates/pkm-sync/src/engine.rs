@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pkm_core::merge::{Merge, merge3};
+use pkm_core::merge::{ConflictChoice, ConflictKindHead, Merge, PendingConflict, conflict_info, merge3};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -173,6 +173,34 @@ pub struct Pending {
     pub records: Vec<(String, String)>,
 }
 
+/// The pending-conflict record in sync state: revision strings (SHA-256
+/// hex) for the base and both sides, never note bytes. The bytes live in
+/// the server history (and in the bases store); the record only names
+/// them. Persisted in `SyncState` so a pending conflict survives restarts
+/// until the user answers or the sides agree again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingRecord {
+    /// The note's path at record time.
+    pub path: String,
+    /// Revision of the common ancestor, when there is one.
+    pub base_revision: Option<String>,
+    /// Revision of the version shown at the path (the incoming one).
+    pub shown_revision: String,
+    /// Revision of the other side, kept in history.
+    pub other_revision: String,
+    /// The record's kind, as its `snake_case` name.
+    pub kind: String,
+    /// The overlapping ranges, `(base, ours, theirs)` byte ranges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<(u64, u64, u64)>,
+    /// The version ids the conflict was made from (shown, then other).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heads: Vec<String>,
+    /// `true` when either side is not UTF-8 text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncState {
     /// The last vault sequence applied to the replica.
@@ -185,6 +213,9 @@ pub struct SyncState {
     pub checkpoint: Option<(u64, VersionId)>,
     pub files: BTreeMap<FileId, FileState>,
     pub pending: Option<Pending>,
+    /// Pending conflicts per file id, by path key when the file is gone.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conflicts: BTreeMap<FileId, PendingRecord>,
 }
 
 impl SyncState {
@@ -286,7 +317,8 @@ pub struct Report {
     pub pulled: usize,
     pub pushed: usize,
     pub merged: Vec<String>,
-    /// Conflict copies made, with the note each belongs to.
+    /// Notes whose edit overlapped and now pend a conflict record (the
+    /// note's path and the conflict kind), newest last.
     pub conflicts: Vec<(String, String)>,
     /// Files moved because another file claimed their path.
     pub renamed: Vec<(String, String)>,
@@ -575,12 +607,26 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             if file.pushed && !file.deleted && local.get(&file.path) == Some(&file.revision) {
                 // This device's own accepted bytes, which the server lost,
                 // and a newer version from elsewhere that may not contain
-                // them: keep them beside it rather than drop them.
+                // them: keep them in history and pend a record; the remote
+                // head is shown. Nothing is dropped and no copy is written.
                 let bytes = self.replica.read(&file.path).await?;
-                let copy = conflict_copy(&file.path, &self.label(), &local.taken());
-                self.replica.write(&copy, &bytes, None).await?;
-                local.wrote(&copy, &bytes);
-                report.conflicts.push((copy, file.path.clone()));
+                self.store.save_base(&file.revision, &bytes).await?;
+                state.conflicts.insert(
+                    head.version.file_id,
+                    PendingRecord {
+                        path: file.path.clone(),
+                        base_revision: None,
+                        shown_revision: head.version.version_id.to_string(),
+                        other_revision: file.revision.clone(),
+                        kind: "no_base".to_owned(),
+                        ranges: Vec::new(),
+                        heads: vec![head.version.version_id.to_string()],
+                        binary: false,
+                    },
+                );
+                report
+                    .conflicts
+                    .push((file.path.clone(), "no_base".to_owned()));
             }
             self.apply(state, head, report, local, rules).await?;
         }
@@ -791,6 +837,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         rules: &SyncRules,
     ) -> Result<(), SyncError> {
         let files_before = state.files.clone();
+        let conflicts_before = state.conflicts.clone();
         let report_before = report.clone();
         match self
             .apply_once(state, sequenced, report, local, rules)
@@ -798,6 +845,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         {
             Err(SyncError::Replica(_)) => {
                 state.files = files_before;
+                state.conflicts = conflicts_before;
                 *report = report_before;
                 *local = LocalView::new(self.local_revisions(rules).await?);
                 self.apply_once(state, sequenced, report, local, rules)
@@ -916,12 +964,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 if deleted {
                     if let Some(current) = &current {
                         if edited {
-                            // Never lose an edit to a delete: keep it as a
-                            // new file under a conflict name.
-                            let copy = conflict_copy(&path, &self.label(), &local.taken());
-                            self.replica.rename(&path, &copy, current).await?;
-                            local.renamed(&path, &copy);
-                            report.conflicts.push((copy, path.clone()));
+                            // An edit concurrent with a delete wins: the file
+                            // stays at its path (the next scan pushes it as a
+                            // new version); the delete stays in history.
                         } else {
                             self.replica.delete(&path, current).await?;
                             local.removed(&path);
@@ -944,8 +989,17 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             }
                         }
                         Some(current) => {
-                            self.merge_into(&file, &path, current, &theirs, report, local)
-                                .await?;
+                            self.merge_into(
+                                state,
+                                &file,
+                                version.file_id,
+                                &path,
+                                current,
+                                &theirs,
+                                report,
+                                local,
+                            )
+                            .await?;
                         }
                     }
                 }
@@ -997,11 +1051,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     }
 
     /// Merges a remote version into a locally edited file. A clean merge is
-    /// written and pushed by the next scan; an overlap keeps the local bytes
-    /// as a conflict copy and takes the remote version.
+    /// written and pushed by the next scan; an overlap records a pending
+    /// conflict (the local side stays in history) and takes the remote
+    /// version into the vault.
     async fn merge_into(
         &self,
+        state: &mut SyncState,
         file: &FileState,
+        file_id: FileId,
         path: &str,
         current: &str,
         theirs: &[u8],
@@ -1026,14 +1083,27 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .await?;
                 local.wrote(path, text.as_bytes());
                 report.merged.push(path.to_owned());
+                state.conflicts.remove(&file_id);
             }
             Merge::Conflict => {
-                let copy = conflict_copy(path, &self.label(), &local.taken());
-                self.replica.write(&copy, &ours, None).await?;
-                local.wrote(&copy, &ours);
+                // Nothing is lost: the local side stays in history (its base
+                // is stored, and the server holds the incoming version). The
+                // vault shows the incoming version, which every device
+                // computes the same way; the local side pends as a record.
+                self.store
+                    .save_base(&revision_of(&ours), &ours)
+                    .await?;
+                self.pending_conflict(
+                    state,
+                    file,
+                    path,
+                    base.as_deref(),
+                    &ours,
+                    theirs,
+                )
+                .await;
                 self.replica.write(path, theirs, Some(current)).await?;
                 local.wrote(path, theirs);
-                report.conflicts.push((copy, path.to_owned()));
             }
         }
         Ok(())
@@ -1062,12 +1132,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         for (loser, to) in moves {
             let lost = state.files[&loser].clone();
             let key = path_key(&lost.path);
-            let winner = live
+            let winner_placed = live
                 .iter()
                 .filter(|placed| placed.file != loser && path_key(&placed.path) == key)
                 .min_by_key(|placed| (placed.created, placed.file))
-                .map(|placed| state.files[&placed.file].clone())
                 .expect("a collision has a winner");
+            let winner_file = winner_placed.file;
+            let winner = state.files[&winner_file].clone();
             if !local.has_key(&path_key(&to)) {
                 let bytes = self.collision_base(&lost.revision).await?;
                 self.replica.write(&to, &bytes, None).await?;
@@ -1091,16 +1162,32 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 }
                 Some(current) => {
                     let current = current.clone();
+                    // Locally edited bytes at a collision winner's path: they
+                    // stay in the bases store (history) and pend a record;
+                    // the winner's synced bytes are shown.
                     let bytes = self.replica.read(&winner.path).await?;
-                    let copy = conflict_copy(&winner.path, &self.label(), &local.taken());
-                    self.replica.write(&copy, &bytes, None).await?;
-                    local.wrote(&copy, &bytes);
+                    self.store.save_base(&current, &bytes).await?;
+                    state.conflicts.insert(
+                        winner_file,
+                        PendingRecord {
+                            path: winner.path.clone(),
+                            base_revision: None,
+                            shown_revision: winner.revision.clone(),
+                            other_revision: current.clone(),
+                            kind: "no_base".to_owned(),
+                            ranges: Vec::new(),
+                            heads: vec![winner.version.to_string()],
+                            binary: false,
+                        },
+                    );
+                    report
+                        .conflicts
+                        .push((winner.path.clone(), "no_base".to_owned()));
                     let winner_bytes = self.collision_base(&winner.revision).await?;
                     self.replica
                         .write(&winner.path, &winner_bytes, Some(&current))
                         .await?;
                     local.wrote(&winner.path, &winner_bytes);
-                    report.conflicts.push((copy, winner.path.clone()));
                 }
                 None => {
                     let bytes = self.collision_base(&winner.revision).await?;
@@ -1132,8 +1219,134 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .collect())
     }
 
+    /// Records the pending conflict for a merge that refused: revisions
+    /// only, with the incoming version shown and the local side in history.
+    /// A clean merge clears any record for the file (the sides agreed).
+    async fn pending_conflict(
+        &self,
+        state: &mut SyncState,
+        file: &FileState,
+        file_id: FileId,
+        base: Option<&[u8]>,
+        ours: &[u8],
+        theirs: &[u8],
+    ) {
+        let info = match (base, std::str::from_utf8(ours), std::str::from_utf8(theirs)) {
+            (Some(b), Ok(o), Ok(t)) => conflict_info(
+                std::str::from_utf8(b).unwrap_or(""),
+                o,
+                t,
+            ),
+            _ => None,
+        };
+        let (kind, ranges, binary) = match info {
+            Some(info) => {
+                let ranges = info
+                    .ranges
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.base.start as u64,
+                            r.ours.start as u64,
+                            r.theirs.start as u64,
+                        )
+                    })
+                    .collect();
+                (info.kind, ranges, false)
+            }
+            None => (
+                pkm_core::merge::ConflictKind::BinaryOrKind,
+                Vec::new(),
+                true,
+            ),
+        };
+        let kind_name = match kind {
+            pkm_core::merge::ConflictKind::SameWords => "same_words",
+            pkm_core::merge::ConflictKind::SyntaxTouch => "syntax_touch",
+            pkm_core::merge::ConflictKind::BinaryOrKind => "binary_or_kind",
+            pkm_core::merge::ConflictKind::Structure => "structure",
+            pkm_core::merge::ConflictKind::NoBase => "no_base",
+        };
+        state.conflicts.insert(
+            file_id,
+            PendingRecord {
+                path: file.path.clone(),
+                base_revision: base
+                    .map(|b| revision_of(b))
+                    .or_else(|| Some(file.revision.clone())),
+                shown_revision: revision_of(theirs),
+                other_revision: revision_of(ours),
+                kind: kind_name.to_owned(),
+                ranges,
+                heads: vec![file.version.to_string(), String::new()],
+                binary,
+            },
+        );
+    }
+
     fn label(&self) -> String {
         format!("{}, {}", self.device, display_time(self.now_ms))
+    }
+
+    /// The pending-conflict records this device holds, sorted by path.
+    /// Each entry names both revisions; the bytes are in server history.
+    pub async fn list_pending_conflicts(
+        &self,
+    ) -> Result<Vec<PendingRecord>, SyncError> {
+        let state = self.store.load().await?.unwrap_or_default();
+        let mut out: Vec<PendingRecord> = state.conflicts.values().cloned().collect();
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    }
+
+    /// Answers a pending conflict as an ordinary revision-checked write:
+    /// the chosen side's bytes go to the note's path, checked against the
+    /// shown side's revision, and the record clears. `KeepBoth` leaves the
+    /// shown side as the parent version in history (the server keeps it),
+    /// so nothing is deleted. The next sync round pushes the answer.
+    pub async fn resolve_pending_conflict(
+        &self,
+        path: &str,
+        choice: ConflictChoice,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.store.load().await?.unwrap_or_default();
+        let Some((file_id, record)) = state
+            .conflicts
+            .iter()
+            .find(|(_, record)| record.path == path)
+            .map(|(id, record)| (*id, record.clone()))
+        else {
+            return Ok(false);
+        };
+        if choice == ConflictChoice::KeepShown {
+            state.conflicts.remove(&file_id);
+            return self.store.save(&state).await.map(|_| true);
+        }
+        let bytes = self
+            .store
+            .load_base(&record.other_revision)
+            .await?
+            .ok_or_else(|| SyncError::State("the other side is not in history".into()))?;
+        let current = self.replica.list().await?;
+        let expected = current
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, revision)| revision.clone());
+        let Some(expected) = expected else {
+            return Err(SyncError::State(format!("{path} is not in the vault")));
+        };
+        if expected != record.shown_revision {
+            return Err(SyncError::Replica(format!(
+                "{path} changed since the conflict was recorded; resolve it again"
+            )));
+        }
+        self.replica
+            .write(path, &bytes, Some(&expected))
+            .await?;
+        let _ = file_id;
+        state.conflicts.remove(&file_id);
+        self.store.save(&state).await?;
+        Ok(true)
     }
 
     /// Local changes against the synced state, one version each.
