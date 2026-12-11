@@ -591,6 +591,91 @@ async fn save_object_types(
     result
 }
 
+/// The pinned notes from `.frostflake/pinned.json`, in order, each marked
+/// missing when its note is gone. A missing file lists none.
+#[tauri::command]
+async fn list_pinned(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        vault.list_pinned().map(
+            |receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}),
+        )
+    })
+    .await
+}
+
+/// Pins `path` (at `position`, appended by default), requiring the note to
+/// exist. Refused read-only; a changed pin file is a conflict.
+#[tauri::command]
+async fn pin_note(
+    session: tauri::State<'_, Session>,
+    path: String,
+    position: Option<usize>,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .pin_note(&path, position, revision.as_deref(), None)
+            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Unpins `path`; a path that is not pinned is refused.
+#[tauri::command]
+async fn unpin_note(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault.unpin_note(&path, revision.as_deref(), None).map(
+            |receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}),
+        )
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Moves `path` to `to_index` in the pin list.
+#[tauri::command]
+async fn move_pinned(
+    session: tauri::State<'_, Session>,
+    path: String,
+    to_index: usize,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .move_pinned(&path, to_index, revision.as_deref(), None)
+            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// What `create_object` takes: the type's name, the title, and values for
 /// the type's declared properties as text.
 #[derive(serde::Deserialize)]
@@ -1133,6 +1218,22 @@ async fn create_vault(
             format!("The profile could not be saved: {error}"),
         )
     })?;
+    // Seed the new vault from the shared core plan (T6): the same bytes
+    // the web app writes through its store. `prepare_new` already refused
+    // a non-empty folder; `seed` refuses again before writing anything.
+    // An external vault opened from disk is never seeded.
+    {
+        let seeded_path = path.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
+            let vault = Vault::open(&seeded_path)
+                .map_err(|error| failed("open_failed", error.to_string()))?;
+            vault
+                .seed()
+                .map_err(|error| failed(error.code(), error.to_string()))
+        })
+        .await
+        .map_err(|error| failed("worker_failed", error.to_string()))??;
+    }
     switch_to(&session, &config, path, name, VaultKind::App).await
 }
 
@@ -2421,6 +2522,41 @@ fn plan_transaction(
         .map_err(|error| failed(error.as_str(), error.to_string()))
 }
 
+/// Plans a block-handle operation (move, transform, duplicate, delete) as
+/// editor steps for `plan_transaction`. The request is the JSON in
+/// `pkm_core::blocks_edit::plan_block_json`; errors carry its code
+/// (for example `stale_unit`, `unsupported`).
+#[tauri::command]
+fn plan_block(
+    source: String,
+    request: serde_json::Value,
+) -> Result<Vec<pkm_core::transaction::Step>, CommandError> {
+    let json = serde_json::to_string(&request)
+        .map_err(|error| failed("invalid_request", error.to_string()))?;
+    let answer = pkm_core::blocks_edit::plan_block_json(&source, &json);
+    let value: serde_json::Value = serde_json::from_str(&answer)
+        .map_err(|error| failed("invalid_request", error.to_string()))?;
+    if let Some(code) = value.get("error").and_then(|error| error.as_str()) {
+        let known: &'static str = match code {
+            "stale_unit" => "stale_unit",
+            "read_only" => "read_only",
+            "unsupported" => "unsupported",
+            "empty_selection" => "empty_selection",
+            "invalid_level" => "invalid_level",
+            "invalid_request" => "invalid_request",
+            "outside_unit" => "outside_unit",
+            _ => "block_plan_failed",
+        };
+        return Err(failed(known, format!("block plan refused: {known}")));
+    }
+    let steps: Vec<pkm_core::transaction::Step> = value
+        .get("steps")
+        .cloned()
+        .and_then(|steps| serde_json::from_value(steps).ok())
+        .ok_or_else(|| failed("invalid_request", "block plan returned no steps"))?;
+    Ok(steps)
+}
+
 #[derive(Clone)]
 struct Arguments {
     vault: Option<PathBuf>,
@@ -2604,6 +2740,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         edit_note,
         write_config,
         plan_transaction,
+        plan_block,
         search,
         resolve_citation,
         preview_batch,
@@ -2615,6 +2752,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         object_types,
         object_types_file,
         save_object_types,
+        list_pinned,
+        pin_note,
+        unpin_note,
+        move_pinned,
         create_object,
         create_note,
         import_attachment,

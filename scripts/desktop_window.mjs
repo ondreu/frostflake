@@ -766,6 +766,26 @@ try {
   await calendar.click(await calendar.button("Editor"));
   await calendar.until(dailyDay(today));
 
+  // WEB-02 desktop: typing into today's empty day saves exactly once, however
+  // many save cycles run, and never reports the text as lost. The empty note
+  // is one empty paragraph with the caret; there is no Add text button.
+  {
+    const todayPath = `Daily/${today}.md`;
+    assert.equal(await calendar.run("return document.querySelectorAll('button').length > 0 && ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Add text')"), true,
+      "no Add text button on desktop either (COMPONENTS: click anywhere and type)");
+    await calendar.until("return document.activeElement?.closest(\"[aria-label='Note text']\") != null || document.querySelector('.preview .ProseMirror') !== null");
+    const field = await calendar.css(".preview .ProseMirror");
+    await calendar.type(field, "Plan the day with Zoë");
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await calendar.type(field, ESCAPE);
+      await calendar.until("return document.querySelector('p.status')?.textContent === 'Saved.'");
+    }
+    assert.equal(await readFile(join(dailyVault, todayPath), "utf8"), "Plan the day with Zoë\n",
+      "the typed pending text reaches the file exactly once");
+    assert.equal(await calendar.run("return document.querySelector('[role=alert]')?.textContent?.includes('Your text was not saved') ?? false"), false,
+      "saved text is never reported as lost");
+  }
+
   // Objects: a vault with a template note and no types.json. Settings -> Objects
   // adds the Person type (the core validates and writes .frostflake/types.json),
   // a refused edit leaves the file's bytes alone, and New object creates the note and
@@ -940,7 +960,52 @@ try {
     "the note is gone");
   assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
     "See [[Renamed note]] and [md](Renamed%20note.md).\n", "the linking note is untouched");
+  // Pinned notes through the desktop commands: pin, list, a duplicate
+  // refused, and the entry following a batch rename and delete.
+  const pinnedList = await renamer.invoke("list_pinned");
+  assert.deepEqual(pinnedList.ok.pinned, [], JSON.stringify(pinnedList));
+  const pinLinker = await renamer.invoke("pin_note", {
+    path: "Links/Linker.md", position: null, revision: pinnedList.ok.revision });
+  assert.equal(pinLinker.error, undefined, JSON.stringify(pinLinker));
+  assert.deepEqual(pinLinker.ok.pinned, [{ path: "Links/Linker.md", missing: false }]);
+  assert.equal(await readFile(join(renameVault, ".frostflake/pinned.json"), "utf8"),
+    '{\n  "pinned": [\n    "Links/Linker.md"\n  ]\n}\n');
+  const pinDuplicate = await renamer.invoke("pin_note", {
+    path: "Links/Linker.md", position: null, revision: pinLinker.ok.revision });
+  assert.equal(pinDuplicate.error?.code, "already_pinned", JSON.stringify(pinDuplicate));
+  const linkerSnap = await renamer.invoke("read_note", { path: "Links/Linker.md" });
+  assert.ok(linkerSnap.ok, JSON.stringify(linkerSnap));
+  const linkerPreview = await renamer.invoke("preview_batch", { request: {
+    batch_id: "pinned-rename-preview",
+    items: [{ item_id: "move", path: "Links/Linker.md", operation: {
+      kind: "move", expected_revision: linkerSnap.ok.revision,
+      new_path: "Links/Edited linker.md", link_updates: [] } }],
+  } });
+  assert.equal(linkerPreview.ok?.items[0].status, "would_apply", JSON.stringify(linkerPreview));
+  const linkerRenamed = await renamer.invoke("apply_batch", { request: {
+    batch_id: "pinned-rename-apply",
+    items: [{ item_id: "move", path: "Links/Linker.md", operation: {
+      kind: "move", expected_revision: linkerSnap.ok.revision,
+      new_path: "Links/Edited linker.md", link_updates: linkerPreview.ok.items[0].link_updates ?? [] } }],
+  } });
+  assert.equal(linkerRenamed.ok?.items[0].status, "applied", JSON.stringify(linkerRenamed));
+  const afterPinRename = await renamer.invoke("list_pinned");
+  assert.deepEqual(afterPinRename.ok.pinned, [{ path: "Links/Edited linker.md", missing: false }],
+    JSON.stringify(afterPinRename));
+  const editedSnap = await renamer.invoke("read_note", { path: "Links/Edited linker.md" });
+  assert.ok(editedSnap.ok, JSON.stringify(editedSnap));
+  const editedDeleted = await renamer.invoke("apply_batch", { request: {
+    batch_id: "pinned-delete",
+    items: [{ item_id: "delete", path: "Links/Edited linker.md", operation: {
+      kind: "delete", expected_revision: editedSnap.ok.revision } }],
+  } });
+  assert.equal(editedDeleted.ok?.items[0].status, "applied", JSON.stringify(editedDeleted));
+  const afterPinDelete = await renamer.invoke("list_pinned");
+  assert.deepEqual(afterPinDelete.ok.pinned, [], JSON.stringify(afterPinDelete));
+  assert.equal(await readFile(join(renameVault, ".frostflake/pinned.json"), "utf8"),
+    '{"pinned": []}\n');
   // Read-only: the same delete is refused and the file's bytes stay.
+  await writeFile(join(renameVault, "Links/Keep me.md"), encode("# Keep me\n"));
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
   const renameRoWrapper = join(workspace, "pkm-desktop-rename-ro");
@@ -951,11 +1016,19 @@ try {
   })).sessionId;
   const roWindow = new Window(session);
   await roWindow.until("return document.querySelector('header p')?.textContent.length > 0");
-  const roSnap = await roWindow.invoke("read_note", { path: "Links/Linker.md" });
+  // The pin writes refuse read-only and the pin file stays byte-identical.
+  const roPinList = await roWindow.invoke("list_pinned");
+  assert.deepEqual(roPinList.ok.pinned, [], JSON.stringify(roPinList));
+  const roPin = await roWindow.invoke("pin_note", {
+    path: "Links/Keep me.md", position: null, revision: roPinList.ok.revision });
+  assert.equal(roPin.error?.code, "read_only", JSON.stringify(roPin));
+  assert.equal(await readFile(join(renameVault, ".frostflake/pinned.json"), "utf8"),
+    '{"pinned": []}\n', "a read-only pin changes nothing");
+  const roSnap = await roWindow.invoke("read_note", { path: "Links/Keep me.md" });
   assert.ok(roSnap.ok, JSON.stringify(roSnap));
   const roDelete = await roWindow.invoke("apply_batch", { request: {
     batch_id: "delete-readonly",
-    items: [{ item_id: "delete", path: "Links/Linker.md", operation: {
+    items: [{ item_id: "delete", path: "Links/Keep me.md", operation: {
       kind: "delete", expected_revision: roSnap.ok.revision } }],
   } });
   // The Tauri command itself refuses while read-only (the batch outcome
@@ -963,8 +1036,8 @@ try {
   assert.ok(roDelete.error?.code === "read_only"
     || (roDelete.ok?.items[0].status === "rejected" && roDelete.ok.items[0].reason === "read_only"),
     JSON.stringify(roDelete));
-  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
-    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "a read-only delete changes nothing");
+  assert.equal(await readFile(join(renameVault, "Links/Keep me.md"), "utf8"),
+    "# Keep me\n", "a read-only delete changes nothing");
   // T5/T5b: plain-note creation and attachment import through the app's
   // own commands, on a fresh copy. create_note plans in the core and
   // writes through the batch path; a second create is `exists`; import

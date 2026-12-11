@@ -281,7 +281,7 @@ async function start() {
   if (legacy === null && !vault) {
     root.render(
       <SettingsProvider>
-        <Welcome host={webVaultHost(vaults, () => core.presets())} onOpened={() => {}} />
+        <Welcome host={webVaultHost(vaults, () => core.presets(), undefined, core)} onOpened={() => {}} />
       </SettingsProvider>,
     );
     return;

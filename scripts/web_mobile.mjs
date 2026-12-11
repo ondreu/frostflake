@@ -162,7 +162,8 @@ try {
   assert.equal(await page.getByRole("group", { name: "Day" }).count(), 1, "the header has previous, Today, next");
   await page.screenshot({ path: join(outDir, "phone-daily.png") });
   // Typing saves, and the phone shows the status in the view.
-  await day.getByRole("button", { name: "Add text" }).click();
+  await page.waitForFunction(() =>
+    document.activeElement?.closest(".ProseMirror") !== null);
   await page.keyboard.type("Phone note");
   await page.keyboard.press("Escape");
   await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
@@ -383,7 +384,10 @@ try {
   await importFixture(slash.page);
   await slash.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Daily/ }).click();
   const slashDay = slash.page.locator(".daily-editor");
-  await slashDay.getByRole("button", { name: "Add text" }).click();
+  // The empty note places its caret, but only after its first sync; wait
+  // for the editor to hold focus before typing the slash query.
+  await slash.page.waitForFunction(() =>
+    document.activeElement?.closest(".ProseMirror") !== null);
   await slash.page.keyboard.type("/task");
   const card = slash.page.locator('[data-slash-kind="items"]');
   await card.waitFor();

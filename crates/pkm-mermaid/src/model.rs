@@ -13,12 +13,14 @@ pub struct Patch {
 }
 
 /// Which diagram a fence body holds. `Other` covers every kind this
-/// slice does not type (class, state, ER, gantt, …): its lines stay
-/// opaque and round-trip unchanged.
+/// slice does not type (ER, gantt, …): its lines stay opaque and
+/// round-trip unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagramKind {
     Flowchart,
     Sequence,
+    State,
+    Class,
     Other,
     Unknown,
 }
@@ -28,6 +30,8 @@ impl DiagramKind {
         match self {
             Self::Flowchart => "flowchart",
             Self::Sequence => "sequence",
+            Self::State => "state",
+            Self::Class => "class",
             Self::Other => "other",
             Self::Unknown => "unknown",
         }
@@ -76,6 +80,24 @@ pub enum Item {
     Autonumber,
     Create(usize),
     Destroy(usize),
+    // State
+    StateDecl(usize),
+    StateDesc(usize),
+    Transition(usize),
+    CompositeStart(usize),
+    CompositeEnd,
+    StateNote(usize),
+    NoteBody,
+    NoteEnd,
+    Concurrency,
+    // Class
+    ClassDecl(usize),
+    Member(usize),
+    Annotation(usize),
+    Relationship(usize),
+    NamespaceStart(usize),
+    NamespaceEnd,
+    ClassNote(usize),
 }
 
 /// The diagram: the original body and its lines.
@@ -143,6 +165,8 @@ impl Diagram {
         let items = match kind {
             DiagramKind::Flowchart => crate::flow::parse_items(&lines, body),
             DiagramKind::Sequence => crate::seq::parse_items(&lines, body),
+            DiagramKind::State => crate::state::parse_items(&lines, body),
+            DiagramKind::Class => crate::class::parse_items(&lines, body),
             _ => lines.iter().map(|_| Item::Opaque).collect(),
         };
         Self {
@@ -206,6 +230,8 @@ fn detect_kind(lines: &[Line]) -> DiagramKind {
         return match first {
             "flowchart" | "graph" => DiagramKind::Flowchart,
             "sequenceDiagram" => DiagramKind::Sequence,
+            "stateDiagram" | "stateDiagram-v2" => DiagramKind::State,
+            "classDiagram" => DiagramKind::Class,
             _ => {
                 // flowchart/elk and friends carry the kind as the first word.
                 if first.starts_with("flowchart/") || first.starts_with("graph/") {

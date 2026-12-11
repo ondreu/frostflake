@@ -381,6 +381,72 @@ pub enum TableEdit {
         #[serde(default)]
         direction: SortDirection,
     },
+    /// Copy the cell at (`from_row`, `column`) into every body row down
+    /// to `to_row` (all 1-based, like [`TableEdit::SetCell`]): each
+    /// target cell receives the source cell's whole shown content --
+    /// its value part and its trailing formula comment, if any. A
+    /// relative A1 reference therefore copies verbatim and reads the
+    /// same cell from every filled row, while a `[@Name]` reference
+    /// follows the formula's own row, so each filled row computes from
+    /// its own row. No references are rewritten (unlike the structural
+    /// edits above); the source row itself is unchanged, and filling
+    /// onto the source row alone changes nothing.
+    FillDown {
+        /// Column to copy, from 0.
+        column: usize,
+        /// Body row holding the source cell, from 1.
+        from_row: usize,
+        /// Last body row the value is copied into, from `from_row`.
+        to_row: usize,
+    },
+    /// Insert a copy of body row `row` (1-based) right below it. The
+    /// copy carries the original row's cells byte for byte, formula
+    /// comments included; then, exactly like an insert at that point,
+    /// A1 references of the surviving cells are rewritten so they keep
+    /// pointing at the same cells (the copy's own formula text is
+    /// left verbatim, so a relative A1 reference reads the same cell
+    /// from both rows while `[@Name]` follows each row).
+    DuplicateRow {
+        /// Body row to duplicate, from 1.
+        row: usize,
+    },
+    /// Insert a copy of `column` (0-based) right of it: header, body
+    /// cells, and delimiter segment copy verbatim, except the copied
+    /// header, which gains the next free numeric suffix (`" 2"`, then
+    /// `" 3"`, …) so header names stay unique and `[Name]` keeps
+    /// reading the original. References rewrite like an insert at the
+    /// copy's position, and the copy's own formula text stays verbatim.
+    DuplicateColumn {
+        /// Column to duplicate, from 0.
+        column: usize,
+    },
+    /// Set the alignment of `column` (0-based) by rewriting only its
+    /// delimiter segment: the dash count and the segment's spacing
+    /// style stay, only the colons change (`---`, `:--`, `:-:`, `--:`).
+    /// Setting the alignment the column already has changes nothing.
+    SetAlignment {
+        /// Column whose delimiter segment is rewritten, from 0.
+        column: usize,
+        /// The alignment to write.
+        alignment: ColumnAlignment,
+    },
+}
+
+/// The alignment of one table column, as its delimiter segment's colons
+/// write it in GFM.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnAlignment {
+    /// No colons (`---`): the renderer decides.
+    #[default]
+    None,
+    /// A leading colon (`:--`).
+    Left,
+    /// Colons both sides (`:-:`).
+    Center,
+    /// A trailing colon (`--:`).
+    Right,
 }
 
 /// The line ending at `at` in `source` (`"\r\n"`, `"\n"`, or `""`).
@@ -756,6 +822,71 @@ fn rewrite_segments(
             )
         })
         .collect()
+}
+
+/// A delimiter segment carrying `alignment` in the segment's own
+/// style: its leading/trailing blanks and its dash count stay, only
+/// the colons are rewritten (`---`, `:--`, `:-:`, `--:`).
+fn aligned_segment(segment: &str, alignment: ColumnAlignment) -> String {
+    let lead = segment.len() - segment.trim_start_matches([' ', '\t']).len();
+    let trail = segment.len() - segment.trim_end_matches([' ', '\t']).len();
+    let core_end = (segment.len() - trail).max(lead);
+    let core = &segment[lead..core_end];
+    let after_left = core.strip_prefix(':').unwrap_or(core);
+    let dashes = after_left
+        .trim_end_matches(':')
+        .bytes()
+        .take_while(|&b| b == b'-')
+        .count()
+        .max(1);
+    let (left, right) = match alignment {
+        ColumnAlignment::None => ("", ""),
+        ColumnAlignment::Left => (":", ""),
+        ColumnAlignment::Center => (":", ":"),
+        ColumnAlignment::Right => ("", ":"),
+    };
+    format!(
+        "{}{}{}{}{}",
+        &segment[..lead],
+        left,
+        "-".repeat(dashes),
+        right,
+        &segment[core_end..],
+    )
+}
+
+/// The shown content of one cell segment: its text without the outer
+/// spaces, escaped pipes aside (the segment's own bytes).
+fn segment_content(segment: &str) -> &str {
+    segment.trim_matches([' ', '\t'])
+}
+
+/// One row's rebuilt text with segment `column` holding `content`
+/// (the cell's shown text, without outer spaces): the target segment
+/// keeps its own outer spaces around the new content, an empty target
+/// segment gains one leading space and keeps at least one trailing
+/// space (as [`set_cell`]), and a row missing the segment grows it
+/// after its last pipe (missing cells padded with one space).
+fn filled_row(source: &str, line: &Range<usize>, column: usize, content: &str) -> String {
+    let mut segments = row_segments(source, line);
+    while segments.len() <= column {
+        segments.push(" ".to_owned());
+    }
+    let target = &mut segments[column];
+    if segment_content(target).is_empty() && !content.is_empty() {
+        let fill = target.len().saturating_sub(content.len() + 1).max(1);
+        *target = format!(" {content}{}", " ".repeat(fill));
+    } else {
+        let lead = target.len() - target.trim_start_matches([' ', '\t']).len();
+        let trail = target.len() - target.trim_end_matches([' ', '\t']).len();
+        *target = format!(
+            "{}{}{}",
+            &target[..lead],
+            content,
+            &target[target.len() - trail.min(target.len())..]
+        );
+    }
+    rebuild_row(source, line, &segments)
 }
 
 /// Plans one structural edit of the table at `range` (an edit unit of
@@ -1162,6 +1293,261 @@ pub fn plan_table_edit(
                 })
                 .collect();
             Ok(line_patch(source, body_lines, &texts))
+        }
+        TableEdit::FillDown {
+            column,
+            from_row,
+            to_row,
+        } => {
+            if *from_row == 0
+                || *from_row > *to_row
+                || *to_row > parsed.body
+                || *column >= parsed.width
+            {
+                return Err(TableError::OutOfRange);
+            }
+            if from_row == to_row {
+                return Ok(None);
+            }
+            // The source cell's shown content, value part and trailing
+            // formula comment alike (escaped pipes stay as written).
+            let source_row = parse_row(source, lines[1 + *from_row].clone());
+            let content = source_row
+                .segments
+                .get(*column)
+                .map_or("", |segment| segment_content(&source[segment.clone()]))
+                .to_owned();
+            let span = &body_lines[*from_row - 1..*to_row];
+            let texts: Vec<String> = span
+                .iter()
+                .enumerate()
+                .map(|(index, line)| {
+                    if index == 0 {
+                        source[line.clone()].to_owned()
+                    } else {
+                        filled_row(source, line, *column, &content)
+                    }
+                })
+                .collect();
+            Ok(line_patch(source, span, &texts))
+        }
+        TableEdit::DuplicateRow { row } => {
+            if *row == 0 || *row > parsed.body {
+                return Err(TableError::OutOfRange);
+            }
+            // The copy is an insert before body row `row + 1`: every
+            // surviving formula is rewritten for that insert, then the
+            // copy (the original row's rebuilt text, edited only by
+            // that same insert rewrite when the original itself refers
+            // at/after the point -- which it cannot below the insert,
+            // and above it keeps reading the same cells) is spliced in
+            // right below the original. The copy keeps the original's
+            // formula text verbatim: it is rebuilt from the original
+            // line's segments rewritten for the insert, exactly like
+            // every surviving line, so a relative A1 reference reads
+            // the same cell from both rows.
+            let edit = pkm_formula::rewrite::AxisEdit::Insert(*row as u32);
+            let original = &lines[1 + *row];
+            let copy_segments =
+                rewritten_row_segments(source, original, edit, pkm_formula::rewrite::Axis::Row);
+            let copy = rebuild_row(source, original, &copy_segments);
+            let eol = table_eol(source, &range);
+            let ending = ending_at(source, original.end);
+            if *row < parsed.body {
+                // Every body line is rewritten for the insert; the
+                // patch covers the copied line plus, when a line above
+                // the copy changed, every line from the first body line.
+                let mut rewritten: Vec<String> = Vec::with_capacity(parsed.body);
+                for line in body_lines.iter() {
+                    let segments =
+                        rewritten_row_segments(source, line, edit, pkm_formula::rewrite::Axis::Row);
+                    rewritten.push(rebuild_row(source, line, &segments));
+                }
+                let above_changed = rewritten[..*row - 1]
+                    .iter()
+                    .enumerate()
+                    .any(|(i, text)| text != &source[lines[2 + i].clone()]);
+                if above_changed {
+                    let mut full = String::new();
+                    for (index, line_text) in rewritten.iter().enumerate() {
+                        full.push_str(line_text);
+                        full.push_str(ending_at(source, body_lines[index].end));
+                        if index == *row - 1 {
+                            full.push_str(&copy);
+                            full.push_str(eol);
+                        }
+                    }
+                    let last_ending = ending_at(source, lines[1 + parsed.body].end);
+                    if !last_ending.is_empty() && full.ends_with(last_ending) {
+                        full.truncate(full.len() - last_ending.len());
+                    }
+                    return Ok(Some(Patch {
+                        start: lines[2].start,
+                        end: lines[1 + parsed.body].end,
+                        replacement: full,
+                    }));
+                }
+                let mut replacement = String::new();
+                replacement.push_str(&rewritten[*row - 1]);
+                replacement.push_str(ending);
+                replacement.push_str(&copy);
+                replacement.push_str(eol);
+                for (offset, rewritten_line) in rewritten[*row..].iter().enumerate() {
+                    if offset > 0 {
+                        replacement.push_str(ending_at(source, lines[1 + *row + offset].end));
+                    }
+                    replacement.push_str(rewritten_line);
+                }
+                return Ok(Some(Patch {
+                    start: original.start,
+                    end: lines[1 + parsed.body].end,
+                    replacement,
+                }));
+            }
+            // Duplicating the last body row: the copy is appended after
+            // it. Formulas above may reference the last row, so when
+            // any of them is rewritten the patch widens to the first
+            // body line.
+            let mut texts: Vec<String> = Vec::with_capacity(parsed.body);
+            for line in body_lines.iter() {
+                let segments =
+                    rewritten_row_segments(source, line, edit, pkm_formula::rewrite::Axis::Row);
+                texts.push(rebuild_row(source, line, &segments));
+            }
+            let any_changed = texts
+                .iter()
+                .enumerate()
+                .any(|(i, text)| text != &source[body_lines[i].clone()]);
+            if !any_changed {
+                let at = original.end;
+                if ending.is_empty() {
+                    return Ok(Some(Patch {
+                        start: at,
+                        end: at,
+                        replacement: format!("{eol}{copy}"),
+                    }));
+                }
+                return Ok(Some(Patch {
+                    start: at + ending.len(),
+                    end: at + ending.len(),
+                    replacement: format!("{copy}{eol}"),
+                }));
+            }
+            let mut full = String::new();
+            for (index, text) in texts.iter().enumerate() {
+                if index > 0 {
+                    full.push_str(ending_at(source, body_lines[index - 1].end));
+                }
+                full.push_str(text);
+            }
+            full.push_str(ending);
+            full.push_str(&copy);
+            Ok(Some(Patch {
+                start: lines[2].start,
+                end: original.end,
+                replacement: full,
+            }))
+        }
+        TableEdit::DuplicateColumn { column } => {
+            if *column >= parsed.width {
+                return Err(TableError::OutOfRange);
+            }
+            let column_edit = pkm_formula::rewrite::AxisEdit::Insert((*column + 1) as u32);
+            let mut texts: Vec<String> = Vec::with_capacity(lines.len().min(2 + parsed.body));
+            // Header: the copy's name is the source name plus the next
+            // free numeric suffix, so `[Name]` keeps reading the
+            // original. Names compare as shown text.
+            {
+                let line = &lines[0];
+                let header_row = parse_row(source, line.clone());
+                let names: Vec<String> = header_row
+                    .contents
+                    .iter()
+                    .map(|content| shown(&source[content.clone()]))
+                    .collect();
+                let base = names[*column].clone();
+                let mut suffix = 2u32;
+                while names.iter().any(|name| name == &format!("{base} {suffix}")) {
+                    suffix += 1;
+                }
+                let copied = format!("{base} {suffix}");
+                let mut segments = rewritten_row_segments(
+                    source,
+                    line,
+                    column_edit,
+                    pkm_formula::rewrite::Axis::Column,
+                );
+                let copy_segment = {
+                    let source_segment = segments[*column].clone();
+                    let lead =
+                        source_segment.len() - source_segment.trim_start_matches([' ', '\t']).len();
+                    let trail =
+                        source_segment.len() - source_segment.trim_end_matches([' ', '\t']).len();
+                    let opens = if lead == 0 {
+                        " ".to_owned()
+                    } else {
+                        source_segment[..lead].to_owned()
+                    };
+                    let closes = if trail == 0 {
+                        " ".to_owned()
+                    } else {
+                        source_segment[source_segment.len() - trail.min(source_segment.len())..]
+                            .to_owned()
+                    };
+                    format!("{opens}{}{closes}", escaped(&copied))
+                };
+                segments.insert(*column + 1, copy_segment);
+                texts.push(rebuild_row(source, line, &segments));
+            }
+            // Delimiter: the source segment verbatim (alignment style
+            // and spacing travel with the column).
+            {
+                let line = &lines[1];
+                let mut segments = row_segments(source, line);
+                let source_segment = segments.get(*column).cloned().unwrap_or_default();
+                while segments.len() <= *column {
+                    segments.push(" ".to_owned());
+                }
+                segments.insert(*column + 1, source_segment);
+                texts.push(rebuild_row(source, line, &segments));
+            }
+            // Body rows: survivors rewritten for the insert. The copy's
+            // cells are taken from the *unedited* source row (the same
+            // segments the unrewritten row holds), so the copy keeps
+            // the original's formula text verbatim; only the surviving
+            // cells' references shift.
+            for line in body_lines.iter() {
+                let mut segments = rewritten_row_segments(
+                    source,
+                    line,
+                    column_edit,
+                    pkm_formula::rewrite::Axis::Column,
+                );
+                let source_segment = row_segments(source, line)
+                    .get(*column)
+                    .cloned()
+                    .unwrap_or_else(|| " ".to_owned());
+                let at = (*column + 1).min(segments.len());
+                segments.insert(at, source_segment);
+                texts.push(rebuild_row(source, line, &segments));
+            }
+            Ok(line_patch(source, &lines[..2 + parsed.body], &texts))
+        }
+        TableEdit::SetAlignment { column, alignment } => {
+            if *column >= parsed.width {
+                return Err(TableError::OutOfRange);
+            }
+            let line = &lines[1];
+            let mut segments = row_segments(source, line);
+            let Some(segment) = segments.get(*column).cloned() else {
+                return Err(TableError::OutOfRange);
+            };
+            segments[*column] = aligned_segment(&segment, *alignment);
+            if segments[*column] == segment {
+                return Ok(None);
+            }
+            let text = rebuild_row(source, line, &segments);
+            Ok(line_patch(source, &lines[1..2], &[text]))
         }
     }
 }

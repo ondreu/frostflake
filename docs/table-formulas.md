@@ -338,6 +338,39 @@ and row by name through every structural edit, which is why they
 remain the robust choice for tables meant to be sorted. Renaming a
 header still breaks them (`#REF!`).
 
+## Fill down, duplicate, and set alignment
+
+Two further `plan_table_edit` operations copy cells, and one rewrites
+the delimiter row:
+
+- **Fill down** (`FillDown { column, from_row, to_row }`): every body
+  row from `from_row` down to `to_row` receives the source cell's
+  whole shown content — its value part and its trailing formula
+  comment, if any. No reference is rewritten: a relative A1
+  reference copies **verbatim**, so every filled row reads the same
+  source cell, while a `[@Name]` reference follows the formula's own
+  row and each filled row computes from its own row (this is the one
+  deliberate exception to the rewriting rules above). Filling from
+  an empty cell clears the rows below; a short target row grows the
+  missing cell. Ranges are refused with `out_of_range` when
+  `from_row` is 0 or past `to_row`, when `to_row` is past the last
+  body row, or when the column is outside the header.
+- **Duplicate row / column** (`DuplicateRow { row }`,
+  `DuplicateColumn { column }`): a byte-for-byte copy of the row (or
+  column, delimiter segment included) is inserted right below (to
+  the right of) the original. The copy keeps the original's formula
+  text verbatim, so a relative A1 reference reads the same cell from
+  both copies while `[@Name]` follows each copy's own row; the
+  surviving cells are rewritten exactly like an insert at the copy's
+  position, in the same patch. A duplicated column's header gains
+  the next free numeric suffix (`" 2"`, then `" 3"`, …) so header
+  names stay unique and `[Name]` keeps reading the original column.
+- **Set column alignment** (`SetAlignment { column, alignment }` with
+  `left`, `center`, `right`, or `none`): only that column's delimiter
+  segment is rewritten — its dash count and spacing style stay
+  (tight stays tight), only the colons change. Setting the alignment
+  the column already has changes nothing.
+
 ## Determinism
 
 No time, randomness, environment locale, or host state. The number format

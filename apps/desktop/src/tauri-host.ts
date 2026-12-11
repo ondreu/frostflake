@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -122,6 +122,13 @@ export const tauriHost: NoteHost = {
       throw { code: (error as { code?: string }).code ?? "failed" };
     }
   },
+  async planBlock(source, plan) {
+    try {
+      return await invoke<Step[]>("plan_block", { source, request: plan });
+    } catch (error) {
+      throw { code: (error as { code?: string }).code ?? "failed" };
+    }
+  },
   blocks: async (source) => JSON.parse(await invoke<string>("note_blocks", { source })) as Unit[],
   async syntax(source, start, end, maxBytes): Promise<SyntaxResult> {
     try {
@@ -153,6 +160,27 @@ export const tauriHost: NoteHost = {
   objectTypes: () => invoke<ObjectTypes>("object_types"),
   objectTypesFile: () => invoke<ObjectTypesFile>("object_types_file"),
   saveObjectTypes: (source, revision) => invoke<{ revision: string }>("save_object_types", { source, revision }),
+  async listPinned() {
+    const page = await invoke<{ pinned: PinnedEntry[]; revision: string }>("list_pinned");
+    return page.pinned;
+  },
+  async pin(path, position) {
+    // The pin file's current revision, read fresh: the write is checked
+    // against it under the vault's save lock, so a changed file conflicts.
+    const current = await invoke<{ revision: string }>("list_pinned");
+    const page = await invoke<{ pinned: PinnedEntry[] }>("pin_note", { path, position: position ?? null, revision: current.revision });
+    return page.pinned;
+  },
+  async unpin(path) {
+    const current = await invoke<{ revision: string }>("list_pinned");
+    const page = await invoke<{ pinned: PinnedEntry[] }>("unpin_note", { path, revision: current.revision });
+    return page.pinned;
+  },
+  async movePinned(path, toIndex) {
+    const current = await invoke<{ revision: string }>("list_pinned");
+    const page = await invoke<{ pinned: PinnedEntry[] }>("move_pinned", { path, toIndex, revision: current.revision });
+    return page.pinned;
+  },
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
   createNote: (request: CreateNoteRequest) => invoke<NoteReceipt>("create_note", { request }),
   async importAttachment(request: ImportAttachmentRequest): Promise<ImportedAttachment> {

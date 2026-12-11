@@ -49,7 +49,17 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 // measurement notes above). Every shipped module must have no imports.
 // The mermaid module measured 103,119 Brotli bytes (462,195 raw) on the
 // Bazzite desktop; the cap is that plus ~5%, mirroring WEB_BROTLI_CAP.
-const MERMAID_BROTLI_CAP = 108_000;
+// Raised to 120,000 on December 11, 2026 (coding session decision): the
+// state/class lossless parsers and edit ops (iris/mermaid-kinds) brought
+// the module to 119,380 Brotli bytes (559,615 raw, opt-level "z", NAS
+// fallback build; origin/main's flow+seq-only module measures 96,235).
+// The overage is real code mass (section analysis: +668 functions, code
+// section 360,505 -> 507,994 bytes), not serde/string bloat: removing the
+// Operation Serialize derive changed nothing (identical wasm), and new
+// literal strings total only ~5.7 KB. This is a lazily loaded module
+// (fetched by apps/web only when a Mermaid block is read or edited), so
+// 120,000 is accepted for its 4 diagram kinds.
+const MERMAID_BROTLI_CAP = 120_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,

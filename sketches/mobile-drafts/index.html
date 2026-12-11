@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rust PKM — mobile drafts</title>
+<style>
+@font-face{font-family:Inter;src:url(../fonts/InterVariable.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{
+  --bg:#E8E5DF; --panel:#FBFAF7; --panel-2:#F3F0EA; --panel-3:#EBE7DF;
+  --ink:#211F1B; --ink-2:#3D3A34; --muted:#6E6961; --faint:#989286;
+  --line:rgba(33,31,27,.08); --line-2:rgba(33,31,27,.14);
+  --accent:#127A72; --accent-ink:#0C5B55; --on-accent:#fff;
+  --accent-soft:#DCEDE9; --accent-softer:#EDF5F3;
+  --sand:#A97A45; --sand-soft:#F5EBDD;
+  --slate:#5C7590; --slate-soft:#E7EDF3;
+  --shadow:0 1px 2px rgba(30,28,24,.05),0 10px 26px rgba(30,28,24,.07);
+  --shadow-lg:0 2px 6px rgba(30,28,24,.05),0 24px 60px rgba(30,28,24,.12);
+  --r-panel:20px; --r-card:15px; --pill:999px;
+  --font:Inter,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:var(--font);background:#D9D6D0;color:var(--ink);-webkit-font-smoothing:antialiased;min-height:100vh}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+svg [fill="currentColor"]{fill:currentColor;stroke:none}
+.stage{display:flex;justify-content:center;align-items:flex-start;gap:30px;padding:30px 40px 38px}
+.col{display:flex;flex-direction:column;gap:11px}
+.label{display:flex;align-items:baseline;gap:8px;font-size:13px;font-weight:650;color:#3B3832;letter-spacing:.01em}
+.label span{font-size:11px;color:#6F6B63;font-weight:400}
+.phone{width:390px;height:844px;border-radius:47px;background:#131313;padding:9px;box-shadow:0 26px 60px rgba(0,0,0,.26),0 3px 10px rgba(0,0,0,.18)}
+.screen{position:relative;display:flex;flex-direction:column;width:100%;height:100%;border-radius:39px;overflow:hidden;background:var(--bg)}
+.status{display:flex;align-items:center;justify-content:space-between;height:30px;padding:9px 22px 0;font-size:11.5px;font-weight:650;flex:none;color:var(--ink)}
+.status .icons{display:flex;align-items:center;gap:5px}
+.status svg{width:14px;height:11px;stroke-width:1.6}
+.gesture{position:absolute;left:50%;bottom:7px;transform:translateX(-50%);width:118px;height:4px;border-radius:99px;background:rgba(33,31,27,.42);z-index:40}
+
+/* shared mobile bits */
+.avatar{width:30px;height:30px;border-radius:50%;background:var(--sand-soft);color:var(--sand);display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
+.ntag{font-size:9px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;padding:2px 6px;border-radius:5px;background:var(--accent-soft);color:var(--accent-ink)}
+.ntag.sand{background:var(--sand-soft);color:var(--sand)}
+.ntag.slate{background:var(--slate-soft);color:var(--slate)}
+.time{font-size:10px;color:var(--faint);margin-left:auto}
+.dock{position:absolute;left:10px;right:10px;bottom:14px;height:58px;display:flex;align-items:center;padding:0 6px;background:var(--panel);border-radius:22px;box-shadow:var(--shadow-lg);z-index:20}
+.dock button{position:relative;flex:1;height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:16px;font-size:9px;color:var(--muted)}
+.dock button svg{width:18px;height:18px}
+.dock button.on{color:var(--accent-ink);background:var(--accent-soft)}
+.dock .badge{position:absolute;top:5px;right:22px;min-width:14px;height:14px;padding:0 3px;border-radius:99px;background:var(--accent);color:var(--on-accent);font-size:8px;font-weight:700;display:grid;place-items:center}
+.fab{position:absolute;right:20px;bottom:86px;width:52px;height:52px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;box-shadow:0 10px 24px rgba(18,122,114,.34);z-index:21}
+.fab svg{width:21px;height:21px}
+
+/* ---------- A · Tabs ---------- */
+.a-top{padding:14px 16px 6px;flex:none}
+.a-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.a-head h1{font-size:24px;line-height:1.1;letter-spacing:-.025em;font-weight:660}
+.a-head span{display:block;font-size:10.5px;color:var(--faint);margin-top:2px}
+.a-head .avatar{margin-left:auto;background:#EADCC8;color:#7C5730}
+.a-search{display:flex;align-items:center;gap:8px;width:100%;height:42px;padding:0 12px;margin-bottom:10px;border-radius:var(--pill);background:var(--panel);box-shadow:var(--shadow);font-size:12.5px;color:var(--faint)}
+.a-search svg{width:15px;height:15px;color:var(--muted)}
+.a-search .ai{margin-left:auto;font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--accent-ink);background:var(--accent-soft);border-radius:4px;padding:2px 5px}
+.a-chips{display:flex;gap:6px;overflow:hidden}
+.a-chips b{font-size:11px;font-weight:550;color:var(--muted);background:var(--panel-2);padding:5px 10px;border-radius:var(--pill);white-space:nowrap}
+.a-chips b.on{background:var(--accent-soft);color:var(--accent-ink)}
+.a-list{flex:1;overflow:hidden;padding:6px 12px 88px;display:grid;gap:8px;align-content:start}
+.ncard{background:var(--panel);border-radius:var(--r-card);padding:12px 13px;box-shadow:var(--shadow)}
+.ncard .top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.ncard h2{font-size:14.5px;line-height:1.3;letter-spacing:-.01em;font-weight:620;margin-bottom:4px}
+.ncard p{font-size:11.5px;line-height:1.45;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ncard .meta{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:9.5px;color:var(--faint)}
+.ncard .meta .yes{display:flex;align-items:center;gap:3px}
+.ncard .meta svg{width:10px;height:10px}
+
+/* ---------- B · Sheets ---------- */
+.b-appbar{display:flex;align-items:center;gap:8px;padding:10px 12px 6px;flex:none}
+.b-appbar .ic{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--muted);flex:none}
+.b-appbar .ic:hover{background:var(--panel-2)}
+.b-appbar .ttl{flex:1;min-width:0;display:grid;line-height:1.2}
+.b-appbar .ttl b{font-size:14px;font-weight:620;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.b-appbar .ttl span{font-size:10px;color:var(--faint);margin-top:1px}
+.b-doc{flex:1;min-height:0;overflow:hidden;padding:4px 10px 380px}
+.b-card{background:var(--panel);border-radius:var(--r-panel);padding:20px 18px;box-shadow:var(--shadow);height:100%;overflow:hidden}
+.b-meta{display:flex;align-items:center;gap:7px;font-size:9.5px;color:var(--faint);margin-bottom:10px}
+.b-card h1{font-size:26px;line-height:1.16;letter-spacing:-.025em;font-weight:660;margin-bottom:9px}
+.tags{display:flex;gap:5px;margin-bottom:16px}
+.tags i{font-style:normal;font-size:9.5px;padding:2px 7px;border-radius:5px;background:var(--panel-2);color:var(--ink-2)}
+.tags i.teal{background:var(--accent-soft);color:var(--accent-ink)}
+.b-card p{font-size:13.5px;line-height:1.62;color:var(--ink-2);margin-bottom:12px}
+.b-quote{padding:11px 13px;border-radius:12px;background:var(--accent-softer);font-size:13px;line-height:1.55;color:var(--ink);margin:12px 0}
+.b-toolbar{position:absolute;left:12px;right:12px;bottom:372px;height:40px;display:flex;align-items:center;gap:2px;padding:4px 6px;background:var(--panel);border-radius:var(--pill);box-shadow:var(--shadow-lg);z-index:25}
+.b-toolbar button{flex:1;height:30px;border-radius:var(--pill);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:10.5px;font-weight:600}
+.b-toolbar button:hover{background:var(--panel-2)}
+.b-toolbar button svg{width:13px;height:13px}
+.b-toolbar .bb{font-weight:700;font-size:12px;color:var(--ink-2)}
+.b-toolbar .bi{font-family:Georgia,serif;font-style:italic;font-size:12px;color:var(--ink-2)}
+.b-sheet{position:absolute;left:0;right:0;bottom:0;height:360px;display:flex;flex-direction:column;background:var(--panel);border-radius:26px 26px 0 0;box-shadow:0 -16px 40px rgba(30,28,24,.16);z-index:30;padding:0 13px}
+.b-sheet .grab{width:38px;height:4px;border-radius:99px;background:var(--line-2);margin:7px auto 8px;flex:none}
+.sh-head{display:flex;align-items:center;gap:8px;flex:none}
+.sh-head .av{width:28px;height:28px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;font-size:10px;font-weight:700}
+.sh-head .who{flex:1;display:grid;line-height:1.2}
+.sh-head .who b{font-size:12.5px;font-weight:620}
+.sh-head .who span{font-size:9.5px;color:var(--muted)}
+.sh-head button{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:var(--faint)}
+.sh-scope{display:flex;gap:5px;margin:7px 0;flex:none}
+.sh-scope span{display:flex;align-items:center;gap:3px;font-size:9px;color:var(--muted);background:var(--panel-2);border-radius:var(--pill);padding:3px 7px}
+.sh-scope svg{width:9px;height:9px}
+.sh-msg{padding:8px 10px;border-radius:11px;background:var(--panel-2);font-size:11px;line-height:1.5;color:var(--ink-2);flex:none}
+.sh-msg b{color:var(--ink);font-weight:620}
+.sh-suggests{display:flex;gap:5px;margin-top:7px;flex:none}
+.sh-suggests button{font-size:9px;color:var(--accent-ink);background:var(--accent-softer);border-radius:var(--pill);padding:4px 8px}
+.sh-tools{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;margin-top:6px;flex:none}
+.sh-tools button{display:flex;flex-direction:column;align-items:center;gap:1px;padding:4px 0;border-radius:8px;font-size:8.5px;color:var(--muted)}
+.sh-tools svg{width:13px;height:13px}
+.sh-input{display:flex;align-items:center;gap:6px;margin-top:auto;margin-bottom:22px;flex:none}
+.sh-input .plus{width:28px;height:28px;border-radius:50%;background:var(--panel-2);display:grid;place-items:center;color:var(--muted)}
+.sh-input .field{flex:1;height:34px;border-radius:var(--pill);background:var(--panel-2);padding:0 12px;display:flex;align-items:center;font-size:11px;color:var(--faint)}
+.sh-input .send{width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center}
+.sh-input svg{width:14px;height:14px}
+
+/* ---------- C · Focus ---------- */
+.c-top{position:absolute;top:38px;left:12px;right:12px;height:42px;display:flex;align-items:center;gap:8px;padding:0 6px;background:var(--panel);border-radius:var(--pill);box-shadow:var(--shadow);z-index:20}
+.c-top button{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}
+.c-top span{flex:1;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-top .dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--green,#2F8B7C)}
+.c-sync{flex:none!important;font-size:9px!important;color:var(--muted);font-weight:400!important;margin-right:4px}
+.c-doc{position:absolute;left:10px;right:10px;top:90px;bottom:74px;background:var(--panel);border-radius:22px;box-shadow:var(--shadow-lg);padding:22px 20px;overflow:hidden}
+.c-meta{display:flex;align-items:center;gap:7px;font-size:9.5px;color:var(--faint);margin-bottom:10px}
+.c-doc h1{font-size:27px;line-height:1.16;letter-spacing:-.028em;font-weight:660;margin-bottom:10px}
+.c-doc p{font-size:14px;line-height:1.62;color:var(--ink-2);margin-bottom:13px}
+.c-quote{padding:12px 13px;border-radius:13px;background:var(--accent-softer);font-size:13.5px;line-height:1.55;color:var(--ink);margin:13px 0}
+.c-toolbar{position:absolute;left:12px;right:12px;bottom:22px;height:44px;display:flex;align-items:center;gap:2px;padding:4px 6px;background:var(--panel);border-radius:var(--pill);box-shadow:var(--shadow-lg);z-index:25}
+.c-toolbar button{flex:1;height:34px;border-radius:var(--pill);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:10.5px;font-weight:600}
+.c-toolbar button:hover{background:var(--panel-2)}
+.c-toolbar svg{width:14px;height:14px}
+.c-toolbar .ask{flex:none;width:34px;background:var(--accent);color:var(--on-accent);border-radius:50%;margin-left:4px}
+.c-toolbar .bb{font-weight:700;color:var(--ink-2)}
+.c-toolbar .bi{font-family:Georgia,serif;font-style:italic;color:var(--ink-2)}
+.c-edge{position:absolute;left:0;top:50%;transform:translateY(-50%);width:16px;height:44px;border-radius:0 10px 10px 0;background:var(--panel-2);display:grid;place-items:center;color:var(--faint);z-index:15}
+.c-edge svg{width:10px;height:10px;transform:rotate(180deg)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.8 2.8M14.9 14.9l2.8 2.8M17.7 6.3l-2.8 2.8M9.1 14.9l-2.8 2.8"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-note" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.4 1.4"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.4-1.4"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-quote" viewBox="0 0 24 24"><path d="M6 17c-2 0-3-1.3-3-3.2C3 10.4 5 7.4 8.4 6l.8 1.6C7 8.6 6 10.2 6 11.7c1.3 0 2.4 1 2.4 2.5S7.4 17 6 17Zm9 0c-2 0-3-1.3-3-3.2 0-3.4 2-6.4 5.4-7.8l.8 1.6C16 8.6 15 10.2 15 11.7c1.3 0 2.4 1 2.4 2.5S16.4 17 15 17Z" fill="currentColor"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-checkbox" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-5-7z"/><path d="m11 13 9-9"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</defs></svg>
+
+<div class="stage">
+  <div class="col">
+    <div class="label">A · Tabs <span>list-first, bottom navigation</span></div>
+    <div class="phone"><div class="screen">
+      <div class="status"><span>9:41</span><span class="icons">
+        <svg viewBox="0 0 24 16"><path d="M2 12h2M7 9v3M12 6v6M17 3v9" stroke-width="2.6"/></svg>
+        <svg viewBox="0 0 24 16"><path d="M3 6a13 13 0 0 1 18 0M6 9a9 9 0 0 1 12 0M9 12a5 5 0 0 1 6 0"/><circle cx="12" cy="14.2" r="1" fill="currentColor" stroke="none"/></svg>
+        <svg viewBox="0 0 26 14"><rect x="1" y="2" width="20" height="10" rx="3"/><rect x="22.5" y="5" width="2.5" height="4" rx="1"/><rect x="3" y="4" width="15" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg>
+      </span></div>
+
+      <div class="a-top">
+        <div class="a-head"><div><h1>Field notes</h1><span>1,284 notes · synced 2m</span></div><span class="avatar">O</span></div>
+        <div class="a-search"><svg><use href="#i-search"/></svg>Search or ask…<span class="ai">AI</span></div>
+        <div class="a-chips"><b class="on">All</b><b>Today</b><b>Tasks</b><b>Starred</b><b>+</b></div>
+      </div>
+
+      <div class="a-list">
+        <article class="ncard">
+          <div class="top"><span class="ntag">Note</span><span class="time">2m</span></div>
+          <h2>Grid stability under a high PV share</h2>
+          <p>Solar covers most of the midday load now, but the evening ramp is getting steeper every year.</p>
+          <div class="meta"><span class="yes"><svg><use href="#i-folder"/></svg>Research/</span><span class="yes"><svg><use href="#i-link"/></svg>3 backlinks</span></div>
+        </article>
+        <article class="ncard">
+          <div class="top"><span class="ntag sand">Daily</span><span class="time">1h</span></div>
+          <h2>Daily · Dec 6</h2>
+          <p>Reserve market note, call with Aneta, three tasks and an idea for the switchboard.</p>
+          <div class="meta"><span class="yes"><svg><use href="#i-checkbox"/></svg>2 open tasks</span></div>
+        </article>
+        <article class="ncard">
+          <div class="top"><span class="ntag">Project</span><span class="time">3h</span></div>
+          <h2>Switchboard handbook</h2>
+          <p>Structure for the handbook: panels, feeders, labelling, inspection and handover.</p>
+          <div class="meta"><span class="yes"><svg><use href="#i-folder"/></svg>Projects/</span><span class="yes"><svg><use href="#i-link"/></svg>8 backlinks</span></div>
+        </article>
+        <article class="ncard">
+          <div class="top"><span class="ntag slate">Source</span><span class="time">Tue</span></div>
+          <h2>Café sources</h2>
+          <p>Paper, report and article links collected for the grid stability chapter.</p>
+          <div class="meta"><span class="yes"><svg><use href="#i-folder"/></svg>Sources/</span></div>
+        </article>
+      </div>
+
+      <button class="fab"><svg><use href="#i-plus"/></svg></button>
+      <nav class="dock">
+        <button class="on"><svg><use href="#i-home"/></svg>Home</button>
+        <button><svg><use href="#i-search"/></svg>Search</button>
+        <button><svg><use href="#i-calendar"/></svg>Daily</button>
+        <button><svg><use href="#i-spark"/></svg>Agent<span class="badge">1</span></button>
+      </nav>
+      <div class="gesture"></div>
+    </div></div>
+  </div>
+
+  <div class="col">
+    <div class="label">B · Sheets <span>editor + AI as a native bottom sheet</span></div>
+    <div class="phone"><div class="screen">
+      <div class="status"><span>9:41</span><span class="icons">
+        <svg viewBox="0 0 24 16"><path d="M2 12h2M7 9v3M12 6v6M17 3v9" stroke-width="2.6"/></svg>
+        <svg viewBox="0 0 24 16"><path d="M3 6a13 13 0 0 1 18 0M6 9a9 9 0 0 1 12 0M9 12a5 5 0 0 1 6 0"/><circle cx="12" cy="14.2" r="1" fill="currentColor" stroke="none"/></svg>
+        <svg viewBox="0 0 26 14"><rect x="1" y="2" width="20" height="10" rx="3"/><rect x="22.5" y="5" width="2.5" height="4" rx="1"/><rect x="3" y="4" width="15" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg>
+      </span></div>
+
+      <div class="b-appbar">
+        <button class="ic"><svg width="17" height="17"><use href="#i-back"/></svg></button>
+        <div class="ttl"><b>Grid stability</b><span>Research/ · rev r7f3a2c</span></div>
+        <button class="ic"><svg width="16" height="16"><use href="#i-dots"/></svg></button>
+      </div>
+
+      <div class="b-doc">
+        <article class="b-card">
+          <div class="b-meta"><span class="ntag">Note</span><span>412 words</span></div>
+          <h1>Grid stability under a high PV share</h1>
+          <div class="tags"><i class="teal">research</i><i>grid</i><i>energy</i></div>
+          <p>Solar covers most of the midday load now, but the evening ramp is getting steeper every year. The question is not whether the grid stays stable — it is what it costs to keep it stable when inverters replace spinning mass.</p>
+          <div class="b-quote">“A grid with 60 % inverter-based generation behaves like a 1990s grid only if someone pays for the difference.”</div>
+          <p>The cheapest lever is still demand response, but the real constraint is the 10-minute reserve market.</p>
+        </article>
+      </div>
+
+      <div class="b-toolbar">
+        <button class="bb">B</button><button class="bi">I</button><button>H1</button>
+        <button><svg><use href="#i-list"/></svg></button><button><svg><use href="#i-quote"/></svg></button>
+        <button><svg><use href="#i-checkbox"/></svg></button><button><svg><use href="#i-link"/></svg></button>
+      </div>
+
+      <div class="b-sheet">
+        <div class="grab"></div>
+        <div class="sh-head">
+          <span class="av">H</span>
+          <div class="who"><b>Hermes</b><span>Connected · read &amp; write</span></div>
+          <button><svg width="14" height="14"><use href="#i-history"/></svg></button>
+          <button><svg width="14" height="14"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="sh-scope">
+          <span><svg><use href="#i-folder"/></svg>Research/</span>
+          <span><svg><use href="#i-checkbox"/></svg>Read &amp; write</span>
+        </div>
+        <div class="sh-msg"><b>Hermes</b> Found it. Added a citation and one task.</div>
+        <div class="sh-suggests"><button>Summarize</button><button>Find sources</button><button>Draft tasks</button></div>
+        <div class="sh-tools">
+          <button><svg><use href="#i-note"/></svg>Attach</button>
+          <button><svg><use href="#i-quote"/></svg>Cite</button>
+          <button><svg><use href="#i-search"/></svg>Search</button>
+          <button><svg><use href="#i-dots"/></svg>Tools</button>
+        </div>
+        <div class="sh-input">
+          <button class="plus"><svg><use href="#i-plus"/></svg></button>
+          <div class="field">Ask Hermes…</div>
+          <button class="send"><svg><use href="#i-send"/></svg></button>
+        </div>
+      </div>
+
+      <div class="gesture"></div>
+    </div></div>
+  </div>
+
+  <div class="col">
+    <div class="label">C · Focus <span>minimum chrome, floating pills</span></div>
+    <div class="phone"><div class="screen">
+      <div class="status"><span>9:41</span><span class="icons">
+        <svg viewBox="0 0 24 16"><path d="M2 12h2M7 9v3M12 6v6M17 3v9" stroke-width="2.6"/></svg>
+        <svg viewBox="0 0 24 16"><path d="M3 6a13 13 0 0 1 18 0M6 9a9 9 0 0 1 12 0M9 12a5 5 0 0 1 6 0"/><circle cx="12" cy="14.2" r="1" fill="currentColor" stroke="none"/></svg>
+        <svg viewBox="0 0 26 14"><rect x="1" y="2" width="20" height="10" rx="3"/><rect x="22.5" y="5" width="2.5" height="4" rx="1"/><rect x="3" y="4" width="15" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg>
+      </span></div>
+
+      <div class="c-top">
+        <button><svg width="16" height="16"><use href="#i-back"/></svg></button>
+        <span>Grid stability</span>
+        <span class="dot"></span><span class="c-sync">synced</span>
+        <button><svg width="15" height="15"><use href="#i-dots"/></svg></button>
+      </div>
+
+      <div class="c-edge"><svg><use href="#i-back"/></svg></div>
+
+      <div class="c-doc">
+        <div class="c-meta"><span class="ntag">Note</span><span>research · 412 words</span></div>
+        <h1>Grid stability under a high PV share</h1>
+        <div class="tags"><i class="teal">research</i><i>grid</i><i>energy</i></div>
+        <p>Solar covers most of the midday load now, but the evening ramp is getting steeper every year. The question is not whether the grid stays stable — it is what it costs to keep it stable when inverters replace spinning mass.</p>
+        <div class="c-quote">“A grid with 60 % inverter-based generation behaves like a 1990s grid only if someone pays for the difference.”</div>
+        <p>The cheapest lever is still demand response, but the real constraint is the 10-minute reserve market.</p>
+      </div>
+
+      <div class="c-toolbar">
+        <button class="bb">B</button><button class="bi">I</button><button>H1</button>
+        <button><svg><use href="#i-list"/></svg></button><button><svg><use href="#i-quote"/></svg></button>
+        <button><svg><use href="#i-checkbox"/></svg></button><button><svg><use href="#i-link"/></svg></button>
+        <button class="ask"><svg><use href="#i-spark"/></svg></button>
+      </div>
+      <div class="gesture"></div>
+    </div></div>
+  </div>
+</div>
+</body>
+</html>

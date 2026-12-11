@@ -24,8 +24,14 @@ const noCore: Core = {
   configPath() {
     throw new Error("the sync worker does not write config files");
   },
+  pinnedPlan() {
+    throw new Error("the sync worker does not pin notes");
+  },
   detectConventions() {
     throw new Error("the sync worker does not detect conventions");
+  },
+  seedPlan() {
+    throw new Error("the sync worker does not create notes");
   },
   comments() {
     throw new Error("the sync worker does not read comments");
@@ -46,6 +52,9 @@ const noCore: Core = {
     throw new Error("the sync worker does not edit notes");
   },
   planTransaction() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planBlock() {
     throw new Error("the sync worker does not edit notes");
   },
   newNote() {

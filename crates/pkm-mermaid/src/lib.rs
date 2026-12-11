@@ -22,11 +22,13 @@
 //! the patches — comments, blank lines, opaque lines, other fences in
 //! the note — never change. See `docs/mermaid-editor.md`.
 
+mod class;
 mod edit;
 mod flow;
 mod json;
 mod model;
 mod seq;
+mod state;
 
 pub use edit::{EditError, Operation, edit_json, plan_edits};
 pub use json::{Fence, edit_note_json, find_fences, model_json};
