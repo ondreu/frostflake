@@ -124,13 +124,13 @@ try {
   assert.equal(await page.locator(".phone-list").count(), 1, "the phone shell starts on the list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
 
-  // The dock: Home, Inbox, Tasks, Daily, and Agent, in that order (the web
+  // The dock: Home, Inbox, Tasks, Daily, and AI, in that order (the web
   // host lists tasks and daily notes, and the inbox is on by default).
   const dock = page.getByRole("navigation", { name: "Main" });
   // Inbox and Tasks gain their counts once the notes load, so the labels are
   // compared without them.
   const dockLabels = async () => (await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, ""));
-  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Tasks", "Daily", "Agent"]);
+  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Tasks", "Daily", "AI"]);
   const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
   const inboxCount = await badge("Inbox");
   assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
@@ -167,9 +167,9 @@ try {
   await page.keyboard.press("Escape");
   await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
   await page.locator(".daily-status").getByText("Saved.").waitFor();
-  await dock.getByRole("button", { name: "Agent" }).click();
-  await page.getByText("Agents connect over MCP (coming)").waitFor();
-  assert.equal(await dock.getByRole("button", { name: "Agent" }).getAttribute("aria-current"), "page");
+  await dock.getByRole("button", { name: "AI", exact: true }).click();
+  await page.getByRole("status").getByText("Not connected").waitFor();
+  assert.equal(await dock.getByRole("button", { name: "AI", exact: true }).getAttribute("aria-current"), "page");
   assert.equal(await page.locator(".phone-list").count(), 0);
   await dock.getByRole("button", { name: "Home" }).click();
   await page.locator(".phone-list").waitFor();
@@ -191,10 +191,17 @@ try {
   await page.getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.waitFor();
-  const tabHeight = await settings.getByRole("button", { name: "Appearance" }).evaluate((button) => button.getBoundingClientRect().height);
+  const appearance = settings.getByRole("button", { name: "Appearance" });
+  const tabHeight = await appearance.evaluate((button) => button.getBoundingClientRect().height);
   assert.ok(tabHeight >= 44, `settings tab is ${tabHeight}px tall`);
+  await appearance.click();
+  await settings.getByRole("group", { name: "Theme" }).waitFor();
+  await settings.getByRole("button", { name: "Back to settings sections" }).click();
+  await appearance.waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent.trim() === "Appearance");
   await settings.getByRole("button", { name: "Close settings" }).click();
   await settings.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Settings");
 
   // List -> note -> search panel -> back to the note.
   await openNote(page);
@@ -295,7 +302,7 @@ try {
   await importFixture(objects.page);
   const home = objects.page;
   await home.getByRole("button", { name: "New object", exact: true }).waitFor();
-  assert.equal(await home.locator(".phone-list .new-object-row").evaluate((row) => getComputedStyle(row).display), "none",
+  assert.equal(await home.locator(".phone-list .new-object-row:visible").count(), 0,
     "Home shows the floating button, not the sidebar's");
   const switcher = home.getByRole("group", { name: "Explorer mode" });
   assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);

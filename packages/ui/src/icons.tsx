@@ -2,6 +2,10 @@
 // Decorative by default: give the button around an icon an accessible name.
 
 const paths = {
+  arrowUp: "M12 19V5 M6 11l6-6 6 6",
+  chat: "M4 5h16v12H9l-5 4z M8 10h8 M8 13h5",
+  minus: "M6 12h12",
+  square: "M6 6h12v12H6z",
   panel: "M4 5h16v14H4z M9 5v14",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4",
   plus: "M12 5v14 M5 12h14",

@@ -1,13 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { AgentDock } from "./agent-dock";
+import { AgentWorkspace, aiLabel } from "./agent-dock";
 import { activeDock, dockItems } from "./dock";
 import { errorMessage, type NoteHost, type SearchHit } from "./host";
+import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { useSettings } from "./settings";
 import { SWIPE_THRESHOLD, sheetRows, stepSheet, tapSheet, type SheetState } from "./sheet-state";
 
 /** A full-screen context view in the phone shell. */
-export type MobilePanel = { id: string; label: string; render: () => ReactNode };
+export type MobilePanel = { id: string; label: string; render: (showNote: () => void) => ReactNode };
 
 /**
  * One item of the bottom dock. Home and Agent are built in; the app adds the
@@ -62,6 +63,7 @@ type MobileShellProps = {
   docPath?: string | null;
   /** Home's explorer. */
   sidebar: ReactNode;
+  vault?: ReactNode;
   children: ReactNode;
   /** Sync state, shown on Home and in the note's top pill. */
   topRight?: ReactNode;
@@ -83,7 +85,7 @@ type MobileShellProps = {
  * Android's back button and the browser's history go back to the screen you
  * came from (a panel to its note, a note to the tab that opened it).
  */
-export function MobileShell({ title, docPath, sidebar, children, topRight, panels = [], dock = [], menu = [], status, fab }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, vault, children, topRight, panels = [], dock = [], menu = [], status, fab }: MobileShellProps) {
   const { open: openSettings } = useSettings();
   const [nav, setNav] = useState<Nav>(HOME);
   // The latest nav, readable in the same tick as a change (opening a note
@@ -126,13 +128,17 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, panel
   const items = dockItems<MobileDockItem>([
     { id: "home", label: "Home", icon: "home", render: () => null },
     ...dock,
-    { id: "agent", label: "Agent", icon: "spark", render: () => <AgentScreen /> },
+    { id: "agent", label: aiLabel, icon: "spark", render: () => <AgentScreen /> },
   ]);
   const tab = activeDock(items, nav.tab);
 
   function showNote() {
     const current = navRef.current;
-    if (current.view !== "note") push({ view: "note", panel: null, tab: current.tab });
+    const next: Nav = { view: "note", panel: null, tab: current.tab };
+    if (current.view === "panel") {
+      history.replaceState({ pkmMobile: next } satisfies SavedView, "");
+      apply(next);
+    } else if (current.view !== "note") push(next);
   }
   function showPanel(id: string) {
     const current = navRef.current;
@@ -169,21 +175,23 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, panel
           <nav className="phone-list" aria-label="Notes"
             onClick={(event) => {
               const target = event.target as HTMLElement;
-              const opened = target.closest("button[title]");
-              if (opened && !opened.hasAttribute("aria-expanded")) showNote();
+              const opened = target.closest<HTMLButtonElement>("button[data-open-path]");
+              if (opened?.dataset.openPath === docPath) showNote();
             }}>
             <header className="phone-home">
-              <h1>Frostflake</h1>
-              <button type="button" className="phone-icon" aria-label="Settings" onClick={() => openSettings()}>
-                <Icon name="gear" />
-              </button>
+              <div className="phone-vault"><h1>{t("workspace.explorer", "Explorer")}</h1>{vault}</div>
+              <div className="phone-actions">
+                {panels.some(({ id }) => id === "quick") && <button type="button" className="phone-icon"
+                  aria-label={t("workspace.quick", "Quick access")} onClick={() => showPanel("quick")}><Icon name="spark" /></button>}
+                <button type="button" className="phone-icon" aria-label={t("search.submit", "Search")} onClick={() => showPanel("search")}>
+                  <Icon name="search" />
+                </button>
+                <button type="button" className="phone-icon" aria-label={t("settings.title", "Settings")} onClick={() => openSettings()}>
+                  <Icon name="gear" />
+                </button>
+              </div>
             </header>
-            <div className="phone-pills">
-              <button type="button" className="phone-search-pill" aria-label="Search" onClick={() => showPanel("search")}>
-                <Icon name="search" /><span>Search notes</span>
-              </button>
-              {topRight}
-            </div>
+            {topRight && <div className="phone-sync">{topRight}</div>}
             {sidebar}
           </nav>
         )}
@@ -216,7 +224,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, panel
         )}
         {nav.view === "panel" && (
           <section className="phone-panel" aria-label={activePanel?.label ?? "Panel"}>
-            {activePanel ? activePanel.render() : <p className="instruction">No panel is open.</p>}
+            {activePanel ? activePanel.render(showNote) : <p className="instruction">No panel is open.</p>}
           </section>
         )}
       </div>
@@ -240,8 +248,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, panel
 function AgentScreen() {
   return (
     <div className="phone-agent">
-      <h2>Agent</h2>
-      <AgentDock />
+      <AgentWorkspace phone />
     </div>
   );
 }

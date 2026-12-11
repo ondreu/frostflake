@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
@@ -15,13 +15,19 @@ import { isCanvas } from "./canvas";
 import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { createDrawing, isDrawingPath } from "./drawing-model";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 import { InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
-import { MobileSearch, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
+import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading } from "./note-title";
 import { Shell } from "./shell";
+import { AgentWorkspace } from "./agent-dock";
+import { DeepSearch } from "./deep-search";
+import { VaultSwitcher } from "./vault-switcher";
+import { activateTab, AI, closeTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
+import { t } from "./i18n";
+import type { VaultHost } from "./welcome";
 import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
 import { QuickSwitcher, type SwitcherCommand } from "./switcher";
@@ -48,10 +54,18 @@ export type EditorProps = {
   host: NoteHost;
   /** The vault name shown in the sidebar header. */
   subtitle?: string;
+  vaultKey?: string;
+  vaultLocation?: string;
+  vaultSwitcher?: VaultHost;
+  onVaultOpened?: () => void;
+  titleBar?: ReactNode;
+  nativeDesktop?: boolean;
+  syncedVault?: boolean;
   /** More of the sidebar, under "Open a note" (for example the notes list). */
   sidebar?: (context: PanelContext) => ReactNode;
   /** The context panel's sections: search, batch, recovery, ... */
   panels?: (context: PanelContext) => ReactNode;
+  searchExtras?: (context: PanelContext) => ReactNode;
   /** More full-screen context views for the phone shell (desktop context panels stay as they are). */
   mobilePanels?: (context: PanelContext) => MobilePanel[];
   /** More phone dock items besides the built-in Inbox, Tasks, and Daily. */
@@ -77,8 +91,19 @@ const RECENT = 8;
 /** Paths the editor opens as notes; every other file opens as an attachment. */
 const NOTE_LIKE = /\.(md|csv|tsv|base|canvas|excalidraw)$/i;
 
+const GRAPH: Tab = { id: "graph", label: t("workspace.graph", "Graph"), icon: "graph" };
+const TASKS: Tab = { id: "tasks", label: t("workspace.tasks", "Tasks"), icon: "tasks" };
+const INBOX: Tab = { id: "inbox", label: t("workspace.inbox", "Inbox"), icon: "inbox" };
+const SETTINGS_TAB: Tab = { id: "settings", label: t("settings.title", "Settings"), icon: "gear" };
+const DAILY: Tab = { id: "daily", label: t("workspace.daily", "Daily"), icon: "calendar" };
+const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
+
+function fileTab(path: string, icon: IconName, baseView?: number): Tab {
+  return { id: `file:${path}`, label: icon === "file" && !NOTE_LIKE.test(path) ? baseName(path) : noteName(path), path, icon, baseView };
+}
+
 function noteName(path: string): string {
-  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.(md|csv|canvas|excalidraw)$/i, "");
+  return (path.split("/").pop() ?? path).replace(/\.excalidraw\.md$|\.(md|csv|tsv|base|canvas|excalidraw)$/i, "");
 }
 
 /** The folder crumbs and the name above a note or an attachment. */
@@ -111,23 +136,34 @@ function NoteCard({ note }: { note: Snapshot }) {
   );
 }
 
-export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
-  const [recent, setRecent] = useState<string[]>([]);
+export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault,
+  sidebar, panels, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
+  const mobile = useIsMobile();
+  const panelId = useId();
+  const [workspace, setWorkspace] = useState(() => !mobile && vaultKey ? readWorkspace(workspaceKey(vaultKey))
+    : { tabs: [QUICK], active: QUICK.id });
+  const request = useRef(0);
+  const savingSource = useRef(false);
+  const startingTab = useRef(!mobile ? workspace.tabs.find((tab) => tab.id === workspace.active) : undefined);
+  const activeTab = workspace.tabs.find((tab) => tab.id === workspace.active) ?? QUICK;
+  const graphOn = activeTab.id === GRAPH.id;
+  const tasksOn = activeTab.id === TASKS.id;
+  const inboxOn = activeTab.id === INBOX.id;
+  const dailyOn = activeTab.id === DAILY.id;
+  const quickOn = activeTab.id.startsWith(QUICK.id);
+  const searchOn = activeTab.id === SEARCH.id;
+  const aiOn = activeTab.id === AI.id;
+  const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
+  const [contextRequest, setContextRequest] = useState(0);
+  const besideRequest = useRef(0);
+  const [recent, setRecent] = useState<string[]>(() => workspace.tabs.flatMap((tab) => tab.path ? [tab.path] : []).slice(-RECENT).reverse());
   const [capabilities, setCapabilities] = useState<Capabilities>({
     write: false, batch: false, recover: false, search: false,
   });
   const [recoveryId, setRecoveryId] = useState<string | null>(null);
   const [queue, setQueue] = useState<DraftItem[]>([]);
-  /** Whether the graph is shown instead of the note. */
-  const [graphOn, setGraphOn] = useState(false);
-  /** Whether the Tasks view is shown instead of the note. */
-  const [tasksOn, setTasksOn] = useState(false);
-  /** Whether the Inbox view is shown instead of the note. */
-  const [inboxOn, setInboxOn] = useState(false);
   /** The capture selected in the Inbox view, shown in the context panel. */
   const [inboxSelected, setInboxSelected] = useState<InboxNote | null>(null);
-  /** Whether the Daily view is shown instead of the note. */
-  const [dailyOn, setDailyOn] = useState(false);
   /** The day the Daily view shows (a local YYYY-MM-DD). */
   const [dailyDay, setDailyDay] = useState(() => todayString());
   /** The open day's note, shown in the context panel. */
@@ -152,8 +188,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   // Notes written by sync are not local edits, so nothing else bumps the
   // version; every host feeds the same applied-change marker here.
   useSyncFileRefresh(syncChanges, refreshFiles);
-  /** A base shown instead of the note, or null. */
-  const [base, setBase] = useState<BaseTarget | null>(null);
+  const base: BaseTarget | null = activeTab.icon === "table" && activeTab.baseView !== undefined
+    ? { base: activeTab.path ?? null, view: activeTab.baseView } : null;
   /** Where in the opened note to go: a heading or block a link named. */
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
   /** The vault's tasks, shared by the sidebar count, the Tasks view, and its details; a saved task edit reloads the open note. */
@@ -186,6 +222,10 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }),
     })),
   ] : [];
+  switcherCommands.push(
+    { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
+    { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
+  );
 
   /** Opens the created object and says what happened to its base. */
   async function objectCreated(path: string, message: string) {
@@ -195,10 +235,32 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
     setStatus(message);
   }
 
-  async function loadNote(notePath: string) {
+  function selectTab(tab: Tab) {
+    setWorkspace((current) => activateTab(current, tab));
+  }
+
+  function selectView(tab: Tab) {
+    if (busy) return;
+    selectTab(tab);
+  }
+
+  function setBase(target: BaseTarget) {
+    selectView(target.base ? fileTab(target.base, "table", target.view) : {
+      id: "bases", label: t("workspace.views", "Views"), icon: "table", baseView: target.view,
+    });
+  }
+
+  useEffect(() => {
+    if (!vaultKey || mobile) return;
+    try { localStorage.setItem(workspaceKey(vaultKey), JSON.stringify(workspace)); } catch { /* Device storage unavailable. */ }
+  }, [vaultKey, mobile, workspace]);
+
+  async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor }) {
+    const id = options?.request ?? ++request.current;
     setBusy(true);
     try {
       const current = await host.readNote(notePath);
+      if (id !== request.current) return;
       if (current.path !== note?.path) setReplacement("");
       setNote(current);
       setAttachment(null);
@@ -206,62 +268,108 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       setSelection(undefined);
       setConflict(false);
       setStatus("Note loaded.");
+      if (options) {
+        selectTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
+          isDrawingPath(current.path) ? "drawing" : "file"));
+        setAnchor(options.anchor ? { ...options.anchor, nonce: Date.now() } : undefined);
+      }
     } catch (error) {
-      setStatus(errorMessage(error));
+      if (id === request.current) setStatus(errorMessage(error));
     } finally {
-      setBusy(false);
-    }
-  }
-
-  /** Opens a file that is not a note: classified by the shared core from its bytes. */
-  async function openAttachment(nextPath: string) {
-    if (nextPath !== note?.path && replacement &&
-      !window.confirm("Discard the draft replacement and open another note?")) return;
-    setBusy(true);
-    try {
-      const kind = await host.fileKind(nextPath);
-      setReplacement("");
-      setBase(null);
-      setAttachment({ path: nextPath, kind });
-      setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
-      setStatus("");
-    } catch (error) {
-      setStatus(errorMessage(error));
-    } finally {
-      setBusy(false);
+      if (id === request.current) setBusy(false);
     }
   }
 
   async function openPath(nextPath: string, at?: Anchor) {
-    setGraphOn(false);
-    setTasksOn(false);
-    setInboxOn(false);
-    setDailyOn(false);
+    if (busy || savingSource.current) return;
     // `Note.md#Heading` and `Note.md#^block`, as canvas file cards name them.
     const hash = /^(.*?\.(?:md|csv|base|canvas))#(.*)$/i.exec(nextPath);
     if (hash && !at) {
       nextPath = hash[1];
       at = hash[2].startsWith("^") ? { block: hash[2].slice(1) } : { heading: hash[2].split("#").pop() };
     }
-    if (!NOTE_LIKE.test(nextPath)) {
-      await openAttachment(nextPath);
-      return;
-    }
-    setAnchor(at?.heading || at?.block || at?.byte !== undefined ? { ...at, nonce: Date.now() } : undefined);
-    if (nextPath === note?.path && at && !base && !attachment) {
-      setView("preview");
-      return;
-    }
-    if (/\.base$/i.test(nextPath)) {
-      setAttachment(null);
-      setBase({ base: nextPath, view: 0 });
-      return;
-    }
     if (nextPath !== note?.path && replacement &&
       !window.confirm("Discard the draft replacement and open another note?")) return;
-    setBase(null);
-    await loadNote(nextPath);
+    const id = ++request.current;
+    const basePath = /\.base$/i.test(nextPath);
+    if (basePath) {
+      selectTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "table", 0));
+      setBusy(false);
+      return;
+    }
+    if (nextPath === note?.path && at && !attachment) {
+      selectTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "file"));
+      setAnchor({ ...at, nonce: Date.now() });
+      setView("preview");
+      setBusy(false);
+      return;
+    }
+    if (NOTE_LIKE.test(nextPath)) {
+      await loadNote(nextPath, { request: id, anchor: at });
+      return;
+    }
+    setBusy(true);
+    try {
+      const kind = await host.fileKind(nextPath);
+      if (id !== request.current) return;
+      setReplacement("");
+      setAttachment({ path: nextPath, kind });
+      setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
+      setStatus("");
+      selectTab(fileTab(nextPath, "file"));
+    } catch (error) {
+      if (id === request.current) setStatus(errorMessage(error));
+    } finally {
+      if (id === request.current) setBusy(false);
+    }
   }
+
+  async function restoreTab(tab: Tab) {
+    if (tab.path && tab.baseView === undefined) await openPath(tab.path);
+    else selectTab(tab);
+  }
+
+  async function removeTab(id: string) {
+    if (busy) return;
+    const next = closeTab(workspace, id);
+    if (workspace.active === id && next.active !== id) {
+      const target = next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
+      if (replacement && id === `file:${note?.path}`) {
+        if (!window.confirm(t("workspace.closeDraft", "Discard the draft replacement and close this tab?"))) return;
+        setReplacement("");
+      }
+      setWorkspace(next);
+      if (target.path && target.baseView === undefined) {
+        if (NOTE_LIKE.test(target.path)) await loadNote(target.path, { request: ++request.current });
+        else await openPath(target.path);
+      }
+    } else setWorkspace(next);
+  }
+
+  async function openBeside(path: string, fromGraph = false) {
+    if (mobile || (!nativeDesktop && !fromGraph) || !/\.md$/i.test(path) || isDrawingPath(path)) { await openPath(path); return; }
+    const id = ++besideRequest.current;
+    setBeside({ path });
+    setContextRequest((current) => current + 1);
+    try {
+      const snapshot = await host.readNote(path);
+      if (id !== besideRequest.current) return;
+      if (isDrawing(snapshot.source)) { setBeside(null); await openPath(path); }
+      else setBeside({ path, note: snapshot });
+    } catch (error) {
+      if (id === besideRequest.current) setBeside({ path, error: errorMessage(error) });
+    }
+  }
+
+  function chooseFile(path: string, besideRequested = false) {
+    void (besideRequested && nativeDesktop ? openBeside(path) : openPath(path));
+  }
+
+  useEffect(() => {
+    const previous = startingTab.current;
+    startingTab.current = undefined;
+    if (previous?.path && previous.baseView === undefined) void restoreTab(previous);
+  }, []);
 
   /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
   async function newDrawingIn(folder: string) {
@@ -276,6 +384,11 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
     } finally {
       setBusy(false);
     }
+  }
+
+  function acceptNote(saved: Snapshot) {
+    setNote((current) => current?.path === saved.path ? saved : current);
+    setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
   }
 
   function enqueueEdit() {
@@ -294,8 +407,9 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!note || !selection || !canSave) return;
+    if (!note || !selection || !canSave || savingSource.current) return;
 
+    savingSource.current = true;
     setBusy(true);
     try {
       const current = await host.editNote({
@@ -321,6 +435,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
         setStatus(errorMessage(error));
       }
     } finally {
+      savingSource.current = false;
       setBusy(false);
     }
   }
@@ -343,36 +458,21 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   useEffect(() => onShare?.((path) => void openPathRef.current(path)), [onShare]);
   // System file drops (desktop): imports already landed natively; refresh
   // the tree and say where each file went.
-  useEffect(() => onFileDrop?.((path) => { refreshFiles(); setStatus(`Imported ${path}.`); }), [onFileDrop]);
-  // A drop over the open note (from the desktop bridge): import the paths
-  // into the note and let the editor insert their embeds.
-  useEffect(() => {
-    const importer = host.importPaths;
-    if (!importer) return;
-    const onDrop = (event: Event) => {
-      const detail = (event as CustomEvent<{ paths: string[] }>).detail;
-      const target = note?.path;
-      if (!detail?.paths?.length || !target) return;
-      void importer({ paths: detail.paths, notePath: target }).then((imported) => {
-        refreshFiles();
-        for (const item of imported) setStatus(`Imported ${item.path}.`);
-        window.dispatchEvent(new CustomEvent("pkm-embed-imported", { detail: imported }));
-      }, (error) => setStatus(errorMessage(error)));
-    };
-    window.addEventListener("pkm-import-paths", onDrop);
-    return () => window.removeEventListener("pkm-import-paths", onDrop);
-  }, [host, note?.path]);
-
+  useEffect(() => onFileDrop?.((path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }), [onFileDrop, refreshFiles]);
   /** Whether the graph, the Tasks view, the Inbox view, or the Daily view replaces the note. */
-  const overlay = graphOn || tasksOn || inboxOn || dailyOn;
+  const overlay = graphOn || tasksOn || inboxOn || dailyOn || quickOn || searchOn || aiOn;
+  const noteShown = note?.path === activeTab.path && !base && !overlay && !attachment;
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
-  const shownAttachment = attachment && !base && !overlay ? attachment : null;
+  const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
   const context: PanelContext = {
-    capabilities, openPath, busy, setBusy, note, queue, setQueue, recoveryId, setRecoveryId,
+    capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId,
     refreshFiles,
   };
   const phonePanels: MobilePanel[] = [
-    { id: "search", label: "Search", render: () => <MobileSearch host={host} open={(path) => void openPath(path)} /> },
+    { id: "search", label: t("search.submit", "Search"), render: (showNote) => <MobileSearch host={host}
+      open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
+    { id: "quick", label: QUICK.label, render: (showNote) => <QuickSwitcher host={host} recent={recent}
+      refresh={filesVersion} onOpen={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
     ...(statusSlot ? [{
       id: "sync", label: "Sync",
       render: () => (
@@ -384,7 +484,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
     }] : []),
     ...(mobilePanels?.(context) ?? []),
   ];
-  const phoneNote = !!note && !base && !overlay && !shownAttachment;
+  const phoneNote = !!note && noteShown;
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
@@ -431,105 +531,106 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily"
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
         : shownAttachment ? baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? note?.path ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : null)}
+      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : null)}
       mobilePanels={phonePanels}
-      top={(
-        <div className="brand">
-          <span className="vault-mark" aria-hidden="true">{(subtitle?.trim()[0] ?? "F").toUpperCase()}</span>
-          <div className="who">
-            <b className="subtitle" title={subtitle}>{subtitle || "Frostflake"}</b>
-            <p>{canWrite ? "Test writes enabled" : "Read-only"}</p>
-          </div>
+      titleBar={titleBar}
+      activeTab={activeTab.id}
+      tabPanelId={panelId}
+      tabLabel={activeTab.label}
+      contextRequest={contextRequest}
+      contextHidden={quickOn || searchOn || aiOn}
+      onOpenAi={() => selectView(AI)}
+      tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
+        workspace={settingsOpen ? activateTab(workspace, SETTINGS_TAB) : workspace} panelId={panelId} settingsOpen={settingsOpen}
+        onActivate={(tab) => {
+          if (tab.id === SETTINGS_TAB.id || busy) return;
+          if (settingsOpen) closeSettings();
+          if (tab.id !== workspace.active) void restoreTab(tab);
+        }}
+        onNew={() => {
+          if (settingsOpen) closeSettings();
+          selectView({ ...QUICK, id: `${QUICK.id}:${crypto.randomUUID()}` });
+        }}
+        onClose={(id) => id === SETTINGS_TAB.id ? closeSettings() : void removeTab(id)}
+        onMove={(from, to) => setWorkspace((current) => {
+          if (from >= current.tabs.length || to >= current.tabs.length) return current;
+          const tabs = [...current.tabs];
+          tabs.splice(to, 0, tabs.splice(from, 1)[0]);
+          return { ...current, tabs };
+        })} />}
+      top={<VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
+        kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
+        current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} />}
+      railActions={<>
+        <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label} onClick={() => selectView(QUICK)}><Icon name="spark" /></button>
+        <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
+        <button type="button" className="icobtn" aria-label={GRAPH.label} title={GRAPH.label} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
+      </>}
+      sidebarTop={<>
+        <div className="create-row">
+          {canCreateObject && <NewObjectButton types={objects.types} disabled={busy || !canWrite} onPick={(type) => setCreating({ type })} />}
+          {canCreateObject && <span className="grow" />}
+          <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
+            aria-keyshortcuts="Control+K Meta+K" onClick={() => selectView(QUICK)}><Icon name="spark" /></button>
+          <button type="button" className="icobtn deep-open" title={SEARCH.label} aria-label={SEARCH.label}
+            onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         </div>
-      )}
-      sidebar={(
-        <>
-          {canCreateObject && (
-            <NewObjectButton types={objects.types} disabled={busy || !canWrite}
-              onPick={(type) => setCreating({ type })} />
-          )}
-          <button type="button" className="switch-open" disabled={busy} aria-keyshortcuts="Control+K"
-            onClick={() => setSwitching(true)}>
-            <Icon name="search" /><span>Go to file</span><kbd>Ctrl K</kbd>
-          </button>
-          {switching && (
-            <QuickSwitcher host={host} recent={recent} commands={switcherCommands} onClose={() => setSwitching(false)}
-              onOpen={(next) => void openPath(next)} />
-          )}
+        <div className="sidebar-shortcuts">
           <InboxNav count={inboxStatus.count} current={inboxOn}
-            onOpen={() => { setBase(null); setGraphOn(false); setTasksOn(false); setDailyOn(false); setInboxOn(true); }} />
+            onOpen={() => selectView(INBOX)} />
           {tasks.enabled && (
             <button type="button" className="row tasks-open" aria-current={tasksOn}
-              onClick={() => { setBase(null); setGraphOn(false); setInboxOn(false); setDailyOn(false); setTasksOn(true); void tasks.reload(); }}>
+              onClick={() => { selectView(TASKS); void tasks.reload(); }}>
               <Icon name="tasks" /><span>Tasks</span>
               {tasks.tasks && <em className="count" aria-label={`${openCount(tasks.tasks)} open`}>{openCount(tasks.tasks)}</em>}
             </button>
           )}
           {dailyEnabled && (
             <button type="button" className="row daily-open" aria-current={dailyOn}
-              onClick={() => { setBase(null); setGraphOn(false); setTasksOn(false); setInboxOn(false); setDailyDay(today); setDailyOn(true); }}>
+              onClick={() => { setDailyDay(today); selectView(DAILY); }}>
               <Icon name="calendar" /><span>Daily</span>
               <em className="count" title={dayLabel(today)}>{shortDayLabel(today)}</em>
             </button>
           )}
+        </div>
+      </>}
+      sidebar={(
+        <>
+          {!mobile && <div className="pinned-heading">
+            <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2><span>{t("feature.planned", "Planned")}</span>
+          </div>}
           <BasesNav host={host} current={base} refresh={filesVersion}
-            onTarget={(next) => { setGraphOn(false); setTasksOn(false); setInboxOn(false); setDailyOn(false); setBase(next); }} />
+            onTarget={setBase} />
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
-            onImported={(path) => { refreshFiles(); setStatus(`Imported ${path}.`); }}
-            open={(next) => void openPath(next)}
+            onImported={(path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }}
+            tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
+              <Icon name="graph" />{GRAPH.label}
+            </button>}
+            open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined}
             newDrawing={host.createDrawing && canWrite ? (folder) => void newDrawingIn(folder) : undefined} />
           {recent.length > 0 && (
             <section aria-labelledby="recent-heading">
               <h2 id="recent-heading" className="cap">Recent</h2>
               {recent.map((recentPath) => (
-                <button key={recentPath} type="button" className="row" title={recentPath}
+                <button key={recentPath} type="button" className="row" title={recentPath} data-open-path={recentPath}
                   aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
-                  onClick={() => void openPath(recentPath)}>
+                  onClick={(event) => chooseFile(recentPath, event.ctrlKey)}>
                   <Icon name="file" /><span>{noteName(recentPath)}</span>
                 </button>
               ))}
             </section>
           )}
           {sidebar?.(context)}
-          <button type="button" className="row graph-open" aria-current={graphOn}
-            onClick={() => { setBase(null); setTasksOn(false); setInboxOn(false); setDailyOn(false); setGraphOn(true); }}>
-            <Icon name="graph" /><span>Graph</span>
-          </button>
         </>
       )}
+      sidebarBottom={!mobile && <button type="button" className="row graph-open" aria-current={graphOn} onClick={() => selectView(GRAPH)}>
+        <Icon name="graph" /><span>{GRAPH.label}</span>
+      </button>}
       docHead={(
-        <>
-          {graphOn && (
-            <span className="row" aria-current="true"><Icon name="graph" /><span>Graph</span></span>
-          )}
-          {tasksOn && !graphOn && (
-            <span className="row" aria-current="true"><Icon name="tasks" /><span>Tasks</span></span>
-          )}
-          {inboxOn && !graphOn && (
-            <span className="row" aria-current="true"><Icon name="inbox" /><span>Inbox</span></span>
-          )}
-          {dailyOn && !graphOn && (
-            <span className="row" aria-current="true"><Icon name="calendar" /><span>Daily</span></span>
-          )}
-          {base && !overlay && (
-            <span className="row" aria-current="true">
-              <Icon name="table" /><span>{base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views"}</span>
-            </span>
-          )}
-          {note && !base && !overlay && !attachment && (
-            <span className="row" aria-current="true" title={note.path}>
-              <Icon name="file" /><span>{noteName(note.path)}</span>
-            </span>
-          )}
-          {shownAttachment && (
-            <span className="row" aria-current="true" title={shownAttachment.path}>
-              <Icon name="file" /><span>{baseName(shownAttachment.path)}</span>
-            </span>
-          )}
-          <span className="grow" />
+        <div className="document-actions">
           {!base && <p className="status" role="status">{status}</p>}
-          {note && !base && !overlay && !shownAttachment && (
+          {note && noteShown && (
             <>
               <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
                 onClick={() => void loadNote(note.path)}>
@@ -541,12 +642,30 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
               </div>
             </>
           )}
-        </>
+        </div>
       )}
       context={(
         <>
-          {note && !base && !overlay && !shownAttachment && <NoteCard note={note} />}
-          {note && !base && !overlay && !shownAttachment && (
+          {beside && <section className="beside-editor" aria-label={t("workspace.beside", "Open beside")}>
+            <div className="beside-head">
+              <h3 title={beside.path}>{noteName(beside.path)}</h3>
+              {beside.note && <button type="button" className="icobtn"
+                aria-label={t("workspace.beside.promote", "Open in workspace")} title={t("workspace.beside.promote", "Open in workspace")}
+                onClick={() => { const path = beside.path; besideRequest.current++; setBeside(null); void openPath(path); }}><Icon name="square" /></button>}
+              <button type="button" className="icobtn" aria-label={t("workspace.beside.close", "Close second editor")}
+                onClick={() => { besideRequest.current++; setBeside(null); }}><Icon name="x" /></button>
+            </div>
+            {beside.error ? <p role="alert" className="notice">{beside.error}</p> : beside.note ?
+              <Preview key={beside.path} host={host} note={beside.note} canWrite={canWrite}
+                onNote={(saved) => {
+                  setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
+                  setNote((current) => current?.path === saved.path ? saved : current);
+                }} onStatus={setStatus} onRecovery={setRecoveryId} onFilesImported={refreshFiles}
+                openPath={(next) => void openBeside(next, true)} />
+              : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
+          </section>}
+          {note && noteShown && !beside && <NoteCard note={note} />}
+          {note && noteShown && !beside && (
             <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)} />
           )}
@@ -562,6 +681,9 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           )}
           {inboxOn && !inboxSelected && <InboxSummary />}
           {dailyOn && dailyInfo && <DailyCard info={dailyInfo} today={today} />}
+          {!noteShown && !beside && !tasksOn && !inboxOn && !dailyOn && <p className="context-empty">
+            <Icon name="file" />{t("workspace.context.empty", "No note selected")}
+          </p>}
           {panels?.(context)}
         </>
       )}
@@ -585,6 +707,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       ) : undefined}
       probe={(
         <>
+          {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands}
+            onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creating && canCreateObject && (
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
@@ -613,17 +737,32 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           openPath={(next, at) => void openPath(next, at)}
           onCreated={() => setFilesVersion((version) => version + 1)} />
       )}
-      {graphOn && (
+      {workspace.tabs.some((tab) => tab.id === GRAPH.id) && <div hidden={!graphOn}>
         <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
-          onOpen={(next) => void openPath(next)} />
-      )}
+          onOpen={(next) => void openBeside(next, true)} />
+      </div>}
+      {workspace.tabs.some((tab) => tab.id === SEARCH.id) && <div hidden={!searchOn}>
+        <DeepSearch host={host} semantic={!!searchExtras} open={(next) => void openPath(next)} />
+        {searchExtras && capabilities.search && <details className="search-extra">
+          <summary>{t("search.citations", "Search with citations")}</summary>{searchExtras(context)}
+        </details>}
+      </div>}
+      {aiOn && <AgentWorkspace />}
+      {quickOn && !mobile && <QuickSwitcher key={activeTab.id} host={host} recent={recent} commands={switcherCommands}
+        refresh={filesVersion} onOpen={(next) => void openPath(next)} actions={<div className="quick-actions">
+          {canCreateObject && <button type="button" disabled={!canWrite || busy} onClick={() => setCreating({ type: null })}>
+            <Icon name="plus" />{t("workspace.newObject", "New object")}
+          </button>}
+          <button type="button" className="secondary" onClick={() => selectView(SEARCH)}><Icon name="search" />{SEARCH.label}</button>
+        </div>} />}
+
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase} />
       )}
-      {!note && !base && !overlay && (
-        <p className="instruction">Open a note from the sidebar.</p>
-      )}
+      {!noteShown && !shownAttachment && !base && !overlay && <p className="instruction" role="status">
+        {busy ? t("workspace.noteLoading", "Opening note…") : status}
+      </p>}
       {shownAttachment && (
         <section className="att-view" key={shownAttachment.path}>
           <DocHeader path={shownAttachment.path} name={baseName(shownAttachment.path)} />
@@ -638,28 +777,27 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           )}
         </section>
       )}
-      {note && !base && !overlay && !shownAttachment && (
+      {note && noteShown && (
         <section>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} />
           {view === "preview" && isSheet(note.path) && (
             <SheetView key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={setNote} onStatus={setStatus} />
+              onNote={acceptNote} onStatus={setStatus} />
           )}
           {view === "preview" && isCanvas(note.path) && (
             <CanvasView key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={setNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
+              onNote={acceptNote} onStatus={setStatus} onOpen={(next) => void openPath(next)} />
           )}
           {view === "preview" && drawing && (
             <Suspense fallback={<p className="instruction">Opening the drawing…</p>}>
               <DrawingEditor key={note.path} host={host} note={note} canWrite={canWrite}
-                onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} />
+                onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} />
             </Suspense>
           )}
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor}
-              onFilesImported={refreshFiles}
-              openPath={(next, at) => void openPath(next, at)} />
+              onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor}
+              onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>
             <label>

@@ -98,7 +98,7 @@ class Window {
   }
   /** Opens a file through the quick switcher (the exact path ranks first). */
   async goTo(path) {
-    await this.click(await this.css("button.switch-open"));
+    await this.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
     await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   }
   async until(script, ...args) {
@@ -214,7 +214,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
   })).sessionId;
   const window = new Window(session);
-  await window.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   // Desktop keeps every panel: search, batch, and recovery. (Section titles
   // are styled in capitals, which innerText applies.)
   for (const text of ["Search the vault", "Batch changes", "Recovery records"]) {
@@ -244,6 +244,22 @@ try {
   // The file explorer lists the vault's folders from the core's listing.
   await window.until(`return [...document.querySelectorAll('nav[aria-label="Files"] button')]
     .some((button) => button.title === 'Daily' && button.getAttribute('aria-expanded') !== null)`);
+
+  const chrome = await window.run(`return [...document.querySelectorAll('.native-titlebar button')]
+    .map((button) => button.getAttribute('aria-label'))`);
+  assert.deepEqual(chrome, ["Minimize window", "Maximize or restore window", "Close window"]);
+  await window.goTo(DAILY);
+  await window.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
+  await window.run(`const folder = document.querySelector('nav[aria-label="Files"] button[title="Research"]');
+    if (folder.getAttribute('aria-expanded') === 'false') folder.click()`);
+  await window.until("return [...document.querySelectorAll('nav[aria-label=Files] button')].some((button) => button.title === arguments[0])", SOURCES);
+  await window.run(`const row = [...document.querySelectorAll('nav[aria-label=Files] button')].find((button) => button.title === arguments[0]);
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));`, SOURCES);
+  await window.until("return document.querySelector('.beside-editor h3')?.title === arguments[0] && !!document.querySelector('.beside-editor .preview')", SOURCES);
+  assert.equal(await window.run("return document.querySelector('.doc .note-header')?.dataset.path"), DAILY);
+  await window.click(await window.css(".beside-head button[aria-label='Close second editor']"));
+  await window.until("return !document.querySelector('.beside-editor')");
+  assert.deepEqual(await files(vault), original, "opening a second editor must preserve the vault bytes");
 
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
@@ -571,6 +587,8 @@ try {
 
   // Search shows the ranking and each hit's title, headings, date, and archive flag.
   const beforeSearch = await files(vault);
+  await window.click(await window.css(".deep-open"));
+  await window.click(await window.css(".search-extra summary"));
   await window.type(await window.find("xpath", "//label[contains(., 'Search the vault')]/input"), "survey interviews");
   await window.click(await window.find("xpath", "//form[.//label[contains(., 'Search the vault')]]//button"));
   const results = await window.until(`
@@ -690,7 +708,7 @@ try {
 
   // Settings → Sync: a toggle writes the vault config through the core.
   await mover.click(await mover.css("button[aria-label='Settings']"));
-  await mover.until("return document.querySelector('dialog.settings[open]') !== null");
+  await mover.until("return document.querySelector('.settings-workspace') !== null");
   await mover.click(await mover.find("xpath",
     "//dialog[contains(@class,'settings')]//button[normalize-space()='Sync']"));
   const trashToggle = await mover.find("xpath", "//button[@role='switch' and @aria-label='Sync trash']");
@@ -732,7 +750,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: dailyWrapper } } },
   })).sessionId;
   const calendar = new Window(session);
-  await calendar.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  await calendar.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   const [today, yesterday] = await calendar.run(`
     const pad = (value) => String(value).padStart(2, "0");
     const iso = (date) => date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
@@ -788,7 +806,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: objectsWrapper } } },
   })).sessionId;
   const objectsWindow = new Window(session);
-  await objectsWindow.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  await objectsWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   // No types: no New object button; the explorer still offers Objects.
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
   assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj') === null"), true, "no types, no New object");
@@ -802,7 +820,7 @@ try {
       field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
     `, { [ELEMENT]: element }, value);
   };
-  const inDialog = (name, text) => `//dialog[@aria-label='${name}']//button[normalize-space()='${text}']`;
+  const inDialog = (name, text) => `//*[@aria-label='${name}' and (self::dialog or self::section)]//button[normalize-space()='${text}']`;
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
   await objectsWindow.until("return document.body.innerText.includes('No object types yet')");
@@ -836,7 +854,7 @@ try {
   await setValue("input[aria-label='Property 4 key']", "bad key");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
   await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
-    document.querySelector("dialog.settings [role=alert]")?.textContent ?? "")`);
+    document.querySelector(".settings-workspace [role=alert]")?.textContent ?? "")`);
   assert.ok((await readFile(typesPath)).equals(typesBytes), "a refused edit writes nothing");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
@@ -893,7 +911,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: renameWrapper } } },
   })).sessionId;
   const renamer = new Window(session);
-  await renamer.until("return document.querySelector('header p')?.textContent.length > 0");
+  await renamer.until("return document.querySelector('.brand small')?.textContent.length > 0");
   // Rename within the folder: the inbound links follow, byte-exactly.
   const renamedSnap = await renamer.invoke("read_note", { path: "Links/Target note.md" });
   assert.ok(renamedSnap.ok, JSON.stringify(renamedSnap));
@@ -950,7 +968,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: renameRoWrapper } } },
   })).sessionId;
   const roWindow = new Window(session);
-  await roWindow.until("return document.querySelector('header p')?.textContent.length > 0");
+  await roWindow.until("return document.querySelector('.brand small')?.textContent.length > 0");
   const roSnap = await roWindow.invoke("read_note", { path: "Links/Linker.md" });
   assert.ok(roSnap.ok, JSON.stringify(roSnap));
   const roDelete = await roWindow.invoke("apply_batch", { request: {
@@ -987,7 +1005,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: t5Wrapper } } },
   })).sessionId;
   const t5 = new Window(session);
-  await t5.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  await t5.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   const t5Original = await files(t5Vault);
 
   // create_note: bytes equal MCP create_note for the same request (the
@@ -1059,6 +1077,32 @@ try {
     "Research/drop 1.png", "Research/drop.png", "Research/report.pdf", "T5 plain note.md",
   ].sort());
 
+  // A native drop over the second editor imports once and leaves the main note byte-identical.
+  const sideImage = join(dropDir, "side.png");
+  await writeFile(sideImage, pngBytes);
+  await t5.goTo(DAILY);
+  await t5.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
+  await t5.run(`const row = document.querySelector('nav[aria-label="Files"] button[title="T5 plain note.md"]');
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));`);
+  await t5.until("return !!document.querySelector('.beside-editor .preview [data-unit=paragraph]')");
+  await t5.run(`const preview = document.querySelector('.beside-editor .preview');
+    const paragraph = preview.querySelector('[data-unit=paragraph]');
+    paragraph.scrollIntoView({ block: 'center' });
+    const box = paragraph.getBoundingClientRect();
+    window.dispatchEvent(new CustomEvent('pkm-import-paths', { detail: {
+      paths: [arguments[0]], x: box.left + 2, y: box.top + box.height / 2, preview,
+    } }));`, sideImage);
+  let afterDrop = "";
+  for (let attempt = 0; attempt < 100; attempt++) {
+    afterDrop = await readFile(join(t5Vault, "T5 plain note.md"), "utf8");
+    if (afterDrop.includes("Attachments/side.png")) break;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(afterDrop.replace("![[Attachments/side.png]]", ""), "# T5 plain note\n\nHello body.\n");
+  assert.deepEqual(await readFile(join(t5Vault, DAILY)), encode(fixture[DAILY]));
+  assert.deepEqual(await readFile(join(t5Vault, "Attachments/side.png")), pngBytes);
+  assert.deepEqual((await readdir(join(t5Vault, "Attachments"))).sort(), ["pixel 1.png", "pixel.png", "side.png"]);
+
   // Read-only: a vault opened without --allow-write refuses both creates.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
@@ -1074,7 +1118,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: roWrapper } } },
   })).sessionId;
   const ro = new Window(session);
-  await ro.until("return document.querySelector('header p')?.textContent !== null");
+  await ro.until("return document.querySelector('.brand small')?.textContent === 'Read-only'");
   const roCreate = await ro.invoke("create_note", { request: { title: "Nope" } });
   assert.equal(roCreate.error?.code, "read_only", JSON.stringify(roCreate));
   const roImport = await ro.invoke("import_attachment", {

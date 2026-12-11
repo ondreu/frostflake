@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { errorMessage, type FolderEntry, type NoteHost, type ObjectType } from "./host";
+import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { useSettings } from "./settings";
@@ -20,10 +21,11 @@ function ancestors(path: string): string[] {
   return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
-export function Explorer({ host, current, open, refresh = 0, disabled, newDrawing, onImported }: {
+export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, newDrawing, onImported }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
+  openBeside?: (path: string) => void;
   /** Changes when files may have been added, moved, or removed. */
   refresh?: number;
   disabled?: boolean;
@@ -128,10 +130,18 @@ export function Explorer({ host, current, open, refresh = 0, disabled, newDrawin
           </li>
         ) : (
           <li key={entry.path}>
-            <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path} data-drop-folder={entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : ""}
-              disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }} onClick={() => open(entry.path)}
+            <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path}
+              data-open-path={entry.path} aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
+              data-drop-folder={entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")))}
               onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => void dropFiles(event, entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "")}>
+              onDrop={(event) => void dropFiles(event, event.currentTarget.dataset.dropFolder ?? "")}
+              disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }}
+              onKeyDown={(event) => {
+                if (openBeside && event.ctrlKey && event.key === "Enter") { event.preventDefault(); openBeside(entry.path); }
+              }} onClick={(event) => {
+                if (event.ctrlKey && openBeside) openBeside(entry.path);
+                else open(entry.path);
+              }}>
               <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table" : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing" : "file"} />
               <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
             </button>
@@ -209,19 +219,22 @@ function ObjectsList({ host, types, current, open, refresh }: {
  * yet: shown as a disabled placeholder), and Objects (the types, when the
  * host has them). The chosen segment is kept on this device.
  */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing, onImported }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing, openBeside, tools, onImported }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
+  openBeside?: (path: string) => void;
   refresh?: number;
   disabled?: boolean;
   /** The vault's object types, or null when the host has none. */
   objects: ObjectType[] | null;
+  tools?: ReactNode;
   /** Creates a drawing in a folder; absent when the host cannot create drawings. */
   newDrawing?: (folder: string) => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
   onImported?: (path: string) => void;
 }) {
+  const tagsPlan = useId();
   const [stored, setMode] = useState<ExplorerMode>(loadMode);
   const mode = stored === "objects" && objects ? "objects" : "files";
   function choose(next: ExplorerMode) {
@@ -234,12 +247,14 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
         <h2 className="cap">Explorer</h2>
         <div className="seg" role="group" aria-label="Explorer mode">
           <button type="button" aria-pressed={mode === "files"} onClick={() => choose("files")}>Files</button>
-          <button type="button" aria-pressed={false} disabled title="Coming later">Tags</button>
+          <button type="button" aria-pressed={false} aria-describedby={tagsPlan} disabled>{t("explorer.tags", "Tags")}</button>
           {objects && <button type="button" aria-pressed={mode === "objects"} onClick={() => choose("objects")}>Objects</button>}
         </div>
+        {tools}
       </div>
+      <p className="planned-feature" id={tagsPlan}>{t("explorer.tagsPlanned", "Tag explorer · Planned")}</p>
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} newDrawing={newDrawing} onImported={onImported} />
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} openBeside={openBeside} newDrawing={newDrawing} onImported={onImported} />
         : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
     </section>
   );

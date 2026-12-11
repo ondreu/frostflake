@@ -60,7 +60,7 @@ try {
 
   async function switchVault() {
     await page.getByRole("button", { name: "Settings" }).click();
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Vault", exact: true }).click();
     await settings.getByRole("button", { name: "Switch vault…" }).click();
     await page.getByRole("heading", { name: "Frostflake" }).waitFor();
@@ -103,6 +103,21 @@ try {
   await page.waitForFunction(() => window.pkmSpike?.store);
   const second = openedId();
   assert.notEqual(second, first);
+  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
+
+  // The workspace switcher uses the registered vaults and preserves store isolation.
+  const switcher = page.getByRole("button", { name: /^Switch vault (Garden|Field notes)$/ });
+  await switcher.click();
+  const choices = page.getByRole("group", { name: "Switch vault" });
+  assert.equal(await choices.getByRole("button", { name: "Garden" }).isDisabled(), true);
+  await choices.getByRole("button", { name: "Field notes" }).click();
+  await page.waitForURL(`**/?vault=${first}`);
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), ["Inbox/Synthetic.md"]);
+  await switcher.click();
+  await choices.getByRole("button", { name: "Garden" }).click();
+  await page.waitForURL(`**/?vault=${second}`);
+  await page.waitForFunction(() => window.pkmSpike?.store);
   assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
 
   // 4. The most recently opened vault is listed first; opening one from the

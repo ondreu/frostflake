@@ -451,7 +451,7 @@ export function browserHost(
         .filter((path) => /\.(md|base|csv|canvas|excalidraw)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
         .sort();
     },
-    async search(query, criteria) {
+    async search(query, criteria, cursor) {
       const notes: { path: string; source: string; revision: string }[] = [];
       for (const path of await this.listPaths()) {
         if (!path.toLowerCase().endsWith(".md")) continue;
@@ -463,7 +463,7 @@ export function browserHost(
           // Gone or not UTF-8 since it was listed; native search skips it too.
         }
       }
-      return core.search(notes, query, criteria ?? null, null, 20);
+      return core.search(notes, query, criteria ?? null, cursor ?? null, 20);
     },
     async listFolder(folder) {
       return folderPage(await store.list(), folder);

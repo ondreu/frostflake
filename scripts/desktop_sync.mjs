@@ -121,7 +121,7 @@ function startServer(state, port = 0) {
 
 async function openNote(window, path) {
   // Through the quick switcher: the exact path ranks first.
-  await window.click(await window.css("button.switch-open"));
+  await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]"
     + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
@@ -216,9 +216,9 @@ try {
   await window.until("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Tasks fixture.md\"]') !== null");
   // The device name and other details live in Settings → Sync, opened from the pill.
   await window.click(await window.css(".sync-state"));
-  await window.until("return document.querySelector('dialog.settings[open] .sync-details')?.textContent.includes('desktop')");
-  await window.click(await window.css("dialog.settings[open] button[aria-label='Close settings']"));
-  await window.until("return document.querySelector('dialog.settings[open]') === null");
+  await window.until("return document.querySelector('.settings-workspace .sync-details')?.textContent.includes('desktop')");
+  await window.click(await window.css(".settings-workspace button[aria-label='Close settings']"));
+  await window.until("return document.querySelector('.settings-workspace') === null");
 
   // 2. A window edit reaches the other device.
   await openNote(window, DAILY);
@@ -260,7 +260,7 @@ try {
   assert.equal(syncLaptop().pushed, 1);
   await window.until("return document.querySelector('.sync-state')?.textContent === '1 change to review'");
   await window.click(await window.css(".sync-state"));
-  await window.until("return document.querySelector('dialog.settings[open] .sync-conflicts li') !== null");
+  await window.until("return document.querySelector('.settings-workspace .sync-conflicts li') !== null");
   await window.until("return document.querySelector('.sync-summary')?.textContent === 'Synced'");
   const copy = await window.run("return document.querySelector('.sync-conflicts .conflict-name small').textContent");
   assert.match(copy, /^Daily\/2026-12-05 \(conflict, desktop, .*\)\.md$/);
@@ -276,7 +276,7 @@ try {
   assert.ok(compared.some((line) => line.startsWith("compare-copy ") && !line.includes("tomorrow")), compared);
   await window.click(await window.button("Open the copy"));
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]", copy);
-  assert.equal(await window.run("return document.querySelector('dialog.settings[open]')"), null);
+  assert.equal(await window.run("return document.querySelector('.settings-workspace')"), null);
   // Using the copy: the note takes its exact bytes, the note's previous
   // version goes to Conflicts/Resolved/ (synced, visible), the pill
   // clears, and the laptop gets both and loses the copy.
@@ -303,7 +303,7 @@ try {
   assert.deepEqual(await readFile(join(laptop, resolved)), encode(daily));
   await assert.rejects(readFile(join(laptop, copy)));
   assert.deepEqual(await files(desktop), await files(laptop));
-  await window.run("document.querySelector('dialog.settings[open]')?.close()");
+  await window.run(`document.querySelector('.settings-workspace button[aria-label="Close settings"]')?.click()`);
 
   // 6. A file over the 1 MiB limit stays on this device and Settings → Sync says so.
   await window.click(await window.css(".sync-state"));

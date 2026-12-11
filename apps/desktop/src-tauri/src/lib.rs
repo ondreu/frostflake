@@ -2852,6 +2852,9 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         })
         .setup(|app| {
             use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                window.set_decorations(false)?;
+            }
             // Known vaults live in app config beside the vault profiles
             // (shared with MCP); tests point it elsewhere.
             let dir = match pkm_vault_fs::app_config_dir() {

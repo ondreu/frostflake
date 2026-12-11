@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
@@ -19,6 +20,8 @@ export type Settings = {
   /** An id from CANVASES, "theme" for the color scheme's own, or #RRGGBB. */
   canvas: string;
   shadows: boolean;
+  density: "comfortable" | "compact";
+  uiSize: 13 | 15 | 17;
   /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
   relativeDates: boolean;
   bodySize: 14 | 16 | 18;
@@ -47,6 +50,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
+  density: "comfortable", uiSize: 13,
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
@@ -80,10 +84,11 @@ type SettingsContext = {
   /** Opens settings, at a section when given. */
   open: (section?: string) => void;
   close: () => void;
+  shown: string | null;
 };
 
 const Context = createContext<SettingsContext>({
-  settings: DEFAULT_SETTINGS, update: () => {}, open: () => {}, close: () => {},
+  settings: DEFAULT_SETTINGS, shown: null, update: () => {}, open: () => {}, close: () => {},
 });
 
 export function useSettings() {
@@ -110,8 +115,8 @@ function useSystemDark() {
 }
 
 /** Holds the settings, applies the theme, and hosts the settings dialog. */
-export function SettingsProvider({ children, sections = [], defaults = {} }: {
-  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>;
+export function SettingsProvider({ children, sections = [], defaults = {}, workspace = false }: {
+  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>; workspace?: boolean;
 }) {
   const [settings, setSettings] = useState<Settings>(() => load(defaults));
   const [shown, setShown] = useState<string | null>(null);
@@ -122,9 +127,11 @@ export function SettingsProvider({ children, sections = [], defaults = {} }: {
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
+    root.dataset.density = settings.density === "compact" ? "compact" : "comfortable";
     for (const name of applied.current) root.style.removeProperty(name);
     const vars = themeVariables(settings, dark);
     for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+    root.style.setProperty("--type-ui", `${settings.uiSize}px`);
     applied.current = Object.keys(vars);
   }, [settings, dark]);
 
@@ -135,14 +142,15 @@ export function SettingsProvider({ children, sections = [], defaults = {} }: {
   const value = useMemo<SettingsContext>(() => ({
     settings,
     update: (change) => setSettings((current) => ({ ...current, ...change })),
-    open: (section) => setShown(section ?? "appearance"),
+    shown,
+    open: (section) => setShown(section ?? "categories"),
     close: () => setShown(null),
-  }), [settings]);
+  }), [settings, shown]);
 
   return (
     <Context.Provider value={value}>
       {children}
-      {shown && <SettingsDialog initial={shown} extra={sections} onClose={() => setShown(null)} />}
+      {shown && !workspace && <SettingsDialog key={shown} initial={shown} extra={sections} onClose={() => setShown(null)} />}
     </Context.Provider>
   );
 }
@@ -200,19 +208,49 @@ function Swatches({ label, value, options, dark, onChange }: {
   );
 }
 
-function SettingsDialog({ initial, extra, onClose }: {
-  initial: string; extra: SettingsSection[]; onClose: () => void;
-}) {
-  const { settings, update } = useSettings();
-  const [section, setSection] = useState<string>(initial);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const dark = document.documentElement.dataset.theme === "dark";
+const settingsTitle = t("settings.title", "Settings");
+const closeSettings = t("settings.close", "Close settings");
 
+type SettingsViewProps = { initial: string; extra: SettingsSection[] };
+
+function SettingsDialog({ initial, extra, onClose }: SettingsViewProps & { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal?.();
-    return () => element?.close?.();
+    const trigger = document.activeElement;
+    if (element && !element.open) element.showModal();
+    return () => {
+      element?.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
   }, []);
+  return (
+    <dialog ref={dialog} className="settings phone-settings" aria-label={settingsTitle} onClose={onClose}>
+      <SettingsContent initial={initial} extra={extra} onClose={onClose} phone />
+    </dialog>
+  );
+}
+
+export function SettingsWorkspace({ initial, extra }: SettingsViewProps) {
+  const { close } = useSettings();
+  return <section className="settings settings-workspace" aria-label={settingsTitle}>
+    <SettingsContent initial={initial === "categories" ? "appearance" : initial} extra={extra} onClose={close} />
+  </section>;
+}
+
+function SettingsContent({ initial, extra, onClose, phone = false }: SettingsViewProps & { onClose: () => void; phone?: boolean }) {
+  const { settings, update } = useSettings();
+  const dark = useDarkMode();
+  const [section, setSection] = useState(initial);
+  const categoryButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastCategory = useRef("");
+  const categories = phone && section === "categories";
+  useEffect(() => {
+    if (!phone) return;
+    if (categories) categoryButton.current?.focus();
+    else heading.current?.focus();
+  }, [categories, phone]);
 
   const sections: { id: string; name: string; icon: IconName }[] = [
     { id: "appearance", name: "Appearance", icon: "palette" },
@@ -223,23 +261,23 @@ function SettingsDialog({ initial, extra, onClose }: {
   const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
   const added = extra.find((item) => item.id === section);
   return (
-    <dialog ref={dialog} className="settings" aria-label="Settings" onClose={onClose}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="settings-box">
-        <nav className="set-nav" aria-label="Settings sections">
-          <div className="set-title">Settings</div>
+    <div className="settings-box" data-phone={phone}>
+        <nav className="set-nav" aria-label={t("settings.sections", "Settings sections")} hidden={phone && !categories}>
+          <div className="set-title">{settingsTitle}</div>
           {sections.map((item) => (
-            <button key={item.id} type="button" aria-current={section === item.id} onClick={() => setSection(item.id)}>
+            <button key={item.id} type="button" aria-current={section === item.id} ref={lastCategory.current === item.id ? categoryButton : undefined}
+              onClick={() => { lastCategory.current = item.id; setSection(item.id); }}>
               <Icon name={item.icon} />{item.name}
             </button>
           ))}
-          <span className="grow" />
-          <div className="set-foot"><span>Frostflake</span><span>Settings stay on this device</span></div>
+          {categories && <button type="button" className="set-close" onClick={onClose}>{closeSettings}</button>}
         </nav>
-        <section className="set-body">
+        <section className="set-body" hidden={categories}>
           <div className="set-head">
-            <h2>{title}</h2>
-            <button type="button" className="icobtn" aria-label="Close settings" onClick={onClose}><Icon name="x" /></button>
+            {phone && <button type="button" className="icobtn set-back" aria-label={t("settings.back", "Back to settings sections")}
+              onClick={() => setSection("categories")}><Icon name="chevron" /></button>}
+            <h2 ref={heading} tabIndex={-1}>{title}</h2>
+            <button type="button" className="icobtn" aria-label={closeSettings} onClick={onClose}><Icon name="x" /></button>
           </div>
           <div className="set-scroll">
             {added?.render()}
@@ -260,7 +298,7 @@ function SettingsDialog({ initial, extra, onClose }: {
                       label: <><span className="scheme-dots" aria-hidden="true">
                         <i style={{ background: (dark ? theme.dark : theme.light).canvas }} />
                         <i style={{ background: (dark ? theme.dark : theme.light).accent }} />
-                      </span>{theme.name}</>,
+                      </span>{theme.id === "default" ? t("settings.scheme.glacier", "Glacier") : theme.name}</>,
                     }))} />
                 </Row>
                 <Row title="Accent" hint="Buttons, links, selection, and focus follow this color.">
@@ -270,6 +308,16 @@ function SettingsDialog({ initial, extra, onClose }: {
                 <Row title="Canvas" hint="The color behind the panels; the panels are tinted from it.">
                   <Swatches label="Canvas" value={settings.canvas} options={CANVASES} dark={dark}
                     onChange={(canvas) => update({ canvas })} />
+                </Row>
+                <Row title={t("settings.density", "Density")} hint={t("settings.densityHint", "Spacing between controls and rows.")}>
+                  <Choice label={t("settings.density", "Density")} value={settings.density} onChange={(density) => update({ density })} options={[
+                    { value: "comfortable", label: t("settings.density.comfortable", "Comfortable") },
+                    { value: "compact", label: t("settings.density.compact", "Compact") },
+                  ]} />
+                </Row>
+                <Row title={t("settings.uiTextSize", "Interface text size")} hint={t("settings.uiTextSizeHint", "Text in navigation and controls.")}>
+                  <Choice label={t("settings.uiTextSize", "Interface text size")} value={settings.uiSize} onChange={(uiSize) => update({ uiSize })}
+                    options={([13, 15, 17] as const).map((value) => ({ value, label: String(value) }))} />
                 </Row>
                 <Row title="Panel shadows" hint="Lift the panels off the canvas.">
                   <Toggle label="Panel shadows" on={settings.shadows} onChange={(shadows) => update({ shadows })} />
@@ -332,7 +380,6 @@ function SettingsDialog({ initial, extra, onClose }: {
             )}
           </div>
         </section>
-      </div>
-    </dialog>
+    </div>
   );
 }

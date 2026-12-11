@@ -178,7 +178,7 @@ async function openPage(context, url, kind) {
   assert.equal(subtitle, "Browser vault");
   if (kind === "indexeddb") assert.equal(state.kind, "indexeddb");
   await page.getByRole("button", { name: "Settings" }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = page.getByRole("region", { name: "Settings" });
   await settings.getByRole("button", { name: "Vault", exact: true }).click();
   const vaultText = await settings.locator(".vault-settings-view").textContent();
   assert.match(vaultText, state.kind === "opfs" ? /Storage: OPFS\./ : /Storage: IndexedDB/);
@@ -902,18 +902,18 @@ async function scenario(kind, url, workspace) {
   // once, and is kept on the device; relative dates are an editor option.
   assert.equal(await page.locator("nav[aria-label='Vault'] [aria-label='Theme']").count(), 0);
   await page.getByRole("button", { name: "Settings" }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = page.getByRole("region", { name: "Settings" });
   await settings.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }).click();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
   await settings.getByRole("radio", { name: "Moss" }).click();
-  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--accent")), "#9BC184");
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--color-accent")), "#9BC184");
   // A color scheme sets canvas, panels, and text for the mode; a swatch then changes only the accent.
   const cssVar = (name) => page.evaluate((name) => document.documentElement.style.getPropertyValue(name), name);
   await settings.getByRole("group", { name: "Color scheme" }).getByRole("button", { name: "Catppuccin" }).click();
-  assert.deepEqual([await cssVar("--bg"), await cssVar("--panel"), await cssVar("--ink"), await cssVar("--accent")],
+  assert.deepEqual([await cssVar("--color-canvas"), await cssVar("--color-surface"), await cssVar("--color-text"), await cssVar("--color-accent")],
     ["#11111B", "#1E1E2E", "#CDD6F4", "#CBA6F7"]);
   await settings.getByRole("radio", { name: "Moss" }).click();
-  assert.deepEqual([await cssVar("--bg"), await cssVar("--accent")], ["#11111B", "#9BC184"]);
+  assert.deepEqual([await cssVar("--color-canvas"), await cssVar("--color-accent")], ["#11111B", "#9BC184"]);
   await settings.getByRole("button", { name: "Editor" }).click();
   await settings.getByRole("switch", { name: "Relative dates" }).click();
   await settings.getByRole("button", { name: "Appearance" }).click();
@@ -925,7 +925,7 @@ async function scenario(kind, url, workspace) {
     await page.evaluate(() => {
       const { mode, theme: scheme, accent, relativeDates } = JSON.parse(localStorage.getItem("pkm-settings"));
       return { mode, scheme, accent, relativeDates, theme: document.documentElement.dataset.theme,
-        bg: document.documentElement.style.getPropertyValue("--bg") };
+        bg: document.documentElement.style.getPropertyValue("--color-canvas") };
     }),
     { mode: "light", scheme: "default", accent: "frost", relativeDates: true, theme: "light", bg: "" });
 
@@ -980,7 +980,7 @@ async function scenario(kind, url, workspace) {
 
   // Settings → Sync: a toggle writes the vault config, byte for byte.
   await page.getByRole("button", { name: "Settings" }).click();
-  const syncSettings = page.getByRole("dialog", { name: "Settings" });
+  const syncSettings = page.getByRole("region", { name: "Settings" });
   await syncSettings.getByRole("button", { name: "Sync", exact: true }).click();
   const trash = syncSettings.getByRole("switch", { name: "Sync trash" });
   assert.equal(await trash.getAttribute("aria-checked"), "true", "the missing config shows the default");
@@ -1463,7 +1463,7 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   const openSync = async () => {
     await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByRole("region", { name: "Settings" });
     await dialog.getByRole("button", { name: "Sync" }).click();
     return dialog;
   };
@@ -1720,7 +1720,7 @@ async function scenario(kind, url, workspace) {
   // background is transparent here: diagrams are inline, with no card box.
   const colors = await flow.locator("svg").evaluate((svg) => {
     const box = getComputedStyle(svg.closest("figure"));
-    return { pele: box.getPropertyValue("--pele-fg").trim(), ink: box.getPropertyValue("--ink").trim(),
+    return { pele: box.getPropertyValue("--pele-fg").trim(), ink: box.getPropertyValue("--color-text").trim(),
       own: svg.style.getPropertyValue("--_bg") };
   });
   assert.equal(colors.pele, colors.ink, "Pele draws with the ink color");
@@ -2187,7 +2187,7 @@ async function scenario(kind, url, workspace) {
   // The quick switcher (Ctrl+K): accents are ignored, Enter opens the match.
   // Wait for the app to be interactive, or the keybinding can land before the
   // listener is attached after a reload.
-  const quickOpen = page.getByRole("button", { name: /Go to file/ });
+  const quickOpen = page.locator(".quick-open");
   await quickOpen.waitFor();
   await quickOpen.focus();
   await page.keyboard.press("Control+K");
@@ -2197,8 +2197,8 @@ async function scenario(kind, url, workspace) {
   await switcher.getByRole("combobox", { name: "File name" }).press("Enter");
   await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
   assert.equal(await switcher.count(), 0);
-  // The button opens it too; arrows pick, Escape closes without opening.
-  await page.getByRole("button", { name: /Go to file/ }).click();
+  // Escape closes the command palette without opening a different note.
+  await page.keyboard.press("Control+K");
   await switcher.getByRole("combobox", { name: "File name" }).fill("2026");
   await switcher.getByRole("combobox", { name: "File name" }).press("Escape");
   await switcher.waitFor({ state: "detached" });
@@ -2210,7 +2210,7 @@ async function scenario(kind, url, workspace) {
   await putExternal(page, "Archive/Zebra old.md", encode("---\ntype: Project\nstatus: active\nupdated: 2024-05-05\n---\nuniquezebra old pump\n"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await page.getByRole("button", { name: /Go to file/ }).waitFor();
+  await page.locator(".quick-open").waitFor();
   await page.keyboard.press("Control+K");
   const zebraSwitcher = page.getByRole("dialog", { name: "Go to file" });
   await zebraSwitcher.getByRole("combobox", { name: "File name" }).fill("uniquezebra");
@@ -2247,8 +2247,8 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), "Archive/Zebra old.md");
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await page.getByRole("button", { name: /Go to file/ }).waitFor();
-  // Reopen the sources note (the reload drops the open note), as before this test.
+  await page.locator(".quick-open").waitFor();
+  // Reopen the sources note (the graph opens around this note), as before this test.
   await openNote(page, "Research/Café sources.md", "preview");
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
@@ -2260,6 +2260,10 @@ async function scenario(kind, url, workspace) {
   await graphView.getByRole("button", { name: "Whole vault" }).click();
   await graphView.getByText("13 notes").waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
+  const beside = page.getByRole("region", { name: "Open beside" });
+  await beside.getByRole("heading", { name: "2026-12-05" }).waitFor();
+  assert.equal(await graphView.count(), 1, "opening a graph node preserves the graph beside the note");
+  await beside.getByRole("button", { name: "Open in workspace" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   assert.equal(await graphView.count(), 0);
   // A note whose first H1 repeats its file name (properties first, as in this
@@ -2430,7 +2434,7 @@ async function daily(kind, url) {
     // A short window: the end of the first page is below the fold, so nothing more loads until scrolling.
     await page.setViewportSize({ width: 1280, height: 480 });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Daily notes" }).click();
     assert.equal(await settings.getByLabel("Daily notes folder").inputValue(), "Daily");
     assert.equal(await settings.getByLabel("Daily note file name format").inputValue(), "YYYY-MM-DD");
@@ -2762,7 +2766,7 @@ async function objects(kind, url) {
 
     // Settings -> Objects lists the fixture's type with its folder and property count.
     await page.getByRole("button", { name: "Settings" }).click();
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Objects", exact: true }).click();
     const list = settings.getByRole("list", { name: "Object types" });
     await list.locator('li[data-type="Person"]').waitFor();
@@ -2819,7 +2823,7 @@ async function objects(kind, url) {
     await edit.getByLabel("Property 3 kind").selectOption("link");
     await edit.getByLabel("Property 3 target type").fill("Nobody");
     await edit.getByRole("button", { name: "Save type" }).click();
-    await page.waitForFunction(() => /not a declared type/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    await page.waitForFunction(() => /not a declared type/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
     assert.match(await alert.textContent(), /^This type definition is not valid: .*Nobody/s);
     assert.ok((await exportStore(page))[TYPES].equals(saved), "an unknown link target writes nothing");
 
@@ -2828,7 +2832,7 @@ async function objects(kind, url) {
     await putExternal(page, TYPES, external);
     await edit.getByLabel("Property 3 target type").fill("Person");
     await edit.getByRole("button", { name: "Save type" }).click();
-    await page.waitForFunction(() => /changed on disk/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    await page.waitForFunction(() => /changed on disk/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
     assert.match(await alert.textContent(), /^types\.json changed on disk\. Reload and try again\./);
     assert.ok((await exportStore(page))[TYPES].equals(external), "the conflicting save writes nothing");
     await alert.getByRole("button", { name: "Reload" }).click();
@@ -2852,7 +2856,7 @@ async function objects(kind, url) {
     edit = settings.getByRole("form", { name: "Edit Person" });
     await edit.getByRole("button", { name: "Remove type…" }).click();
     await settings.getByRole("alertdialog", { name: "Remove Person" }).getByRole("button", { name: "Remove type" }).click();
-    await page.waitForFunction(() => /not a declared type/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    await page.waitForFunction(() => /not a declared type/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
     assert.deepEqual((await typesOf()).types.map((type) => type.name), ["Person", "Project"]);
     await edit.getByRole("button", { name: "Cancel" }).click();
     await settings.getByRole("button", { name: "Edit Project" }).click();
@@ -2931,7 +2935,7 @@ async function objects(kind, url) {
     await dialog.waitFor({ state: "detached" });
 
     // The quick switcher offers New object… and one command per type.
-    await page.getByRole("button", { name: /Go to file/ }).click();
+    await page.keyboard.press("Control+K");
     const switcher = page.getByRole("dialog", { name: "Go to file" });
     await switcher.getByRole("combobox", { name: "File name" }).fill("new");
     assert.deepEqual(await switcher.getByRole("option").locator(".switcher-name").allTextContents().then((names) => names.slice(0, 2)),
@@ -2975,7 +2979,7 @@ async function objects(kind, url) {
     assert.equal(await bare.getByRole("group", { name: "Explorer mode" }).getByRole("button", { name: "Objects" }).count(), 1,
       "the host has object types, so the Objects segment shows even before the first type");
     await bare.getByRole("button", { name: "Settings" }).click();
-    const bareSettings = bare.getByRole("dialog", { name: "Settings" });
+    const bareSettings = bare.getByRole("region", { name: "Settings" });
     await bareSettings.getByRole("button", { name: "Objects", exact: true }).click();
     await bareSettings.getByText("No object types yet").waitFor();
     await bareSettings.getByRole("button", { name: "Add a type" }).click();
