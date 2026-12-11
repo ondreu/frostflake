@@ -303,7 +303,7 @@ const SEQ_ARROWS: &[&str] = &[
     "-->>", "--+", "--)", "--x", "-->", "->>", "->", "-+", "-)", "-x",
 ];
 
-fn parse_note_line(text: &str, at: usize, after: &str) -> Option<SeqLine> {
+fn parse_note_line(text: &str, _at: usize, after: &str) -> Option<SeqLine> {
     let after = after.trim_start();
     let (position, rest_at) = if let Some(r) = keyword_of(after, "right") {
         ("right", text.len() - r.len())

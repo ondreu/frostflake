@@ -37,7 +37,6 @@ impl EditError {
 /// those of `docs/mermaid-editor.md`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-#[cfg_attr(feature = "schemars", derive(specta::Type))]
 pub enum Operation {
     // Flowchart
     AddNode {
@@ -761,20 +760,14 @@ impl<'a> Working<'a> {
                 }
                 let at = self.last_message_or_block_line();
                 let indent = self.indent_at(self.header_index().unwrap_or(0));
-                let body = match text.as_deref() {
+                let line = match text.as_deref() {
                     Some(text) if !text.is_empty() => {
-                        format!(":{} {}", from_text(from), text)
+                        format!("{indent}{}{arrow}{}: {text}", seq::write_id(from), seq::write_id(to))
                     }
-                    _ => format!(":{}", from_text(from)),
+                    _ => format!("{indent}{}{arrow}{}", seq::write_id(from), seq::write_id(to)),
                 };
-                let line = format!(
-                    "{indent}{}{arrow}{}{body}",
-                    seq::write_id(from),
-                    seq::write_id(to),
-                    ""
-                );
                 let _ = at;
-                self.insert_line(self.last_content_line() + 1, line.trim_end().to_owned());
+                self.insert_line(self.last_content_line() + 1, line);
                 Ok(())
             }
             Operation::EditMessage { index, text, arrow, from, to } => {
@@ -1093,8 +1086,8 @@ impl<'a> Working<'a> {
         new_id: Option<&str>,
     ) -> Result<(), EditError> {
         let mut changed = false;
-        for (index, line) in self.lines.iter().enumerate() {
-            let text = line.clone();
+        for index in 0..self.lines.len() {
+            let text = self.lines[index].clone();
             match seq::parse_seq_line(&text) {
                 SeqLine::Participant(occ) | SeqLine::Create(occ) if occ.id == id => {
                     let mut span_edits: Vec<((usize, usize), String)> = Vec::new();
@@ -1268,8 +1261,8 @@ impl<'a> Working<'a> {
     }
 
     fn rewrite_node_ids(&mut self, from: &str, to: &str) {
-        for (index, line) in self.lines.iter().enumerate() {
-            let text = line.clone();
+        for index in 0..self.lines.len() {
+            let text = self.lines[index].clone();
             match flow::parse_flow_line(&text) {
                 FlowLine::Node(occ) if occ.id == from => {
                     let mut new_text = text.clone();
