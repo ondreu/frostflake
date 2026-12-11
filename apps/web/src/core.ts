@@ -14,6 +14,7 @@ type Exports = {
   ): number;
   pkm_plan_transaction(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_new_note(ptr: number, len: number): number;
+  pkm_plan_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
   pkm_profile_presets(): number;
   pkm_blocks(ptr: number, len: number): number;
@@ -91,6 +92,18 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
+/** A note rendered from a vault template (T5): its path and source. */
+export type TemplateNote = { path: string; source: string };
+
+/** What `planNote` asks for: the title, folder, body, the template text, and the caller's local time. */
+export type TemplateNoteRequest = {
+  title: string;
+  folder?: string | null;
+  body?: string;
+  template: string;
+  now: NewNoteRequest["now"];
+};
+
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
 import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
 
@@ -117,6 +130,8 @@ export type Core = {
   /** The sorted, non-overlapping byte patches for an editor transaction; throws `{code}`. */
   planTransaction(source: string, steps: Step[]): Patch[];
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
+  /** Renders one vault template into a plain note; throws `{code, message}`. */
+  planNote(request: TemplateNoteRequest): TemplateNote;
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
   /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
   presets(): { presets: PresetChoice[]; max: number };
@@ -380,6 +395,16 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result())) as { patches?: Patch[]; error?: string };
       if (output.error !== undefined) throw { code: output.error };
       return output.patches ?? [];
+    },
+    planNote(request) {
+      const input = new TextEncoder().encode(JSON.stringify({
+        title: request.title, folder: request.folder ?? null, body: request.body ?? "",
+        template: request.template, now: request.now,
+      }));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_plan_note(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result())) as TemplateNote | NoteTypeError;
+      if (status !== 0) throw output as NoteTypeError;
+      return output as TemplateNote;
     },
     newNote(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));

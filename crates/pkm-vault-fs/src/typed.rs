@@ -290,7 +290,7 @@ impl Vault {
     /// safe file name exactly as a typed create makes it). A missing
     /// template is `template_missing`; a missing folder is
     /// `template_folder_missing`, as daily notes refuse them.
-    fn plan_note_from_template(
+    pub fn plan_note_from_template(
         &self,
         title: &str,
         folder: Option<&str>,

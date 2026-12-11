@@ -574,6 +574,201 @@ async fn create_object(
     result
 }
 
+/// What `create_note` takes (T5): the title, an optional vault folder, an
+/// optional body, and an optional template note path.
+#[derive(serde::Deserialize)]
+struct CreateNoteRequest {
+    title: String,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    template_path: Option<String>,
+}
+
+/// Creates one plain note through the shared core (the same planner and
+/// bytes as MCP `create_note`), and reports its path. A second create of
+/// the same note is `exists`.
+#[tauri::command]
+async fn create_note(
+    session: tauri::State<'_, Session>,
+    request: CreateNoteRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let now = pkm_vault_fs::resolve_now(None, None)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .create_note(
+                &request.title,
+                request.folder.as_deref(),
+                &request.body,
+                request.template_path.as_deref(),
+                &now,
+            )
+            .map(|receipt| serde_json::json!({"path": receipt.path}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `import_attachment` takes (T5b): the file's exact bytes as base64
+/// (raw IPC is unavailable on Android), its plain name, an optional
+/// explicit vault folder, and the note the file goes into when imported
+/// inside one.
+#[derive(serde::Deserialize)]
+struct ImportAttachmentRequest {
+    name: String,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    note_path: Option<String>,
+    bytes_base64: String,
+}
+
+fn decode_base64(text: &str) -> Result<Vec<u8>, CommandError> {
+    fn value(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let invalid = || CommandError::Failed {
+        code: "invalid_attachment_name",
+        message: "The file bytes could not be read.".into(),
+    };
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut nbits = 0u32;
+    for &byte in bytes {
+        if byte == b'=' {
+            break;
+        }
+        let v = value(byte).ok_or_else(invalid)? as u32;
+        acc = (acc << 6) | v;
+        nbits += 6;
+        if nbits >= 8 {
+            nbits -= 8;
+            out.push((acc >> nbits) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn import_attachment(
+    session: tauri::State<'_, Session>,
+    request: ImportAttachmentRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let data = decode_base64(&request.bytes_base64)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .import_attachment(
+                &data,
+                &request.name,
+                request.folder.as_deref(),
+                request.note_path.as_deref(),
+            )
+            .map(|receipt| serde_json::json!({"path": receipt.path, "embed": receipt.embed}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `import_paths` takes: absolute system paths from a Tauri drag and
+/// drop, an optional explicit vault folder, and the note the drop lands in.
+#[derive(serde::Deserialize)]
+struct ImportPathsRequest {
+    paths: Vec<String>,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    note_path: Option<String>,
+}
+
+/// Imports files given by absolute system path (desktop drag and drop): each
+/// file's bytes are read natively without following a symbolic link, its
+/// base name must be a plain attachment name, and the core picks the folder
+/// and unique name. Refused while read-only; a file over 64 MiB is
+/// `too_large`.
+#[tauri::command]
+async fn import_paths(
+    session: tauri::State<'_, Session>,
+    request: ImportPathsRequest,
+) -> Result<Vec<pkm_vault_fs::AttachmentReceipt>, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let mut receipts = Vec::with_capacity(request.paths.len());
+        for path in &request.paths {
+            let absolute = std::path::PathBuf::from(path);
+            let name = absolute
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| CommandError::Failed {
+                    code: "invalid_attachment_name",
+                    message: "The dropped file has no usable name.".into(),
+                })?
+                .to_owned();
+            // Never follow a symlink out of the drop: metadata must say a
+            // regular file and be reached without links.
+            let metadata = std::fs::symlink_metadata(&absolute).map_err(|error| {
+                CommandError::Failed {
+                    code: "invalid_attachment_name",
+                    message: format!("The dropped file {name} could not be read: {error}"),
+                }
+            })?;
+            if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+                return Err(CommandError::Failed {
+                    code: "invalid_attachment_name",
+                    message: format!("The dropped file {name} is not a regular file."),
+                });
+            }
+            if metadata.len() > 64 * 1024 * 1024 {
+                return Err(CommandError::Failed {
+                    code: "too_large",
+                    message: format!("The file {name} is {} bytes, more than the {}-byte limit.", metadata.len(), 64 * 1024 * 1024),
+                });
+            }
+            let data = std::fs::read(&absolute).map_err(|error| CommandError::Failed {
+                code: "invalid_attachment_name",
+                message: format!("The dropped file {name} could not be read: {error}"),
+            })?;
+            let receipt = vault.import_attachment_limited(
+                &data,
+                &name,
+                request.folder.as_deref(),
+                request.note_path.as_deref(),
+                64 * 1024 * 1024,
+            )?;
+            receipts.push(receipt);
+        }
+        Ok(receipts)
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// The create result, with the base status the docs name: `created`,
 /// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
 /// `modified`), or `failed` with the message.
@@ -2355,6 +2550,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         object_types_file,
         save_object_types,
         create_object,
+        create_note,
+        import_attachment,
+        import_paths,
         note_blocks,
         note_comments,
         plan_comment_add,
