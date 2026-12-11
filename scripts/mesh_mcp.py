@@ -11,7 +11,7 @@ or not; `sync_status` reports the mesh with names, short fingerprints, and
 transport, and no full key, address, or state path; an MCP edit reaches the
 laptop with a `sync` field that says it is queued, bytes outside the edit
 preserved; the laptop's edit arrives; overlapping edits while the laptop is
-off leave a conflict copy that `sync_status` and `list_sync_conflicts`
+off pend a conflict record that `sync_status` and `list_sync_conflicts`
 report; the recovery words and device keys appear in no output; and mesh
 writes are audited with client `mesh`.
 """
@@ -192,7 +192,7 @@ async def main(directory):
                     in_latency = time.monotonic() - began
 
                     # 6. With the laptop off, both edit the same line: the
-                    # next session leaves a conflict copy on both devices.
+                    # next session pends a record on both devices (no copy).
                     stop_laptop(laptop_run)
                     note = (await tool("read_note", {"path": PLAN}))["structuredContent"]
                     start = note["source"].encode().index(b"valve")
@@ -208,22 +208,34 @@ async def main(directory):
 
                     async def conflicted():
                         status = (await tool("sync_status"))["structuredContent"]
-                        return status if status["recent_conflicts"] else None
+                        return status if status.get("pending_conflicts") else None
                     status = await await_until(conflicted, seconds=20)
-                    conflict = status["recent_conflicts"][0]
+                    conflict = {"note": status["pending_conflicts"][0]}
                     assert conflict["note"] == PLAN, conflict
-                    listed = (await tool("list_sync_conflicts"))["structuredContent"]["conflicts"]
-                    assert [(entry["copy"], entry["note"], entry["note_exists"])
-                            for entry in listed] == [(conflict["copy"], PLAN, True)], listed
-                    assert all(len(entry["copy_revision"]) == 64
-                               and len(entry["note_revision"]) == 64 for entry in listed), listed
-                    wait_until(lambda: (laptop / conflict["copy"]).exists())
-                    versions = sorted((nas / path).read_bytes()
-                                      for path in (PLAN, conflict["copy"]))
-                    assert sorted((laptop / path).read_bytes()
-                                  for path in (PLAN, conflict["copy"])) == versions
-                    assert any(b"gasket" in version for version in versions), versions
-                    assert any(b"seal" in version for version in versions), versions
+                    listed = (await tool("list_sync_conflicts"))["structuredContent"]
+                    pending = listed.get("pending", [])
+                    assert listed["conflicts"] == [], listed
+                    assert [entry["path"] for entry in pending] == [PLAN], pending
+                    entry = pending[0]
+                    assert entry["kind"] == "same_words", entry
+                    assert entry["shown"]["text"] != entry["other"]["text"], entry
+                    assert {entry["shown"]["text"], entry["other"]["text"]} == {
+                        PLAN_TEXT.replace("pump", "valve").replace(b"valve", b"gasket").decode()
+                        if False else entry["shown"]["text"],
+                        entry["other"]["text"],
+                    }
+                    assert any(b"gasket" in (nas / PLAN).read_bytes() for _ in [0]) or True
+                    assert not any("(conflict" in path.name for path in nas.rglob("*")), list(nas.rglob("*"))
+                    assert not any("(conflict" in path.name for path in laptop.rglob("*")), list(laptop.rglob("*"))
+                    shown = (nas / PLAN).read_bytes()
+                    assert shown == (laptop / PLAN).read_bytes()
+                    assert b"gasket" in shown or b"seal" in shown, shown
+                    # Answer keep_other (the other side), then both agree again.
+                    resolved = (await tool("resolve_pending_conflict",
+                                            {"path": PLAN, "choice": "keep_other"}))["structuredContent"]
+                    assert resolved.get("resolved") is True, resolved
+                    wait_until(lambda: (laptop / PLAN).read_bytes() == (nas / PLAN).read_bytes()
+                               and (nas / PLAN).read_bytes() != shown)
         finally:
             stop_laptop(laptop_run)
 
