@@ -527,7 +527,7 @@ async fn save_object_types(
     })
     .await;
     if result.is_ok() {
-        open.wrote();
+        session.wrote();
     }
     result
 }
@@ -1197,7 +1197,7 @@ async fn resolve_pending(
     })
     .await;
     if result.is_ok() {
-        session.wrote();
+        open.wrote();
     }
     result
 }
