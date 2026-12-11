@@ -65,9 +65,14 @@ fn create_note_at_root_matches_mcp_bytes() {
 fn create_note_in_folder_creates_the_folder() {
     let f = fixture(None);
     let vault = open(&f);
-    let receipt = vault.create_note("Deep note", Some("Research/Deep"), "", None, NOW).unwrap();
+    let receipt = vault
+        .create_note("Deep note", Some("Research/Deep"), "", None, NOW)
+        .unwrap();
     assert_eq!(receipt.path, "Research/Deep/Deep note.md");
-    assert_eq!(read(f.root.path(), &receipt.path), b"# Deep note\n".to_vec());
+    assert_eq!(
+        read(f.root.path(), &receipt.path),
+        b"# Deep note\n".to_vec()
+    );
 }
 
 #[test]
@@ -117,12 +122,18 @@ fn import_uses_the_default_folder_and_unique_names() {
     let f = fixture(None);
     let vault = open(&f);
     let png = b"\x89PNG synthetic image bytes";
-    let first = vault.import_attachment(png, "pixel.png", None, None).unwrap();
+    let first = vault
+        .import_attachment(png, "pixel.png", None, None)
+        .unwrap();
     assert_eq!(first.path, "Attachments/pixel.png");
     assert_eq!(first.embed, "![[Attachments/pixel.png]]");
-    let second = vault.import_attachment(png, "pixel.png", None, None).unwrap();
+    let second = vault
+        .import_attachment(png, "pixel.png", None, None)
+        .unwrap();
     assert_eq!(second.path, "Attachments/pixel 1.png");
-    let third = vault.import_attachment(png, "pixel.png", None, None).unwrap();
+    let third = vault
+        .import_attachment(png, "pixel.png", None, None)
+        .unwrap();
     assert_eq!(third.path, "Attachments/pixel 2.png");
     // No import ever overwrites: every file holds the exact bytes.
     for path in [&first.path, &second.path, &third.path] {
@@ -134,7 +145,14 @@ fn import_uses_the_default_folder_and_unique_names() {
 fn import_refuses_traversal_and_separators() {
     let f = fixture(None);
     let vault = open(&f);
-    for name in ["../evil.png", "a/b.png", "a\\b.png", "..", ".hidden.png", ""] {
+    for name in [
+        "../evil.png",
+        "a/b.png",
+        "a\\b.png",
+        "..",
+        ".hidden.png",
+        "",
+    ] {
         let err = vault.import_attachment(b"x", name, None, None).unwrap_err();
         assert_eq!(code(&err), "invalid_attachment_name", "name {name:?}");
     }
@@ -146,7 +164,9 @@ fn import_follows_obsidian_attachment_folder() {
     // "/" puts the file at the vault root.
     let f = fixture(Some("{\"attachmentFolderPath\": \"/\"}"));
     let vault = open(&f);
-    let got = vault.import_attachment(b"root bytes", "root.png", None, None).unwrap();
+    let got = vault
+        .import_attachment(b"root bytes", "root.png", None, None)
+        .unwrap();
     assert_eq!(got.path, "root.png");
 
     // "./" puts it beside the note.
@@ -174,7 +194,9 @@ fn import_obsidian_subfolder_and_named_folder() {
     // A named folder is vault-relative.
     let f = fixture(Some("{\"attachmentFolderPath\": \"Assets\"}"));
     let vault = open(&f);
-    let got = vault.import_attachment(b"named", "img.png", None, None).unwrap();
+    let got = vault
+        .import_attachment(b"named", "img.png", None, None)
+        .unwrap();
     assert_eq!(got.path, "Assets/img.png");
 }
 

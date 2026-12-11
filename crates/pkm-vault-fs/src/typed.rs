@@ -199,42 +199,45 @@ impl Vault {
         now: &str,
     ) -> Result<crate::NoteReceipt, VaultError> {
         let now = resolve_now(Some(now), None)?;
-        let planned =
-            if let Some(template) = template_path {
-                self.plan_note_from_template(title, folder, body, template, &now)?
-            } else {
-                let note = self.plan_note("note", "Note", title, &empty_metadata(), Some(body), &now)?;
-                let path = match folder {
-                    Some(folder) => {
-                        let folder = validated_note_folder(folder)?;
-                        let name = note
-                            .path
-                            .rsplit('/')
-                            .next()
-                            .ok_or(VaultError::InvalidNotePath)?;
-                        if folder.is_empty() {
-                            name.to_owned()
-                        } else {
-                            format!("{folder}/{name}")
-                        }
+        let planned = if let Some(template) = template_path {
+            self.plan_note_from_template(title, folder, body, template, &now)?
+        } else {
+            let note =
+                self.plan_note("note", "Note", title, &empty_metadata(), Some(body), &now)?;
+            let path = match folder {
+                Some(folder) => {
+                    let folder = validated_note_folder(folder)?;
+                    let name = note
+                        .path
+                        .rsplit('/')
+                        .next()
+                        .ok_or(VaultError::InvalidNotePath)?;
+                    if folder.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{folder}/{name}")
                     }
-                    None => note.path.clone(),
-                };
-                if !note.missing_required.is_empty() {
-                    // The plain Note type declares nothing required; a
-                    // configured profile's Note may. MCP refuses the same
-                    // way (missing_required), never half-creates.
-                    return Err(type_error(
-                        "note",
-                        "missing_required",
-                        format!("the Note type requires {}", note.missing_required.join(", ")),
-                    ));
                 }
-                crate::NotePlan {
-                    path,
-                    source: note.source,
-                }
+                None => note.path.clone(),
             };
+            if !note.missing_required.is_empty() {
+                // The plain Note type declares nothing required; a
+                // configured profile's Note may. MCP refuses the same
+                // way (missing_required), never half-creates.
+                return Err(type_error(
+                    "note",
+                    "missing_required",
+                    format!(
+                        "the Note type requires {}",
+                        note.missing_required.join(", ")
+                    ),
+                ));
+            }
+            crate::NotePlan {
+                path,
+                source: note.source,
+            }
+        };
         // A fresh batch id per call: a resend of MCP's create_note replays
         // its journal, but this host create is a new user action — a second
         // one must refuse `exists`, never silently succeed.
@@ -261,13 +264,21 @@ impl Vault {
             time_zone: None,
         };
         let result = self.apply_batch_with_fingerprint(request, &stamp)?;
-        let item = result.items.into_iter().next().ok_or(VaultError::InvalidBatch)?;
+        let item = result
+            .items
+            .into_iter()
+            .next()
+            .ok_or(VaultError::InvalidBatch)?;
         match item.outcome {
             BatchOutcome::Applied { revision, .. } => Ok(crate::NoteReceipt {
                 path: planned.path,
                 revision,
             }),
-            BatchOutcome::Rejected { reason, related_path, .. } => {
+            BatchOutcome::Rejected {
+                reason,
+                related_path,
+                ..
+            } => {
                 let code: &'static str = if reason == "equivalent_exists"
                     && related_path.as_deref() == Some(planned.path.as_str())
                 {
@@ -284,7 +295,11 @@ impl Vault {
                         _ => "not_created",
                     }
                 };
-                Err(type_error("note", code, format!("the note was not created: {reason}")))
+                Err(type_error(
+                    "note",
+                    code,
+                    format!("the note was not created: {reason}"),
+                ))
             }
             BatchOutcome::Skipped { reason, .. } => Err(type_error(
                 "note",
@@ -381,9 +396,10 @@ fn validated_note_folder(folder: &str) -> Result<String, VaultError> {
     if folder.is_empty() {
         return Ok(String::new());
     }
-    if folder.split('/').any(|seg| {
-        seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.')
-    }) {
+    if folder
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+    {
         return Err(type_error(
             "note",
             "unsafe_path",

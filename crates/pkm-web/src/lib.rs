@@ -182,7 +182,11 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
             );
         }
     };
-    let title = request.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = request
+        .title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let name = pkm_profile::file_name_part(&title);
     if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
         return (
@@ -198,9 +202,9 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
         Some(folder) => {
             let folder = folder.trim_matches('/');
             if folder.is_empty()
-                || folder.split('/').any(|seg| {
-                    seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.')
-                })
+                || folder
+                    .split('/')
+                    .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
                 || pkm_core::portable::check_relative_path(folder).is_err()
             {
                 return (
@@ -224,8 +228,7 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
         Err(error) => {
             return (
                 status::NOTE_ERROR,
-                serde_json::json!({"code": error.code(), "message": error.to_string()})
-                    .to_string(),
+                serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
             );
         }
     };

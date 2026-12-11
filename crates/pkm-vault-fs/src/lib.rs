@@ -64,6 +64,7 @@ pub use app_vaults::{
     batch_state_dir, open_app_vault, remove_vault, vault_location, vault_name, vault_path,
     vaults_root,
 };
+pub use attachments::AttachmentReceipt;
 pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };
@@ -74,7 +75,6 @@ pub use batch::{
 pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
-pub use attachments::AttachmentReceipt;
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};

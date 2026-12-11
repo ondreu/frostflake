@@ -729,12 +729,11 @@ async fn import_paths(
                 .to_owned();
             // Never follow a symlink out of the drop: metadata must say a
             // regular file and be reached without links.
-            let metadata = std::fs::symlink_metadata(&absolute).map_err(|error| {
-                CommandError::Failed {
+            let metadata =
+                std::fs::symlink_metadata(&absolute).map_err(|error| CommandError::Failed {
                     code: "invalid_attachment_name",
                     message: format!("The dropped file {name} could not be read: {error}"),
-                }
-            })?;
+                })?;
             if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
                 return Err(CommandError::Failed {
                     code: "invalid_attachment_name",
@@ -744,7 +743,11 @@ async fn import_paths(
             if metadata.len() > 64 * 1024 * 1024 {
                 return Err(CommandError::Failed {
                     code: "too_large",
-                    message: format!("The file {name} is {} bytes, more than the {}-byte limit.", metadata.len(), 64 * 1024 * 1024),
+                    message: format!(
+                        "The file {name} is {} bytes, more than the {}-byte limit.",
+                        metadata.len(),
+                        64 * 1024 * 1024
+                    ),
                 });
             }
             let data = std::fs::read(&absolute).map_err(|error| CommandError::Failed {
@@ -2735,7 +2738,8 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             // `pkm-file-drop` event; the webview then decides note vs.
             // explorer from what is under the cursor and imports through
             // `import_paths`, which reads the bytes natively.
-            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) = event
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
+                event
             {
                 use tauri::Emitter;
                 let factor = window.scale_factor().unwrap_or(1.0);

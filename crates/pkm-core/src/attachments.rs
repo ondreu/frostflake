@@ -69,8 +69,7 @@ pub fn obsidian_attachment_folder(app_json: &str) -> Result<Option<String>, Atta
     if named.split('/').any(|seg| seg.starts_with('.')) {
         return Err(AttachmentError::InvalidName);
     }
-    crate::portable::check_relative_path(named)
-        .map_err(|_| AttachmentError::InvalidName)?;
+    crate::portable::check_relative_path(named).map_err(|_| AttachmentError::InvalidName)?;
     Ok(Some(named.to_owned()))
 }
 
@@ -283,13 +282,19 @@ mod tests {
 
     #[test]
     fn folders_resolve_against_the_note() {
-        assert_eq!(attachment_folder(None, Some("./"), Some("Research/N.md")).unwrap(), "Research");
+        assert_eq!(
+            attachment_folder(None, Some("./"), Some("Research/N.md")).unwrap(),
+            "Research"
+        );
         assert_eq!(attachment_folder(None, Some("./"), None).unwrap(), "");
         assert_eq!(
             attachment_folder(None, Some("./sub"), Some("Research/N.md")).unwrap(),
             "Research/sub"
         );
-        assert_eq!(attachment_folder(None, Some("/"), Some("Research/N.md")).unwrap(), "");
+        assert_eq!(
+            attachment_folder(None, Some("/"), Some("Research/N.md")).unwrap(),
+            ""
+        );
         assert_eq!(attachment_folder(None, None, None).unwrap(), "Attachments");
         assert_eq!(
             attachment_folder(Some("Research"), Some("Assets"), Some("N.md")).unwrap(),
@@ -300,15 +305,35 @@ mod tests {
     #[test]
     fn unique_names_never_collide() {
         let taken = vec!["pixel.png".to_owned(), "pixel 1.png".to_owned()];
-        assert_eq!(unique_attachment_path("Attachments", "pixel.png", &taken), "Attachments/pixel 2.png");
-        assert_eq!(unique_attachment_path("", "pixel.png", &taken), "pixel 2.png");
-        assert_eq!(unique_attachment_path("A", "README", &["README".to_owned()]), "A/README 1");
+        assert_eq!(
+            unique_attachment_path("Attachments", "pixel.png", &taken),
+            "Attachments/pixel 2.png"
+        );
+        assert_eq!(
+            unique_attachment_path("", "pixel.png", &taken),
+            "pixel 2.png"
+        );
+        assert_eq!(
+            unique_attachment_path("A", "README", &["README".to_owned()]),
+            "A/README 1"
+        );
     }
 
     #[test]
     fn names_are_refused() {
-        for name in ["../evil.png", "a/b.png", "a\\b.png", "", ".hidden.png", ".."] {
-            assert_eq!(check_attachment_name(name).unwrap_err(), AttachmentError::InvalidName, "{name:?}");
+        for name in [
+            "../evil.png",
+            "a/b.png",
+            "a\\b.png",
+            "",
+            ".hidden.png",
+            "..",
+        ] {
+            assert_eq!(
+                check_attachment_name(name).unwrap_err(),
+                AttachmentError::InvalidName,
+                "{name:?}"
+            );
         }
         assert!(check_attachment_name("my file (1).png").is_ok());
     }
@@ -316,12 +341,25 @@ mod tests {
     #[test]
     fn embeds_follow_kind() {
         assert_eq!(
-            attachment_embed("Attachments/a.png", &FileKind::Image { mime: "image/png".into() }),
+            attachment_embed(
+                "Attachments/a.png",
+                &FileKind::Image {
+                    mime: "image/png".into()
+                }
+            ),
             "![[Attachments/a.png]]"
         );
-        assert_eq!(attachment_embed("Attachments/a.pdf", &FileKind::Pdf), "![[Attachments/a.pdf]]");
         assert_eq!(
-            attachment_embed("Attachments/a.zip", &FileKind::Other { mime: "application/zip".into() }),
+            attachment_embed("Attachments/a.pdf", &FileKind::Pdf),
+            "![[Attachments/a.pdf]]"
+        );
+        assert_eq!(
+            attachment_embed(
+                "Attachments/a.zip",
+                &FileKind::Other {
+                    mime: "application/zip".into()
+                }
+            ),
             "[[Attachments/a.zip]]"
         );
     }

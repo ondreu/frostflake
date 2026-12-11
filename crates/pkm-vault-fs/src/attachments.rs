@@ -11,7 +11,6 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use pkm_core::file_kind::{FileKind, SNIFF_LEN, classify};
 
-
 use crate::{Vault, VaultError};
 
 /// The receipt of an attachment import: where the file landed and the
@@ -187,9 +186,8 @@ impl Vault {
         note_path: Option<&str>,
         limit: u64,
     ) -> Result<AttachmentReceipt, VaultError> {
-        pkm_core::attachments::check_attachment_name(name).map_err(|error| {
-            attachment_error(error.code(), error.to_string())
-        })?;
+        pkm_core::attachments::check_attachment_name(name)
+            .map_err(|error| attachment_error(error.code(), error.to_string()))?;
         if bytes.len() as u64 > limit {
             let error = pkm_core::attachments::AttachmentError::TooLarge {
                 size: bytes.len() as u64,
@@ -292,22 +290,19 @@ impl Vault {
                 let mut staged = crate::staging::StagedFile::new_named(&directory)?;
                 staged.write_all(bytes)?;
                 crate::durable::sync_file(staged.as_file(), "created_file")?;
-                staged
-                    .commit_new(name)
-                    .map_err(|error| {
-                        use std::io::ErrorKind;
-                        if error.kind() == ErrorKind::AlreadyExists {
-                            attachment_error("exists", "the file already exists")
-                        } else {
-                            VaultError::from(error)
-                        }
-                    })?;
+                staged.commit_new(name).map_err(|error| {
+                    use std::io::ErrorKind;
+                    if error.kind() == ErrorKind::AlreadyExists {
+                        attachment_error("exists", "the file already exists")
+                    } else {
+                        VaultError::from(error)
+                    }
+                })?;
                 crate::durable::sync_directory_after(&directory, "created_directory")?;
                 Ok(())
             },
             |_| None,
-        )
-        ;
+        );
         drop(guard);
         result
     }
