@@ -14,14 +14,14 @@
 
 use std::ops::Range;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::blocks::{Block, BlockKind, blocks, unit_hash};
 use crate::transaction::Step;
 
 /// One block a host asks about: its exact byte range and content hash, the
 /// way the editor already identifies a unit. A stale id is refused.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BlockId {
     pub start: usize,
@@ -41,7 +41,7 @@ impl BlockId {
 }
 
 /// What a block becomes. Heading levels are 1..=6.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockKindTarget {
     Heading(u8),
@@ -97,7 +97,7 @@ impl std::fmt::Display for BlockPlanError {
 impl std::error::Error for BlockPlanError {}
 
 /// Where a move lands: before the unit with this id, or at the end.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, untagged)]
 pub enum MoveTarget {
     /// Before `before_id`. JSON: the id object itself.
@@ -712,26 +712,14 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
     };
     match result {
         Ok(steps) => {
-            let mut out = String::from("{\"steps\":[");
-            for (i, step) in steps.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                // Manual field writes: avoids a second serde shape for the
-                // same Step[] transaction.rs already serializes.
-                out.push_str("{\"unitHash\":");
-                push_json_string(&mut out, &step.unit_hash);
-                out.push_str(&format!(
-                    ",\"startUtf16\":{},\"endUtf16\":{},\"text\":",
-                    step.start_utf16, step.end_utf16
-                ));
-                push_json_string(&mut out, &step.text);
-                out.push('}');
+            #[derive(Serialize)]
+            struct Answer<'a> {
+                steps: &'a [Step],
             }
-            out.push_str("]}");
-            out
+            serde_json::to_string(&Answer { steps: &steps })
+                .unwrap_or_else(|_| "{\"error\":\"invalid_request\"}".to_owned())
         }
-        Err(error) => error_json(error),
+        Err(error) => format!("{{\"error\":\"{}\"}}", error.as_str()),
     }
 }
 
