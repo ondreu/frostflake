@@ -439,18 +439,40 @@ async function pendingStructureLoss(page) {
       `${c.name}: nothing typed may be reported lost`);
     report.pendingLoss.push({ case: c.name, bytes: c.expected });
   }
-  // Empty document: one empty paragraph with the caret, typing saves.
-  const EMPTY = "Data/Empty pending.md";
-  await putExternal(page, EMPTY, encode(""));
+  // A newly created note, typed into at once: the first keystroke must land.
+  // Bodyless createNote writes "# <title>\n" (no trailing blank line): typing
+  // into the pending paragraph below the heading appends after it, so the
+  // saved bytes are the heading, a blank line, and the typed line.
+  const created = await page.evaluate(async () =>
+    window.pkmSpike.host.createNote({ title: "Fresh empty note" }).then((note) => note.path));
+  assert.equal(created, "Fresh empty note.md", "created note path");
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await openNote(page, EMPTY, "preview");
-  await page.keyboard.type("first line");
+  await openNote(page, created, "preview");
+  await page.keyboard.type("fresh first line");
   await page.keyboard.press("Escape");
-  await waitForBytes(page, EMPTY, encode("first line\n"));
+  await waitForBytes(page, created, encode("# Fresh empty note\n\nfresh first line\n"));
   assert.equal(await page.getByText("Your text was not saved:").count(), 0,
-    "empty: nothing typed may be reported lost");
-  report.pendingLoss.push({ case: "empty-document", bytes: "first line\n" });
+    "created-empty: nothing typed may be reported lost");
+  report.pendingLoss.push({ case: "created-empty", bytes: "# Fresh empty note\n\nfresh first line\n", iterations: 1 });
+
+  // Empty document: one empty paragraph with the caret, typing saves. No wait
+  // and no click between open and typing, twenty times: a keystroke that
+  // arrives before the pending paragraph has focus must never be dropped
+  // (CI run 48896262800 lost the "f" here exactly once).
+  const EMPTY = "Data/Empty pending.md";
+  for (let attempt = 1; attempt <= 20; attempt += 1) {
+    await putExternal(page, EMPTY, encode(""));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, EMPTY, "preview");
+    await page.keyboard.type("first line");
+    await page.keyboard.press("Escape");
+    await waitForBytes(page, EMPTY, encode("first line\n"));
+    assert.equal(await page.getByText("Your text was not saved:").count(), 0,
+      `empty attempt ${attempt}: nothing typed may be reported lost`);
+  }
+  report.pendingLoss.push({ case: "empty-document", bytes: "first line\n", iterations: 20 });
 }
 
 // Slash menu: the query is replaced by exactly the item's Markdown through the

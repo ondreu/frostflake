@@ -616,6 +616,30 @@ try {
     indexeddb: typeof indexedDB !== "undefined",
   }`);
 
+  // An empty note opened and typed into at once: the first keystroke must
+  // land (the deferred empty-caret focus dropped it on web, run 48896262800;
+  // the desktop host shares the same RichEditor). No click, no wait for
+  // focus: open through the switcher, wait only for the loaded status, type.
+  {
+    const EMPTY_NOTE = "Data/Empty desktop.md";
+    await mkdir(join(vault, "Data"), { recursive: true });
+    await writeFile(join(vault, EMPTY_NOTE), encode(""));
+    await window.goTo(EMPTY_NOTE);
+    await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+    const emptyField = await window.css(".preview .ProseMirror");
+    await window.type(emptyField, "desktop first line");
+    await window.type(emptyField, ESCAPE);
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      if ((await readFile(join(vault, EMPTY_NOTE), "utf8")) === "desktop first line\n") break;
+      if (Date.now() >= deadline) {
+        throw new Error(`${EMPTY_NOTE} has ${JSON.stringify(await readFile(join(vault, EMPTY_NOTE), "utf8"))}, wanted "desktop first line\\n"`);
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    await window.until("return !document.body.innerText.includes('Your text was not saved:')");
+    await rm(join(vault, "Data", "Empty desktop.md"));
+  }
   const finalFiles = await files(vault);
   assert.deepEqual(Object.keys(finalFiles).sort(), Object.keys(original).sort());
 
