@@ -141,7 +141,9 @@ fn create_note_refuses_a_second_create_that_sanitizes_to_the_same_name() {
         assert_eq!(err.code(), "exists", "title {title:?}: {err:?}");
     }
     let bytes = fs::read(f.root.path().join("a-b.md")).unwrap();
-    assert_eq!(bytes, b"# a-b\n\nfirst\n".to_vec());
+    // The heading keeps the caller's title as written; only the file
+    // name is sanitized.
+    assert_eq!(bytes, b"# a/b\n\nfirst\n".to_vec());
 }
 
 #[test]
