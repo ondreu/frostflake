@@ -6,6 +6,7 @@ import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
+import { t } from "./i18n";
 import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
 import { PropertiesCard } from "./properties";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, visible, webHref, type Inline, type Patch, type Unit } from "./units";
@@ -511,7 +512,7 @@ class NoteController {
 
   constructor(env: Env) {
     this.env = env;
-    window.addEventListener("pkm-embed-imported", this.embedImported);
+    window.addEventListener("pkm-import-paths", this.importPaths);
     this.editor = new Editor({
       extensions: this.extensions(),
       editable: env.canWrite,
@@ -795,19 +796,32 @@ class NoteController {
     return true;
   }
 
-  /** Embeds imported by the desktop drop bridge land at the cursor. */
-  private embedImported = (event: Event) => {
-    const imported = (event as CustomEvent<{ embed: string }[]>).detail;
-    if (!imported?.length) return;
+  /** The native drop belongs to the editor under the pointer. */
+  private importPaths = async (event: Event) => {
+    const detail = (event as CustomEvent<{ paths: string[]; x: number; y: number; preview: Element }>).detail;
+    if (!detail?.paths.length || !this.base || !this.env.host.importPaths) return;
     const view = this.editor.view;
-    const sel = view.state.selection;
-    let at = sel.from;
-    for (const item of imported) {
-      view.dispatch(view.state.tr.insertText(item.embed, at, sel.to));
-      at += item.embed.length;
+    if (view.dom.closest(".preview") !== detail.preview) return;
+    if (!this.env.canWrite) {
+      this.env.onStatus(t("files.readOnlyDrop", "This vault is read-only, so the file was not imported."));
+      return;
     }
-    this.env.onFilesImported?.();
-    view.focus();
+    const { path } = this.base;
+    const before = view.state.doc;
+    const at = view.posAtCoords({ left: detail.x, top: detail.y })?.pos ?? view.state.selection.from;
+    try {
+      const imported = await this.env.host.importPaths({ paths: detail.paths, notePath: path });
+      this.env.onFilesImported?.();
+      if (!view.dom.isConnected || this.editor.isDestroyed || this.base?.path !== path || !this.env.canWrite) return;
+      if (!view.state.doc.eq(before)) {
+        this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
+        return;
+      }
+      view.dispatch(view.state.tr.insertText(imported.map((item) => item.embed).join(" "), at));
+      view.focus();
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+    }
   };
 
   /** Imports pasted/dropped files and inserts their embeds at `from..to`, one after another. */
@@ -2274,7 +2288,7 @@ class NoteController {
 
   /** Saves what is open and drops the editor (after the queue is empty). */
   dispose(): void {
-    window.removeEventListener("pkm-embed-imported", this.embedImported);
+    window.removeEventListener("pkm-import-paths", this.importPaths);
     window.clearTimeout(this.timer);
     void this.flush().then(() => this.editor.destroy());
   }

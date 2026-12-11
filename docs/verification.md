@@ -1771,3 +1771,14 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
+
+## Glacier V9 shell (December 11, 2026)
+
+| Check | Latest result |
+| --- | --- |
+| Web build | `npm --prefix apps/web run build` exited 0 on `b7251d2`. This builds the Rust WASM modules, runs TypeScript and creates the production bundle. |
+| Snowbox workspace | `node scripts/web_shell.mjs --screenshots` exited 0 on `b7251d2`. The 64 app and V9 PNGs are indexed in `docs/design/COVERAGE.md`. |
+| Existing browser harnesses | `node scripts/web_mobile.mjs`, `node scripts/web_welcome.mjs`, and `node scripts/web_embeds.mjs` each exited 0 on `b7251d2`. |
+| UI and browser unit tests | `node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts` exited 0 with 261 tests on `b7251d2`. |
+| Static checks | `node scripts/check_snowbox.mjs` and `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` exited 0 on `b7251d2`. |
+| Full local checks | `scripts/check.sh` stopped during Clippy with exit 130 when Cloud storage dropped below the 5 GB floor. The `scripts/desktop_checks.sh` invocation was refused by `run_heavy.sh` with exit 75 for the same floor. Native WebKitGTK and WebDriver are also unavailable in this Cloud checkout. The aggregate web and native suites are covered by the GitHub branch gate. |

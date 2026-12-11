@@ -8,9 +8,11 @@ import { tauriHost } from "./tauri-host";
 import { listenForSharedText } from "./share";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, closeVault, currentVault, mobileVaults, tauriVaults, type VaultInfo } from "./tauri-vaults";
+import { WindowBar } from "./window-bar";
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
+import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 
@@ -37,11 +39,14 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
 }
 
 /** The editor for the open vault. */
-function App({ vault }: { vault: VaultInfo }) {
+function App({ vault, mobile }: { vault: VaultInfo; mobile: boolean }) {
   const syncChanges = useSyncChanges();
   return (
-  <Editor host={tauriHost} subtitle={vault.writable ? vault.name : `${vault.name} · read-only`}
-    syncChanges={syncChanges}
+  <Editor host={tauriHost} subtitle={vault.name} vaultKey={vault.id ?? vault.path} vaultLocation={vault.path}
+    vaultSwitcher={mobile ? mobileVaults : tauriVaults} onVaultOpened={() => window.location.reload()}
+    nativeDesktop={!mobile} titleBar={mobile ? undefined : <WindowBar />}
+    searchExtras={(context) => <SearchPanel open={context.openPath} busy={context.busy} />}
+    syncChanges={syncChanges} syncedVault={syncChanges !== undefined}
     status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
     onShare={listenForSharedText}
     onFileDrop={listenForFileDrop}
@@ -55,7 +60,6 @@ function App({ vault }: { vault: VaultInfo }) {
     }]}
     panels={(context) => (
     <>
-      {context.capabilities.search && <SearchPanel open={context.openPath} busy={context.busy} />}
       {context.capabilities.batch && (
         <BatchPanel queue={context.queue} setQueue={context.setQueue} note={context.note}
           busy={context.busy} setBusy={context.setBusy} review={context.setRecoveryId} />
@@ -72,5 +76,5 @@ function App({ vault }: { vault: VaultInfo }) {
 // over with it, so nothing from the screen before lingers. Mobile uses the
 // app-storage host (no folder picker); desktop keeps the system picker.
 void Promise.all([currentVault(), appPlatform()]).then(([vault, platform]) => root.render(vault
-  ? <App vault={vault} />
-  : <SettingsProvider><Welcome host={platform.mobile ? mobileVaults : tauriVaults} onOpened={() => window.location.reload()} /></SettingsProvider>));
+  ? <App vault={vault} mobile={platform.mobile} />
+  : <SettingsProvider>{!platform.mobile && <WindowBar />}<Welcome host={platform.mobile ? mobileVaults : tauriVaults} onOpened={() => window.location.reload()} /></SettingsProvider>));

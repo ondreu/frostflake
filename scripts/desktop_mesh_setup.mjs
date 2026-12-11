@@ -196,8 +196,8 @@ async function createVault(window, name) {
 
 async function openSync(window) {
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.until("return document.querySelector('dialog.settings[open]') !== null");
-  await window.run(`[...document.querySelectorAll('dialog.settings .set-nav button')]
+  await window.until("return document.querySelector('.settings-workspace') !== null");
+  await window.run(`[...document.querySelectorAll('.settings-workspace .set-nav button')]
     .find((button) => button.textContent === 'Sync').click()`);
 }
 
@@ -248,7 +248,7 @@ try {
       input.dispatchEvent(new Event('input', { bubbles: true }));`, inputs, index, ` ${words[position - 1].toUpperCase()} `);
   }
   await window.click(await window.button("Finish setup"));
-  await window.until("return document.querySelector('dialog.settings .device-list li .device-name')?.textContent === 'Desktop (this device)'");
+  await window.until("return document.querySelector('.settings-workspace .device-list li .device-name')?.textContent === 'Desktop (this device)'");
   await window.until("return document.querySelector('.sync-state') !== null");
   // The words left the page with the kit (and the app's memory with it).
   assert.equal(await window.run("return document.querySelector('.kit-words')"), null);
@@ -308,7 +308,7 @@ try {
   run("sync", "--state", laptop.state, "--vault", laptop.vault, "--peer", desktopAddress, "--allow-write");
   await waitFor(async () => (await files(vault))["From the laptop.md"] !== undefined, "the laptop's note on the desktop");
   assert.deepEqual(await files(vault), await files(laptop.vault));
-  await window.run("document.querySelector('dialog.settings[open]')?.close()");
+  await window.run(`document.querySelector('.settings-workspace button[aria-label="Close settings"]')?.click()`);
 
   // 4. Join: another app configuration joins the laptop's group.
   const otherConfig = join(workspace, "phone-config");
@@ -352,7 +352,7 @@ try {
   assert.equal(await readFile(kitFile, "utf8"), "already here\n");
   await rm(kitFile);
   await window.click(await window.button("Save to a file and finish…"));
-  await window.until("return document.querySelector('dialog.settings .device-list li .device-name')?.textContent === 'Tablet (this device)'");
+  await window.until("return document.querySelector('.settings-workspace .device-list li .device-name')?.textContent === 'Tablet (this device)'");
   assert.equal((await stat(kitFile)).mode & 0o777, 0o600);
   assert.ok((await readFile(kitFile, "utf8")).includes(thirdWords.join(" ")));
   assert.ok(!(await allText(thirdConfig)).includes(thirdWords.join(" ")));

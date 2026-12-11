@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+// Production workspace behavior on a fresh copy of the Snowbox seed.
+// Pass --screenshots to capture the viewport matrix alongside V9.
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({ options: { browser: { type: "string", default: "chromium" }, screenshots: { type: "boolean" } } });
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+const root = fileURLToPath(new URL("../", import.meta.url));
+const dist = resolve(root, "apps/web/dist");
+const evidence = join(root, "test-results", "ui-a-shell");
+const temp = await mkdtemp(join(tmpdir(), "snowbox-shell-"));
+const browser = await playwright[values.browser].launch();
+const screenshots = values.screenshots;
+const files = [];
+
+async function collect(folder, prefix = "") {
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = prefix + entry.name;
+    if (entry.isDirectory()) await collect(join(folder, entry.name), `${path}/`);
+    else files.push([path, Array.from(await readFile(join(folder, entry.name)))]);
+  }
+}
+
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, "http://localhost").pathname;
+  const reference = path === "/v9.html";
+  const file = reference ? join(root, "docs/design/examples/standalone.html") : resolve(dist, `.${path === "/" ? "/index.html" : path}`);
+  if ((!reference && !file.startsWith(`${dist}${sep}`)) || !(await stat(file).catch(() => null))?.isFile()) {
+    response.writeHead(404).end();
+    return;
+  }
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".woff2": "font/woff2", ".svg": "image/svg+xml" };
+  response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
+  createReadStream(file).pipe(response);
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const url = `http://127.0.0.1:${server.address().port}/`;
+
+async function open(page) {
+  await page.goto(`${url}?store=opfs`);
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.evaluate(async (entries) => {
+    for (const [path, bytes] of entries) await window.pkmSpike.store.put(path, Uint8Array.from(bytes));
+  }, files);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.getByRole("navigation", { name: "Files", exact: true }).getByRole("button", { name: "Start here", exact: true }).waitFor();
+}
+
+function file(page, name) {
+  return page.getByRole("navigation", { name: "Files", exact: true }).getByRole("button", { name, exact: true });
+}
+
+async function noOverflow(page, state) {
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${state} overflows horizontally`);
+}
+
+async function checkDesktop() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await open(page);
+  const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
+  assert.equal(await navigation.locator('[aria-label="Dark theme"], [aria-label="Light theme"]').count(), 0);
+  await page.getByRole("tabpanel", { name: "Quick access" }).getByText("Recent", { exact: true }).waitFor();
+  const quick = page.getByRole("combobox", { name: "Find a note or command" });
+  const results = page.locator(".quick-access .switcher-results");
+  const original = await results.boundingBox();
+  await quick.fill("Start here");
+  await results.getByRole("option", { name: "Start here", exact: true }).waitFor();
+  assert.deepEqual(await results.boundingBox(), original, "Quick access results keep their geometry during filtering");
+  await quick.press("Enter");
+  await page.getByRole("tab", { name: "Start here", selected: true }).waitFor();
+  await file(page, "Knowledge").click();
+  const knowledge = page.getByRole("tab", { name: "Knowledge" });
+  await knowledge.waitFor();
+  await knowledge.focus();
+  await knowledge.press("ArrowLeft");
+  const start = page.getByRole("tab", { name: "Start here" });
+  assert.equal(await start.evaluate((tab) => tab === document.activeElement), true, "arrow navigation moves tab focus");
+  assert.notEqual(await start.evaluate((tab) => getComputedStyle(tab).outlineStyle), "none", "tab focus is visibly styled");
+  await start.press("Enter");
+  await page.getByRole("tab", { name: "Start here", selected: true }).waitFor();
+  await page.getByRole("button", { name: "Close Start here" }).click();
+  await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
+  await navigation.getByRole("button", { name: "Deep search", exact: true }).click();
+  const search = page.getByRole("region", { name: "Deep search" });
+  await search.getByLabel("Search notes").fill("crystal");
+  await search.getByRole("button", { name: "Search", exact: true }).click();
+  await search.locator(".deep-search-results button").first().waitFor();
+  assert.equal(await search.getByRole("button", { name: "Semantic · Planned" }).isDisabled(), true);
+  assert.equal(await search.getByRole("button", { name: "Text", pressed: true }).count(), 1);
+  await search.getByText("Filters", { exact: true }).click();
+  await search.getByLabel("Folder", { exact: true }).fill("Nonexistent folder");
+  await search.getByRole("button", { name: "Search", exact: true }).click();
+  await search.getByText("No notes match.").waitFor();
+  await search.getByLabel("Updated from", { exact: true }).fill("2026-12-11");
+  await search.getByLabel("Updated through", { exact: true }).fill("2026-12-10");
+  await search.getByRole("button", { name: "Search", exact: true }).click();
+  await search.getByRole("alert").waitFor();
+  await search.getByLabel("Updated from", { exact: true }).clear();
+  await search.getByLabel("Updated through", { exact: true }).clear();
+  await search.getByLabel("Folder", { exact: true }).clear();
+  await page.evaluate(async () => {
+    for (let index = 0; index < 25; index++) {
+      await window.pkmSpike.store.put(`Paging/Result ${index}.md`, new TextEncoder().encode(`shellpaging result ${index}\n`));
+    }
+  });
+  await search.getByLabel("Search notes").fill("shellpaging");
+  await search.getByRole("button", { name: "Search", exact: true }).click();
+  const more = search.getByRole("button", { name: "Show more" });
+  await more.waitFor();
+  assert.equal(await search.locator(".deep-search-results button").count(), 20);
+  await more.click();
+  await more.waitFor({ state: "detached" });
+  assert.equal(new Set(await search.locator(".deep-search-results small").allTextContents()).size, 25,
+    "the second page appends results from its cursor");
+
+  await knowledge.click();
+  await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
+  const sidebarResize = page.getByRole("separator", { name: "Resize sidebar" });
+  await sidebarResize.focus();
+  await sidebarResize.press("ArrowRight");
+  assert.equal(await sidebarResize.getAttribute("aria-valuenow"), "280");
+  assert.equal(await navigation.evaluate((nav) => nav.getBoundingClientRect().width), 280);
+  const sidebarBox = await sidebarResize.boundingBox();
+  await page.mouse.move(sidebarBox.x + 4, sidebarBox.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(sidebarBox.x + 24, sidebarBox.y + 80);
+  await page.mouse.up();
+  assert.equal(await sidebarResize.getAttribute("aria-valuenow"), "300");
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  assert.equal(await navigation.evaluate((nav) => nav.getBoundingClientRect().width), 64);
+  await navigation.locator(".rail-space").click();
+  assert.equal(await sidebarResize.getAttribute("aria-valuenow"), "300");
+  const ctx = page.getByRole("separator", { name: "Resize context panel" });
+  await ctx.press("ArrowLeft");
+  assert.equal(await ctx.getAttribute("aria-valuenow"), "310");
+  await page.getByRole("separator", { name: "Resize AI panel" }).press("ArrowUp");
+  assert.equal(await page.getByRole("separator", { name: "Resize AI panel" }).getAttribute("aria-valuenow"), "52");
+  await page.locator(".agent-dock").getByRole("status").getByText("Not connected").waitFor();
+  await page.getByRole("button", { name: "Open AI workspace" }).click();
+  await page.getByRole("tabpanel", { name: "AI", exact: true }).getByText("Not connected").waitFor();
+  await knowledge.click();
+  await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
+  await page.getByRole("button", { name: "Close context" }).click();
+  const contextRail = page.locator(".right-rail .context-control button");
+  await contextRail.waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".right-rail .context-control button"));
+  await page.locator(".right-rail").getByRole("button", { name: "AI", exact: true }).click();
+  await page.locator(".agent-dock").getByRole("status").getByText("Not connected").waitFor();
+  const settingsButton = navigation.getByRole("button", { name: "Settings" });
+  await settingsButton.click();
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByRole("button", { name: "Compact" }).click();
+  await settings.getByRole("button", { name: "Dark", exact: true }).click();
+  await settings.getByRole("group", { name: "Interface text size" }).getByRole("button", { name: "17" }).click();
+  assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  const type = await page.evaluate(() => {
+    const css = getComputedStyle(document.documentElement);
+    return [css.getPropertyValue("--type-ui").trim(), css.getPropertyValue("--body-size").trim(), css.getPropertyValue("--motion-normal").trim()];
+  });
+  assert.deepEqual(type, ["17px", "16px", "0ms"]);
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "detached" });
+  assert.equal(await settingsButton.evaluate((button) => button === document.activeElement), true, "closing settings restores focus");
+  await knowledge.click();
+  await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
+  await page.setViewportSize({ width: 920, height: 700 });
+  await noOverflow(page, "reduced viewport");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+  await page.getByRole("tabpanel", { name: "Knowledge" }).locator(".note-header").waitFor();
+  assert.equal(await page.getByRole("separator", { name: "Resize sidebar" }).getAttribute("aria-valuenow"), "300");
+  assert.equal(await page.getByRole("separator", { name: "Resize context panel" }).getAttribute("aria-valuenow"), "310");
+  assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+async function captureMatrix() {
+  await mkdir(evidence, { recursive: true });
+  for (const [width, height] of [[1440, 900], [1280, 720], [412, 915], [360, 800]]) {
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        const mobile = width < 500;
+        const context = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce", colorScheme: theme, hasTouch: mobile });
+        const app = await context.newPage();
+        await app.addInitScript(({ theme, density }) => {
+          if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
+        }, { theme, density });
+        await open(app);
+        if (!mobile) {
+          await file(app, "Start here").click();
+          await app.getByRole("tab", { name: "Start here", selected: true }).waitFor();
+          await file(app, "Knowledge").click();
+          await app.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
+          await app.locator(".quick-open").click();
+        }
+        const state = mobile ? "home" : "quick-access";
+        const name = `${width}x${height}-${theme}-${density}-${state}`;
+        await noOverflow(app, name);
+        await app.screenshot({ path: join(evidence, `${name}-app.png`), animations: "disabled" });
+        const v9 = await context.newPage();
+        await v9.goto(`${url}v9.html?page=${mobile ? "mobile" : "desktop"}&surface=app&view=${mobile ? "Home" : "Quick%20access"}&theme=${theme}&density=${density}`);
+        await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+        await v9.screenshot({ path: join(evidence, `${name}-v9.png`), animations: "disabled" });
+        if (!mobile) {
+          await app.getByRole("tab", { name: "Knowledge", exact: true }).click();
+          await app.locator(".doc .preview .unit").first().waitFor();
+          await app.locator(".agent-toggle").click();
+          await app.screenshot({ path: join(evidence, `${width}x${height}-${theme}-${density}-context-app.png`), animations: "disabled" });
+          await v9.goto(`${url}v9.html?page=desktop&surface=app&view=Research&ai=open&theme=${theme}&density=${density}`);
+          await v9.screenshot({ path: join(evidence, `${width}x${height}-${theme}-${density}-context-v9.png`), animations: "disabled" });
+        } else {
+          await file(app, "Start here").click();
+          await app.locator(".phone-doc .preview .unit").first().waitFor();
+          await app.screenshot({ path: join(evidence, `${width}x${height}-${theme}-${density}-note-app.png`), animations: "disabled" });
+          await v9.goto(`${url}v9.html?page=mobile&surface=app&view=Editor&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          await v9.screenshot({ path: join(evidence, `${width}x${height}-${theme}-${density}-note-v9.png`), animations: "disabled" });
+        }
+        await context.close();
+      }
+    }
+  }
+}
+
+try {
+  await cp(join(root, "scripts/fixtures/snowbox/vault"), temp, { recursive: true });
+  await collect(temp);
+  await checkDesktop();
+  if (screenshots) await captureMatrix();
+  console.log("Snowbox workspace checks passed.");
+} finally {
+  await browser.close();
+  server.close();
+  await rm(temp, { recursive: true, force: true });
+}

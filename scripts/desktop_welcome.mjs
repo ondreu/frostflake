@@ -138,7 +138,7 @@ try {
   await window.click(await window.button("Create vault"));
   // The page starts over on the new vault.
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
-  await window.until("return document.querySelector('.brand p')?.textContent === 'Test writes enabled'");
+  await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   // The new vault is seeded from the shared core plan (T6): every file the
   // plan names is on disk with the plan's bytes. The plan itself is checked
   // byte for byte in the Rust tests; here the date is the machine's today,
@@ -201,8 +201,8 @@ try {
   window = await launch(obsidian);
   await window.until("return document.querySelector('.welcome h1') !== null");
   await window.click(await window.button("Open a folder…"));
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault · read-only'");
-  await window.until("return document.querySelector('.brand p')?.textContent === 'Read-only'");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
+  await window.until("return document.querySelector('.brand small')?.textContent === 'Read-only'");
   assert.deepEqual(await files(obsidian), before);
   known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
   assert.deepEqual(known.map((vault) => [vault.name, vault.kind, vault.writable]).sort(),
@@ -286,7 +286,7 @@ try {
   assert.ok(revoked.ok, `set_vault_writable must revoke: ${JSON.stringify(revoked)}`);
   assert.equal(revoked.ok.writable, false);
   await window.run("window.location.reload()");
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault · read-only'");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
   assert.equal((await invoke("can_write")).ok, false);
   assert.equal((await invoke("can_batch")).ok, false);
   const beforeRevoke = await files(obsidian);

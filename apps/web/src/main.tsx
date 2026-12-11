@@ -11,6 +11,7 @@ import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { Welcome } from "../../../packages/ui/src/welcome.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
+import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
@@ -83,7 +84,7 @@ function useSyncProblem() {
 /** The one place the browser feeds its applied-write counter to the shared editor. */
 function SyncedEditor(props: ComponentProps<typeof Editor>) {
   const status = useWebSync();
-  return <Editor {...props} syncChanges={status ? status.pulled + status.pushed : undefined} />;
+  return <Editor {...props} syncedVault={!!status} syncChanges={status ? status.pulled + status.pushed : undefined} />;
 }
 
 function syncSummary(status: SyncStatus): string {
@@ -318,7 +319,8 @@ async function start() {
   });
   void syncStart.start();
   root.render(
-    <SyncedEditor host={host} subtitle={vaultName}
+    <SyncedEditor host={host} subtitle={vaultName} vaultKey={vault?.id ?? `spike-${store.kind}`}
+      vaultLocation={vault?.location} vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets()) : undefined}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
       status={(context) => (
         <WebSyncPill note={context.note} open={context.openPath} conflicts={conflicts} />

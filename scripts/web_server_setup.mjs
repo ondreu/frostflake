@@ -217,7 +217,7 @@ try {
   try {
     await until("the server device panel", () => page.locator(".server-devices, section[aria-label='Add a server device']").count().then((count) => count > 0));
   } catch (error) {
-    console.log("SETTINGS TEXT:", await page.locator("dialog.settings").innerText().catch(() => "no dialog"));
+    console.log("SETTINGS TEXT:", await page.locator(".settings-workspace").innerText().catch(() => "no dialog"));
     throw error;
   }
   await page.getByRole("button", { name: "Add a device", exact: true }).click();
@@ -225,7 +225,7 @@ try {
   try {
     joinUrl = await until("the join link", () => page.locator(".server-join-link").textContent());
   } catch (error) {
-    console.log("ADD DEVICE TEXT:", await page.locator("dialog.settings").innerText().catch(() => "no dialog"));
+    console.log("ADD DEVICE TEXT:", await page.locator(".settings-workspace").innerText().catch(() => "no dialog"));
     throw error;
   }
   const pairing = (await until("the pairing code", () => page.locator(".pairing-code").textContent())).replace(/\s/g, "");
@@ -239,7 +239,7 @@ try {
   } catch (error) {
     joinProcess.kill();
     console.log("JOIN OUTPUT:", joinOut);
-    console.log("SETTINGS:", await page.locator("dialog.settings").innerText().catch(() => "none"));
+    console.log("SETTINGS:", await page.locator(".settings-workspace").innerText().catch(() => "none"));
     throw error;
   }
   await page.getByRole("button", { name: "Add Laptop" }).click();
