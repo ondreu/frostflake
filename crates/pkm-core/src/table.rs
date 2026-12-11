@@ -752,17 +752,16 @@ pub fn plan_table_edit(
             // Delimiter: copy the neighbour's alignment style.
             {
                 let line = &lines[1];
-                let segments = row_segments(source, line);
+                let mut segments = row_segments(source, line);
                 let neighbour = if *column > 0 {
-                    segments.get(column - 1)
+                    segments.get(column - 1).cloned()
                 } else {
-                    segments.first()
+                    segments.first().cloned()
                 };
-                let mut segments = segments;
                 while segments.len() < *column {
                     segments.push(delimiter_segment(None));
                 }
-                segments.insert(*column, delimiter_segment(neighbour.map(String::as_str)));
+                segments.insert(*column, delimiter_segment(neighbour.as_deref()));
                 texts.push(rebuild_row(source, line, &segments));
             }
             // Body rows.
