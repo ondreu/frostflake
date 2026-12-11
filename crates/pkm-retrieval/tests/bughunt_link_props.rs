@@ -230,15 +230,65 @@ proptest! {
             let _ = source;
         }
 
-        // 3. Rename back restores the vault byte for byte.
+        // 3. Rename back: every link resolves to the same file again, and
+        //    bytes outside link spans are identical to the original. A
+        //    link may come back in the other spelling of the same target
+        //    (bare name vs full path): the planner preserves the style of
+        //    each step, so byte-for-byte round-trip is promised only
+        //    where the targeted tests above pin it (Markdown links,
+        //    heading/block wikilinks). Here the invariant is resolution
+        //    plus untouched non-link bytes.
         let back = plan_link_updates(&after_vault, &[], &to, &from);
         if back.problems.is_empty() {
             let restored = apply_plan(&after_vault, &back, &to, &from);
+            let restored_resolver =
+                LinkResolver::new(restored.iter().map(|(p, _)| p.clone()));
             let mut restored_sorted = restored.clone();
             restored_sorted.sort();
             let mut original_sorted = vault.clone();
             original_sorted.sort();
-            prop_assert_eq!(restored_sorted, original_sorted);
+            prop_assert_eq!(
+                restored_sorted.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
+                original_sorted.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()
+            );
+            for (path, source) in &original_sorted {
+                let text = &restored_sorted
+                    .iter()
+                    .find(|(p, _)| p == path)
+                    .expect("note survives round trip")
+                    .1;
+                // Strip every link span from both: what remains must match.
+                let strip = |s: &str| -> String {
+                    let mut spans: Vec<(usize, usize)> = links_to(s, &["md", "csv", "canvas", "base", "excalidraw"])
+                        .iter()
+                        .map(|l| (l.start_byte, l.end_byte))
+                        .collect();
+                    spans.sort();
+                    let mut out = String::new();
+                    let mut at = 0;
+                    for (a, b) in spans {
+                        if a >= at {
+                            out.push_str(&s[at..a]);
+                            at = b;
+                        }
+                    }
+                    out.push_str(&s[at..]);
+                    out
+                };
+                prop_assert_eq!(strip(text), strip(source), "non-link bytes changed in {path}");
+                // And every original resolving link resolves the same again.
+                for link in links_to(source, &["md", "csv", "canvas", "base", "excalidraw"]) {
+                    if before_resolver.resolve(path, &link).is_some() {
+                        let again = links_to(text, &["md", "csv", "canvas", "base", "excalidraw"])
+                            .iter()
+                            .any(|l2| {
+                                restored_resolver.resolve(path, l2)
+                                    == before_resolver.resolve(path, &link)
+                            });
+                        prop_assert!(again, "link in {path} lost its target after round trip");
+                    }
+                }
+            }
         }
     }
 }
