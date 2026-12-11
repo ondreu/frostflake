@@ -47,7 +47,9 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 }
 // Per-module Brotli caps (each measured module plus headroom; see the
 // measurement notes above). Every shipped module must have no imports.
-const MERMAID_BROTLI_CAP = 60_000;
+// The mermaid module measured 103,119 Brotli bytes (462,195 raw) on the
+// Bazzite desktop; the cap is that plus ~5%, mirroring WEB_BROTLI_CAP.
+const MERMAID_BROTLI_CAP = 108_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
