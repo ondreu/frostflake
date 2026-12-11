@@ -527,7 +527,7 @@ async fn save_object_types(
     })
     .await;
     if result.is_ok() {
-        session.wrote();
+        open.wrote();
     }
     result
 }
