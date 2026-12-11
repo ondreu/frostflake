@@ -541,20 +541,20 @@ pub fn plan_block_transform(
     let contents: Vec<String> = match from {
         SourceKind::Bullet | SourceKind::Numbered | SourceKind::Task(_) => {
             let width = content_indent(source, unit);
-            raw.iter()
+            raw.into_iter()
                 .enumerate()
                 .map(|(i, l)| {
                     if i == 0 {
-                        l.clone()
+                        l
                     } else {
-                        dedent(l, width).to_owned()
+                        dedent(&l, width).to_owned()
                     }
                 })
                 .collect()
         }
         SourceKind::Quote => raw
-            .iter()
-            .map(|l| strip_quote_prefix(l).to_owned())
+            .into_iter()
+            .map(|l| strip_quote_prefix(&l).to_owned())
             .collect(),
         _ => raw,
     };
