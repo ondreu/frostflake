@@ -561,9 +561,7 @@ fn a_malleated_membership_signature_is_refused() {
     let (_, mut devices) = vault(&["Desktop", "Phone"]);
     let phone = devices[1].member_key();
     devices[0].remove(phone).unwrap();
-    let mut ops = devices[0]
-        .roster
-        .missing_for(&devices[1].roster.ids());
+    let mut ops = devices[0].roster.missing_for(&devices[1].roster.ids());
     assert_eq!(ops.len(), 1);
     // Malleate: s' = s + L (mod 2^256), R unchanged. The payload is the
     // same, so a lenient verifier would accept it under a second op id.
