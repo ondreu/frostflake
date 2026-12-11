@@ -333,7 +333,8 @@ try {
     await writeFile(join(vault, notePath), encode(removed));
     assert.deepEqual(await plan("note_comments", { source: removed }), []);
     const bad = await window.invoke("plan_comment_add", { source: original, start, end, text: "bad %% text" });
-    assert.equal(bad.ok?.error ?? bad.error?.code, "comment_invalid_text", JSON.stringify(bad));
+    const badReply = typeof bad.ok === "string" ? JSON.parse(bad.ok) : bad.ok;
+    assert.equal(badReply?.error ?? bad.error?.code, "comment_invalid_text", JSON.stringify(bad));
     await rm(join(vault, "Comments"), { recursive: true });
     assert.deepEqual(await files(vault), original, "no comment byte survives outside the note");
   }
