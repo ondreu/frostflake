@@ -143,11 +143,6 @@ fn is_blank(unit: &Block) -> bool {
     unit.kind == BlockKind::Blank
 }
 
-/// The note's line ending: its first one (LF or CRLF), LF when it has none.
-fn note_eol(source: &str) -> &'static str {
-    crate::transaction::note_line_ending(source)
-}
-
 fn utf16(source: &str, byte: usize) -> usize {
     pkm_syntax::offset::utf16_at(source, byte).unwrap_or(0)
 }
@@ -240,7 +235,7 @@ fn next_content(units: &[Block], i: usize) -> Option<usize> {
 /// inside its unit: the first unit of the range carries the replacement
 /// text, each following unit is emptied.
 fn deletion_steps(source: &str, units: &[Block], first: usize, last: usize) -> Vec<Step> {
-    let eol = note_eol(source);
+    let eol = crate::transaction::note_line_ending(source);
     let prev = prev_content(units, first);
     let next = next_content(units, last);
     // Range of units to remove: the group, plus the blank before it when
@@ -301,7 +296,7 @@ pub fn plan_block_move(
 ) -> Result<Vec<Step>, BlockPlanError> {
     let units = blocks(source);
     let (first, last) = closure_range(source, &units, unit_ids)?;
-    let eol = note_eol(source);
+    let eol = crate::transaction::note_line_ending(source);
     let moved = source[units[first].start..units[last].end].to_owned();
     let separated_note = separated(&units);
 
@@ -390,7 +385,7 @@ pub fn plan_block_duplicate(
 ) -> Result<Vec<Step>, BlockPlanError> {
     let units = blocks(source);
     let (first, last) = closure_range(source, &units, unit_ids)?;
-    let eol = note_eol(source);
+    let eol = crate::transaction::note_line_ending(source);
     let moved = &source[units[first].start..units[last].end];
     let blank_after = last + 1 < units.len() && is_blank(&units[last + 1]);
     let separated = blank_after || separated(&units);
@@ -527,7 +522,7 @@ pub fn plan_block_transform(
     if from == SourceKind::Fence && kind != BlockKindTarget::CodeFence {
         return Err(BlockPlanError::Unsupported);
     }
-    let eol = note_eol(source);
+    let eol = crate::transaction::note_line_ending(source);
     let mut contents = content_lines(source, unit);
     // List sources: continuation lines carry the content indent; dedent in
     // place. Quotes: strip the marker from line 1 too (content_start only
