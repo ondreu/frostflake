@@ -47,7 +47,7 @@ struct GenLink {
 }
 
 fn gen_link(source_path: &str, target_path: &str, inert: bool) -> GenLink {
-    let folder_of = |p: &str| p.rsplit_once('/').map_or("", |(f, _)| f);
+    let folder_of = |p: &str| -> &str { p.rsplit_once('/').map_or("", |(f, _)| f) };
     let target_stem = target_path.strip_suffix(".md").unwrap_or(target_path);
     let target_name = target_stem.rsplit('/').next().unwrap_or(target_stem);
     let suffixes = ["", "#Steps", "#^abc123", "|alias text", "#Steps|the steps"];
