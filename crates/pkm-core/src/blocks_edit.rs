@@ -185,10 +185,8 @@ fn closure_range(
     }
     named.sort_unstable();
     named.dedup();
-    let content: Vec<usize> = named
-        .into_iter()
-        .filter(|&i| !is_blank(&units[i]))
-        .collect();
+    named.retain(|&i| !is_blank(&units[i]));
+    let content = named;
     if content.is_empty() {
         return Err(BlockPlanError::Empty);
     }
