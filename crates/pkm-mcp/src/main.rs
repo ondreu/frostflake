@@ -465,9 +465,15 @@ impl From<EditTableOp> for pkm_core::table::TableEdit {
             EditTableOp::InsertRow { row, values } => Self::InsertRow { row, values },
             EditTableOp::DeleteRow { row } => Self::DeleteRow { row },
             EditTableOp::MoveRow { from, to } => Self::MoveRow { from, to },
-            EditTableOp::InsertColumn { column, header, values } => {
-                Self::InsertColumn { column, header, values }
-            }
+            EditTableOp::InsertColumn {
+                column,
+                header,
+                values,
+            } => Self::InsertColumn {
+                column,
+                header,
+                values,
+            },
             EditTableOp::DeleteColumn { column } => Self::DeleteColumn { column },
             EditTableOp::MoveColumn { from, to } => Self::MoveColumn { from, to },
             EditTableOp::Sort { column, direction } => Self::Sort { column, direction },
@@ -2366,7 +2372,6 @@ impl Server {
         }
     }
 
-
     #[tool(
         description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), and sort (column, direction ascending or descending, stable, numeric-aware, empty cells last). Only the table's own lines change: padding, the alignment (delimiter) row, line endings (LF or CRLF), and every byte outside the table stay, and a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves; references inside formulas are not rewritten, so recalculate_table re-evaluates them afterwards. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
         annotations(
@@ -4257,7 +4262,14 @@ mod tests {
             .find(|tool| tool.name == "edit_table")
             .unwrap();
         let description = tool.description.unwrap_or_default();
-        for word in ["insert_row", "move_column", "sort", "dry_run", "--allow-write", "conflict"] {
+        for word in [
+            "insert_row",
+            "move_column",
+            "sort",
+            "dry_run",
+            "--allow-write",
+            "conflict",
+        ] {
             assert!(description.contains(word), "{word}");
         }
         let annotations = tool.annotations.unwrap();
@@ -4304,7 +4316,10 @@ mod tests {
         assert_eq!(value["changed"], true);
         let expected = "# Parts\n\n| Item | Qty |\n|---|--:|\n| Pump | 1 |\n| Valve | 2 |\n";
         assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
-        assert_eq!(value["revision"], Revision::of(expected.as_bytes()).to_string());
+        assert_eq!(
+            value["revision"],
+            Revision::of(expected.as_bytes()).to_string()
+        );
 
         // Moving a row onto itself changes nothing and writes nothing.
         let current = value["revision"].as_str().unwrap().to_owned();
@@ -4363,11 +4378,26 @@ mod tests {
 
         for (extra, code) in [
             (json!({"op": "delete_row", "row": 1}), "invalid_request"),
-            (json!({"op": "delete_row", "row": 1, "table_index": 0, "start_byte": 0, "end_byte": 1}), "invalid_request"),
-            (json!({"op": "delete_row", "row": 1, "table_index": 3}), "table_not_found"),
-            (json!({"op": "delete_row", "row": 1, "start_byte": 0, "end_byte": 4}), "not_a_table"),
-            (json!({"op": "delete_row", "row": 9, "table_index": 0}), "out_of_range"),
-            (json!({"op": "delete_column", "column": 9, "table_index": 0}), "out_of_range"),
+            (
+                json!({"op": "delete_row", "row": 1, "table_index": 0, "start_byte": 0, "end_byte": 1}),
+                "invalid_request",
+            ),
+            (
+                json!({"op": "delete_row", "row": 1, "table_index": 3}),
+                "table_not_found",
+            ),
+            (
+                json!({"op": "delete_row", "row": 1, "start_byte": 0, "end_byte": 4}),
+                "not_a_table",
+            ),
+            (
+                json!({"op": "delete_row", "row": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "delete_column", "column": 9, "table_index": 0}),
+                "out_of_range",
+            ),
         ] {
             let mut request = json!({
                 "path": "Parts.md", "expected_revision": revision, "dry_run": true,
@@ -4390,7 +4420,10 @@ mod tests {
             })))
             .await
             .unwrap();
-        assert_eq!(malformed.structured_content.unwrap()["error"], "invalid_revision");
+        assert_eq!(
+            malformed.structured_content.unwrap()["error"],
+            "invalid_revision"
+        );
 
         let sheet = server
             .edit_table(edit_table_request(json!({
