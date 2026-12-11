@@ -449,10 +449,7 @@ fn source_kind(unit: &Block) -> SourceKind {
 /// Splits a unit's bytes (without its final line ending) into raw lines.
 fn unit_lines<'a>(source: &'a str, unit: &Block) -> Vec<&'a str> {
     let text = &source[unit.start..unit.end];
-    let body = text
-        .strip_suffix("\r\n")
-        .or_else(|| text.strip_suffix('\n'))
-        .unwrap_or(text);
+    let body = text.strip_suffix(['\r', '\n']).unwrap_or(text);
     body.split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .collect()
