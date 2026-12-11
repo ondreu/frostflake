@@ -173,7 +173,7 @@ mod tests {
         let mut server = server_thread.join().unwrap().unwrap();
         // Announce MAX_MESSAGE + 1, with no body: recv must refuse at the
         // header instead of looping for chunks that never arrive validly.
-        let header = ((MAX_MESSAGE + 1) as u64).to_be_bytes();
+        let header = (MAX_MESSAGE + 1).to_be_bytes();
         let mut framed = header.to_vec();
         framed.extend_from_slice(b"payload");
         for chunk in framed.chunks(MAX_NOISE - TAG) {
