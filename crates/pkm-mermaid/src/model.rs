@@ -70,7 +70,7 @@ pub enum Item {
     Deactivate(usize),
     BlockOpen(usize),
     BlockElse(usize),
-    BlockEnd(usize),
+    BlockEnd,
     BoxStart(usize),
     BoxEnd(usize),
     Autonumber(usize),

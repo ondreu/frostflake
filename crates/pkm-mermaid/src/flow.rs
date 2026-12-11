@@ -367,7 +367,7 @@ pub fn header_direction(text: &str) -> Option<String> {
     }
 }
 
-fn parse_subgraph_start(text: &str, at: usize, after: &str) -> Option<SubgraphOcc> {
+fn parse_subgraph_start(text: &str, at: usize, _after: &str) -> Option<SubgraphOcc> {
     let rest = &text[at..];
     let trimmed_start = rest.len() - rest.trim_start().len();
     let start = at + trimmed_start;
