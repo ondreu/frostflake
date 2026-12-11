@@ -2584,7 +2584,7 @@ pub fn seed_plan(request: &[u8]) -> (i32, String) {
             r#"{"code":"invalid_request","message":"today (YYYY-MM-DD) is required"}"#.to_owned(),
         );
     };
-    let files: Vec<serde_json::Value> = pkm_vault_fs::seed_plan(today)
+    let files: Vec<serde_json::Value> = pkm_objects::seed::seed_plan(today)
         .iter()
         .map(|file| {
             serde_json::json!({

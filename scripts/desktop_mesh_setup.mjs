@@ -214,7 +214,7 @@ try {
   let window = await launch(desktopConfig, places);
   await createVault(window, "Notes");
   const vault = join(places, "Notes");
-  await mkdir(join(vault, "Projects"));
+  await mkdir(join(vault, "Projects"), { recursive: true }); // a new vault is seeded with Projects/
   await writeFile(join(vault, "Projects", "Pump.md"), "# Pump\r\n\r\nCheck the seals.\r\n");
   await writeFile(join(vault, "Inbox.md"), "\uFEFF- [ ] Call the plumber\n");
   const words = await beginGroup(window, "Desktop");

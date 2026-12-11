@@ -6,6 +6,8 @@
 //! view. It does no I/O: the vault layer reads the files and writes through
 //! its batch path, so the same rules serve desktop, web, Android, and MCP.
 
+pub mod seed;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use pkm_template::{LocalTime, VARIABLES, Vars, file_name_part, render, yaml_scalar};
