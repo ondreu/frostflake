@@ -14,7 +14,7 @@ const browser = await chromium.launch();
 const evidence = [];
 try {
   for (const [view, width, height] of [["desktop",1440,900],["mobile",412,915],["components",1440,900]]) {
-    for (const [theme, density] of [["light","comfortable"],["dark","comfortable"],["dark","compact"]]) {
+    for (const [theme, density] of [["light","comfortable"],["dark","comfortable"],["dark","compact"],["light","compact"]]) {
       const context = await browser.newContext({ viewport:{width,height}, colorScheme:theme, reducedMotion:"reduce", deviceScaleFactor:1 });
       try {
         const page = await context.newPage();

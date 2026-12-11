@@ -15,18 +15,26 @@
     "Research.canvas",
     "Media.md",
     "Assets/crystal.svg",
-    "Edge cases.md"
+    "Edge cases.md",
+    "Inbox/Field observation.md",
+    "Inbox/Processed observation.md",
+    "Templates/Project.md",
+    ".frostflake/types.json",
+    ".frostflake/tasks.json",
+    "Formatting bytes.md",
+    "Drawings/Crystal.excalidraw",
+    "Long note.md",
+    "Projects/Projects overview.md"
   ],
   "status": "seeded-not-runtime-verified",
   "pending": [
-    "Excalidraw compatible drawing",
     "PDF and audio fixtures",
-    "long note and BOM/CRLF generated cases",
     "object conventions and daily configuration",
     "base cards/board and inline base embed",
     "permission/read-only and error cases",
     "sync/recovery/conflict scenarios",
     "agent mocked states",
-    "packaged user showcase"
+    "packaged user showcase",
+    "runtime validation of plain Excalidraw scene and object configuration"
   ]
 }

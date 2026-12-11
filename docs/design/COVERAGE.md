@@ -20,6 +20,24 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 | graph/canvas/Mermaid/Excalidraw | Modules exist; deeper code inspection pending | Reference interactive mock, not engine verification | Canvas and Mermaid seeds; drawing fixture pending |
 | explorer, search, daily, inbox, object creation | Modules exist; deeper code inspection pending | Audit filters, empty states, template creation and vault conventions | Snowbox seeds; existing focused tests remain |
 
-## Remaining audit
+## Additional source inspection
 
-Inspect editor.tsx/rich-editor.tsx, graph.tsx, canvas-view.tsx, drawing-editor.tsx, mermaid-view.tsx, explorer.tsx, new-object.tsx, context-panel.tsx, switcher.tsx and host-specific entry points before marking their rows complete. Review code and actual UI together; update example coverage, test selector and evidence links. No production screenshot run or exhaustive documentation reconciliation was performed in this preparation branch.
+| Source | Existing behavior to preserve / gap |
+| --- | --- |
+| editor.tsx, rich-editor.tsx | Preview/Source, reload, save and queued writes, lost-edit dismissal and Add text. Replace visible Add text with natural caret placement, move secondary tools without losing recovery or write semantics. |
+| graph.tsx | Local/whole vault, depth and ghost nodes; preserve scope/depth and distinguish unresolved links. Force navigation and semantic edges require runtime/core verification. |
+| canvas-view.tsx | Cards/groups, color and label fields, deletion, keyboard movement, fit and zoom; preserve these controls with compact floating tools. |
+| drawing-editor.tsx | Reload latest / keep my drawing conflict recovery; retain both choices. |
+| mermaid-view.tsx | SVG renderer and error handling; visual editor remains planned. Invalid source must stay editable. |
+| explorer.tsx | Files/Objects; Tags disabled. Preserve tree expansion, drawing creation and object navigation. |
+| new-object.tsx | Typed property form, type picker, Create/Cancel, disabled/busy states; single-column picker must not discard form. |
+| context-panel.tsx | Context link rows and related notes; preserve link navigation and excerpts. |
+| switcher.tsx | Command/file search dialog and listbox; separate from deep search. |
+
+## Supplemental component examples
+
+[Interaction states](examples/interaction-states.html) supplies isolated visual proposals for conflict decisions, sync setup/rules, attachment states, external embed consent, typed properties, object creation, quick switcher, vault management, drawing recovery and invalid Mermaid source. These are mock controls, not production behavior or approved new scope. The original full-app mock is unchanged. Review with the author when a pattern introduces a visual decision.
+
+## Remaining verification
+
+Host-specific entry points, complete behavior paths, exhaustive cross-document consistency and real UI screenshots still need verification. Static source inspection cannot establish functional completion. Keep existing focused regression suites and use the Snowbox manifest for additional scenarios.
