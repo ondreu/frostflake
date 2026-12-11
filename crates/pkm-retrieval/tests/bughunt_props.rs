@@ -18,7 +18,7 @@ fn apply_one(source: &str, start: usize, end: usize, replacement: &str) -> Strin
     out
 }
 
-fn dateish() -> impl impl Strategy<Value = String> {
+fn dateish() -> impl Strategy<Value = String> {
     prop::sample::select(vec![
         "2026-12-09", "2026-02-30", "2026-02-29", "2024-02-29", "2026-13-01", "2026-00-10",
         "2026-12-32", "2026-12-00", "0000-01-01", "9999-12-31", "2026-1-9", "2026/12/09",
@@ -27,7 +27,7 @@ fn dateish() -> impl impl Strategy<Value = String> {
     .prop_map(str::to_owned)
 }
 
-fn json_value() -> impl impl Strategy<Value = Value> {
+fn json_value() -> impl Strategy<Value = Value> {
     prop::sample::select(vec![
         json!("text"), json!("42"), json!("true"), json!("null"), json!("yes"), json!("~"),
         json!("2026-12-09"), json!("2026-02-30"), json!("1.5"), json!("0x10"), json!("a: b"),
