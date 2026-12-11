@@ -27,10 +27,11 @@ try {
         await page.locator("#ref-density").selectOption(density);
         await page.locator("#ref-motion").selectOption("reduce");
         await page.evaluate(() => document.fonts.ready);
+        const state = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, density: document.documentElement.dataset.density, overflow: document.documentElement.scrollWidth > innerWidth }));
         const name = [view,theme,density].join("-")+".png";
         await page.screenshot({path:join(out,name),fullPage:true,animations:"disabled"});
-        evidence.push({name,view,width,height,theme,density,errors});
-        if(errors.length) throw new Error(errors.join("; "));
+        evidence.push({name,view,width,height,theme,density,state,errors});
+        if(errors.length || state.theme !== theme || state.density !== density || state.overflow) throw new Error(JSON.stringify({name,state,errors}));
       } finally { await context.close(); }
     }
   }

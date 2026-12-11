@@ -22,7 +22,7 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 
 ## Design-first interpretation
 
-The tables describe current capabilities and gaps, not a requirement to retain the current controls or workflows. Design the target interaction first, then adapt existing functions and core/host interfaces where necessary. Preserve safety and compatibility invariants. Record intended user outcomes and approved behavior changes; do not add every legacy control to the examples merely to achieve parity.
+The tables describe current capabilities and gaps, not a requirement to retain the current controls or workflows. Design the target interaction first, then adapt existing functions and core/host interfaces where necessary. Preserve safety and compatibility invariants. Record intended user outcomes and approved behavior changes; do not add every legacy control to the examples merely to achieve parity. Existing capabilities, unlike their current controls, are retained by default. A missing mock interaction is not permission to remove functionality. Seek explicit author approval for material restrictions, removal or change of purpose; prefer a proportionate adaptation.
 
 ## Additional source inspection
 
@@ -45,3 +45,7 @@ The tables describe current capabilities and gaps, not a requirement to retain t
 ## Remaining verification
 
 Host-specific entry points, complete behavior paths, exhaustive cross-document consistency and real UI screenshots still need verification. Static source inspection cannot establish functional completion. Keep existing focused regression suites and use the Snowbox manifest for additional scenarios.
+
+## Preparation evidence (December 11)
+
+See [QA](QA.md): 12 standalone rendering checks passed; Snowbox manifest, wikilink targets, JSON and canvas references were checked against the remote branch. This does not verify production capabilities, newly added isolated interaction states or native UI.

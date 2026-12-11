@@ -5,3 +5,5 @@ A synthetic showcase vault and reusable UI-test seed. Copy the contents of vault
 Dates are fixed for repeatability. Tests needing relative dates should use a controlled clock or explicitly derive their assertions from the fixture date. Do not replace existing regression fixtures until equivalent assertions pass. Packaging a user-facing sample-vault option is a separate implementation task.
 
 Run `node scripts/check_snowbox.mjs` for seed integrity checks; functional parser, UI and write tests must still run separately.
+
+Static evidence at 4c0dc8c: manifest paths, all Markdown wikilink target paths, JSON, Canvas endpoints and object template/base references checked against remote files. Run the actual local integrity and application tests on a fresh checkout; static evidence does not establish feature support.

@@ -4,7 +4,8 @@ Use for every UI change. Mark only items actually verified; explain N/A and fail
 
 ## Design-first acceptance
 - [ ] Start from the intended user journey and approved interaction, not the existing layout or APIs.
-- [ ] Explain which capabilities are retained, reshaped, added or retired; update behavior documentation for approved changes.
+- [ ] Preserve deliberately requested capabilities by default, including those absent from the mock; use progressive disclosure rather than removal.
+- [ ] Explain proportionate changes and obtain explicit author approval before removing, materially restricting or changing the purpose of a capability. Update behavior documentation for approved changes.
 - [ ] Protect data integrity, format compatibility, local-first operation, permissions and recovery throughout any refactor.
 - [ ] Distinguish approved design targets from implemented and verified functionality.
 
