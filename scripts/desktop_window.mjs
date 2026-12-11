@@ -542,9 +542,12 @@ try {
         const selection = window.getSelection();
         selection.removeAllRanges();
         selection.addRange(range);
-        document.execCommand("delete", false, null);
       }
+      return true;
     `);
+    // Delete in a second call: the editor reads the DOM selection on its
+    // selectionchange event, which fires only after the script above returns.
+    await window.run(`document.execCommand("delete", false, null); return true;`);
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");

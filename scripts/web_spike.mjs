@@ -2913,7 +2913,9 @@ async function createImport(kind, url) {
         || new TextDecoder().decode(bytes).includes("[[Attachments/dropped.pdf]]");
     }, null, { timeout: 20000 }).then(() => true).catch(() => false);
     assert.equal(dropped, true, "dropped pdf imported and linked");
-    assert.equal((await exportBytes(page))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
+    const droppedExport = await exportBytes(page);
+    assert.ok(droppedExport["Attachments/dropped.pdf"], `dropped pdf still in the vault (have: ${Object.keys(droppedExport).join(", ")})`);
+    assert.equal(droppedExport["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
 
     // Drop a file onto an explorer folder: imported into that folder.
     // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the
