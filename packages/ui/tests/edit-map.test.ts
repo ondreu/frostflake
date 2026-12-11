@@ -828,6 +828,38 @@ test("matchPending matches the raw markdown a new paragraph typed into", () => {
   assert.equal(ordered.unit.ordered, true);
 });
 
+
+test("matchPending finds a typed list whose Enter stayed in the pending text", () => {
+  const source = "# Bullets\n\nBase para.\n\n- typed item one\ntyped item two\n";
+  const items = [
+    unit({ kind: "list_item", start: 22, end: 39, content_start: 24, content_end: 39, inline: [
+      { t: "text", text: "typed item one", start: 24, end: 39 },
+    ] }),
+    unit({ kind: "list_paragraph", start: 39, end: 54, content_start: 39, content_end: 54, inline: [
+      { t: "text", text: "typed item two", start: 39, end: 54 },
+    ] }),
+  ];
+  const match = matchPending(bytesOf(source), items, "- typed item one\ntyped item two", 16);
+  assert.ok(match, "the saved list item must be found, not discarded");
+  assert.equal(match.unit.kind, "list_item");
+});
+
+test("matchPending finds a typed fence and a math block saved from a pending paragraph", () => {
+  const fenceSource = "# B2\n\nBase.\n\n```js\nconst typed = 2;\n```\n";
+  const fence = unit({ kind: "fence", start: 14, end: 38, content_start: 14, content_end: 38, inline: [] });
+  const fenceMatch = matchPending(bytesOf(fenceSource), [fence], "```js\nconst typed = 2;", 9);
+  assert.ok(fenceMatch, "the saved fence must be found, not discarded");
+  assert.equal(fenceMatch.unit.kind, "fence");
+
+  const mathSource = "# B2\n\nBase.\n\n$$\ny2typed\n$$\n";
+  const math = unit({ kind: "math_block", start: 14, end: 28, content_start: 16, content_end: 25, inline: [
+    { t: "text", text: "y2typed", start: 16, end: 25 },
+  ] });
+  const mathMatch = matchPending(bytesOf(mathSource), [math], "$$\ny2typed", 9);
+  assert.ok(mathMatch, "the saved math block must be found, not discarded");
+  assert.equal(mathMatch.unit.kind, "math_block");
+});
+
 test("tableStep refuses to remove the only column", () => {
   const source = "| a |\r\n|---|\r\n";
   const table = tableUnit([[{ start: 2, end: 3 }]], source.length);
