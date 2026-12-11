@@ -628,6 +628,7 @@ struct ImportAttachmentRequest {
     folder: Option<String>,
     #[serde(default)]
     note_path: Option<String>,
+    #[serde(rename = "bytesBase64")]
     bytes_base64: String,
 }
 
