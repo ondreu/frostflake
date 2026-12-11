@@ -562,10 +562,10 @@ impl Parser {
         let word = self.next().ok_or_else(|| self.fail("expected a date"))?;
         let lower = word.to_lowercase();
         if is_date_shape(&word) {
-            return Ok((word, word));
+            return Ok((word.clone(), word));
         }
         match lower.as_str() {
-            "today" | "tomorrow" | "yesterday" => Ok((lower, lower)),
+            "today" | "tomorrow" | "yesterday" => Ok((lower.clone(), lower)),
             other => Err(self.fail(format!("unknown date `{other}`"))),
         }
     }
@@ -961,7 +961,11 @@ fn sort_tasks(tasks: &mut [QueryTask], field: &str, descending: bool) {
     // Rust's sort is stable, which is exactly the plugin's tie behaviour.
     tasks.sort_by(|left, right| {
         let ordering = sort_key(left, field).cmp(&sort_key(right, field));
-        if descending { ordering.reverse() } else { ordering }
+        if descending {
+            ordering.reverse()
+        } else {
+            ordering
+        }
     });
 }
 
