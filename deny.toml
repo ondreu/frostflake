@@ -43,6 +43,9 @@ skip-tree = [
 [licenses]
 allow = [
     "MIT",
+    # Unlicense: async_io_stream/pharos/ws_stream_wasm via iroh-relay
+    # (public-domain dedication, OSI-approved).
+    "Unlicense",
     # CC0-1.0: bip39 2.2.2 and its bitcoin_hashes/hex-conservative
     #deps (public-domain dedication; no copyleft obligation).
     "CC0-1.0",
