@@ -636,6 +636,14 @@ impl Parser {
     /// resolved against the injected today at evaluation.
     fn take_date_tail(&mut self) -> Result<(String, String), QueryError> {
         let word = self.next().ok_or_else(|| self.fail("expected a date"))?;
+        // `due before in this week` — the plugin spells the period with
+        // an `in` after before/after/on; skip it.
+        let word = if word.eq_ignore_ascii_case("in") {
+            self.next()
+                .ok_or_else(|| self.fail("expected a date after `in`"))?
+        } else {
+            word
+        };
         let lower = word.to_lowercase();
         if is_date_shape(&word) {
             return Ok((word.clone(), word));

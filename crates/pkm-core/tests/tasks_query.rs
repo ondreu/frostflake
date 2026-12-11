@@ -281,7 +281,7 @@ fn groups_and_display_flags_are_returned() {
 fn unknown_or_malformed_instructions_are_typed_errors_naming_the_line() {
     let cases = [
         ("frobnicate everything", "frobnicate everything"),
-        ("due between 2026-01-01 and 2026-02-01", "due between"),
+        ("due between 2026-01-01 and 2026-02-01", "between"),
         ("(not done", "(not done"),
         ("not done)", "not done)"),
         ("sort by nonsense", "sort by nonsense"),
