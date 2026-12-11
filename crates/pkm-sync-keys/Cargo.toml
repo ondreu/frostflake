@@ -18,3 +18,4 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 [dev-dependencies]
 futures-executor = "0.3"
+proptest = "1"

@@ -75,14 +75,14 @@ const OPS: u8 = 3;
 const VERDICT: u8 = 4;
 const HISTORY: u8 = 5;
 
-struct Hello {
-    create: OpId,
-    merge: u16,
-    key: MemberKey,
-    challenge: [u8; 32],
+pub struct Hello {
+    pub create: OpId,
+    pub merge: u16,
+    pub key: MemberKey,
+    pub challenge: [u8; 32],
 }
 
-fn hello(hello: &Hello) -> Vec<u8> {
+pub fn hello(hello: &Hello) -> Vec<u8> {
     let mut out = vec![HELLO];
     out.extend(hello.create.0);
     out.extend(hello.merge.to_be_bytes());
@@ -102,7 +102,7 @@ fn check_merge(theirs: u16) -> Result<(), SessionError> {
     Ok(())
 }
 
-fn parse_hello(bytes: &[u8]) -> Option<Hello> {
+pub fn parse_hello(bytes: &[u8]) -> Option<Hello> {
     let mut reader = Reader(bytes);
     (reader.u8()? == HELLO).then_some(())?;
     let create = Hash(reader.take(32)?.try_into().ok()?);
@@ -118,7 +118,7 @@ fn parse_hello(bytes: &[u8]) -> Option<Hello> {
 }
 
 /// What a device signs to prove its key on this connection.
-fn proof_message(
+pub fn proof_message(
     binding: &[u8; 32],
     challenge: &[u8; 32],
     prover: &MemberKey,
@@ -132,7 +132,7 @@ fn proof_message(
     out
 }
 
-fn ops_message(have: Option<&BTreeSet<OpId>>, ops: &[Op]) -> Vec<u8> {
+pub fn ops_message(have: Option<&BTreeSet<OpId>>, ops: &[Op]) -> Vec<u8> {
     let mut out = vec![OPS];
     match have {
         Some(have) => {
@@ -153,7 +153,7 @@ fn ops_message(have: Option<&BTreeSet<OpId>>, ops: &[Op]) -> Vec<u8> {
     out
 }
 
-fn parse_ops(bytes: &[u8]) -> Option<(Option<BTreeSet<OpId>>, Vec<Op>)> {
+pub fn parse_ops(bytes: &[u8]) -> Option<(Option<BTreeSet<OpId>>, Vec<Op>)> {
     let mut reader = Reader(bytes);
     (reader.u8()? == OPS).then_some(())?;
     let have = match reader.u8()? {
@@ -173,7 +173,7 @@ fn parse_ops(bytes: &[u8]) -> Option<(Option<BTreeSet<OpId>>, Vec<Op>)> {
     reader.0.is_empty().then_some((have, ops))
 }
 
-fn history_message(frontier: Option<&Frontier>, entries: &[Entry]) -> Vec<u8> {
+pub fn history_message(frontier: Option<&Frontier>, entries: &[Entry]) -> Vec<u8> {
     let mut out = vec![HISTORY];
     match frontier {
         Some(frontier) => {
@@ -197,7 +197,7 @@ fn history_message(frontier: Option<&Frontier>, entries: &[Entry]) -> Vec<u8> {
     out
 }
 
-fn parse_history(bytes: &[u8]) -> Option<(Option<Frontier>, Vec<Entry>)> {
+pub fn parse_history(bytes: &[u8]) -> Option<(Option<Frontier>, Vec<Entry>)> {
     let mut reader = Reader(bytes);
     (reader.u8()? == HISTORY).then_some(())?;
     let frontier = match reader.u8()? {
@@ -234,11 +234,11 @@ fn parse_history(bytes: &[u8]) -> Option<(Option<Frontier>, Vec<Entry>)> {
     reader.0.is_empty().then_some((frontier, entries))
 }
 
-fn verdict(member: bool) -> Vec<u8> {
+pub fn verdict(member: bool) -> Vec<u8> {
     vec![VERDICT, member as u8]
 }
 
-fn parse_verdict(bytes: &[u8]) -> Option<bool> {
+pub fn parse_verdict(bytes: &[u8]) -> Option<bool> {
     match bytes {
         [VERDICT, 0] => Some(false),
         [VERDICT, 1] => Some(true),

@@ -132,7 +132,7 @@ fn index_of(units: &[Block], unit: &Block) -> usize {
     units
         .iter()
         .position(|u| u.start == unit.start)
-        .unwrap_or(0)
+        .expect("unit from units")
 }
 
 fn is_read_only(unit: &Block) -> bool {
@@ -144,7 +144,7 @@ fn is_blank(unit: &Block) -> bool {
 }
 
 fn utf16(source: &str, byte: usize) -> usize {
-    pkm_syntax::offset::utf16_at(source, byte).unwrap_or(0)
+    pkm_syntax::offset::utf16_at(source, byte).expect("byte from blocks() is a boundary")
 }
 
 fn step_for(source: &str, unit: &Block, range: Range<usize>, text: String) -> Step {
@@ -447,14 +447,13 @@ fn source_kind(unit: &Block) -> SourceKind {
     }
 }
 
-fn strip_eol(text: &str) -> &str {
-    text.strip_suffix(['\r', '\n']).unwrap_or(text)
-}
-
 /// Splits a unit's bytes (without its final line ending) into raw lines.
 fn unit_lines<'a>(source: &'a str, unit: &Block) -> Vec<&'a str> {
     let text = &source[unit.start..unit.end];
-    let body = strip_eol(text);
+    let body = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
     body.split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .collect()
@@ -552,11 +551,13 @@ pub fn plan_block_transform(
         if ends_with_eol {
             return text;
         }
-        let stripped = strip_eol(&text);
-        if stripped.len() == text.len() {
-            text
-        } else {
+        if let Some(stripped) = text
+            .strip_suffix("\r\n")
+            .or_else(|| text.strip_suffix('\n'))
+        {
             stripped.to_owned()
+        } else {
+            text
         }
     }
     let new_text: String = match kind {

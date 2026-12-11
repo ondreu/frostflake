@@ -319,3 +319,52 @@ All entries are observation, unverified unless stated.
 16. **Mesh content sent to the server key holders:** the mesh v2 pairing reply hands the server key to a joining mesh device even if the user wanted a mesh-only device (`pairing.rs:177-182`; the host passes `Some(key)` only when configured). Unclear when `server_key` is `Some` in the UI flow.
 17. **Test runs.** The December 11 break-it review ran the targeted suites (see §6 results); the small fixes merged to `main` as `c79b518` plus rustfmt (`b94de65`) and a Clippy fix (`044d076`). Claims above marked Fixed come from those runs; everything else remains observation from reading.
 18. **Server rollback and replay of old valid versions. [Break-it (e): confirmed by reading, proposal only, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Proposed fix (not implemented): a monotonic, device-signed vault checkpoint (global sequence plus digest of the head set), persisted by each device and gossiped on sync; a checkpoint below the highest seen is refused or surfaced as an explicit conflict, never applied silently. Backup-restore stays possible only through a user-visible path.
+
+19. **Discovery hour overflow. [Broken by fuzzing: FIXED.]** The
+   `noise_framing` fuzz target fed `u64::MAX` as the hour to
+   `discovery::decode`, whose `hour + 1` (beside `saturating_sub(1)`)
+   panicked in debug builds ("attempt to add with overflow",
+   `discovery.rs:62`). Production hours come from the system clock,
+   so no real datagram could reach it today; the fix saturates
+   (`saturating_add(1)`), which leaves the accepted tag set unchanged
+   for every reachable hour and duplicates the current hour at the
+   unreachable boundary. Regression test
+   `decode_at_max_hour_does_not_overflow` failed before the fix
+   (exit 101) and passes after. The four crash inputs are kept as
+   corpus seeds under `fuzz/corpus/noise_framing/` (seed-crash-*).
+
+20. **Shorter BIP39 phrases accepted as kits. [Broken by fuzzing:
+   FIXED.]** The `recovery_kit` fuzz target found that a 21-word
+   phrase (`abandon divorce abandon ... art`, 163 bytes) parsed
+   successfully: `bip39::Mnemonic::parse` accepts 12/15/18/21/24-word
+   phrases, and `RecoveryKit::from_words` did not check the count, so
+   a short phrase derived a root/server/recovery key from less
+   entropy than the 24 words Frostflake generates. `from_words` now
+   requires exactly 24 words before parsing. Regression test
+   `a_shorter_word_count_is_not_a_recovery_kit` failed before the fix
+   (exit 101, "a 21-word phrase must not become a recovery kit") and
+   passes after. The crash input is kept as
+   `fuzz/corpus/recovery_kit/seed-crash-77b03ba7....`. No existing
+   24-word kit is affected (the KAT vectors are unchanged).
+
+## Automated checks
+
+Added December 11, 2026 on `iris/crypto-automated` (this branch).
+These checks replace part of an external audit; they do not cover
+protocol design flaws that are already listed in section 7
+(server epoch substitution, server rollback, the B3 cascade) or
+side channels outside the parsers below.
+
+| Check | Where it runs | What it does |
+| --- | --- | --- |
+| cargo-deny (advisories, bans, licences, sources), pinned `cargo-deny@0.22.3` via `taiki-e/install-action` | CI job `supply-chain` in `.github/workflows/check.yml`, on the workspace lockfile and on `apps/desktop/src-tauri/Cargo.toml`; not in `scripts/check.sh` (it needs the RustSec database over the network, which the desktop rig may not have). Both runs exit 0. | RustSec advisories (so no separate `cargo-audit`), duplicate-version and wildcard reports (`warn`), licence allow-list, source registry/git rules. Findings and handling: (1) `RUSTSEC-2026-0620` `curve25519-dalek` AVX-512 bug — ignored in `deny.toml` with reason (stable builds only, no AVX-512 backend/feature/`target-cpu=native`, no fixed `^4` release for `ed25519-dalek 2.2.0`/`spake2 0.4.0`); (2) `RUSTSEC-2026-0649/0650/0659` in `serde_json 1.0.154` — fixed by bumping both lockfiles to `1.0.157`; (3) licences `CC0-1.0` (bip39 chain), `CDLA-Permissive-2.0` (webpki root store) and `Unlicense` (iroh-relay wasm stream deps) — allowed in `deny.toml` with comments; (4) `pkm-sync-setup` had no `license` field — fixed to `AGPL-3.0-or-later` like every sibling crate; (5) `wildcards = "warn"`: first-party path deps carry no version field and trip the check, while every crates.io dep is caret-ranged; (6) duplicate crate versions (two `chacha20poly1305`/`curve25519-dalek` generations via snow/spake2) stay `warn` and visible in the job log. `scripts/check.sh` needs no network for this: the job is CI-only by design. |
+| Known-answer tests (KATs) | `cargo test` via `scripts/check.sh` (`pkm-pairing`, `pkm-sync`, `pkm-sync-keys`, `pkm-mesh` `key_vectors`/`key_vectors2` tests) | Fixed synthetic inputs and expected hex/base64 for: the three seed derivations (`root_key`, server content key, recovery wrapping secret + public half), the epoch wrap (plain SHA-256 construction of section 4.3, AAD and framing, plus the recovery wrap), the sync envelope (bucket sizes, exact AAD bytes, one full 4096-byte sealed blob), the membership payload and signature, the session proof layout and signature, the discovery tag, the SPAKE2 transcript messages and confirmation tag, and the pairing envelope open/binding behaviour. The wrap KAT pins the code's plain SHA-256, not HKDF: `docs/sync.md:311` still says HKDF-SHA-256 (section 7 item 6). Deterministic seams used only by tests: `WrappingKey::wrap_with_ephemeral_for_test`, `envelope::seal_with_nonce_for_test`, `Op::payload_for_test`, `Binding::associated_data_for_test`; production randomness is unchanged. No format changed. |
+| Fuzzing (`cargo-fuzz@0.13.2`, `fuzz/` own workspace, excluded from the workspace like `crates/pkm-syntax/harness/fuzz`) | Local desktop runs through `scripts/run_heavy.sh` (below); CI workflow `.github/workflows/fuzz.yml` on nightly schedule and manual dispatch only, 120 s per target, never on push/PR | Targets for untrusted bytes: `sync_envelope` (sealed blobs), `sync_responses` (server JSON: heads/changes/epochs/push results round-trip), `recovery_kit` (kit words), `mesh_frames` (hello/ops/history parsing plus store records), `mesh_roster` (roster receive/evaluate), `noise_framing` (length-header cap plus discovery decode). Desktop results 2026-12-11 (300 s each): `sync_envelope` 6,796,638 runs, `mesh_frames` 7,972,282 runs, `sync_responses` 5,410,366 runs and `mesh_roster` 61,366 runs with no crash; `recovery_kit` and `noise_framing` each found one crash class (items 19 and 20), fixed with red-first regression tests. |
+| Property tests (`proptest`, already used in the repo) | `cargo test` via `scripts/check.sh` (`pkm-mesh` `properties`, `pkm-sync-keys` `properties`) | Membership: any generated add/remove/rotate sequence signed by authorised devices (members or the root key) converges to the same roster (members and names) on a peer device after a full exchange, and a removed device's entries past the recorded cutoff stay hidden with `accepts_until` equal to the accepted prefix. Epochs: canonical chains open every wrapped epoch, `current` is the last wrapped list entry, chain walks never repeat, and an old wrap is never accepted under a later epoch id. The B3 `remove_stolen` cascade (item 2) is deliberately not driven here: the property covers authorised sequences only, and its regression stays in `tests/membership.rs`. |
+
+What these checks do not cover: the section 7 protocol proposals
+(items 1, 2, 4 residual, 18), timing side channels, the web
+AES-GCM wrapper, Android Keystore code (not read), and any parser
+not listed above (for example the MCP HTTP surface and the Tauri
+command JSON). Fuzz corpora and artifacts stay out of the repo
+(`fuzz/.gitignore`); only small `seed-*` inputs are committed.

@@ -55,3 +55,24 @@ export function rankPaths(paths: string[], query: string, recent: string[] = [],
     || a.path.length - b.path.length || a.path.localeCompare(b.path));
   return scored.slice(0, limit).map((entry) => entry.path);
 }
+
+/** One body search hit as the switcher shows it: the note and its matching line. */
+export type BodyHit = { path: string; title: string; excerpt: string };
+
+/**
+ * Merge filename matches with full-text body hits: filename matches first
+ * (in their ranked order), then body hits whose path is not already listed,
+ * best first. WEB-05: Ctrl+K on desktop-size web returned filename matches
+ * only; body matches now follow them, each with its snippet, like the phone
+ * shell does. Pure, so node --test can pin the ordering.
+ */
+export function mergeBodyHits(filePaths: string[], hits: BodyHit[], limit = 50): { path: string; excerpt?: string }[] {
+  const seen = new Set(filePaths);
+  const merged: { path: string; excerpt?: string }[] = filePaths.map((path) => ({ path }));
+  for (const hit of hits) {
+    if (seen.has(hit.path)) continue;
+    seen.add(hit.path);
+    merged.push({ path: hit.path, excerpt: hit.excerpt });
+  }
+  return merged.slice(0, limit);
+}

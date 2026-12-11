@@ -79,7 +79,10 @@ Sync is end-to-end encrypted: notes are encrypted on your devices before they re
 `scripts/check.sh` runs formatting, Clippy, all tests, WASM and lock-file
 checks, and the integration harnesses; CI runs it on every push to `main`.
 Desktop window tests: `scripts/desktop_checks.sh`. Web browser tests:
-`scripts/web_checks.sh`.
+`scripts/web_checks.sh`. Supply-chain, known-answer, property and fuzz checks for the
+crypto code are listed in [docs/crypto.md](docs/crypto.md#automated-checks):
+cargo-deny runs in CI on both lockfiles, and the parsers that take
+untrusted bytes have fuzz targets that run nightly in CI.
 
 ## Licence
 
