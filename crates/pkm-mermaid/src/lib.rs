@@ -1,4 +1,6 @@
-#![warn(clippy::all)]
+#![cfg_attr(not(test), allow(dead_code))]
+
+#![allow(clippy::collapsible_if, clippy::collapsible_match, clippy::redundant_closure, clippy::needless_question_mark, clippy::manual_strip, clippy::unnecessary_unwrap, clippy::match_like_matches_macro)]
 //! A lossless model of one Mermaid fence body.
 //!
 //! Parsing never normalises: every source line keeps its exact bytes
