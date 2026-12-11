@@ -304,10 +304,14 @@ impl Vault {
         };
         Ok(TaskQueryResult {
             tasks: result.tasks.into_iter().map(&mut convert).collect(),
-            groups: result.groups.into_iter().map(|group| QueryTaskGroup {
-                key: group.key,
-                tasks: group.tasks.into_iter().map(&mut convert).collect(),
-            }).collect(),
+            groups: result
+                .groups
+                .into_iter()
+                .map(|group| QueryTaskGroup {
+                    key: group.key,
+                    tasks: group.tasks.into_iter().map(&mut convert).collect(),
+                })
+                .collect(),
             hide: result.hide,
             show: result.show,
         })

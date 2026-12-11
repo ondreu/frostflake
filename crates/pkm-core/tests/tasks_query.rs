@@ -68,38 +68,79 @@ fn vault() -> Vec<QueryTask> {
 fn run(source: &str) -> Vec<String> {
     let query = parse(source).unwrap_or_else(|error| panic!("{error}"));
     let result = evaluate(&query, &vault(), TODAY);
-    result
-        .tasks
-        .iter()
-        .map(|task| task.text.clone())
-        .collect()
+    result.tasks.iter().map(|task| task.text.clone()).collect()
 }
 
 #[test]
 fn each_filter_matches_its_vocabulary() {
-    assert_eq!(run("not done"), ["Repair pump", "Write report", "Call Ada", "Someday maybe", "Check valve"]);
+    assert_eq!(
+        run("not done"),
+        [
+            "Repair pump",
+            "Write report",
+            "Call Ada",
+            "Someday maybe",
+            "Check valve"
+        ]
+    );
     assert_eq!(run("done"), ["Buy stamps"]);
-    assert_eq!(run("has due date"), ["Repair pump", "Call Ada", "Check valve"]);
-    assert_eq!(run("no due date"), ["Write report", "Buy stamps", "Someday maybe"]);
+    assert_eq!(
+        run("has due date"),
+        ["Repair pump", "Call Ada", "Check valve"]
+    );
+    assert_eq!(
+        run("no due date"),
+        ["Write report", "Buy stamps", "Someday maybe"]
+    );
     assert_eq!(run("has scheduled date"), ["Repair pump"]);
-    assert_eq!(run("no start date"), ["Repair pump", "Call Ada", "Buy stamps", "Someday maybe", "Check valve"]);
+    assert_eq!(
+        run("no start date"),
+        [
+            "Repair pump",
+            "Call Ada",
+            "Buy stamps",
+            "Someday maybe",
+            "Check valve"
+        ]
+    );
     assert_eq!(run("has start date"), ["Write report"]);
-    assert_eq!(run("path includes Work"), ["Repair pump", "Write report", "Check valve"]);
-    assert_eq!(run("path does not include Work"), ["Call Ada", "Buy stamps", "Someday maybe"]);
-    assert_eq!(run("tags include ops"), ["Repair pump", "Write report", "Buy stamps", "Check valve"]);
-    assert_eq!(run("tag includes ops"), ["Repair pump", "Write report", "Buy stamps", "Check valve"]);
+    assert_eq!(
+        run("path includes Work"),
+        ["Repair pump", "Write report", "Check valve"]
+    );
+    assert_eq!(
+        run("path does not include Work"),
+        ["Call Ada", "Buy stamps", "Someday maybe"]
+    );
+    assert_eq!(
+        run("tags include ops"),
+        ["Repair pump", "Write report", "Buy stamps", "Check valve"]
+    );
+    assert_eq!(
+        run("tag includes ops"),
+        ["Repair pump", "Write report", "Buy stamps", "Check valve"]
+    );
     assert_eq!(run("description includes repair"), ["Repair pump"]);
-    assert_eq!(run("description does not include report"), ["Repair pump", "Call Ada", "Buy stamps", "Someday maybe", "Check valve"]);
+    assert_eq!(
+        run("description does not include report"),
+        [
+            "Repair pump",
+            "Call Ada",
+            "Buy stamps",
+            "Someday maybe",
+            "Check valve"
+        ]
+    );
     assert_eq!(run("priority is high"), ["Repair pump"]);
     assert_eq!(run("priority is highest"), ["Check valve"]);
     assert_eq!(run("heading includes Maintenance"), ["Check valve"]);
-    assert_eq!(
-        run("due before 2026-12-15"),
-        ["Repair pump", "Call Ada"]
-    );
+    assert_eq!(run("due before 2026-12-15"), ["Repair pump", "Call Ada"]);
     assert_eq!(run("due on today"), ["Call Ada"]);
     assert_eq!(run("due after today"), ["Repair pump", "Check valve"]);
-    assert_eq!(run("due on or after today"), ["Repair pump", "Call Ada", "Check valve"]);
+    assert_eq!(
+        run("due on or after today"),
+        ["Repair pump", "Call Ada", "Check valve"]
+    );
     assert_eq!(run("scheduled before today"), ["Repair pump"]);
     assert_eq!(run("starts on 2026-12-08"), ["Write report"]);
     assert_eq!(run("done on 2026-12-05"), ["Buy stamps"]);
@@ -112,9 +153,18 @@ fn date_keywords_resolve_against_the_injected_today() {
     assert_eq!(run("due before this week"), Vec::<String>::new());
     assert_eq!(run("due after this week"), ["Check valve"]);
     assert_eq!(run("due in 2026-12-12 2026-12-12"), ["Repair pump"]);
-    assert_eq!(run("due in this month"), ["Repair pump", "Call Ada", "Check valve"]);
-    assert_eq!(run("due in this quarter"), ["Repair pump", "Call Ada", "Check valve"]);
-    assert_eq!(run("due in this year"), ["Repair pump", "Call Ada", "Check valve"]);
+    assert_eq!(
+        run("due in this month"),
+        ["Repair pump", "Call Ada", "Check valve"]
+    );
+    assert_eq!(
+        run("due in this quarter"),
+        ["Repair pump", "Call Ada", "Check valve"]
+    );
+    assert_eq!(
+        run("due in this year"),
+        ["Repair pump", "Call Ada", "Check valve"]
+    );
     assert_eq!(run("due before tomorrow"), ["Call Ada"]);
     assert_eq!(run("due on tomorrow"), ["Repair pump"]);
     assert_eq!(run("due on yesterday"), Vec::<String>::new());
@@ -134,17 +184,20 @@ fn boolean_nesting_and_multi_line_and() {
         run("(priority is highest) OR (due on today)"),
         ["Call Ada", "Check valve"]
     );
-    assert_eq!(
-        run("NOT (tags include ops)"),
-        ["Call Ada", "Someday maybe"]
-    );
+    assert_eq!(run("NOT (tags include ops)"), ["Call Ada", "Someday maybe"]);
     assert_eq!(
         run("not done AND (due before in this week OR no due date)"),
         ["Write report", "Someday maybe"]
     );
     assert_eq!(
         run("(done) XOR (no due date)"),
-        ["Repair pump", "Write report", "Call Ada", "Someday maybe", "Check valve"]
+        [
+            "Repair pump",
+            "Write report",
+            "Call Ada",
+            "Someday maybe",
+            "Check valve"
+        ]
     );
 }
 
@@ -152,19 +205,44 @@ fn boolean_nesting_and_multi_line_and() {
 fn sorting_is_stable_and_limit_applies_after_sorting() {
     assert_eq!(
         run("not done\nsort by due"),
-        ["Call Ada", "Repair pump", "Check valve", "Write report", "Someday maybe"]
+        [
+            "Call Ada",
+            "Repair pump",
+            "Check valve",
+            "Write report",
+            "Someday maybe"
+        ]
     );
     assert_eq!(
         run("not done\nsort by priority"),
-        ["Check valve", "Repair pump", "Write report", "Call Ada", "Someday maybe"]
+        [
+            "Check valve",
+            "Repair pump",
+            "Write report",
+            "Call Ada",
+            "Someday maybe"
+        ]
     );
     assert_eq!(
         run("tags include ops\nsort by path"),
         ["Buy stamps", "Repair pump", "Write report", "Check valve"]
     );
-    assert_eq!(run("sort by description"), ["Buy stamps", "Call Ada", "Check valve", "Repair pump", "Someday maybe", "Write report"]);
+    assert_eq!(
+        run("sort by description"),
+        [
+            "Buy stamps",
+            "Call Ada",
+            "Check valve",
+            "Repair pump",
+            "Someday maybe",
+            "Write report"
+        ]
+    );
     assert_eq!(run("not done\nlimit 2"), ["Repair pump", "Write report"]);
-    assert_eq!(run("not done\nsort by due\nlimit 2"), ["Call Ada", "Repair pump"]);
+    assert_eq!(
+        run("not done\nsort by due\nlimit 2"),
+        ["Call Ada", "Repair pump"]
+    );
 }
 
 #[test]
@@ -222,7 +300,10 @@ fn unknown_or_malformed_instructions_are_typed_errors_naming_the_line() {
         assert_eq!(error.source, source);
     }
     // Comments and blank lines are allowed inside a block.
-    assert_eq!(run("# a comment\n\nnot done\n  # another\n"), run("not done"));
+    assert_eq!(
+        run("# a comment\n\nnot done\n  # another\n"),
+        run("not done")
+    );
 }
 
 #[test]

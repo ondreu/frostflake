@@ -220,13 +220,36 @@ const DATE_FIELDS: [(&str, DateField); 6] = [
 ];
 
 const SORT_FIELDS: &[&str] = &[
-    "due", "scheduled", "start", "created", "done", "priority", "path", "folder", "filename",
-    "description", "heading", "status", "tags",
+    "due",
+    "scheduled",
+    "start",
+    "created",
+    "done",
+    "priority",
+    "path",
+    "folder",
+    "filename",
+    "description",
+    "heading",
+    "status",
+    "tags",
 ];
 
 const GROUP_FIELDS: &[&str] = &[
-    "due", "scheduled", "start", "created", "done", "priority", "path", "folder", "filename",
-    "description", "heading", "status", "tags", "recurrence",
+    "due",
+    "scheduled",
+    "start",
+    "created",
+    "done",
+    "priority",
+    "path",
+    "folder",
+    "filename",
+    "description",
+    "heading",
+    "status",
+    "tags",
+    "recurrence",
 ];
 
 fn err(source: &str, line: &str, message: impl Into<String>) -> QueryError {
@@ -260,7 +283,10 @@ pub fn parse(source: &str) -> Result<Query, QueryError> {
                 return Err(err(
                     source,
                     line,
-                    format!("unknown group field {field:?}; supported: {}", GROUP_FIELDS.join(", ")),
+                    format!(
+                        "unknown group field {field:?}; supported: {}",
+                        GROUP_FIELDS.join(", ")
+                    ),
                 ));
             }
             query.group_by = Some(field);
@@ -269,9 +295,9 @@ pub fn parse(source: &str) -> Result<Query, QueryError> {
         if let Some(rest) = strip_word(line, "limit") {
             let rest = strip_word(rest.trim(), "groups").unwrap_or(rest.trim());
             let rest = rest.trim();
-            let count: usize = rest.parse().map_err(|_| {
-                err(source, line, format!("limit needs a number, got {rest:?}"))
-            })?;
+            let count: usize = rest
+                .parse()
+                .map_err(|_| err(source, line, format!("limit needs a number, got {rest:?}")))?;
             query.limit = Some(count);
             continue;
         }
@@ -298,7 +324,10 @@ pub fn parse(source: &str) -> Result<Query, QueryError> {
             return Err(err(
                 source,
                 &joined,
-                format!("unexpected trailing input {:?}", parser.tokens[parser.pos..].join(" ")),
+                format!(
+                    "unexpected trailing input {:?}",
+                    parser.tokens[parser.pos..].join(" ")
+                ),
             ));
         }
         query.filter = Some(expr);
@@ -338,14 +367,21 @@ fn parse_sort<'a>(rest: &'a str, source: &str, line: &str) -> Result<(String, bo
         return Err(err(
             source,
             line,
-            format!("unknown sort field {field:?}; supported: {}", SORT_FIELDS.join(", ")),
+            format!(
+                "unknown sort field {field:?}; supported: {}",
+                SORT_FIELDS.join(", ")
+            ),
         ));
     }
     Ok((field, descending))
 }
 
 fn normalize_display(rest: &str) -> String {
-    rest.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+    rest.trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Tokens of one filter line: words plus grouping punctuation. A word
@@ -475,19 +511,29 @@ impl Parser {
         if lower == "has" || lower == "no" {
             let field_word = self.next().unwrap_or_default();
             let is_has = lower == "has";
-            if let Some((_, field)) = DATE_FIELDS.iter().find(|(name, _)| name.eq_ignore_ascii_case(&field_word)) {
+            if let Some((_, field)) = DATE_FIELDS
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&field_word))
+            {
                 let tail = self.next().unwrap_or_default();
                 if !tail.eq_ignore_ascii_case("date") {
                     return Err(self.fail(format!("expected `date` after `{field_word}`")));
                 }
-                return Ok(if is_has { Term::HasDate(*field) } else { Term::NoDate(*field) });
+                return Ok(if is_has {
+                    Term::HasDate(*field)
+                } else {
+                    Term::NoDate(*field)
+                });
             }
             if field_word.eq_ignore_ascii_case("tags") && is_has {
                 return Ok(Term::TagIncludes(String::new()));
             }
             return Err(self.fail(format!("unknown filter `{lower} {field_word}`")));
         }
-        if let Some((_, field)) = DATE_FIELDS.iter().find(|(name, _)| name.eq_ignore_ascii_case(&lower)) {
+        if let Some((_, field)) = DATE_FIELDS
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(&lower))
+        {
             return self.parse_date_filter(*field, source, line);
         }
         // Priority.
@@ -522,7 +568,12 @@ impl Parser {
         )))
     }
 
-    fn parse_date_filter(&mut self, field: DateField, _source: &str, _line: &str) -> Result<Expr, QueryError> {
+    fn parse_date_filter(
+        &mut self,
+        field: DateField,
+        _source: &str,
+        _line: &str,
+    ) -> Result<Expr, QueryError> {
         let op_word = self.next().unwrap_or_default().to_lowercase();
         let (op, tail) = match op_word.as_str() {
             "before" => (DateOp::Before, self.take_date_tail()?),
@@ -536,7 +587,11 @@ impl Parser {
                     let op = match dir.as_str() {
                         "before" => DateOp::OnOrBefore,
                         "after" => DateOp::OnOrAfter,
-                        _ => return Err(self.fail(format!("expected `before` or `after` after `on or`, got `{dir}`"))),
+                        _ => {
+                            return Err(self.fail(format!(
+                                "expected `before` or `after` after `on or`, got `{dir}`"
+                            )));
+                        }
                     };
                     (op, self.take_date_tail()?)
                 } else {
@@ -550,10 +605,14 @@ impl Parser {
                     "expected before/after/on/in after `{}`, got `{}`",
                     field.name(),
                     other
-                )))
+                )));
             }
         };
-        Ok(Term::DateCmp { field, op, range: tail })
+        Ok(Term::DateCmp {
+            field,
+            op,
+            range: tail,
+        })
     }
 
     /// One date value: `YYYY-MM-DD`, `today`, `tomorrow`, `yesterday`.
@@ -583,7 +642,9 @@ impl Parser {
             return Ok((format!("{lower} {unit}"), format!("{lower} {unit}")));
         }
         if is_date_shape(&word) {
-            let second = self.next().ok_or_else(|| self.fail("expected a second date in the range"))?;
+            let second = self
+                .next()
+                .ok_or_else(|| self.fail("expected a second date in the range"))?;
             if !is_date_shape(&second) {
                 return Err(self.fail(format!("unknown date `{second}`")));
             }
@@ -606,7 +667,10 @@ impl Parser {
         let first = self.next().unwrap_or_default().to_lowercase();
         match first.as_str() {
             "above" | "below" => {
-                let value = self.next().ok_or_else(|| self.fail("expected a priority"))?.to_lowercase();
+                let value = self
+                    .next()
+                    .ok_or_else(|| self.fail("expected a priority"))?
+                    .to_lowercase();
                 check_priority(&value, self)?;
                 Ok(if first == "above" {
                     Term::PriorityAbove(value)
@@ -615,7 +679,10 @@ impl Parser {
                 })
             }
             "not" => {
-                let value = self.next().ok_or_else(|| self.fail("expected a priority"))?.to_lowercase();
+                let value = self
+                    .next()
+                    .ok_or_else(|| self.fail("expected a priority"))?
+                    .to_lowercase();
                 check_priority(&value, self)?;
                 Ok(Term::Not(Box::new(Term::PriorityIs(value))))
             }
@@ -626,7 +693,12 @@ impl Parser {
         }
     }
 
-    fn parse_text_filter(&mut self, kind: TextKind, _source: &str, _line: &str) -> Result<Expr, QueryError> {
+    fn parse_text_filter(
+        &mut self,
+        kind: TextKind,
+        _source: &str,
+        _line: &str,
+    ) -> Result<Expr, QueryError> {
         let (negated, rest) = self.take_includes()?;
         let text = self.take_phrase()?;
         Ok(kind.to_term(text, negated))
@@ -656,7 +728,9 @@ impl Parser {
                     if third == "include" || third == "includes" {
                         return Ok((true, ()));
                     }
-                    return Err(self.fail(format!("expected `include` after `does not`, got `{third}`")));
+                    return Err(self.fail(format!(
+                        "expected `include` after `does not`, got `{third}`"
+                    )));
                 }
                 Err(self.fail(format!("expected `not` after `does`, got `{second}`")))
             }
@@ -664,7 +738,9 @@ impl Parser {
                 // `is not included` is not Tasks syntax, but `does not include` is.
                 Err(self.fail("expected `includes` or `does not include`"))
             }
-            other => Err(self.fail(format!("expected `includes` or `does not include`, got `{other}`"))),
+            other => Err(self.fail(format!(
+                "expected `includes` or `does not include`, got `{other}`"
+            ))),
         }
     }
 
@@ -707,7 +783,10 @@ impl TextKind {
 }
 
 fn check_priority(value: &str, parser: &Parser) -> Result<(), QueryError> {
-    if matches!(value, "highest" | "high" | "medium" | "low" | "lowest" | "none") {
+    if matches!(
+        value,
+        "highest" | "high" | "medium" | "low" | "lowest" | "none"
+    ) {
         Ok(())
     } else {
         Err(parser.fail(format!("unknown priority `{value}`")))
@@ -745,7 +824,11 @@ fn format_date((year, month, day): (i32, u32, u32)) -> String {
 /// arithmetic needs no date library.
 fn day_number((year, month, day): (i32, u32, u32)) -> i64 {
     let year_adj = if month <= 2 { year - 1 } else { year };
-    let era = if year_adj >= 0 { year_adj } else { year_adj - 399 } / 400;
+    let era = if year_adj >= 0 {
+        year_adj
+    } else {
+        year_adj - 399
+    } / 400;
     let yoe = year_adj - era * 400;
     let mp = if month > 2 { month - 3 } else { month + 9 } as i64;
     let doy = (153 * mp + 2) / 5 + day as i64 - 1;
@@ -813,7 +896,11 @@ fn resolve_pair(a: &str, b: &str, today: (i32, u32, u32)) -> Option<(String, Str
     Some((start, end))
 }
 
-fn period_bounds(today: (i32, u32, u32), unit: &str, shift: i64) -> Option<((i32, u32, u32), (i32, u32, u32))> {
+fn period_bounds(
+    today: (i32, u32, u32),
+    unit: &str,
+    shift: i64,
+) -> Option<((i32, u32, u32), (i32, u32, u32))> {
     let base = day_number(today);
     match unit {
         "week" => {
@@ -896,9 +983,7 @@ fn eval(term: &Term, task: &QueryTask, today: (i32, u32, u32)) -> bool {
         }
         Term::PathIncludes(text) => contains_ci(&task.path, text),
         Term::PathExcludes(text) => !contains_ci(&task.path, text),
-        Term::TagIncludes(tag) => {
-            tag.is_empty() || task.tags.iter().any(|value| value == tag)
-        }
+        Term::TagIncludes(tag) => tag.is_empty() || task.tags.iter().any(|value| value == tag),
         Term::TagExcludes(tag) => !task.tags.iter().any(|value| value == tag),
         Term::DescriptionIncludes(text) => contains_ci(&task.text, text),
         Term::DescriptionExcludes(text) => !contains_ci(&task.text, text),
@@ -906,12 +991,21 @@ fn eval(term: &Term, task: &QueryTask, today: (i32, u32, u32)) -> bool {
             let expected = (value != "none").then_some(value.as_str());
             task.priority.as_deref() == expected
         }
-        Term::PriorityAbove(value) => priority_rank(task.priority.as_deref()) > priority_rank(Some(value)),
-        Term::PriorityBelow(value) => {
-            task.priority.is_some() && priority_rank(task.priority.as_deref()) < priority_rank(Some(value))
+        Term::PriorityAbove(value) => {
+            priority_rank(task.priority.as_deref()) > priority_rank(Some(value))
         }
-        Term::HeadingIncludes(text) => task.heading.as_deref().is_some_and(|h| contains_ci(h, text)),
-        Term::HeadingExcludes(text) => !task.heading.as_deref().is_some_and(|h| contains_ci(h, text)),
+        Term::PriorityBelow(value) => {
+            task.priority.is_some()
+                && priority_rank(task.priority.as_deref()) < priority_rank(Some(value))
+        }
+        Term::HeadingIncludes(text) => task
+            .heading
+            .as_deref()
+            .is_some_and(|h| contains_ci(h, text)),
+        Term::HeadingExcludes(text) => !task
+            .heading
+            .as_deref()
+            .is_some_and(|h| contains_ci(h, text)),
         Term::Recurring(want) => task.repeat.is_some() == *want,
     }
 }
@@ -935,7 +1029,12 @@ pub fn evaluate(query: &Query, tasks: &[QueryTask], today: &str) -> QueryResult 
     };
     let mut found: Vec<QueryTask> = tasks
         .iter()
-        .filter(|task| query.filter.as_ref().is_none_or(|expr| eval(expr, task, today_parts)))
+        .filter(|task| {
+            query
+                .filter
+                .as_ref()
+                .is_none_or(|expr| eval(expr, task, today_parts))
+        })
         .cloned()
         .collect();
     if let Some(field) = &query.sort_by {
@@ -989,7 +1088,9 @@ fn sort_key(task: &QueryTask, field: &str) -> String {
 }
 
 fn folder_of(path: &str) -> String {
-    path.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default()
+    path.rsplit_once('/')
+        .map(|(folder, _)| folder.to_owned())
+        .unwrap_or_default()
 }
 
 fn filename_of(path: &str) -> String {

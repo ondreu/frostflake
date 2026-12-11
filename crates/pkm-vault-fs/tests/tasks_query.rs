@@ -15,16 +15,27 @@ fn query_tasks_runs_the_block_over_the_vault() {
         "## Maintenance/Q4\n- [ ] Repair pump ⏫ [due:: 2026-12-12] #ops #task\n- [ ] Soon 📅 2026-12-11 #task\n- [x] Done ✅ 2026-12-05 #task\n",
     )
     .unwrap();
-    fs::write(root.path().join("Errands.md"), "- [ ] Call Ada 🛫 2026-12-08 #task\n").unwrap();
+    fs::write(
+        root.path().join("Errands.md"),
+        "- [ ] Call Ada 🛫 2026-12-08 #task\n",
+    )
+    .unwrap();
     let vault = Vault::open(root.path()).unwrap();
 
     let result = vault
         .query_tasks("not done\nsort by due", Some("2026-12-11"))
         .unwrap();
-    let texts: Vec<&str> = result.tasks.iter().map(|hit| hit.task.text.as_str()).collect();
+    let texts: Vec<&str> = result
+        .tasks
+        .iter()
+        .map(|hit| hit.task.text.as_str())
+        .collect();
     assert_eq!(texts, ["Soon", "Call Ada", "Repair pump"]);
     assert_eq!(result.tasks[2].task.priority.as_deref(), Some("high"));
-    assert_eq!(result.tasks[2].task.heading.as_deref(), Some("Maintenance/Q4"));
+    assert_eq!(
+        result.tasks[2].task.heading.as_deref(),
+        Some("Maintenance/Q4")
+    );
     assert_eq!(result.tasks[1].task.start.as_deref(), Some("2026-12-08"));
     assert!(result.tasks.iter().all(|hit| !hit.revision.is_empty()));
 
@@ -40,5 +51,8 @@ fn query_tasks_runs_the_block_over_the_vault() {
         .query_tasks("frobnicate everything", Some("2026-12-11"))
         .unwrap_err();
     assert_eq!(error.code(), "invalid_task_query");
-    assert!(error.to_string().contains("frobnicate everything"), "{error}");
+    assert!(
+        error.to_string().contains("frobnicate everything"),
+        "{error}"
+    );
 }
