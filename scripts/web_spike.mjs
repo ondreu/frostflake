@@ -2687,7 +2687,9 @@ async function rendering(kind, url) {
     // the rest of the sentence stay — and the note bytes are unchanged.
     const commentSource = "Second and %%>%%third word%%this is comment%% of this sentence. Plain %%hidden comment%% here.\n";
     unchanged = await renderNote(page, commentSource);
-    const commentText = await page.locator(".preview .unit").first().textContent();
+    const commentUnit = page.locator(".preview .unit", { hasText: "Second and third word" }).first();
+    await commentUnit.waitFor();
+    const commentText = await commentUnit.textContent();
     assert.equal(commentText, "Second and third word of this sentence. Plain  here.",
       "comments and the range marker are hidden, the range text stays visible");
     assert.equal(await page.locator(".preview .u-comment").count(), 0, "no comment span is drawn");
