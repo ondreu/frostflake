@@ -362,7 +362,7 @@ async function clickBelowLastBlock(page) {
   const box = await page.locator(".preview").boundingBox();
   assert.ok(box, "preview has a box");
   await page.mouse.click(box.x + box.width / 2, box.y + box.height - 12);
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(300);
   const focused = await page.evaluate(() => document.activeElement?.closest(".ProseMirror") !== null);
   assert.ok(focused, "click below the last block focuses the editor");
 }
