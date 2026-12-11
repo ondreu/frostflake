@@ -131,3 +131,20 @@ jobs:
           playwright install --with-deps chromium
       - name: Run the browser checks
         run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh
+
+  supply-chain:
+    # cargo-deny over both lockfiles (advisories cover RustSec, so no
+    # separate cargo-audit). Kept out of `check` so the main gate
+    # stays fast; this job needs only the lockfiles and the advisory DB.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Workspace supply chain
+        run: cargo deny check advisories bans licenses sources
+      - name: Desktop supply chain
+        run: cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check advisories bans licenses sources

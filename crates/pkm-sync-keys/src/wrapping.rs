@@ -99,6 +99,46 @@ impl WrappingKey {
         Ok(STANDARD.encode(out))
     }
 
+    /// Wraps with a fixed ephemeral secret and nonce, for known-answer
+    /// tests. Production `wrap_for` draws both from the OS RNG; this seam
+    /// exists so a test can pin the exact sealed bytes.
+    pub fn wrap_with_ephemeral_for_test(
+        &self,
+        recipient_public_hex: &str,
+        epoch: KeyEpoch,
+        epoch_key: &[u8; 32],
+        ephemeral_secret: [u8; 32],
+        nonce: [u8; 24],
+    ) -> Result<String, String> {
+        let recipient = public_from_hex(recipient_public_hex)?;
+        let ephemeral = StaticSecret::from(ephemeral_secret);
+        let ephemeral_public = PublicKey::from(&ephemeral);
+        let shared = ephemeral.diffie_hellman(&recipient);
+        let key = derive_key(
+            shared.as_bytes(),
+            ephemeral_public.as_bytes(),
+            recipient.as_bytes(),
+            epoch,
+        );
+        let cipher = XChaCha20Poly1305::new_from_slice(&key)
+            .map_err(|_| "wrapping key length".to_string())?;
+        let aad = aad(epoch);
+        let sealed = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: epoch_key,
+                    aad: &aad,
+                },
+            )
+            .map_err(|_| "wrapping failed".to_string())?;
+        let mut out = Vec::with_capacity(WRAP_OVERHEAD);
+        out.extend_from_slice(ephemeral_public.as_bytes());
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&sealed);
+        Ok(STANDARD.encode(out))
+    }
+
     /// Opens a wrap made for this device. A wrong device, epoch, or damaged
     /// bytes fail with one plain error, never a panic.
     pub fn unwrap(&self, sealed: &str, epoch: KeyEpoch) -> Result<VaultKey, String> {
