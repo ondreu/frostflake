@@ -51,7 +51,10 @@ type CrossSpec = {
 };
 
 /** A node whose text the editor changed and the note has not yet got. */
-type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[] };
+type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[];
+  /** Extra pending entries merged into this capture (same anchor, WEB-02). */
+  extraEntries?: Entry[];
+};
 
 /** The note the entries describe: the editor's base. */
 type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
@@ -996,7 +999,13 @@ class NoteController {
     });
   }
 
-  /** Dirty text and code nodes, and non-empty pending nodes, with their current text. */
+  /**
+   * Dirty text and code nodes, and non-empty pending nodes, with their
+   * current text. Consecutive pending nodes that share one anchor (Enter
+   * at the end of a pending paragraph creates the next one after the same
+   * unit) are ONE pending block: their texts join with newlines into a
+   * single append, never two inserts at the same byte (WEB-02).
+   */
   private capture(): Captured[] {
     const out: Captured[] = [];
     this.editor.state.doc.forEach((node, _offset, index) => {
@@ -1004,7 +1013,18 @@ class NoteController {
       if (!entry) return;
       if (entry.kind === "pending") {
         const { text, marks } = textAndMarks(node);
-        if (text.length > 0) out.push({ entry, text, marks, planned: [] });
+        if (text.length === 0) return;
+        const prev = out[out.length - 1];
+        const sameAnchor = prev && prev.entry.kind === "pending"
+          && (prev.entry.after?.hash ?? "") === (entry.after?.hash ?? "")
+          && (prev.entry.after?.start ?? -1) === (entry.after?.start ?? -1);
+        if (sameAnchor) {
+          prev.text += "\n" + text;
+          prev.marks = [...prev.marks, ...(prev.marks.length ? [prev.marks[prev.marks.length - 1]] : []), ...marks];
+          (prev.extraEntries ??= []).push(entry);
+        } else {
+          out.push({ entry, text, marks, planned: [] });
+        }
         return;
       }
       if (entry.kind !== "text" && entry.kind !== "code") return;
@@ -1383,6 +1403,7 @@ class NoteController {
         const match = matchSavedPending(bytesNow, next, c.text, current, minByte);
         console.log("SAVEMATCH_RESULT", match ? "units" in match ? `pair:${match.units.map((u) => u.kind).join("+")}` : `unit:${match.unit.kind}` : "null");
         if (match) {
+          for (const extra of c.extraEntries ?? []) discard.add(extra);
           entry.kind = "text";
           // A pending paragraph typed as a list item plus its Enter
           // continuation saved as two units; the synthetic map spans both,
