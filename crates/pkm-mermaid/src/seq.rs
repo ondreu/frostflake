@@ -304,21 +304,30 @@ fn parse_participant_line(
 }
 
 const SEQ_ARROWS: &[&str] = &[
-    "-->>", "--+", "--)", "--x", "-->", "->>", "->", "-+", "-)", "-x",
+    "-->>", "--+)", "--+", "--)", "--x", "-->", "->>", "->", "-+)", "-+", "-)", "-x",
 ];
 
-fn parse_note_line(text: &str, _at: usize, after: &str) -> Option<SeqLine> {
-    let after = after.trim_start();
-    let (position, rest_at) = if let Some(r) = keyword_of(after, "right") {
-        ("right", text.len() - r.len())
-    } else if let Some(r) = keyword_of(after, "left") {
-        ("left", text.len() - r.len())
-    } else if let Some(r) = keyword_of(after, "over") {
-        ("over", text.len() - r.len())
+fn parse_note_line(text: &str, at: usize, after: &str) -> Option<SeqLine> {
+    let after_trimmed = after.trim_start();
+    let (position, word_len) = if after_trimmed.starts_with("right") {
+        ("right", 5usize)
+    } else if after_trimmed.starts_with("left") {
+        ("left", 4usize)
+    } else if after_trimmed.starts_with("over") {
+        ("over", 4usize)
     } else {
         return None;
     };
-    let (first, first_span, _, mut cursor) = read_id(text, rest_at)?;
+    // `of` follows right/left; `over` names participants directly.
+    let mut cursor = at + (after.len() - after_trimmed.len()) + word_len;
+    if position != "over" {
+        cursor = skip_ws(text, cursor);
+        if !text[cursor..].starts_with("of") {
+            return None;
+        }
+        cursor += 2;
+    }
+    let (first, first_span, _, mut cursor) = read_id(text, cursor)?;
     let mut participants = vec![first];
     let mut last_span = first_span;
     if position == "over" {
@@ -348,7 +357,6 @@ fn parse_note_line(text: &str, _at: usize, after: &str) -> Option<SeqLine> {
         text_span: Some(span),
     }))
 }
-
 fn parse_message_line(text: &str) -> Option<MessageOcc> {
     let (from, from_span, _, mut cursor) = read_id(text, 0)?;
     // Optional activation markers on the sender side are the `+`/`-`
