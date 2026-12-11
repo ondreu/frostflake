@@ -2543,9 +2543,10 @@ async function createImport(kind, url) {
       const view = document.querySelectorAll(".preview .ProseMirror")[0];
       const rect = view.getBoundingClientRect();
       const ev = new DragEvent("drop", {
-        bubbles: true, cancelable: true, dataTransfer: data,
+        bubbles: true, cancelable: true,
         clientX: rect.left + 20, clientY: rect.top + 20,
       });
+      Object.defineProperty(ev, "dataTransfer", { value: data });
       view.dispatchEvent(ev);
     });
     const dropped = await page.waitForFunction(async () => {
