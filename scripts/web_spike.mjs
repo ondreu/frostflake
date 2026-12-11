@@ -424,15 +424,20 @@ async function pendingStructureLoss(page) {
     }
     await page.keyboard.press("Escape");
     await page.waitForTimeout(1200);
-    console.log("PENDING", c.name, JSON.stringify(await page.evaluate(async (path) => {
+    const diag = await page.evaluate(async (path) => {
       const stored = await window.pkmSpike.store.readBytes(path);
+      const sel = window.getSelection();
       return {
         storedNow: stored ? new TextDecoder().decode(stored) : null,
         status: document.querySelector("p.status")?.textContent ?? "",
-        alert: document.querySelector("[role=alert]")?.textContent?.slice(0, 160) ?? "",
-        pendingNode: [...document.querySelectorAll(".preview .ProseMirror .unit")].map((n) => n.textContent).slice(-3),
+        statusType: typeof document.querySelector("p.status")?.textContent,
+        alert: document.querySelector("[role=alert]")?.textContent?.slice(0, 200) ?? "",
+        units: [...document.querySelectorAll(".preview .ProseMirror .unit")].map((n) => n.textContent).slice(-4),
+        active: document.activeElement?.tagName,
+        selAnchor: sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.textContent?.slice(0, 40) : null,
       };
-    }, PENDING_LOSS)));
+    }, PENDING_LOSS);
+    console.log("PENDING", c.name, JSON.stringify(diag));
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
     assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
