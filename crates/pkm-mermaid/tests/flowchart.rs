@@ -10,8 +10,14 @@ fn apply_patches(source: &str, patches: &[Value]) -> String {
     for patch in patches {
         let start = patch["start_byte"].as_u64().unwrap() as usize;
         let end = patch["end_byte"].as_u64().unwrap() as usize;
-        assert!(start >= cursor, "patches must be sorted and non-overlapping: {patches:?}");
-        assert!(end >= start && end <= source.len(), "patch out of range: {patch}");
+        assert!(
+            start >= cursor,
+            "patches must be sorted and non-overlapping: {patches:?}"
+        );
+        assert!(
+            end >= start && end <= source.len(),
+            "patch out of range: {patch}"
+        );
         out.push_str(&source[cursor..start]);
         out.push_str(patch["replacement"].as_str().unwrap());
         cursor = end;
@@ -37,7 +43,10 @@ fn edit_patches(body: &str, operations: Value) -> Vec<Value> {
 fn edit_error(body: &str, operations: Value) -> Value {
     let request = json!({ "operations": operations }).to_string();
     let reply: Value = serde_json::from_str(&edit_json(body, &request)).unwrap();
-    assert!(reply.get("error").is_some(), "expected an error, got {reply}");
+    assert!(
+        reply.get("error").is_some(),
+        "expected an error, got {reply}"
+    );
     reply
 }
 
@@ -69,7 +78,11 @@ fn outside_patches_unchanged(original: &str, edited: &str, patches: &[Value]) {
         edit_cursor += (start - orig_cursor) + replacement.len();
         orig_cursor = end;
     }
-    assert_eq!(&edited[edit_cursor..], &original[orig_cursor..], "tail bytes changed");
+    assert_eq!(
+        &edited[edit_cursor..],
+        &original[orig_cursor..],
+        "tail bytes changed"
+    );
 }
 
 // ---------------------------------------------------------------- corpus
@@ -156,19 +169,40 @@ fn flowchart_model_reads_shapes_and_arrow_kinds() {
     let bound = nodes(CORPUS[1]);
     let shapes: Vec<&str> = bound.iter().map(|n| n["shape"].as_str().unwrap()).collect();
     for shape in [
-        "round", "circle", "double-circle", "subroutine", "cylindrical", "parallelogram",
-        "parallelogram-alt", "trapezoid", "trapezoid-alt", "hexagon", "flag", "stadium",
+        "round",
+        "circle",
+        "double-circle",
+        "subroutine",
+        "cylindrical",
+        "parallelogram",
+        "parallelogram-alt",
+        "trapezoid",
+        "trapezoid-alt",
+        "hexagon",
+        "flag",
+        "stadium",
     ] {
-        assert!(shapes.contains(&shape), "missing shape {shape} in {shapes:?}");
+        assert!(
+            shapes.contains(&shape),
+            "missing shape {shape} in {shapes:?}"
+        );
     }
     let bound = edges(CORPUS[3]);
     let arrows: Vec<&str> = bound.iter().map(|e| e["arrow"].as_str().unwrap()).collect();
-    for arrow in ["---", "-->", "===", "==>", "-.->", "-.-", "--x", "--o", "x--x", "o--o", "<-->", "~~~"] {
-        assert!(arrows.contains(&arrow), "missing arrow {arrow} in {arrows:?}");
+    for arrow in [
+        "---", "-->", "===", "==>", "-.->", "-.-", "--x", "--o", "x--x", "o--o", "<-->", "~~~",
+    ] {
+        assert!(
+            arrows.contains(&arrow),
+            "missing arrow {arrow} in {arrows:?}"
+        );
     }
     let loose = bound.iter().find(|e| e["to"] == "N").expect("loose edge");
     assert_eq!(loose["label"], "loose text");
-    let thick = bound.iter().find(|e| e["from"] == "A2").expect("thick edge");
+    let thick = bound
+        .iter()
+        .find(|e| e["from"] == "A2")
+        .expect("thick edge");
     assert_eq!(thick["label"], "thick label");
 }
 
@@ -181,7 +215,10 @@ fn flowchart_model_reads_at_shape_form_and_quoted_special_labels() {
     assert_eq!(chain[1]["to"], "C");
     let a = nodes(body).into_iter().find(|n| n["id"] == "A").unwrap();
     assert_eq!(a["label"], "one; two");
-    let cyl = nodes(CORPUS[2]).into_iter().find(|n| n["id"] == "A").unwrap();
+    let cyl = nodes(CORPUS[2])
+        .into_iter()
+        .find(|n| n["id"] == "A")
+        .unwrap();
     assert_eq!(cyl["shape"], "cylindrical");
     assert_eq!(cyl["label"], "Database");
 }
@@ -192,27 +229,50 @@ fn flowchart_model_reads_at_shape_form_and_quoted_special_labels() {
 fn add_node_generates_a_stable_unique_id() {
     let body = "flowchart TD\n    A[Start] --> B[End]\n";
     let edited = edit(body, json!([{"op": "add_node", "label": "Middle"}]));
-    let added = nodes(&edited).into_iter().find(|n| n["label"] == "Middle").unwrap();
+    let added = nodes(&edited)
+        .into_iter()
+        .find(|n| n["label"] == "Middle")
+        .unwrap();
     assert_eq!(added["id"], "n1");
-    let edited = edit(&edited, json!([{"op": "add_node", "label": "Second", "shape": "rhombus"}]));
-    let second = nodes(&edited).into_iter().find(|n| n["label"] == "Second").unwrap();
+    let edited = edit(
+        &edited,
+        json!([{"op": "add_node", "label": "Second", "shape": "rhombus"}]),
+    );
+    let second = nodes(&edited)
+        .into_iter()
+        .find(|n| n["label"] == "Second")
+        .unwrap();
     assert_eq!(second["id"], "n2");
     assert_eq!(second["shape"], "rhombus");
     // The generated id skips ids that already exist.
     let body = "flowchart TD\n    n1[Taken]\n";
     let edited = edit(body, json!([{"op": "add_node", "label": "Fresh"}]));
-    assert!(nodes(&edited).iter().any(|n| n["id"] == "n2" && n["label"] == "Fresh"), "{edited}");
+    assert!(
+        nodes(&edited)
+            .iter()
+            .any(|n| n["id"] == "n2" && n["label"] == "Fresh"),
+        "{edited}"
+    );
 }
 
 #[test]
 fn add_and_delete_edge() {
     let body = "flowchart TD\n    A[Start]\n    B[End]\n";
-    let edited = edit(body, json!([
-        {"op": "add_edge", "from": "A", "to": "B", "label": "goes", "arrow": "-->"}
-    ]));
-    let link = edges(&edited).into_iter().find(|e| e["from"] == "A" && e["to"] == "B").unwrap();
+    let edited = edit(
+        body,
+        json!([
+            {"op": "add_edge", "from": "A", "to": "B", "label": "goes", "arrow": "-->"}
+        ]),
+    );
+    let link = edges(&edited)
+        .into_iter()
+        .find(|e| e["from"] == "A" && e["to"] == "B")
+        .unwrap();
     assert_eq!(link["label"], "goes");
-    let edited = edit(&edited, json!([{"op": "delete_edge", "from": "A", "to": "B"}]));
+    let edited = edit(
+        &edited,
+        json!([{"op": "delete_edge", "from": "A", "to": "B"}]),
+    );
     assert!(edges(&edited).is_empty(), "{edited}");
     // Adding an edge to a new endpoint creates the node implicitly.
     let edited = edit(body, json!([{"op": "add_edge", "from": "A", "to": "C"}]));
@@ -222,23 +282,39 @@ fn add_and_delete_edge() {
 #[test]
 fn rename_node_rewrites_its_id_everywhere() {
     let body = "flowchart TD\n    start[Start] --> mid{Mid?}\n    mid --> done[Done]\n    start --> done\n";
-    let edited = edit(body, json!([{"op": "rename_node", "id": "mid", "new_id": "check"}]));
-    assert!(nodes(&edited).iter().any(|n| n["id"] == "check" && n["label"] == "Mid?"));
+    let edited = edit(
+        body,
+        json!([{"op": "rename_node", "id": "mid", "new_id": "check"}]),
+    );
+    assert!(
+        nodes(&edited)
+            .iter()
+            .any(|n| n["id"] == "check" && n["label"] == "Mid?")
+    );
     assert!(!edited.contains("mid"), "{edited}");
     assert_eq!(nodes(&edited).len(), nodes(body).len());
-    let error = edit_error(body, json!([{"op": "rename_node", "id": "mid", "new_id": "done"}]));
+    let error = edit_error(
+        body,
+        json!([{"op": "rename_node", "id": "mid", "new_id": "done"}]),
+    );
     assert_eq!(error["error"], "duplicate_id");
 }
 
 #[test]
 fn relabel_and_reshape_touch_only_that_line() {
     let body = "flowchart TD\n    A[Alpha] --> B[Beta]\n    B --> C[Gamma]\n";
-    let patches = edit_patches(body, json!([{"op": "relabel_node", "id": "B", "label": "Be; ta ]x["}]));
+    let patches = edit_patches(
+        body,
+        json!([{"op": "relabel_node", "id": "B", "label": "Be; ta ]x["}]),
+    );
     let edited = apply_patches(body, &patches);
     outside_patches_unchanged(body, &edited, &patches);
     let b = nodes(&edited).into_iter().find(|n| n["id"] == "B").unwrap();
     assert_eq!(b["label"], "Be; ta ]x[");
-    let patches = edit_patches(&edited, json!([{"op": "reshape_node", "id": "B", "shape": "cylindrical"}]));
+    let patches = edit_patches(
+        &edited,
+        json!([{"op": "reshape_node", "id": "B", "shape": "cylindrical"}]),
+    );
     let edited = apply_patches(&edited, &patches);
     let b = nodes(&edited).into_iter().find(|n| n["id"] == "B").unwrap();
     assert_eq!(b["shape"], "cylindrical");
@@ -263,12 +339,18 @@ fn delete_node_removes_its_edges_too() {
 #[test]
 fn relabel_retype_and_parallel_edges_by_index() {
     let body = "flowchart TD\n    A --> B\n    A --> B\n";
-    let edited = edit(body, json!([{"op": "relabel_edge", "index": 1, "label": "second"}]));
+    let edited = edit(
+        body,
+        json!([{"op": "relabel_edge", "index": 1, "label": "second"}]),
+    );
     let links = edges(&edited);
     assert_eq!(links.len(), 2);
     assert!(links[0]["label"].is_null(), "{links:?}");
     assert_eq!(links[1]["label"], "second");
-    let edited = edit(&edited, json!([{"op": "retype_edge", "from": "A", "to": "B", "index": 0, "arrow": "==>"}]));
+    let edited = edit(
+        &edited,
+        json!([{"op": "retype_edge", "from": "A", "to": "B", "index": 0, "arrow": "==>"}]),
+    );
     assert_eq!(edges(&edited)[0]["arrow"], "==>");
     let edited = edit(&edited, json!([{"op": "delete_edge", "index": 0}]));
     assert_eq!(edges(&edited).len(), 1);
@@ -277,12 +359,16 @@ fn relabel_retype_and_parallel_edges_by_index() {
 
 #[test]
 fn set_direction_and_subgraph_direction() {
-    let body = "flowchart TD\n    subgraph SG[Group]\n        direction LR\n        A --> B\n    end\n";
+    let body =
+        "flowchart TD\n    subgraph SG[Group]\n        direction LR\n        A --> B\n    end\n";
     let edited = edit(body, json!([{"op": "set_direction", "direction": "RL"}]));
     assert_eq!(model(&edited)["direction"], "RL");
-    let edited = edit(&edited, json!([
-        {"op": "set_direction", "direction": "BT", "subgraph": "SG"}
-    ]));
+    let edited = edit(
+        &edited,
+        json!([
+            {"op": "set_direction", "direction": "BT", "subgraph": "SG"}
+        ]),
+    );
     let sg = model(&edited)["subgraphs"].as_array().unwrap()[0].clone();
     assert_eq!(sg["direction"], "BT");
     let error = edit_error(body, json!([{"op": "set_direction", "direction": "XX"}]));
@@ -291,11 +377,15 @@ fn set_direction_and_subgraph_direction() {
 
 #[test]
 fn subgraph_membership_moves() {
-    let body = "flowchart TD\n    subgraph SG[Group]\n        A[In]\n    end\n    B[Out]\n    A --> B\n";
+    let body =
+        "flowchart TD\n    subgraph SG[Group]\n        A[In]\n    end\n    B[Out]\n    A --> B\n";
     let edited = edit(body, json!([{"op": "remove_from_subgraph", "id": "A"}]));
     let a = nodes(&edited).into_iter().find(|n| n["id"] == "A").unwrap();
     assert!(a["subgraph"].is_null(), "{edited}");
-    let edited = edit(&edited, json!([{"op": "add_to_subgraph", "id": "B", "subgraph": "SG"}]));
+    let edited = edit(
+        &edited,
+        json!([{"op": "add_to_subgraph", "id": "B", "subgraph": "SG"}]),
+    );
     let b = nodes(&edited).into_iter().find(|n| n["id"] == "B").unwrap();
     assert_eq!(b["subgraph"], "SG");
     // Round trip still holds after the moves.
@@ -305,28 +395,55 @@ fn subgraph_membership_moves() {
 #[test]
 fn create_and_delete_subgraph() {
     let body = "flowchart TD\n    A --> B\n";
-    let edited = edit(body, json!([{"op": "create_subgraph", "label": "New group"}]));
+    let edited = edit(
+        body,
+        json!([{"op": "create_subgraph", "label": "New group"}]),
+    );
     let sg = model(&edited)["subgraphs"].as_array().unwrap()[0].clone();
     assert_eq!(sg["label"], "New group");
-    let edited = edit(&edited, json!([
-        {"op": "add_node", "label": "Inside", "subgraph": sg["id"].as_str().unwrap()},
-        {"op": "create_subgraph", "id": "inner", "label": "Inner", "parent": sg["id"].as_str().unwrap()},
-    ]));
+    let edited = edit(
+        &edited,
+        json!([
+            {"op": "add_node", "label": "Inside", "subgraph": sg["id"].as_str().unwrap()},
+            {"op": "create_subgraph", "id": "inner", "label": "Inner", "parent": sg["id"].as_str().unwrap()},
+        ]),
+    );
     let subgraphs = model(&edited)["subgraphs"].as_array().unwrap().clone();
     assert_eq!(subgraphs.len(), 2, "{edited}");
-    let edited = edit(&edited, json!([{"op": "delete_subgraph", "id": sg["id"].as_str().unwrap()}]));
+    let edited = edit(
+        &edited,
+        json!([{"op": "delete_subgraph", "id": sg["id"].as_str().unwrap()}]),
+    );
     // Children survive at the outer level; the inner subgraph remains.
-    assert!(nodes(&edited).iter().any(|n| n["label"] == "Inside"), "{edited}");
+    assert!(
+        nodes(&edited).iter().any(|n| n["label"] == "Inside"),
+        "{edited}"
+    );
     assert_eq!(model(&edited)["subgraphs"].as_array().unwrap().len(), 1);
 }
 
 #[test]
 fn flowchart_operation_errors_are_named() {
     let body = "flowchart TD\n    A --> B\n";
-    assert_eq!(edit_error(body, json!([{"op": "delete_node", "id": "ZZ"}]))["error"], "node_not_found");
-    assert_eq!(edit_error(body, json!([{"op": "add_node", "id": "A", "label": "dup"}]))["error"], "duplicate_id");
-    assert_eq!(edit_error(body, json!([{"op": "add_node", "label": "x", "shape": "nope"}]))["error"], "invalid_value");
-    assert_eq!(edit_error(body, json!([{"op": "bogus"}]))["error"], "invalid_operation");
+    assert_eq!(
+        edit_error(body, json!([{"op": "delete_node", "id": "ZZ"}]))["error"],
+        "node_not_found"
+    );
+    assert_eq!(
+        edit_error(body, json!([{"op": "add_node", "id": "A", "label": "dup"}]))["error"],
+        "duplicate_id"
+    );
+    assert_eq!(
+        edit_error(
+            body,
+            json!([{"op": "add_node", "label": "x", "shape": "nope"}])
+        )["error"],
+        "invalid_value"
+    );
+    assert_eq!(
+        edit_error(body, json!([{"op": "bogus"}]))["error"],
+        "invalid_operation"
+    );
     // A failing later operation plans nothing.
     let request = json!({"operations": [{"op": "delete_node", "id": "A"}, {"op": "delete_node", "id": "ZZ"}]})
         .to_string();
@@ -348,8 +465,14 @@ fn no_op_edit_is_changed_false_with_no_patches() {
 #[test]
 fn crlf_and_tabs_survive_an_edit() {
     let body = "flowchart TD\r\n\tA[One] --> B[Two]\r\n\tB --> C[Three]\r\n";
-    let edited = edit(body, json!([{"op": "relabel_node", "id": "B", "label": "Dva"}]));
-    assert!(edited.contains("B[Dva]") && edited.contains("\r\n\t"), "{edited:?}");
+    let edited = edit(
+        body,
+        json!([{"op": "relabel_node", "id": "B", "label": "Dva"}]),
+    );
+    assert!(
+        edited.contains("B[Dva]") && edited.contains("\r\n\t"),
+        "{edited:?}"
+    );
     assert_eq!(Diagram::parse(&edited).print(), edited);
 }
 
@@ -361,15 +484,23 @@ fn edit_in_a_three_fence_note_touches_only_that_fence() {
     assert_eq!(list.len(), 3, "{fences}");
     assert_eq!(list[0]["kind"], "flowchart");
     assert_eq!(list[2]["kind"], "sequence");
-    let request = json!({"index": 1, "operations": [{"op": "relabel_node", "id": "X", "label": "Uno"}]}).to_string();
+    let request =
+        json!({"index": 1, "operations": [{"op": "relabel_node", "id": "X", "label": "Uno"}]})
+            .to_string();
     let reply: Value = serde_json::from_str(&edit_note_json(note, &request)).unwrap();
     assert!(reply.get("error").is_none(), "{reply}");
     let patches = reply["patches"].as_array().unwrap().clone();
     let edited = apply_patches(note, &patches);
     outside_patches_unchanged(note, &edited, &patches);
     assert!(edited.contains("X[Uno]"), "{edited}");
-    assert!(edited.contains("flowchart TD\n    A --> B"), "first fence changed:\n{edited}");
-    assert!(edited.contains("sequenceDiagram\n    A->>B: hi"), "third fence changed:\n{edited}");
+    assert!(
+        edited.contains("flowchart TD\n    A --> B"),
+        "first fence changed:\n{edited}"
+    );
+    assert!(
+        edited.contains("sequenceDiagram\n    A->>B: hi"),
+        "third fence changed:\n{edited}"
+    );
     // An index past the last fence is named.
     let request = json!({"index": 9, "operations": []}).to_string();
     let reply: Value = serde_json::from_str(&edit_note_json(note, &request)).unwrap();
@@ -381,7 +512,10 @@ fn note_level_model_reports_each_fence_body_span() {
     let note = "Text.\n\n```mermaid\nflowchart TD\n    A --> B\n```\n";
     let fences: Value = serde_json::from_str(&model_json(note, "{}")).unwrap();
     let fence = &fences["fences"][0];
-    let (start, end) = (fence["body_start_byte"].as_u64().unwrap() as usize, fence["body_end_byte"].as_u64().unwrap() as usize);
+    let (start, end) = (
+        fence["body_start_byte"].as_u64().unwrap() as usize,
+        fence["body_end_byte"].as_u64().unwrap() as usize,
+    );
     assert_eq!(&note[start..end], "flowchart TD\n    A --> B\n");
     assert_eq!(fence["model"]["nodes"].as_array().unwrap().len(), 2);
 }

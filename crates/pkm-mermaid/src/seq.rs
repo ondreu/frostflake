@@ -71,9 +71,7 @@ pub enum SeqLine {
     Opaque,
 }
 
-const BLOCK_KINDS: &[&str] = &[
-    "loop", "alt", "opt", "par", "critical", "break", "rect",
-];
+const BLOCK_KINDS: &[&str] = &["loop", "alt", "opt", "par", "critical", "break", "rect"];
 
 /// Parses every line of a sequence body.
 pub fn parse_items(lines: &[Line], _body: &str) -> Vec<Item> {
@@ -447,7 +445,8 @@ fn parse_message_line(text: &str) -> Option<MessageOcc> {
 /// Writes an id: quoted when it holds spaces or special characters.
 pub fn write_id(id: &str) -> String {
     if !id.is_empty()
-        && id.chars()
+        && id
+            .chars()
             .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
     {
         id.to_owned()

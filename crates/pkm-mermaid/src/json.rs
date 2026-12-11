@@ -49,7 +49,9 @@ impl Diagram {
                 }
                 Item::Direction(_) => {
                     if let Some(parent) = stack.last() {
-                        if let FlowLine::Direction(word) = flow::parse_flow_line(&self.lines[index].text) {
+                        if let FlowLine::Direction(word) =
+                            flow::parse_flow_line(&self.lines[index].text)
+                        {
                             subgraph_dir.insert(parent.clone(), word);
                         }
                     }
@@ -98,8 +100,7 @@ impl Diagram {
                     }
                 }
                 Item::ClassDef(_) => {
-                    if let FlowLine::ClassDef(name) =
-                        flow::parse_flow_line(&self.lines[index].text)
+                    if let FlowLine::ClassDef(name) = flow::parse_flow_line(&self.lines[index].text)
                     {
                         class_defs.push(json!({"name": name, "line": index}));
                     }
@@ -109,9 +110,11 @@ impl Diagram {
                 }
                 Item::LinkStyle => {
                     if let FlowLine::StyleLine = flow::parse_flow_line(&self.lines[index].text) {
-                        link_styles.push(json!({"line": index, "text": self.lines[index].text.trim()}));
+                        link_styles
+                            .push(json!({"line": index, "text": self.lines[index].text.trim()}));
                     } else {
-                        link_styles.push(json!({"line": index, "text": self.lines[index].text.trim()}));
+                        link_styles
+                            .push(json!({"line": index, "text": self.lines[index].text.trim()}));
                     }
                 }
                 _ => {}
@@ -206,12 +209,14 @@ impl Diagram {
                 }
                 Item::Activate(_) => {
                     if let SeqLine::Activate(id) = seq::parse_seq_line(&self.lines[index].text) {
-                        activations.push(json!({"participant": id, "line": index, "kind": "activate"}));
+                        activations
+                            .push(json!({"participant": id, "line": index, "kind": "activate"}));
                     }
                 }
                 Item::Deactivate(_) => {
                     if let SeqLine::Deactivate(id) = seq::parse_seq_line(&self.lines[index].text) {
-                        activations.push(json!({"participant": id, "line": index, "kind": "deactivate"}));
+                        activations
+                            .push(json!({"participant": id, "line": index, "kind": "deactivate"}));
                     }
                 }
                 Item::BlockOpen(_) => {
@@ -382,7 +387,9 @@ pub fn model_json(source: &str, request: &str) -> String {
 pub fn edit_note_json(source: &str, request: &str) -> String {
     let value: Value = match serde_json::from_str(request) {
         Ok(value) => value,
-        Err(_) => return json!({"error": "invalid_request", "message": "invalid JSON"}).to_string(),
+        Err(_) => {
+            return json!({"error": "invalid_request", "message": "invalid JSON"}).to_string();
+        }
     };
     let Some(index) = value.get("index").and_then(Value::as_u64) else {
         return json!({"error": "invalid_request", "message": "give index"}).to_string();
@@ -397,7 +404,8 @@ pub fn edit_note_json(source: &str, request: &str) -> String {
     };
     let body = &source[fence.body_start..fence.body_end];
     let operations_json = json!({"operations": operations}).to_string();
-    let reply: Value = serde_json::from_str(&crate::edit::edit_json(body, &operations_json)).unwrap();
+    let reply: Value =
+        serde_json::from_str(&crate::edit::edit_json(body, &operations_json)).unwrap();
     match reply.get("patches") {
         Some(patches) => {
             let shifted: Vec<Value> = patches

@@ -25,7 +25,10 @@ fn edit_mermaid_changes_only_that_fence() {
             "Note.md",
             expected,
             0,
-            &[Operation::RelabelNode { id: "A".into(), label: "Uno".into() }],
+            &[Operation::RelabelNode {
+                id: "A".into(),
+                label: "Uno".into(),
+            }],
             None,
         )
         .unwrap();
@@ -69,9 +72,16 @@ fn edit_mermaid_refuses_a_stale_revision_and_writes_nothing() {
 fn edit_mermaid_names_a_missing_fence_and_a_no_op_writes_nothing() {
     let (_dir, vault, revision) = vault_with_note();
     let expected: Revision = revision.parse().unwrap();
-    let error = vault.edit_mermaid("Note.md", expected, 7, &[], None).unwrap_err();
+    let error = vault
+        .edit_mermaid("Note.md", expected, 7, &[], None)
+        .unwrap_err();
     assert_eq!(error.code(), "diagram_not_found");
-    let receipt = vault.edit_mermaid("Note.md", expected, 1, &[], None).unwrap();
+    let receipt = vault
+        .edit_mermaid("Note.md", expected, 1, &[], None)
+        .unwrap();
     assert!(!receipt.changed);
-    assert_eq!(vault.read_note("Note.md").unwrap().revision().to_string(), revision);
+    assert_eq!(
+        vault.read_note("Note.md").unwrap().revision().to_string(),
+        revision
+    );
 }

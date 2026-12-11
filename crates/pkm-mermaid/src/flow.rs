@@ -356,7 +356,11 @@ pub fn header_direction(text: &str) -> Option<String> {
     let trimmed = text.trim().trim_end_matches(';').trim();
     let mut words = trimmed.split_whitespace();
     let head = words.next()?;
-    if head != "flowchart" && head != "graph" && !head.starts_with("flowchart/") && !head.starts_with("graph/") {
+    if head != "flowchart"
+        && head != "graph"
+        && !head.starts_with("flowchart/")
+        && !head.starts_with("graph/")
+    {
         return None;
     }
     let direction = words.next()?;
@@ -510,7 +514,10 @@ fn read_label(raw: &str, base: usize) -> (String, (usize, usize)) {
         let inner = &trimmed[1..trimmed.len() - 1];
         (inner.to_owned(), (inner_start, inner_start + inner.len()))
     } else {
-        (trimmed.to_owned(), (base + trimmed_start, base + trimmed_start + trimmed.len()))
+        (
+            trimmed.to_owned(),
+            (base + trimmed_start, base + trimmed_start + trimmed.len()),
+        )
     }
 }
 
@@ -650,7 +657,10 @@ fn read_label_in_at(
         )
     } else {
         (
-            (value_start + trimmed_start, value_start + trimmed_start + trimmed.len()),
+            (
+                value_start + trimmed_start,
+                value_start + trimmed_start + trimmed.len(),
+            ),
             trimmed.to_owned(),
         )
     }
@@ -658,8 +668,8 @@ fn read_label_in_at(
 
 /// Arrow tokens, longest first so `===>` wins over `==>`.
 const ARROWS: &[&str] = &[
-    "---", "-->", "===>", "===", "==>", "-.->", "-.-", "--x", "--o", "x--x", "o--o", "<-->",
-    "<--", "--", "~~~", "->", "=>", "-x", "-o", "x-", "o-", "<->",
+    "---", "-->", "===>", "===", "==>", "-.->", "-.-", "--x", "--o", "x--x", "o--o", "<-->", "<--",
+    "--", "~~~", "->", "=>", "-x", "-o", "x-", "o-", "<->",
 ];
 
 struct ArrowHit {
@@ -798,13 +808,16 @@ fn read_edge_label(text: &str, at: usize) -> (Option<String>, Option<(usize, usi
         if let Some(scan) = arrow_at {
             let raw = &text[i..scan];
             let trimmed = raw.trim();
-            let single_node = parse_node_at(text, i).is_some_and(|(_, end)| {
-                skip_ws(text, end) >= scan
-            });
+            let single_node =
+                parse_node_at(text, i).is_some_and(|(_, end)| skip_ws(text, end) >= scan);
             if trimmed.contains(char::is_whitespace) && !single_node {
                 let start = i + (raw.len() - raw.trim_start().len());
                 let end = start + trimmed.len();
-                return (Some(trimmed.to_owned()), Some((start, end)), LabelForm::Colon);
+                return (
+                    Some(trimmed.to_owned()),
+                    Some((start, end)),
+                    LabelForm::Colon,
+                );
             }
         }
     }
@@ -831,7 +844,10 @@ fn read_edge_label(text: &str, at: usize) -> (Option<String>, Option<(usize, usi
         let raw = &text[label_start..label_end];
         let trimmed_start = raw.len() - raw.trim_start().len();
         let trimmed_end = raw.len() - raw.trim_end().len();
-        let span = (label_start + trimmed_start, label_start + raw.len() - trimmed_end);
+        let span = (
+            label_start + trimmed_start,
+            label_start + raw.len() - trimmed_end,
+        );
         let label = text[span.0..span.1].trim().to_owned();
         let _ = i;
         return (Some(label), Some(span), LabelForm::Colon);
@@ -866,7 +882,9 @@ pub fn render_node(id: &str, label: &str, form: NodeForm, shape: &str) -> String
 /// An id as written: quoted when it holds characters a bare id cannot.
 pub fn write_id(id: &str) -> String {
     if !id.is_empty()
-        && id.chars().all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
+        && id
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
     {
         id.to_owned()
     } else {
