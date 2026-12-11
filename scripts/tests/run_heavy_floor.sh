@@ -72,4 +72,40 @@ else
   echo "OK clear: exit 0"
 fi
 
+
+# 5. Pinned Playwright env: only when the folder exists, caller wins.
+pw="$tmp/data/tools/node-playwright"
+mkdir -p "$pw/node_modules/playwright" "$pw/browsers"
+out=$(common_env PKM_HEAVY_MIN_HOME_GB=0 PKM_HEAVY_MIN_DATA_GB=0 \
+  PKM_NODE_PLAYWRIGHT_DIR="$pw" \
+  "$run_heavy" -- bash -c 'echo "NP=$NODE_PATH"; echo "PB=$PLAYWRIGHT_BROWSERS_PATH"' 2>&1); code=$?
+if [ "$code" -ne 0 ]; then
+  echo "FAIL playwright-env: expected exit 0, got $code (out: $out)"; fail=1
+elif ! printf '%s' "$out" | grep -q "NP=$pw/node_modules"; then
+  echo "FAIL playwright-env: NODE_PATH lacks the tools folder (out: $out)"; fail=1
+elif ! printf '%s' "$out" | grep -q "PB=$pw/browsers"; then
+  echo "FAIL playwright-env: PLAYWRIGHT_BROWSERS_PATH lacks the tools folder (out: $out)"; fail=1
+else
+  echo "OK playwright-env: NODE_PATH and PLAYWRIGHT_BROWSERS_PATH exported"
+fi
+
+# 6. Caller-set PLAYWRIGHT_BROWSERS_PATH wins; missing folder disables both.
+out=$(common_env PKM_HEAVY_MIN_HOME_GB=0 PKM_HEAVY_MIN_DATA_GB=0 \
+  PKM_NODE_PLAYWRIGHT_DIR="$pw" PLAYWRIGHT_BROWSERS_PATH=/caller/browsers \
+  "$run_heavy" -- bash -c 'echo "PB=$PLAYWRIGHT_BROWSERS_PATH"' 2>&1); code=$?
+if [ "$code" -ne 0 ] || ! printf '%s' "$out" | grep -q "PB=/caller/browsers"; then
+  echo "FAIL playwright-caller-wins: got $code (out: $out)"; fail=1
+else
+  echo "OK playwright-caller-wins: caller PLAYWRIGHT_BROWSERS_PATH kept"
+fi
+rm -rf "$pw/node_modules/playwright"
+out=$(common_env PKM_HEAVY_MIN_HOME_GB=0 PKM_HEAVY_MIN_DATA_GB=0 \
+  PKM_NODE_PLAYWRIGHT_DIR="$pw" \
+  "$run_heavy" -- bash -c 'echo "NP=${NODE_PATH:-unset}"; echo "PB=${PLAYWRIGHT_BROWSERS_PATH:-unset}"' 2>&1); code=$?
+if [ "$code" -ne 0 ] || printf '%s' "$out" | grep -q "NP=$pw"; then
+  echo "FAIL playwright-absent: env leaked without the folder (out: $out)"; fail=1
+else
+  echo "OK playwright-absent: no env exported without the folder"
+fi
+
 exit "$fail"

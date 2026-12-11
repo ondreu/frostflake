@@ -12,9 +12,18 @@
 # - inside a systemd user scope capped at MemoryHigh=14G, MemoryMax=18G,
 #   MemorySwapMax=2G, so a runaway process is killed in its scope instead of
 #   taking the machine down;
-# - CARGO_BUILD_JOBS=4, RUST_TEST_THREADS=4, and a 4 GB Node heap.
+# - CARGO_BUILD_JOBS=4, RUST_TEST_THREADS=4, and a 4 GB Node heap;
+# - on the Bazzite desktop, NODE_PATH / PLAYWRIGHT_BROWSERS_PATH pointing at
+#   the pinned user-level install in $FROSTFLAKE_DATA_ROOT/tools/node-playwright
+#   (see scripts/node_playwright.sh), when that folder exists.
 #
 # Usage: scripts/run_heavy.sh [--exclusive] [--wait] -- COMMAND [ARGS...]
+# Desktop window checks on Bazzite (host has no glib-2.0.pc): wrap the rig
+# container so the slot, load check, disk floors and memory scope apply to
+# the podman process on the host:
+#   scripts/run_heavy.sh --exclusive --wait -- scripts/desktop_rig.sh scripts/desktop_checks.sh
+# Never run check.sh, web_checks.sh, desktop_checks.sh or any cargo/npm/
+# Playwright build outside run_heavy.sh; if it refuses, wait with --wait.
 #   --exclusive  hold both slots (Playwright, Android, emulator)
 #   --wait       retry every 30 s until slots are free and the load is low,
 #                instead of exiting with 75
@@ -24,7 +33,9 @@
 #
 # Env overrides: PKM_HEAVY_PAUSE_MARKERS (colon-separated; empty disables),
 # PKM_HEAVY_MIN_HOME_GB (default 5), PKM_HEAVY_MIN_DATA_GB (default 30),
-# PKM_HEAVY_NO_SCOPE=1 (tests only: skip systemd-run).
+# PKM_HEAVY_NO_SCOPE=1 (tests only: skip systemd-run),
+# PKM_NODE_PLAYWRIGHT_DIR (default $FROSTFLAKE_DATA_ROOT/tools/node-playwright;
+# empty disables the Playwright env below).
 set -euo pipefail
 
 lock_dir=${HEAVY_LOCK_DIR:-/var/home/ondreu}
@@ -155,6 +166,15 @@ fi
 
 export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
+# Pinned user-level Playwright on the Bazzite desktop (install it once with
+# scripts/node_playwright.sh). Only when the folder exists, so CI (which
+# installs playwright@1 globally) and other hosts are unaffected. Callers
+# win: NODE_PATH is prepended to, PLAYWRIGHT_BROWSERS_PATH only filled.
+pw_dir=${PKM_NODE_PLAYWRIGHT_DIR:-${FROSTFLAKE_DATA_ROOT:-/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake}/tools/node-playwright}
+if [ -n "$pw_dir" ] && [ -d "$pw_dir/node_modules/playwright" ]; then
+  export NODE_PATH="$pw_dir/node_modules${NODE_PATH:+:$NODE_PATH}"
+  export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$pw_dir/browsers}"
+fi
 if [[ ${PKM_HEAVY_NO_SCOPE:-0} == 1 ]]; then
   exec "$@"
 fi
