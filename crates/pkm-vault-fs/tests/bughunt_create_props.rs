@@ -26,7 +26,7 @@ proptest! {
     fn file_name_part_always_portable(title in ".*") {
         let part = file_name_part(&title);
         if part.is_empty() {
-            return Ok(());
+            return;
         }
         prop_assert!(part.encode_utf16().count() <= 255, "too long: {part:?} from {title:?}");
         let segment = format!("{part}.md");
@@ -36,7 +36,6 @@ proptest! {
         // No separator or control character survives.
         prop_assert!(!part.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0']), "{part:?}");
         prop_assert!(!part.chars().any(char::is_control), "{part:?}");
-        Ok(())
     }
 
     /// Sanitizing is idempotent: a safe name stays itself.
