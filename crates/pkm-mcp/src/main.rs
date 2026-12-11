@@ -1977,7 +1977,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read one mermaid diagram of a note as a typed model: for a flowchart its nodes (id, label, shape, subgraph), edges (from, to, label, arrow), subgraphs, direction, classDefs and styles; for a sequence diagram its participants and actors, messages, notes, activations and blocks. The index counts mermaid fences only, from 0 (default 0). Lines the core does not type (comments, directives, unsupported syntax, other diagram kinds) are kept verbatim and never edited. Returns the note revision for edit_mermaid. Errors: diagram_not_found, not_found.",
+        description = "Read one mermaid diagram of a note as a typed model: for a flowchart its nodes (id, label, shape, subgraph), edges (from, to, label, arrow), subgraphs, direction, classDefs and styles; for a sequence diagram its participants and actors, messages, notes, activations and blocks; for a state diagram its states (id, description, kind choice/fork/join/state, composite, parent, direction), transitions and notes; for a class diagram its classes (name, annotation, generic, label, namespace, members with visibility/type/name/kind/return_type/classifier), relationships (from, to, arrow, cardinalities, label), namespaces and notes. The index counts mermaid fences only, from 0 (default 0). Lines the core does not type (comments, directives, unsupported syntax, other diagram kinds) are kept verbatim and never edited. Returns the note revision for edit_mermaid. Errors: diagram_not_found, not_found.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_mermaid(
@@ -1994,7 +1994,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit one mermaid diagram of a note with operations applied in order, all or nothing, as minimal byte patches inside that fence; every other byte of the note stays. Flowchart: add_node (label, optional id/shape/subgraph; ids are generated n1, n2, ... when omitted), rename_node, relabel_node, reshape_node, delete_node (removes its edges), add_edge/relabel_edge/retype_edge/delete_edge (by from/to or by index), set_direction (optional subgraph), add_to_subgraph/remove_from_subgraph, create_subgraph/delete_subgraph. Sequence: add_participant/add_actor (generated P1, P2, ...), rename_participant (alias and/or new_id), reorder_participant, delete_participant (with its messages), add_message/edit_message/delete_message/move_message (by index), add_note/edit_note/delete_note, add_activation/delete_activation, add_block/edit_block/delete_block. Read with read_mermaid first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, diagram_not_found) nothing is written. Returns path, revision, changed (false when nothing differs), index, and the patches. Writing needs --allow-write.",
+        description = "Edit one mermaid diagram of a note with operations applied in order, all or nothing, as minimal byte patches inside that fence; every other byte of the note stays. Flowchart: add_node (label, optional id/shape/subgraph; ids are generated n1, n2, ... when omitted), rename_node, relabel_node, reshape_node, delete_node (removes its edges), add_edge/relabel_edge/retype_edge/delete_edge (by from/to or by index), set_direction (optional subgraph), add_to_subgraph/remove_from_subgraph, create_subgraph/delete_subgraph. Sequence: add_participant/add_actor (generated P1, P2, ...), rename_participant (alias and/or new_id), reorder_participant, delete_participant (with its messages), add_message/edit_message/delete_message/move_message (by index), add_note/edit_note/delete_note, add_activation/delete_activation,  State: add_state (description, optional id/composite/kind; ids generated s1, s2, ...), rename_state, relabel_state (description null clears), delete_state (removes its transitions), add_transition/relabel_transition/delete_transition (by from/to or by index; index scoped when from/to are given), move_state (composite null moves out), set_direction (optional subgraph = composite state id). Class: add_class (name, optional annotation/namespace; names generated Class1, Class2, ...), rename_class, delete_class (with its members and relationships), add_member/edit_member/delete_member (by class name and member index), add_relationship/relabel_relationship/retype_relationship/delete_relationship (by from/to or by index). add_block/edit_block/delete_block. Read with read_mermaid first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, diagram_not_found) nothing is written. Returns path, revision, changed (false when nothing differs), index, and the patches. Writing needs --allow-write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -5811,6 +5811,59 @@ mod tests {
             .unwrap();
         assert_eq!(stale.is_error, Some(true));
         assert_eq!(stale.structured_content.unwrap()["error"], "conflict");
+    }
+
+    #[tokio::test]
+    async fn read_and_edit_state_and_class_mermaid() {
+        let root = tempfile::tempdir().unwrap();
+        let note = "# Doc\n\n```mermaid\nstateDiagram-v2\n    [*] --> Idle\n    Idle --> Running : start\n    Running --> [*]\n```\n\n```mermaid\nclassDiagram\n    class Animal {\n        +int age\n    }\n    Animal <|-- Duck\n```\n";
+        fs_write(&root.path().join("Note.md"), note);
+        let server = server(root.path(), true);
+
+        let read = server
+            .read_mermaid(mermaid_read_req("Note.md", Some(0)))
+            .await
+            .unwrap();
+        assert_ne!(read.is_error, Some(true), "{read:?}");
+        let read = read.structured_content.unwrap();
+        assert_eq!(read["kind"], "state");
+        assert_eq!(read["model"]["states"].as_array().unwrap().len(), 2);
+        let revision = read["revision"].as_str().unwrap().to_owned();
+        let edited = server
+            .edit_mermaid(mermaid_edit_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "index": 0,
+                "operations": [{"op": "relabel_state", "id": "Idle", "description": "Waiting"}],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(edited.is_error, Some(true), "{edited:?}");
+        assert_eq!(edited.structured_content.unwrap()["changed"], true);
+        let after = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        assert!(after.contains("Idle: Waiting"), "{after}");
+
+        let read = server
+            .read_mermaid(mermaid_read_req("Note.md", Some(1)))
+            .await
+            .unwrap();
+        let read = read.structured_content.unwrap();
+        assert_eq!(read["kind"], "class");
+        assert_eq!(read["model"]["classes"].as_array().unwrap().len(), 2);
+        let revision = read["revision"].as_str().unwrap().to_owned();
+        let edited = server
+            .edit_mermaid(mermaid_edit_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "index": 1,
+                "operations": [{"op": "add_member", "class": "Animal", "member": "+String name"}],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(edited.is_error, Some(true), "{edited:?}");
+        let after = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        assert!(after.contains("+String name"), "{after}");
+        assert!(after.contains("Idle: Waiting"), "{after}");
     }
 
     #[tokio::test]

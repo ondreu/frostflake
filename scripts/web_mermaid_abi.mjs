@@ -42,4 +42,19 @@ const edited = new TextDecoder().decode(noteBytes.subarray(0, start)) + edit.pat
 assert.ok(edited.includes("A[Uno]"), edited);
 assert.ok(edited.includes("sequenceDiagram\n    A->>B: hi"), "second fence changed:\n" + edited);
 assert.equal(call("pkm_mermaid_edit", note, JSON.stringify({ index: 9, operations: [] }))[1].error, "diagram_not_found");
+
+// State and class fences ride the same entry points.
+const kindsNote = "# Doc\n\n```mermaid\nstateDiagram-v2\n    [*] --> Idle\n    Idle --> Running : start\n```\n\n```mermaid\nclassDiagram\n    class Animal {\n        +int age\n    }\n    Animal <|-- Duck\n```\n";
+const [kindsModelCode, kindsModel] = call("pkm_mermaid_model", kindsNote, JSON.stringify({}));
+assert.equal(kindsModelCode, 0);
+assert.equal(kindsModel.fences[0].kind, "state");
+assert.equal(kindsModel.fences[1].kind, "class");
+assert.deepEqual(kindsModel.fences[0].model.states.map((s) => s.id), ["Idle", "Running"]);
+assert.equal(kindsModel.fences[1].model.classes[0].members[0].name, "age");
+const [stateEditCode, stateEdit] = call("pkm_mermaid_edit", kindsNote, JSON.stringify({ index: 0, operations: [{ op: "relabel_state", id: "Idle", description: "Waiting" }] }));
+assert.equal(stateEditCode, 0, JSON.stringify(stateEdit));
+assert.equal(stateEdit.changed, true);
+const [classEditCode, classEdit] = call("pkm_mermaid_edit", kindsNote, JSON.stringify({ index: 1, operations: [{ op: "add_member", class: "Animal", member: "+String name" }] }));
+assert.equal(classEditCode, 0, JSON.stringify(classEdit));
+assert.equal(classEdit.changed, true);
 console.log("web_mermaid_abi: mermaid model and edit OK");

@@ -833,6 +833,47 @@ async def drawing_smoke(command, root):
         assert followed != arrow, "the bound arrow follows its moved shape"
 
 
+
+async def mermaid_smoke(command, root):
+    """read_mermaid/edit_mermaid on state and class diagrams: a typed read,
+    one edit per kind changing only its fence, a stale revision refused."""
+    source = ("# Doc\n\n```mermaid\nstateDiagram-v2\n    [*] --> Idle\n"
+              "    Idle --> Running : start\n    Running --> [*]\n```\n\n"
+              "```mermaid\nclassDiagram\n    class Animal {\n        +int age\n    }\n"
+              "    Animal <|-- Duck\n```\n")
+    note = root / "Diagram.md"
+    note.write_text(source)
+    async with connect(command, root, writable=True) as client:
+        state = (await client.tool("read_mermaid", {"path": note.name, "index": 0}))["structuredContent"]
+        assert state["kind"] == "state", state
+        assert [s["id"] for s in state["model"]["states"]] == ["Idle", "Running"], state
+        assert state["model"]["transitions"][1]["label"] == "start", state
+        edited = (await client.tool("edit_mermaid", {
+            "path": note.name, "expected_revision": state["revision"], "index": 0,
+            "operations": [{"op": "relabel_state", "id": "Idle", "description": "Waiting"}]}))["structuredContent"]
+        assert edited["changed"] is True, edited
+        after = note.read_text()
+        assert "Idle: Waiting" in after, after
+        assert "classDiagram" in after and "+int age" in after, after
+
+        klass = (await client.tool("read_mermaid", {"path": note.name, "index": 1}))["structuredContent"]
+        assert klass["kind"] == "class", klass
+        animal = next(c for c in klass["model"]["classes"] if c["name"] == "Animal")
+        assert animal["members"][0]["name"] == "age", animal
+        assert klass["model"]["relationships"][0]["arrow"] == "<|--", klass
+        edited = (await client.tool("edit_mermaid", {
+            "path": note.name, "expected_revision": klass["revision"], "index": 1,
+            "operations": [{"op": "add_member", "class": "Animal", "member": "+String name"}]}))["structuredContent"]
+        assert edited["changed"] is True, edited
+        after = note.read_text()
+        assert "+String name" in after, after
+        assert "Idle: Waiting" in after, after
+        stale = await client.tool("edit_mermaid", {
+            "path": note.name, "expected_revision": klass["revision"], "index": 1,
+            "operations": [{"op": "add_member", "class": "Animal", "member": "+bool wild"}]})
+        assert stale["isError"] is True and stale["structuredContent"]["error"] == "conflict", stale
+
+
 async def typed_smoke(command, root, state):
     """create_note and list_note_types with a profile file outside the vault."""
     kept = "\ufeff# Kept\r\n\r\nBytes stay.\r\n"
@@ -1082,6 +1123,9 @@ if __name__ == "__main__":
             with TemporaryDirectory(prefix="pkm-mcp-drawing-") as directory:
                 asyncio.run(drawing_smoke(command, Path(directory)))
             print("MCP drawing smoke passed: dry run, create and resend, read back, bound arrow after a move, stale revision refused")
+            with TemporaryDirectory(prefix="pkm-mcp-mermaid-") as directory:
+                asyncio.run(mermaid_smoke(command, Path(directory)))
+            print("MCP mermaid smoke passed: state and class read/edit, one fence at a time, stale revision refused")
             if not recovery:
                 with TemporaryDirectory(prefix="pkm-mcp-move-") as directory:
                     asyncio.run(move_smoke(command, Path(directory)))
