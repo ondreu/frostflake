@@ -2495,8 +2495,8 @@ async function createImport(kind, url) {
     const standup = await host(async () =>
       window.pkmSpike.host.createNote({ title: "Standup", body: "Agenda.\n", templatePath: "Templates/Person.md" }));
     assert.equal(standup.path, "Standup.md");
-    assert.match(await storedText("Standup.md"), /^# Standup\n/);
-    assert.match(await storedText("Standup.md"), /Notes about Standup\./);
+    assert.equal(await storedText("Standup.md"),
+      "---\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
     // importAttachment: exact bytes, unique second name.
     const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
     const imp1 = await host(async (bytes) =>
