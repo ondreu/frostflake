@@ -423,6 +423,16 @@ async function pendingStructureLoss(page) {
       else await page.keyboard.type(part);
     }
     await page.keyboard.press("Escape");
+    await page.waitForTimeout(1200);
+    console.log("PENDING", c.name, JSON.stringify(await page.evaluate(async (path) => {
+      const stored = await window.pkmSpike.store.readBytes(path);
+      return {
+        storedNow: stored ? new TextDecoder().decode(stored) : null,
+        status: document.querySelector("p.status")?.textContent ?? "",
+        alert: document.querySelector("[role=alert]")?.textContent?.slice(0, 160) ?? "",
+        pendingNode: [...document.querySelectorAll(".preview .ProseMirror .unit")].map((n) => n.textContent).slice(-3),
+      };
+    }, PENDING_LOSS)));
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
     assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
