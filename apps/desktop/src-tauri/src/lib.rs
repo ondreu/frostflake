@@ -1499,7 +1499,7 @@ async fn add_comment(
     text: String,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
+    if !session.allow_write() {
         return Err(CommandError::Failed {
             code: "read_only",
             message: "The vault is open in read-only mode.".into(),
@@ -1530,7 +1530,7 @@ async fn edit_comment(
     text: String,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
+    if !session.allow_write() {
         return Err(CommandError::Failed {
             code: "read_only",
             message: "The vault is open in read-only mode.".into(),
@@ -1561,7 +1561,7 @@ async fn remove_comment(
     comment: CommentRequest,
 ) -> Result<Snapshot, CommandError> {
     let session = session.current()?;
-    if !session.allow_write {
+    if !session.allow_write() {
         return Err(CommandError::Failed {
             code: "read_only",
             message: "The vault is open in read-only mode.".into(),
