@@ -295,9 +295,13 @@ pub fn parse(source: &str) -> Result<Query, QueryError> {
         if let Some(rest) = strip_word(line, "limit") {
             let rest = strip_word(rest.trim(), "groups").unwrap_or(rest.trim());
             let rest = rest.trim();
-            let count: usize = rest
-                .parse()
-                .map_err(|_| err(source, line, format!("limit needs a number, got {rest:?}")))?;
+            let count: usize = rest.parse().map_err(|_| {
+                err(
+                    source,
+                    line,
+                    format!("limit needs a number in `{line}`, got {rest:?}"),
+                )
+            })?;
             query.limit = Some(count);
             continue;
         }
