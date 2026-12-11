@@ -3850,6 +3850,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-mermaid-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-mermaid",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-mesh"
 version = "0.1.0"
 dependencies = [
@@ -4110,7 +4118,6 @@ dependencies = [
  "pkm-core",
  "pkm-daily",
  "pkm-excalidraw",
- "pkm-mermaid",
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
