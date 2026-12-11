@@ -676,17 +676,17 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
         Ok(op) => op,
         Err(_) => return INVALID_JSON.to_owned(),
     };
-    let result = match &op {
+    let result = match op {
         Op::Move { units, before } => {
             let target = match before {
-                Some(id) => MoveTarget::Before(id.clone()),
+                Some(id) => MoveTarget::Before(id),
                 None => MoveTarget::End,
             };
-            plan_block_move(source, units, &target)
+            plan_block_move(source, &units, &target)
         }
-        Op::Duplicate { units } => plan_block_duplicate(source, units),
-        Op::Delete { units } => plan_block_delete(source, units),
-        Op::Transform { unit, kind } => plan_block_transform(source, unit, *kind),
+        Op::Duplicate { units } => plan_block_duplicate(source, &units),
+        Op::Delete { units } => plan_block_delete(source, &units),
+        Op::Transform { unit, kind } => plan_block_transform(source, &unit, kind),
     };
     match result {
         Ok(steps) => crate::transaction::steps_json(&steps),
