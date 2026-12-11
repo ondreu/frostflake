@@ -142,7 +142,7 @@ proptest! {
             vault.push((path, String::new()));
         }
         if vault.len() < 2 {
-            return;
+            return Ok(());
         }
         // Sources: each note links to every other note in one style, plus
         // an inert code-span copy of a link and a frontmatter block whose
@@ -185,7 +185,7 @@ proptest! {
         if !plan.problems.is_empty() {
             // A refused move (problems) is acceptable only when some link
             // genuinely cannot be represented; never assert success here.
-            return;
+            return Ok(());
         }
 
         let after_vault = apply_plan(&vault, &plan, &from, &to);
@@ -235,6 +235,7 @@ proptest! {
             original_sorted.sort();
             prop_assert_eq!(restored_sorted, original_sorted);
         }
+        Ok(())
     }
 }
 
