@@ -62,6 +62,7 @@ impl Folder {
     }
     fn text(&self, path: &str) -> Option<String> {
         self.files
+            .borrow()
             .get(path)
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
     }
@@ -317,7 +318,7 @@ fn churn(seed: u64, steps: usize) {
             5 => {
                 // Attachment-ish binary, small here (the 20 MiB case is the
                 // process harness; the mechanism must not depend on size).
-                let bytes: Vec<u8> = (0..64).map(|byte| (byte + step as u8)).collect();
+                let bytes: Vec<u8> = (0..64).map(|byte| byte + step as u8).collect();
                 nodes[index].folder.put(path, &bytes);
             }
             6 => {
@@ -423,7 +424,8 @@ fn op_strategy() -> impl proptest::strategy::Strategy<Value = Op> {
 fn run_ops(ops: &[Op]) {
     let mut nodes = nodes(3);
     for (step, op) in ops.iter().enumerate() {
-        let at = |idx: u8| (idx as usize) % nodes.len();
+        // `at` cannot borrow `nodes`: the node count is fixed at 3.
+        let at = |idx: u8| (idx as usize) % 3;
         let path = |idx: u8| PATHS[(idx as usize) % PATHS.len()];
         match *op {
             Op::Delete(w, f) => nodes[at(w)].folder.remove(path(f)),
@@ -476,7 +478,7 @@ fn run_ops(ops: &[Op]) {
 }
 
 proptest::proptest! {
-    #![proptest_config(proptest::test_runner::ProptestConfig::with_cases(48))]
+    #![proptest_config(proptest::config::ProptestConfig::with_cases(48))]
 
     #[test]
     fn random_ops_with_aborts_and_crashes_converge_after_settle(
