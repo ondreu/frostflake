@@ -3454,7 +3454,7 @@ fn edit_mermaid_value(
     let receipt = vault
         .edit_mermaid(path, expected, index, operations, reason)
         .map_err(MermaidFailure::from)?;
-    let patch_json: Vec<Value> = shifted
+    let patch_json: Vec<serde_json::Value> = shifted
         .iter()
         .map(|patch| json!({
             "start_byte": patch.start_byte,
@@ -5768,7 +5768,7 @@ mod tests {
         assert_ne!(edited.is_error, Some(true), "{edited:?}");
         let edited = edited.structured_content.unwrap();
         assert_eq!(edited["changed"], true);
-        let after = fs::read_to_string(root.path().join("Note.md")).unwrap();
+        let after = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
         assert!(after.contains("A[Uno]"), "{after}");
         assert!(after.contains("sequenceDiagram\n    A->>B: hi"), "second fence changed:\n{after}");
 
