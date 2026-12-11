@@ -2682,8 +2682,19 @@ async function rendering(kind, url) {
     assert.equal((await page.locator(".preview .u-code code").textContent()).trim(), "const answer = 42; // comment");
     await unchanged();
 
+    // #28: %%…%% comments are hidden in reading mode — the %%>%% range
+    // marker and both comment texts render nothing, the range text and
+    // the rest of the sentence stay — and the note bytes are unchanged.
+    const commentSource = "Second and %%>%%third word%%this is comment%% of this sentence. Plain %%hidden comment%% here.\n";
+    unchanged = await renderNote(page, commentSource);
+    const commentText = await page.locator(".preview .unit").first().textContent();
+    assert.equal(commentText, "Second and third word of this sentence. Plain  here.",
+      "comments and the range marker are hidden, the range text stays visible");
+    assert.equal(await page.locator(".preview .u-comment").count(), 0, "no comment span is drawn");
+    await unchanged();
+
     assert.deepEqual(page.errors, []);
-    report.rendering.push({ store: page.store.kind, lists: true, links: true, footnotes: true, math: true, highlight: true });
+    report.rendering.push({ store: page.store.kind, lists: true, links: true, footnotes: true, math: true, highlight: true, comments_hidden: true });
     await context.close();
   } finally {
     await browser.close();

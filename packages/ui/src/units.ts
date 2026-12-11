@@ -305,6 +305,35 @@ export function footnoteDefinition(text: string): { id: string; body: string } |
   return match ? { id: match[1], body: text.slice(match[0].length) } : null;
 }
 
+/**
+ * Whether an inline node is the `%%>%%` range-start marker (the core's
+ * `CommentKind::Range` marker): an empty comment whose text is `>` with
+ * optional surrounding spaces. Like every `%%…%%` comment it is hidden in
+ * reading mode; the text it marks stays visible.
+ */
+export function isRangeMarkerComment(node: Inline): boolean {
+  return node.t === "comment" && (node.text === ">" || node.text === "> " || node.text === " >");
+}
+
+/**
+ * The text a reader sees for an inline tree: text and code characters,
+ * the children of styled spans, and nothing for a `%%…%%` comment (the
+ * `%%>%%` marker included). Other atoms contribute their label where the
+ * core carries one. Display-only: no note bytes are derived from this.
+ */
+export function visibleInlineText(nodes: Inline[]): string {
+  let out = "";
+  for (const node of nodes) {
+    if (node.t === "comment") continue;
+    if (node.t === "text" || node.t === "code") out += node.text;
+    else if ("children" in node) out += visibleInlineText(node.children);
+    else if ("label" in node) out += node.label;
+    else if ("tag" in node) out += `#${node.tag}`;
+    else if ("alt" in node) out += node.alt;
+  }
+  return out;
+}
+
 /** The tex of a `$$...$$` block, or null for inline math and ordinary text. */
 export function mathBlockOf(text: string): string | null {
   const trimmed = text.trim();
