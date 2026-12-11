@@ -2729,6 +2729,24 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     };
     with_commands(with_plugins(tauri::Builder::default()))
         .manage(session)
+        .on_window_event(|window, event| {
+            // A file dropped from the system (T5b): forward the paths and
+            // the drop position (CSS pixels in the webview) as a
+            // `pkm-file-drop` event; the webview then decides note vs.
+            // explorer from what is under the cursor and imports through
+            // `import_paths`, which reads the bytes natively.
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) = event
+            {
+                use tauri::Emitter;
+                let factor = window.scale_factor().unwrap_or(1.0);
+                let payload = serde_json::json!({
+                    "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                    "x": position.x / factor,
+                    "y": position.y / factor,
+                });
+                let _ = window.emit("pkm-file-drop", payload);
+            }
+        })
         .setup(|app| {
             use tauri::Manager;
             // Known vaults live in app config beside the vault profiles

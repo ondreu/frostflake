@@ -71,6 +71,8 @@ type Env = {
   onRecovery: (id: string) => void;
   /** Adds text to the "Your text was not saved" banner. */
   lost: (text: string) => void;
+  /** Files were imported into the vault: refresh the explorer. */
+  onFilesImported?: () => void;
   /** The document or the entries changed: redraw. */
   changed: () => void;
 };
@@ -500,13 +502,14 @@ class NoteController {
 
   constructor(env: Env) {
     this.env = env;
+    window.addEventListener("pkm-embed-imported", this.embedImported);
     this.editor = new Editor({
       extensions: this.extensions(),
       editable: env.canWrite,
       editorProps: {
         attributes: { "aria-label": "Note text", role: "textbox", "aria-multiline": "true" },
         handlePaste: (view, event) => this.paste(view, event),
-        handleDrop: () => true,
+        handleDrop: (view, event) => this.drop(view, event),
         handleDOMEvents: {
           compositionstart: () => { this.composing = true; return false; },
           compositionend: () => {
@@ -743,6 +746,14 @@ class NoteController {
   private paste(view: EditorView, event: ClipboardEvent): boolean {
     const { state } = view;
     const sel = state.selection;
+    const files = [...(event.clipboardData?.files ?? [])];
+    // Any pasted file is imported into the vault and its embed inserted at
+    // the cursor (WEB-04); plain text keeps the existing path.
+    if (files.length && this.env.host.importAttachment && this.env.canWrite) {
+      event.preventDefault();
+      void this.importFiles(view, files, sel.from, sel.to);
+      return true;
+    }
     const text = event.clipboardData?.getData("text/plain") ?? "";
     const cross = this.crossRange(sel);
     if (cross) {
@@ -752,6 +763,60 @@ class NoteController {
     if (!this.inOneBlock(sel)) return true;
     if (text) view.dispatch(state.tr.insertText(text, sel.from, sel.to));
     return true;
+  }
+
+  /** A file dropped from the system into the note: import it and insert its embed at the drop position (WEB-04). */
+  private drop(view: EditorView, event: DragEvent): boolean {
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (!files.length) return true;
+    if (!this.env.host.importAttachment || !this.env.canWrite) {
+      this.env.onStatus("This vault is read-only, so the file was not imported.");
+      return true;
+    }
+    event.preventDefault();
+    const pos = view.posAtCoords({ clientX: event.clientX, clientY: event.clientY });
+    const at = pos?.pos ?? view.state.selection.from;
+    void this.importFiles(view, files, at, at);
+    return true;
+  }
+
+  /** Embeds imported by the desktop drop bridge land at the cursor. */
+  private embedImported = (event: Event) => {
+    const imported = (event as CustomEvent<{ embed: string }[]>).detail;
+    if (!imported?.length) return;
+    const view = this.editor.view;
+    const sel = view.state.selection;
+    let at = sel.from;
+    for (const item of imported) {
+      view.dispatch(view.state.tr.insertText(item.embed, at, sel.to));
+      at += item.embed.length;
+    }
+    this.env.onFilesImported?.();
+    view.focus();
+  };
+
+  /** Imports pasted/dropped files and inserts their embeds at `from..to`, one after another. */
+  private async importFiles(view: EditorView, files: File[], from: number, to: number): Promise<void> {
+    const host = this.env.host;
+    const notePath = this.base?.path;
+    if (!host.importAttachment) return;
+    let at = from;
+    let end = to;
+    for (const file of files) {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const imported = await host.importAttachment({ bytes, name: file.name, notePath });
+        const text = imported.embed;
+        view.dispatch(view.state.tr.insertText(text, at, end));
+        at += text.length;
+        end = at;
+        this.env.onFilesImported?.();
+      } catch (error) {
+        this.env.onStatus(errorMessage(error));
+        return;
+      }
+    }
+    view.focus();
   }
 
   /**
@@ -1956,6 +2021,7 @@ class NoteController {
 
   /** Saves what is open and drops the editor (after the queue is empty). */
   dispose(): void {
+    window.removeEventListener("pkm-embed-imported", this.embedImported);
     window.clearTimeout(this.timer);
     void this.flush().then(() => this.editor.destroy());
   }
@@ -2016,7 +2082,7 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 /** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
-  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor } = props;
+  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, onFilesImported } = props;
   const [version, setVersion] = useState(0);
   const [lost, setLost] = useState<string | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
@@ -2025,7 +2091,7 @@ export default function RichEditor(props: PreviewProps) {
   const jumped = useRef<number | null>(null);
 
   const env: Env = {
-    host, canWrite, onNote, onStatus, onRecovery,
+    host, canWrite, onNote, onStatus, onRecovery, onFilesImported,
     lost: (text) => setLost((previous) => (previous ? `${previous}\n\n${text}` : text)),
     changed: () => setVersion((value) => value + 1),
   };

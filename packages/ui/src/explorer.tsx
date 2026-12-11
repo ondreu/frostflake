@@ -20,7 +20,7 @@ function ancestors(path: string): string[] {
   return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
-export function Explorer({ host, current, open, refresh = 0, disabled, newDrawing }: {
+export function Explorer({ host, current, open, refresh = 0, disabled, newDrawing, onImported }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -29,6 +29,8 @@ export function Explorer({ host, current, open, refresh = 0, disabled, newDrawin
   disabled?: boolean;
   /** Creates a drawing in a folder ("" is the root); shown only when the app can write drawings. */
   newDrawing?: (folder: string) => void;
+  /** Files were imported by a drop: the shell refreshes the tree and says so. */
+  onImported?: (path: string) => void;
 }) {
   const { settings } = useSettings();
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
@@ -69,6 +71,25 @@ export function Explorer({ host, current, open, refresh = 0, disabled, newDrawin
     try { localStorage.setItem(OPEN_KEY, JSON.stringify([...expanded])); } catch { /* not kept */ }
   }, [expanded]);
 
+  /** A file dropped on the explorer: import it into `folder` (a note row means its folder, empty space the root). */
+  async function dropFiles(event: React.DragEvent, folder: string) {
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (!files.length) return;
+    event.preventDefault();
+    const importer = host.importAttachment;
+    if (!importer || disabled) return;
+    for (const file of files) {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const imported = await importer({ bytes, name: file.name, folder });
+        onImported?.(imported.path);
+        void load(folder);
+      } catch (error) {
+        onImported?.(errorMessage(error));
+      }
+    }
+  }
+
   function toggle(folder: string) {
     const next = new Set(expanded);
     if (next.has(folder)) next.delete(folder);
@@ -90,8 +111,10 @@ export function Explorer({ host, current, open, refresh = 0, disabled, newDrawin
       <ul className="tree" role={depth === 0 ? undefined : "group"}>
         {listing.entries.map((entry) => entry.kind === "folder" ? (
           <li key={entry.path}>
-            <button type="button" className="row tree-row" aria-expanded={expanded.has(entry.path)} title={entry.path}
-              style={{ paddingLeft: depth * 14 + 6 }} onClick={() => toggle(entry.path)}>
+            <button type="button" className="row tree-row" aria-expanded={expanded.has(entry.path)} title={entry.path} data-drop-folder={entry.path}
+              style={{ paddingLeft: depth * 14 + 6 }} onClick={() => toggle(entry.path)}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => void dropFiles(event, entry.path)}>
               <span className="twist" aria-hidden="true"><Icon name="chevron" /></span>
               <Icon name="folder" /><span>{entry.name}</span>
             </button>
@@ -105,8 +128,10 @@ export function Explorer({ host, current, open, refresh = 0, disabled, newDrawin
           </li>
         ) : (
           <li key={entry.path}>
-            <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path}
-              disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }} onClick={() => open(entry.path)}>
+            <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path} data-drop-folder={entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : ""}
+              disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }} onClick={() => open(entry.path)}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => void dropFiles(event, entry.path.includes("/") ? entry.path.slice(0, entry.path.lastIndexOf("/")) : "")}>
               <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table" : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing" : "file"} />
               <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
             </button>
@@ -131,7 +156,8 @@ export function Explorer({ host, current, open, refresh = 0, disabled, newDrawin
           </button>
         </div>
       )}
-      <nav aria-label="Files">{render("", 0)}</nav>
+      <nav aria-label="Files" onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => void dropFiles(event, "")}>{render("", 0)}</nav>
     </>
   );
 }
@@ -183,7 +209,7 @@ function ObjectsList({ host, types, current, open, refresh }: {
  * yet: shown as a disabled placeholder), and Objects (the types, when the
  * host has them). The chosen segment is kept on this device.
  */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing, onImported }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -193,6 +219,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
   objects: ObjectType[] | null;
   /** Creates a drawing in a folder; absent when the host cannot create drawings. */
   newDrawing?: (folder: string) => void;
+  /** Files were imported by a drop: the shell refreshes the tree and says so. */
+  onImported?: (path: string) => void;
 }) {
   const [stored, setMode] = useState<ExplorerMode>(loadMode);
   const mode = stored === "objects" && objects ? "objects" : "files";
@@ -211,7 +239,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
         </div>
       </div>
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} newDrawing={newDrawing} />
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} newDrawing={newDrawing} onImported={onImported} />
         : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
     </section>
   );

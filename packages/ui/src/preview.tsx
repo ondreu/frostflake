@@ -12,6 +12,8 @@ export type PreviewProps = {
   openPath: (path: string, anchor?: Anchor) => void;
   /** A heading or block to show once the note is drawn; `nonce` repeats a jump. */
   anchor?: Anchor & { nonce: number };
+  /** Files were imported into the vault (paste/drop): refresh the explorer. */
+  onFilesImported?: () => void;
 };
 
 /** Where to go in a note: a heading, a block id, or the unit that holds a byte offset (a task's start). */
