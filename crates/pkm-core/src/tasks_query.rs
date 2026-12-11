@@ -454,6 +454,15 @@ impl Parser {
                     let right = self.parse_unary(source, line)?;
                     left = Term::Xor(Box::new(left), Box::new(right));
                 }
+                // Separate filter lines are ANDed; the caller joined
+                // them with spaces, so a following term with no operator
+                // is an implicit AND. Inside parentheses the caller
+                // checks for `)` itself, so an implicit term that starts
+                // a group is still consumed here.
+                Some(_) if self.peek() != Some(")") && self.peek().is_some() => {
+                    let right = self.parse_unary(source, line)?;
+                    left = Term::And(Box::new(left), Box::new(right));
+                }
                 _ => break,
             }
         }
@@ -496,9 +505,15 @@ impl Parser {
             self.pos -= 1;
             return self.parse_group(source, line);
         }
-        // `done`, `not done`.
+        // `done`, `not done`, and the completion-date filter
+        // `done before <date>` (the plugin's `done` date field).
         if lower == "done" {
-            return Ok(Term::Done);
+            match self.peek().map(str::to_lowercase).as_deref() {
+                Some("before" | "after" | "on" | "in") => {
+                    return self.parse_date_filter(DateField::Completion, source, line);
+                }
+                _ => return Ok(Term::Done),
+            }
         }
         if lower == "not" {
             let next = self.next().unwrap_or_default();
@@ -615,8 +630,10 @@ impl Parser {
         })
     }
 
-    /// One date value: `YYYY-MM-DD`, `today`, `tomorrow`, `yesterday`.
-    /// Kept symbolic; resolved against the injected today at evaluation.
+    /// One date value: `YYYY-MM-DD`, `today`, `tomorrow`, `yesterday`, or
+    /// a period (`this week`, …) — `due before in this week` and
+    /// `due before this week` both name the period. Kept symbolic;
+    /// resolved against the injected today at evaluation.
     fn take_date_tail(&mut self) -> Result<(String, String), QueryError> {
         let word = self.next().ok_or_else(|| self.fail("expected a date"))?;
         let lower = word.to_lowercase();
@@ -625,6 +642,14 @@ impl Parser {
         }
         match lower.as_str() {
             "today" | "tomorrow" | "yesterday" => Ok((lower.clone(), lower)),
+            "this" | "last" | "next" => {
+                let unit = self.next().unwrap_or_default().to_lowercase();
+                if !matches!(unit.as_str(), "week" | "month" | "quarter" | "year") {
+                    return Err(self.fail(format!("unknown period `{lower} {unit}`")));
+                }
+                let period = format!("{lower} {unit}");
+                Ok((period.clone(), period))
+            }
             other => Err(self.fail(format!("unknown date `{other}`"))),
         }
     }
