@@ -1286,6 +1286,7 @@ class NoteController {
     const base = this.base;
     if (!base) return;
     const captured = this.capture();
+    console.log("SAVE", JSON.stringify({ attempt, captured: captured.map((c) => ({ kind: c.entry.kind, text: c.text, after: c.entry.after ? `${c.entry.after.kind}@${c.entry.after.start}-${c.entry.after.end}` : null })) }));
     if (captured.length === 0) return;
     const { host } = this.env;
     const steps: Step[] = [];
@@ -1319,10 +1320,13 @@ class NoteController {
     }
 
     let patches: Patch[] = [];
+    console.log("SAVEPLAN", JSON.stringify({ steps, direct }));
     if (steps.length > 0) {
       try {
         patches = await host.planTransaction(base.source, steps);
+        console.log("SAVEPLAN_OK", JSON.stringify(patches));
       } catch (error) {
+        console.log("SAVEPLAN_ERR", JSON.stringify(error));
         if ((error as { code?: string } | null)?.code === "stale_unit" && attempt === 0) {
           await this.reload(options, attempt, discard);
           return;
@@ -1342,7 +1346,9 @@ class NoteController {
     if (wrote) {
       try {
         snapshot = await host.editNote({ path: base.path, revision: base.revision, patches });
+        console.log("SAVEWROTE", JSON.stringify(snapshot.source));
       } catch (error) {
+        console.log("SAVEWRITE_ERR", JSON.stringify(error));
         const result = error as { kind?: string; recovery_id?: string } | null;
         if (result?.kind === "recovery_required" && result.recovery_id) {
           this.env.onRecovery(result.recovery_id);
@@ -1373,7 +1379,9 @@ class NoteController {
         const anchor = entry.after ? findUnit(next, entry.after.hash, entry.after.start) : null;
         const minByte = anchor ? anchor.end : entry.after ? entry.after.end : 0;
         const current = this.pendingText(entry) || c.text;
+        console.log("SAVEMATCH", JSON.stringify({ text: c.text, current, minByte, units: next.map((u) => `${u.kind}@${u.start}-${u.end}`) }));
         const match = matchSavedPending(bytesNow, next, c.text, current, minByte);
+        console.log("SAVEMATCH_RESULT", match ? "units" in match ? `pair:${match.units.map((u) => u.kind).join("+")}` : `unit:${match.unit.kind}` : "null");
         if (match) {
           entry.kind = "text";
           // A pending paragraph typed as a list item plus its Enter
