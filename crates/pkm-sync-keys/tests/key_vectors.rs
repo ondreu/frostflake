@@ -192,7 +192,13 @@ fn wraps_for_a_new_device_cover_every_canonical_epoch() {
     let newcomer = WrappingKey::from_bytes([0x55; 32]);
     let e1 = KeyEpoch::from_bytes([1; 16]);
     let w1 = device
-        .wrap_with_ephemeral_for_test(&device.public_hex(), e1, &[0x51; 32], EPHEMERAL_SECRET, NONCE)
+        .wrap_with_ephemeral_for_test(
+            &device.public_hex(),
+            e1,
+            &[0x51; 32],
+            EPHEMERAL_SECRET,
+            NONCE,
+        )
         .unwrap();
     let epochs = Epochs {
         epochs: vec![EpochInfo {
@@ -207,7 +213,10 @@ fn wraps_for_a_new_device_cover_every_canonical_epoch() {
     let wraps = wraps_for_new_device(&device, &epochs, &newcomer.public_hex()).unwrap();
     assert_eq!(wraps.len(), 1);
     assert_eq!(wraps[0].0, e1.to_string());
-    assert_eq!(newcomer.unwrap(&wraps[0].1, e1).unwrap().as_bytes(), &[0x51; 32]);
+    assert_eq!(
+        newcomer.unwrap(&wraps[0].1, e1).unwrap().as_bytes(),
+        &[0x51; 32]
+    );
     // An epoch this device has no wrap for is an error, never a skip.
     let incomplete = Epochs {
         epochs: vec![

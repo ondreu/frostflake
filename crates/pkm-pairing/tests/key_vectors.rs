@@ -3,9 +3,7 @@
 //! SPAKE2 transcript binding, and the HMAC tag shape. Fixed synthetic
 //! inputs; any label or framing change fails here.
 
-use pkm_pairing::{
-    derive_recovery_wrapping_secret, derive_server_content_key,
-};
+use pkm_pairing::{derive_recovery_wrapping_secret, derive_server_content_key};
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -18,11 +16,10 @@ fn the_seed_kdfs_pin_both_labels() {
     // 64 bytes; pinning both domain-separated outputs pins the seed
     // and the labels together).
     let seed: [u8; 64] = [
-        0x40, 0x8b, 0x28, 0x5c, 0x12, 0x38, 0x36, 0x00, 0x4f, 0x4b, 0x88, 0x42, 0xc8, 0x93, 0x24,
-        0xc1, 0xf0, 0x13, 0x82, 0x45, 0x0c, 0x0d, 0x43, 0x9a, 0xf3, 0x45, 0xba, 0x7f, 0xc4, 0x9a,
-        0xcf, 0x49, 0xac, 0xf7, 0x05, 0x48, 0x9c, 0x6f, 0xc7, 0x7d, 0xb4, 0x4e, 0x3d, 0xc1, 0xdd,
-        0x8c, 0xc6, 0xbc, 0x9f, 0x04, 0x3d, 0xb8, 0xad, 0xa1, 0xe2, 0x43, 0xc4, 0xa0, 0xe4, 0xfb,
-        0x29, 0x0d, 0x39, 0x94, 0x80, 0x84,
+        0x40, 0x8b, 0x28, 0x5c, 0x12, 0x38, 0x36, 0x00, 0x4f, 0x4b, 0x88, 0x42, 0xc8, 0x93, 0x24, 0xc1,
+        0xf0, 0x13, 0x82, 0x45, 0x0c, 0x0d, 0x43, 0x9a, 0xf3, 0x45, 0xba, 0x7f, 0xc4, 0x9a, 0xcf, 0x70,
+        0x54, 0x89, 0xc6, 0xfc, 0x77, 0xdb, 0xd4, 0xe3, 0xdc, 0x1d, 0xd8, 0xcc, 0x6b, 0xc9, 0xf0, 0x43,
+        0xdb, 0x8a, 0xda, 0x1e, 0x24, 0x3c, 0x4a, 0x0e, 0xaf, 0xb2, 0x90, 0xd3, 0x99, 0x48, 0x08, 0x40,
     ];
     assert_eq!(
         hex(&derive_server_content_key(&seed)),
@@ -55,18 +52,23 @@ fn the_seed_kdfs_pin_both_labels() {
 
 #[test]
 fn the_pake_transcript_and_envelope_key_are_pinned() {
-    use pkm_pairing::{JOINER, MEMBER, PakeHost, PakeJoiner, PairingSecrets};
+    use pkm_pairing::{JOINER, MEMBER, PairingSecrets, PakeHost, PakeJoiner};
     // Deterministic RNG: a tiny xorshift filling bytes; both sides get
     // the same stream shape as SystemRng would (the spake2 crate draws
     // the ephemeral secret from it). Pinning the two SPAKE2 messages
     // and the resulting tags pins the transcript binding end to end.
     struct XorShift(u64);
     impl rand_core::RngCore for XorShift {
-        fn next_u32(&mut self) -> u32 { self.next_u64() as u32 }
+        fn next_u32(&mut self) -> u32 {
+            self.next_u64() as u32
+        }
         fn next_u64(&mut self) -> u64 {
             let mut x = self.0;
-            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
-            self.0 = x; x
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
         }
         fn fill_bytes(&mut self, dest: &mut [u8]) {
             for chunk in dest.chunks_mut(8) {
@@ -74,14 +76,17 @@ fn the_pake_transcript_and_envelope_key_are_pinned() {
             }
         }
         fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-            self.fill_bytes(dest); Ok(())
+            self.fill_bytes(dest);
+            Ok(())
         }
     }
     impl rand_core::CryptoRng for XorShift {}
 
     const BINDING: [u8; 32] = [3u8; 32];
-    let (joiner, jmsg) = PakeJoiner::start_with_rng("123456", BINDING, &mut XorShift(0x1234_5678_9abc_def1));
-    let (host, hmsg) = PakeHost::start_with_rng("123456", BINDING, &mut XorShift(0xfedc_ba98_7654_3211));
+    let (joiner, jmsg) =
+        PakeJoiner::start_with_rng("123456", BINDING, &mut XorShift(0x1234_5678_9abc_def1));
+    let (host, hmsg) =
+        PakeHost::start_with_rng("123456", BINDING, &mut XorShift(0xfedc_ba98_7654_3211));
     // PINNED-JMSG / PINNED-HMSG: filled from the first run.
     assert_eq!(hex(&jmsg), "PINNED-JMSG-PLACEHOLDER");
     assert_eq!(hex(&hmsg), "PINNED-HMSG-PLACEHOLDER");
