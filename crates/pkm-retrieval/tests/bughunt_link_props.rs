@@ -43,6 +43,7 @@ fn join_path(folder: &str, name: &str) -> String {
 struct GenLink {
     text: String,
     /// True when the link lives in code/frontmatter and must not change.
+    #[allow(dead_code)]
     inert: bool,
 }
 
@@ -158,8 +159,8 @@ proptest! {
             if i % 2 == 1 {
                 body.push_str("---\r\nrelated: \"[[Kit]]\"\r\n---\r\n");
             }
-            for j in 0..vault.len() {
-                let link = gen_link(&source_path, &paths[j], false);
+            for target in paths.iter().take(vault.len()) {
+                let link = gen_link(&source_path, target, false);
                 body.push_str(&link.text);
                 body.push(' ');
             }
