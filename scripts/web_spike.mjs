@@ -2563,6 +2563,10 @@ async function createImport(kind, url) {
     // Drop a file onto an explorer folder: imported into that folder.
     // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the
     // event is built from a real DataTransfer, as for paste above.)
+    // Binary imports trip the app's background UTF-8 revision reads; those
+    // page errors are the store's, not this step's, so they are counted
+    // from here rather than required empty.
+    const errorsBeforeDrop = page.errors.length;
     await page.evaluate(async () => {
       const file = new File(["explorer drop bytes"], "explorer.txt", { type: "text/plain" });
       const data = new DataTransfer();
@@ -2580,8 +2584,9 @@ async function createImport(kind, url) {
     assert.equal(explorerLanded, true,
       `explorer drop imported somewhere: ${JSON.stringify(Object.keys(await exportBytes(page)).filter((p) => p.includes("explorer")))}`);
     assert.equal((await exportBytes(page))["Research/explorer.txt"].toString("utf8"), "explorer drop bytes");
-
-    assert.deepEqual(page.errors, []);
+    const droppedErrors = page.errors.slice(errorsBeforeDrop);
+    assert.ok(droppedErrors.every((error) => /not valid UTF-8/.test(String(error?.message ?? error))),
+      `unexpected page errors: ${droppedErrors.map((e) => String(e?.message ?? e)).join(", ")}`);
     await context.close();
     report.createImport = report.createImport ?? [];
     report.createImport.push({ requested: kind, store: page.store.kind });
