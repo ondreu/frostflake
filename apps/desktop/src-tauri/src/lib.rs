@@ -600,9 +600,9 @@ async fn list_pinned(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || {
-        vault
-            .list_pinned()
-            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+        vault.list_pinned().map(
+            |receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}),
+        )
     })
     .await
 }
@@ -642,9 +642,9 @@ async fn unpin_note(
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
-        vault
-            .unpin_note(&path, revision.as_deref(), None)
-            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+        vault.unpin_note(&path, revision.as_deref(), None).map(
+            |receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}),
+        )
     })
     .await;
     if result.is_ok() {

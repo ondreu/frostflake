@@ -2740,15 +2740,13 @@ pub fn pinned_plan(request: &[u8]) -> (i32, String) {
         _ => {
             return (
                 status::INVALID_REQUEST,
-                r#"{"code":"invalid_request","message":"op must be pin, unpin, or move"}"#.to_owned(),
+                r#"{"code":"invalid_request","message":"op must be pin, unpin, or move"}"#
+                    .to_owned(),
             );
         }
     };
     match pkm_core::pinned::plan(request.json.as_deref(), operation) {
-        Ok(text) => (
-            status::OK,
-            serde_json::json!({"text": text}).to_string(),
-        ),
+        Ok(text) => (status::OK, serde_json::json!({"text": text}).to_string()),
         Err(error) => pinned_error(error),
     }
 }

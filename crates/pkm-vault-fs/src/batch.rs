@@ -960,7 +960,9 @@ impl Vault {
                     })
                 }
                 Some(Entry::Pending {
-                    link_revisions, pinned, ..
+                    link_revisions,
+                    pinned,
+                    ..
                 }) if matches!(item.operation, BatchOperation::Move { .. })
                     && self.read_movable(&item.path).is_err()
                     && self.read_movable(item.written_path()).is_ok() =>
@@ -982,11 +984,8 @@ impl Vault {
                         .as_ref()
                         .map(|(_, text)| text.clone())
                         .map(|text| (pinned_base.expect("journaled pinned base"), text));
-                    let mut pin_conflicts = self.resume_pinned(
-                        pinned_plan,
-                        (&request.batch_id, &item.item_id),
-                        reason,
-                    );
+                    let mut pin_conflicts =
+                        self.resume_pinned(pinned_plan, (&request.batch_id, &item.item_id), reason);
                     Some(match resumed {
                         Ok((revision, mut link_conflicts)) => {
                             link_conflicts.append(&mut pin_conflicts);
@@ -1018,11 +1017,8 @@ impl Vault {
                         .as_ref()
                         .map(|(_, text)| text.clone())
                         .map(|text| (pinned_base.expect("journaled pinned base"), text));
-                    let pin_conflicts = self.resume_pinned(
-                        pinned_plan,
-                        (&request.batch_id, &item.item_id),
-                        reason,
-                    );
+                    let pin_conflicts =
+                        self.resume_pinned(pinned_plan, (&request.batch_id, &item.item_id), reason);
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
                         recovery_id: None,

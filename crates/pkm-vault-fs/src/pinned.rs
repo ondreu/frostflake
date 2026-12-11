@@ -161,9 +161,7 @@ impl Vault {
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let source = self.pinned_source()?;
-        let current = source
-            .as_deref()
-            .map(|text| Revision::of(text.as_bytes()));
+        let current = source.as_deref().map(|text| Revision::of(text.as_bytes()));
         let expected = match expected_revision {
             Some(text) => {
                 let parsed = text.parse::<Revision>().ok();
@@ -192,9 +190,7 @@ impl Vault {
             let pinned = Pinned::parse(source.as_deref()).map_err(pin_error)?;
             return Ok(PinnedReceipt {
                 pinned: self.pinned_entries(&pinned)?,
-                revision: expected
-                    .unwrap_or_else(|| Revision::of(&[]))
-                    .to_string(),
+                revision: expected.unwrap_or_else(|| Revision::of(&[])).to_string(),
             });
         };
         let planned = Revision::of(text.as_bytes());
@@ -240,9 +236,7 @@ impl Vault {
         if !changed {
             return Ok(None);
         }
-        let base = source
-            .as_deref()
-            .map(|text| Revision::of(text.as_bytes()));
+        let base = source.as_deref().map(|text| Revision::of(text.as_bytes()));
         Ok(Some((base, pinned.to_json())))
     }
 }
@@ -252,8 +246,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pin_then_unpin_round_trip_on_a_synthetic_vault() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn pin_then_unpin_round_trip_on_a_synthetic_vault() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         std::fs::write(root.path().join("a.md"), "# A\n")?;
         std::fs::write(root.path().join("b.md"), "# B\n")?;
@@ -272,14 +265,21 @@ mod tests {
 
         let again = vault.pin_note("b.md", Some(0), Some(&pinned.revision), None)?;
         assert_eq!(
-            again.pinned.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+            again
+                .pinned
+                .iter()
+                .map(|e| e.path.as_str())
+                .collect::<Vec<_>>(),
             ["b.md", "a.md"]
         );
 
         let gone = vault.unpin_note("b.md", Some(&again.revision), None)?;
         assert_eq!(gone.pinned.len(), 1);
         assert_eq!(gone.pinned[0].path, "a.md");
-        assert_eq!(std::fs::read_to_string(root.path().join(PINNED_PATH))?, "{\n  \"pinned\": [\n    \"a.md\"\n  ]\n}\n");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(PINNED_PATH))?,
+            "{\n  \"pinned\": [\n    \"a.md\"\n  ]\n}\n"
+        );
 
         // A stale pin revision is a conflict and writes nothing.
         let stale = vault.unpin_note("a.md", Some(&pinned.revision), None);
@@ -313,7 +313,10 @@ mod tests {
         std::fs::write(root.path().join("a.md"), "# A\n")?;
         std::fs::write(root.path().join(PINNED_PATH), "{oops\n")?;
         let vault = Vault::open(root.path())?;
-        assert_eq!(vault.list_pinned().err().map(|e| e.code()), Some("invalid_pinned"));
+        assert_eq!(
+            vault.list_pinned().err().map(|e| e.code()),
+            Some("invalid_pinned")
+        );
         let refused = vault.pin_note("a.md", None, None, None);
         assert_eq!(refused.err().map(|e| e.code()), Some("invalid_pinned"));
         assert_eq!(

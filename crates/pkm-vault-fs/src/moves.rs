@@ -374,11 +374,7 @@ impl Vault {
         if current == Some(planned) {
             return Vec::new();
         }
-        if current == Some(base)
-            && self
-                .apply_pinned_update(base, &text, batch, reason)
-                .is_ok()
-        {
+        if current == Some(base) && self.apply_pinned_update(base, &text, batch, reason).is_ok() {
             return Vec::new();
         }
         vec![pkm_core::pinned::PINNED_PATH.to_owned()]

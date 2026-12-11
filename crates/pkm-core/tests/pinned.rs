@@ -58,14 +58,23 @@ fn unpin_and_move_keep_the_rest_in_order() {
     // Moving to the current index changes nothing.
     pinned.move_to("c.md", 1).unwrap();
     assert_eq!(pinned.paths(), ["a.md", "c.md"]);
-    assert_eq!(code(&pinned.move_to("c.md", 2).unwrap_err()), "invalid_position");
-    assert_eq!(code(&pinned.move_to("zzz.md", 0).unwrap_err()), "not_pinned");
+    assert_eq!(
+        code(&pinned.move_to("c.md", 2).unwrap_err()),
+        "invalid_position"
+    );
+    assert_eq!(
+        code(&pinned.move_to("zzz.md", 0).unwrap_err()),
+        "not_pinned"
+    );
 }
 
 #[test]
 fn pin_position_is_bounded() {
     let mut pinned = Pinned::parse(Some("{\"pinned\": [\"a.md\"]}\n")).unwrap();
-    assert_eq!(code(&pinned.pin("b.md", Some(2)).unwrap_err()), "invalid_position");
+    assert_eq!(
+        code(&pinned.pin("b.md", Some(2)).unwrap_err()),
+        "invalid_position"
+    );
     assert_eq!(pinned.paths(), ["a.md"]);
 }
 
@@ -87,7 +96,10 @@ fn unknown_fields_survive_every_rewrite_in_order() {
 fn missing_pinned_field_is_an_empty_list_and_writes_one() {
     let pinned = Pinned::parse(Some("{\"owner\": \"ada\"}\n")).unwrap();
     assert_eq!(pinned.paths(), &[] as &[String]);
-    assert_eq!(pinned.to_json(), "{\n  \"pinned\": [],\n  \"owner\": \"ada\"\n}\n");
+    assert_eq!(
+        pinned.to_json(),
+        "{\n  \"pinned\": [],\n  \"owner\": \"ada\"\n}\n"
+    );
     // A bare `{}` is the same.
     let pinned = Pinned::parse(Some("{}\n")).unwrap();
     assert_eq!(pinned.to_json(), "{\"pinned\": []}\n");
@@ -141,7 +153,10 @@ fn only_vault_note_paths_may_be_pinned() {
 
 #[test]
 fn rename_and_delete_rewrite_only_the_named_entry() {
-    let mut pinned = Pinned::parse(Some("{\"pinned\": [\"a.md\", \"b.md\", \"c.md\"], \"owner\": \"ada\"}\n")).unwrap();
+    let mut pinned = Pinned::parse(Some(
+        "{\"pinned\": [\"a.md\", \"b.md\", \"c.md\"], \"owner\": \"ada\"}\n",
+    ))
+    .unwrap();
     assert!(pinned.rename("b.md", "folder/b2.md"));
     assert_eq!(pinned.paths(), ["a.md", "folder/b2.md", "c.md"]);
     // Renaming an unpinned path changes nothing.
@@ -178,8 +193,14 @@ fn plan_is_a_pure_planner_without_io() {
     // `plan` takes the stored text and returns the new text; an unchanged
     // list plans no write (None), so callers never churn the file.
     let source = "{\"pinned\": [\"a.md\"]}\n";
-    assert_eq!(plan(Some(source), PinOp::Pin("b.md", None)).unwrap(), Some("{\n  \"pinned\": [\n    \"a.md\",\n    \"b.md\"\n  ]\n}\n".to_owned()));
-    assert_eq!(plan(Some(source), PinOp::Pin("a.md", None)), Err(PinError::AlreadyPinned));
+    assert_eq!(
+        plan(Some(source), PinOp::Pin("b.md", None)).unwrap(),
+        Some("{\n  \"pinned\": [\n    \"a.md\",\n    \"b.md\"\n  ]\n}\n".to_owned())
+    );
+    assert_eq!(
+        plan(Some(source), PinOp::Pin("a.md", None)),
+        Err(PinError::AlreadyPinned)
+    );
     assert_eq!(plan(Some(source), PinOp::Move("a.md", 0)).unwrap(), None);
     assert_eq!(plan(None, PinOp::Unpin("a.md")), Err(PinError::NotPinned));
 }

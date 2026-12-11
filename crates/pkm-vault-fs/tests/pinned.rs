@@ -40,7 +40,11 @@ fn pin_unpin_move_round_trip_and_scopes() -> Result<(), Box<dyn std::error::Erro
     let after = stale?;
     assert_eq!(after.pinned.len(), 2);
 
-    let conflict = vault.unpin_note("a.md", Some("0000000000000000000000000000000000000000000000000000000000000000"), None);
+    let conflict = vault.unpin_note(
+        "a.md",
+        Some("0000000000000000000000000000000000000000000000000000000000000000"),
+        None,
+    );
     assert_eq!(conflict.err().map(|e| e.code()), Some("conflict"));
 
     let moved = vault.move_pinned("b.md", 0, Some(&after.revision), None)?;
@@ -69,11 +73,17 @@ fn pin_unpin_move_round_trip_and_scopes() -> Result<(), Box<dyn std::error::Erro
 
     // Duplicates, out-of-scope, and missing notes are refused.
     assert_eq!(
-        vault.pin_note("b.md", None, Some(&repinned.revision), None).unwrap_err().code(),
+        vault
+            .pin_note("b.md", None, Some(&repinned.revision), None)
+            .unwrap_err()
+            .code(),
         "already_pinned"
     );
     assert_eq!(
-        vault.pin_note("missing.md", None, None, None).unwrap_err().code(),
+        vault
+            .pin_note("missing.md", None, None, None)
+            .unwrap_err()
+            .code(),
         "note_not_found"
     );
     Ok(())
@@ -100,7 +110,10 @@ fn malformed_pin_file_is_never_rewritten() -> Result<(), Box<dyn std::error::Err
     fs::write(root.path().join(PINNED), "{oops\n")?;
     let vault = Vault::open(root.path())?;
     assert_eq!(vault.list_pinned().unwrap_err().code(), "invalid_pinned");
-    assert_eq!(vault.pin_note("a.md", None, None, None).unwrap_err().code(), "invalid_pinned");
+    assert_eq!(
+        vault.pin_note("a.md", None, None, None).unwrap_err().code(),
+        "invalid_pinned"
+    );
     assert_eq!(fs::read_to_string(root.path().join(PINNED))?, "{oops\n");
     Ok(())
 }
@@ -145,13 +158,19 @@ fn a_batch_rename_updates_the_pin_entry() -> Result<(), Box<dyn std::error::Erro
     let state = tempfile::tempdir()?;
     fs::create_dir(root.path().join("Links"))?;
     fs::write(root.path().join("Links/Target note.md"), "# Target note\n")?;
-    fs::write(root.path().join("Links/Linker.md"), "See [[Target note]].\n")?;
+    fs::write(
+        root.path().join("Links/Linker.md"),
+        "See [[Target note]].\n",
+    )?;
     let vault = Vault::open_with_batch_state(root.path(), state.path())?;
 
     let pinned = vault.pin_note("Links/Target note.md", None, None, None)?;
     assert_eq!(pinned.pinned.len(), 1);
 
-    let revision = vault.read_note("Links/Target note.md")?.revision().to_string();
+    let revision = vault
+        .read_note("Links/Target note.md")?
+        .revision()
+        .to_string();
     let preview = vault.preview_batch(&move_request(
         "Links/Target note.md",
         "Links/Renamed note.md",
@@ -159,10 +178,18 @@ fn a_batch_rename_updates_the_pin_entry() -> Result<(), Box<dyn std::error::Erro
         "pin-rename-preview",
     ))?;
     let preview_value = serde_json::to_value(&preview)?;
-    assert_eq!(preview_value["items"][0]["status"], "would_apply", "{preview_value}");
+    assert_eq!(
+        preview_value["items"][0]["status"], "would_apply",
+        "{preview_value}"
+    );
 
     // Apply with the preview's link updates, like every host does.
-    let mut request = move_request("Links/Target note.md", "Links/Renamed note.md", &revision, "pin-rename-apply");
+    let mut request = move_request(
+        "Links/Target note.md",
+        "Links/Renamed note.md",
+        &revision,
+        "pin-rename-apply",
+    );
     if let BatchOperation::Move { link_updates, .. } = &mut request.items[0].operation {
         *link_updates = preview_value["items"][0]["link_updates"]
             .as_array()
@@ -173,7 +200,10 @@ fn a_batch_rename_updates_the_pin_entry() -> Result<(), Box<dyn std::error::Erro
     }
     let applied = vault.apply_batch(request)?;
     let applied_value = serde_json::to_value(&applied)?;
-    assert_eq!(applied_value["items"][0]["status"], "applied", "{applied_value}");
+    assert_eq!(
+        applied_value["items"][0]["status"], "applied",
+        "{applied_value}"
+    );
 
     assert!(root.path().join("Links/Renamed note.md").exists());
     assert_eq!(
@@ -183,7 +213,10 @@ fn a_batch_rename_updates_the_pin_entry() -> Result<(), Box<dyn std::error::Erro
     );
     let listed = vault.list_pinned()?;
     assert_eq!(listed.pinned.len(), 1);
-    assert_eq!(listed.pinned[0].path, "Links/Renamed note.md", "the pin followed the rename");
+    assert_eq!(
+        listed.pinned[0].path, "Links/Renamed note.md",
+        "the pin followed the rename"
+    );
     assert!(!listed.pinned[0].missing);
     Ok(())
 }
@@ -235,10 +268,16 @@ fn a_pinned_scoped_client_sees_out_of_scope_pins_as_missing()
     let listed = vault.list_pinned()?;
     assert_eq!(listed.pinned.len(), 2);
     assert!(!listed.pinned[0].missing, "in scope and present");
-    assert!(listed.pinned[1].missing, "out of scope reports missing, never leaks");
+    assert!(
+        listed.pinned[1].missing,
+        "out of scope reports missing, never leaks"
+    );
     // Pinning the out-of-scope note is refused as out of scope.
     assert_eq!(
-        vault.pin_note("Private/b.md", None, None, None).unwrap_err().code(),
+        vault
+            .pin_note("Private/b.md", None, None, None)
+            .unwrap_err()
+            .code(),
         "out_of_scope"
     );
     Ok(())

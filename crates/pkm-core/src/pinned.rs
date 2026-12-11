@@ -51,12 +51,18 @@ impl std::fmt::Display for PinError {
         match self {
             Self::InvalidPinned(message) => write!(formatter, "pinned.json: {message}"),
             Self::InvalidPinnedPath(path) => {
-                write!(formatter, "{path:?} is not a vault note path that may be pinned")
+                write!(
+                    formatter,
+                    "{path:?} is not a vault note path that may be pinned"
+                )
             }
             Self::AlreadyPinned => formatter.write_str("the note is already pinned"),
             Self::NotPinned => formatter.write_str("the note is not pinned"),
             Self::InvalidPosition(position) => {
-                write!(formatter, "position {position} is past the end of the pin list")
+                write!(
+                    formatter,
+                    "position {position} is past the end of the pin list"
+                )
             }
         }
     }
