@@ -69,6 +69,15 @@ pub fn session(
     via: Via,
     log: Log,
 ) -> Vec<Report> {
+    // One snapshot session at a time on this device (see
+    // `MeshState::session_gate`): a queued session blocks here holding
+    // nothing; if the holder runs long, the peer's read patience ends
+    // this session with an error and the next round retries.
+    let gate = {
+        let state = lock_blocking(state);
+        std::sync::Arc::clone(&state.session_gate)
+    };
+    gate.acquire();
     let mut reports = Vec::new();
     let result = (|| {
         // Brief lock: reconcile (edits made since the last pass go out in
@@ -143,6 +152,7 @@ pub fn session(
         )),
         Err(message) => log(&format!("session failed: {message}")),
     }
+    gate.release();
     reports
 }
 

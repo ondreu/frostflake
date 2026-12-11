@@ -86,6 +86,59 @@ pub struct MeshState {
     log: Log,
     pub device: Device,
     pub applied: Applied,
+    /// Bounds snapshot-clone sessions to one at a time on this device:
+    /// a clone transiently doubles the in-memory history, and unbounded
+    /// concurrent clones OOM (bug B1 follow-up; unbounded history growth
+    /// itself is B2). Queued sessions hold no lock and fail over to the
+    /// next round if the peer's patience runs out first.
+    pub session_gate: std::sync::Arc<SessionGate>,
+}
+
+/// One-at-a-time admission for snapshot sessions (see
+/// [`MeshState::session_gate`]).
+pub struct SessionGate {
+    active: std::sync::Mutex<u32>,
+    free: std::sync::Condvar,
+}
+
+impl SessionGate {
+    pub fn new() -> Self {
+        Self {
+            active: std::sync::Mutex::new(0),
+            free: std::sync::Condvar::new(),
+        }
+    }
+
+    /// Waits until no session is running on this device, then takes the
+    /// slot. The caller holds nothing while waiting.
+    pub fn acquire(&self) {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *active > 0 {
+            active = self
+                .free
+                .wait(active)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        *active = 1;
+    }
+
+    pub fn release(&self) {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *active = 0;
+        self.free.notify_all();
+    }
+}
+
+impl Default for SessionGate {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// `mesh.log`, and how much of the device's bytes it holds.
@@ -223,6 +276,7 @@ impl MeshState {
             log: Log { file, persisted: 0 },
             device,
             applied: Applied::default(),
+            session_gate: Arc::new(SessionGate::new()),
         };
         state.flush()?;
         Ok(state)
@@ -260,6 +314,7 @@ impl MeshState {
             },
             device,
             applied,
+            session_gate: Arc::new(SessionGate::new()),
         })
     }
 
