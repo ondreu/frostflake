@@ -252,20 +252,15 @@ pub fn table_cell_edit_json(
 }
 
 /// The direction of a table sort.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SortDirection {
     /// Numbers and text ascending; empty cells last.
+    #[default]
     Ascending,
     /// Numbers and text descending; empty cells still last.
     Descending,
-}
-
-impl Default for SortDirection {
-    fn default() -> Self {
-        Self::Ascending
-    }
 }
 
 /// One structural edit of a Markdown (GFM) table, as the JSON hosts send
@@ -520,10 +515,7 @@ fn compare_keys(left: &SortKey, right: &SortKey, descending: bool) -> Ordering {
 fn line_patch(source: &str, span: &[Range<usize>], texts: &[String]) -> Option<Patch> {
     debug_assert_eq!(span.len(), texts.len());
     let current: Vec<&str> = span.iter().map(|line| &source[line.clone()]).collect();
-    if current
-        .iter()
-        .map(|text| *text)
-        .eq(texts.iter().map(String::as_str))
+    if current.iter().copied().eq(texts.iter().map(String::as_str))
     {
         return None;
     }
