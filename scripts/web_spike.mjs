@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [], renameDelete: [] };
 
 // Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
 // Each file is written as exact bytes and checked again after it was viewed.
@@ -2469,6 +2469,109 @@ async function daily(kind, url) {
 // base (created, unchanged, hand-edited), the explorer's Files / Tags / Objects
 // switch, and a vault without types.json. The types come from the shared fixture
 // (Person); every check reads the stored bytes.
+async function renameDelete(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    const readText = (path) => page.evaluate(async (p) => new TextDecoder("utf-8", { fatal: true }).decode((await window.pkmSpike.store.read(p)).bytes), path);
+    const storePaths = () => page.evaluate(() => window.pkmSpike.store.list());
+    const host = () => page.evaluate(() => window.pkmSpike.host);
+
+    // Seed a linked note, then move it: every inbound link (wikilink with
+    // heading/alias, embed, Markdown with %20, angle form) is rewritten
+    // byte-exactly, and bytes outside each link stay.
+    const target = "Links/Target note.md";
+    const linker = "Links/Linker.md";
+    const targetSource = "# Target note\n";
+    const linkerSource = "See [[Target note]], [[Target note#Sec|alias]], ![[Target note]], [md](<Target note.md>), [pct](Target%20note.md).\r\n";
+    await putExternal(page, target, encode(targetSource));
+    await putExternal(page, linker, encode(linkerSource));
+    const moved = await page.evaluate(async ([from, to]) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(from);
+      return host.moveNote(from, snap.revision, to);
+    }, [target, "Archive/Moved note.md"]);
+    assert.equal(moved.path, "Archive/Moved note.md");
+    assert.equal(await readText("Archive/Moved note.md"), targetSource);
+    assert.equal(await readText(linker),
+      "See [[Moved note]], [[Moved note#Sec|alias]], ![[Moved note]], [md](<../Archive/Moved note.md>), [pct](../Archive/Moved%20note.md).\r\n",
+      "inbound links rewritten byte-exactly on move");
+    assert.ok(!(await storePaths()).includes(target), "the old path is gone");
+
+    // The moved note's own relative links follow it across folders.
+    const own = "Archive/Own links.md";
+    await putExternal(page, own, encode("Self [other](../Links/Linker.md) and [[Linker]].\n"));
+    await page.evaluate(async ([from, to]) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(from);
+      return host.moveNote(from, snap.revision, to);
+    }, [own, "Links/Own links.md"]);
+    assert.equal(await readText("Links/Own links.md"), "Self [other](Linker.md) and [[Linker]].\n");
+
+    // Rename within the folder through renameNote: same link rewriting.
+    const renamed = await page.evaluate(async ([from, title]) => {
+      const host = window.pkmSpike.host;
+      return host.renameNote({ path: from, newTitle: title });
+    }, ["Archive/Moved note.md", "Renamed note"]);
+    assert.equal(renamed.path, "Archive/Renamed note.md");
+    assert.equal(await readText(linker),
+      "See [[Renamed note]], [[Renamed note#Sec|alias]], ![[Renamed note]], [md](<../Archive/Renamed note.md>), [pct](../Archive/Renamed%20note.md).\r\n");
+
+    // A changed source refuses the move before anything is written: plan
+    // against a stale revision and confirm neither file moved.
+    const before = (await exportStore(page))[linker];
+    const refused = await page.evaluate(async ([from, to]) => {
+      const host = window.pkmSpike.host;
+      try {
+        await host.moveNote(from, "0".repeat(64), to);
+        return null;
+      } catch (error) {
+        return { kind: error.kind ?? null, code: error.code ?? null, revision: error.current_revision ?? null };
+      }
+    }, ["Archive/Renamed note.md", "Archive/Should not exist.md"]);
+    assert.ok(refused, "a stale move revision is refused");
+    assert.ok((await exportStore(page))[linker].equals(before), "a refused move writes nothing");
+    assert.ok(!(await storePaths()).includes("Archive/Should not exist.md"));
+
+    // Delete: the preview lists the broken inbound links and writes
+    // nothing; the delete removes only at the expected revision.
+    const broken = await page.evaluate(async (path) => window.pkmSpike.host.planDelete(path), "Archive/Renamed note.md");
+    assert.equal(broken.length, 4, JSON.stringify(broken));
+    assert.ok(broken.every((link) => link.path === linker), JSON.stringify(broken));
+    assert.ok((await storePaths()).includes("Archive/Renamed note.md"), "the preview wrote nothing");
+    const deleted = await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Archive/Renamed note.md");
+    assert.equal(deleted.brokenLinks.length, 4, JSON.stringify(deleted));
+    assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note is gone");
+    assert.ok((await exportStore(page))[linker].equals(before), "the linking note is byte-identical after the delete");
+
+    // A stale delete revision refuses and removes nothing.
+    const staleDeleted = "Links/Own links.md";
+    const staleRefused = await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      try {
+        await host.deleteNote({ path, expectedRevision: "0".repeat(64) });
+        return null;
+      } catch (error) {
+        return { kind: error.kind ?? null };
+      }
+    }, staleDeleted);
+    assert.ok(staleRefused, "a stale delete revision is refused");
+    assert.ok((await storePaths()).includes(staleDeleted), "a refused delete removes nothing");
+
+    assert.deepEqual(page.errors, []);
+    report.renameDelete.push({ store: kind, moved: true, renamed: true, deleted: true, broken: 4 });
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function objects(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -2980,6 +3083,7 @@ try {
     if (only === "rendering") { await rendering(kind, url); continue; }
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     if (only === "comments") { await commentsHost(kind, url); continue; }
+    if (only === "rename-delete") { await renameDelete(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -2987,6 +3091,7 @@ try {
     await commentsHost(kind, url);
     await objects(kind, url);
     await rendering(kind, url);
+    await renameDelete(kind, url);
   }
   const browser = await browserType.launch();
   report.browser_version = browser.version();

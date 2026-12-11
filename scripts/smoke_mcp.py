@@ -631,6 +631,18 @@ async def batch_smoke(command, root, *, recovery=False):
                 # Recovery test mode has no rename: even the dry run is refused.
                 assert dry["status"] == "rejected" and dry["reason"] == "rename_tag_unavailable", dry
                 return
+            if recovery:
+                # Recovery test mode has no delete either: the dry run is refused.
+                delete_target = root / "Delete target.md"
+                delete_target.write_text("# Delete target\n")
+                try:
+                    read = (await client.tool("read_note", {"path": delete_target.name}))["structuredContent"]
+                    refused = (await client.tool("delete_note", {
+                        "path": delete_target.name, "expected_revision": read["revision"],
+                        "dry_run": True}))["structuredContent"]
+                    assert refused["status"] == "rejected" and refused["reason"] == "delete_unavailable", refused
+                finally:
+                    delete_target.unlink(missing_ok=True)
             assert dry["status"] == "would_apply" and len(dry["tag_updates"]) == 3, dry
             assert work.read_bytes() == work_source.encode(), "rename dry run wrote the note"
             write = {"from": "project", "to": "work", "batch_id": "rename-work", "plan": dry["plan"]}
@@ -644,6 +656,40 @@ async def batch_smoke(command, root, *, recovery=False):
             resent = (await client.tool("rename_tag", write))["structuredContent"]
             assert resent == applied, (resent, applied)
             assert work.read_bytes() == work_renamed.encode(), "a resend wrote again"
+            # delete_note through the same batch core: the dry run lists the
+            # broken link, the write removes only at the expected revision,
+            # and a resend reports the first outcome.
+            delete_target = root / "Delete target.md"
+            delete_linking = root / "Delete linking.md"
+            delete_target.write_text("# Delete target\n")
+            delete_linking.write_text("See [[Delete target]].\n")
+            try:
+                read = (await client.tool("read_note", {"path": delete_target.name}))["structuredContent"]
+                dry = (await client.tool("delete_note", {
+                    "path": delete_target.name, "expected_revision": read["revision"],
+                    "dry_run": True}))["structuredContent"]
+                assert dry["dry_run"] is True and dry["status"] == "would_apply", dry
+                assert len(dry["broken_links"]) == 1 and dry["broken_links"][0]["path"] == delete_linking.name, dry
+                assert delete_target.exists(), "delete dry run removed the note"
+                # A stale revision refuses and removes nothing.
+                stale = (await client.tool("delete_note", {
+                    "path": delete_target.name,
+                    "expected_revision": "0" * 64,
+                    "batch_id": "delete-stale"}))["structuredContent"]
+                assert stale["status"] == "rejected" and stale["reason"] == "conflict", stale
+                assert delete_target.exists()
+                write = {"path": delete_target.name, "expected_revision": read["revision"],
+                         "batch_id": "delete-one"}
+                applied = (await client.tool("delete_note", write))["structuredContent"]
+                assert applied["status"] == "applied" and applied["dry_run"] is False, applied
+                assert len(applied["broken_links"]) == 1, applied
+                assert not delete_target.exists()
+                assert delete_linking.read_text() == "See [[Delete target]].\n", "the linking note is untouched"
+                resent = (await client.tool("delete_note", write))["structuredContent"]
+                assert resent == applied, (resent, applied)
+            finally:
+                delete_target.unlink(missing_ok=True)
+                delete_linking.unlink(missing_ok=True)
             stale_dry = (await client.tool("rename_tag", {
                 "from": "work", "to": "reviewed", "dry_run": True}))["structuredContent"]
             edited = work_renamed + "Edited outside.\r\n"
