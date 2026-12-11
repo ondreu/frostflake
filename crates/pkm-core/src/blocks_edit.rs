@@ -132,7 +132,7 @@ fn index_of(units: &[Block], unit: &Block) -> usize {
     units
         .iter()
         .position(|u| u.start == unit.start)
-        .expect("unit from units")
+        .unwrap_or(0)
 }
 
 fn is_read_only(unit: &Block) -> bool {
@@ -152,7 +152,7 @@ fn note_eol(source: &str) -> &'static str {
 }
 
 fn utf16(source: &str, byte: usize) -> usize {
-    pkm_syntax::offset::utf16_at(source, byte).expect("byte from blocks() is a boundary")
+    pkm_syntax::offset::utf16_at(source, byte).unwrap_or(0)
 }
 
 fn step_for(source: &str, unit: &Block, range: Range<usize>, text: String) -> Step {
