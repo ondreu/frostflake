@@ -122,8 +122,10 @@ pub struct PendingConflict {
     /// tags (server), opaque strings to the core.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heads: Vec<String>,
-    /// `true` when either side is not UTF-8 text; the bytes then live in
-    /// history as blobs, and `shown`/`other` hold the (lossy) preview only.
+    /// `true` when either side is binary content (see
+    /// [`crate::file_kind::is_binary_content`]: not text a merge may
+    /// combine, by extension and magic bytes alike); the bytes then live
+    /// in history as blobs, and `shown`/`other` hold the (lossy) preview.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
 }

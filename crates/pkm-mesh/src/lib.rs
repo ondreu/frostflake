@@ -649,34 +649,40 @@ impl Replica {
             .map(str::to_owned);
         let (shown, other) = (content(&first).to_vec(), content(&live[1]).to_vec());
         let heads: Vec<String> = live.iter().map(|id| id.hex()).collect();
+        // Binary follows the vault's file classification, not UTF-8
+        // validity alone: a `.png` (even with valid-UTF-8 toy bytes) or a
+        // NUL-bearing `.md` never text-merges, so its record is binary.
+        let binary = pkm_core::is_binary_content(&shown_path, &shown)
+            || pkm_core::is_binary_content(&shown_path, &other);
         let info = match (
             &base_text,
             std::str::from_utf8(&shown),
             std::str::from_utf8(&other),
         ) {
-            (Some(base), Ok(s), Ok(o)) => pkm_core::merge::conflict_info(base, s, o),
+            (Some(base), Ok(s), Ok(o)) if !binary => pkm_core::merge::conflict_info(base, s, o),
             _ => None,
         };
         let mut record = match info {
-            Some(info) => pkm_core::merge::PendingConflict::new(&shown_path, heads, info),
+            Some(info) => pkm_core::merge::PendingConflict::new(&shown_path, heads.clone(), info),
             None => pkm_core::merge::PendingConflict {
                 path: shown_path.clone(),
                 base: base_text,
                 shown: String::from_utf8_lossy(&shown).into_owned(),
                 other: String::from_utf8_lossy(&other).into_owned(),
                 ranges: Vec::new(),
-                kind: if base_id.is_none() {
+                kind: if base_id.is_none() && !binary {
                     pkm_core::merge::ConflictKindHead::NoBase
                 } else {
                     pkm_core::merge::ConflictKindHead::BinaryOrKind
                 },
-                heads,
-                binary: true,
+                heads: heads.clone(),
+                binary,
             },
         };
-        if std::str::from_utf8(&shown).is_err() || std::str::from_utf8(&other).is_err() {
+        if binary {
             record.binary = true;
             record.kind = pkm_core::merge::ConflictKindHead::BinaryOrKind;
+            record.ranges = Vec::new();
         }
         Some(record)
     }

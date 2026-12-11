@@ -198,7 +198,8 @@ pub struct PendingRecord {
     /// The version ids the conflict was made from (shown, then other).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heads: Vec<String>,
-    /// `true` when either side is not UTF-8 text.
+    /// `true` when either side is binary content (see
+    /// `pkm_core::file_kind::is_binary_content`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
 }
@@ -1070,12 +1071,20 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     ) -> Result<(), SyncError> {
         let ours = self.replica.read(path).await?;
         let base = self.store.load_base(&file.revision).await?;
+        // Binary follows the vault's file classification, not UTF-8 validity
+        // alone, so a `.png` (even with valid-UTF-8 toy bytes) never merges
+        // as text, exactly as in the mesh view.
+        let binary = pkm_core::is_binary_content(path, &ours)
+            || pkm_core::is_binary_content(path, theirs)
+            || base
+                .as_deref()
+                .is_some_and(|b| pkm_core::is_binary_content(path, b));
         let merged = match (
             base.as_deref().map(std::str::from_utf8),
             std::str::from_utf8(&ours),
             std::str::from_utf8(theirs),
         ) {
-            (Some(Ok(base)), Ok(ours), Ok(theirs)) => merge3(base, ours, theirs),
+            (Some(Ok(base)), Ok(ours), Ok(theirs)) if !binary => merge3(base, ours, theirs),
             // Binary content or a lost base is never merged.
             _ => Merge::Conflict,
         };
@@ -1228,8 +1237,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         ours: &[u8],
         theirs: &[u8],
     ) {
+        // Binary follows the vault's file classification, as in `merge_into`:
+        // a `.png` with valid-UTF-8 toy bytes is still binary, and a lost or
+        // invalid base never reaches `conflict_info` as an empty text.
+        let binary = pkm_core::is_binary_content(&file.path, ours)
+            || pkm_core::is_binary_content(&file.path, theirs)
+            || base.is_some_and(|b| pkm_core::is_binary_content(&file.path, b));
         let info = match (base, std::str::from_utf8(ours), std::str::from_utf8(theirs)) {
-            (Some(b), Ok(o), Ok(t)) => conflict_info(std::str::from_utf8(b).unwrap_or(""), o, t),
+            (Some(b), Ok(o), Ok(t)) if !binary => {
+                conflict_info(std::str::from_utf8(b).unwrap_or(""), o, t)
+            }
             _ => None,
         };
         let (kind, ranges, binary) = match info {
@@ -1250,7 +1267,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             None => (
                 pkm_core::merge::ConflictKind::BinaryOrKind,
                 Vec::new(),
-                true,
+                binary,
             ),
         };
         let kind_name = match kind {
