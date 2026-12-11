@@ -414,7 +414,7 @@ impl<'a> Working<'a> {
                 }
                 Item::FlowNode(_) => {
                     if let FlowLine::Node(occ) = flow::parse_flow_line(&diagram.lines[index].text) {
-                        register(&mut nodes, &mut by_id, occ, index, stack.last().cloned(), &diagram);
+                        register(&mut nodes, &mut by_id, occ.clone(), index, stack.last().cloned(), &diagram);
                     }
                 }
                 Item::FlowEdge(_) => {
@@ -422,7 +422,7 @@ impl<'a> Working<'a> {
                         flow::parse_flow_line(&diagram.lines[index].text)
                     {
                         for occ in &occs {
-                            register(&mut nodes, &mut by_id, occ, index, stack.last().cloned(), &diagram);
+                            register(&mut nodes, &mut by_id, occ.clone(), index, stack.last().cloned(), &diagram);
                         }
                     }
                 }
@@ -540,7 +540,7 @@ impl<'a> Working<'a> {
                 }
                 let (line_index, segment) = self.find_edge(from.as_deref(), to.as_deref(), *index)?;
                 let text = self.lines[line_index].clone();
-                let (label_text, label_form) = (segment_label(&text, segment), segment.label_form);
+                let (label_text, label_form) = (segment_label(&text, &segment), segment.label_form);
                 let new_text = retype_edge_line(&text, segment, arrow, label_text.as_deref(), label_form);
                 self.lines[line_index] = new_text;
                 Ok(())
@@ -809,8 +809,7 @@ impl<'a> Working<'a> {
                                 let at = (colon as isize + 1 + delta) as usize;
                                 let insertion = format!(" {new_text_value}");
                                 new_text.insert_str(at, &insertion);
-                                #[allow(unused_assignments)]
-                                delta += insertion.len() as isize;
+                                let _ = &delta;
                             }
                             None => {
                                 new_text.push_str(": ");
@@ -1592,7 +1591,8 @@ fn remove_node_from_edge_line(
         return None;
     }
     let mut out = format!("{indent}{}", parts[0].1);
-    for (left, right) in parts.windows(2) {
+    for window in parts.windows(2) {
+        let (left, right) = (&window[0], &window[1]);
         // The arrow between the original neighbours (or the first arrow
         // crossing the removed node).
         let link = links
