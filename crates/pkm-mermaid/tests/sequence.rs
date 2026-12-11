@@ -87,7 +87,8 @@ fn sequence_model_lists_participants_messages_notes_and_blocks() {
     assert_eq!(messages[0]["arrow"], "->>");
     assert_eq!(messages[0]["text"], "Hello Bob!");
 
-    let arrows: Vec<&str> = model(CORPUS[1])["messages"]
+    let bound = model(CORPUS[1]);
+    let arrows: Vec<&str> = bound["messages"]
         .as_array()
         .unwrap()
         .iter()
@@ -151,7 +152,8 @@ fn sequence_delete_participant_removes_its_messages() {
 fn sequence_reorder_participants() {
     let body = "sequenceDiagram\n    participant A\n    participant B\n    participant C\n    A->>B: hi\n";
     let edited = edit(body, json!([{"op": "reorder_participant", "id": "C", "to_index": 0}]));
-    let ids: Vec<&str> = model(&edited)["participants"]
+    let bound = model(&edited);
+    let ids: Vec<&str> = bound["participants"]
         .as_array()
         .unwrap()
         .iter()
@@ -176,7 +178,8 @@ fn sequence_add_edit_delete_and_move_message() {
     let edited = edit(&edited, json!([{"op": "edit_message", "index": 0, "arrow": "->"}]));
     assert_eq!(model(&edited)["messages"].as_array().unwrap()[0]["arrow"], "->");
     let edited = edit(&edited, json!([{"op": "move_message", "index": 2, "to_index": 0}]));
-    let texts: Vec<&str> = model(&edited)["messages"]
+    let bound = model(&edited);
+    let texts: Vec<&str> = bound["messages"]
         .as_array()
         .unwrap()
         .iter()

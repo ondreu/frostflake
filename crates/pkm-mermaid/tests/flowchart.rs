@@ -135,7 +135,8 @@ fn unsupported_diagram_kinds_survive_as_opaque() {
 fn flowchart_model_lists_nodes_edges_subgraphs_and_styles() {
     let body = CORPUS[5];
     let value = model(body);
-    let ids: Vec<&str> = nodes(body).iter().map(|n| n["id"].as_str().unwrap()).collect();
+    let bound = nodes(body);
+    let ids: Vec<&str> = bound.iter().map(|n| n["id"].as_str().unwrap()).collect();
     assert!(ids.contains(&"A") && ids.contains(&"B"), "{ids:?}");
     let a = nodes(body).into_iter().find(|n| n["id"] == "A").unwrap();
     assert_eq!(a["label"], "One");
