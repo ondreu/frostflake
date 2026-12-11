@@ -9,6 +9,27 @@ export { folderPage, kindFromName } from "./tree";
 
 export type { Patch, Step, Unit, UnitKind } from "./units";
 
+/** One block a host asks about: its exact byte range and content hash,
+ * the way the editor already identifies a unit. A stale id is refused. */
+export type BlockId = { start: number; end: number; hash: string };
+
+/** What a block becomes. Heading levels are 1 to 6. */
+export type BlockKindTarget =
+  | { heading: number }
+  | "paragraph"
+  | "bulletList"
+  | "numberedList"
+  | "task"
+  | "quote"
+  | "codeFence";
+
+/** A block-handle operation, planned by the shared core as `Step[]`. */
+export type BlockPlan =
+  | { op: "move"; units: BlockId[]; before: BlockId | null }
+  | { op: "duplicate"; units: BlockId[] }
+  | { op: "delete"; units: BlockId[] }
+  | { op: "transform"; unit: BlockId; kind: BlockKindTarget };
+
 /** A property value as the core reads it from YAML. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -288,6 +309,13 @@ export interface NoteHost {
    * invalid_offset, read_only, overlap.
    */
   planTransaction(source: string, steps: Step[]): Promise<Patch[]>;
+  /**
+   * Plans a block-handle operation (move/transform/duplicate/delete) as
+   * editor steps for `planTransaction`, by the shared core. Throws
+   * `{code}`: stale_unit, read_only, unsupported, empty_selection,
+   * invalid_level, invalid_request.
+   */
+  planBlock(source: string, plan: BlockPlan): Promise<Step[]>;
   /** The note's edit units, computed by the shared core. */
   blocks(source: string): Promise<Unit[]>;
   /**

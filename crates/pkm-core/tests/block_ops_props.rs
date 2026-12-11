@@ -47,7 +47,7 @@ fn tiles(source: &str) -> bool {
     at == source.len()
 }
 
-fn op_pick<'a>(ops: &'a [usize], index: usize) -> usize {
+fn op_pick(ops: &[usize], index: usize) -> usize {
     ops[index % ops.len()]
 }
 

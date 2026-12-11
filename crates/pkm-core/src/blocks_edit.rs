@@ -299,36 +299,14 @@ fn deletion_steps(source: &str, units: &[Block], first: usize, last: usize) -> V
         }
         (None, None) => (first, last, false),
     };
-    if std::env::var_os("PKM_DEBUG_STEPS").is_some() {
-        eprintln!(
-            "DEL first={first} last={last} units={}",
-            units
-                .iter()
-                .enumerate()
-                .map(|(k, u)| format!(
-                    "{k}:{:?}[{}..{}]={:?}",
-                    u.kind,
-                    u.start,
-                    u.end,
-                    &source[u.start..u.end]
-                ))
-                .collect::<Vec<_>>()
-                .join(" | ")
-        );
-    }
     let mut steps = Vec::with_capacity(hi - lo + 1);
-    for index in lo..=hi {
-        let text = if index == lo && keep_blank {
+    for (offset, unit) in units[lo..=hi].iter().enumerate() {
+        let text = if offset == 0 && keep_blank {
             eol.to_owned()
         } else {
             String::new()
         };
-        steps.push(step_for(
-            source,
-            &units[index],
-            units[index].start..units[index].end,
-            text,
-        ));
+        steps.push(step_for(source, unit, unit.start..unit.end, text));
     }
     steps
 }
@@ -585,10 +563,10 @@ pub fn plan_block_transform(
     unit_id: &BlockId,
     kind: BlockKindTarget,
 ) -> Result<Vec<Step>, BlockPlanError> {
-    if let BlockKindTarget::Heading(level) = kind {
-        if !(1..=6).contains(&level) {
-            return Err(BlockPlanError::InvalidLevel);
-        }
+    if let BlockKindTarget::Heading(level) = kind
+        && !(1..=6).contains(&level)
+    {
+        return Err(BlockPlanError::InvalidLevel);
     }
     let units = blocks(source);
     let unit = find_unit(source, &units, unit_id)?;
@@ -630,13 +608,12 @@ pub fn plan_block_transform(
     };
     let ends_with_eol = source[unit.start..unit.end].ends_with('\n');
     let finish = |mut text: String| -> String {
-        if !ends_with_eol {
-            if let Some(stripped) = text
+        if !ends_with_eol
+            && let Some(stripped) = text
                 .strip_suffix("\r\n")
                 .or_else(|| text.strip_suffix('\n'))
-            {
-                text = stripped.to_owned();
-            }
+        {
+            text = stripped.to_owned();
         }
         text
     };
@@ -828,11 +805,11 @@ mod tests {
         let mid = id_of(source, at(source, "Middle"));
         let title = id_of(source, 0);
         assert_eq!(
-            move_to(source, &[mid.clone()], Some(&title)),
+            move_to(source, std::slice::from_ref(&mid), Some(&title)),
             "Middle **bold**.\n\n# Top\n\nFirst.\n\nLast.\n"
         );
         assert_eq!(
-            move_to(source, &[mid.clone()], None),
+            move_to(source, std::slice::from_ref(&mid), None),
             "# Top\n\nFirst.\n\nLast.\n\nMiddle **bold**.\n"
         );
     }
@@ -911,11 +888,15 @@ mod tests {
         let body_two = id_of(source, at(source, "Body two"));
         let fm = id_of(source, 0);
         assert_eq!(
-            plan_block_move(source, &[body_two.clone()], &MoveTarget::Before(fm.clone())),
+            plan_block_move(
+                source,
+                std::slice::from_ref(&body_two),
+                &MoveTarget::Before(fm.clone())
+            ),
             Err(BlockPlanError::ReadOnly)
         );
         assert_eq!(
-            plan_block_move(source, &[fm.clone()], &MoveTarget::End),
+            plan_block_move(source, std::slice::from_ref(&fm), &MoveTarget::End),
             Err(BlockPlanError::ReadOnly)
         );
         assert_eq!(
@@ -1024,7 +1005,8 @@ mod tests {
         // Byte preservation outside the touched blocks, asserted byte for byte.
         let source = "# Head \u{feff}tail\n\nAlpha 😀 line.\n\nBravo.\n\nCharlie.\n";
         let bravo = id_of(source, at(source, "Bravo"));
-        let patches_steps = plan_block_move(source, &[bravo.clone()], &MoveTarget::End).unwrap();
+        let patches_steps =
+            plan_block_move(source, std::slice::from_ref(&bravo), &MoveTarget::End).unwrap();
         let edited = apply(source, &patches_steps);
         let before = "# Head \u{feff}tail\n\nAlpha 😀 line.\n\n";
         assert!(edited.starts_with(before), "prefix changed: {edited:?}");
@@ -1032,7 +1014,7 @@ mod tests {
         // No-op: already at the end, already before the next block.
         let charlie = id_of(source, at(source, "Charlie"));
         assert!(
-            plan_block_move(source, &[charlie.clone()], &MoveTarget::End)
+            plan_block_move(source, std::slice::from_ref(&charlie), &MoveTarget::End)
                 .unwrap()
                 .is_empty()
         );
