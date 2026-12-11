@@ -1,5 +1,5 @@
 //! Three-way text merge for sync: combines two edits of a common base
-//! without changing bytes that neither side changed.
+//! without changing bytes that neither side changed (docs/sync-auto-merge.md).
 //!
 //! The merge works on lines first. A region that both sides changed
 //! differently is merged again on words (runs of whitespace and of other
@@ -8,7 +8,11 @@
 //! link reference definitions, or frontmatter, and a word change that touches
 //! Markdown syntax (links, wikilinks, URLs, emphasis, code spans) falls back
 //! to a conflict. A task checkbox toggled on one side merges with a text edit
-//! on the other.
+//! on the other. When a line merge still conflicts, the merge tries by
+//! top-level blocks (a table row cell by cell above all), so a reorder
+//! opposite an edit, and edits to different cells of one row, still merge;
+//! only a true overlap -- the same words, the same cell, the same
+//! frontmatter key -- refuses, and `conflict_info` names it for the prompt.
 //!
 //! When both sides only inserted whole lines at the same place (two devices
 //! appending a task to the same daily note), both insertions are kept,
@@ -21,9 +25,11 @@
 //! both apply, a key one side changed and the other removed keeps the change,
 //! and set-valued keys (`tags`, `aliases`, `cssclasses`) changed on both
 //! sides take both sides' additions and removals. The same scalar changed
-//! differently is a conflict. Anything else that overlaps is a conflict, and
-//! nothing is guessed. No rule looks at clocks: the result depends only on
-//! the three texts and which side is `theirs`.
+//! differently is a conflict. No rule looks at clocks: the result depends
+//! only on the three texts and which side is `theirs` (insertions keep
+//! `theirs` first, so the order is a function of the inputs, and swapping
+//! the sides of a clean merge that took both insertions puts them in the
+//! other order -- the one asymmetry `merge3` keeps).
 
 use pkm_syntax::front;
 use similar::{Algorithm, DiffOp, capture_diff_slices};
@@ -37,6 +43,47 @@ pub enum Merge {
     Conflict,
 }
 
+/// One overlapping region of a conflicted merge, in byte ranges of each
+/// side. An empty range is an insertion point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictRange {
+    pub base: std::ops::Range<usize>,
+    pub ours: std::ops::Range<usize>,
+    pub theirs: std::ops::Range<usize>,
+}
+
+/// Why a merge could not combine both sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictKind {
+    /// Both sides changed the same words, or the same frontmatter key
+    /// differently: the prompt case. The user keeps one side or both.
+    SameWords,
+    /// A change touches Markdown syntax (a link target, a wikilink,
+    /// emphasis, a code span) on a line the other side edited. The prompt
+    /// case: no automatic rule may guess which syntax survives.
+    SyntaxTouch,
+    /// The base text is not valid UTF-8, or a side differs in kind (for
+    /// example a non-text note). The prompt case: keep one side or both.
+    BinaryOrKind,
+    /// Block, task, or table structure no rule may reorder, delete, or
+    /// rewrite. The prompt case.
+    Structure,
+    /// No common base text is held: the sides share no ancestor version.
+    /// The prompt case: keep one side or both.
+    NoBase,
+}
+
+/// A conflict that `merge3` refused, as data for the pending-conflict
+/// prompt: both versions and every overlapping range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictInfo {
+    pub kind: ConflictKind,
+    pub ranges: Vec<ConflictRange>,
+    pub base: Option<String>,
+    pub ours: String,
+    pub theirs: String,
+}
+
 /// Merges `ours` and `theirs`, two edits of `base`.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
     if ours == theirs || theirs == base {
@@ -45,12 +92,496 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
     if ours == base {
         return Merge::Clean(theirs.to_owned());
     }
-    let result = match (split_front(base), split_front(ours), split_front(theirs)) {
+    let result = merge3_inner(base, ours, theirs);
+    match result.map_or(Merge::Conflict, Merge::Clean) {
+        Merge::Clean(text) => Merge::Clean(text),
+        Merge::Conflict => {
+            // A conflict anywhere must not silently discard a disjoint
+            // change the blocks prove safe (docs/sync-auto-merge.md):
+            // merge by top-level blocks; only a same-block overlap (the
+            // same words, a table cell, a syntax touch) refuses.
+            match merge_blocks(base, ours, theirs) {
+                Some(text) => Merge::Clean(text),
+                None => Merge::Conflict,
+            }
+        }
+    }
+}
+
+fn merge3_inner(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    match (split_front(base), split_front(ours), split_front(theirs)) {
         (Some(b), Some(o), Some(t)) => merge_frontmatter(b.0, o.0, t.0)
             .and_then(|front| Some(front + &merge_lines(b.1, o.1, t.1, true)?)),
         _ => merge_lines(base, ours, theirs, true),
+    }
+}
+
+/// Explains a conflict `merge3` refused, as data for the prompt: the
+/// kind, every overlapping range, and both versions as written.
+///
+/// Returns `None` exactly when `merge3` merges clean. This is the one
+/// place that names the reason; callers keep both versions in history
+/// until the user answers, so nothing is lost meanwhile.
+pub fn conflict_info(base: &str, ours: &str, theirs: &str) -> Option<ConflictInfo> {
+    if let Merge::Clean(_) = merge3(base, ours, theirs) {
+        return None;
+    }
+    let mut kind = ConflictKind::SameWords;
+    let mut ranges = Vec::new();
+    let (bl, ol, tl) = (lines(base), lines(ours), lines(theirs));
+    for chunk in chunks(&bl, &ol, &tl) {
+        let Chunk::Conflict {
+            base: b,
+            ours: o,
+            theirs: t,
+            at,
+        } = chunk
+        else {
+            continue;
+        };
+        let (b0, o0, t0) = (
+            byte_offset(&bl, at.0),
+            byte_offset(&ol, at.1),
+            byte_offset(&tl, at.2),
+        );
+        if !b.is_empty() && text_touches_syntax(&b, &o) {
+            kind = ConflictKind::SyntaxTouch;
+        }
+        ranges.push(ConflictRange {
+            base: b0..b0 + b.len(),
+            ours: o0..o0 + o.len(),
+            theirs: t0..t0 + t.len(),
+        });
+    }
+    if let (Some((bf, _)), Some((of, _)), Some((tf, _))) =
+        (split_front(base), split_front(ours), split_front(theirs))
+        && merge_frontmatter(bf, of, tf).is_none()
+    {
+        // The same frontmatter key changed differently on both sides.
+        // Whether the body alone would merge does not matter: the whole
+        // note asks, because no automatic rule may pick the key's value.
+        kind = ConflictKind::SameWords;
+        let shared = |block: &str| -> Vec<String> {
+            parse_front(block)
+                .map(|front| front.entries.into_iter().map(|(key, _)| key).collect())
+                .unwrap_or_default()
+        };
+        let (bk, ok, tk) = (shared(bf), shared(of), shared(tf));
+        for key in &bk {
+            let val = |block: &str, wanted: &str| {
+                parse_front(block)
+                    .and_then(|front| front.entries.iter().find(|(k, _)| k == wanted).map(|(_, v)| v.clone()))
+            };
+            let (bv, ov, tv) = (
+                val(bf, key),
+                val(of, key),
+                val(tf, key),
+            );
+            if ov != tv && ov != bv && tv != bv {
+                ranges.push(ConflictRange {
+                    base: byte_offset(&bl, 0)..byte_offset(&bl, 0) + bf.len(),
+                    ours: byte_offset(&ol, 0)..byte_offset(&ol, 0) + of.len(),
+                    theirs: byte_offset(&tl, 0)..byte_offset(&tl, 0) + tf.len(),
+                });
+                break;
+            }
+        }
+        let _ = (ok, tk);
+    }
+    Some(ConflictInfo {
+        kind,
+        ranges,
+        base: Some(base.to_owned()),
+        ours: ours.to_owned(),
+        theirs: theirs.to_owned(),
+    })
+}
+
+fn byte_offset(tokens: &[&str], index: usize) -> usize {
+    tokens.iter().take(index).map(|token| token.len()).sum()
+}
+
+fn text_touches_syntax(base: &str, changed: &str) -> bool {
+    touches_syntax(base, changed)
+}
+
+/// A top-level block of a note with its separator: `core` is the block's
+/// own bytes (heading text, paragraph lines, fence), `sep` the bytes
+/// after it up to the next block (line endings and blank lines). Core
+/// plus sep over all blocks, plus any prefix before the first block,
+/// joins back to the exact input. The BOM and the frontmatter are never
+/// blocks: the BOM belongs to the first block's core, frontmatter is
+/// merged separately, so neither can shift the pairing.
+#[derive(Clone, Copy)]
+struct Block {
+    start: usize,
+    end: usize,
+    kind: pkm_syntax::Kind,
+}
+
+/// The top-level blocks of `text` after `offset` (the frontmatter end,
+/// or 0): root children except BOM and frontmatter. The first block's
+/// start extends back to `offset`, so a BOM or leading bytes stay with
+/// the block they precede.
+fn top_blocks(text: &str, offset: usize) -> Vec<Block> {
+    let vec = pkm_syntax::parsed::with_parsed(text, |parsed| {
+        let tree = parsed.tree();
+        tree.children(tree.root())
+            .map(|id| (tree.range(id), tree.kind(id)))
+            .collect::<Vec<_>>()
+    });
+    let mut blocks: Vec<Block> = vec
+        .into_iter()
+        .map(|(range, kind)| Block {
+            start: range.start,
+            end: range.end,
+            kind,
+        })
+        .filter(|block| {
+            block.end > offset
+                && !matches!(block.kind, pkm_syntax::Kind::Bom | pkm_syntax::Kind::Frontmatter)
+        })
+        .collect();
+    if let Some(first) = blocks.first_mut() {
+        first.start = offset;
+    }
+    blocks
+}
+
+/// Merges by top-level blocks: a block only one side changed takes that
+/// side's bytes; a block both sides changed merges inside it (words in
+/// prose, cells in a table row, the checkbox in a task); a block both
+/// sides changed differently in the same place refuses. Blocks one side
+/// reordered keep that side's order; insertions from both sides at one
+/// place keep both, in a fixed order. Bytes outside every changed block
+/// are the base's, exactly, separators included.
+fn merge_blocks(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    if base.is_empty() || ours.is_empty() || theirs.is_empty() {
+        return None;
+    }
+    let texts = block_texts(base, ours, theirs)?;
+    let merged = merge_block_lists(&texts)?;
+    Some(texts.front + &merged)
+}
+
+/// The top-level blocks of the three notes as (core, sep) pairs, with
+/// frontmatter merged away and returned separately.
+struct BlockTexts {
+    base: Vec<(String, String)>,
+    ours: Vec<(String, String)>,
+    theirs: Vec<(String, String)>,
+    front: String,
+    kinds: Vec<pkm_syntax::Kind>,
+}
+
+fn block_texts(base: &str, ours: &str, theirs: &str) -> Option<BlockTexts> {
+    let front = match (split_front(base), split_front(ours), split_front(theirs)) {
+        (Some((b, _)), Some((o, _)), Some((t, _))) => merge_frontmatter(b, o, t)?,
+        _ => String::new(),
     };
-    result.map_or(Merge::Conflict, Merge::Clean)
+    let texts = |text: &str| {
+        let off = split_front(text).map_or(0, |(b, _)| b.len());
+        let blocks = top_blocks(text, off);
+        let mut out = Vec::with_capacity(blocks.len());
+        for (index, block) in blocks.iter().enumerate() {
+            let sep_end = blocks.get(index + 1).map_or(text.len(), |next| next.start);
+            out.push((
+                text[block.start..block.end.min(sep_end)].to_owned(),
+                text[block.end.min(sep_end)..sep_end].to_owned(),
+                block.kind,
+            ));
+        }
+        out
+    };
+    let (b, o, t) = (texts(base), texts(ours), texts(theirs));
+    if b.is_empty() || o.is_empty() || t.is_empty() {
+        return None;
+    }
+    let kinds = b.iter().map(|(_, _, kind)| *kind).collect();
+    Some(BlockTexts {
+        base: b.into_iter().map(|(core, sep, _)| (core, sep)).collect(),
+        ours: o.into_iter().map(|(core, sep, _)| (core, sep)).collect(),
+        theirs: t.into_iter().map(|(core, sep, _)| (core, sep)).collect(),
+        front,
+        kinds,
+    })
+}
+
+/// Merges three lists of (core, sep) blocks. A block a side kept
+/// unchanged pairs with its base block by exact core text; a changed
+/// block pairs with the base block it stands where, so a reorder and an
+/// edit keep both. Insertions on both sides keep both, `theirs` first.
+/// A block changed differently in the same place on both sides merges
+/// inside it, and refuses only when the inside refuses.
+fn merge_block_lists(texts: &BlockTexts) -> Option<String> {
+    type BlockPair = (String, String);
+    let base = &texts.base;
+    enum Side {
+        Kept(usize),
+        Changed(BlockPair),
+    }
+    let classify = |side: &[BlockPair]| -> Vec<Side> {
+        let mut taken = vec![false; base.len()];
+        let mut out = Vec::with_capacity(side.len());
+        for block in side {
+            let found = (0..base.len()).find(|at| !taken[*at] && base[*at].0 == block.0);
+            match found {
+                Some(at) => {
+                    taken[at] = true;
+                    out.push(Side::Kept(at));
+                }
+                None => out.push(Side::Changed(block.clone())),
+            }
+        }
+        out
+    };
+    let (omap, tmap) = (classify(&texts.ours), classify(&texts.theirs));
+    // The version of base block `bi` on one side: its kept block, else
+    // the changed block paired with it in order. Base blocks still
+    // unpaired after a side's changed blocks ran out were deleted there.
+    let versions = |sides: &[Side]| -> Vec<Option<BlockPair>> {
+        let mut changed: Vec<BlockPair> = sides
+            .iter()
+            .filter_map(|kind| match kind {
+                Side::Changed(block) => Some(block.clone()),
+                Side::Kept(_) => None,
+            })
+            .collect();
+        let mut kept = vec![false; base.len()];
+        for kind in sides {
+            if let Side::Kept(at) = kind {
+                kept[*at] = true;
+            }
+        }
+        let mut out = Vec::with_capacity(base.len());
+        for (bi, block) in base.iter().enumerate() {
+            if kept[bi] {
+                out.push(Some(block.clone()));
+            } else if !changed.is_empty() {
+                out.push(Some(changed.remove(0)));
+            } else {
+                out.push(None);
+            }
+        }
+        out
+    };
+    let insertions = |sides: &[Side]| -> Vec<BlockPair> {
+        // Changed blocks left after pairing every base block this side
+        // did not keep are this side's insertions.
+        let kept = sides.iter().filter(|kind| matches!(kind, Side::Kept(_))).count();
+        let mut changed: Vec<BlockPair> = sides
+            .iter()
+            .filter_map(|kind| match kind {
+                Side::Changed(block) => Some(block.clone()),
+                Side::Kept(_) => None,
+            })
+            .collect();
+        for _ in 0..base.len().saturating_sub(kept) {
+            if !changed.is_empty() {
+                changed.remove(0);
+            }
+        }
+        changed
+    };
+    let (o_versions, t_versions) = (versions(&omap), versions(&tmap));
+    // The separator after a merged block: a side that changed only the
+    // separator wins it; both changed it differently keeps base's.
+    let sep_for = |bi: usize, over: &BlockPair, tver: &BlockPair| -> String {
+        let base_sep = &base[bi].1;
+        if over.1 != *base_sep && tver.1 == *base_sep {
+            over.1.clone()
+        } else if tver.1 != *base_sep && over.1 == *base_sep {
+            tver.1.clone()
+        } else {
+            base_sep.clone()
+        }
+    };
+    let mut out: Vec<String> = Vec::new();
+    for (bi, block) in base.iter().enumerate() {
+        let (over, tver) = (&o_versions[bi], &t_versions[bi]);
+        let kind_opaque = texts.kinds.get(bi).is_some_and(|kind| {
+            matches!(
+                kind,
+                pkm_syntax::Kind::Fence
+                    | pkm_syntax::Kind::IndentedCode
+                    | pkm_syntax::Kind::MathBlock
+                    | pkm_syntax::Kind::HtmlBlock
+                    | pkm_syntax::Kind::Unknown
+            )
+        });
+        let emit = |core: &str, over: &BlockPair, tver: &BlockPair, out: &mut Vec<String>| {
+            out.push(core.to_owned());
+            out.push(sep_for(bi, over, tver));
+        };
+        match (over, tver) {
+            (None, None) => continue,
+            (None, Some(t)) => {
+                // Deleted on one side: an edit wins over the deletion.
+                if t.0 == block.0 {
+                    continue;
+                }
+                emit(&t.0, t, t, &mut out);
+            }
+            (Some(o), None) => {
+                if o.0 == block.0 {
+                    continue;
+                }
+                emit(&o.0, o, o, &mut out);
+            }
+            (Some(o), Some(t)) => {
+                if o.0 == t.0 || t.0 == block.0 {
+                    emit(&o.0, o, t, &mut out);
+                } else if o.0 == block.0 {
+                    emit(&t.0, o, t, &mut out);
+                } else if kind_opaque {
+                    return None;
+                } else {
+                    let merged = merge_block_inside(&block.0, &o.0, &t.0)?;
+                    emit(&merged, o, t, &mut out);
+                }
+            }
+        }
+    }
+    // Insertions beyond base's blocks, theirs first: every device that
+    // merges the same pair gets the same bytes.
+    for block in insertions(&tmap) {
+        out.push(block.0);
+        out.push(block.1);
+    }
+    for block in insertions(&omap) {
+        out.push(block.0);
+        out.push(block.1);
+    }
+    Some(out.concat())
+}
+
+/// Merges inside one block both sides changed differently: rows and cells
+/// in a table, else the line and word merge. Anything else refuses.
+fn merge_block_inside(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    if let Some(merged) = merge_table(base, ours, theirs) {
+        return Some(merged);
+    }
+    if let Some(merged) = merge_table_row(base, ours, theirs) {
+        return Some(merged);
+    }
+    // Code, math, and raw HTML never merge inside a block: two edits on
+    // one code line stay a conflict (the prompt case), never a guess.
+    if is_opaque_block(base) {
+        return None;
+    }
+    merge_lines(base, ours, theirs, true)
+}
+
+/// Whether the parsed block at the start of `text` is opaque to inside
+/// merges: fenced or indented code, math, or raw HTML. The parse decides,
+/// so a fence inside a list is opaque too.
+fn is_opaque_block(text: &str) -> bool {
+    let first = text.lines().next().unwrap_or("");
+    if first.starts_with("    ") || first.starts_with('\t') || first.starts_with("```") || first.starts_with("~~~") {
+        return true;
+    }
+    pkm_syntax::parsed::with_parsed(text, |parsed| {
+        let tree = parsed.tree();
+        tree.children(tree.root()).next().is_some_and(|id| {
+            matches!(
+                tree.kind(id),
+                pkm_syntax::Kind::Fence
+                    | pkm_syntax::Kind::IndentedCode
+                    | pkm_syntax::Kind::MathBlock
+                    | pkm_syntax::Kind::HtmlBlock
+                    | pkm_syntax::Kind::Unknown
+            ) || tree
+                .nodes()
+                .any(|inner| {
+                    let range = tree.range(inner);
+                    let outer = tree.range(id);
+                    range.start >= outer.start
+                        && range.end <= outer.end
+                        && matches!(tree.kind(inner), pkm_syntax::Kind::Fence | pkm_syntax::Kind::IndentedCode)
+                })
+        })
+    })
+}
+
+/// Merges a whole table row by row: each row takes the side that changed
+/// it, or merges cell by cell; a row or cell both sides changed
+/// differently refuses.
+fn merge_table(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let rows = |text: &str| -> Vec<String> { lines(text).iter().map(|line| (*line).to_owned()).collect() };
+    let (b, o, t) = (rows(base), rows(ours), rows(theirs));
+    if b.len() != o.len() || b.len() != t.len() {
+        return None;
+    }
+    if !b.iter().all(|row| row.trim_start().starts_with('|')) {
+        return None;
+    }
+    let mut out = String::new();
+    for (index, brow) in b.iter().enumerate() {
+        let (orow, trow) = (&o[index], &t[index]);
+        let merged = if orow == trow || trow == brow {
+            orow.clone()
+        } else if orow == brow {
+            trow.clone()
+        } else {
+            merge_table_row(brow, orow, trow)?
+        };
+        out.push_str(&merged);
+    }
+    Some(out)
+}
+
+/// Merges a table row cell by cell.
+fn merge_table_row(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let cells = |text: &str| -> Option<Vec<String>> {
+        let trimmed = text.trim_end_matches(['\r', '\n']);
+        if !trimmed.starts_with('|') || !trimmed.ends_with('|') {
+            return None;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut current = String::new();
+        let mut escaped = false;
+        for ch in trimmed.chars() {
+            if escaped {
+                current.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                current.push(ch);
+                escaped = true;
+            } else if ch == '|' {
+                parts.push(std::mem::take(&mut current));
+            } else {
+                current.push(ch);
+            }
+        }
+        parts.push(current);
+        if parts.len() < 3 || !parts[0].trim().is_empty() || !parts[parts.len() - 1].trim().is_empty() {
+            return None;
+        }
+        parts.pop();
+        parts.remove(0);
+        Some(parts)
+    };
+    let (bc, oc, tc) = (cells(base)?, cells(ours)?, cells(theirs)?);
+    if bc.len() != oc.len() || bc.len() != tc.len() {
+        return None;
+    }
+    let eol = if base.ends_with("\r\n") { "\r\n" } else { "\n" };
+    let mut out = String::from("|");
+    for (b, (o, t)) in bc.iter().zip(oc.iter().zip(&tc)) {
+        let cell = if o == t || t == b {
+            o.clone()
+        } else if o == b {
+            t.clone()
+        } else {
+            return None;
+        };
+        out.push_str(&cell);
+        out.push('|');
+    }
+    if base.ends_with(['\n', '\r']) {
+        out.push_str(eol);
+    }
+    Some(out)
 }
 
 /// The line merge, with word merges in prose regions when `words` is set.
@@ -895,6 +1426,12 @@ mod tests {
         for (base, find_a, with_a, find_b, with_b) in cases {
             let ours = base.replace(find_a, with_a);
             let theirs = base.replace(find_b, with_b);
+            // A table row's other cells merging is the December 11 change:
+            // different cells of one row combine, by cell (docs/sync-auto-merge.md).
+            if base.starts_with('|') {
+                assert_eq!(merge3(base, &ours, &theirs), Merge::Clean(base.replace(find_a, with_a).replace(find_b, with_b)), "{base:?}");
+                continue;
+            }
             assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict, "{base:?}");
         }
         // Frontmatter values never merge by words.
@@ -1149,4 +1686,92 @@ mod tests {
             assert!(expected.contains(&format!("<!-- {word} hidden -->")));
         }
     }
+    #[test]
+    fn table_cells_merge_independently_and_same_cell_conflicts() {
+        let base = "| a | b |\n| - | - |\n| one | two |\n";
+        let ours = base.replace("one", "uno");
+        let theirs = base.replace("two", "dos");
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            "| a | b |\n| - | - |\n| uno | dos |\n"
+        );
+        assert_eq!(
+            merge3(base, &ours, &base.replace("one", "eins")),
+            Merge::Conflict
+        );
+    }
+
+    #[test]
+    fn a_reorder_opposite_an_edit_keeps_both() {
+        let base = "- alpha\n- beta\n- gamma\n";
+        let ours = "- gamma\n- alpha\n- beta\n";
+        let theirs = "- alpha\n- beta edited\n- gamma\n";
+        match merge3(base, ours, theirs) {
+            Merge::Clean(text) => {
+                assert!(text.contains("gamma"), "{text:?}");
+                assert!(text.contains("beta edited"), "{text:?}");
+                assert!(text.contains("alpha"), "{text:?}");
+            }
+            Merge::Conflict => panic!("reorder plus edit must merge"),
+        }
+    }
+
+    #[test]
+    fn conflict_info_names_the_overlap_for_the_prompt() {
+        let base = "The pump is noisy.\n";
+        let ours = "The pump is loud.\n";
+        let theirs = "The pump is broken.\n";
+        let info = conflict_info(base, ours, theirs).expect("a conflict");
+        assert!(!info.ranges.is_empty());
+        assert!(info.ranges.iter().all(|range| {
+            base[range.base.clone()].contains("noisy")
+                && (ours[range.ours.clone()].contains("loud")
+                    || theirs[range.theirs.clone()].contains("broken"))
+        }));
+        assert_eq!(conflict_info(base, ours, base), None);
+    }
+
+    #[test]
+    fn generated_disjoint_edits_merge_to_both_and_preserve_other_bytes() {
+        let mut state: u64 = 0x51ab;
+        let mut next = |limit: usize| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as usize % limit
+        };
+        for _ in 0..300 {
+            let count = 3 + next(4);
+            let lines: Vec<String> = (0..count)
+                .map(|index| format!("Line {index} has word{index} here.\n"))
+                .collect();
+            let base = lines.concat();
+            let first = next(count);
+            let second = (first + 1 + next(count - 1)) % count;
+            let ours = base.replacen(&format!("word{first}"), &format!("ours{first}"), 1);
+            let theirs = base.replacen(&format!("word{second}"), &format!("theirs{second}"), 1);
+            let both = ours.replacen(&format!("word{second}"), &format!("theirs{second}"), 1);
+            assert_eq!(clean(&base, &ours, &theirs), both, "{base:?}");
+            assert_eq!(clean(&base, &theirs, &ours), both, "{base:?}");
+            assert_eq!(merge3(&base, &ours, &theirs), merge3(&base, &ours, &theirs));
+        }
+    }
+
+    #[test]
+    fn a_bom_and_an_offline_prefix_keep_the_conflict_and_the_separators() {
+        // scripts/sync_mcp.py scenario 5: NAS adds "Offline. " and edits
+        // valve->gasket offline; the laptop edits valve->seal. The same
+        // word changed differently must stay a conflict, and block
+        // separators (blank lines) must survive every clean merge.
+        let base = "\u{feff}# Plan\r\n\r\nCheck the valve.\r\n\r\nOrder seals.\r\n";
+        let ours = format!("Offline. {base}").replace("valve", "gasket");
+        let theirs = base.replace("valve", "seal");
+        assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict);
+        // Disjoint edits with blank-line separators keep them exactly.
+        let ours = base.replace("valve", "gasket");
+        let theirs = base.replace("seals", "washers");
+        assert_eq!(
+            clean(base, &ours, &theirs),
+            base.replace("valve", "gasket").replace("seals", "washers")
+        );
+    }
+
 }
