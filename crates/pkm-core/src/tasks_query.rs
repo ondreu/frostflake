@@ -632,11 +632,10 @@ impl Parser {
         Ok(kind.to_term(text, negated))
     }
 
-    fn parse_tag_filter(&mut self, source: &str, line: &str) -> Result<Expr, QueryError> {
+    fn parse_tag_filter(&mut self, _source: &str, _line: &str) -> Result<Expr, QueryError> {
         let (negated, _) = self.take_includes()?;
         let raw = self.take_phrase()?;
         let tag = raw.trim_start_matches('#').to_lowercase();
-        let _ = (source, line);
         Ok(if negated {
             Term::TagExcludes(tag)
         } else {

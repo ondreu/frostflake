@@ -1809,7 +1809,6 @@ pub unsafe extern "C" fn pkm_tasks_query(ptr: *const u8, len: usize) -> i32 {
 
 /// [`add_task`] over the WebAssembly ABI.
 ///
-///
 /// # Safety
 /// Each pointer must point to its length of readable bytes.
 #[unsafe(no_mangle)]
