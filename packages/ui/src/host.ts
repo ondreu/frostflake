@@ -33,6 +33,20 @@ export type Capabilities = { write: boolean; batch: boolean; recover: boolean; s
 export type SearchHit = { path: string; title: string; excerpt: string };
 export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
 
+/** Full search criteria, the same on desktop, web, server and MCP. */
+export type SearchCriteria = {
+  folder?: string | null;
+  tags?: string[];
+  tagMatch?: "descendants" | "exact";
+  noteType?: string | null;
+  properties?: { key: string; value: string }[];
+  updatedFrom?: string | null;
+  updatedTo?: string | null;
+  createdFrom?: string | null;
+  createdTo?: string | null;
+  mode?: "bm25" | "hybrid";
+};
+
 /** A daily note: its vault path, and whether this call created it. */
 export type DailyNote = { path: string; created: boolean };
 /** One daily note of a page: the day it stands for and its vault path. */
@@ -93,6 +107,18 @@ export type ObjectReceipt = { path: string; revision: string; base: ObjectBase }
 
 /** What `createObject` asks for: the type, the title, and declared property values as text. */
 export type CreateObjectRequest = { type: string; title: string; properties?: Record<string, string> };
+
+/** What `createNote` asks for: the title, an optional vault folder ("" or absent: the type's folder), an optional body, and an optional template note to render. */
+export type CreateNoteRequest = { title: string; folder?: string; body?: string; templatePath?: string };
+
+/** A created plain note: its vault path. */
+export type NoteReceipt = { path: string };
+
+/** What `importAttachment` asks for: the file's exact bytes and plain name, an optional explicit vault folder (an explorer drop target), and the note the file goes into when imported inside one. */
+export type ImportAttachmentRequest = { bytes: Uint8Array; name: string; folder?: string; notePath?: string };
+
+/** An imported attachment: its vault path and the text a note inserts for it. */
+export type ImportedAttachment = { path: string; embed: string };
 
 /** Daily-notes settings: the folder, a moment-style path format (YYYY, MM, DD,
  * ddd, dddd, MMM, MMMM), a template note path, and carry-over of unfinished
@@ -340,7 +366,7 @@ export interface NoteHost {
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
   listPaths(): Promise<string[]>;
   /** Full-text search, by note title and body, like the desktop's search panel. */
-  search(query: string, cursor?: string | null): Promise<SearchPage>;
+  search(query: string, criteria?: SearchCriteria | null, cursor?: string | null): Promise<SearchPage>;
   /**
    * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
    * daily-notes settings when it does not exist, as one write through the
@@ -367,6 +393,34 @@ export interface NoteHost {
    * missing_template, invalid_template, invalid_title, unsafe_path.
    */
   createObject?(request: CreateObjectRequest): Promise<ObjectReceipt>;
+  /**
+   * Creates one plain note through the shared core (the same planner and
+   * bytes as MCP `create_note`): the vault profile's Note type places it,
+   * or `templatePath` renders that vault template instead, with `body`
+   * appended after it. Throws `{kind: "failed", code}`: exists,
+   * equivalent_exists, invalid_title, unsafe_path, template_missing,
+   * template_folder_missing, read_only.
+   */
+  createNote?(request: CreateNoteRequest): Promise<NoteReceipt>;
+  /**
+   * Imports one external file's exact bytes into the vault (any file type):
+   * the core picks the folder (an explicit `folder`, else the vault's
+   * Obsidian `attachmentFolderPath`, else `Attachments/`) and a unique name
+   * (`name 1.ext`, never overwriting), and returns the vault path with the
+   * text to insert (`![[...]]` for images and embeddable types, otherwise a
+   * vault link). Throws `{kind: "failed", code}`: invalid_attachment_name,
+   * too_large, read_only.
+   */
+  importAttachment?(request: ImportAttachmentRequest): Promise<ImportedAttachment>;
+  /**
+   * Imports files given by absolute system paths (desktop drag and drop):
+   * each file's bytes are read natively, never following a symbolic link,
+   * and imported as `importAttachment` does. The returned embeds are in
+   * request order. Optional: a host without system paths leaves it out.
+   * Throws `{kind: "failed", code}`: invalid_attachment_name, too_large,
+   * read_only.
+   */
+  importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
   /**
    * The raw `.frostflake/types.json` and its revision; both null when the
    * vault has none. Optional, with `saveObjectTypes`: a host without them

@@ -17,13 +17,41 @@ use serde::Serialize;
 
 use crate::{
     Vault, VaultError,
-    batch::{BatchOperation, BatchRequest},
+    batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest},
     search::fold,
 };
 
 /// Without a configured profile: one plain Note type at the vault's root.
 pub(crate) fn default_profile() -> Profile {
     Profile::plain()
+}
+
+/// What `Vault::create_note` made: the note's vault path and revision.
+#[derive(Debug, Serialize)]
+pub struct NoteReceipt {
+    pub path: String,
+    pub revision: String,
+}
+
+/// One planned plain-note create: where it goes and its exact bytes.
+#[derive(Debug)]
+pub struct NotePlanInternal {
+    pub path: String,
+    pub source: String,
+}
+
+/// The planned create `Vault::create_note` writes (re-exported for hosts
+/// that dry-run the same planning).
+pub type NotePlan = NotePlanInternal;
+
+/// What one `create_note` / template plan made, for hosts that dry-run it.
+impl NotePlanInternal {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+    pub fn source(&self) -> &str {
+        &self.source
+    }
 }
 
 fn type_error(item_id: &str, code: &'static str, message: impl Into<String>) -> VaultError {
@@ -152,6 +180,240 @@ impl Vault {
         }
         Ok(())
     }
+
+    /// Creates one plain note (T5): the type's folder, file name, and
+    /// template from [`Vault::plan_note`] — the same planner MCP
+    /// `create_note` uses — written through the batch create path, so the
+    /// bytes and the refusal codes (`exists`, `equivalent_exists`, the
+    /// template and title refusals) match MCP for the same request.
+    /// `folder` places the note instead of the type's folder when given;
+    /// `template_path` renders that vault note (the shared template
+    /// renderer, planned here) instead of the type's template, with `body`
+    /// appended after it.
+    pub fn create_note(
+        &self,
+        title: &str,
+        folder: Option<&str>,
+        body: &str,
+        template_path: Option<&str>,
+        now: &str,
+    ) -> Result<crate::NoteReceipt, VaultError> {
+        let now = resolve_now(Some(now), None)?;
+        let planned = if let Some(template) = template_path {
+            self.plan_note_from_template(title, folder, body, template, &now)?
+        } else {
+            let note =
+                self.plan_note("note", "Note", title, &empty_metadata(), Some(body), &now)?;
+            let path = match folder {
+                Some(folder) => {
+                    let folder = validated_note_folder(folder)?;
+                    let name = note
+                        .path
+                        .rsplit('/')
+                        .next()
+                        .ok_or(VaultError::InvalidNotePath)?;
+                    if folder.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{folder}/{name}")
+                    }
+                }
+                None => note.path.clone(),
+            };
+            if !note.missing_required.is_empty() {
+                // The plain Note type declares nothing required; a
+                // configured profile's Note may. MCP refuses the same
+                // way (missing_required), never half-creates.
+                return Err(type_error(
+                    "note",
+                    "missing_required",
+                    format!(
+                        "the Note type requires {}",
+                        note.missing_required.join(", ")
+                    ),
+                ));
+            }
+            crate::NotePlan {
+                path,
+                source: note.source,
+            }
+        };
+        // A fresh batch id per call: a resend of MCP's create_note replays
+        // its journal, but this host create is a new user action — a second
+        // one must refuse `exists`, never silently succeed.
+        let stamp = format!(
+            "note-{}-{}",
+            crate::batch::batch_fingerprint(&(title, folder, body, template_path, &now))?,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let request = BatchRequest {
+            batch_id: stamp.clone(),
+            items: vec![BatchItem {
+                item_id: "note".into(),
+                path: planned.path.clone(),
+                operation: BatchOperation::Create {
+                    source: planned.source,
+                    create_folders: true,
+                },
+            }],
+            reason: Some("New note".into()),
+            now: Some(now),
+            time_zone: None,
+        };
+        let result = self.apply_batch_with_fingerprint(request, &stamp)?;
+        let item = result
+            .items
+            .into_iter()
+            .next()
+            .ok_or(VaultError::InvalidBatch)?;
+        match item.outcome {
+            BatchOutcome::Applied { revision, .. } => Ok(crate::NoteReceipt {
+                path: planned.path,
+                revision,
+            }),
+            BatchOutcome::Rejected {
+                reason,
+                related_path,
+                ..
+            } => {
+                let code: &'static str = if reason == "equivalent_exists"
+                    && related_path.as_deref() == Some(planned.path.as_str())
+                {
+                    "exists"
+                } else {
+                    match reason.as_str() {
+                        // The batch's collision reasons, as MCP reports them.
+                        "exists" => "exists",
+                        "equivalent_exists" => "equivalent_exists",
+                        "equivalent_folder_exists" => "equivalent_folder_exists",
+                        "case_collision" => "exists",
+                        "out_of_scope" => "out_of_scope",
+                        "unportable_path" | "invalid_note_path" => "unsafe_path",
+                        _ => "not_created",
+                    }
+                };
+                Err(type_error(
+                    "note",
+                    code,
+                    format!("the note was not created: {reason}"),
+                ))
+            }
+            BatchOutcome::Skipped { reason, .. } => Err(type_error(
+                "note",
+                "not_created",
+                format!("the note was not created: {reason}"),
+            )),
+        }
+    }
+
+    /// Plans a note from a vault template: the template's text rendered with
+    /// the shared template variables (title, date, time), the caller's
+    /// `body` appended after it, at `folder/title.md` (the title made a
+    /// safe file name exactly as a typed create makes it). A missing
+    /// template is `template_missing`; a missing folder is
+    /// `template_folder_missing`, as daily notes refuse them.
+    pub fn plan_note_from_template(
+        &self,
+        title: &str,
+        folder: Option<&str>,
+        body: &str,
+        template_path: &str,
+        now: &str,
+    ) -> Result<crate::NotePlan, VaultError> {
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = pkm_profile::file_name_part(&title);
+        if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
+            return Err(type_error(
+                "note",
+                "invalid_title",
+                "the title has no characters a file name can use",
+            ));
+        }
+        let parent = template_path.rsplit_once('/').map_or("", |(p, _)| p);
+        if !self.daily_folder_exists(parent)? {
+            return Err(type_error(
+                "note",
+                "template_folder_missing",
+                format!("the template folder {parent:?} is not in the vault"),
+            ));
+        }
+        let template = match self.read_note(template_path) {
+            Ok(note) => note.into_source(),
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(type_error(
+                    "note",
+                    "template_missing",
+                    format!("the template note {template_path:?} is not in the vault"),
+                ));
+            }
+            Err(VaultError::NotRegularFile) => {
+                return Err(type_error(
+                    "note",
+                    "template_missing",
+                    format!("the template note {template_path:?} is not in the vault"),
+                ));
+            }
+            Err(error) => return Err(error),
+        };
+        let clock = local_time(now)?;
+        let date = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
+        let time = format!("{:02}:{:02}", clock.hour, clock.minute);
+        let mut source = pkm_daily::render_template(&template, &date, &time, &title)
+            .map_err(|error| type_error("note", error.code(), error.to_string()))?;
+        if !body.is_empty() {
+            if !source.is_empty() && !source.ends_with('\n') {
+                source.push('\n');
+            }
+            if !source.is_empty() && !source.ends_with("\n\n") {
+                source.push('\n');
+            }
+            source.push_str(body);
+            if !body.ends_with('\n') {
+                source.push('\n');
+            }
+        }
+        let folder = validated_note_folder(folder.unwrap_or(""))?;
+        let path = if folder.is_empty() {
+            format!("{name}.md")
+        } else {
+            format!("{folder}/{name}.md")
+        };
+        Ok(crate::NotePlan { path, source })
+    }
+}
+
+fn empty_metadata() -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::new()
+}
+
+/// The folder a plain create places its note in: vault-relative segments
+/// only, never hidden, never escaping. `""` (or only slashes) is the root.
+fn validated_note_folder(folder: &str) -> Result<String, VaultError> {
+    let folder = folder.trim_matches('/');
+    if folder.is_empty() {
+        return Ok(String::new());
+    }
+    if folder
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+    {
+        return Err(type_error(
+            "note",
+            "unsafe_path",
+            format!("{folder:?} is not a folder in the vault"),
+        ));
+    }
+    pkm_core::portable::check_relative_path(folder).map_err(|_| {
+        type_error(
+            "note",
+            "unsafe_path",
+            format!("{folder:?} is not a folder in the vault"),
+        )
+    })?;
+    Ok(folder.to_owned())
 }
 
 /// Whether the batch has typed items, so it needs a `now`.

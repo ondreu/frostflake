@@ -571,6 +571,23 @@ try {
   assert.equal(archived.context, "Old survey › Method · Note updated 2025-03-14 · Archived");
   assert.deepEqual(await files(vault), beforeSearch, "searching changed the vault");
 
+  // T4: one filtered search through the desktop command (folder + property).
+  const filtered = await window.invoke("search", {
+    query: "survey",
+    criteria: { folder: "Archive", properties: [{ key: "status", value: "archived" }], mode: "bm25" },
+    cursor: null,
+  });
+  assert.ok(filtered.ok, JSON.stringify(filtered));
+  const filteredPaths = [...new Set(filtered.ok.hits.map((hit) => hit.citation.path))].sort();
+  assert.deepEqual(filteredPaths, [ARCHIVED], JSON.stringify(filtered.ok));
+  const badRange = await window.invoke("search", {
+    query: "survey",
+    criteria: { updatedFrom: "2026-02-01", updatedTo: "2026-01-01" },
+    cursor: null,
+  });
+  assert.ok(badRange.error, JSON.stringify(badRange));
+  assert.match(JSON.stringify(badRange.error), /invalid_search_criteria/, JSON.stringify(badRange));
+
   // Record which browser storage APIs this WebView offers to a future shared web store.
   const webview = await window.run(`return {
     user_agent: navigator.userAgent,
@@ -837,6 +854,124 @@ try {
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
   // Leave the explorer on Files, as a fresh install starts.
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
+  // T5/T5b: plain-note creation and attachment import through the app's
+  // own commands, on a fresh copy. create_note plans in the core and
+  // writes through the batch path; a second create is `exists`; import
+  // picks the folder and a unique name, never overwriting, and refuses
+  // while read-only (a vault opened without --allow-write below).
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const t5Vault = join(workspace, "t5-vault");
+  const t5State = join(workspace, "t5-recovery");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(t5Vault, path)), { recursive: true });
+    await writeFile(join(t5Vault, path), encode(text));
+  }
+  await mkdir(t5State, { mode: 0o700 });
+  await chmod(t5State, 0o700);
+  const t5Wrapper = join(workspace, "pkm-desktop-t5");
+  await writeFile(t5Wrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${t5State}'\nexec '${desktopBinary}' '${t5Vault}' --allow-write\n`);
+  await chmod(t5Wrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: t5Wrapper } } },
+  })).sessionId;
+  const t5 = new Window(session);
+  await t5.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  const t5Original = await files(t5Vault);
+
+  // create_note: bytes equal MCP create_note for the same request (the
+  // profile is the plain default here: `# <title>` plus the body).
+  const createdNote = await t5.invoke("create_note", {
+    request: { title: "T5 plain note", body: "Hello body.\n" },
+  });
+  assert.equal(createdNote.error, undefined, JSON.stringify(createdNote));
+  assert.equal(createdNote.ok.path, "T5 plain note.md");
+  assert.equal(await readFile(join(t5Vault, "T5 plain note.md"), "utf8"), "# T5 plain note\n\nHello body.\n");
+  const again = await t5.invoke("create_note", {
+    request: { title: "T5 plain note", body: "Hello body.\n" },
+  });
+  assert.equal(again.error?.code, "exists", JSON.stringify(again));
+
+  // import_attachment: a synthetic PNG and PDF land in Attachments/ with
+  // exact bytes; a second import of the same name gets ` 1`, never an overwrite.
+  const pngBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), encode(" synthetic png")]);
+  const pdfBytes = encode("%PDF-1.7 synthetic pdf\n");
+  const b64 = (bytes) => bytes.toString("base64");
+  const imp1 = await t5.invoke("import_attachment", {
+    request: { name: "pixel.png", bytesBase64: b64(pngBytes) },
+  });
+  assert.equal(imp1.error, undefined, JSON.stringify(imp1));
+  assert.equal(imp1.ok.path, "Attachments/pixel.png");
+  assert.equal(imp1.ok.embed, "![[Attachments/pixel.png]]");
+  assert.ok((await readFile(join(t5Vault, "Attachments/pixel.png"))).equals(pngBytes));
+  const imp2 = await t5.invoke("import_attachment", {
+    request: { name: "pixel.png", bytesBase64: b64(pngBytes) },
+  });
+  assert.equal(imp2.ok.path, "Attachments/pixel 1.png");
+  const impPdf = await t5.invoke("import_attachment", {
+    request: { name: "doc.pdf", folder: "Research", bytesBase64: b64(pdfBytes) },
+  });
+  assert.equal(impPdf.ok.path, "Research/doc.pdf");
+  assert.ok((await readFile(join(t5Vault, "Research/doc.pdf"))).equals(pdfBytes));
+  // Traversal names are refused.
+  const bad = await t5.invoke("import_attachment", {
+    request: { name: "../evil.png", bytesBase64: b64(pngBytes) },
+  });
+  assert.equal(bad.error?.code, "invalid_attachment_name", JSON.stringify(bad));
+
+  // import_paths (system drop): bytes exact, a second drop gets a new name,
+  // and a symlinked file is refused.
+  const dropDir = join(workspace, "drop-src");
+  await mkdir(dropDir, { recursive: true });
+  await writeFile(join(dropDir, "drop.png"), pngBytes);
+  await writeFile(join(dropDir, "report.pdf"), pdfBytes);
+  const dropped1 = await t5.invoke("import_paths", {
+    request: { paths: [join(dropDir, "drop.png")], folder: "Research" },
+  });
+  assert.equal(dropped1.error, undefined, JSON.stringify(dropped1));
+  assert.equal(dropped1.ok[0].path, "Research/drop.png");
+  assert.ok((await readFile(join(t5Vault, "Research/drop.png"))).equals(pngBytes));
+  const dropped2 = await t5.invoke("import_paths", {
+    request: { paths: [join(dropDir, "drop.png")], folder: "Research" },
+  });
+  assert.equal(dropped2.ok[0].path, "Research/drop 1.png");
+  const droppedPdf = await t5.invoke("import_paths", {
+    request: { paths: [join(dropDir, "report.pdf")], folder: "Research" },
+  });
+  assert.equal(droppedPdf.ok[0].path, "Research/report.pdf");
+  // Only the T5 files changed.
+  const t5After = await files(t5Vault);
+  for (const path of Object.keys(t5Original)) assert.equal(t5After[path], t5Original[path], path);
+  const t5New = Object.keys(t5After).filter((path) => !(path in t5Original)).sort();
+  assert.deepEqual(t5New, [
+    "Attachments/pixel 1.png", "Attachments/pixel.png", "Research/doc.pdf",
+    "Research/drop 1.png", "Research/drop.png", "Research/report.pdf", "T5 plain note.md",
+  ].sort());
+
+  // Read-only: a vault opened without --allow-write refuses both creates.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const roVault = join(workspace, "ro-vault");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(roVault, path)), { recursive: true });
+    await writeFile(join(roVault, path), encode(text));
+  }
+  const roWrapper = join(workspace, "pkm-desktop-ro");
+  await writeFile(roWrapper, `#!/bin/sh\nexec '${desktopBinary}' '${roVault}'\n`);
+  await chmod(roWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: roWrapper } } },
+  })).sessionId;
+  const ro = new Window(session);
+  await ro.until("return document.querySelector('header p')?.textContent !== null");
+  const roCreate = await ro.invoke("create_note", { request: { title: "Nope" } });
+  assert.equal(roCreate.error?.code, "read_only", JSON.stringify(roCreate));
+  const roImport = await ro.invoke("import_attachment", {
+    request: { name: "pixel.png", bytesBase64: b64(pngBytes) },
+  });
+  assert.equal(roImport.error?.code, "read_only", JSON.stringify(roImport));
+  assert.deepEqual(await files(roVault), t5Original, "read-only creates write nothing");
+
   console.log(JSON.stringify({
     objects: { type: personType.name, note: ada, base: "Person.base" },
     moved_link_updates: planned,
@@ -847,6 +982,7 @@ try {
     recovery_records: recoveries.records?.length ?? recoveries,
     search: results,
     webview,
+    t5: { note: "T5 plain note.md", imported: t5New },
   }, null, 2));
   console.log("Desktop window checks passed.");
 } finally {

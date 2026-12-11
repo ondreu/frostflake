@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, CreateNoteRequest, DailyNote, DailyNotePage, DrawingData, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, SearchCriteria } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -76,9 +76,9 @@ export const tauriHost: NoteHost = {
     }
   },
   listPaths: () => invoke<string[]>("list_paths"),
-  async search(query, cursor) {
+  async search(query, criteria, cursor) {
     const page = await invoke<{ hits: { citation: { path: string }; title: string; excerpt: string }[]; next_cursor?: string | null }>(
-      "search", { query, cursor: cursor ?? null });
+      "search", { query, criteria: criteria ?? null, cursor: cursor ?? null });
     return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null } satisfies SearchPage;
   },
   graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
@@ -95,6 +95,21 @@ export const tauriHost: NoteHost = {
   objectTypesFile: () => invoke<ObjectTypesFile>("object_types_file"),
   saveObjectTypes: (source, revision) => invoke<{ revision: string }>("save_object_types", { source, revision }),
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
+  createNote: (request: CreateNoteRequest) => invoke<NoteReceipt>("create_note", { request }),
+  async importAttachment(request: ImportAttachmentRequest): Promise<ImportedAttachment> {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let at = 0; at < request.bytes.length; at += chunk) {
+      binary += String.fromCharCode(...request.bytes.subarray(at, at + chunk));
+    }
+    return invoke<ImportedAttachment>("import_attachment", {
+      request: {
+        name: request.name, folder: request.folder ?? null, notePath: request.notePath ?? null,
+        bytesBase64: btoa(binary),
+      },
+    });
+  },
+  importPaths: (request) => invoke<ImportedAttachment[]>("import_paths", { request }),
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   queryBase: (base, view) => invoke<BaseResult>("query_base", {
     base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),

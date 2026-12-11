@@ -4,7 +4,7 @@
 // sent after an upsert sees it. Each batch replies on its own, which lets the
 // page yield between batches. Note text is never logged.
 
-import type { SearchPage } from "../../../packages/ui/src/host.ts";
+import type { SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
 import { loadCore } from "./core.ts";
 
 export type IndexNote = { path: string; source: string; revision: string };
@@ -12,7 +12,7 @@ export type IndexNote = { path: string; source: string; revision: string };
 export type SearchWorkerRequest =
   | { id: number; op: "upsert"; notes: IndexNote[] }
   | { id: number; op: "remove"; paths: string[] }
-  | { id: number; op: "search"; query: string; cursor?: string | null; limit?: number }
+  | { id: number; op: "search"; query: string; criteria?: SearchCriteria | null; cursor?: string | null; limit?: number }
   | { id: number; op: "clear" };
 
 export type SearchWorkerReply = { id: number; value: SearchPage | null } | { id: number; error: string };
@@ -41,7 +41,7 @@ async function handle(request: SearchWorkerRequest): Promise<void> {
         core.indexClear();
         break;
       case "search":
-        value = core.indexSearch(request.query, request.cursor, request.limit);
+        value = core.indexSearch(request.query, request.criteria ?? null, request.cursor, request.limit);
         break;
     }
     self.postMessage({ id: request.id, value } satisfies SearchWorkerReply);

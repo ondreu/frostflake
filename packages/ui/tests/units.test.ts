@@ -164,7 +164,7 @@ test("sheet columns are named like a spreadsheet's", async () => {
 });
 
 test("the quick switcher ranks names before paths and finds accents", async () => {
-  const { rankPaths } = await import("../src/switch.ts");
+  const { rankPaths, mergeBodyHits } = await import("../src/switch.ts");
   const paths = [
     "Daily/2026-12-05.md", "Research/Café sources.md", "Archive/Old survey.md",
     "Research/Survey plan.md", "Data/Parts.csv", "Views/Surveys.base", "Inbox/Cáfé ideas.md",
@@ -176,6 +176,18 @@ test("the quick switcher ranks names before paths and finds accents", async () =
   // An exact path comes first; letters in order match as a last resort.
   assert.equal(rankPaths(paths, "daily/2026-12-05.md")[0], "Daily/2026-12-05.md");
   assert.equal(rankPaths(paths, "Daily/2026-12-05")[0], "Daily/2026-12-05.md");
+  // WEB-05: body hits follow filename matches, snippets kept, no duplicates.
+  assert.deepEqual(
+    mergeBodyHits(["Research/Café sources.md"], [
+      { path: "Research/Café sources.md", title: "Café sources", excerpt: "dup" },
+      { path: "Inbox/Decomposed accents.md", title: "Decomposed accents", excerpt: "uniquezebra body line" },
+    ]),
+    [
+      { path: "Research/Café sources.md" },
+      { path: "Inbox/Decomposed accents.md", excerpt: "uniquezebra body line" },
+    ],
+  );
+  assert.deepEqual(mergeBodyHits([], [{ path: "A.md", title: "A", excerpt: "x" }]), [{ path: "A.md", excerpt: "x" }]);
   assert.deepEqual(rankPaths(paths, "dprts"), ["Data/Parts.csv"]);
   // Several words must all match.
   assert.deepEqual(rankPaths(paths, "survey plan"), ["Research/Survey plan.md"]);

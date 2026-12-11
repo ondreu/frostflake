@@ -10,7 +10,7 @@ use std::cell::RefCell;
 
 use pkm_core::transaction::Patch;
 use pkm_core::{EditError, Note, Revision};
-use pkm_retrieval::search::{SearchError, SearchIndex, SearchPage};
+use pkm_retrieval::search::{SearchCriteria, SearchError, SearchIndex, SearchPage};
 #[cfg(feature = "bench")]
 use pkm_syntax::parsed::Parsed;
 #[cfg(feature = "bench")]
@@ -31,6 +31,8 @@ pub mod status {
     pub const TOO_LARGE: i32 = 7;
     /// Two patches touch the same bytes, or are not sorted.
     pub const OVERLAP: i32 = 8;
+    /// A plain-note plan was refused (result: `{"code", "message"}`).
+    pub const NOTE_ERROR: i32 = 13;
     /// A daily-note call was refused (result: `{"code", "message"}`).
     pub const DAILY_ERROR: i32 = 9;
     /// An object-type or object-create call was refused (result:
@@ -148,6 +150,109 @@ pub fn new_note(request: &[u8]) -> (i32, String) {
             serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
         ),
     }
+}
+
+/// Renders one vault template into a plain note (T5): the template's text
+/// with the shared template variables (title, date, time), the caller's
+/// body appended after it, at `folder/title.md`. The host passes the
+/// template text it read and its local time, exactly as the daily-note
+/// plan does; planning stays in the core, identical to the native
+/// `Vault::plan_note_from_template` apart from where the template came from.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TemplateNoteRequest {
+    pub title: String,
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub body: String,
+    pub template: String,
+    pub now: pkm_profile::LocalTime,
+}
+
+/// What `pkm_plan_note` returns: `{path, source}`, or a status and an
+/// error as JSON (`invalid_title`, `unsafe_path`, `invalid_template`).
+pub fn plan_note(request: &[u8]) -> (i32, String) {
+    let request: TemplateNoteRequest = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
+            );
+        }
+    };
+    let title = request
+        .title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let name = pkm_profile::file_name_part(&title);
+    if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
+        return (
+            status::NOTE_ERROR,
+            serde_json::json!({
+                "code": "invalid_title",
+                "message": "the title has no characters a file name can use",
+            })
+            .to_string(),
+        );
+    }
+    let folder = match request.folder.as_deref() {
+        Some(folder) => {
+            let folder = folder.trim_matches('/');
+            if folder.is_empty()
+                || folder
+                    .split('/')
+                    .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+                || pkm_core::portable::check_relative_path(folder).is_err()
+            {
+                return (
+                    status::NOTE_ERROR,
+                    serde_json::json!({
+                        "code": "unsafe_path",
+                        "message": format!("{folder:?} is not a folder in the vault"),
+                    })
+                    .to_string(),
+                );
+            }
+            folder.to_owned()
+        }
+        None => String::new(),
+    };
+    let now = request.now;
+    let date = format!("{:04}-{:02}-{:02}", now.year, now.month, now.day);
+    let time = format!("{:02}:{:02}", now.hour, now.minute);
+    let mut source = match pkm_daily::render_template(&request.template, &date, &time, &title) {
+        Ok(source) => source,
+        Err(error) => {
+            return (
+                status::NOTE_ERROR,
+                serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+            );
+        }
+    };
+    if !request.body.is_empty() {
+        if !source.is_empty() && !source.ends_with('\n') {
+            source.push('\n');
+        }
+        if !source.is_empty() && !source.ends_with("\n\n") {
+            source.push('\n');
+        }
+        source.push_str(&request.body);
+        if !request.body.ends_with('\n') {
+            source.push('\n');
+        }
+    }
+    let path = if folder.is_empty() {
+        format!("{name}.md")
+    } else {
+        format!("{folder}/{name}.md")
+    };
+    (
+        status::OK,
+        serde_json::json!({"path": path, "source": source}).to_string(),
+    )
 }
 
 /// The presets a new vault can start from, with where each puts the
@@ -1167,6 +1272,19 @@ pub unsafe extern "C" fn pkm_reparse_bench(
     code
 }
 
+/// Renders one vault template into a plain note (see [`plan_note`]). On
+/// success the result is `{"path", "source"}`; otherwise `{"code", "message"}`.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_note(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = plan_note(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// Makes a typed note from a JSON request (see [`NewNoteRequest`]). On
 /// success the result is the note as JSON (`path`, `source`, `metadata`,
 /// `missing_required`); otherwise `{"code", "message"}`.
@@ -1522,6 +1640,8 @@ pub struct SearchRequest {
     notes: Vec<SearchNote>,
     query: String,
     #[serde(default)]
+    criteria: Option<SearchCriteria>,
+    #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
@@ -1544,9 +1664,17 @@ pub fn search(request: &[u8]) -> (i32, String) {
             revision: &note.revision,
         })
         .collect();
-    page_result(pkm_retrieval::search::search_notes(
+    let criteria = request.criteria.unwrap_or_default();
+    if criteria.validate().is_err() {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_search_criteria"}).to_string(),
+        );
+    }
+    page_result(pkm_retrieval::search::search_notes_criteria(
         &notes,
         &request.query,
+        &criteria,
         request.cursor.as_deref(),
         request.limit.unwrap_or(5),
     ))
@@ -1568,6 +1696,7 @@ fn page_result(result: Result<SearchPage, SearchError>) -> (i32, String) {
             serde_json::json!({"code": match error {
                 SearchError::InvalidCursor => "invalid_cursor",
                 SearchError::CursorExpired => "cursor_expired",
+                SearchError::InvalidCriteria => "invalid_search_criteria",
             }})
             .to_string(),
         ),
@@ -1592,6 +1721,8 @@ pub enum IndexNotes {
 #[serde(deny_unknown_fields)]
 pub struct IndexSearchRequest {
     query: String,
+    #[serde(default)]
+    criteria: Option<SearchCriteria>,
     #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
@@ -1651,9 +1782,17 @@ pub fn index_search(request: &[u8]) -> (i32, String) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
+    let criteria = request.criteria.unwrap_or_default();
+    if criteria.validate().is_err() {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_search_criteria"}).to_string(),
+        );
+    }
     INDEX.with(|index| {
-        page_result(index.borrow().search(
+        page_result(index.borrow().search_criteria(
             &request.query,
+            &criteria,
             request.cursor.as_deref(),
             request.limit.unwrap_or(5),
         ))
