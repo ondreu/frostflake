@@ -8,6 +8,7 @@ pub mod conventions;
 pub mod file_kind;
 pub mod merge;
 pub mod paths;
+pub mod pinned;
 pub mod portable;
 pub mod sheet;
 pub mod table;

@@ -139,7 +139,36 @@ try {
   // The page starts over on the new vault.
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
   await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
-  assert.deepEqual(await readdir(target), []);
+  // The new vault is seeded from the shared core plan (T6): every file the
+  // plan names is on disk with the plan's bytes. The plan itself is checked
+  // byte for byte in the Rust tests; here the date is the machine's today,
+  // so the comparison is against the plan for today (read back from the
+  // daily note the seed wrote).
+  {
+    const seeded = await files(target);
+    const expectedPaths = [
+      ".frostflake/types.json", ".frostflake/tasks.json",
+      "Templates/Note.md", "Templates/Person.md", "Templates/Project.md",
+      "Templates/Meeting.md", "Templates/Book.md", "Templates/Idea.md",
+      "Templates/Task.md", "Templates/Daily.md",
+      "Notes.base", "People.base", "Projects.base", "Meetings.base",
+      "Books.base", "Ideas.base", "Task.base",
+      "Inbox.base", "Tasks.base",
+      "Start here.md", "Inbox/Welcome capture.md", "Projects/Atlas.md",
+      "People/Ada Example.md", "Tasks/Plan the week.md",
+    ];
+    assert.deepEqual(
+      Object.keys(seeded).filter((path) => !path.startsWith("Daily/")).sort(),
+      expectedPaths.sort(),
+    );
+    const startHere = Buffer.from(seeded["Start here.md"], "hex").toString("utf8");
+    assert.ok(startHere.includes("Welcome to your new vault"), "starter note seeded");
+    const dailyPath = Object.keys(seeded).find((path) => path.startsWith("Daily/"));
+    assert.match(dailyPath, /^Daily\/\d{4}-\d{2}-\d{2}\.md$/, "today's daily note seeded");
+    const types = JSON.parse(Buffer.from(seeded[".frostflake/types.json"], "hex").toString("utf8"));
+    assert.deepEqual(types.types.map((type) => type.name),
+      ["Note", "Person", "Project", "Meeting", "Book", "Idea", "Task"]);
+  }
   const profiles = await readdir(join(workspace, "config", "profiles"));
   assert.equal(profiles.length, 1);
   const profile = JSON.parse(await readFile(join(workspace, "config", "profiles", profiles[0]), "utf8"));

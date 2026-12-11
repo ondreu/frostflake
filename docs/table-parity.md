@@ -39,7 +39,7 @@ same actions; alignment via delimiter colons.
 | B3 | Delete row/column | PARTIAL | Core READY (`DeleteRow`/`DeleteColumn`, last column refused). UI: remove-last only. | UI |
 | B4 | Move row/column (context menu) | PARTIAL | Core READY (`MoveRow`/`MoveColumn`). UI: nothing. | UI |
 | B5 | Sort by column (context menu) | PARTIAL | Core READY (`Sort`, stable numeric-aware, empties last). UI: nothing; also sorts by stored value parts — see §2/T3. | UI (+T3 recalc-before-sort) |
-| B6 | Column alignment (delimiter colons; set from menu in newer Obsidian) | PARTIAL | Core preserves alignment through every structural edit and copies neighbour style on insert; delimiter cells are never rewritten except insert/delete/move. No set-alignment planner or UI control. | Core small (T5) + UI |
+| B6 | Column alignment (delimiter colons; set from menu in newer Obsidian) | PARTIAL | Core READY: `SetAlignment` (T5) rewrites only the column's delimiter segment, preserving dash count/spaces; every host passes it through. UI control still missing. | UI |
 | B7 | Drag handles (row/column) | MISSING | Nothing (no drag reorder UI; core move exists). | UI (core ready) |
 | B8 | Keyboard navigation (Tab/Shift+Tab between cells; Enter/F2 edit) | PARTIAL | Inline grid: Tab steps cells, Enter/F2 edit, Esc cancels (`preview-parts.tsx`). No arrow-key grid navigation in the Markdown table (CSV `SheetView` has arrows/Home/End). Full-screen table is read-only (`aria-readonly`). | UI |
 | B9 | Select whole rows/columns; copy/paste them | MISSING | Nothing. Core has no row/column copy-paste planner. | Core (T6) + UI |
@@ -67,9 +67,9 @@ export/import, autosave with conflict choice.
 | S3 | Recalculate on open/edit; background recalc of externally edited notes | PARTIAL | `recalculateTable` host method READY on desktop/web/MCP. Nothing calls it automatically (no auto-recalc on note open, no background pass). Merges may hold stale values until recalc (documented). | UI/host (T3) |
 | S4 | References move when rows/columns inserted/deleted | READY | T1 implemented: every structural edit (`InsertRow`/`DeleteRow`/`MoveRow`/`InsertColumn`/`DeleteColumn`/`MoveColumn`/`Sort`) rewrites A1 references and ranges in all formula comments in the same patch (spreadsheet semantics; deleted targets become `#REF!`; ranges grow/shrink at their edges). `[Name]`/`[@Name]` unchanged by design. Tests: `crates/pkm-core/tests/table_refs.rs` (every op × single refs, ranges, deleted refs, moved-with-row formulas, plus a proptest against a cell-identity oracle) and the updated `references_after_insert_delete_and_move_rows`. | — |
 | S5 | Sort/filter from column header (condition + value checklist) | PARTIAL | Sort READY in core (no header UI). Filters: none for tables (grid filter = UI hide-rows; core `search_filtered` is notes, not tables). | UI (+ core filter is UI-only hide) |
-| S6 | Excel keys (arrows, Shift-extend, Ctrl+arrows jump, Ctrl+Enter fill selection, Ctrl+D fill down, fill handle series) | PARTIAL | CSV grid has arrows/Home/End/Enter/Tab/F2/Delete/type-to-edit. Markdown inline grid has Tab/Enter/F2 only. No fill-down, no fill handle, no selection model. | UI (+ core fill T2) |
+| S6 | Excel keys (arrows, Shift-extend, Ctrl+arrows jump, Ctrl+Enter fill selection, Ctrl+D fill down, fill handle series) | PARTIAL | CSV grid has arrows/Home/End/Enter/Tab/F2/Delete/type-to-edit. Markdown inline grid has Tab/Enter/F2 only. Core fill-down READY (T2: `FillDown` copies value + formula comment, A1 verbatim, `[@Name]` follows the row); no fill handle, no selection model, no grid keys. | UI |
 | S7 | Paste from Excel/Sheets/markdown, single value onto range, transpose, paste-as-text | MISSING | See B10. `InsertRow`/`InsertColumn` value lists are the natural substrate. | Core (T6) + UI |
-| S8 | Row/column insert/duplicate/delete/move by buttons or dragging row numbers/letters | PARTIAL | Core insert/delete/move READY; UI append/remove-last only (B2–B4). No duplicate op in core (compose insert+values). | UI (+ core duplicate trivial in T2) |
+| S8 | Row/column insert/duplicate/delete/move by buttons or dragging row numbers/letters | PARTIAL | Core insert/delete/move/duplicate READY (`DuplicateRow`/`DuplicateColumn`, T2); UI append/remove-last only (B2–B4), no duplicate buttons, no dragging. | UI |
 | S9 | Multi-table sheet tabs; cross-table references `Table2!B3` | MISSING | Single-table planners only; `table_ranges` lists tables but no `TableN!` reference syntax. Out of scope v1 (docs/table-formulas.md). | Core (T11, later) |
 | S10 | Totals row in one click; compute-column from expression (`[Qty]*[Unit price]`) | PARTIAL | Formulas + `[Name]`/`[@Name]` READY; one-click totals row = UI macro over `InsertRow`+`SetCell` (not built). | UI |
 | S11 | Column statistics; status-bar sum/average/count of selection | MISSING | Engine has SUM/AVERAGE/COUNT for formulas; no selection-stats UI or host call. | UI (core ready) |
@@ -131,7 +131,7 @@ cursor" restores bare formula.
 | A7 | Export to CSV | PARTIAL | See S15 (no table export call). | Core small (T6) |
 | A8 | Transpose rows/columns | MISSING | Nothing. | Core (T4) |
 | A9 | Bare `=FORMULA` cells + bake command (Simple Table Formulas) | PARTIAL | Ours requires `%% =… %%`; writing `%% =A2 %%` via `set_cell` works (tested), so "bake" = set cell to `value %% =… %%` then recalc. No bare-formula entry UX, no restore-bare-formula command. | UI (formula bar, T3) |
-| A10 | Alignment commands (left/center/right) | PARTIAL | See B6. | Core (T5) + UI |
+| A10 | Alignment commands (left/center/right) | PARTIAL | Core READY (`SetAlignment`, T5); UI commands missing. | UI |
 
 ## 4. Plugin bugs as our tests
 
@@ -234,9 +234,9 @@ the real planners/recalculator (not committed).
 4. **Bare-pipe formula strings split silently** (above). The syntax
    tree could flag a table whose row has more cells than the header
    (T10 warning), but GFM-wise the file is simply a wider table.
-5. **No paste, fill, duplicate, transpose, multi-sort, set-alignment
-   planners** — each is a small `TableEdit` variant + golden tests
-   (T2/T4/T5/T6).
+5. **No paste, transpose, or multi-sort planners** — each is a small
+   `TableEdit` variant + golden tests (T4/T6). Fill-down, duplicate
+   row/column, and set-alignment are DONE (T2/T5).
 6. **Formula surface gaps vs MS:** IFERROR, MEDIAN, PRODUCT,
    SUMIF(S)/COUNTIF(S)/AVERAGEIF(S) with wildcards, ROUNDDOWN/
    FLOOR/CEILING, more text functions, dates/durations (T7–T9).
@@ -269,17 +269,33 @@ values after random edit sequences against the hand-built model;
 `references_after_insert_delete_and_move_rows` (table_parity.rs)
 updated to the new semantics.
 
-### T2. Fill down / duplicate row / duplicate column (core)
+### T2. Fill down / duplicate row / duplicate column (core) — DONE
 
-`TableEdit::FillDown { column, from_row, to_row }` (copy value part
-and formula comment per docs semantics — decide: relative A1 refs
-copy verbatim, `[@Name]` follows), `DuplicateRow`,
-`DuplicateColumn` as insert-with-copied-values variants. Files:
-`crates/pkm-core/src/table.rs`, host JSON pass-throughs
-(`pkm-web`, desktop `plan_table_edit`, MCP `edit_table` op enum),
-`packages/ui/src/host.ts` `TableEdit` type. Tests: fill-down over
-formulas referencing `[@Col]` and A1; duplicate of header-adjacent
-rows; ragged/empty ranges refuse cleanly.
+Implemented on `iris/table-t2-t5`: `TableEdit::FillDown`,
+`TableEdit::DuplicateRow`, and `TableEdit::DuplicateColumn` in
+`crates/pkm-core/src/table.rs` (`plan_table_edit`), passed through
+every host unchanged in shape: `crates/pkm-web` `pkm_table_edit`
+(flattened core enum), desktop `plan_table_edit` (request JSON),
+MCP `edit_table` op enum (`crates/pkm-mcp/src/main.rs`, with schema
+words pinned by its tests and a live smoke in
+`scripts/smoke_mcp.py`), and the `TableEdit` type in
+`packages/ui/src/host.ts`. Semantics (docs/table-formulas.md,
+"Fill down, duplicate, and set alignment"): fill down copies the
+source cell's value part and trailing formula comment verbatim —
+relative A1 references copy character for character (no rewriting),
+`[@Name]` follows each filled row; duplicate row/column insert a
+copy right below/to the right whose cells are the original's
+verbatim, with the surviving cells' references rewritten by the T1
+insert pass in the same patch; a duplicated column's header gains
+the next free numeric suffix (`" 2"`, `" 3"`, …) so `[Name]` keeps
+reading the original. Tests:
+`crates/pkm-core/tests/table_fill.rs` (30 tests: fill-down over
+`[@Col]` and A1 formulas, value-part carry, empty/ragged targets,
+padding and CRLF byte-preservation, duplicate of header-adjacent
+and last rows, duplicate-column header suffixing and delimiter
+copy, typed-error refusals, idempotent recalc) plus the MCP unit
+and smoke coverage above. The grid UI wiring (S6/S8) remains UI work
+over this READY core.
 
 ### T3. Recalculate-before-sort + auto-recalc host policy (host/UI contract)
 
@@ -303,14 +319,20 @@ Files: `crates/pkm-core/src/table.rs` (`sort_key`, JSON enum),
 MCP/desktop/web pass-through types. Tests: md #23/#39 repro tables;
 multi-key stability; existing golden sorts unchanged for plain text.
 
-### T5. Set column alignment (core)
+### T5. Set column alignment (core) — DONE
 
-`TableEdit::SetAlignment { column, alignment: left|center|right|none }`
-rewrites only that delimiter segment (`---`, `:--`, `:-:`, `--:`)
-preserving its dash count/spaces style. Files: `table.rs`
-(`delimiter_segment` inverse), hosts pass-through. Tests: all four
-alignments × tight/spaced delimiters; byte-preservation elsewhere;
-insert-column neighbour copy unchanged.
+Implemented on `iris/table-t2-t5`: `TableEdit::SetAlignment {
+column, alignment }` with `ColumnAlignment` (`left`, `center`,
+`right`, `none`) in `crates/pkm-core/src/table.rs`; only that
+column's delimiter segment is rewritten, preserving its dash count
+and spacing style (tight stays tight, padded stays padded), and
+setting the alignment a column already has is a no-op patch. Same
+host pass-throughs as T2. Tests in
+`crates/pkm-core/tests/table_fill.rs`: all four alignments × tight
+and spaced delimiters, byte-preservation elsewhere (LF and CRLF),
+no-op when already aligned, typed refusal out of range, and
+insert-column neighbour copy unchanged (it copies the segment now
+written).
 
 ### T6. Paste planner + table export render (core)
 

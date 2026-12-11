@@ -40,6 +40,8 @@ pub mod status {
     pub const OBJECT_ERROR: i32 = 10;
     /// A config path was not under `.frostflake/`.
     pub const INVALID_CONFIG_PATH: i32 = 11;
+    /// A pinned-note call was refused (result: `{"code", "message"}`).
+    pub const PINNED_ERROR: i32 = 14;
     /// The comment edit was refused (result: `{"error", "message"}`).
     pub const COMMENT_ERROR: i32 = 12;
 }
@@ -2727,6 +2729,52 @@ pub unsafe extern "C" fn pkm_detect_conventions(ptr: *const u8, len: usize) -> i
     code
 }
 
+/// The files a new vault starts with, as JSON `[{"path", "bytes"}]` with
+/// the bytes as UTF-8 text: the same plan `Vault::seed` writes on native
+/// hosts, for the injected `today` (`YYYY-MM-DD`). The web host writes each
+/// file through its store and nothing else; a non-empty store is refused by
+/// the host before it writes (the native check lives in `Vault::seed`).
+pub fn seed_plan(request: &[u8]) -> (i32, String) {
+    let request: serde_json::Value = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
+            );
+        }
+    };
+    let Some(today) = request.get("today").and_then(serde_json::Value::as_str) else {
+        return (
+            status::INVALID_REQUEST,
+            r#"{"code":"invalid_request","message":"today (YYYY-MM-DD) is required"}"#.to_owned(),
+        );
+    };
+    let files: Vec<serde_json::Value> = pkm_objects::seed::seed_plan(today)
+        .iter()
+        .map(|file| {
+            serde_json::json!({
+                "path": file.path,
+                "source": String::from_utf8_lossy(&file.bytes),
+            })
+        })
+        .collect();
+    (status::OK, serde_json::json!({"files": files}).to_string())
+}
+
+/// [`seed_plan`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_seed_plan(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = seed_plan(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// [`create_object`] over the WebAssembly ABI.
 ///
 /// # Safety
@@ -2735,6 +2783,71 @@ pub unsafe extern "C" fn pkm_detect_conventions(ptr: *const u8, len: usize) -> i
 pub unsafe extern "C" fn pkm_create_object(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = create_object(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// One pin operation over the ABI: `{"json": text|null, "op": "pin"|"unpin"|"move", "path": ..., "position": ...}`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PinnedRequest {
+    #[serde(default)]
+    json: Option<String>,
+    op: String,
+    path: String,
+    #[serde(default)]
+    position: Option<usize>,
+}
+
+fn pinned_error(error: pkm_core::pinned::PinError) -> (i32, String) {
+    (
+        status::PINNED_ERROR,
+        serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+    )
+}
+
+/// Plans one pin operation (`pkm_core::pinned::plan`): the new pin file
+/// text, or null when nothing changes. Result `{"text"}` or
+/// `{"code", "message"}`.
+pub fn pinned_plan(request: &[u8]) -> (i32, String) {
+    let request = match serde_json::from_slice::<PinnedRequest>(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
+    };
+    let operation = match request.op.as_str() {
+        "pin" => pkm_core::pinned::PinOp::Pin(&request.path, request.position),
+        "unpin" => pkm_core::pinned::PinOp::Unpin(&request.path),
+        "move" => {
+            let Some(to_index) = request.position else {
+                return (
+                    status::INVALID_REQUEST,
+                    r#"{"code":"invalid_request","message":"a move needs a position"}"#.to_owned(),
+                );
+            };
+            pkm_core::pinned::PinOp::Move(&request.path, to_index)
+        }
+        _ => {
+            return (
+                status::INVALID_REQUEST,
+                r#"{"code":"invalid_request","message":"op must be pin, unpin, or move"}"#
+                    .to_owned(),
+            );
+        }
+    };
+    match pkm_core::pinned::plan(request.json.as_deref(), operation) {
+        Ok(text) => (status::OK, serde_json::json!({"text": text}).to_string()),
+        Err(error) => pinned_error(error),
+    }
+}
+
+/// [`pinned_plan`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_pinned_plan(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = pinned_plan(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
@@ -2800,6 +2913,28 @@ mod object_tests {
         assert_eq!(json(&(code, output))["code"], "invalid_json");
 
         let (code, _) = object_types(b"not json");
+        assert_eq!(code, status::INVALID_REQUEST);
+    }
+
+    #[test]
+    fn seed_plan_export_returns_the_native_plan_byte_for_byte() {
+        let request = br#"{"today": "2026-12-11"}"#;
+        let (code, output) = seed_plan(request);
+        assert_eq!(code, status::OK, "{output}");
+        let value = json(&(code, output));
+        let files = value["files"].as_array().unwrap();
+        let native = pkm_vault_fs::seed_plan("2026-12-11");
+        assert_eq!(files.len(), native.len());
+        for (planned, expected) in files.iter().zip(&native) {
+            assert_eq!(planned["path"], expected.path);
+            assert_eq!(
+                planned["source"].as_str().unwrap().as_bytes(),
+                expected.bytes.as_slice(),
+                "{}",
+                expected.path
+            );
+        }
+        let (code, _) = seed_plan(br#"{}"#);
         assert_eq!(code, status::INVALID_REQUEST);
     }
 

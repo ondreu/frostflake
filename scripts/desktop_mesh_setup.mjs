@@ -107,6 +107,12 @@ async function files(directory) {
   return result;
 }
 
+/** Whether two `files()` maps hold the same paths with the same bytes. */
+function sameFiles(a, b) {
+  const keys = Object.keys(a).sort();
+  return keys.join("\n") === Object.keys(b).sort().join("\n") && keys.every((key) => a[key] === b[key]);
+}
+
 /** Every byte of every file under `directory`, as text, for secret checks. */
 async function allText(directory) {
   let text = "";
@@ -214,7 +220,7 @@ try {
   let window = await launch(desktopConfig, places);
   await createVault(window, "Notes");
   const vault = join(places, "Notes");
-  await mkdir(join(vault, "Projects"));
+  await mkdir(join(vault, "Projects"), { recursive: true }); // a new vault is seeded with Projects/
   await writeFile(join(vault, "Projects", "Pump.md"), "# Pump\r\n\r\nCheck the seals.\r\n");
   await writeFile(join(vault, "Inbox.md"), "\uFEFF- [ ] Call the plumber\n");
   const words = await beginGroup(window, "Desktop");
@@ -275,7 +281,12 @@ try {
   const laptopKey = joining.lines.find((line) => line.startsWith("joined; this device is ")).slice(-64);
   assert.equal(shown, laptopKey.slice(0, 16).match(/.{4}/g).join(" "));
   assert.deepEqual(await files(laptop.vault), await files(vault));
-  assert.deepEqual(Object.keys(await files(laptop.vault)).sort(), ["Inbox.md", "Projects/Pump.md"]);
+  // A new vault starts seeded (Start here, templates, ...); the two notes
+  // written above must be among the files that reached the laptop.
+  const laptopFiles = Object.keys(await files(laptop.vault));
+  for (const path of ["Inbox.md", "Projects/Pump.md", "Start here.md"]) {
+    assert.ok(laptopFiles.includes(path), `${path} reached the laptop: ${laptopFiles.join(", ")}`);
+  }
   await window.until("return document.querySelector(\"section[aria-label='Add a device'] [role=status]\")?.textContent === 'Laptop was added. It now syncs with your devices.'");
   await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Laptop')");
   await window.click(await window.button("Done"));
@@ -322,7 +333,9 @@ try {
   await window.click(await window.button("Join"));
   assert.equal(await pairing.exited, 0, pairing.errors());
   await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Phone (this device)')");
-  await waitFor(async () => Object.keys(await files(joined)).length === 3, "the laptop's notes in the joined vault");
+  // Both vaults start seeded; the join is done once the joined vault holds
+  // exactly the laptop's files, byte for byte.
+  await waitFor(async () => sameFiles(await files(joined), await files(laptop.vault)), "the laptop's notes in the joined vault");
   assert.deepEqual(await files(joined), await files(laptop.vault));
 
   // 5. Saving the kit to a file instead of typing words.

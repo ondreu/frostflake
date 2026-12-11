@@ -52,7 +52,10 @@ type CrossSpec = {
 };
 
 /** A node whose text the editor changed and the note has not yet got. */
-type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[] };
+type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[];
+  /** Extra pending entries merged into this capture (same anchor, WEB-02). */
+  extraEntries?: Entry[];
+};
 
 /** The note the entries describe: the editor's base. */
 type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
@@ -493,9 +496,13 @@ class NoteController {
   /** The slash card, open while the caret holds a "/query". */
   menu: MenuState | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Promises of saves queued or running right now; a flush joins them. */
+  private saveInFlight: Promise<unknown> | null = null;
   private timer: number | undefined;
   private generation = 0;
   private rejectedNotice = false;
+  /** True while Escape's own blur (after its flush) is in flight. */
+  private blurredByEscape = false;
   /** Undo/redo of saved edits (slice 5); see history.ts. Forgetten on a note switch. */
   readonly history = new UndoStack();
   /** True while an IME composition is open; no save runs until it ends. */
@@ -521,6 +528,9 @@ class NoteController {
           pointerdown: () => { this.rejectedNotice = false; return false; },
           keyup: () => { this.rejectedNotice = false; return false; },
           click: (_view, event) => {
+            // Click below the last block: caret in a new empty paragraph at
+            // the end (pending, saved when typed), per COMPONENTS.md.
+            if (this.clickBelowLast(event)) return true;
             // #14: a web link opens outside the app; other schemes are refused.
             if (!(event.target instanceof Element)) return false;
             const anchor = event.target.closest("a[href]");
@@ -546,7 +556,10 @@ class NoteController {
         // before its click handler picks the item.
         const next = event.relatedTarget;
         if (!(next instanceof Element) || !next.closest(".slash-menu")) this.closeMenu();
-        void this.flush({ group: true });
+        // Escape blurs only after its flush settles; a blur flush here would
+        // queue a second save that re-captures the still-unsaved pending
+        // node and reports it lost (WEB-02). The queued save covers this blur.
+        if (!this.blurredByEscape) void this.flush({ group: true });
       },
     });
   }
@@ -1065,7 +1078,13 @@ class NoteController {
     });
   }
 
-  /** Dirty text and code nodes, and non-empty pending nodes, with their current text. */
+  /**
+   * Dirty text and code nodes, and non-empty pending nodes, with their
+   * current text. Consecutive pending nodes that share one anchor (Enter
+   * at the end of a pending paragraph creates the next one after the same
+   * unit) are ONE pending block: their texts join with newlines into a
+   * single append, never two inserts at the same byte (WEB-02).
+   */
   private capture(): Captured[] {
     const out: Captured[] = [];
     this.editor.state.doc.forEach((node, _offset, index) => {
@@ -1073,7 +1092,18 @@ class NoteController {
       if (!entry) return;
       if (entry.kind === "pending") {
         const { text, marks } = textAndMarks(node);
-        if (text.length > 0) out.push({ entry, text, marks, planned: [] });
+        if (text.length === 0) return;
+        const prev = out[out.length - 1];
+        const sameAnchor = prev && prev.entry.kind === "pending"
+          && (prev.entry.after?.hash ?? "") === (entry.after?.hash ?? "")
+          && (prev.entry.after?.start ?? -1) === (entry.after?.start ?? -1);
+        if (sameAnchor) {
+          prev.text += "\n" + text;
+          prev.marks = [...prev.marks, ...(prev.marks.length ? [prev.marks[prev.marks.length - 1]] : []), ...marks];
+          (prev.extraEntries ??= []).push(entry);
+        } else {
+          out.push({ entry, text, marks, planned: [] });
+        }
         return;
       }
       if (entry.kind !== "text" && entry.kind !== "code") return;
@@ -1242,6 +1272,7 @@ class NoteController {
     if (tr.docChanged || tr.selectionSet) {
       editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
     }
+    this.ensureEmptyCaret();
     this.env.changed();
     this.paintHighlight();
   }
@@ -1315,7 +1346,19 @@ class NoteController {
       return Promise.resolve(undefined);
     }
     window.clearTimeout(this.timer);
-    return this.enqueue(() => this.save(options));
+    // A save that is already queued or running covers this flush: queueing a
+    // second one re-captures the same unsaved nodes against the pre-save
+    // base and then discards them as lost (WEB-02, the Escape+blur race).
+    if (this.saveInFlight) return this.saveInFlight;
+    const run = this.enqueue(async () => {
+      try {
+        await this.save(options);
+      } finally {
+        if (this.saveInFlight === run) this.saveInFlight = null;
+      }
+    });
+    this.saveInFlight = run;
+    return run;
   }
 
   private scheduleSave(): void {
@@ -1327,14 +1370,6 @@ class NoteController {
       }
       void this.flush({ group: true });
     }, SAVE_AFTER_MS);
-  }
-
-  /** The pending node's text right now, not the text captured when the save began. */
-  private pendingText(entry: Entry): string {
-    const index = this.entries.indexOf(entry);
-    if (index < 0) return "";
-    const node = this.editor.state.doc.child(index);
-    return node && node.type.name === "textUnit" ? textAndMarks(node).text : "";
   }
 
   /** Saves the open edits as one write of byte patches; see the save contract in plan.md. */
@@ -1428,11 +1463,18 @@ class NoteController {
       if (entry.kind === "pending") {
         const anchor = entry.after ? findUnit(next, entry.after.hash, entry.after.start) : null;
         const minByte = anchor ? anchor.end : entry.after ? entry.after.end : 0;
-        const current = this.pendingText(entry) || c.text;
-        const match = matchSavedPending(bytesNow, next, c.text, current, minByte);
+        // The merged capture spans several pending paragraphs joined by
+        // newlines; the live head alone is only its first line. Match the
+        // written (merged) text in the saved bytes, not the live head.
+        const match = matchSavedPending(bytesNow, next, c.text, c.text, minByte);
         if (match) {
+          for (const extra of c.extraEntries ?? []) discard.add(extra);
           entry.kind = "text";
-          entry.unit = match.unit;
+          // A pending paragraph typed as a list item plus its Enter
+          // continuation saved as two units; the synthetic map spans both,
+          // so keep the first unit as the entry's unit and let trackSpan
+          // (in sync) absorb the continuation instead of rebuilding it.
+          entry.unit = "units" in match ? match.units[0] : match.unit;
           entry.map = match.map;
           entry.baseText = match.baseText;
           entry.baseMarks = match.map.marks;
@@ -1672,7 +1714,100 @@ class NoteController {
     this.env.changed();
   }
 
-  /** The "Add text" button: a pending paragraph at the end, focused. */
+  /**
+   * A click below the last block: caret in a new empty paragraph at the end.
+   * ProseMirror's own click handling runs first and places the caret in the
+   * last node for clicks inside the editor box; this catches clicks in the
+   * preview area below every node (the .preview padding and the strip under
+   * the editor), where handleClick does not fire at all.
+   */
+  private clickBelowLast(event: MouseEvent): boolean {
+    if (!this.env.canWrite) return false;
+    // handleClick only fires for clicks inside the editor box; a click there
+    // below the last node means "caret at the end".
+    const last = this.editor.view.dom.lastElementChild;
+    if (!last) return false;
+    if (event.clientY <= last.getBoundingClientRect().bottom + 2) return false;
+    return this.placeCaretAtEnd();
+  }
+
+  /** Caret in a new empty paragraph at the end (pending, saved when typed). */
+  private placeCaretAtEnd(): boolean {
+    if (this.hasPending()) {
+      queueMicrotask(() => this.focusPendingCaret());
+      return true;
+    }
+    const last = this.entries[this.entries.length - 1];
+    this.insertPendingAt(this.entries.length, last?.unit ?? last?.after ?? null);
+    queueMicrotask(() => this.focusPendingCaret());
+    return true;
+  }
+
+  /**
+   * Focuses the editor content DOM and puts the caret in the pending node.
+   * editor.commands.focus() must not be used here: Tiptap resolves a numeric
+   * position argument against the selection it captured when the command
+   * chain was built, which predates the pending node just inserted.
+   */
+  private focusEditorDom(): void {
+    this.focusPendingCaret();
+  }
+
+  /**
+   * Clicks below the last block (React pointerdown on the preview shell).
+   * A click below the last node lands on the .ProseMirror element itself or
+   * its padding, so targets inside the editor are NOT excluded here; only
+   * clicks on buttons, links, task boxes or the lost banner keep their own
+   * behaviour. The pending node is inserted synchronously, but the focus
+   * and caret placement run in a microtask, after ProseMirror's own
+   * pointerdown bookkeeping has finished.
+   */
+  clickBelow(event: { clientY: number; target: EventTarget | null }): void {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest("button, a[href], input, [role=button], .banner")) return;
+    const last = this.editor.view.dom.lastElementChild;
+    if (!last) return;
+    if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
+    if (!this.env.canWrite) return;
+    if (this.hasPending()) {
+      queueMicrotask(() => this.focusPendingCaret());
+      return;
+    }
+    const lastEntry = this.entries[this.entries.length - 1];
+    this.insertPendingAt(this.entries.length, lastEntry?.unit ?? lastEntry?.after ?? null);
+    queueMicrotask(() => this.focusPendingCaret());
+  }
+
+  /** Puts the caret in the pending node and focuses the editor view. */
+  private focusPendingCaret(): void {
+    const index = this.entries.findIndex((entry) => entry.kind === "pending");
+    if (index < 0) return;
+    const pos = offsetOf(this.editor.state.doc, index) + 1;
+    // editor.commands.focus(pos) focuses and places the caret atomically;
+    // a manual setSelection-then-focus loses the selection when the view
+    // regains focus (ProseMirror restores its own last selection).
+    this.editor.commands.focus(pos);
+  }
+
+  /** An empty document is one empty paragraph with the caret in it. */
+  private ensureEmptyCaret(): void {
+    if (!this.env.canWrite || this.hasPending()) return;
+    const onlyBlank = this.entries.every((entry) => entry.unit?.kind === "blank" || entry.unit?.kind === "bom");
+    if (this.entries.length > 0 && !onlyBlank) return;
+    // entries holds only hidden units here (an empty note parses to blanks);
+    // clear them so the pending node is the document's only child. Focus is
+    // deferred: this runs inside sync(), and focusing mid-sync races the
+    // selection sync() itself is applying.
+    this.entries = [];
+    this.insertPendingAt(0, null);
+    queueMicrotask(() => this.focusPendingCaret());
+    requestAnimationFrame(() => {
+      if (!this.editor.view.hasFocus()) this.focusPendingCaret();
+    });
+  }
+
+  /** Kept for tests that drive the pending path directly. */
   addAtEnd(): void {
     if (!this.env.canWrite || this.hasPending()) return;
     const last = this.entries[this.entries.length - 1];
@@ -1903,8 +2038,14 @@ class NoteController {
   }
 
   escape(): boolean {
-    void this.flush({ group: true });
-    this.editor.view.dom.blur();
+    // Flush first, blur only after the save settles: blurring synchronously
+    // fires onBlur, which flushes again while the first save is queued, and
+    // the second save re-captures the still-unsaved pending node.
+    void this.flush({ group: true }).finally(() => {
+      this.blurredByEscape = true;
+      this.editor.view.dom.blur();
+      queueMicrotask(() => { this.blurredByEscape = false; });
+    });
     return true;
   }
 
@@ -2106,7 +2247,16 @@ export default function RichEditor(props: PreviewProps) {
 
   const env: Env = {
     host, canWrite, onNote, onStatus, onRecovery, onFilesImported,
-    lost: (text) => setLost((previous) => (previous ? `${previous}\n\n${text}` : text)),
+    lost: (text) => setLost((previous) => {
+      // Never re-report text the banner already holds, and never report a
+      // repeat of a save that already reported it (the pending rebase used
+      // to re-report the same text on every save cycle).
+      if (!previous) return text;
+      if (previous.split("\n\n").includes(text)) return previous;
+      const kept = previous.split("\n\n").filter((part) => !text.split("\n\n").includes(part));
+      const joined = [...kept, text].join("\n\n");
+      return joined === previous ? previous : joined;
+    }),
     changed: () => setVersion((value) => value + 1),
   };
   const [controller] = useState(() => new NoteController(env));
@@ -2213,7 +2363,7 @@ export default function RichEditor(props: PreviewProps) {
     && !controller.hasPending();
 
   return (
-    <div className="preview" ref={root}>
+    <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}>
       {lost !== null && (
         <div className="banner" role="alert">
           <p>Your text was not saved:</p>
@@ -2243,12 +2393,7 @@ export default function RichEditor(props: PreviewProps) {
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />
       )}
-      {empty && <p className="instruction">This note is empty.</p>}
-      {canWrite && base !== null && !controller.hasPending() && (
-        <button type="button" className="secondary add-text" onClick={() => controller.addAtEnd()}>
-          Add text
-        </button>
-      )}
+      {empty && !canWrite && <p className="instruction">This note is empty.</p>}
     </div>
   );
 }

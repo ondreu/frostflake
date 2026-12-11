@@ -480,6 +480,41 @@ enum EditTableOp {
         #[serde(default)]
         direction: pkm_core::table::SortDirection,
     },
+    /// Copy the cell at (`from_row`, `column`) into every body row
+    /// down to `to_row` (1-based): its value part and its trailing
+    /// formula comment. A relative A1 reference copies verbatim;
+    /// `[@Name]` follows each filled row.
+    FillDown {
+        /// Column to copy, from 0.
+        column: usize,
+        /// Body row holding the source cell, from 1.
+        from_row: usize,
+        /// Last body row the value is copied into, from `from_row`.
+        to_row: usize,
+    },
+    /// Insert a copy of body row `row` (1-based) right below it,
+    /// formula comments included; references of the surviving cells
+    /// are rewritten like an insert, the copy keeps the original's
+    /// formula text.
+    DuplicateRow {
+        /// Body row to duplicate, from 1.
+        row: usize,
+    },
+    /// Insert a copy of `column` (0-based) right of it: header (with
+    /// the next free numeric suffix appended), body cells, and the
+    /// delimiter segment copy; references rewrite like an insert.
+    DuplicateColumn {
+        /// Column to duplicate, from 0.
+        column: usize,
+    },
+    /// Set the alignment of `column` (0-based) by rewriting only its
+    /// delimiter segment (dash count and spacing stay).
+    SetAlignment {
+        /// Column whose delimiter segment is rewritten, from 0.
+        column: usize,
+        /// "left", "center", "right", or "none".
+        alignment: pkm_core::table::ColumnAlignment,
+    },
 }
 
 impl From<EditTableOp> for pkm_core::table::TableEdit {
@@ -501,6 +536,20 @@ impl From<EditTableOp> for pkm_core::table::TableEdit {
             EditTableOp::DeleteColumn { column } => Self::DeleteColumn { column },
             EditTableOp::MoveColumn { from, to } => Self::MoveColumn { from, to },
             EditTableOp::Sort { column, direction } => Self::Sort { column, direction },
+            EditTableOp::FillDown {
+                column,
+                from_row,
+                to_row,
+            } => Self::FillDown {
+                column,
+                from_row,
+                to_row,
+            },
+            EditTableOp::DuplicateRow { row } => Self::DuplicateRow { row },
+            EditTableOp::DuplicateColumn { column } => Self::DuplicateColumn { column },
+            EditTableOp::SetAlignment { column, alignment } => {
+                Self::SetAlignment { column, alignment }
+            }
         }
     }
 }
@@ -603,6 +652,32 @@ struct DeleteNote {
     /// outcome; a different delete needs a new ID.
     batch_id: Option<String>,
     /// Why you delete, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PinNote {
+    /// Path to an existing note relative to the vault root.
+    path: String,
+    /// Where in the pin list to pin: 0-based position; omitted appends.
+    position: Option<usize>,
+    /// The pin file's revision from list_pinned. Omit to pin against the
+    /// current file (a changed file between the list and the pin is still
+    /// checked under the save lock); give it to refuse a stale pin list.
+    expected_revision: Option<String>,
+    /// Why you pin, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct UnpinNote {
+    /// Path of the pinned note relative to the vault root.
+    path: String,
+    /// The pin file's revision from list_pinned, as for pin_note.
+    expected_revision: Option<String>,
+    /// Why you unpin, recorded in the audit log: one line of at most 200
     /// characters, without note text.
     reason: Option<String>,
 }
@@ -1033,6 +1108,8 @@ impl Server {
             tool_router.remove_route("edit_canvas_card");
             tool_router.remove_route("change_canvas");
             tool_router.remove_route("edit_mermaid");
+            tool_router.remove_route("pin_note");
+            tool_router.remove_route("unpin_note");
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
@@ -2532,7 +2609,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), and sort (column, direction ascending or descending, stable, numeric-aware, empty cells last). Only the table's own lines change: padding, the alignment (delimiter) row, line endings (LF or CRLF), and every byte outside the table stay, and a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves; references inside formulas are not rewritten, so recalculate_table re-evaluates them afterwards. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
+        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), sort (column, direction ascending or descending, stable, numeric-aware, empty cells last), fill_down (column, from_row, to_row; copies the source cell's value and formula comment into the rows below, relative A1 references verbatim, [@Name] follows the row), duplicate_row (row from 1, copy inserted below with references rewritten like an insert), duplicate_column (column from 0, copy inserted right with a uniquely suffixed header), and set_alignment (column, alignment left, center, right, or none; rewrites only that delimiter segment). Only the table's own lines change: padding, line endings (LF or CRLF), and every byte outside the table stay; a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves, and structural edits (insert, delete, move, sort, duplicate) rewrite A1 references in the same patch so each keeps pointing at the same cell, while fill_down copies them verbatim. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -2677,6 +2754,118 @@ impl Server {
             .await
             .map_err(|_| ErrorData::internal_error("Tag tree task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "List the vault's pinned notes, in order, from `.frostflake/pinned.json` (the sidebar pin list, which syncs with the vault). Each entry is a path and missing (true when the note is gone or outside this client's read scope; a missing entry is reported, never dropped). The result also gives the pin file's revision, which pin_note and unpin_note accept as expected_revision. A missing pin file lists none. A malformed pin file is an error (invalid_pinned) and is never rewritten.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_pinned(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.list_pinned())
+            .await
+            .map_err(|_| ErrorData::internal_error("Pinned list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Pin one note in the sidebar pin list (`.frostflake/pinned.json`), at position (0-based; omitted appends). The note must exist (not_found otherwise); a duplicate is already_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards (pinned entries with missing flags, and the new revision). Moving or renaming a pinned note rewrites its entry, and deleting it removes it, both through the batch path. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn pin_note(
+        &self,
+        Parameters(input): Parameters<PinNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        // Resolve the caller's expected revision to the current one when
+        // omitted, so the vault's revision check still applies under its
+        // save lock (a concurrent change since this read conflicts).
+        let result = tokio::task::spawn_blocking(move || {
+            let expected = match input.expected_revision.as_deref() {
+                Some(revision) => {
+                    let current = vault.list_pinned()?.revision;
+                    if revision != current {
+                        return Err(pkm_vault_fs::VaultError::Edit(
+                            pkm_core::EditError::StaleRevision {
+                                actual: current.parse().map_err(|_| {
+                                    pkm_vault_fs::VaultError::Io(io::Error::other(
+                                        "pin file revision is not a revision",
+                                    ))
+                                })?,
+                            },
+                        ));
+                    }
+                    Some(current)
+                }
+                None => Some(vault.list_pinned()?.revision),
+            };
+            vault.pin_note(
+                &input.path,
+                input.position,
+                expected.as_deref(),
+                input.reason.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Pin task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Remove one note from the sidebar pin list (`.frostflake/pinned.json`). A path that is not pinned is not_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn unpin_note(
+        &self,
+        Parameters(input): Parameters<UnpinNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let expected = match input.expected_revision.as_deref() {
+                Some(revision) => {
+                    let current = vault.list_pinned()?.revision;
+                    if revision != current {
+                        return Err(pkm_vault_fs::VaultError::Edit(
+                            pkm_core::EditError::StaleRevision {
+                                actual: current.parse().map_err(|_| {
+                                    pkm_vault_fs::VaultError::Io(io::Error::other(
+                                        "pin file revision is not a revision",
+                                    ))
+                                })?,
+                            },
+                        ));
+                    }
+                    Some(current)
+                }
+                None => Some(vault.list_pinned()?.revision),
+            };
+            vault.unpin_note(&input.path, expected.as_deref(), input.reason.as_deref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Unpin task failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(
@@ -4648,6 +4837,10 @@ mod tests {
             "insert_row",
             "move_column",
             "sort",
+            "fill_down",
+            "duplicate_row",
+            "duplicate_column",
+            "set_alignment",
             "dry_run",
             "--allow-write",
             "conflict",
@@ -4659,7 +4852,17 @@ mod tests {
         assert_eq!(annotations.destructive_hint, Some(false));
         assert_eq!(annotations.open_world_hint, Some(false));
         let schema = serde_json::to_string(&tool.input_schema).unwrap();
-        for word in ["insert_row", "delete_column", "move_row", "ascending"] {
+        for word in [
+            "insert_row",
+            "delete_column",
+            "move_row",
+            "ascending",
+            "fill_down",
+            "duplicate_row",
+            "duplicate_column",
+            "set_alignment",
+            "center",
+        ] {
             assert!(schema.contains(word), "{word}: {schema}");
         }
     }
@@ -4778,6 +4981,22 @@ mod tests {
             ),
             (
                 json!({"op": "delete_column", "column": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "fill_down", "column": 0, "from_row": 2, "to_row": 1, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "duplicate_row", "row": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "duplicate_column", "column": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "set_alignment", "column": 9, "alignment": "center", "table_index": 0}),
                 "out_of_range",
             ),
         ] {

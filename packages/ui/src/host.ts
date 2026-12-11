@@ -233,7 +233,11 @@ export type TableEdit =
   | { op: "insert_column"; column: number; header?: string; values?: string[] }
   | { op: "delete_column"; column: number }
   | { op: "move_column"; from: number; to: number }
-  | { op: "sort"; column: number; direction?: "ascending" | "descending" };
+  | { op: "sort"; column: number; direction?: "ascending" | "descending" }
+  | { op: "fill_down"; column: number; from_row: number; to_row: number }
+  | { op: "duplicate_row"; row: number }
+  | { op: "duplicate_column"; column: number }
+  | { op: "set_alignment"; column: number; alignment: "left" | "center" | "right" | "none" };
 
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
@@ -269,6 +273,9 @@ export type BacklinkContext = {
 export type SyntaxResult =
   | { ok: true; json: string }
   | { ok: false; error: "too_large" | "invalid_range" | "superseded" | "failed" };
+
+/** One pinned note as hosts report it: its vault path, and whether the note is gone. */
+export type PinnedEntry = { path: string; missing: boolean };
 
 /** A URL the webview can load (a blob: URL) and its release; release is idempotent. */
 export type AttachmentUrl = { url: string; release: () => void };
@@ -498,6 +505,25 @@ export interface NoteHost {
    * `read_only`.
    */
   saveObjectTypes?(source: string, revision: string | null): Promise<{ revision: string }>;
+  /**
+   * The pinned notes from `.frostflake/pinned.json`, in order, each marked
+   * missing when the note is gone. A missing file lists none. Optional: a
+   * host without pins leaves it out, and the sidebar Pinned section is
+   * hidden.
+   */
+  listPinned?(): Promise<PinnedEntry[]>;
+  /**
+   * Pins `path` (at `position`, appended by default), requiring the note to
+   * exist. Validated and written by the shared core, revision-checked like
+   * `saveObjectTypes`: a duplicate throws `already_pinned`, a missing note
+   * `not_found`, a changed pin file `{kind: "conflict"}`, and a read-only
+   * vault `read_only`. Returns the list afterwards.
+   */
+  pin?(path: string, position?: number): Promise<PinnedEntry[]>;
+  /** Unpins `path`; a path that is not pinned throws `not_pinned`. Returns the list afterwards. */
+  unpin?(path: string): Promise<PinnedEntry[]>;
+  /** Moves `path` to `toIndex` (0-based) in the pin list. Returns the list afterwards. */
+  movePinned?(path: string, toIndex: number): Promise<PinnedEntry[]>;
   /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
   graph(center: string | null, depth: number): Promise<GraphData>;
   /** Notes similar to `path`, best first, when the host has an embedding index. */

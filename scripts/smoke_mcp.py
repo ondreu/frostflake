@@ -120,10 +120,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table"}, tools
+            "similar_pairs", "edit_table", "list_pinned"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
-        # so they are the exceptions.
+        # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
                    if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note")), tools
@@ -279,6 +279,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 linking_note.unlink(missing_ok=True)
         finally:
             tags_note.unlink()
+        # Pinned notes: a missing pin file lists none read-only; the write
+        # tools are not offered without --allow-write and nothing is written.
+        pinned = (await client.tool("list_pinned", {}))["structuredContent"]
+        assert pinned["pinned"] == [], pinned
+        offered = {tool["name"] for tool in (await client.result("tools/list", {}))["tools"]}
+        assert "pin_note" not in offered and "unpin_note" not in offered, offered
+        assert not (root / ".frostflake" / "pinned.json").exists()
     assert note.read_bytes() == source.encode()
 
     async with connect(command, root, writable=True) as client:
@@ -288,7 +295,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs"}
+                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs",
+                    "list_pinned", "pin_note", "unpin_note"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task"})
@@ -303,6 +311,25 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert ("create_drawing" in listed) == batches, listed
         assert ("edit_drawing" in listed) == batches, listed
         assert "read_drawing" in listed, listed
+        # Pinned notes through the writable client: pin, list, duplicate
+        # refused, unpin, and the file bytes; a stale revision conflicts.
+        pinned_file = root / ".frostflake" / "pinned.json"
+        pinned = (await client.tool("pin_note", {"path": note.name}))["structuredContent"]
+        assert pinned["pinned"] == [{"path": note.name, "missing": False}], pinned
+        assert pinned_file.read_text() == '{\n  "pinned": [\n    "Today.md"\n  ]\n}\n'
+        listed_pinned = (await client.tool("list_pinned", {}))["structuredContent"]
+        assert listed_pinned["pinned"] == pinned["pinned"], listed_pinned
+        assert listed_pinned["revision"] == pinned["revision"], listed_pinned
+        duplicate = (await client.tool("pin_note", {"path": note.name}))["structuredContent"]
+        assert duplicate["error"] == "already_pinned", duplicate
+        print("Pinned notes step passed: pin, list, duplicate refused, unpin round-trip.")
+        unpinned = (await client.tool("unpin_note", {
+            "path": note.name, "expected_revision": listed_pinned["revision"]}))["structuredContent"]
+        assert unpinned["pinned"] == [], unpinned
+        assert pinned_file.read_text() == '{"pinned": []}\n'
+        stale = (await client.tool("unpin_note", {
+            "path": note.name, "expected_revision": listed_pinned["revision"]}))["structuredContent"]
+        assert stale["error"] == "conflict", stale
         original = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
         old_text = "Résumé text"
         start = source.encode().index(old_text.encode())
@@ -339,7 +366,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "error": "conflict", "current_revision": current["revision"]
         }, conflict
         assert note.read_bytes() == external.encode()
-        assert list(root.iterdir()) == [note]
+        # The pin step above left the (now empty) pin file behind.
+        assert {path.name for path in root.iterdir()} == {note.name, ".frostflake"}
 
         # Sheets: read as rows, change cell by cell; edit_note refuses them.
         sheet = root / "Prices.csv"
@@ -473,6 +501,45 @@ async def smoke(command, root, *, batches=False, recovery=False):
             assert recalculated["changed"] is True, recalculated
             assert tabled.read_bytes() == after_move.replace("0 %% =B3*10", "20 %% =B3*10").replace(
                 "0 %% =B2*10", "10 %% =B2*10").encode(), tabled.read_bytes()
+            # Fill down, duplicate, and set alignment (T2/T5) over MCP:
+            # fill the Total formula down (relative A1 copies verbatim),
+            # duplicate the Pump row (references rewrite like an
+            # insert), duplicate the Qty column (uniquely suffixed header),
+            # and center the Qty column's delimiter.
+            after_recalc = after_move.replace("0 %% =B3*10", "20 %% =B3*10").replace(
+                "0 %% =B2*10", "10 %% =B2*10")
+            filled = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": recalculated["revision"], "table_index": 0,
+                "op": "fill_down", "column": 2, "from_row": 1, "to_row": 2}))["structuredContent"]
+            assert filled["changed"] is True, filled
+            after_fill = after_recalc.replace("| Valve | 2 | 10 %% =B2*10 %% |",
+                                              "| Valve | 2 | 20 %% =B3*10 %% |")
+            assert tabled.read_bytes() == after_fill.encode(), tabled.read_bytes()
+            duplicated = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": filled["revision"], "table_index": 0,
+                "op": "duplicate_row", "row": 1}))["structuredContent"]
+            assert duplicated["changed"] is True, duplicated
+            after_dup = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
+                         "| Pump | 1 | 20 %% =B4*10 %% |\n| Pump | 1 | 20 %% =B4*10 %% |\n"
+                         "| Valve | 2 | 20 %% =B4*10 %% |\n")
+            assert tabled.read_bytes() == after_dup.encode(), tabled.read_bytes()
+            dup_col = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": duplicated["revision"], "table_index": 0,
+                "op": "duplicate_column", "column": 1}))["structuredContent"]
+            assert dup_col["changed"] is True, dup_col
+            aligned = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": dup_col["revision"], "table_index": 0,
+                "op": "set_alignment", "column": 1, "alignment": "center"}))["structuredContent"]
+            assert aligned["changed"] is True, aligned
+            after_align = ("# Tabled\n\n| Item | Qty | Qty 2 | Total |\n|---|:--:|--:|--:|\n"
+                           "| Pump | 1 | 1 | 20 %% =B4*10 %% |\n| Pump | 1 | 1 | 20 %% =B4*10 %% |\n"
+                           "| Valve | 2 | 2 | 20 %% =B4*10 %% |\n")
+            assert tabled.read_bytes() == after_align.encode(), tabled.read_bytes()
+            # Out-of-range requests are refused by code, not by a crash.
+            refused = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": aligned["revision"], "table_index": 0,
+                "op": "fill_down", "column": 0, "from_row": 2, "to_row": 1, "dry_run": True}))["structuredContent"]
+            assert refused.get("error") == "out_of_range", refused
         finally:
             tabled.unlink()
 

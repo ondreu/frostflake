@@ -115,6 +115,22 @@ gates run one after another on a clean tree at that commit).
 | `cargo test -p pkm-mermaid` state/class | 2026-12-11: red first (no State/Class kinds), 12 + 11 green |
 | `pkm_mermaid_web.wasm` Brotli | 2026-12-11: 119,380 (cap 120,000, opt-level z); CI web job green on `cfb02c3` |
 
+## New-vault seeding (T6/T7, merged `90fce7a`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `cargo test -p pkm-vault-fs --test seed`, `-p pkm-objects --test templates` | 2026-12-11: red first (missing functions), 5/5 and 4/4 green |
+| `desktop_welcome.mjs`, `web_welcome.mjs`, `web_spike.mjs` seeded, `desktop_mesh_setup.mjs` | 2026-12-11: pass in CI on `e319354` (all six jobs) |
+
+## WEB-02 save path and table T2/T5 (merged `096d90a`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `packages/ui` edit-map unit tests | 2026-12-11: 69 pass |
+| `web_spike.mjs` pending structures (bullet list, fence, math, ordered), click below last block | 2026-12-11: pass on OPFS and IndexedDB (CI web job, `096d90a`) |
+| `desktop_window.mjs` empty Daily note, Escape save cycles | 2026-12-11: pass (CI desktop job on rerun; first run timed out at line 512, latency x cleanup, flake) |
+| `cargo test -p pkm-core --test table_fill` | 2026-12-11: red first (67 compile errors), 30 pass |
+
 ## Heavy-job disk floors (`scripts/tests/run_heavy_floor.sh`, merged `c086dee`)
 
 | Check | Latest result |

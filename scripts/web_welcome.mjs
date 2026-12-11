@@ -88,7 +88,13 @@ try {
   await page.evaluate(() => window.pkmSpike.store.put("Inbox/Synthetic.md", new TextEncoder().encode("# Synthetic\n")));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike?.store);
-  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), ["Inbox/Synthetic.md"]);
+  // A vault created here is seeded from the shared core plan (T6): the
+  // store holds the plan's files plus the synthetic note written above.
+  const planNow = await page.evaluate(() => window.pkmSpike.core.seedPlan(
+    (() => { const d = new Date(); const pad = (v) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })()));
+  const expected = [...planNow.map((file) => file.path), "Inbox/Synthetic.md"].sort();
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);
+  assert.ok(expected.includes("Start here.md") && expected.includes(".frostflake/types.json"));
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
@@ -103,7 +109,9 @@ try {
   await page.waitForFunction(() => window.pkmSpike?.store);
   const second = openedId();
   assert.notEqual(second, first);
-  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
+  // The second vault is seeded from the same plan, not empty.
+  const secondPaths = (await page.evaluate(() => window.pkmSpike.store.list())).sort();
+  assert.ok(secondPaths.includes("Start here.md") && secondPaths.length > 20, JSON.stringify(secondPaths));
 
   // The workspace switcher uses the registered vaults and preserves store isolation.
   const switcher = page.getByRole("button", { name: /^Switch vault (Garden|Field notes)$/ });
@@ -128,7 +136,7 @@ try {
   await recent.getByRole("button", { name: "Field notes", exact: true }).click();
   await page.waitForFunction(() => window.pkmSpike?.store);
   assert.equal(openedId(), first);
-  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), ["Inbox/Synthetic.md"]);
+  assert.ok((await page.evaluate(() => window.pkmSpike.store.list())).includes("Inbox/Synthetic.md"));
 
   // 5. An unknown vault in the address shows the list instead.
   await page.goto(`${url}?vault=${"0".repeat(32)}`);
