@@ -846,7 +846,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: renameWrapper } } },
   })).sessionId;
   const renamer = new Window(session);
-  await renamer.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+  await renamer.until("return document.querySelector('header p')?.textContent.length > 0");
   // Rename within the folder: the inbound links follow, byte-exactly.
   const renamedSnap = await renamer.invoke("read_note", { path: "Links/Target note.md" });
   assert.ok(renamedSnap.ok, JSON.stringify(renamedSnap));
@@ -903,7 +903,7 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: roWrapper } } },
   })).sessionId;
   const roWindow = new Window(session);
-  await roWindow.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+  await roWindow.until("return document.querySelector('header p')?.textContent.length > 0");
   const roSnap = await roWindow.invoke("read_note", { path: "Links/Linker.md" });
   assert.ok(roSnap.ok, JSON.stringify(roSnap));
   const roDelete = await roWindow.invoke("apply_batch", { request: {

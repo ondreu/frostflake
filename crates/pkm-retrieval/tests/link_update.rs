@@ -54,12 +54,7 @@ fn markdown_links_keep_percent_encoding_and_crlf_bytes() {
              `[[Spill kit]]` in code stays.\r\n",
         ),
     ]);
-    let plan = plan_link_updates(
-        &vault,
-        &[],
-        "Research/Spill kit.md",
-        "Archive/New kit.md",
-    );
+    let plan = plan_link_updates(&vault, &[], "Research/Spill kit.md", "Archive/New kit.md");
     assert!(plan.problems.is_empty(), "{plan:?}");
     assert_eq!(
         rewritten(&vault, &plan, "Daily/Today.md", "Daily/Today.md"),

@@ -2500,15 +2500,19 @@ async function renameDelete(kind, url) {
       "inbound links rewritten byte-exactly on move");
     assert.ok(!(await storePaths()).includes(target), "the old path is gone");
 
-    // The moved note's own relative links follow it across folders.
+    // The moved note's own relative links follow it across folders:
+    // [other](Linker.md) meant Archive/Linker.md... the fixture has no
+    // Archive/Linker.md, so use the shape the desktop suite pins: a
+    // sibling link in the old folder becomes ../<folder>/<name> after.
     const own = "Archive/Own links.md";
-    await putExternal(page, own, encode("Self [other](../Links/Linker.md) and [[Linker]].\n"));
+    await putExternal(page, "Archive/Linker.md", encode("# Archive linker\n"));
+    await putExternal(page, own, encode("Self [other](Linker.md) and [[Linker]].\n"));
     await page.evaluate(async ([from, to]) => {
       const host = window.pkmSpike.host;
       const snap = await host.readNote(from);
       return host.moveNote(from, snap.revision, to);
     }, [own, "Links/Own links.md"]);
-    assert.equal(await readText("Links/Own links.md"), "Self [other](Linker.md) and [[Linker]].\n");
+    assert.equal(await readText("Links/Own links.md"), "Self [other](../Archive/Linker.md) and [[Archive/Linker]].\n");
 
     // Rename within the folder through renameNote: same link rewriting.
     const renamed = await page.evaluate(async ([from, title]) => {
