@@ -299,8 +299,11 @@ function loadMermaid(url = `${import.meta.env.BASE_URL}pkm_mermaid.wasm`): Promi
         return [ptr, bytes.length] as const;
       });
       let status: number;
+      const args = allocations.flat();
       try {
-        status = mwasm[name](...allocations.flat());
+        status = name === "pkm_mermaid_model"
+          ? mwasm.pkm_mermaid_model(args[0], args[1], args[2], args[3])
+          : mwasm.pkm_mermaid_edit(args[0], args[1], args[2], args[3]);
       } finally {
         for (const [ptr, len] of allocations) mwasm.pkm_free(ptr, len);
       }
