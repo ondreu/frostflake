@@ -659,6 +659,22 @@ fn error_json(error: BlockPlanError) -> String {
     format!("{{\"error\":\"{}\"}}", error.as_str())
 }
 
+fn push_json_string(out: &mut String, value: &str) {
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 pub fn plan_block_json(source: &str, request: &str) -> String {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields, tag = "op", rename_all = "camelCase")]
@@ -704,12 +720,12 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
                 // Manual field writes: avoids a second serde shape for the
                 // same Step[] transaction.rs already serializes.
                 out.push_str("{\"unitHash\":");
-                out.push_str(&serde_json::to_string(&step.unit_hash).unwrap_or_default());
+                push_json_string(&mut out, &step.unit_hash);
                 out.push_str(&format!(
                     ",\"startUtf16\":{},\"endUtf16\":{},\"text\":",
                     step.start_utf16, step.end_utf16
                 ));
-                out.push_str(&serde_json::to_string(&step.text).unwrap_or_default());
+                push_json_string(&mut out, &step.text);
                 out.push('}');
             }
             out.push_str("]}");
