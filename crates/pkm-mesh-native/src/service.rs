@@ -167,7 +167,18 @@ impl MeshService {
                 if accepting.stopped() {
                     break;
                 }
-                accepting.session(stream, false);
+                // One thread per connection: a long incoming session must
+                // not block the handshakes queued behind it (that head-of-
+                // line stall, with sessions holding the state while large
+                // histories transfer, starved every dialer — bug B1).
+                // Sessions still serialize on the state lock inside
+                // `running::session`; finished handles are swept here so
+                // `stop` joins only what is live.
+                let service = Arc::clone(&accepting);
+                let handle = std::thread::spawn(move || service.session(stream, false));
+                let mut threads = lock(&accepting.threads);
+                threads.retain(|handle| !handle.is_finished());
+                threads.push(handle);
             }
         });
         lock(&service.threads).push(accept);

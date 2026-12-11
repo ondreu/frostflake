@@ -238,6 +238,29 @@ pub fn verdict(member: bool) -> Vec<u8> {
     vec![VERDICT, member as u8]
 }
 
+/// History moves in rounds of at most this many bytes of entry content
+/// (one entry always moves, so a single large attachment is one round).
+/// A drop mid-transfer then costs one round, not the whole history, and
+/// every landed round is applied and saved before the next is sent — this
+/// is what makes repeated drops converge instead of starving (bug B1).
+const MAX_HISTORY_CHUNK: usize = 4 * 1024 * 1024;
+
+/// The prefix of `entries` (already in dependency order) that fits one
+/// history round.
+fn chunk(entries: &[Entry]) -> Vec<Entry> {
+    let mut taken = 0usize;
+    let mut bytes = 0usize;
+    for entry in entries {
+        let size = entry.version.content.as_ref().map_or(0, Vec::len);
+        if taken > 0 && bytes + size > MAX_HISTORY_CHUNK {
+            break;
+        }
+        bytes += size;
+        taken += 1;
+    }
+    entries[..taken].to_vec()
+}
+
 pub fn parse_verdict(bytes: &[u8]) -> Option<bool> {
     match bytes {
         [VERDICT, 0] => Some(false),
@@ -343,43 +366,68 @@ pub fn run(
         return Err(SessionError::NotMember(me));
     }
 
-    // 4. History, with each side saving after it receives.
+    // 4. History, in bounded chunks applied as they arrive, with each side
+    // saving after it receives. One atomic message per direction (the old
+    // shape) loses the whole transfer when the connection drops part way
+    // through a long one — under churn those drops repeat at the same
+    // point and the pair starves (bug B1). Chunking bounds the loss to a
+    // chunk and keeps every landed chunk. Rounds repeat until one moves
+    // nothing either way. The `HISTORY` wire shape is unchanged.
     let mut sent = 0;
-    let received;
+    let mut received = 0;
     if initiator {
         conn.send(&history_message(Some(&device.replica.frontier()), &[]))?;
-        let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-        let frontier = frontier.ok_or(SessionError::Protocol)?;
-        device
-            .replica
-            .check_frontier(&frontier)
-            .map_err(SessionError::Sync)?;
-        received = device
-            .replica
-            .receive(&entries)
-            .map_err(SessionError::Sync)?;
-        device.refresh_cutoffs();
-        save.save(device).map_err(SessionError::Save)?;
-        let missing = device.replica.missing_for(&frontier);
-        sent = missing.len();
-        conn.send(&history_message(None, &missing))?;
+        loop {
+            let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+            let frontier = frontier.ok_or(SessionError::Protocol)?;
+            device
+                .replica
+                .check_frontier(&frontier)
+                .map_err(SessionError::Sync)?;
+            received += device
+                .replica
+                .receive(&entries)
+                .map_err(SessionError::Sync)?;
+            device.refresh_cutoffs();
+            save.save(device).map_err(SessionError::Save)?;
+            let mine = chunk(&device.replica.missing_for(&frontier));
+            sent += mine.len();
+            let drained = entries.is_empty() && mine.is_empty();
+            conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
+            if drained {
+                break;
+            }
+        }
     } else {
         let (frontier, _) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-        let frontier = frontier.ok_or(SessionError::Protocol)?;
+        let mut frontier = frontier.ok_or(SessionError::Protocol)?;
         device
             .replica
             .check_frontier(&frontier)
             .map_err(SessionError::Sync)?;
-        let missing = device.replica.missing_for(&frontier);
-        sent += missing.len();
-        conn.send(&history_message(Some(&device.replica.frontier()), &missing))?;
-        let (_, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-        received = device
-            .replica
-            .receive(&entries)
-            .map_err(SessionError::Sync)?;
-        device.refresh_cutoffs();
-        save.save(device).map_err(SessionError::Save)?;
+        loop {
+            let mine = chunk(&device.replica.missing_for(&frontier));
+            sent += mine.len();
+            let sent_empty = mine.is_empty();
+            conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
+            let (next, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+            if let Some(next) = next {
+                device
+                    .replica
+                    .check_frontier(&next)
+                    .map_err(SessionError::Sync)?;
+                frontier = next;
+            }
+            received += device
+                .replica
+                .receive(&entries)
+                .map_err(SessionError::Sync)?;
+            device.refresh_cutoffs();
+            save.save(device).map_err(SessionError::Save)?;
+            if sent_empty && entries.is_empty() {
+                break;
+            }
+        }
     }
     Ok(Outcome {
         peer,
