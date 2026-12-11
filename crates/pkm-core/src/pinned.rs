@@ -342,8 +342,14 @@ fn write_value(value: &Json, depth: usize, out: &mut String) {
 /// they survive a rewrite unchanged in meaning).
 fn parse_top_level(source: &str) -> Result<Vec<(String, Json)>, PinError> {
     struct TopLevel;
+    struct TopFields(Vec<(String, Json)>);
+    impl<'de> serde::Deserialize<'de> for TopFields {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            deserializer.deserialize_map(TopLevel)
+        }
+    }
     impl<'de> Visitor<'de> for TopLevel {
-        type Value = Vec<(String, Json)>;
+        type Value = TopFields;
 
         fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             formatter.write_str("a pinned.json object")
@@ -358,24 +364,14 @@ fn parse_top_level(source: &str) -> Result<Vec<(String, Json)>, PinError> {
                 }
                 fields.push((key, value));
             }
-            Ok(fields)
+            Ok(TopFields(fields))
         }
     }
-    let mut de = serde_json::Deserializer::from_str(source);
-    let fields = de.deserialize_any(TopLevel).map_err(|error| {
-        PinError::InvalidPinned(format!(
-            "{error} at line {} column {}",
-            error.line(),
-            error.column()
-        ))
-    })?;
-    // Trailing content after the object is malformed, never silently kept.
-    if de.end().is_err() {
-        return Err(PinError::InvalidPinned(
-            "pinned.json has trailing content after the object".into(),
-        ));
-    }
-    Ok(fields)
+    // serde_json::from_str rejects trailing content after the value, as
+    // before.
+    let parsed: TopFields = serde_json::from_str(source)
+        .map_err(|error| PinError::InvalidPinned(error.to_string()))?;
+    Ok(parsed.0)
 }
 
 #[cfg(test)]
