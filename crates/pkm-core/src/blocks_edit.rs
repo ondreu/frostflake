@@ -241,13 +241,6 @@ fn next_content(units: &[Block], i: usize) -> Option<usize> {
 }
 
 /// The unit index that contains byte `at` (units tile the source).
-fn unit_at(units: &[Block], at: usize) -> usize {
-    units
-        .iter()
-        .position(|u| u.start <= at && at < u.end)
-        .expect("units tile the source")
-}
-
 /// Plans a deletion of the group `first..=last` (plus one adjacent blank
 /// unit) that keeps exactly one blank line between the surviving
 /// neighbours when the note separates blocks there. Every step stays
@@ -268,16 +261,10 @@ fn deletion_steps(source: &str, units: &[Block], first: usize, last: usize) -> V
             if !separated {
                 (first, last, false)
             } else if blank_before && blank_after {
-                // Both blank neighbours survive; empty the following one.
-                // Returned as steps below via `hi = last + 1` with text
-                // carried on the first removed unit.
                 (first, last + 1, false)
             } else if blank_before {
-                // The preceding blank is consumed and becomes the kept
-                // blank line.
                 (first - 1, last, true)
             } else if blank_after {
-                // The following blank survives as the separator.
                 (first, last, false)
             } else {
                 (first, last, true)
@@ -351,26 +338,10 @@ pub fn plan_block_move(
         return Ok(Vec::new());
     }
 
-    // Anchors for the transaction steps. Patches apply at once against the
-    // original text, so the removal and insertion compose freely.
-    //
-    // Removal (per-unit steps from deletion_steps): the first removed unit
-    // carries one blank line when the hole stays separated. This is exact
-    // when a blank between the surviving neighbours… the surviving blank
-    // is either the consumed adjacent blank (now replaced by one eol on
-    // the first removed unit) — correct — or, when no adjacent blank was
-    // consumed (adjacent-blocks note), separated_note decides.
-    //
-    // Insertion at d (before d): anchored at d.start. Existing blank
-    // before d (if any) already separates what precedes from the moved
-    // text, because the patches are disjoint: the deletion may empty the
-    // blank before the group (above the group) but never the blank before
-    // d unless d directly follows the group (the no-op case). So the
-    // leading blank is needed only with no blank before d, and a trailing
-    // blank is needed exactly when the note separates blocks — except
-    // when d is the first unit (inserting at the very top), where no
-    // trailing blank is wanted… d.start==0 means d is first: after the
-    // moved text the d block must still be separated (note separator).
+    // Patches apply at once against the original text, so removal and
+    // insertion compose freely. A blank before the destination already
+    // separates it from what precedes (an insertion at d.start sits after
+    // it); the trailing blank separates the moved text from d.
     let mut steps = Vec::new();
     match dest {
         Some(d) => {
@@ -440,15 +411,6 @@ pub fn plan_block_duplicate(
         let text = format!("{blank_text}{moved}{tail}");
         return Ok(vec![step_for(source, blank, blank.start..blank.end, text)]);
     }
-    // Insert at the group end (start of the next unit or end of source).
-    let anchor_unit = unit_at(
-        &units,
-        units[last]
-            .end
-            .min(source.len().saturating_sub(1))
-            .max(units[last].start),
-    );
-    let _ = anchor_unit;
     let anchor = &units[last];
     let text = if separated {
         // At the end of the note, or before an adjacent next block.
@@ -541,18 +503,9 @@ fn strip_quote_prefix(line: &str) -> &str {
 
 /// Dedents a continuation line by up to `n` spaces (list content column).
 fn dedent(line: &str, n: usize) -> &str {
-    let mut used = 0;
-    let mut out = line;
-    while used < n {
-        match out.strip_prefix(' ') {
-            Some(rest) => {
-                out = rest;
-                used += 1;
-            }
-            None => break,
-        }
-    }
-    out
+    let trimmed = line.trim_start_matches(' ');
+    let cut = (line.len() - trimmed.len()).min(n);
+    &line[cut..]
 }
 
 /// Plans transforming one unit to another kind. Inline content (marks,
@@ -633,18 +586,7 @@ pub fn plan_block_transform(
         BlockKindTarget::BulletList => finish(render_list(&contents, "- ", "  ", eol)),
         BlockKindTarget::NumberedList => finish(render_list(&contents, "1. ", "   ", eol)),
         BlockKindTarget::Task => finish(render_list(&contents, "- [ ] ", "      ", eol)),
-        BlockKindTarget::Quote => {
-            let mut s = String::new();
-            for (i, line) in contents.iter().enumerate() {
-                if i > 0 {
-                    s.push_str(eol);
-                }
-                s.push_str("> ");
-                s.push_str(line);
-            }
-            s.push_str(eol);
-            finish(s)
-        }
+        BlockKindTarget::Quote => finish(render_lines(&contents, &|_, _| "> ".to_owned(), eol)),
         BlockKindTarget::CodeFence => {
             if from == SourceKind::Fence {
                 return Ok(Vec::new());
@@ -669,27 +611,36 @@ fn content_indent(source: &str, unit: &Block) -> usize {
     // Bytes before content on line 1, minus any task checkbox is already
     // excluded by content_start; continuation lines indent to this column.
     let prefix = &first[..at.min(first.len())];
-    prefix.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum()
+    prefix.len() + 3 * prefix.matches('\t').count()
 }
 
-fn render_list(contents: &[String], marker: &str, cont_indent: &str, eol: &str) -> String {
+fn render_lines(contents: &[String], prefix: &dyn Fn(usize, &str) -> String, eol: &str) -> String {
     let mut s = String::new();
     for (i, line) in contents.iter().enumerate() {
         if i > 0 {
             s.push_str(eol);
         }
-        if i == 0 {
-            s.push_str(marker);
-            s.push_str(line);
-        } else {
-            if !line.trim().is_empty() {
-                s.push_str(cont_indent);
-            }
-            s.push_str(line);
-        }
+        s.push_str(&prefix(i, line));
+        s.push_str(line);
     }
     s.push_str(eol);
     s
+}
+
+fn render_list(contents: &[String], marker: &str, cont_indent: &str, eol: &str) -> String {
+    render_lines(
+        contents,
+        &|i, line| {
+            if i == 0 {
+                marker.to_owned()
+            } else if line.trim().is_empty() {
+                String::new()
+            } else {
+                cont_indent.to_owned()
+            }
+        },
+        eol,
+    )
 }
 
 fn render_fence(contents: &[String], eol: &str) -> String {
