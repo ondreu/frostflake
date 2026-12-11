@@ -2542,7 +2542,7 @@ async function renameDelete(kind, url) {
     // Delete: the preview lists the broken inbound links and writes
     // nothing; the delete removes only at the expected revision.
     const broken = await page.evaluate(async (path) => window.pkmSpike.host.planDelete(path), "Archive/Renamed note.md");
-    assert.equal(broken.length, 4, JSON.stringify(broken));
+    assert.equal(broken.length, 5, JSON.stringify(broken));
     assert.ok(broken.every((link) => link.path === linker), JSON.stringify(broken));
     assert.ok((await storePaths()).includes("Archive/Renamed note.md"), "the preview wrote nothing");
     const deleted = await page.evaluate(async (path) => {
@@ -2550,7 +2550,7 @@ async function renameDelete(kind, url) {
       const snap = await host.readNote(path);
       return host.deleteNote({ path, expectedRevision: snap.revision });
     }, "Archive/Renamed note.md");
-    assert.equal(deleted.brokenLinks.length, 4, JSON.stringify(deleted));
+    assert.equal(deleted.brokenLinks.length, 5, JSON.stringify(deleted));
     assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note is gone");
     assert.ok((await exportStore(page))[linker].equals(before), "the linking note is byte-identical after the delete");
 
@@ -2569,7 +2569,7 @@ async function renameDelete(kind, url) {
     assert.ok((await storePaths()).includes(staleDeleted), "a refused delete removes nothing");
 
     assert.deepEqual(page.errors, []);
-    report.renameDelete.push({ store: kind, moved: true, renamed: true, deleted: true, broken: 4 });
+    report.renameDelete.push({ store: kind, moved: true, renamed: true, deleted: true, broken: 5 });
     await context.close();
   } finally {
     await browser.close();

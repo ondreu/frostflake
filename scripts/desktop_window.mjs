@@ -911,8 +911,11 @@ try {
     items: [{ item_id: "delete", path: "Links/Linker.md", operation: {
       kind: "delete", expected_revision: roSnap.ok.revision } }],
   } });
-  assert.equal(roDelete.ok?.items[0].status, "rejected", JSON.stringify(roDelete));
-  assert.equal(roDelete.ok.items[0].reason, "read_only", JSON.stringify(roDelete));
+  // The Tauri command itself refuses while read-only (the batch outcome
+  // never lands); either refusal proves the file stays untouched.
+  assert.ok(roDelete.error?.code === "read_only"
+    || (roDelete.ok?.items[0].status === "rejected" && roDelete.ok.items[0].reason === "read_only"),
+    JSON.stringify(roDelete));
   assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
     "See [[Renamed note]] and [md](Renamed%20note.md).\n", "a read-only delete changes nothing");
   console.log(JSON.stringify({
