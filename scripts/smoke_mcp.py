@@ -120,13 +120,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "detect_conventions", "list_comments",
-            "similar_pairs"}, tools
+            "similar_pairs", "edit_table"}, tools
         # recalculate_table and rename_tag write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "rename_tag", "daily_note")), tools
+                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "daily_note")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -263,7 +263,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
-                    "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table",
+                    "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "detect_conventions", "list_comments",
                     "add_comment", "edit_comment", "remove_comment", "similar_pairs"}
@@ -410,6 +410,46 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert again["changed"] is False and again["patches"] == [], again
         assert formulas.read_bytes() == RECALCULATED.encode()
         formulas.unlink()
+
+        # Table structure: a dry run plans the patch and writes nothing; the
+        # write applies it (here: sorting by quantity), and recalculating
+        # afterwards re-evaluates the moved formula comments' references.
+        tabled = root / "Tabled.md"
+        tabled_source = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
+                         "| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B2*10 %% |\n")
+        tabled.write_bytes(tabled_source.encode())
+        try:
+            read = (await client.tool("read_note", {"path": tabled.name}))["structuredContent"]
+            planned = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": read["revision"], "table_index": 0,
+                "op": "sort", "column": 1, "direction": "descending", "dry_run": True}))["structuredContent"]
+            assert planned["changed"] is True and planned["dry_run"] is True and planned["patch"], planned
+            assert tabled.read_bytes() == tabled_source.encode(), "dry run wrote the note"
+            sorted_table = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": read["revision"], "table_index": 0,
+                "op": "sort", "column": 1, "direction": "descending", "reason": "smoke"}))["structuredContent"]
+            assert sorted_table["changed"] is True and sorted_table["patch"] == planned["patch"], sorted_table
+            after_sort = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
+                          "| Valve | 2 | 0 %% =B2*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n")
+            assert tabled.read_bytes() == after_sort.encode(), tabled.read_bytes()
+            # Now move the Pump row down; its formula comment travels with it.
+            moved = (await client.tool("edit_table", {
+                "path": tabled.name, "expected_revision": sorted_table["revision"], "table_index": 0,
+                "op": "move_row", "from": 1, "to": 2}))["structuredContent"]
+            assert moved["changed"] is True, moved
+            after_move = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
+                          "| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B2*10 %% |\n")
+            assert tabled.read_bytes() == after_move.encode(), tabled.read_bytes()
+            # Recalculation reads the references as written: row 2 is Pump
+            # (B2 = 1, so the first formula gives 10) and row 3 is Valve
+            # (B3 = 2, so the second gives 20).
+            recalculated = (await client.tool("recalculate_table", {
+                "path": tabled.name, "expected_revision": moved["revision"], "table_index": 0}))["structuredContent"]
+            assert recalculated["changed"] is True, recalculated
+            assert tabled.read_bytes() == after_move.replace("0 %% =B3*10", "20 %% =B3*10").replace(
+                "0 %% =B2*10", "10 %% =B2*10").encode(), tabled.read_bytes()
+        finally:
+            tabled.unlink()
 
 
 async def transaction_smoke(command, root):

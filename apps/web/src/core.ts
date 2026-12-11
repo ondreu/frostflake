@@ -37,6 +37,8 @@ type Exports = {
   pkm_sheet(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_table_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_table_recalculate(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_changes(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_drawing_read(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number): number;
@@ -90,7 +92,7 @@ export type NewNoteRequest = {
 export type NoteTypeError = { code: string; message: string };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -178,6 +180,10 @@ export type Core = {
   planCellEdit(source: string, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
+  /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
+  planTableEdit(source: string, start: number, end: number, edit: TableEdit): Patch | null;
+  /** The byte patches that recalculate the table unit at `start..end`; throws `{message}`. */
+  recalculateTable(source: string, start: number, end: number): Patch[];
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
   /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
   planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
@@ -516,6 +522,25 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    planTableEdit(source, start, end, edit) {
+      const request = JSON.stringify({ start, end, ...edit });
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_table_edit(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0 || output?.error) throw { message: output?.error ?? "The table could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    recalculateTable(source, start, end) {
+      const request = JSON.stringify({ start, end });
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_table_recalculate(sp, sl, rp, rl));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? output?.error ?? "The table could not be recalculated." };
+      if (output?.error) throw { message: output.error };
+      return (output?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
+        startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+      }));
     },
     resolveLink(paths, source, target) {
       const request = new TextEncoder().encode(JSON.stringify({ paths, source, target }));
