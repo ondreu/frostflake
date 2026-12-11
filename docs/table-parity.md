@@ -65,7 +65,7 @@ export/import, autosave with conflict choice.
 | S1 | Grid tab per table (dedicated spreadsheet view) | PARTIAL | `FullScreenTable` is read-only; inline `TableGrid` edits cells in place. No editable full-screen grid for Markdown tables (CSV `SheetView` is editable but a different file kind). | UI (core ready: `planTableEdit`/`recalculateTable`) |
 | S2 | Formulas stored as `value %%=FORMULA%%`, readable without the app | READY | `docs/table-formulas.md` format; `recalculate_table` patches value parts only. Simple Table Formulas uses the same storage shape (bake + `%%…%%` comment) — ours is the live-recalculating superset. | — |
 | S3 | Recalculate on open/edit; background recalc of externally edited notes | PARTIAL | `recalculateTable` host method READY on desktop/web/MCP. Nothing calls it automatically (no auto-recalc on note open, no background pass). Merges may hold stale values until recalc (documented). | UI/host (T3) |
-| S4 | References move when rows/columns inserted/deleted | MISSING (by design v1) | Documented v1: A1 references are fixed; insert/delete/sort move cells under them; past-end becomes `#REF!`. `[Name]`/`[@Name]` survive row moves/sorts (tested). Reference rewriting is future work — the single biggest parity gap vs this plugin. | Core (T1) |
+| S4 | References move when rows/columns inserted/deleted | READY | T1 implemented: every structural edit (`InsertRow`/`DeleteRow`/`MoveRow`/`InsertColumn`/`DeleteColumn`/`MoveColumn`/`Sort`) rewrites A1 references and ranges in all formula comments in the same patch (spreadsheet semantics; deleted targets become `#REF!`; ranges grow/shrink at their edges). `[Name]`/`[@Name]` unchanged by design. Tests: `crates/pkm-core/tests/table_refs.rs` (every op × single refs, ranges, deleted refs, moved-with-row formulas, plus a proptest against a cell-identity oracle) and the updated `references_after_insert_delete_and_move_rows`. | — |
 | S5 | Sort/filter from column header (condition + value checklist) | PARTIAL | Sort READY in core (no header UI). Filters: none for tables (grid filter = UI hide-rows; core `search_filtered` is notes, not tables). | UI (+ core filter is UI-only hide) |
 | S6 | Excel keys (arrows, Shift-extend, Ctrl+arrows jump, Ctrl+Enter fill selection, Ctrl+D fill down, fill handle series) | PARTIAL | CSV grid has arrows/Home/End/Enter/Tab/F2/Delete/type-to-edit. Markdown inline grid has Tab/Enter/F2 only. No fill-down, no fill handle, no selection model. | UI (+ core fill T2) |
 | S7 | Paste from Excel/Sheets/markdown, single value onto range, transpose, paste-as-text | MISSING | See B10. `InsertRow`/`InsertColumn` value lists are the natural substrate. | Core (T6) + UI |
@@ -179,7 +179,7 @@ the real planners/recalculator (not committed).
 | Sorting numbers alphabetically (md #17); empty rows break numeric detection (#24); case-sensitive text sort (#64); date sort broken (#37/#60) | Numeric-aware stable sort, case-insensitive text (`to_lowercase`), empties last both directions, ISO dates chronological both directions, decimal-comma aware. | `sort_is_numeric_aware_case_insensitive_and_keeps_stability`, `iso_dates_sort_chronologically` |
 | Formatting chars sort to extremes (md #23); brackets sort last (md #39) | **Not fixed / by design**: `**b**` sorts by its literal text (asterisks first). Markdown Spreadsheets has the same raw-text model. Listed as T4 if wanted. | probed, documented §5 |
 | Escaped pipe splits cell (AT #317; md #25) | `\|` is one cell through parse, sort, set-cell and recalc, incl. `[[a\|b]]`. | `escaped_pipe_in_wikilink_stays_one_cell` |
-| Formulas after sort/move (MS reference-moving class) | A1 refs are fixed (documented v1): after sort/insert they re-evaluate against the cells now at those addresses; `[@Name]` follows its row (sort/move safe, tested); `[Name]` follows its column. Past-end → `#REF!`. This **differs** from Markdown Spreadsheets (which rewrites) — gap T1. Self-cycle creation via move (formula lands on its own address) correctly yields `#CYCLE!`, not a hang. | `references_after_insert_delete_and_move_rows`, `sort_by_formula_column_uses_stored_values`, `cycles_are_reported_not_hung_or_panicked` |
+| Formulas after sort/move (MS reference-moving class) | **Fixed by T1**: A1 refs are rewritten in the same patch as insert/delete/move row/column and sort, so they keep pointing at the same cells; refs to a deleted row/column become `#REF!` (written into the formula and read back by the parser as the `#REF!` operand, with normal propagation); ranges grow/shrink at their edges per spreadsheet rules. `[@Name]` follows its row (sort/move safe, tested); `[Name]` follows its column. Self-cycle creation via move (formula lands on its own address) correctly yields `#CYCLE!`, not a hang. This now matches Markdown Spreadsheets. | `crates/pkm-core/tests/table_refs.rs`, `references_after_insert_delete_and_move_rows`, `sort_by_formula_column_uses_stored_values`, `cycles_are_reported_not_hung_or_panicked` |
 | Circular refs / untaken-branch cycles (md #54 classes) | Static graph: direct, mutual, whole-column self-reference and untaken-IF-branch cycles are `#CYCLE!`; propagation matches docs. | `cycles_are_reported_not_hung_or_panicked` (+ engine tests) |
 | CRLF/formatAll corruption (AT #68 class; MS compact/aligned modes) | LF and CRLF preserved through insert (middle/append), column insert, sort; EOF-without-newline appends tested upstream + here. | `crlf_tables_stay_crlf_through_structural_edits` |
 | Ragged rows (AT #317/MS sparse warnings) | Short rows read missing cells as empty; moves/deletes keep raggedness; wider-than-header cells are ignored by recalc and refused by `set_cell` beyond header width (documented). | `ragged_rows_recalculate_and_edit_without_panicking` |
@@ -215,13 +215,17 @@ the real planners/recalculator (not committed).
 
 ## 5. Open bugs / larger findings for the task list
 
-1. **Reference rewriting (MS parity, biggest gap).** Insert/delete/
-   move row/column currently re-point A1 references at different
-   cells (correct per our docs, wrong per spreadsheet expectation).
-   Markdown Spreadsheets moves references; Advanced Tables' TBLFM
-   relative refs (`@-1`, `$2`) have their own inconsistency bugs
-   (md #65, AT #349). Ours needs a rewrite planner (T1) before the
-   grid UI can offer structural edits without surprising users.
+1. **Reference rewriting (MS parity, biggest gap) — DONE (T1).**
+   Insert/delete/move row/column and sort now rewrite A1 references
+   in every formula comment in the same patch (`crates/pkm-formula/src/rewrite.rs`
+   + the `plan_table_edit` rewrite pass over `table_recalc::split`
+   spans): references follow their cells, deleted targets become
+   `#REF!`, ranges grow/shrink at their edges. Advanced Tables'
+   TBLFM relative refs (`@-1`, `$2`) remain a different syntax with
+   their own inconsistency bugs (md #65, AT #349) — not applicable.
+   The grid UI can now offer structural edits without surprising
+   users; remaining work is wiring `planTableEdit` ops into the UI
+   (B2–B5).
 2. **Sort keys ignore nothing.** `**bold**`, `[[links]]`, `` `code` ``
    sort by literal characters (md #23/#39 still open upstream too).
    Decide: strip inline-format markers for keys (T4).
@@ -241,21 +245,29 @@ the real planners/recalculator (not committed).
 
 ## 6. Core task list (sized for one Iris task each)
 
-### T1. Reference rewriting on structural edits (core)
+### T1. Reference rewriting on structural edits (core) — DONE
 
-Move A1 references in the same patch as insert/delete/move row or
-column: shift rows ≥ insertion point, expand ranges covering the
-insertion point, `#REF!` for references to deleted rows/columns,
-remap column letters on column ops; `[Name]`/`[@Name]` unchanged.
-Files: `crates/pkm-core/src/table.rs` (rewrite pass over formula
-comments inside the affected lines; reuse `table_recalc::split`),
-`crates/pkm-formula` (AST→text rendering for the rewritten formula,
-or byte-range edits inside the comment), docs/table-formulas.md
-("Rows inserted…" section rewritten), hosts unchanged (same
-`TableEdit` JSON). Tests: golden insert/delete/move row+column with
-`SUM` totals staying correct after recalc; deleted-reference
-`#REF!`; range-expansion at boundaries; CRLF + ragged cases;
-idempotent recalc after every rewrite.
+Implemented on `iris/table-refs`: `crates/pkm-formula/src/rewrite.rs`
+(AST-guided byte-span rewrite of one formula per axis edit; a written
+`#REF!` parses back as the `Ref` error operand) and the rewrite pass in
+`crates/pkm-core/src/table.rs` `plan_table_edit`, which rewrites every
+formula comment of the affected lines inside the same single patch
+(formula spans via `table_recalc::trailing_formula_open` + `shown`;
+unparseable formulas untouched). Semantics (docs/table-formulas.md,
+"Rows inserted, deleted, moved, or sorted"): insert shifts refs
+at/after the point and grows ranges it falls inside; delete shifts
+refs below/right back, turns refs to the deleted line into `#REF!`,
+and shrinks ranges (edge deletions shrink too; a fully deleted range
+is `#REF!`); move/sort remap by the row/column permutation.
+`[Name]`/`[@Name]` are never rewritten. Hosts unchanged (same
+`TableEdit` JSON). Tests: `crates/pkm-core/tests/table_refs.rs` —
+every operation × single refs, ranges, deleted refs, and formulas
+moved with their rows, byte-preservation (padding/delimiters/CRLF/
+strings/non-formula comments/case), idempotent recalc after every
+rewrite, and a proptest whose identity-tracking oracle compares
+values after random edit sequences against the hand-built model;
+`references_after_insert_delete_and_move_rows` (table_parity.rs)
+updated to the new semantics.
 
 ### T2. Fill down / duplicate row / duplicate column (core)
 

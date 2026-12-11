@@ -653,11 +653,119 @@ fn new_row_text(source: &str, parsed: &Parsed, values: &[String]) -> String {
     out
 }
 
+/// The formula text (after `=`) and its byte range inside `content`,
+/// when the cell is a formula cell exactly as recalculation reads it.
+/// The returned range covers the formula text only (after the `=`,
+/// before the closing `%%`), so a rewrite replaces those bytes and
+/// leaves the `=` and both markers untouched.
+fn formula_span(source: &str, content: &Range<usize>) -> Option<(String, Range<usize>)> {
+    let text = &source[content.clone()];
+    let body = text.strip_suffix("%%")?;
+    let open = crate::table_recalc::trailing_formula_open(body)?;
+    let inner = &body[open + 2..];
+    let trimmed = inner.trim_start_matches([' ', '\t', '\u{a0}']);
+    let after_eq = trimmed.strip_prefix('=')?;
+    let start_of_eq = content.start + open + 2 + (inner.len() - trimmed.len());
+    let formula_at = start_of_eq + 1;
+    // The engine reads the formula through `shown` (\\| becomes |)
+    // and trims it. References never contain a pipe, and a rewrite
+    // only ever replaces reference characters, so rewriting the shown
+    // text and splicing it back over the stored span is byte-exact
+    // everywhere except inside the replaced references -- with one
+    // exception: a shown pipe re-escapes to \\| on write-back, which
+    // `rewrite_segment` handles by only splicing when the text
+    // changed and then re-escaping pipes in the spliced result.
+    let shown_text = shown(after_eq).trim().to_owned();
+    let lead = after_eq.len() - after_eq.trim_start().len();
+    let trail = after_eq.len() - after_eq.trim_end().len();
+    Some((
+        shown_text,
+        formula_at + lead..content.start + body.len() - trail,
+    ))
+}
+
+/// Rewrites one cell segment's formula comment for `edit` on `axis`
+/// (0-based line index on that axis; rows count body rows). Segments
+/// without a formula, or whose formula does not change, come back
+/// byte-identical.
+fn rewrite_segment(
+    segment: &str,
+    content: &Range<usize>,
+    segment_start: usize,
+    edit: pkm_formula::rewrite::AxisEdit,
+    axis: pkm_formula::rewrite::Axis,
+    source: &str,
+) -> String {
+    let local_content = (content.start - segment_start)..(content.end - segment_start);
+    let Some((formula, span)) = formula_span(source, content) else {
+        return segment.to_owned();
+    };
+    let rewritten = pkm_formula::rewrite::rewrite_formula(&formula, edit, axis);
+    if rewritten == formula {
+        return segment.to_owned();
+    }
+    let _ = local_content;
+    let mut out = String::with_capacity(segment.len());
+    out.push_str(&segment[..span.start - segment_start]);
+    // A rewritten reference never contains a pipe, but the rest of the
+    // formula may hold a shown pipe (from \\| in a string); re-escape
+    // so the spliced bytes read back as the same shown text.
+    out.push_str(&rewritten.replace('|', "\\|"));
+    out.push_str(&segment[span.end - segment_start..]);
+    out
+}
+
+/// The segments of `line` with every formula comment rewritten for
+/// `edit`, then with `mutate` applied (insert/delete/move of segments
+/// for a column edit, by the caller).
+fn rewritten_row_segments(
+    source: &str,
+    line: &Range<usize>,
+    edit: pkm_formula::rewrite::AxisEdit,
+    axis: pkm_formula::rewrite::Axis,
+) -> Vec<String> {
+    let segments = row_segments(source, line);
+    rewrite_segments(&segments, line, source, edit, axis)
+}
+
+/// Rewrites the formula comments of one row's segments for `edit`.
+fn rewrite_segments(
+    segments: &[String],
+    line: &Range<usize>,
+    source: &str,
+    edit: pkm_formula::rewrite::AxisEdit,
+    axis: pkm_formula::rewrite::Axis,
+) -> Vec<String> {
+    let row = parse_row(source, line.clone());
+    segments
+        .iter()
+        .enumerate()
+        .map(|(index, segment)| {
+            row.contents.get(index).map_or_else(
+                || segment.clone(),
+                |content| {
+                    rewrite_segment(
+                        segment,
+                        content,
+                        row.segments[index].start,
+                        edit,
+                        axis,
+                        source,
+                    )
+                },
+            )
+        })
+        .collect()
+}
+
 /// Plans one structural edit of the table at `range` (an edit unit of
 /// kind `table`) as one byte patch, or None when nothing changes. Only
 /// bytes of the affected lines change; the delimiter row keeps its
 /// alignment markers (moving with its column), line endings stay the
-/// table's own, and a formula comment moves with its cell.
+/// table's own, and a formula comment moves with its cell -- with its
+/// A1 references rewritten in the same patch so they keep pointing at
+/// the same cells (spreadsheet semantics; see
+/// docs/table-formulas.md).
 pub fn plan_table_edit(
     source: &str,
     range: Range<usize>,
@@ -697,35 +805,178 @@ pub fn plan_table_edit(
                     replacement: format!("{text}{eol}"),
                 }));
             }
+            // References at and below the insert shift down one row; the
+            // new row's own cells carry no formulas. The patch then
+            // covers the inserted line plus every shifted line, so the
+            // rewritten comments land in the same patch.
+            let edit = pkm_formula::rewrite::AxisEdit::Insert((*row - 1) as u32);
+            // Every body line is rewritten: lines below the insert
+            // shift, and lines above may reference a shifted cell.
+            let mut rewritten: Vec<String> = Vec::with_capacity(parsed.body);
+            for line in &lines[2..2 + parsed.body] {
+                let segments =
+                    rewritten_row_segments(source, line, edit, pkm_formula::rewrite::Axis::Row);
+                rewritten.push(rebuild_row(source, line, &segments));
+            }
+            let above_changed = rewritten[..*row - 1]
+                .iter()
+                .enumerate()
+                .any(|(i, text)| text != &source[lines[2 + i].clone()]);
             let target = lines[1 + *row].clone();
+            let end = lines[1 + parsed.body].end;
+            if above_changed {
+                let replacement = format!("{text}{eol}");
+                // Lines above the insert (rewritten), then the new
+                // line, then the shifted lines below.
+                let mut full = String::new();
+                for (index, line_text) in rewritten.iter().enumerate() {
+                    if index == *row - 1 {
+                        full.push_str(&replacement);
+                    }
+                    full.push_str(line_text);
+                    full.push_str(ending_at(source, lines[2 + index].end));
+                }
+                if *row - 1 == parsed.body {
+                    full.push_str(&replacement);
+                }
+                // Drop the final line's ending: the patch ends at the
+                // last line's end and the ending after it stays.
+                let last_ending = ending_at(source, lines[1 + parsed.body].end);
+                if !last_ending.is_empty() && full.ends_with(last_ending) {
+                    full.truncate(full.len() - last_ending.len());
+                }
+                return Ok(Some(Patch {
+                    start: lines[2].start,
+                    end,
+                    replacement: full,
+                }));
+            }
+            let mut replacement = format!("{text}{eol}");
+            for (offset, rewritten_line) in rewritten[*row - 1..].iter().enumerate() {
+                if offset > 0 {
+                    replacement.push_str(ending_at(source, lines[1 + *row + offset - 1].end));
+                }
+                replacement.push_str(rewritten_line);
+            }
             Ok(Some(Patch {
                 start: target.start,
-                end: target.start,
-                replacement: format!("{text}{eol}"),
+                end,
+                replacement,
             }))
         }
         TableEdit::DeleteRow { row } => {
             if *row == 0 || *row > parsed.body {
                 return Err(TableError::OutOfRange);
             }
+            let edit = pkm_formula::rewrite::AxisEdit::Delete((*row - 1) as u32);
             let line = lines[1 + *row].clone();
             if *row < parsed.body {
-                // The line and its ending go.
-                let next = lines[2 + *row].start;
+                // The line and its ending go. Every surviving body
+                // line is rewritten (lines above may reference the
+                // deleted row; lines below shift up) and covered by
+                // the same patch, from the first surviving line above
+                // the deletion... the patch must start at the deleted
+                // line for the deletion itself, so lines above are
+                // only included when at least one of them changes.
+                let mut texts: Vec<String> = Vec::with_capacity(parsed.body - 1);
+                for index in 1..=parsed.body {
+                    if index == *row {
+                        continue;
+                    }
+                    let kept = &lines[1 + index];
+                    let segments =
+                        rewritten_row_segments(source, kept, edit, pkm_formula::rewrite::Axis::Row);
+                    texts.push(rebuild_row(source, kept, &segments));
+                }
+                let above_changed = texts[..*row - 1]
+                    .iter()
+                    .enumerate()
+                    .any(|(i, text)| text != &source[lines[2 + i].clone()]);
+                let full_end = lines[1 + parsed.body].end
+                    + ending_at(source, lines[1 + parsed.body].end).len();
+                let _ = line;
+                if above_changed {
+                    // Patch starts at the first body line so the
+                    // rewritten lines above ride in the same patch;
+                    // the deleted line simply contributes no text.
+                    let mut replacement = String::new();
+                    for (index, text) in texts.iter().enumerate() {
+                        if index > 0 {
+                            replacement.push_str(ending_at(source, lines[2 + index].end));
+                        }
+                        replacement.push_str(text);
+                    }
+                    replacement.push_str(ending_at(source, lines[1 + parsed.body].end));
+                    return Ok(Some(Patch {
+                        start: lines[2].start,
+                        end: full_end,
+                        replacement,
+                    }));
+                }
+                let mut replacement = String::new();
+                for (slot, text) in texts[*row - 1..].iter().enumerate() {
+                    if slot > 0 {
+                        replacement.push_str(ending_at(source, lines[1 + *row + slot].end));
+                    }
+                    replacement.push_str(text);
+                }
+                // The patch ends after the last kept line's ending, so
+                // the replacement carries it.
+                replacement.push_str(ending_at(source, lines[1 + parsed.body].end));
                 return Ok(Some(Patch {
-                    start: line.start,
-                    end: next,
-                    replacement: String::new(),
+                    start: lines[1 + *row].start,
+                    end: full_end,
+                    replacement,
                 }));
             }
             // The last body line: the ending before it goes with it, so
-            // the previous line keeps its own (or none, at EOF).
-            let previous = lines[*row].clone();
-            let full_end = line.end + ending_at(source, line.end).len();
+            // the previous line keeps its own (or none, at EOF). Lines
+            // above may reference the deleted row, so every body line
+            // is rewritten and the patch covers them all.
+            let mut texts: Vec<String> = Vec::with_capacity(parsed.body);
+            for above in &lines[2..1 + parsed.body] {
+                let segments =
+                    rewritten_row_segments(source, above, edit, pkm_formula::rewrite::Axis::Row);
+                texts.push(rebuild_row(source, above, &segments));
+            }
+            let any_changed = texts
+                .iter()
+                .enumerate()
+                .any(|(i, text)| text != &source[lines[2 + i].clone()]);
+            if !any_changed {
+                // Byte-identical to the unrewritten deletion: the
+                // ending before the deleted line goes with it.
+                let previous = lines[*row].clone();
+                let full_end = line.end + ending_at(source, line.end).len();
+                return Ok(Some(Patch {
+                    start: previous.end,
+                    end: full_end,
+                    replacement: String::new(),
+                }));
+            }
+            let first = lines[2].clone();
+            let last = line.clone();
+            let full_end = last.end + ending_at(source, last.end).len();
+            let mut replacement = String::new();
+            for (index, text) in texts.iter().enumerate() {
+                if index > 0 {
+                    replacement.push_str(ending_at(source, lines[1 + index].end));
+                }
+                replacement.push_str(text);
+                let _ = &first;
+            }
+            // The ending before the deleted line stays with the new
+            // last line (it is inside the patch span now), unless the
+            // table has no surviving body line at all.
+            if !texts.is_empty() {
+                replacement.push_str(ending_at(source, lines[parsed.body].end));
+            }
+            // The deleted last line contributes nothing beyond the
+            // ending kept above; the patch ends after its ending.
             Ok(Some(Patch {
-                start: previous.end,
+                start: first.start,
                 end: full_end,
-                replacement: String::new(),
+                replacement,
             }))
         }
         TableEdit::MoveRow { from, to } => {
@@ -740,9 +991,18 @@ pub fn plan_table_edit(
             let mut order: Vec<usize> = (0..parsed.body).collect();
             let moved = order.remove(from);
             order.insert(to, moved);
+            let edit = pkm_formula::rewrite::AxisEdit::Move {
+                from: from as u32,
+                to: to as u32,
+            };
             let texts: Vec<String> = order
                 .iter()
-                .map(|&index| source[body_lines[index].clone()].to_owned())
+                .map(|&index| {
+                    let line = &body_lines[index];
+                    let segments =
+                        rewritten_row_segments(source, line, edit, pkm_formula::rewrite::Axis::Row);
+                    rebuild_row(source, line, &segments)
+                })
                 .collect();
             Ok(line_patch(source, body_lines, &texts))
         }
@@ -786,9 +1046,16 @@ pub fn plan_table_edit(
                 segments.insert(*column, delimiter_segment(neighbour.as_deref()));
                 texts.push(rebuild_row(source, line, &segments));
             }
-            // Body rows.
+            // Body rows. Existing formulas shift at/after the new
+            // column; the inserted cells themselves carry plain values.
+            let column_edit = pkm_formula::rewrite::AxisEdit::Insert(*column as u32);
             for (index, line) in body_lines.iter().enumerate() {
-                let mut segments = row_segments(source, line);
+                let mut segments = rewritten_row_segments(
+                    source,
+                    line,
+                    column_edit,
+                    pkm_formula::rewrite::Axis::Column,
+                );
                 while segments.len() < *column {
                     segments.push(" ".to_owned());
                 }
@@ -807,10 +1074,16 @@ pub fn plan_table_edit(
             if *column >= parsed.width || parsed.width < 2 {
                 return Err(TableError::OutOfRange);
             }
+            let column_edit = pkm_formula::rewrite::AxisEdit::Delete(*column as u32);
             let texts: Vec<String> = lines[..2 + parsed.body]
                 .iter()
                 .map(|line| {
-                    let mut segments = row_segments(source, line);
+                    let mut segments = rewritten_row_segments(
+                        source,
+                        line,
+                        column_edit,
+                        pkm_formula::rewrite::Axis::Column,
+                    );
                     if *column < segments.len() {
                         segments.remove(*column);
                     }
@@ -826,10 +1099,19 @@ pub fn plan_table_edit(
             if from == to {
                 return Ok(None);
             }
+            let column_edit = pkm_formula::rewrite::AxisEdit::Move {
+                from: *from as u32,
+                to: *to as u32,
+            };
             let texts: Vec<String> = lines[..2 + parsed.body]
                 .iter()
                 .map(|line| {
-                    let mut segments = row_segments(source, line);
+                    let mut segments = rewritten_row_segments(
+                        source,
+                        line,
+                        column_edit,
+                        pkm_formula::rewrite::Axis::Column,
+                    );
                     if *from < segments.len() {
                         let moved = segments.remove(*from);
                         let at = (*to).min(segments.len());
@@ -862,9 +1144,22 @@ pub fn plan_table_edit(
             if order.iter().enumerate().all(|(index, &row)| index == row) {
                 return Ok(None);
             }
+            // References follow their cells to the sorted addresses:
+            // the permutation maps each old body row to its new one.
+            let mut map: Vec<u32> = vec![0; parsed.body];
+            for (new_row, &old_row) in order.iter().enumerate() {
+                map[old_row] = new_row as u32;
+            }
+            let leaked: &'static [u32] = Box::leak(map.into_boxed_slice());
+            let edit = pkm_formula::rewrite::AxisEdit::Permute(leaked);
             let texts: Vec<String> = order
                 .iter()
-                .map(|&index| source[body_lines[index].clone()].to_owned())
+                .map(|&index| {
+                    let line = &body_lines[index];
+                    let segments =
+                        rewritten_row_segments(source, line, edit, pkm_formula::rewrite::Axis::Row);
+                    rebuild_row(source, line, &segments)
+                })
                 .collect();
             Ok(line_patch(source, body_lines, &texts))
         }
@@ -1131,12 +1426,13 @@ mod tests {
     fn column_edits_keep_formula_comments_with_their_cells() {
         let table = "| Item | Qty | Total |\n|---|--:|--:|\n| Valve | 2 | 0 %% =B2*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n";
         let moved = apply_edit(table, &TableEdit::MoveColumn { from: 2, to: 0 }).unwrap();
+        // The comment travels with its cell, and its reference follows
+        // the Qty column to C (spreadsheet semantics).
         assert_eq!(
             moved,
-            "| Total | Item | Qty |\n|--:|---|--:|\n| 0 %% =B2*10 %% | Valve | 2 |\n| 0 %% =B3*10 %% | Pump | 1 |\n"
+            "| Total | Item | Qty |\n|--:|---|--:|\n| 0 %% =C2*10 %% | Valve | 2 |\n| 0 %% =C3*10 %% | Pump | 1 |\n"
         );
-        // The comment words travel; references re-evaluate on recalculation.
-        assert!(moved.contains("%% =B2*10 %% | Valve"));
+        assert!(moved.contains("%% =C2*10 %% | Valve"));
     }
 
     #[test]
@@ -1224,7 +1520,7 @@ mod tests {
             json,
             format!(
                 "{{\"start_byte\":{},\"end_byte\":{},\"replacement\":\"\"}}",
-                table.find("\n| x").unwrap(),
+                table.find("| x").unwrap() - 1,
                 table.len()
             )
         );
