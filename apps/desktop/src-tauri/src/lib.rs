@@ -2175,7 +2175,17 @@ fn plan_block(
     let value: serde_json::Value = serde_json::from_str(&answer)
         .map_err(|error| failed("invalid_request", error.to_string()))?;
     if let Some(code) = value.get("error").and_then(|error| error.as_str()) {
-        return Err(failed(code, format!("block plan refused: {code}")));
+        let known: &'static str = match code {
+            "stale_unit" => "stale_unit",
+            "read_only" => "read_only",
+            "unsupported" => "unsupported",
+            "empty_selection" => "empty_selection",
+            "invalid_level" => "invalid_level",
+            "invalid_request" => "invalid_request",
+            "outside_unit" => "outside_unit",
+            _ => "block_plan_failed",
+        };
+        return Err(failed(known, format!("block plan refused: {known}")));
     }
     let steps: Vec<pkm_core::transaction::Step> = value
         .get("steps")
