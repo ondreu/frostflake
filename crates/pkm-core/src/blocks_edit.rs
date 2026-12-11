@@ -221,13 +221,6 @@ fn closure_range(
     Ok((first, last))
 }
 
-/// Whether the note separates blocks with blank lines anywhere.
-fn note_separates(units: &[Block]) -> bool {
-    units
-        .windows(2)
-        .any(|p| !is_blank(&p[0]) && is_blank(&p[1]))
-}
-
 /// The content unit before index `i` (skipping blanks), if any.
 fn prev_content(units: &[Block], i: usize) -> Option<usize> {
     (0..i).rev().find(|&k| !is_blank(&units[k]))
@@ -254,7 +247,11 @@ fn deletion_steps(source: &str, units: &[Block], first: usize, last: usize) -> V
         (Some(_), Some(_)) => {
             let blank_before = first > 0 && is_blank(&units[first - 1]);
             let blank_after = last + 1 < units.len() && is_blank(&units[last + 1]);
-            let separated = blank_before || blank_after || note_separates(units);
+            let separated = blank_before
+                || blank_after
+                || units
+                    .windows(2)
+                    .any(|p| !is_blank(&p[0]) && is_blank(&p[1]));
             if !separated {
                 (first, last, false)
             } else if blank_before && blank_after {
@@ -307,7 +304,9 @@ pub fn plan_block_move(
     let (first, last) = closure_range(source, &units, unit_ids)?;
     let eol = note_eol(source);
     let moved = source[units[first].start..units[last].end].to_owned();
-    let separated_note = note_separates(&units);
+    let separated_note = units
+        .windows(2)
+        .any(|p| !is_blank(&p[0]) && is_blank(&p[1]));
 
     let dest: Option<usize> = match target {
         MoveTarget::Before(id) => {
@@ -397,7 +396,10 @@ pub fn plan_block_duplicate(
     let eol = note_eol(source);
     let moved = &source[units[first].start..units[last].end];
     let blank_after = last + 1 < units.len() && is_blank(&units[last + 1]);
-    let separated = blank_after || note_separates(&units);
+    let separated = blank_after
+        || units
+            .windows(2)
+            .any(|p| !is_blank(&p[0]) && is_blank(&p[1]));
     if blank_after {
         // Replace the following blank unit: blank + copy (+ blank when a
         // further block follows and the note separates).
