@@ -547,6 +547,11 @@ impl Vault {
             folder: folder.map(str::to_owned),
             tags: tags.iter().map(|t| (*t).to_owned()).collect(),
             tag_match,
+            mode: if self.dense.is_some() {
+                SearchMode::Hybrid
+            } else {
+                SearchMode::Bm25
+            },
             ..SearchCriteria::default()
         };
         self.search_criteria(query, &criteria, cursor, limit)
