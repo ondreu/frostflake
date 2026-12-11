@@ -204,3 +204,27 @@ fn date_property_number_and_kind_edges() {
     assert!(property_value("b", PropertyKind::Checkbox, &json!("yes")).is_err());
     assert!(property_value("b", PropertyKind::Checkbox, &json!(true)).is_ok());
 }
+
+#[test]
+fn regression_task_dates_must_be_real_calendar_dates() {
+    // Minimal: marking done with an impossible `today`, and setting a due
+    // date that does not exist, are refused.
+    let source = "- [ ] Task\n";
+    for bad in ["2026-02-30", "2026-02-29", "2026-13-01", "2026-12-32", "2026-04-31"] {
+        assert_eq!(
+            plan_task_edit(source, 0, 10, &TaskEdit::Status { status: "done".into(), today: bad.into() }),
+            Err("invalid_date"),
+            "today={bad}"
+        );
+        assert_eq!(
+            plan_task_edit(source, 0, 10, &TaskEdit::Field { field: TaskField::Due, value: Some(bad.into()) }),
+            Err("invalid_value"),
+            "due={bad}"
+        );
+    }
+    assert!(plan_task_edit(source, 0, 10, &TaskEdit::Status { status: "done".into(), today: "2024-02-29".into() }).is_ok());
+    // The reader reports no due/completion for an impossible written date.
+    let listed = tasks("- [ ] Task [due:: 2026-02-30]\n");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].due, None);
+}

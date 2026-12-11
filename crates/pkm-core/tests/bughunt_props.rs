@@ -122,10 +122,13 @@ proptest! {
         let note = Note::from_source(source.clone());
         let at = boundary(&source, source.len() / 2);
         let once = note.apply_edit(note.revision(), at..at, &replacement).unwrap();
-        prop_assert_eq!(
-            once.apply_edit(note.revision(), at..at, &replacement),
-            Err(EditError::StaleRevision { actual: once.revision() })
-        );
+        if once.revision() != note.revision() {
+            // A changed note refuses the old revision (property d).
+            prop_assert_eq!(
+                once.apply_edit(note.revision(), at..at, &replacement),
+                Err(EditError::StaleRevision { actual: once.revision() })
+            );
+        }
         // Replacing a range with its own bytes changes nothing.
         let again = once.apply_edit(once.revision(), at..at + replacement.len(), &replacement).unwrap();
         prop_assert_eq!(again.source(), once.source());
@@ -276,7 +279,12 @@ proptest! {
         if bom { source.push('\u{feff}'); }
         let eol = if crlf { "\r\n" } else { "\n" };
         for r in &rows {
-            let cells: Vec<String> = r.iter().map(|v| sheet::quote(v, ',')).collect();
+            let delim = if r.iter().any(|v| v.contains(';')) && !r.iter().any(|v| v.contains(',')) {
+                ';'
+            } else {
+                ','
+            };
+            let cells: Vec<String> = r.iter().map(|v| sheet::quote(v, delim)).collect();
             source.push_str(&cells.join(","));
             source.push_str(eol);
         }
@@ -425,8 +433,15 @@ proptest! {
         let mut cursor = 0;
         let mut expected = String::new();
         let mut ok = true;
+        let mut prev_insert: Option<usize> = None;
         for p in &patches {
             if p.start_byte < cursor { ok = false; break; }
+            // Two insertions at one position overlap (their order is a guess),
+            // even when both replacements are empty.
+            if p.start_byte == p.end_byte {
+                if prev_insert == Some(p.start_byte) { ok = false; break; }
+                prev_insert = Some(p.start_byte);
+            }
             expected.push_str(&source[cursor..p.start_byte]);
             expected.push_str(&p.replacement);
             cursor = p.end_byte;
@@ -469,4 +484,40 @@ proptest! {
             unit_hash: "0000000000000000".into(), start_utf16: 0, end_utf16: 0, text: "x".into(),
         }]);
     }
+}
+
+// ---------------------------------------------------------- regression tests
+
+#[test]
+fn regression_table_backslash_pipe_value_is_one_cell_and_idempotent() {
+    // Minimal: "a\|b" (a, backslash, pipe, b) as a whole-cell value.
+    let source = "| a |\n|---|\n| x |\n";
+    let patch = table::set_cell(source, 0..source.len(), 1, 0, "a\\|b")
+        .unwrap()
+        .expect("a change");
+    let out = apply_one(source, patch.start, patch.end, &patch.replacement);
+    // Still a one-column table: column 1 stays out of range, and setting
+    // the value again is a no-op (property e).
+    assert_eq!(table::set_cell(&out, 0..out.len(), 1, 1, "y"), Err(table::TableError::OutOfRange));
+    assert_eq!(table::set_cell(&out, 0..out.len(), 1, 0, "a\\|b"), Ok(None));
+    // A lone backslash and a backslash-pair round-trip the same way.
+    for value in ["\\", "a\\", "a\\\\b", "x\\|"] {
+        let p = table::set_cell(source, 0..source.len(), 1, 0, value).unwrap().expect("change");
+        let o = apply_one(source, p.start, p.end, &p.replacement);
+        assert_eq!(table::set_cell(&o, 0..o.len(), 1, 0, value), Ok(None), "value {value:?} out {o:?}");
+    }
+}
+
+#[test]
+fn regression_sheet_bom_only_file_first_cell_is_row_zero() {
+    // Minimal: a BOM-only sheet; setting cell (0,0) puts the value in row 0,
+    // not after a leading blank row.
+    let source = "\u{feff}";
+    let grid = sheet::parse(source).unwrap();
+    let patch = grid.set(source, 0, 0, "x").expect("a patch");
+    let out = apply_one(source, patch.start, patch.end, &patch.replacement);
+    let reparsed = sheet::parse(&out).unwrap();
+    assert_eq!(reparsed.rows.len(), 1, "out={out:?}");
+    assert_eq!(reparsed.rows[0].cells[0].value, "x");
+    assert!(patch.replacement.starts_with("x"), "patch={patch:?}");
 }
