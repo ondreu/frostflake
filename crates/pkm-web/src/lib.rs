@@ -1272,12 +1272,6 @@ pub unsafe extern "C" fn pkm_reparse_bench(
     code
 }
 
-/// Makes a typed note from a JSON request (see [`NewNoteRequest`]). On
-/// success the result is the note as JSON (`path`, `source`, `metadata`,
-/// `missing_required`); otherwise `{"code", "message"}`.
-///
-/// # Safety
-/// `ptr` must point to `len` readable bytes.
 /// Renders one vault template into a plain note (see [`plan_note`]). On
 /// success the result is `{"path", "source"}`; otherwise `{"code", "message"}`.
 ///
@@ -1291,6 +1285,12 @@ pub unsafe extern "C" fn pkm_plan_note(ptr: *const u8, len: usize) -> i32 {
     code
 }
 
+/// Makes a typed note from a JSON request (see [`NewNoteRequest`]). On
+/// success the result is the note as JSON (`path`, `source`, `metadata`,
+/// `missing_required`); otherwise `{"code", "message"}`.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_new_note(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
