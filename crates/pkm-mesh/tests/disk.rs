@@ -318,10 +318,7 @@ fn an_edit_made_while_writing_is_never_overwritten() {
         .expect("the raced edit pends");
     let mut sides = vec![record.shown.clone(), record.other.clone()];
     sides.sort();
-    assert_eq!(
-        sides,
-        ["edited in an editor\n", "v2 from the mesh\n"]
-    );
+    assert_eq!(sides, ["edited in an editor\n", "v2 from the mesh\n"]);
     assert_eq!(
         record,
         nodes[1]

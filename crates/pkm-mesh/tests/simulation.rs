@@ -405,10 +405,7 @@ fn binary_files_pend_the_same_way() {
     assert!(view.contains_key("photo.png"));
     let record = a.pending_conflict("photo.png").expect("pending");
     assert!(record.binary);
-    assert_eq!(
-        record.kind,
-        pkm_core::merge::ConflictKindHead::BinaryOrKind
-    );
+    assert_eq!(record.kind, pkm_core::merge::ConflictKindHead::BinaryOrKind);
     assert_eq!(record, b.pending_conflict("photo.png").expect("pending"));
 }
 

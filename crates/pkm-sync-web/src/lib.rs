@@ -410,10 +410,7 @@ pub async fn sync_once(
 /// Lists the pending-conflict records in the host's sync state (no copy
 /// files involved). Returns `{ok: [PendingOut]}` or `{error: {...}}`.
 #[wasm_bindgen(js_name = listPending)]
-pub async fn list_pending(
-    settings_json: String,
-    host: SyncHost,
-) -> Result<String, JsError> {
+pub async fn list_pending(settings_json: String, host: SyncHost) -> Result<String, JsError> {
     let device = settings(&settings_json)?;
     let (keys, _rotation_due) = match &device.wrapping {
         Some(wrapping) => {
@@ -424,20 +421,20 @@ pub async fn list_pending(
                 &device.token,
             );
             match transport.epochs().await {
-                Ok(epochs) => match wrapping::keyring_from_epochs(
-                    wrapping,
-                    device.key.clone(),
-                    &epochs,
-                ) {
-                    Ok(keys) => (keys, epochs.rotation_due),
-                    Err(error) => {
-                        return Ok(serde_json::to_string(&error_outcome(
-                            SyncError::Envelope(error.to_string()),
-                            &device.token,
-                        ))?);
+                Ok(epochs) => {
+                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                        Ok(keys) => (keys, epochs.rotation_due),
+                        Err(error) => {
+                            return Ok(serde_json::to_string(&error_outcome(
+                                SyncError::Envelope(error.to_string()),
+                                &device.token,
+                            ))?);
+                        }
                     }
-                },
-                Err(error) => return Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+                }
+                Err(error) => {
+                    return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                }
             }
         }
         None => (KeyRing::single(device.key.clone()), false),
@@ -507,20 +504,20 @@ pub async fn resolve_pending(
                 &device.token,
             );
             match transport.epochs().await {
-                Ok(epochs) => match wrapping::keyring_from_epochs(
-                    wrapping,
-                    device.key.clone(),
-                    &epochs,
-                ) {
-                    Ok(keys) => (keys, epochs.rotation_due),
-                    Err(error) => {
-                        return Ok(serde_json::to_string(&error_outcome(
-                            SyncError::Envelope(error.to_string()),
-                            &device.token,
-                        ))?);
+                Ok(epochs) => {
+                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                        Ok(keys) => (keys, epochs.rotation_due),
+                        Err(error) => {
+                            return Ok(serde_json::to_string(&error_outcome(
+                                SyncError::Envelope(error.to_string()),
+                                &device.token,
+                            ))?);
+                        }
                     }
-                },
-                Err(error) => return Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+                }
+                Err(error) => {
+                    return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                }
             }
         }
         None => (KeyRing::single(device.key.clone()), false),

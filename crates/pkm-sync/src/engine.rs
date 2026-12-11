@@ -1093,9 +1093,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // is stored, and the server holds the incoming version). The
                 // vault shows the incoming version, which every device
                 // computes the same way; the local side pends as a record.
-                self.store
-                    .save_base(&revision_of(&ours), &ours)
-                    .await?;
+                self.store.save_base(&revision_of(&ours), &ours).await?;
                 self.pending_conflict(state, file, file_id, base.as_deref(), &ours, theirs)
                     .await;
                 self.replica.write(path, theirs, Some(current)).await?;
@@ -1228,11 +1226,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         theirs: &[u8],
     ) {
         let info = match (base, std::str::from_utf8(ours), std::str::from_utf8(theirs)) {
-            (Some(b), Ok(o), Ok(t)) => conflict_info(
-                std::str::from_utf8(b).unwrap_or(""),
-                o,
-                t,
-            ),
+            (Some(b), Ok(o), Ok(t)) => conflict_info(std::str::from_utf8(b).unwrap_or(""), o, t),
             _ => None,
         };
         let (kind, ranges, binary) = match info {
@@ -1286,9 +1280,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
 
     /// The pending-conflict records this device holds, sorted by path.
     /// Each entry names both revisions; the bytes are in server history.
-    pub async fn list_pending_conflicts(
-        &self,
-    ) -> Result<Vec<PendingRecord>, SyncError> {
+    pub async fn list_pending_conflicts(&self) -> Result<Vec<PendingRecord>, SyncError> {
         let state = self.store.load().await?.unwrap_or_default();
         let mut out: Vec<PendingRecord> = state.conflicts.values().cloned().collect();
         out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1336,9 +1328,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 "{path} changed since the conflict was recorded; resolve it again"
             )));
         }
-        self.replica
-            .write(path, &bytes, Some(&expected))
-            .await?;
+        self.replica.write(path, &bytes, Some(&expected)).await?;
         let _ = file_id;
         state.conflicts.remove(&file_id);
         self.store.save(&state).await?;
@@ -1805,7 +1795,10 @@ mod tests {
         // fresh Engine over the same store (the restart) must still list it.
         let store = MemoryState::default();
         let replica = CountingReplica::default();
-        replica.files.borrow_mut().insert("Plan.md".into(), b"budget: 12\n".to_vec());
+        replica
+            .files
+            .borrow_mut()
+            .insert("Plan.md".into(), b"budget: 12\n".to_vec());
         let key = KeyRing::single(VaultKey::generate().unwrap());
         let vault = VaultId::random().unwrap();
         let file = FileId::random().unwrap();
@@ -1813,30 +1806,39 @@ mod tests {
         let shown = b"budget: 15\n".to_vec();
         let other = b"budget: 12\n".to_vec();
         let mut state = SyncState::default();
-        state.files.insert(file, FileState {
-            path: "Plan.md".into(),
-            version: VersionId::random().unwrap(),
-            revision: revision_of(&shown),
-            created: 1,
-            deleted: false,
-            pushed: false,
-            materialized: true,
-            size: shown.len() as u64,
-            content: None,
-        });
-        state.conflicts.insert(file, PendingRecord {
-            path: "Plan.md".into(),
-            base_revision: Some(revision_of(&base)),
-            shown_revision: revision_of(&shown),
-            other_revision: revision_of(&other),
-            kind: "same_words".into(),
-            ranges: vec![(0, 0, 0)],
-            heads: Vec::new(),
-            binary: false,
-        });
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: VersionId::random().unwrap(),
+                revision: revision_of(&shown),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: shown.len() as u64,
+                content: None,
+            },
+        );
+        state.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: Some(revision_of(&base)),
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: vec![(0, 0, 0)],
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
         futures_executor::block_on(store.save(&state)).unwrap();
         futures_executor::block_on(store.save_base(&revision_of(&other), &other)).unwrap();
-        let transport = FakeTransport { heads: Vec::new(), blobs: BTreeMap::new() };
+        let transport = FakeTransport {
+            heads: Vec::new(),
+            blobs: BTreeMap::new(),
+        };
         let engine = Engine {
             vault,
             keys: &key,
@@ -1855,9 +1857,12 @@ mod tests {
         let again = futures_executor::block_on(store.load()).unwrap().unwrap();
         assert!(again.conflicts.contains_key(&file));
         // keep_other writes the other side checked against the shown side.
-        assert!(futures_executor::block_on(
-            engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepOther)
-        ).unwrap());
+        assert!(
+            futures_executor::block_on(
+                engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepOther)
+            )
+            .unwrap()
+        );
         assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 12\n".to_vec());
         let after = futures_executor::block_on(store.load()).unwrap().unwrap();
         assert!(after.conflicts.is_empty());
@@ -1868,37 +1873,49 @@ mod tests {
     fn keep_both_and_keep_shown_clear_the_record() {
         let store = MemoryState::default();
         let replica = CountingReplica::default();
-        replica.files.borrow_mut().insert("Plan.md".into(), b"budget: 15\n".to_vec());
+        replica
+            .files
+            .borrow_mut()
+            .insert("Plan.md".into(), b"budget: 15\n".to_vec());
         let key = KeyRing::single(VaultKey::generate().unwrap());
         let vault = VaultId::random().unwrap();
         let file = FileId::random().unwrap();
         let shown = b"budget: 15\n".to_vec();
         let other = b"budget: 12\n".to_vec();
         let mut state = SyncState::default();
-        state.files.insert(file, FileState {
-            path: "Plan.md".into(),
-            version: VersionId::random().unwrap(),
-            revision: revision_of(&shown),
-            created: 1,
-            deleted: false,
-            pushed: false,
-            materialized: true,
-            size: shown.len() as u64,
-            content: None,
-        });
-        state.conflicts.insert(file, PendingRecord {
-            path: "Plan.md".into(),
-            base_revision: None,
-            shown_revision: revision_of(&shown),
-            other_revision: revision_of(&other),
-            kind: "same_words".into(),
-            ranges: Vec::new(),
-            heads: Vec::new(),
-            binary: false,
-        });
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: VersionId::random().unwrap(),
+                revision: revision_of(&shown),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: shown.len() as u64,
+                content: None,
+            },
+        );
+        state.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: None,
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: Vec::new(),
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
         futures_executor::block_on(store.save(&state)).unwrap();
         futures_executor::block_on(store.save_base(&revision_of(&other), &other)).unwrap();
-        let transport = FakeTransport { heads: Vec::new(), blobs: BTreeMap::new() };
+        let transport = FakeTransport {
+            heads: Vec::new(),
+            blobs: BTreeMap::new(),
+        };
         let engine = Engine {
             vault,
             keys: &key,
@@ -1910,30 +1927,45 @@ mod tests {
             lazy: None,
         };
         // keep_shown clears without writing.
-        assert!(futures_executor::block_on(
-            engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepShown)
-        ).unwrap());
+        assert!(
+            futures_executor::block_on(
+                engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepShown)
+            )
+            .unwrap()
+        );
         assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 15\n".to_vec());
         // Re-pend and keep both: other at the path, shown in history (the
         // base store), record cleared, still one file.
         let mut state2 = futures_executor::block_on(store.load()).unwrap().unwrap();
-        state2.conflicts.insert(file, PendingRecord {
-            path: "Plan.md".into(),
-            base_revision: None,
-            shown_revision: revision_of(&shown),
-            other_revision: revision_of(&other),
-            kind: "same_words".into(),
-            ranges: Vec::new(),
-            heads: Vec::new(),
-            binary: false,
-        });
+        state2.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: None,
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: Vec::new(),
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
         futures_executor::block_on(store.save(&state2)).unwrap();
-        assert!(futures_executor::block_on(
-            engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepBoth)
-        ).unwrap());
+        assert!(
+            futures_executor::block_on(
+                engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepBoth)
+            )
+            .unwrap()
+        );
         assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 12\n".to_vec());
         assert_eq!(replica.files.borrow().len(), 1);
-        assert!(futures_executor::block_on(store.load()).unwrap().unwrap().conflicts.is_empty());
+        assert!(
+            futures_executor::block_on(store.load())
+                .unwrap()
+                .unwrap()
+                .conflicts
+                .is_empty()
+        );
     }
 
     #[test]

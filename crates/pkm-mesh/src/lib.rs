@@ -649,10 +649,12 @@ impl Replica {
             .map(str::to_owned);
         let (shown, other) = (content(&first).to_vec(), content(&live[1]).to_vec());
         let heads: Vec<String> = live.iter().map(|id| id.hex()).collect();
-        let info = match (&base_text, std::str::from_utf8(&shown), std::str::from_utf8(&other)) {
-            (Some(base), Ok(s), Ok(o)) => {
-                pkm_core::merge::conflict_info(base, s, o)
-            }
+        let info = match (
+            &base_text,
+            std::str::from_utf8(&shown),
+            std::str::from_utf8(&other),
+        ) {
+            (Some(base), Ok(s), Ok(o)) => pkm_core::merge::conflict_info(base, s, o),
             _ => None,
         };
         let mut record = match info {
@@ -716,11 +718,7 @@ impl Replica {
     /// other side as a new version whose parents are all live heads, so the
     /// shown side stays reachable in history on every device. Writing the
     /// path any other way settles it the same way (the normal write path).
-    pub fn resolve_pending(
-        &mut self,
-        path: &str,
-        choice: pkm_core::merge::ConflictChoice,
-    ) -> bool {
+    pub fn resolve_pending(&mut self, path: &str, choice: pkm_core::merge::ConflictChoice) -> bool {
         use pkm_core::merge::ConflictChoice;
         if choice == ConflictChoice::KeepShown {
             return self.pending_conflict(path).is_some();
@@ -728,10 +726,7 @@ impl Replica {
         let Some((shown, live)) = self.conflict_live(path) else {
             return false;
         };
-        let other = self.versions[&live[1]]
-            .content
-            .clone()
-            .expect("live");
+        let other = self.versions[&live[1]].content.clone().expect("live");
         let mut parents = live.clone();
         parents.sort();
         parents.dedup();
