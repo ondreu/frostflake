@@ -39,6 +39,7 @@ mod mermaids;
 mod moves;
 mod note_info;
 mod objects;
+mod pinned;
 #[cfg(any(target_os = "linux", windows))]
 mod recovery;
 mod recovery_report;
@@ -83,6 +84,7 @@ pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};
+pub use pinned::{PinnedEntry, PinnedReceipt};
 pub use pkm_core::conventions::{
     Confidence, Conventions, DailyConventions, ObjectCandidate, PropertyHint, PropertyKind,
     SkippedFile, TaskCounts, TaskSyntax,
@@ -126,6 +128,7 @@ pub const CRASH_POINTS: &[&str] = &[
     "recovery_exchanged",
     "move_renamed",
     "move_link_updated",
+    "move_pinned_updated",
     "tag_rename_note",
     "conflict_resolved_saved",
     "conflict_note_written",
@@ -194,6 +197,14 @@ pub enum VaultError {
     },
     /// The vault's `.frostflake/tasks.json` is not valid task settings.
     InvalidTaskSettings(String),
+    /// A pinned-note operation was refused by the pure planner (the stored
+    /// pin file is malformed, the path is not pinnable, the note is already
+    /// pinned or not pinned, or the position is out of range). The code is
+    /// the planner's.
+    Pinned {
+        code: &'static str,
+        message: String,
+    },
     /// The text of a task must fit on one non-empty line.
     InvalidTaskText(String),
     /// A `.base` file that cannot be read as a base; the message is in words.
@@ -317,6 +328,7 @@ impl fmt::Display for VaultError {
             Self::InvalidTaskSettings(message) | Self::InvalidTaskText(message) => {
                 formatter.write_str(message)
             }
+            Self::Pinned { message, .. } => formatter.write_str(message),
             Self::InvalidBase(message) | Self::InvalidSheet(message) => {
                 formatter.write_str(message)
             }
@@ -381,6 +393,7 @@ impl VaultError {
             Self::DailyRejected(_) => "daily_refused",
             Self::Object { code, .. } => code,
             Self::InvalidTaskSettings(_) => "invalid_task_settings",
+            Self::Pinned { code, .. } => code,
             Self::InvalidTaskText(_) => "invalid_task_text",
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",

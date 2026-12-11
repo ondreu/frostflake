@@ -7,7 +7,7 @@
 //! the stored order (pinned first, then the unknown fields as read), one
 //! trailing newline.
 
-use pkm_core::pinned::{PinError, Pinned, plan};
+use pkm_core::pinned::{PinError, PinOp, Pinned, plan};
 
 fn code(error: &PinError) -> &'static str {
     error.code()
@@ -182,11 +182,4 @@ fn plan_is_a_pure_planner_without_io() {
     assert_eq!(plan(Some(source), PinOp::Pin("a.md", None)), Err(PinError::AlreadyPinned));
     assert_eq!(plan(Some(source), PinOp::Move("a.md", 0)).unwrap(), None);
     assert_eq!(plan(None, PinOp::Unpin("a.md")), Err(PinError::NotPinned));
-}
-
-#[derive(Debug, PartialEq)]
-enum PinOp<'a> {
-    Pin(&'a str, Option<usize>),
-    Unpin(&'a str),
-    Move(&'a str, usize),
 }
