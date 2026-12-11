@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "fixtureDate": "2026-12-11",
+  "entry": "Start here.md",
+  "seeded": [
+    "Knowledge.md",
+    "Projects/Glacier.md",
+    "Projects/Aurora.md",
+    "Projects/Projects.base",
+    "Tasks.md",
+    "Daily/2026-12-11.md",
+    "Daily/2026-12-10.md",
+    "Mathematics.md",
+    "Visual thinking.md",
+    "Research.canvas",
+    "Media.md",
+    "Assets/crystal.svg",
+    "Edge cases.md"
+  ],
+  "status": "seeded-not-runtime-verified",
+  "pending": [
+    "Excalidraw compatible drawing",
+    "PDF and audio fixtures",
+    "long note and BOM/CRLF generated cases",
+    "object conventions and daily configuration",
+    "base cards/board and inline base embed",
+    "permission/read-only and error cases",
+    "sync/recovery/conflict scenarios",
+    "agent mocked states",
+    "packaged user showcase"
+  ]
+}
