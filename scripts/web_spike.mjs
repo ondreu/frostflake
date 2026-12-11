@@ -2203,6 +2203,46 @@ async function scenario(kind, url, workspace) {
   await switcher.getByRole("combobox", { name: "File name" }).press("Escape");
   await switcher.waitFor({ state: "detached" });
   await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
+  // WEB-05 + T4: Ctrl+K also surfaces body matches after filename matches.
+  // Seed two notes with a body-only term, reload so the switcher sees them,
+  // then type the term: no filename contains it, the body hits must appear.
+  await putExternal(page, "Inbox/Zebra body.md", encode("# Zebra body\n\nThis note holds uniquezebra in its body.\n"));
+  await putExternal(page, "Archive/Zebra old.md", encode("---\ntype: Project\nstatus: active\nupdated: 2024-05-05\n---\nuniquezebra old pump\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.getByRole("button", { name: /Go to file/ }).waitFor();
+  await page.keyboard.press("Control+K");
+  const zebraSwitcher = page.getByRole("dialog", { name: "Go to file" });
+  await zebraSwitcher.getByRole("combobox", { name: "File name" }).fill("uniquezebra");
+  await zebraSwitcher.getByText(/uniquezebra/).first().waitFor({ timeout: 10000 });
+  const zebraTitles = await zebraSwitcher.getByRole("option").evaluateAll((items) => items.map((item) => item.getAttribute("title")));
+  assert.ok(zebraTitles.includes("Inbox/Zebra body.md"), `Ctrl+K body hits missing: ${zebraTitles}`);
+  await zebraSwitcher.getByRole("combobox", { name: "File name" }).press("Escape");
+  await zebraSwitcher.waitFor({ state: "detached" });
+  // T4 filters through the host: property/type/date/mode restrict before ranking.
+  const filtered = await page.evaluate(async () => {
+    const host = window.pkmSpike.host;
+    const byPath = (page) => page.hits.map((hit) => hit.path).sort();
+    const active = await host.search("uniquezebra", { properties: [{ key: "status", value: "active" }] });
+    const typed = await host.search("uniquezebra", { noteType: "Project" });
+    const ranged = await host.search("uniquezebra", { updatedFrom: "2024-01-01", updatedTo: "2024-12-31" });
+    const foldered = await host.search("uniquezebra", { folder: "Archive" });
+    const bm25 = await host.search("uniquezebra", { mode: "bm25" });
+    let badRange = "no-error";
+    try { await host.search("uniquezebra", { updatedFrom: "2026-02-01", updatedTo: "2026-01-01" }); }
+    catch (error) { badRange = error?.code ?? String(error); }
+    return { active: byPath(active), typed: byPath(typed), ranged: byPath(ranged), foldered: byPath(foldered), bm25: byPath(bm25), badRange };
+  });
+  assert.deepEqual(filtered.active, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.typed, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.ranged, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.foldered, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.bm25.sort(), ["Archive/Zebra old.md", "Inbox/Zebra body.md"], JSON.stringify(filtered));
+  assert.equal(filtered.badRange, "invalid_search_criteria", JSON.stringify(filtered));
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), "Inbox/Zebra body.md");
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), "Archive/Zebra old.md");
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   const graphView = page.getByRole("region", { name: "Graph" });
