@@ -323,7 +323,7 @@ fn churn(seed: u64, steps: usize) {
         let path = PATHS[rng.below(PATHS.len())];
         match rng.below(14) {
             0 => nodes[index].folder.remove(path),
-            1 | 2 | 3 => append_line(&nodes[index], path, step, &format!("d{index}")),
+            1..=3 => append_line(&nodes[index], path, step, &format!("d{index}")),
             4 => {
                 // Same-line edit: replace the whole content.
                 nodes[index]
