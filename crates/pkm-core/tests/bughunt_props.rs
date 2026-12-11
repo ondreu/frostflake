@@ -105,7 +105,7 @@ proptest! {
         let note = Note::from_source(source.clone());
         let result = note.apply_edit(note.revision(), a..b, "x");
         if a <= b && source.get(a..b).is_some() {
-            prop_assert!(result.is_ok(), "valid range {a}..{b} in {source:?} refused");
+            prop_assert!(result.is_ok(), "valid range {}..{} in {:?} refused", a, b, source);
         } else {
             prop_assert_eq!(result, Err(EditError::InvalidRange));
         }
@@ -151,14 +151,14 @@ proptest! {
         match append_line(&source, &text, filter) {
             Err(_) => {
                 prop_assert!(text.trim().is_empty() || text.contains(['\n', '\r']),
-                    "append_line refused valid one-line text {text:?} filter {filter:?}");
+                    "append_line refused valid one-line text {:?} filter {:?}", text, filter);
             }
             Ok((start, replacement)) => {
                 prop_assert_eq!(start, source.len());
                 prop_assert!(replacement.trim_start_matches(['\r', '\n']).starts_with("- [ ] "));
                 // No line break inside the task text itself.
                 let body = replacement.trim_matches(|c| c == '\r' || c == '\n');
-                prop_assert!(!body.contains(['\n', '\r']), "task line split: {replacement:?}");
+                prop_assert!(!body.contains(['\n', '\r']), "task line split: {:?}", replacement);
                 prop_assert_eq!(&apply_one(&source, start, start, &replacement)[..start], &source[..start]);
             }
         }
@@ -185,7 +185,11 @@ proptest! {
         let task = tasks[pick % tasks.len()];
         let (offset, byte) = toggle_task(task);
         prop_assert_eq!(offset, task.offset);
-        prop_assert_eq!(&source[offset..offset + 1], if task.checked { "x" } else if &source[offset..offset+1] == " " { " " } else { &source[offset..offset+1] });
+        let mark = &source[offset..offset + 1];
+        prop_assert!(mark == " " || mark == "x" || mark == "X" || mark == "/" || mark == "-",
+            "toggle offset {} is not a checkbox mark: {:?}", offset, mark);
+        prop_assert_eq!(task.checked, mark == "x" || mark == "X");
+        prop_assert_eq!(byte, if task.checked { " " } else { "x" });
         let _ = byte;
     }
 }
@@ -211,7 +215,7 @@ proptest! {
         let Ok(edit) = add_comment(before, lo, hi, text) else { return Ok(()); };
         let added = apply_one(before, edit.range.start, edit.range.end, &edit.replacement);
         let found = comments(&added);
-        prop_assert_eq!(found.len(), 1, "after add on {before:?} {lo}..{hi} {text:?}: {found:?}");
+        prop_assert_eq!(found.len(), 1, "after add on {:?} {}..{} {:?}: {:?}", before, lo, hi, text, found);
         let c = &found[0];
         prop_assert_eq!(&c.text, &text.to_owned());
         // Anchor bytes read back as the commented range.
@@ -293,7 +297,7 @@ proptest! {
         // (e) idempotent: setting again plans nothing.
         let Some(second) = again.set(&out, row, col, value) else { return Ok(()); };
         prop_assert!(second.replacement.is_empty() && second.start == second.end,
-            "second set at {row},{col} value {value:?} still patches: {second:?} out={out:?}");
+            "second set at {},{} value {:?} still patches: {:?} out={:?}", row, col, value, second, out);
     }
 }
 
@@ -328,7 +332,7 @@ proptest! {
         // be reported OutOfRange-by-split; col 2 is out of range on a 2-col table.
         if col == 0 {
             let cell1 = table::set_cell(&out, 0..out.len(), row, 1, "\u{1}probe-marker");
-            prop_assert!(cell1.is_ok(), "neighbour cell lost after setting col0={value:?}: out={out:?} got {cell1:?}");
+            prop_assert!(cell1.is_ok(), "neighbour cell lost after setting col0={:?}: out={:?} got {:?}", value, out, cell1);
         }
     }
 }
