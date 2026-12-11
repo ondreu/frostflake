@@ -1637,18 +1637,19 @@ class NoteController {
   }
 
   /**
-   * Focuses the editor content DOM. A synchronous view.focus() right after
-   * inserting the pending node can be undone by ProseMirror's own click
-   * bookkeeping, so when the DOM is not focused yet, focus it now and again
-   * on the next frame.
+   * Focuses the editor content DOM and puts the caret in the pending node.
+   * editor.commands.focus() must not be used here: Tiptap resolves a numeric
+   * position argument against the selection it captured when the command
+   * chain was built, which predates the pending node just inserted.
    */
   private focusEditorDom(): void {
-    const dom = this.editor.view.dom;
-    if (document.activeElement === dom) return;
-    dom.focus();
-    if (document.activeElement !== dom) {
-      requestAnimationFrame(() => { if (document.activeElement !== dom) dom.focus(); });
+    const view = this.editor.view;
+    const index = this.entries.findIndex((entry) => entry.kind === "pending");
+    if (index >= 0) {
+      const pos = offsetOf(view.state.doc, index) + 1;
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
     }
+    view.focus();
   }
 
   /**
