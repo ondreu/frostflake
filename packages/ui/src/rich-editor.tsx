@@ -1729,8 +1729,14 @@ class NoteController {
 
   /** An empty document is one empty paragraph with the caret in it. */
   private ensureEmptyCaret(): void {
-    if (!this.env.canWrite || this.hasPending() || this.entries.length > 0) return;
+    if (!this.env.canWrite || this.hasPending()) return;
+    const onlyBlank = this.entries.every((entry) => entry.unit?.kind === "blank" || entry.unit?.kind === "bom");
+    if (this.entries.length > 0 && !onlyBlank) return;
+    // entries holds only hidden units here (an empty note parses to blanks);
+    // clear them so the pending node is the document's only child.
+    this.entries = [];
     this.insertPendingAt(0, null);
+    this.focusPendingCaret();
   }
 
   /** Kept for tests that drive the pending path directly. */
