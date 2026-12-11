@@ -279,14 +279,12 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 linking_note.unlink(missing_ok=True)
         finally:
             tags_note.unlink()
-        # Pinned notes: a missing pin file lists none read-only; pin/unpin
-        # calls are refused without writes and write nothing.
+        # Pinned notes: a missing pin file lists none read-only; the write
+        # tools are not offered without --allow-write and nothing is written.
         pinned = (await client.tool("list_pinned", {}))["structuredContent"]
         assert pinned["pinned"] == [], pinned
-        refused = await client.tool("pin_note", {"path": note.name})
-        assert refused["structuredContent"]["error"] == "read_only", refused
-        refused = await client.tool("unpin_note", {"path": note.name})
-        assert refused["structuredContent"]["error"] == "read_only", refused
+        offered = {tool["name"] for tool in (await client.result("tools/list", {}))["tools"]}
+        assert "pin_note" not in offered and "unpin_note" not in offered, offered
         assert not (root / ".frostflake" / "pinned.json").exists()
     assert note.read_bytes() == source.encode()
 
