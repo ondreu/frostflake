@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod blocks;
+pub mod blocks_edit;
 pub mod canvas;
 pub mod comments;
 pub mod compare;

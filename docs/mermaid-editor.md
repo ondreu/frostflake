@@ -30,9 +30,9 @@ span in the body. Nothing is normalised on parse:
   bytes.
 - `print()` of an unedited diagram is byte-identical to the input.
   That is the round-trip property, and it holds for every diagram,
-  supported or not: unsupported diagram kinds (`classDiagram`,
-  `stateDiagram`, `erDiagram`, `gantt`, `pie`, `mindmap`, …) parse as
-  a header plus opaque lines and print back unchanged.
+  supported or not: unsupported diagram kinds (`erDiagram`, `gantt`,
+  `pie`, `mindmap`, …) parse as a header plus opaque lines and print
+  back unchanged.
 
 ## Edits as byte patches
 
@@ -55,8 +55,9 @@ between subgraphs, participant deletes with their messages), the
 planner rewrites the affected lines but keeps every untouched line's
 original bytes, so the patch spans only touched lines.
 
-Node/participant ids for new items are generated stable and readable:
-`n1`, `n2`, … (flowchart) / `P1`, `P2`, … (sequence), skipping ids
+Node/participant/state/class names for new items are generated stable
+and readable: `n1`, `n2`, … (flowchart) / `P1`, `P2`, … (sequence) /
+`s1`, `s2`, … (state) / `Class1`, `Class2`, … (class), skipping names
 already in use, so an edit is deterministic for a given diagram.
 
 ## Supported syntax
@@ -95,8 +96,39 @@ Sequence (`sequenceDiagram`):
   `par … and … end`, `critical … option … end`, `break … end`,
   `rect … end`, `autonumber`. `alt`/`opt`/`loop` blocks nest.
 
+State (`stateDiagram` and `stateDiagram-v2`):
+
+- States: bare ids, `state Id`, `state "Description" as Id`,
+  `Id: Description` (the description may sit on its own line),
+  `state Id <<choice>>` / `<<fork>>` / `<<join>>` pseudostates.
+- Transitions `A --> B` with an optional `: label`; `[*]` start/end
+  endpoints. Composite states `state Id {` … `}`, nested, with their
+  own inner transitions, an optional description line, the `--`
+  concurrency separator, and a per-composite `direction` line.
+- Notes: `note right of Id : text`, `note left of Id : text`, and the
+  block form closed by `end note`. Top-level `direction` likewise.
+  Styling lines (`classDef`, `class`, `:::` suffixes) stay opaque.
+
+Class (`classDiagram`):
+
+- Classes: `class Name`, `Name~T~` generics, `Name["Label"]` labels,
+  backtick-quoted names, and brace bodies `class Name {` … `}` with
+  one member per line. Members carry an optional visibility (`+ - # ~`)
+  and classifier (`*` `$`); attributes read `Type name` (or
+  `name : Type`), methods `name(args) ReturnType`. `<<annotation>>`
+  lines inside a body (e.g. `<<interface>>`) are typed.
+- Colon members `Name : member` outside a body.
+- Relationships: every arrow kind (`<|--`, `*--`, `o--`, `-->`, `--`,
+  `..>`, `<|..`, `..`, the reversed spellings, two-way `<|--|>`, and
+  the `()--` / `--()` lollipops), each with an optional
+  `"cardinality"` on either side and a `: label`.
+- Namespaces `namespace Name {` … `}` (nested, dotted names, optional
+  `["Label"]`), `note "text"` and `note for Class "text"`. Styling
+  and interaction lines (`classDef`, `class A B`, `style`, `click`,
+  `link`, `callback`) stay opaque.
+
 Anything else inside a supported diagram (newer spellings, `@{}` with
-unknown shapes, `linkStyle` edge indices we cannot map, `classDiagram`
+unknown shapes, `linkStyle` edge indices we cannot map, ER/gantt
 bodies, …) stays opaque and byte-identical; edits to typed lines next
 to it still work.
 
@@ -114,6 +146,20 @@ to it still work.
   with its typed model; `mermaid_edit_json(source, {"index": n,
   "operations": [...]})` plans the patches in **note** coordinates.
   `index` counts mermaid fences only, from 0.
+- Operations per kind. Flowchart and sequence as before. State:
+  `add_state` (description, optional `id`/`composite`/`kind`
+  `choice`/`fork`/`join`), `rename_state`, `relabel_state`
+  (`description: null` clears), `delete_state`, `add_transition` /
+  `relabel_transition` / `delete_transition` (by `from`/`to` or by
+  `index`; with `from`/`to`, `index` counts among the matches),
+  `move_state` (into a composite, or out with `composite: null`),
+  and the shared `set_direction` (with `subgraph` naming the
+  composite state). Class: `add_class` (optional `annotation` /
+  `namespace`), `rename_class`, `delete_class`, `add_member` /
+  `edit_member` / `delete_member` (by class name and member `index`),
+  `add_relationship` / `relabel_relationship` /
+  `retype_relationship` / `delete_relationship` (by `from`/`to` or by
+  `index`).
 - MCP: read tool `read_mermaid(path, index)` (index optional, default
   0; returns the model plus the note revision) and write tool
   `edit_mermaid(path, expected_revision, index, operations[])`
@@ -133,27 +179,26 @@ to it still work.
 ## Tests
 
 Red first, then green, in `crates/pkm-mermaid/tests/`:
-round-trip on 15+ synthetic flowcharts and 10+ sequence diagrams
-(every supported form plus unsupported bodies that must survive as
-opaque), every operation, CRLF, tabs, `%%` comments, non-ASCII and
-quoted labels with special characters, and one edit in a three-fence
-note changing only that fence. Host bindings get one test each
+round-trip on 15+ synthetic flowcharts, 10+ sequence diagrams and
+16+12 state/class diagrams (every supported form plus unsupported
+bodies that must survive as opaque), every operation, CRLF, tabs,
+odd spacing, `%%` comments, non-ASCII and quoted labels with special
+characters, one edit in a multi-fence note changing only that fence,
+and a deterministic random-sequence test per kind (splitmix64 PRNG,
+no extra dependency) asserting every accepted intermediate body
+parses back with the same model. Host bindings get one test each
 (vault write + stale revision, MCP read/write, WASM ABI, web_core_abi).
 
 ## Next diagram types (recommended order)
 
-1. **state** (`stateDiagram-v2`) — closest to flowchart: states,
-   transitions, composites, notes. Reuses the node/edge machinery.
-2. **class** (`classDiagram`) — classes, relations with multiplicity,
-   stereotypes; a graph with attributes.
-3. **ER** (`erDiagram`) — entities and relationships, same shape.
-4. **gantt** — tasks/sections/milestones; needs date/milestone spans.
-5. **pie** — title + `"label": value` lines; trivial parser.
-6. **mindmap** — indented tree; indentation is the structure, so the
+1. **ER** (`erDiagram`) — entities and relationships, same shape.
+2. **gantt** — tasks/sections/milestones; needs date/milestone spans.
+3. **pie** — title + `"label": value` lines; trivial parser.
+4. **mindmap** — indented tree; indentation is the structure, so the
    line model fits but edits are indent edits.
-7. **timeline** — `section` + periods; like mindmap.
-8. **journey** — tasks with scores/actors; small typed lines.
-9. **quadrantChart**, **gitGraph**, **sankey**, **xychart**, **radar**,
+5. **timeline** — `section` + periods; like mindmap.
+6. **journey** — tasks with scores/actors; small typed lines.
+7. **quadrantChart**, **gitGraph**, **sankey**, **xychart**, **radar**,
    **requirementDiagram**, **c4**, **architecture**, **packet**,
    **kanban**, **wardley**, **venn**, **treemap**, **ishikawa** —
    mostly data tables; opaque round-trip already works, add typed

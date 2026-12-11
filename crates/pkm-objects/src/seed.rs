@@ -1,0 +1,197 @@
+//! The default-vault seed plan: every file a new vault starts with, planned
+//! from the date alone. Pure and free of I/O so the web module can share it;
+//! desktop writes it through `pkm_vault_fs::Vault::seed`, the web app
+//! through WASM `pkm_seed_plan` and its store.
+
+/// One file of a new vault: its vault-relative path and exact bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeedFile {
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
+/// The files a new vault starts with for `today` (`YYYY-MM-DD`), in write
+/// order. Pure and deterministic: the same date plans the same bytes on
+/// every host. Only the daily note's path and heading carry the date.
+pub fn seed_plan(today: &str) -> Vec<SeedFile> {
+    let mut files: Vec<SeedFile> = vec![
+        SeedFile {
+            path: ".frostflake/types.json".into(),
+            bytes: crate::default_types_json().into_bytes(),
+        },
+        SeedFile {
+            path: ".frostflake/tasks.json".into(),
+            bytes: b"{\"filter\":\"#task\"}\n".to_vec(),
+        },
+    ];
+    let set = crate::default_types();
+    for kind in set.types() {
+        files.push(SeedFile {
+            path: kind.template.clone(),
+            bytes: crate::default_template(&kind.name)
+                .expect("every default type ships a template")
+                .as_bytes()
+                .to_vec(),
+        });
+    }
+    for kind in set.types() {
+        files.push(SeedFile {
+            path: kind.base.clone(),
+            bytes: crate::plan_type_base(kind).into_bytes(),
+        });
+    }
+    files.push(SeedFile {
+        path: "Templates/Daily.md".into(),
+        bytes: "# {{date}}\n\n## Tasks\n\n- [ ] \n".as_bytes().to_vec(),
+    });
+    files.push(SeedFile {
+        path: "Inbox.base".into(),
+        bytes: INBOX_BASE.as_bytes().to_vec(),
+    });
+    files.push(SeedFile {
+        path: "Tasks.base".into(),
+        bytes: TASKS_BASE.as_bytes().to_vec(),
+    });
+    files.push(SeedFile {
+        path: format!("Daily/{today}.md"),
+        bytes: format!(
+            "# {today}\n\nWelcome to your new vault.\n\n- [ ] Try editing this note #task\n- Review [[Start here]] and [[Projects/Atlas]].\n"
+        )
+        .into_bytes(),
+    });
+    files.push(SeedFile {
+        path: "Start here.md".into(),
+        bytes: with_today(START_HERE, today).into_bytes(),
+    });
+    files.push(SeedFile {
+        path: "Inbox/Welcome capture.md".into(),
+        bytes: with_today(WELCOME_CAPTURE, today).into_bytes(),
+    });
+    files.push(SeedFile {
+        path: "Projects/Atlas.md".into(),
+        bytes: ATLAS.as_bytes().to_vec(),
+    });
+    files.push(SeedFile {
+        path: "People/Ada Example.md".into(),
+        bytes: ADA_EXAMPLE.as_bytes().to_vec(),
+    });
+    files.push(SeedFile {
+        path: "Tasks/Plan the week.md".into(),
+        bytes: PLAN_THE_WEEK.as_bytes().to_vec(),
+    });
+    files
+}
+
+const INBOX_BASE: &str = "\
+filters:
+  and:
+    - 'file.inFolder(\"Inbox\")'
+    - 'inbox != null && !(processed == true)'
+views:
+  - type: table
+    name: Inbox
+    order:
+      - file.name
+      - inbox
+      - created
+";
+
+const TASKS_BASE: &str = "\
+filters:
+  and:
+    - 'file.hasTag(\"task\")'
+    - 'done != true'
+views:
+  - type: table
+    name: Tasks
+    order:
+      - file.name
+      - status
+      - due
+      - priority
+";
+
+const START_HERE: &str = "\
+---
+tags: [start]
+---
+# Start here
+
+Welcome to your new vault. Everything here is a plain file you can edit or
+delete.
+
+- [[Projects/Atlas|An example project]] with properties and a table
+- [[People/Ada Example|A person]]
+- [[Tasks/Plan the week|A task list]]
+- [[Daily/{{TODAY}}|Today's daily note]]
+- [[Inbox/Welcome capture|An inbox capture]]
+
+New objects start from the templates in `Templates/`: Note, Person,
+Project, Meeting, Book, Idea, and Task.
+";
+
+const WELCOME_CAPTURE: &str = "\
+---
+inbox: welcome
+created: {{TODAY}}
+---
+# Welcome capture
+
+An unprocessed capture, like a note saved from a phone or by an agent.
+Process it by adding `processed: true`, or move it where it belongs.
+";
+
+const ATLAS: &str = "\
+---
+type: Project
+status: Todo
+due:
+completed: false
+lead: \"[[People/Ada Example]]\"
+tags: [project]
+---
+# Atlas
+
+A sample project. [[People/Ada Example]] leads it, and the plan lives in
+[[Tasks/Plan the week]].
+
+| Item | Count |
+| --- | ---: |
+| Apples | 12 |
+| Pears | 8 |
+| Total | 20 %% =SUM(B2:B3) %% |
+";
+
+const ADA_EXAMPLE: &str = "\
+---
+type: Person
+organization: Example Studio
+roles: [Researcher]
+met:
+active: true
+---
+# Ada Example
+
+A sample person, leading [[Projects/Atlas]].
+";
+
+const PLAN_THE_WEEK: &str = "\
+---
+type: Task
+status: Todo
+due:
+priority: medium
+done: false
+project: \"[[Projects/Atlas]]\"
+---
+# Plan the week
+
+- [ ] Outline the Atlas notes #task [priority:: high]
+- [x] Create the project #task
+";
+
+/// Replaces the `{{TODAY}}` placeholders in the starter texts with the
+/// plan's date, so the plan stays a function of the injected date alone.
+fn with_today(text: &str, today: &str) -> String {
+    text.replace("{{TODAY}}", today)
+}
