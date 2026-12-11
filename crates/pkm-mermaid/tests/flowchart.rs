@@ -189,10 +189,10 @@ fn flowchart_model_reads_at_shape_form_and_quoted_special_labels() {
 fn add_node_generates_a_stable_unique_id() {
     let body = "flowchart TD\n    A[Start] --> B[End]\n";
     let edited = edit(body, json!([{"op": "add_node", "label": "Middle"}]));
-    let added = nodes(&edited).iter().find(|n| n["label"] == "Middle").unwrap();
+    let added = nodes(&edited).into_iter().find(|n| n["label"] == "Middle").unwrap();
     assert_eq!(added["id"], "n1");
     let edited = edit(&edited, json!([{"op": "add_node", "label": "Second", "shape": "rhombus"}]));
-    let second = nodes(&edited).iter().find(|n| n["label"] == "Second").unwrap();
+    let second = nodes(&edited).into_iter().find(|n| n["label"] == "Second").unwrap();
     assert_eq!(second["id"], "n2");
     assert_eq!(second["shape"], "rhombus");
     // The generated id skips ids that already exist.
@@ -207,7 +207,7 @@ fn add_and_delete_edge() {
     let edited = edit(body, json!([
         {"op": "add_edge", "from": "A", "to": "B", "label": "goes", "arrow": "-->"}
     ]));
-    let link = edges(&edited).iter().find(|e| e["from"] == "A" && e["to"] == "B").unwrap();
+    let link = edges(&edited).into_iter().find(|e| e["from"] == "A" && e["to"] == "B").unwrap();
     assert_eq!(link["label"], "goes");
     let edited = edit(&edited, json!([{"op": "delete_edge", "from": "A", "to": "B"}]));
     assert!(edges(&edited).is_empty(), "{edited}");
@@ -233,11 +233,11 @@ fn relabel_and_reshape_touch_only_that_line() {
     let patches = edit_patches(body, json!([{"op": "relabel_node", "id": "B", "label": "Be; ta ]x["}]));
     let edited = apply_patches(body, &patches);
     outside_patches_unchanged(body, &edited, &patches);
-    let b = nodes(&edited).iter().find(|n| n["id"] == "B").unwrap();
+    let b = nodes(&edited).into_iter().find(|n| n["id"] == "B").unwrap();
     assert_eq!(b["label"], "Be; ta ]x[");
     let patches = edit_patches(&edited, json!([{"op": "reshape_node", "id": "B", "shape": "cylindrical"}]));
     let edited = apply_patches(&edited, &patches);
-    let b = nodes(&edited).iter().find(|n| n["id"] == "B").unwrap();
+    let b = nodes(&edited).into_iter().find(|n| n["id"] == "B").unwrap();
     assert_eq!(b["shape"], "cylindrical");
     assert_eq!(b["label"], "Be; ta ]x[");
 }
@@ -290,10 +290,10 @@ fn set_direction_and_subgraph_direction() {
 fn subgraph_membership_moves() {
     let body = "flowchart TD\n    subgraph SG[Group]\n        A[In]\n    end\n    B[Out]\n    A --> B\n";
     let edited = edit(body, json!([{"op": "remove_from_subgraph", "id": "A"}]));
-    let a = nodes(&edited).iter().find(|n| n["id"] == "A").unwrap();
+    let a = nodes(&edited).into_iter().find(|n| n["id"] == "A").unwrap();
     assert!(a["subgraph"].is_null(), "{edited}");
     let edited = edit(&edited, json!([{"op": "add_to_subgraph", "id": "B", "subgraph": "SG"}]));
-    let b = nodes(&edited).iter().find(|n| n["id"] == "B").unwrap();
+    let b = nodes(&edited).into_iter().find(|n| n["id"] == "B").unwrap();
     assert_eq!(b["subgraph"], "SG");
     // Round trip still holds after the moves.
     assert_eq!(Diagram::parse(&edited).print(), edited);

@@ -119,24 +119,14 @@ fn sequence_add_participant_actor_and_rename_alias() {
     let participants = model(&edited)["participants"].as_array().unwrap().clone();
     assert!(participants.iter().any(|p| p["id"] == "C"), "{edited}");
     let edited = edit(body, json!([{"op": "add_actor", "id": "U", "alias": "User"}]));
-    let actor = model(&edited)["participants"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["id"] == "U")
-        .unwrap()
-        .clone();
+    let actor = model(&edited);
+    let actor = actor["participants"].as_array().unwrap().iter().find(|p| p["id"] == "U").unwrap().clone();
     assert_eq!(actor["kind"], "actor");
     assert_eq!(actor["alias"], "User");
     // A participant with no id gets P1, P2, ... skipping used ids.
     let edited = edit(body, json!([{"op": "add_participant", "alias": "Carol"}]));
-    let carol = model(&edited)["participants"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["alias"] == "Carol")
-        .unwrap()
-        .clone();
+    let carol = model(&edited);
+    let carol = carol["participants"].as_array().unwrap().iter().find(|p| p["alias"] == "Carol").unwrap().clone();
     assert_eq!(carol["id"], "P1");
 
     let body = "sequenceDiagram\n    participant A as Alice\n    A->>B: hi\n";
