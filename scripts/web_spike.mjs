@@ -372,8 +372,16 @@ async function clickBelowLastBlock(page) {
   assert.ok(target, "editor is open for click-below");
   await page.mouse.click(target.x, target.y);
   await page.waitForTimeout(300);
-  const focused = await page.evaluate(() => document.activeElement?.closest(".ProseMirror") !== null);
-  assert.ok(focused, "click below the last block focuses the editor");
+  const diag = await page.evaluate(() => {
+    const el = document.activeElement;
+    return {
+      active: el ? `${el.tagName}.${String(el.className).slice(0, 60)}` : "none",
+      inEditor: el?.closest(".ProseMirror") !== null,
+      units: document.querySelectorAll(".preview .ProseMirror .unit").length,
+      pending: [...document.querySelectorAll(".preview .ProseMirror .unit")].some((n) => n.textContent === ""),
+    };
+  });
+  assert.ok(diag.inEditor, `click below the last block focuses the editor (${JSON.stringify(diag)})`);
 }
 
 // WEB-02: a pending block typed with structure (a list item and its
