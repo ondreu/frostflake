@@ -377,7 +377,16 @@ struct ChangeCanvas {
     path: String,
     /// Revision returned by read_note for the canvas being changed.
     expected_revision: String,
-    /// One structural edit of a Markdown table, as `edit_table` sends it:
+    /// The changes, applied in order: each sees the ones before it (add a
+    /// node, then connect to it). A new node or edge needs an id that no
+    /// node or edge has.
+    ops: Vec<pkm_core::canvas::Change>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+/// One structural edit of a Markdown table, as `edit_table` sends it:
 /// the operation and its fields (see `pkm_core::table::TableEdit`).
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -492,11 +501,7 @@ struct EditTable {
     reason: Option<String>,
 }
 
-/// The changes, applied in order: each sees the ones before it (add a
-    /// node, then connect to it). A new node or edge needs an id that no
-    /// node or edge has.
-    ops: Vec<pkm_core::canvas::Change>,
-    /// Why you make this change, recorded in the audit log: one line of at
+/// Why you make this change, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
 }
