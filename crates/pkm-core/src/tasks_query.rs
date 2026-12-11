@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 /// One task as the query reads it: the metadata task shape plus its path
 /// and the heading above it in its note.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct QueryTask {
     pub path: String,
     /// 1-based line number in its note.
@@ -587,7 +587,7 @@ impl Parser {
             if !is_date_shape(&second) {
                 return Err(self.fail(format!("unknown date `{second}`")));
             }
-            return Ok((word, second));
+            return Ok((word.clone(), second));
         }
         match lower.as_str() {
             "today" | "tomorrow" | "yesterday" => {
@@ -871,6 +871,7 @@ fn priority_rank(priority: Option<&str>) -> i32 {
 fn eval(term: &Term, task: &QueryTask, today: (i32, u32, u32)) -> bool {
     match term {
         Term::Done => task.status == "done",
+        Term::NotDone => task.status != "done",
         Term::Not(inner) => !eval(inner, task, today),
         Term::And(left, right) => eval(left, task, today) && eval(right, task, today),
         Term::Or(left, right) => eval(left, task, today) || eval(right, task, today),
