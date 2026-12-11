@@ -142,7 +142,10 @@ async function exportStore(page) {
 }
 
 // Exports every stored file as exact bytes, without asking the store to
-// decode a binary attachment as UTF-8.
+// decode a binary attachment as UTF-8. A file the background revision
+// reads rewrote between the listing and the reads can vanish from one
+// export, so callers that need a just-imported file see it retried by
+// `until` below (`exportBytesUntil`); a plain export is one snapshot.
 async function exportBytes(page) {
   const entries = await page.evaluate(async () => {
     const { store } = window.pkmSpike;
@@ -151,6 +154,16 @@ async function exportBytes(page) {
     return result;
   });
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
+}
+
+async function exportBytesUntil(page, path, what) {
+  const end = Date.now() + 20_000;
+  for (;;) {
+    const all = await exportBytes(page);
+    if (all[path]) return all;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 async function putExternal(page, path, bytes) {
@@ -2751,7 +2764,7 @@ async function createImport(kind, url) {
         || new TextDecoder().decode(bytes).includes("[[Attachments/dropped.pdf]]");
     }, null, { timeout: 20000 }).then(() => true).catch(() => false);
     assert.equal(dropped, true, "dropped pdf imported and linked");
-    assert.equal((await exportBytes(page))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
+    assert.equal((await exportBytesUntil(page, "Attachments/dropped.pdf", "the dropped pdf export"))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
 
     // Drop a file onto an explorer folder: imported into that folder.
     // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the
