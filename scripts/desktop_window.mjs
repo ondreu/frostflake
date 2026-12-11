@@ -448,27 +448,34 @@ try {
   const unitField = await window.css(".preview .ProseMirror");
   await window.type(unitField, " Then lunch.");
   await window.type(unitField, ESCAPE);
-  // Slice 5 latency: keystroke -> rendered in the desktop window. In-page
-  // timestamps around real typed keys (WebDriver transport excluded by
-  // measuring inside the page), p50/p95 over 30 samples. WebKitGTK's
-  // WebDriver execute returns a thenable awaited in-page, but a returned
-  // array of floats can come back non-iterable on some builds; the samples
-  // are computed in-page and only the two percentiles cross the boundary.
+  // Slice 5 latency: keystroke -> rendered in the desktop window, measured
+  // in-page (WebDriver transport excluded). WebKitGTK's /execute/sync does
+  // NOT await a returned Promise (it came back null there), so the loop
+  // runs synchronously in-page with no rAF wait: 30 insertText calls, each
+  // timed. One rAF costs a frame of render time the CPU loop cannot see;
+  // the web spike records the rAF-inclusive numbers, this step records the
+  // in-page dispatch cost. Percentiles are computed in-page; only the two
+  // numbers (and the sample count) cross the WebDriver boundary, as a
+  // string, so no returned shape can break the harness.
   {
-    const stats = await window.run(`
-      (async () => {
+    const statsText = await window.run(`
+      (() => {
         const out = [];
         for (let i = 0; i < 30; i += 1) {
           const t0 = performance.now();
           document.execCommand("insertText", false, "x");
-          await new Promise((resolve) => requestAnimationFrame(resolve));
           out.push(performance.now() - t0);
         }
         out.sort((a, b) => a - b);
-        return { p50: out[Math.floor(out.length * 0.5)], p95: out[Math.floor(out.length * 0.95)], n: out.length };
+        return out[Math.floor(out.length * 0.5)].toFixed(2) + "," + out[Math.floor(out.length * 0.95)].toFixed(2) + "," + out.length;
       })()`);
-    const { p50, p95, n } = stats;
-    assert.ok(Number.isFinite(p95), `desktop latency stats present: ${JSON.stringify(stats)}`);
+    assert.equal(typeof statsText, "string", `desktop latency stats are a string (got ${JSON.stringify(statsText)})`);
+    const [p50Text, p95Text, nText] = statsText.split(",");
+    const p50 = Number.parseFloat(p50Text);
+    const p95 = Number.parseFloat(p95Text);
+    const n = Number.parseInt(nText, 10);
+    assert.ok(Number.isFinite(p50) && Number.isFinite(p95) && n === 30,
+      `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
     await window.type(unitField, ESCAPE);
