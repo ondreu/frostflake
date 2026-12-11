@@ -1,15 +1,8 @@
 # UI spec
 
-The author-approved revision 3 design kit in `docs/design/README.md` governs visual design; the December 10 UI review governs behavior. The old draft is historical. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
+The author-approved revision 3 design kit in `docs/design/README.md` governs visual design; the December 10 UI review governs behavior. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
 
-What every view and control of the UI does. The look comes from the
-prototypes in [`docs/ui-first-draft`](ui-first-draft/README.md) (`desktop.html`,
-`mobile.html`, `components.html`, December 9, 2026); this file says what they
-mean. The user answered the open questions on December 9, 2026; where this file
-decides something the user left open, it says so. Screens the prototypes do
-not show (first run, loading, empty and error states, web server mode,
-recovery-kit entry, attachment viewers) follow the same look; conflict review
-uses the component in `components.html`.
+What every view and control of the UI does. The [approved design kit](design/README.md) governs visuals; this specification and the December 10 review govern behavior.
 
 Every view is a view over plain files. Nothing a view shows lives only in the
 app: tasks are Markdown checkboxes, the inbox and object views are bases,
