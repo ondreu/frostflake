@@ -28,7 +28,7 @@ impl EditError {
         }
     }
     fn invalid_op() -> Self {
-        Self::new("invalid_operation", "unknown or malformed operation")
+        Self::new("invalid_operation", "bad operation")
     }
     fn invalid_value(message: &str) -> Self {
         Self::new("invalid_value", message.to_owned())
@@ -524,7 +524,7 @@ impl<'a> Working<'a> {
             DiagramKind::Class => self.apply_class(operation),
             _ => Err(EditError::new(
                 "unsupported_diagram",
-                "this diagram kind has no typed operations yet; its lines are kept verbatim",
+                "kind not supported here",
             )),
         }
     }
@@ -864,7 +864,7 @@ impl<'a> Working<'a> {
             }
             _ => Err(EditError::new(
                 "invalid_operation",
-                "that operation does not belong to a flowchart",
+                "not a flowchart operation",
             )),
         }
     }
@@ -904,9 +904,7 @@ impl<'a> Working<'a> {
                     ));
                 };
                 if *to_index >= view.len() {
-                    return Err(EditError::invalid_value(
-                        "to_index is past the last participant",
-                    ));
+                    return Err(EditError::invalid_value("to_index out of range"));
                 }
                 if from == *to_index {
                     return Ok(());
@@ -1105,9 +1103,7 @@ impl<'a> Working<'a> {
                     ));
                 }
                 if *to_index >= lines.len() {
-                    return Err(EditError::invalid_value(
-                        "to_index is past the last message",
-                    ));
+                    return Err(EditError::invalid_value("to_index out of range"));
                 }
                 if index == to_index {
                     return Ok(());
@@ -1144,9 +1140,7 @@ impl<'a> Working<'a> {
                     }
                 };
                 if position == "over" && names.len() > 2 {
-                    return Err(EditError::invalid_value(
-                        "a note over names at most two participants",
-                    ));
+                    return Err(EditError::invalid_value("note over names max 2"));
                 }
                 let indent = self.indent_at(self.header_index().unwrap_or(0));
                 let who = names
@@ -1205,10 +1199,7 @@ impl<'a> Working<'a> {
                     }
                 }
                 if !removed {
-                    return Err(EditError::new(
-                        "activation_not_found",
-                        "no activation for that participant",
-                    ));
+                    return Err(EditError::new("activation_not_found", "no activation"));
                 }
                 Ok(())
             }
@@ -1293,7 +1284,7 @@ impl<'a> Working<'a> {
                     }
                 }
                 let Some(end_at) = end_at else {
-                    return Err(EditError::new("block_not_found", "the block has no end"));
+                    return Err(EditError::new("block_not_found", "block has no end"));
                 };
                 self.delete_line(end_at);
                 self.delete_line(line_index);
@@ -1301,7 +1292,7 @@ impl<'a> Working<'a> {
             }
             _ => Err(EditError::new(
                 "invalid_operation",
-                "that operation does not belong to a sequence diagram",
+                "not a sequence operation",
             )),
         }
     }
@@ -1340,7 +1331,7 @@ impl<'a> Working<'a> {
                         if used.contains(id) {
                             return Err(EditError::new(
                                 "duplicate_id",
-                                format!("a state {id:?} already exists"),
+                                format!("state {id:?} exists"),
                             ));
                         }
                         id.clone()
@@ -1357,9 +1348,7 @@ impl<'a> Working<'a> {
                             ));
                         };
                         if !info.composite {
-                            return Err(EditError::invalid_value(
-                                "states can only be added to a composite state",
-                            ));
+                            return Err(EditError::invalid_value("needs a composite state"));
                         }
                         Some(parent.clone())
                     }
@@ -1632,14 +1621,10 @@ impl<'a> Working<'a> {
                             ));
                         };
                         if !pinfo.composite {
-                            return Err(EditError::invalid_value(
-                                "states can only move into a composite state",
-                            ));
+                            return Err(EditError::invalid_value("needs a composite state"));
                         }
                         if parent == id {
-                            return Err(EditError::invalid_value(
-                                "a state cannot be moved into itself",
-                            ));
+                            return Err(EditError::invalid_value("cannot move into itself"));
                         }
                         Some(parent.clone())
                     }
@@ -1664,7 +1649,7 @@ impl<'a> Working<'a> {
                 if block.is_empty() {
                     return Err(EditError::new(
                         "state_not_found",
-                        format!("state {id:?} has no line to move"),
+                        format!("state {id:?} has no line"),
                     ));
                 }
                 let texts: Vec<String> = block.iter().map(|at| self.lines[*at].clone()).collect();
@@ -1749,10 +1734,7 @@ impl<'a> Working<'a> {
                 }
                 Ok(())
             }
-            _ => Err(EditError::new(
-                "invalid_operation",
-                "that operation does not belong to a state diagram",
-            )),
+            _ => Err(EditError::new("invalid_operation", "not a state operation")),
         }
     }
 
@@ -1825,7 +1807,7 @@ impl<'a> Working<'a> {
                 None => return Ok((t.line, t.occ.clone())),
             }
         }
-        Err(EditError::new("transition_not_found", "no such transition"))
+        Err(EditError::new("transition_not_found", "no transition"))
     }
 
     // -- class --------------------------------------------------------
@@ -1853,7 +1835,7 @@ impl<'a> Working<'a> {
                         if used.contains(name) {
                             return Err(EditError::new(
                                 "duplicate_id",
-                                format!("a class {name:?} already exists"),
+                                format!("class {name:?} exists"),
                             ));
                         }
                         name.clone()
@@ -2138,10 +2120,7 @@ impl<'a> Working<'a> {
                 self.delete_line(line_index);
                 Ok(())
             }
-            _ => Err(EditError::new(
-                "invalid_operation",
-                "that operation does not belong to a class diagram",
-            )),
+            _ => Err(EditError::new("invalid_operation", "not a class operation")),
         }
     }
 
@@ -2180,7 +2159,7 @@ impl<'a> Working<'a> {
             }),
             None => Err(EditError::new(
                 "namespace_not_found",
-                format!("namespace {name:?} is not closed"),
+                format!("namespace {name:?} unclosed"),
             )),
         }
     }
@@ -2276,7 +2255,7 @@ impl<'a> Working<'a> {
                 if view.iter().any(|known| known.id == id) {
                     return Err(EditError::new(
                         "duplicate_id",
-                        format!("a participant {id:?} already exists"),
+                        format!("participant {id:?} exists"),
                     ));
                 }
                 id.to_owned()
@@ -2942,8 +2921,7 @@ pub fn edit_json(body: &str, request_json: &str) -> String {
     let operations: Vec<Operation> = match serde_json::from_value(operations.clone()) {
         Ok(operations) => operations,
         Err(_) => {
-            return json!({"error": "invalid_operation", "message": "an operation is unknown or malformed"})
-                .to_string();
+            return json!({"error": "invalid_operation", "message": "bad operation"}).to_string();
         }
     };
     match plan_edits(body, &operations) {
