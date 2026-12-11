@@ -364,6 +364,15 @@ impl Vault {
             .read_vault_file(&kind.template, MAX_DEFINITION_BYTES)
             .map_err(|_| missing())?
         else {
+            // A default type whose template file was never written (a vault
+            // created before seeding, or a hand-made types.json naming a
+            // default type) falls back to the shipped template text, so
+            // `create_object` needs no template file to succeed.
+            if let Some(shipped) = pkm_objects::default_template(&kind.name)
+                && kind.template == format!("Templates/{}.md", kind.name)
+            {
+                return Ok(shipped.to_owned());
+            }
             return Err(missing());
         };
         String::from_utf8(bytes).map_err(|_| missing())

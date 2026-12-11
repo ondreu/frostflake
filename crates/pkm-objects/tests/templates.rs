@@ -29,7 +29,9 @@ fn every_default_template_renders_through_plan_object() {
     let names: Vec<&str> = set.types().iter().map(|kind| kind.name.as_str()).collect();
     assert_eq!(
         names,
-        ["Note", "Person", "Project", "Meeting", "Book", "Idea", "Task"]
+        [
+            "Note", "Person", "Project", "Meeting", "Book", "Idea", "Task"
+        ]
     );
     for kind in set.types() {
         let template = pkm_objects::default_template(&kind.name)
@@ -60,7 +62,7 @@ fn default_template_frontmatter_keys_equal_the_declared_properties() {
             .map(|property| property.key.clone())
             .collect();
         let mut keys: Vec<String> = Vec::new();
-        for line in template.lines().skip(1) {
+        for line in template.lines().skip(2) {
             if line == "---" {
                 break;
             }
@@ -86,7 +88,7 @@ fn a_custom_field_list_round_trips_through_template_from_fields() {
     ];
     let template = template_from_fields("Project", &fields);
     let mut keys: Vec<String> = Vec::new();
-    for line in template.lines().skip(1) {
+    for line in template.lines().skip(2) {
         if line == "---" {
             break;
         }

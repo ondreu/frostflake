@@ -24,6 +24,9 @@ pub const SYNC_POINTS: &[&str] = &[
     "created_base_directory",
     "saved_types_directory",
     "created_folder",
+    "seed_folder",
+    "seed_file",
+    "seed_file_directory",
     "journal_directory",
     "move_directories",
 ];
