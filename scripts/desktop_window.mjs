@@ -985,6 +985,7 @@ try {
   assert.equal(await readFile(join(renameVault, ".frostflake/pinned.json"), "utf8"),
     '{"pinned": []}\n');
   // Read-only: the same delete is refused and the file's bytes stay.
+  await writeFile(join(renameVault, "Links/Keep me.md"), encode("# Keep me\n"));
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
   const renameRoWrapper = join(workspace, "pkm-desktop-rename-ro");
@@ -999,15 +1000,15 @@ try {
   const roPinList = await roWindow.invoke("list_pinned");
   assert.deepEqual(roPinList.ok.pinned, [], JSON.stringify(roPinList));
   const roPin = await roWindow.invoke("pin_note", {
-    path: "Links/Renamed note.md", position: null, revision: roPinList.ok.revision });
+    path: "Links/Keep me.md", position: null, revision: roPinList.ok.revision });
   assert.equal(roPin.error?.code, "read_only", JSON.stringify(roPin));
   assert.equal(await readFile(join(renameVault, ".frostflake/pinned.json"), "utf8"),
     '{"pinned": []}\n', "a read-only pin changes nothing");
-  const roSnap = await roWindow.invoke("read_note", { path: "Links/Renamed note.md" });
+  const roSnap = await roWindow.invoke("read_note", { path: "Links/Keep me.md" });
   assert.ok(roSnap.ok, JSON.stringify(roSnap));
   const roDelete = await roWindow.invoke("apply_batch", { request: {
     batch_id: "delete-readonly",
-    items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+    items: [{ item_id: "delete", path: "Links/Keep me.md", operation: {
       kind: "delete", expected_revision: roSnap.ok.revision } }],
   } });
   // The Tauri command itself refuses while read-only (the batch outcome
@@ -1015,8 +1016,8 @@ try {
   assert.ok(roDelete.error?.code === "read_only"
     || (roDelete.ok?.items[0].status === "rejected" && roDelete.ok.items[0].reason === "read_only"),
     JSON.stringify(roDelete));
-  assert.equal(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8"),
-    renameTargetText, "a read-only delete changes nothing");
+  assert.equal(await readFile(join(renameVault, "Links/Keep me.md"), "utf8"),
+    "# Keep me\n", "a read-only delete changes nothing");
   // T5/T5b: plain-note creation and attachment import through the app's
   // own commands, on a fresh copy. create_note plans in the core and
   // writes through the batch path; a second create is `exists`; import

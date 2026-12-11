@@ -229,8 +229,8 @@ fn a_batch_delete_removes_the_pin_entry() -> Result<(), Box<dyn std::error::Erro
     fs::write(root.path().join("a.md"), "# A\n")?;
     fs::write(root.path().join("b.md"), "# B\n")?;
     let vault = Vault::open_with_batch_state(root.path(), state.path())?;
-    vault.pin_note("a.md", None, None, None)?;
-    let pinned = vault.pin_note("b.md", None, None, None)?;
+    let first = vault.pin_note("a.md", None, None, None)?;
+    let pinned = vault.pin_note("b.md", None, Some(&first.revision), None)?;
 
     let revision = vault.read_note("a.md")?.revision().to_string();
     let applied = vault.apply_batch(delete_request("a.md", &revision, "pin-delete"))?;
@@ -253,11 +253,6 @@ fn a_pinned_scoped_client_sees_out_of_scope_pins_as_missing()
     fs::create_dir(root.path().join("Private"))?;
     fs::write(root.path().join("Public/a.md"), "# A\n")?;
     fs::write(root.path().join("Private/b.md"), "# B\n")?;
-    fs::write(
-        root.path().join(PINNED),
-        "{\"pinned\": [\"Public/a.md\", \"Private/b.md\"]}\n",
-    )?;
-    // The file above lacks .frostflake/; write it properly.
     fs::create_dir_all(root.path().join(".frostflake"))?;
     fs::write(
         root.path().join(PINNED),
