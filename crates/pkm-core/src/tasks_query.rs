@@ -436,6 +436,25 @@ impl Parser {
     /// `term (AND|OR|XOR term)*` — also the multi-line AND of separate
     /// filter lines, which the caller joined with spaces.
     fn parse_expression(&mut self, source: &str, line: &str) -> Result<Expr, QueryError> {
+        // Implicit AND binds loosest: separate filter lines (joined with
+        // spaces) are ANDed, and an explicit operator inside one line
+        // applies to its own two terms first. So parse one explicit
+        // chain, then fold following terms with implicit AND.
+        let mut left = self.parse_chain(source, line)?;
+        loop {
+            match self.peek() {
+                Some(token) if token != ")" => {
+                    let right = self.parse_chain(source, line)?;
+                    left = Term::And(Box::new(left), Box::new(right));
+                }
+                _ => break,
+            }
+        }
+        Ok(left)
+    }
+
+    /// One `term ((AND|OR|XOR) term)*` chain, left-associative.
+    fn parse_chain(&mut self, source: &str, line: &str) -> Result<Expr, QueryError> {
         let mut left = self.parse_unary(source, line)?;
         loop {
             match self.peek().map(str::to_lowercase) {
@@ -453,15 +472,6 @@ impl Parser {
                     self.next();
                     let right = self.parse_unary(source, line)?;
                     left = Term::Xor(Box::new(left), Box::new(right));
-                }
-                // Separate filter lines are ANDed; the caller joined
-                // them with spaces, so a following term with no operator
-                // is an implicit AND. Inside parentheses the caller
-                // checks for `)` itself, so an implicit term that starts
-                // a group is still consumed here.
-                Some(_) if self.peek() != Some(")") && self.peek().is_some() => {
-                    let right = self.parse_unary(source, line)?;
-                    left = Term::And(Box::new(left), Box::new(right));
                 }
                 _ => break,
             }
@@ -493,7 +503,7 @@ impl Parser {
         }
         let inner = self.parse_expression(source, line)?;
         if self.next().as_deref() != Some(")") {
-            return Err(self.fail("expected ) to close the group"));
+            return Err(self.fail(format!("expected ) to close the group in `{}`", self.line)));
         }
         Ok(inner)
     }
