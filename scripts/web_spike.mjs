@@ -2509,6 +2509,9 @@ async function createImport(kind, url) {
     assert.ok((await exportBytes(page))["Attachments/pixel.png"].equals(Buffer.from(png)), "imported bytes exact");
 
     // Paste an image file into the open note: imported and embedded.
+    // (Reload first: the explorer lists the vault at load.)
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, "Web plain note.md", "preview");
     await page.waitForFunction(() => document.querySelector(".preview"));
     await page.evaluate(async (bytes) => {
