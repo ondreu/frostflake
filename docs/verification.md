@@ -82,6 +82,7 @@ gates run one after another on a clean tree at that commit).
 | --- | --- |
 | `run_heavy_floor.sh` | 2026-12-10: red on the old script (4 cases), green after: marker, home floor, Data floor refuse with exit 75; clear case exit 0 |
 | GitHub CI branch gate | 2026-12-10, `c086dee`: all five jobs success |
+| NAS disk guard (Iris) | 2026-12-11 13:10 UTC: synthetic test of the idle-and-pushed rule red before the `pushed()` fix, green after; desktop probe with 8 s timeout and retry logs the desktop at once |
 
 ## Desktop tooling: pinned Playwright and rig wrapper (merged `352d8ab`, December 11)
 
