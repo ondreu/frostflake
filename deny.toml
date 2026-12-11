@@ -1,0 +1,59 @@
+# cargo-deny policy for Frostflake. Run in CI job `supply-chain`
+# (.github/workflows/check.yml) against both lockfiles:
+#   cargo deny --manifest-path Cargo.toml check advisories bans licenses sources
+#   cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check advisories bans licenses sources
+# Every exception below carries its reason inline; docs/crypto.md
+# section "Automated checks" lists the full finding table.
+
+[advisories]
+# RustSec advisory database (deny fetches it itself; advisories here
+# cover RustSec, so no separate cargo-audit step is needed).
+ignore = []
+
+# Warn (do not fail) on unmaintained / unsound / yanked crates that
+# are transitive and have no fixed release yet; each occurrence is
+# reviewed when the dependency next updates. Fixing future advisories
+# by bumping the lockfile updates this file in the same commit.
+unmaintained = "warn"
+unsound = "warn"
+yanked = "warn"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+# The workspace has two chacha20poly1305 generations (0.10, 0.11 via
+# snow) and two curve25519-dalek generations; collapsing them needs
+# upstream moves, tracked separately. Warn keeps them visible.
+skip-tree = [
+    { name = "chacha20poly1305", version = "0.11.0" },
+]
+
+[licenses]
+unlicensed = "deny"
+copyleft = "warn"
+default = "deny"
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Zlib",
+    "MPL-2.0",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+]
+# comrak is vendored under third_party/ (BSD-2-Clause, see
+# third_party/comrak/COPYING); the workspace excludes it, so it is
+# not in either lockfile. If it enters a lockfile, BSD-2-Clause
+# above already allows it.
+confidence-threshold = 0.8
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = []

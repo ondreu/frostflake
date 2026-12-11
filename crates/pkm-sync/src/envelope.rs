@@ -158,6 +158,10 @@ pub enum Part {
 }
 
 impl Binding {
+    pub fn associated_data_for_test(&self) -> Vec<u8> {
+        self.associated_data()
+    }
+
     fn associated_data(&self) -> Vec<u8> {
         let mut data = Vec::with_capacity(64);
         data.extend_from_slice(b"pkm-sync/v2\0");
@@ -197,6 +201,40 @@ impl std::fmt::Display for EnvelopeError {
 }
 
 impl std::error::Error for EnvelopeError {}
+
+/// Seals with a fixed nonce, for known-answer tests. Production `seal`
+/// draws the nonce from the OS RNG; this seam pins the exact bytes.
+pub fn seal_with_nonce_for_test(
+    key: &VaultKey,
+    binding: &Binding,
+    data: &[u8],
+    nonce: [u8; 24],
+) -> Result<Vec<u8>, EnvelopeError> {
+    if data.len() > CHUNK_SIZE {
+        return Err(EnvelopeError::TooLarge);
+    }
+    let total = sealed_len(data.len());
+    let mut padded = Vec::with_capacity(total - NONCE - TAG);
+    padded.extend_from_slice(&(data.len() as u64).to_le_bytes());
+    padded.extend_from_slice(data);
+    padded.resize(total - NONCE - TAG, 0);
+    let associated = binding.associated_data();
+    let ciphertext = key
+        .cipher()
+        .encrypt(
+            XNonce::from_slice(&nonce),
+            Payload {
+                msg: &padded,
+                aad: &associated,
+            },
+        )
+        .map_err(|_| EnvelopeError::Invalid)?;
+    let mut sealed = Vec::with_capacity(total);
+    sealed.extend_from_slice(&nonce);
+    sealed.extend_from_slice(&ciphertext);
+    debug_assert_eq!(sealed.len(), total);
+    Ok(sealed)
+}
 
 pub fn seal(key: &VaultKey, binding: &Binding, data: &[u8]) -> Result<Vec<u8>, EnvelopeError> {
     if data.len() > CHUNK_SIZE {

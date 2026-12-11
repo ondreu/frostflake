@@ -268,6 +268,13 @@ impl Op {
         }
     }
 
+    /// The signed payload bytes for these parents, change and signer, in
+    /// wire order. Public so known-answer tests can pin the exact bytes
+    /// a signature covers without reconstructing them by hand.
+    pub fn payload_for_test(parents: &[OpId], change: &Change, signer: &MemberKey) -> Vec<u8> {
+        Self::payload(parents, change, signer)
+    }
+
     pub fn id(&self) -> OpId {
         let mut hasher = Sha256::new();
         hasher.update(Self::payload(&self.parents, &self.change, &self.signer));
