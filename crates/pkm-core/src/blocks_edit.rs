@@ -527,31 +527,24 @@ pub fn plan_block_transform(
         return Err(BlockPlanError::Unsupported);
     }
     let eol = note_eol(source);
-    let raw = content_lines(source, unit);
-    // For list sources, continuation lines carry the content indent;
-    // dedent by the marker width so target renderers re-indent cleanly.
-    // For a quote source, line 1 still carries its `>` marker
-    // (content_start only skips leading spaces): strip it like the rest.
-    let contents: Vec<String> = match from {
+    let mut contents = content_lines(source, unit);
+    // List sources: continuation lines carry the content indent; dedent in
+    // place. Quotes: strip the marker from line 1 too (content_start only
+    // skips leading spaces).
+    match from {
         SourceKind::Bullet | SourceKind::Numbered | SourceKind::Task(_) => {
             let width = content_indent(source, unit);
-            raw.into_iter()
-                .enumerate()
-                .map(|(i, l)| {
-                    if i == 0 {
-                        l
-                    } else {
-                        dedent(&l, width).to_owned()
-                    }
-                })
-                .collect()
+            for line in contents.iter_mut().skip(1) {
+                *line = dedent(line, width).to_owned();
+            }
         }
-        SourceKind::Quote => raw
-            .into_iter()
-            .map(|l| strip_quote_prefix(&l).to_owned())
-            .collect(),
-        _ => raw,
-    };
+        SourceKind::Quote => {
+            for line in &mut contents {
+                *line = strip_quote_prefix(line).to_owned();
+            }
+        }
+        _ => {}
+    }
     let ends_with_eol = source[unit.start..unit.end].ends_with('\n');
     let finish = |mut text: String| -> String {
         if !ends_with_eol
