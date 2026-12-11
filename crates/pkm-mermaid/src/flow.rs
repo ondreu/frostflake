@@ -798,7 +798,10 @@ fn read_edge_label(text: &str, at: usize) -> (Option<String>, Option<(usize, usi
         if let Some(scan) = arrow_at {
             let raw = &text[i..scan];
             let trimmed = raw.trim();
-            if trimmed.contains(char::is_whitespace) {
+            let single_node = parse_node_at(text, i).is_some_and(|(_, end)| {
+                skip_ws(text, end) >= scan
+            });
+            if trimmed.contains(char::is_whitespace) && !single_node {
                 let start = i + (raw.len() - raw.trim_start().len());
                 let end = start + trimmed.len();
                 return (Some(trimmed.to_owned()), Some((start, end)), LabelForm::Colon);
