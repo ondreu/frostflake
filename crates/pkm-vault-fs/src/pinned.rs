@@ -161,9 +161,7 @@ impl Vault {
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let source = self.pinned_source()?;
-        let current = source
-            .as_deref()
-            .map(|text| Revision::of(text.as_bytes()));
+        let current = source.as_deref().map(|text| Revision::of(text.as_bytes()));
         // A missing pin file reads as the revision of empty text, as a
         // missing types.json does in save_object_types: the caller's
         // expected revision from list_pinned then matches a vault with no
