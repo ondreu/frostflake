@@ -50,7 +50,7 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 const MERMAID_BROTLI_CAP = 60_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
-  "pkm_mermaid.wasm": MERMAID_BROTLI_CAP,
+  "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
 };
 const name = basename(path);
 if (name in CAPS) {
