@@ -86,12 +86,16 @@ pub struct MeshState {
     log: Log,
     pub device: Device,
     pub applied: Applied,
-    /// Bounds snapshot-clone sessions to one at a time on this device:
-    /// a clone transiently doubles the in-memory history, and unbounded
-    /// concurrent clones OOM (bug B1 follow-up; unbounded history growth
-    /// itself is B2). Admission is try-only (never queue with the
-    /// connection open — mutual dials would deadlock); a refused session
-    /// retries on the next round.
+    /// Bounds snapshot-clone sessions to at most two at a time on this
+    /// device: a clone transiently doubles the in-memory history, and
+    /// unbounded concurrent clones OOM (bug B1 follow-up; unbounded
+    /// history growth itself is B2). Admission is try-only (never queue
+    /// with the connection open — mutual dials would deadlock); a refused
+    /// session retries on the next round. Two slots (not one) keep
+    /// pairwise progress flowing while a long transfer runs: with one
+    /// slot, a device's gate is almost always held by its outgoing
+    /// session, so incoming sessions were refused nearly always and the
+    /// trio starved again in testing.
     pub session_gate: std::sync::Arc<SessionGate>,
 }
 
@@ -121,10 +125,10 @@ impl SessionGate {
             .active
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *active > 0 {
+        if *active >= 2 {
             return false;
         }
-        *active = 1;
+        *active += 1;
         true
     }
 
@@ -133,7 +137,7 @@ impl SessionGate {
             .active
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *active = 0;
+        *active -= 1;
         self.free.notify_all();
     }
 }

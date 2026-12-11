@@ -69,7 +69,7 @@ pub fn session(
     via: Via,
     log: Log,
 ) -> Vec<Report> {
-    // One snapshot session at a time on this device (see
+    // At most two snapshot sessions on this device (see
     // `MeshState::session_gate`): if one is already running, fail fast and
     // let the round retry — queueing here with the connection open would
     // deadlock mutual dials (each side's outgoing session holding its
