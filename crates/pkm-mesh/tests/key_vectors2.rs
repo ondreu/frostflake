@@ -72,7 +72,12 @@ fn session_proof_message_layout_is_pinned() {
     // pin a full signature so the layout cannot drift silently.
     let a = DeviceKey::from_secret([0x11; 32]);
     let b = DeviceKey::from_secret([0x22; 32]);
-    let proof = a.sign(&proof_message(&binding, &challenge, &a.member_key(), &b.member_key()));
+    let proof = a.sign(&proof_message(
+        &binding,
+        &challenge,
+        &a.member_key(),
+        &b.member_key(),
+    ));
     // PINNED-PROOF: filled from the first run against unmodified code.
     assert_eq!(hex(&proof), "PINNED-PROOF-PLACEHOLDER");
     assert_eq!(MERGE_ALGORITHM, 6);
@@ -91,7 +96,11 @@ fn the_discovery_tag_is_pinned() {
         ("abc123", 1234567, "a7387702e44ca8295c0636cb17a7aaf9"),
     ];
     for (vault, hour, expected) in cases {
-        assert_eq!(hex(&pkm_mesh_native_tag(vault, hour)), expected, "{vault}@{hour}");
+        assert_eq!(
+            hex(&pkm_mesh_native_tag(vault, hour)),
+            expected,
+            "{vault}@{hour}"
+        );
     }
 }
 

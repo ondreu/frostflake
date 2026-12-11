@@ -36,12 +36,12 @@ fn the_associated_data_layout_is_pinned() {
     };
     // "pkm-sync/v2\0" || epoch || vault || file || version || [0, mode]
     let expected = concat!(
-        "706b6d2d73796e632f763200", // pkm-sync/v2\0
+        "706b6d2d73796e632f763200",         // pkm-sync/v2\0
         "00000000000000000000000000000000", // epoch (initial)
         "01010101010101010101010101010101", // vault
         "02020202020202020202020202020202", // file
         "03030303030303030303030303030303", // version
-        "0001", // metadata, mode 1 (Chunks)
+        "0001",                             // metadata, mode 1 (Chunks)
     );
     assert_eq!(hex(&binding.associated_data_for_test()), expected);
 
@@ -68,7 +68,10 @@ fn a_fixed_key_and_nonce_seal_to_the_pinned_blob() {
     assert_eq!(sealed.len(), 4096);
     // PINNED-BLOB: filled from the first run against unmodified code.
     assert_eq!(hex(&sealed), "PINNED-BLOB-PLACEHOLDER");
-    assert_eq!(open(&key, &binding, &sealed).unwrap(), b"hello frostflake\n");
+    assert_eq!(
+        open(&key, &binding, &sealed).unwrap(),
+        b"hello frostflake\n"
+    );
     // A different part must not open it (AAD binding).
     let moved = Binding {
         part: Part::Chunk { index: 1 },
