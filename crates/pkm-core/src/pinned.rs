@@ -14,7 +14,6 @@
 //! duplicates are refused, so the list the sidebar shows is always a list of
 //! distinct notes in the order the user put them.
 
-use serde::Deserialize;
 use serde::de::{MapAccess, Visitor};
 use serde_json::Value as Json;
 
@@ -363,7 +362,7 @@ fn parse_top_level(source: &str) -> Result<Vec<(String, Json)>, PinError> {
         }
     }
     let mut de = serde_json::Deserializer::from_str(source);
-    let fields = de.deserialize_map(TopLevel).map_err(|error| {
+    let fields = de.deserialize_any(TopLevel).map_err(|error| {
         PinError::InvalidPinned(format!(
             "{error} at line {} column {}",
             error.line(),
