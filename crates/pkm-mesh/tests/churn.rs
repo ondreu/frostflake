@@ -189,11 +189,18 @@ fn nodes(count: usize) -> Vec<Node> {
     devices.insert(0, first);
     devices
         .into_iter()
-        .map(|device| Node {
-            device,
-            folder: Folder::new(),
-            applied: Applied::default(),
-            saved: Vec::new(),
+        .map(|mut device| {
+            // What `MeshState::create` flushes before the device is used:
+            // the create op (and anything pairing exchanged) is durable, so
+            // a crash reopens from it.
+            device.sync();
+            let saved = device.bytes().to_vec();
+            Node {
+                device,
+                folder: Folder::new(),
+                applied: Applied::default(),
+                saved,
+            }
         })
         .collect()
 }
