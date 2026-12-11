@@ -182,7 +182,7 @@ fn dropped_long_transfers_still_converge() {
     for _round in 0..12 {
         let (mut left, mut right) = byte_pipes(budget);
         let (head, tail) = devices.split_at_mut(1);
-        let _ = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             // Pipes move into the threads: when a side stops, its end drops
             // and the other side's next read fails instead of waiting.
             let first = scope.spawn(move || run(&mut head[0], &mut NoSave, &mut left, true));
