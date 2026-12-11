@@ -128,7 +128,7 @@ proptest! {
         names in prop::collection::vec(prop::sample::select(NOTE_NAMES.to_vec()), 1..=4),
         extra in proptest::bool::ANY,
         _seed in 0u8..10,
-    ) {
+    ) -> TestCaseResult {
         // Build a small vault: note i in folder derived from i, name from names[i % len].
         let mut vault: Vec<(String, String)> = Vec::new();
         let mut paths: Vec<String> = Vec::new();
@@ -142,7 +142,7 @@ proptest! {
             vault.push((path, String::new()));
         }
         if vault.len() < 2 {
-            return;
+            return Ok(());
         }
         // Sources: each note links to every other note in one style, plus
         // an inert code-span copy of a link and a frontmatter block whose
@@ -185,7 +185,7 @@ proptest! {
         if !plan.problems.is_empty() {
             // A refused move (problems) is acceptable only when some link
             // genuinely cannot be represented; never assert success here.
-            return;
+            return Ok(());
         }
 
         let after_vault = apply_plan(&vault, &plan, &from, &to);
@@ -235,6 +235,7 @@ proptest! {
             original_sorted.sort();
             prop_assert_eq!(restored_sorted, original_sorted);
         }
+        Ok(())
     }
 }
 
