@@ -376,6 +376,7 @@ async function clickBelowLastBlock(page) {
     return { x: rect.left + rect.width / 2, y, at: at ? `${at.tagName}.${String(at.className).slice(0, 40)}` : "none" };
   });
   assert.ok(target, "editor is open for click-below");
+  console.log("CLICKBELOW at:", JSON.stringify(target));
   await page.mouse.click(target.x, target.y);
   await page.waitForTimeout(300);
   const diag = await page.evaluate(() => {
@@ -429,6 +430,12 @@ async function pendingStructureLoss(page) {
     for (const part of c.type) {
       if (part === "Enter") await page.keyboard.press("Enter");
       else await page.keyboard.type(part);
+      await page.waitForTimeout(120);
+      console.log("TYPESTEP", c.name, part, JSON.stringify(await page.evaluate(() => ({
+        active: document.activeElement?.tagName,
+        selInEditor: (() => { const sel = window.getSelection(); return sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") != null : null; })(),
+        lastUnits: [...document.querySelectorAll(".preview .ProseMirror .unit")].map((n) => n.textContent).slice(-3),
+      }))));
     }
     await page.keyboard.press("Escape");
     await page.waitForTimeout(1200);
