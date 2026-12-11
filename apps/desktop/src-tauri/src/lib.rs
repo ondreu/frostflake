@@ -1508,21 +1508,29 @@ mod comment_plan_tests {
 
         let removed = apply(
             &edited,
-            patch(&plan_comment_remove(
-                edited.clone(),
-                request(&edited, 0),
-            )),
+            patch(&plan_comment_remove(edited.clone(), request(&edited, 0))),
         );
-        assert_eq!(removed, source, "bytes outside the comment marker are unchanged");
+        assert_eq!(
+            removed, source,
+            "bytes outside the comment marker are unchanged"
+        );
 
         // Refusals carry the core's codes, the same as MCP and the web build.
-        let bad_text: serde_json::Value =
-            serde_json::from_str(&plan_comment_add(source.to_owned(), start, end, "bad %% text".into()))
-                .unwrap();
+        let bad_text: serde_json::Value = serde_json::from_str(&plan_comment_add(
+            source.to_owned(),
+            start,
+            end,
+            "bad %% text".into(),
+        ))
+        .unwrap();
         assert_eq!(bad_text["error"], "comment_invalid_text");
-        let empty_range: serde_json::Value =
-            serde_json::from_str(&plan_comment_add(source.to_owned(), start, start, "x".into()))
-                .unwrap();
+        let empty_range: serde_json::Value = serde_json::from_str(&plan_comment_add(
+            source.to_owned(),
+            start,
+            start,
+            "x".into(),
+        ))
+        .unwrap();
         assert_eq!(empty_range["error"], "comment_invalid_range");
         let stale_comment = CommentRequest {
             text: "stale".into(),
@@ -1587,9 +1595,9 @@ fn note_comments(source: String) -> String {
 /// `edit_note` at the note's revision, like the other planners.
 #[tauri::command]
 fn plan_comment_add(source: String, start: usize, end: usize, text: String) -> String {
-    pkm_core::comments::comment_edit_json(
-        &pkm_core::comments::add_comment(&source, start, end, &text),
-    )
+    pkm_core::comments::comment_edit_json(&pkm_core::comments::add_comment(
+        &source, start, end, &text,
+    ))
 }
 
 /// Plans replacing a comment's text as JSON; `comment` is as
@@ -1597,9 +1605,9 @@ fn plan_comment_add(source: String, start: usize, end: usize, text: String) -> S
 #[tauri::command]
 fn plan_comment_edit(source: String, comment: CommentRequest, text: String) -> String {
     let comment = pkm_core::comments::Comment::from(&comment);
-    pkm_core::comments::comment_edit_json(
-        &pkm_core::comments::edit_comment_text(&source, &comment, &text),
-    )
+    pkm_core::comments::comment_edit_json(&pkm_core::comments::edit_comment_text(
+        &source, &comment, &text,
+    ))
 }
 
 /// Plans removing a comment (and its marker) as JSON; see
@@ -1607,9 +1615,7 @@ fn plan_comment_edit(source: String, comment: CommentRequest, text: String) -> S
 #[tauri::command]
 fn plan_comment_remove(source: String, comment: CommentRequest) -> String {
     let comment = pkm_core::comments::Comment::from(&comment);
-    pkm_core::comments::comment_edit_json(
-        &pkm_core::comments::remove_comment(&source, &comment),
-    )
+    pkm_core::comments::comment_edit_json(&pkm_core::comments::remove_comment(&source, &comment))
 }
 
 /// Adds a comment on `start..end` of the note at `path` and `revision`:
