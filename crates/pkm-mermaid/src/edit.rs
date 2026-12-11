@@ -319,9 +319,7 @@ impl<'a> Working<'a> {
         // Rewritten lines in the middle of the body must keep their
         // ending: the run-based replacement above already adds it.
         patches.sort_by_key(|patch| patch.start_byte);
-        if let Err(error) = check_patches(&patches) {
-            return Err(error);
-        }
+        check_patches(&patches)?;
         Ok(patches)
     }
 
@@ -365,7 +363,6 @@ impl<'a> Working<'a> {
 
     fn replace_line(&mut self, at: usize, text: String) {
         self.lines[at] = text;
-        self.origin[at] = self.origin[at];
     }
 
     fn header_index(&self) -> Option<usize> {
@@ -725,7 +722,6 @@ impl<'a> Working<'a> {
                 let slots: Vec<usize> = view.iter().filter_map(|occ| occ.line).collect();
                 for (slot, (_, text)) in slots.iter().zip(lines.iter()) {
                     self.lines[*slot] = text.clone();
-                    self.origin[*slot] = self.origin[*slot];
                 }
                 Ok(())
             }
