@@ -60,6 +60,7 @@ type Exports = {
   pkm_daily_dates(ptr: number, len: number): number;
   pkm_object_types(ptr: number, len: number): number;
   pkm_create_object(ptr: number, len: number): number;
+  pkm_pinned_plan(ptr: number, len: number): number;
   pkm_config_path(ptr: number, len: number): number;
   pkm_detect_conventions(ptr: number, len: number): number;
 };
@@ -282,6 +283,15 @@ export type Core = {
   }): { path: string; source: string; base: { path: string; source: string } };
   /** Refuses a host config path outside `.frostflake/`; throws `{code, message}`. */
   configPath(path: string): void;
+  /**
+   * Plans one pin operation against the stored `.frostflake/pinned.json`
+   * text (`null` when the vault has none): the new text, or null when
+   * nothing changes. Throws `{code, message}`: invalid_pinned,
+   * invalid_pinned_path, already_pinned, not_pinned, invalid_position.
+   */
+  pinnedPlan(
+    json: string | null, op: "pin" | "unpin" | "move", path: string, position?: number,
+  ): string | null;
   /**
    * Applies the shared convention rules to files the host read itself.
    * Read-only: no storage access and no writes. Throws `{code, message}`.
@@ -825,6 +835,13 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
         const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string; message?: string };
         throw { code: output.code ?? "invalid_config_path", message: output.message ?? "The config path was refused." };
       }
+    },
+    pinnedPlan(json, op, path, position) {
+      const request = new TextEncoder().encode(JSON.stringify({ json, op, path, position: position ?? null }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_pinned_plan(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_pinned", message: output?.message ?? "The pin list could not be read." };
+      return (output.text ?? null) as string | null;
     },
     detectConventions(request) {
       const bytes = new TextEncoder().encode(JSON.stringify(request));

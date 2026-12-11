@@ -607,6 +607,32 @@ struct DeleteNote {
     reason: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct PinNote {
+    /// Path to an existing note relative to the vault root.
+    path: String,
+    /// Where in the pin list to pin: 0-based position; omitted appends.
+    position: Option<usize>,
+    /// The pin file's revision from list_pinned. Omit to pin against the
+    /// current file (a changed file between the list and the pin is still
+    /// checked under the save lock); give it to refuse a stale pin list.
+    expected_revision: Option<String>,
+    /// Why you pin, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct UnpinNote {
+    /// Path of the pinned note relative to the vault root.
+    path: String,
+    /// The pin file's revision from list_pinned, as for pin_note.
+    expected_revision: Option<String>,
+    /// Why you unpin, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
 /// The table to recalculate: by index among the note's tables, or by its
 /// byte range.
 enum TableChoice {
@@ -1033,6 +1059,8 @@ impl Server {
             tool_router.remove_route("edit_canvas_card");
             tool_router.remove_route("change_canvas");
             tool_router.remove_route("edit_mermaid");
+            tool_router.remove_route("pin_note");
+            tool_router.remove_route("unpin_note");
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
@@ -2677,6 +2705,118 @@ impl Server {
             .await
             .map_err(|_| ErrorData::internal_error("Tag tree task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "List the vault's pinned notes, in order, from `.frostflake/pinned.json` (the sidebar pin list, which syncs with the vault). Each entry is a path and missing (true when the note is gone or outside this client's read scope; a missing entry is reported, never dropped). The result also gives the pin file's revision, which pin_note and unpin_note accept as expected_revision. A missing pin file lists none. A malformed pin file is an error (invalid_pinned) and is never rewritten.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_pinned(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.list_pinned())
+            .await
+            .map_err(|_| ErrorData::internal_error("Pinned list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Pin one note in the sidebar pin list (`.frostflake/pinned.json`), at position (0-based; omitted appends). The note must exist (not_found otherwise); a duplicate is already_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards (pinned entries with missing flags, and the new revision). Moving or renaming a pinned note rewrites its entry, and deleting it removes it, both through the batch path. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn pin_note(
+        &self,
+        Parameters(input): Parameters<PinNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        // Resolve the caller's expected revision to the current one when
+        // omitted, so the vault's revision check still applies under its
+        // save lock (a concurrent change since this read conflicts).
+        let result = tokio::task::spawn_blocking(move || {
+            let expected = match input.expected_revision.as_deref() {
+                Some(revision) => {
+                    let current = vault.list_pinned()?.revision;
+                    if revision != current {
+                        return Err(pkm_vault_fs::VaultError::Edit(
+                            pkm_core::EditError::StaleRevision {
+                                actual: current.parse().map_err(|_| {
+                                    pkm_vault_fs::VaultError::Io(io::Error::other(
+                                        "pin file revision is not a revision",
+                                    ))
+                                })?,
+                            },
+                        ));
+                    }
+                    Some(current)
+                }
+                None => Some(vault.list_pinned()?.revision),
+            };
+            vault.pin_note(
+                &input.path,
+                input.position,
+                expected.as_deref(),
+                input.reason.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Pin task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Remove one note from the sidebar pin list (`.frostflake/pinned.json`). A path that is not pinned is not_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn unpin_note(
+        &self,
+        Parameters(input): Parameters<UnpinNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let expected = match input.expected_revision.as_deref() {
+                Some(revision) => {
+                    let current = vault.list_pinned()?.revision;
+                    if revision != current {
+                        return Err(pkm_vault_fs::VaultError::Edit(
+                            pkm_core::EditError::StaleRevision {
+                                actual: current.parse().map_err(|_| {
+                                    pkm_vault_fs::VaultError::Io(io::Error::other(
+                                        "pin file revision is not a revision",
+                                    ))
+                                })?,
+                            },
+                        ));
+                    }
+                    Some(current)
+                }
+                None => Some(vault.list_pinned()?.revision),
+            };
+            vault.unpin_note(&input.path, expected.as_deref(), input.reason.as_deref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Unpin task failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(

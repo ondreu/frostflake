@@ -940,6 +940,50 @@ try {
     "the note is gone");
   assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
     "See [[Renamed note]] and [md](Renamed%20note.md).\n", "the linking note is untouched");
+  // Pinned notes through the desktop commands: pin, list, a duplicate
+  // refused, and the entry following a batch rename and delete.
+  const pinnedList = await renamer.invoke("list_pinned");
+  assert.deepEqual(pinnedList.ok.pinned, [], JSON.stringify(pinnedList));
+  const pinLinker = await renamer.invoke("pin_note", {
+    path: "Links/Linker.md", position: null, revision: pinnedList.ok.revision });
+  assert.equal(pinLinker.error, undefined, JSON.stringify(pinLinker));
+  assert.deepEqual(pinLinker.ok.pinned, [{ path: "Links/Linker.md", missing: false }]);
+  assert.equal(await readFile(join(renameVault, ".frostflake/pinned.json"), "utf8"),
+    '{\n  "pinned": [\n    "Links/Linker.md"\n  ]\n}\n');
+  const pinDuplicate = await renamer.invoke("pin_note", {
+    path: "Links/Linker.md", position: null, revision: pinLinker.ok.revision });
+  assert.equal(pinDuplicate.error?.code, "already_pinned", JSON.stringify(pinDuplicate));
+  const linkerSnap = await renamer.invoke("read_note", { path: "Links/Linker.md" });
+  assert.ok(linkerSnap.ok, JSON.stringify(linkerSnap));
+  const linkerPreview = await renamer.invoke("preview_batch", { request: {
+    batch_id: "pinned-rename-preview",
+    items: [{ item_id: "move", path: "Links/Linker.md", operation: {
+      kind: "move", expected_revision: linkerSnap.ok.revision,
+      new_path: "Links/Edited linker.md", link_updates: [] } }],
+  } });
+  assert.equal(linkerPreview.ok?.items[0].status, "would_apply", JSON.stringify(linkerPreview));
+  const linkerRenamed = await renamer.invoke("apply_batch", { request: {
+    batch_id: "pinned-rename-apply",
+    items: [{ item_id: "move", path: "Links/Linker.md", operation: {
+      kind: "move", expected_revision: linkerSnap.ok.revision,
+      new_path: "Links/Edited linker.md", link_updates: linkerPreview.ok.items[0].link_updates ?? [] } }],
+  } });
+  assert.equal(linkerRenamed.ok?.items[0].status, "applied", JSON.stringify(linkerRenamed));
+  const afterPinRename = await renamer.invoke("list_pinned");
+  assert.deepEqual(afterPinRename.ok.pinned, [{ path: "Links/Edited linker.md", missing: false }],
+    JSON.stringify(afterPinRename));
+  const editedSnap = await renamer.invoke("read_note", { path: "Links/Edited linker.md" });
+  assert.ok(editedSnap.ok, JSON.stringify(editedSnap));
+  const editedDeleted = await renamer.invoke("apply_batch", { request: {
+    batch_id: "pinned-delete",
+    items: [{ item_id: "delete", path: "Links/Edited linker.md", operation: {
+      kind: "delete", expected_revision: editedSnap.ok.revision } }],
+  } });
+  assert.equal(editedDeleted.ok?.items[0].status, "applied", JSON.stringify(editedDeleted));
+  const afterPinDelete = await renamer.invoke("list_pinned");
+  assert.deepEqual(afterPinDelete.ok.pinned, [], JSON.stringify(afterPinDelete));
+  assert.equal(await readFile(join(renameVault, ".frostflake/pinned.json"), "utf8"),
+    '{"pinned": []}\n');
   // Read-only: the same delete is refused and the file's bytes stay.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;

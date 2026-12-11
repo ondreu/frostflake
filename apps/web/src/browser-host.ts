@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest } from "../../../packages/ui/src/host.ts";
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -44,6 +44,8 @@ const DEFAULT_DAILY: DailySettings = { folder: "Daily", format: "YYYY-MM-DD", te
 
 /** Where a Frostflake vault keeps its object types (docs/objects.md). */
 const TYPES_PATH = ".frostflake/types.json";
+/** Where a Frostflake vault keeps its sidebar pin list, so it syncs. */
+const PINNED_PATH = ".frostflake/pinned.json";
 /** Where a Frostflake vault keeps its task-filter setting. */
 const TASKS_PATH = ".frostflake/tasks.json";
 /** Where an external Obsidian vault keeps its settings; its `attachmentFolderPath` decides the import folder. */
@@ -114,6 +116,21 @@ async function typesText(store: NoteStore): Promise<string | null> {
   const bytes = await store.readBytes(TYPES_PATH);
   if (bytes === null) return null;
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
+/** The vault's `.frostflake/pinned.json` text, or null when it has none. */
+async function pinnedText(store: NoteStore): Promise<string | null> {
+  const bytes = await store.readBytes(PINNED_PATH);
+  if (bytes === null) return null;
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
+/** The pinned paths of a pin file's text, core-validated (the file is small). */
+function pinnedPaths(text: string | null): string[] {
+  if (text === null) return [];
+  const parsed = JSON.parse(text) as { pinned?: unknown };
+  if (!Array.isArray(parsed.pinned)) return [];
+  return parsed.pinned.filter((path): path is string => typeof path === "string");
 }
 
 // Bounds from pkm_core::conventions, applied before bytes reach the core.
@@ -291,6 +308,58 @@ export function browserHost(
     }
     return { notes, files };
   };
+  /**
+   * The pin file after `from` becomes `to` (a move) or is removed (a
+   * delete), planned by the shared core: `{text, revision}` of the current
+   * file when the list mentions `from`, else null (nothing to write). A
+   * malformed pin file refuses the move/delete with its core code, so the
+   * pin list is never silently desynced from the note it follows.
+   */
+  const pinnedAfter = async (from: string, to: string | null) => {
+    const text = await pinnedText(store);
+    if (text === null) return null;
+    let paths: string[];
+    try {
+      paths = pinnedPaths(text);
+    } catch {
+      throw failed("invalid_pinned", "pinned.json is not valid JSON.");
+    }
+    if (!paths.includes(from)) return null;
+    if (to !== null && paths.includes(to)) {
+      throw failed("already_pinned", `${to} is already pinned.`);
+    }
+    // Plan through the core: unpin + pin at the old index (a move), or unpin
+    // (a delete). The core validates the whole file first, so a malformed
+    // file is refused before anything is written.
+    let planned: string | null;
+    try {
+      const index = paths.indexOf(from);
+      const removed = core.pinnedPlan(text, "unpin", from);
+      if (removed === null) return null;
+      planned = to === null ? removed : core.pinnedPlan(removed, "pin", to, index);
+    } catch (error) {
+      throw shapedObject(error);
+    }
+    if (planned === null) return null;
+    return { text: planned, revision: core.revision(new TextEncoder().encode(text)) };
+  };
+  /** Writes a planned pin file revision-checked; a stale file is a conflict. */
+  const writePinnedFile = async (planned: { text: string; revision: string }) => {
+    const bytes = new TextEncoder().encode(planned.text);
+    try {
+      await store.writeIf(PINNED_PATH, bytes, planned.revision);
+    } catch (error) {
+      const now = await store.readBytes(PINNED_PATH);
+      const current = now === null ? core.revision(new Uint8Array()) : core.revision(now);
+      throw { kind: "conflict", current_revision: current };
+    }
+    onWrite();
+  };
+  /** The pin entries for `paths`: each marked missing when its note is gone. */
+  const pinnedEntries = async (paths: string[]): Promise<PinnedEntry[]> => {
+    const present = new Set(await store.list());
+    return paths.map((path) => ({ path, missing: !present.has(path) }));
+  };
   return {
     async capabilities() {
       return { write: true, batch: false, recover: false, search: true };
@@ -357,6 +426,10 @@ export function browserHost(
         const problem = plan.problems[0];
         throw failed("link_problems", `The note could not be moved: a link in ${problem.path || "a note"} cannot keep its meaning (${problem.reason}).`);
       }
+      // The pin entry follows the note, planned before anything moves: a
+      // malformed pin file or a pin already on the target path refuses the
+      // move here, before the rename.
+      const pinnedUpdate = await pinnedAfter(path, newPath);
       // Preflight: every file the plan rewrites must still be at its
       // planned revision, and the moved note at `revision`; any change
       // aborts before the rename, so no partial silent writes.
@@ -398,6 +471,16 @@ export function browserHost(
           throw failed("link_update_failed", `The note was moved to ${newPath}, but the links in ${at} could not be updated (${result.error}). Fix them by hand.`);
         }
       }
+      // The pin entry, when the moved note was pinned: revision-checked
+      // against the planned base; a changed pin file surfaces as a conflict
+      // naming it — the move itself is not undone, exactly like the links.
+      if (pinnedUpdate !== null) {
+        try {
+          await writePinnedFile(pinnedUpdate);
+        } catch (error) {
+          throw failed("pin_update_failed", `The note was moved to ${newPath}, but its pin entry could not be updated (${describe(error)}).`);
+        }
+      }
       onWrite();
       const done = await store.read(newPath);
       return snapshot(newPath, done.bytes, done.revision);
@@ -425,10 +508,20 @@ export function browserHost(
     },
     async deleteNote(request: { path: string; expectedRevision: string }) {
       const brokenLinks = await this.planDelete!(request.path);
+      // The pin entry goes with the note, planned first: a malformed pin
+      // file refuses the delete before the note is removed.
+      const pinnedUpdate = await pinnedAfter(request.path, null);
       try {
         await store.removeIf(request.path, request.expectedRevision);
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted: ${describe(error)}`);
+      }
+      if (pinnedUpdate !== null) {
+        try {
+          await writePinnedFile(pinnedUpdate);
+        } catch (error) {
+          throw failed("pin_update_failed", `The note was deleted, but its pin entry could not be removed (${describe(error)}).`);
+        }
       }
       onWrite();
       return { brokenLinks };
@@ -943,6 +1036,107 @@ export function browserHost(
       }
       onWrite();
       return { revision: core.revision(bytes) };
+    },
+    async listPinned() {
+      let text: string | null;
+      try {
+        text = await pinnedText(store);
+      } catch (error) {
+        throw failed("invalid_pinned", `The pin list could not be read. ${describe(error)}`);
+      }
+      // Validate with the core first: a malformed file is an error, never an
+      // empty list that a later write would silently replace.
+      try {
+        core.pinnedPlan(text, "pin", "__validate__.md");
+      } catch (error) {
+        const shaped = error as { code?: string; message?: string } | null;
+        if (shaped?.code !== "already_pinned" && shaped?.code !== "not_pinned") {
+          // A pin at a valid path only fails here on the stored file itself
+          // (malformed, duplicate, or unpinnable entries); `already_pinned`
+          // would mean the file lists the probe path, which it never does
+          // unless a user pinned it by hand — then it is valid too.
+          if (shaped?.code === "invalid_pinned" || shaped?.code === "invalid_pinned_path") {
+            throw shapedObject(error);
+          }
+        }
+      }
+      return pinnedEntries(pinnedPaths(text));
+    },
+    async pin(path, position) {
+      const text = await pinnedText(store);
+      let planned: string | null;
+      try {
+        planned = core.pinnedPlan(text, "pin", path, position);
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      if (planned === null) return pinnedEntries(pinnedPaths(text));
+      // The note must exist, as on the desktop.
+      if (!(await store.list()).includes(path)) {
+        throw failed("not_found", `${path} is not in this vault.`);
+      }
+      const bytes = new TextEncoder().encode(planned);
+      const expected = text === null ? null : core.revision(new TextEncoder().encode(text));
+      try {
+        await store.writeIf(PINNED_PATH, bytes, expected);
+      } catch (error) {
+        const now = await store.readBytes(PINNED_PATH);
+        const current = now === null ? core.revision(new Uint8Array()) : core.revision(now);
+        if (expected === null ? now !== null : now === null || current !== expected) {
+          throw { kind: "conflict", current_revision: current };
+        }
+        throw failed("storage_failed", `The browser could not save the pin list. ${describe(error)}`);
+      }
+      onWrite();
+      return pinnedEntries(pinnedPaths(planned));
+    },
+    async unpin(path) {
+      const text = await pinnedText(store);
+      let planned: string | null;
+      try {
+        planned = core.pinnedPlan(text, "unpin", path);
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      if (planned === null) return pinnedEntries(pinnedPaths(text));
+      const bytes = new TextEncoder().encode(planned);
+      const expected = text === null ? null : core.revision(new TextEncoder().encode(text));
+      try {
+        await store.writeIf(PINNED_PATH, bytes, expected);
+      } catch (error) {
+        const now = await store.readBytes(PINNED_PATH);
+        const current = now === null ? core.revision(new Uint8Array()) : core.revision(now);
+        if (expected === null ? now !== null : now === null || current !== expected) {
+          throw { kind: "conflict", current_revision: current };
+        }
+        throw failed("storage_failed", `The browser could not save the pin list. ${describe(error)}`);
+      }
+      onWrite();
+      return pinnedEntries(pinnedPaths(planned));
+    },
+    async movePinned(path, toIndex) {
+      const text = await pinnedText(store);
+      let planned: string | null;
+      try {
+        planned = core.pinnedPlan(text, "move", path, toIndex);
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      if (planned === null) return pinnedEntries(pinnedPaths(text));
+      const bytes = new TextEncoder().encode(planned);
+      const expected = text === null ? null : core.revision(new TextEncoder().encode(text));
+      try {
+        await store.writeIf(PINNED_PATH, bytes, expected);
+      } catch (error) {
+        const now = await store.readBytes(PINNED_PATH);
+        const current = now === null ? core.revision(new Uint8Array()) : core.revision(now);
+        if (expected === null ? now !== null : now === null || current !== expected) {
+          throw { kind: "conflict", current_revision: current };
+        }
+        throw failed("storage_failed", `The browser could not save the pin list. ${describe(error)}`);
+      }
+      onWrite();
+      return pinnedEntries(pinnedPaths(planned));
     },
     async createObject(request) {
       const types = await typesText(store);

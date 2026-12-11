@@ -2615,6 +2615,55 @@ async function renameDelete(kind, url) {
     assert.ok(staleRefused, "a stale delete revision is refused");
     assert.ok((await storePaths()).includes(staleDeleted), "a refused delete removes nothing");
 
+    // Pinned notes through the host: pin/list/move/unpin, a duplicate and a
+    // missing note refused, and the entry following a rename and a delete.
+    const pinnedPath = ".frostflake/pinned.json";
+    const pinTarget = "Links/Own links.md";
+    const pinned = await page.evaluate(async (path) => window.pkmSpike.host.pin(path), pinTarget);
+    assert.deepEqual(pinned, [{ path: pinTarget, missing: false }], JSON.stringify(pinned));
+    assert.equal(await readText(pinnedPath), '{\n  "pinned": [\n    "Links/Own links.md"\n  ]\n}\n');
+    const listedPins = await page.evaluate(() => window.pkmSpike.host.listPinned());
+    assert.deepEqual(listedPins, pinned);
+    const duplicate = await page.evaluate(async (path) => {
+      try { await window.pkmSpike.host.pin(path); return null; } catch (error) { return error.code ?? null; }
+    }, pinTarget);
+    assert.equal(duplicate, "already_pinned");
+    const missingPin = await page.evaluate(async () => {
+      try { await window.pkmSpike.host.pin("No such note.md"); return null; } catch (error) { return error.code ?? null; }
+    });
+    assert.equal(missingPin, "not_found");
+    // The entry follows a rename, then leaves with the note on delete.
+    await page.evaluate(async ([from, title]) => {
+      const host = window.pkmSpike.host;
+      return host.renameNote({ path: from, newTitle: title });
+    }, [pinTarget, "Renamed own links"]);
+    const afterRename = await page.evaluate(() => window.pkmSpike.host.listPinned());
+    assert.deepEqual(afterRename, [{ path: "Links/Renamed own links.md", missing: false }], JSON.stringify(afterRename));
+    assert.equal(await readText(pinnedPath), '{\n  "pinned": [\n    "Links/Renamed own links.md"\n  ]\n}\n');
+    await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Links/Renamed own links.md");
+    const afterDelete = await page.evaluate(() => window.pkmSpike.host.listPinned());
+    assert.deepEqual(afterDelete, [], JSON.stringify(afterDelete));
+    assert.equal(await readText(pinnedPath), '{"pinned": []}\n');
+    // A missing pinned note is reported, not dropped.
+    await putExternal(page, "Pinned gone.md", encode("# Gone\n"));
+    await page.evaluate(() => window.pkmSpike.host.pin("Pinned gone.md"));
+    await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Pinned gone.md");
+    // The delete above removed its entry too; pin a dangling path directly
+    // in the store and confirm the list reports it missing.
+    await putExternal(page, pinnedPath, new TextEncoder().encode('{"pinned": ["Pinned gone.md"]}\n'));
+    const dangling = await page.evaluate(() => window.pkmSpike.host.listPinned());
+    assert.deepEqual(dangling, [{ path: "Pinned gone.md", missing: true }], JSON.stringify(dangling));
+    const unpinned = await page.evaluate(() => window.pkmSpike.host.unpin("Pinned gone.md"));
+    assert.deepEqual(unpinned, []);
+
     assert.deepEqual(page.errors, []);
     report.renameDelete.push({ store: kind, moved: true, renamed: true, deleted: true, broken: 5 });
     await context.close();

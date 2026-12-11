@@ -120,10 +120,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table"}, tools
+            "similar_pairs", "edit_table", "list_pinned"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
-        # so they are the exceptions.
+        # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
                    if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note")), tools
@@ -279,6 +279,15 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 linking_note.unlink(missing_ok=True)
         finally:
             tags_note.unlink()
+        # Pinned notes: a missing pin file lists none read-only; pin/unpin
+        # calls are refused without writes and write nothing.
+        pinned = (await client.tool("list_pinned", {}))["structuredContent"]
+        assert pinned["pinned"] == [], pinned
+        refused = await client.tool("pin_note", {"path": note.name})
+        assert refused["structuredContent"]["error"] == "read_only", refused
+        refused = await client.tool("unpin_note", {"path": note.name})
+        assert refused["structuredContent"]["error"] == "read_only", refused
+        assert not (root / ".frostflake" / "pinned.json").exists()
     assert note.read_bytes() == source.encode()
 
     async with connect(command, root, writable=True) as client:
@@ -288,7 +297,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs"}
+                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs",
+                    "list_pinned", "pin_note", "unpin_note"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task"})
@@ -303,6 +313,25 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert ("create_drawing" in listed) == batches, listed
         assert ("edit_drawing" in listed) == batches, listed
         assert "read_drawing" in listed, listed
+        # Pinned notes through the writable client: pin, list, duplicate
+        # refused, unpin, and the file bytes; a stale revision conflicts.
+        pinned_file = root / ".frostflake" / "pinned.json"
+        pinned = (await client.tool("pin_note", {"path": note.name}))["structuredContent"]
+        assert pinned["pinned"] == [{"path": note.name, "missing": False}], pinned
+        assert pinned_file.read_text() == '{\n  "pinned": [\n    "Today.md"\n  ]\n}\n'
+        listed_pinned = (await client.tool("list_pinned", {}))["structuredContent"]
+        assert listed_pinned["pinned"] == pinned["pinned"], listed_pinned
+        assert listed_pinned["revision"] == pinned["revision"], listed_pinned
+        duplicate = (await client.tool("pin_note", {"path": note.name}))["structuredContent"]
+        assert duplicate["error"] == "already_pinned", duplicate
+        print("Pinned notes step passed: pin, list, duplicate refused, unpin round-trip.")
+        unpinned = (await client.tool("unpin_note", {
+            "path": note.name, "expected_revision": listed_pinned["revision"]}))["structuredContent"]
+        assert unpinned["pinned"] == [], unpinned
+        assert pinned_file.read_text() == '{"pinned": []}\n'
+        stale = (await client.tool("unpin_note", {
+            "path": note.name, "expected_revision": listed_pinned["revision"]}))["structuredContent"]
+        assert stale["error"] == "conflict", stale
         original = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
         old_text = "Résumé text"
         start = source.encode().index(old_text.encode())

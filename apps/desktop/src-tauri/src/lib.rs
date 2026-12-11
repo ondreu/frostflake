@@ -591,6 +591,91 @@ async fn save_object_types(
     result
 }
 
+/// The pinned notes from `.frostflake/pinned.json`, in order, each marked
+/// missing when its note is gone. A missing file lists none.
+#[tauri::command]
+async fn list_pinned(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        vault
+            .list_pinned()
+            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+    })
+    .await
+}
+
+/// Pins `path` (at `position`, appended by default), requiring the note to
+/// exist. Refused read-only; a changed pin file is a conflict.
+#[tauri::command]
+async fn pin_note(
+    session: tauri::State<'_, Session>,
+    path: String,
+    position: Option<usize>,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .pin_note(&path, position, revision.as_deref(), None)
+            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Unpins `path`; a path that is not pinned is refused.
+#[tauri::command]
+async fn unpin_note(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .unpin_note(&path, revision.as_deref(), None)
+            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Moves `path` to `to_index` in the pin list.
+#[tauri::command]
+async fn move_pinned(
+    session: tauri::State<'_, Session>,
+    path: String,
+    to_index: usize,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .move_pinned(&path, to_index, revision.as_deref(), None)
+            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// What `create_object` takes: the type's name, the title, and values for
 /// the type's declared properties as text.
 #[derive(serde::Deserialize)]
@@ -2615,6 +2700,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         object_types,
         object_types_file,
         save_object_types,
+        list_pinned,
+        pin_note,
+        unpin_note,
+        move_pinned,
         create_object,
         create_note,
         import_attachment,

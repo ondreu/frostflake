@@ -40,6 +40,8 @@ pub mod status {
     pub const OBJECT_ERROR: i32 = 10;
     /// A config path was not under `.frostflake/`.
     pub const INVALID_CONFIG_PATH: i32 = 11;
+    /// A pinned-note call was refused (result: `{"code", "message"}`).
+    pub const PINNED_ERROR: i32 = 14;
     /// The comment edit was refused (result: `{"error", "message"}`).
     pub const COMMENT_ERROR: i32 = 12;
 }
@@ -2692,6 +2694,73 @@ pub unsafe extern "C" fn pkm_detect_conventions(ptr: *const u8, len: usize) -> i
 pub unsafe extern "C" fn pkm_create_object(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = create_object(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// One pin operation over the ABI: `{"json": text|null, "op": "pin"|"unpin"|"move", "path": ..., "position": ...}`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PinnedRequest {
+    #[serde(default)]
+    json: Option<String>,
+    op: String,
+    path: String,
+    #[serde(default)]
+    position: Option<usize>,
+}
+
+fn pinned_error(error: pkm_core::pinned::PinError) -> (i32, String) {
+    (
+        status::PINNED_ERROR,
+        serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+    )
+}
+
+/// Plans one pin operation (`pkm_core::pinned::plan`): the new pin file
+/// text, or null when nothing changes. Result `{"text"}` or
+/// `{"code", "message"}`.
+pub fn pinned_plan(request: &[u8]) -> (i32, String) {
+    let request = match serde_json::from_slice::<PinnedRequest>(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
+    };
+    let operation = match request.op.as_str() {
+        "pin" => pkm_core::pinned::PinOp::Pin(&request.path, request.position),
+        "unpin" => pkm_core::pinned::PinOp::Unpin(&request.path),
+        "move" => {
+            let Some(to_index) = request.position else {
+                return (
+                    status::INVALID_REQUEST,
+                    r#"{"code":"invalid_request","message":"a move needs a position"}"#.to_owned(),
+                );
+            };
+            pkm_core::pinned::PinOp::Move(&request.path, to_index)
+        }
+        _ => {
+            return (
+                status::INVALID_REQUEST,
+                r#"{"code":"invalid_request","message":"op must be pin, unpin, or move"}"#.to_owned(),
+            );
+        }
+    };
+    match pkm_core::pinned::plan(request.json.as_deref(), operation) {
+        Ok(text) => (
+            status::OK,
+            serde_json::json!({"text": text}).to_string(),
+        ),
+        Err(error) => pinned_error(error),
+    }
+}
+
+/// [`pinned_plan`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_pinned_plan(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = pinned_plan(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

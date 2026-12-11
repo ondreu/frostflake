@@ -181,7 +181,7 @@ are units, syntax, and per-feature data. Bugs listed in the review (#12, #14,
 | Canvas: view/edit cards, groups, connect, add file/text/group/link, move with group, delete | READY | Core: `pkm_core::canvas::plan_changes`/`edit_card` (`crates/pkm-core/src/canvas.rs`); hosts: `planCanvasEdit`/`planCanvasChanges` (D `plan_canvas_edit`/`plan_canvas_changes`, W `pkm_canvas_edit`/`pkm_canvas_changes`); MCP `edit_canvas_card`/`change_canvas`; UI `CanvasView` | None. Creating a new `.canvas` file = file write through batch/store (READY generic). No source mode (by design). |
 | Excalidraw: read/save/create `.excalidraw.md` + `.excalidraw`, embeds | READY | Core: `pkm_excalidraw::host::{read_json, save_json, new_json}` (`crates/pkm-excalidraw/src/host.rs`); hosts: `readDrawing`/`planDrawingSave`/`createDrawing` (D, W incl. `pkm_drawing_*`); MCP `read_drawing`/`create_drawing`/`edit_drawing`; UI editor/embeds | None. |
 | Tags: tree, filter, rename | PARTIAL | Core: `Vault::tag_tree` (`crates/pkm-vault-fs/src/tag_tree.rs:27`), `pkm_retrieval::tags` (`tag_tree_json`, rename planning); MCP `list_tags`/`rename_tag` (+preview); D command `tag_tree` | No `NoteHost` tag method and no W-host wiring: WASM export `pkm_tag_tree` exists (`crates/pkm-web/src/lib.rs:734`) but `core.ts` does not wrap it and `browserHost` does not implement it; desktop `tauri-host.ts` does not call `tag_tree` either. Add `tagTree(prefix)` + rename planning to the contract/hosts (T12). README already flags "the tag panel waits for the UI pass". |
-| Pinned notes (sidebar; stored in vault `.frostflake/` so they sync) | MISSING | — (no pinned implementation found in `host.ts`, vault-fs, or hosts; grep `pinned` empty in checked files) | Spec: pinned lives in the vault (`.frostflake/` settings). Needs a pin list file + host read/write (generic `writeConfig` READY) and UI. Core task small (T14) or UI-only with `writeConfig` if Codex owns the file format — recommend core defines the file (T14). |
+| Pinned notes (sidebar; stored in vault `.frostflake/` so they sync) | READY | Core: `pkm_core::pinned` planner (`crates/pkm-core/src/pinned.rs`), `Vault::list_pinned`/`pin_note`/`unpin_note`/`move_pinned` (`crates/pkm-vault-fs/src/pinned.rs`); hosts: `listPinned`/`pin`/`unpin`/`movePinned` (D commands `list_pinned`/`pin_note`/`unpin_note`/`move_pinned`, W `pkm_pinned_plan` via `core.pinnedPlan`); MCP `list_pinned`/`pin_note`/`unpin_note`. Batch move/delete rewrite the entry in the same journaled batch (desktop; web host plans it likewise). See `docs/pinned.md`. | The sidebar Pinned section itself is the UI pass. |
 | Explorer: Files tree, folder paging, file kinds | READY | `listFolder`/`listPaths` (D/W), `folderPage`/`kindFromName` (`packages/ui/src/tree.ts`), `fileKind` (core `pkm_core::file_kind::classify`, D/W) | None. |
 | Explorer: Objects mode (types → bases), Tags mode | PARTIAL | Objects: `objectTypes` READY, explorer switch exists (UI). Tags: blocked on tagTree host gap (T12) | Codex UI after T12. |
 | Move/rename note with link updates | READY | Core: the pure link-update planner `pkm_retrieval::link_update::plan_link_updates` (`crates/pkm-retrieval/src/link_update.rs`), shared by desktop, web, and MCP; desktop move planning in `crates/pkm-vault-fs/src/moves.rs` + `preview_batch` link updates; hosts: `moveNote`/`renameNote` (D via the batch move, W via the store with the shared `pkm_plan_move_links` planner — every inbound link rewritten in its own style on both hosts, revision-checked, refused before writing on any problem) | None. INBOX "move" processing uses the same host path on web. |
@@ -417,15 +417,17 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Recommendation: UI-only model (no core crate) unless MCP/agent editing
   of diagrams is wanted. Listed last among editor items.
 
-### T14. Pinned notes file in vault settings (unblocks sidebar Pinned)
+### T14. Pinned notes file in vault settings (unblocks sidebar Pinned) — DONE
 
-- Goal: `.frostflake/pinned.json` (`{paths: [...]}`) with core
-  read/validate/write (whole-file, revision-checked like `types.json`);
-  hosts: `listPinned`/`savePinned` via existing config mechanisms.
-- Files: `crates/pkm-vault-fs/src/lib.rs` (beside `read_config`/`write_config`),
-  `packages/ui/src/host.ts`, D command + W host methods.
-- Tests: pin/unpin round-trip; missing file → empty; malformed → error,
-  file untouched.
+- Done: `.frostflake/pinned.json` (`{"pinned": [...]}`) with the pure
+  planner in `pkm_core::pinned` (order, duplicates refused, unknown fields
+  kept, byte-stable formatting), the vault layer in
+  `crates/pkm-vault-fs/src/pinned.rs` (revision-checked writes, missing
+  entries reported, malformed files never rewritten), hosts
+  `listPinned`/`pin`/`unpin`/`movePinned` (desktop commands, web
+  `pkm_pinned_plan`), MCP `list_pinned`/`pin_note`/`unpin_note`. A batch
+  move/delete updates the entry in the same journaled batch; the web host
+  plans it the same way. See `docs/pinned.md`.
 
 ### T15. Web move must rewrite links or be disabled (correctness, unblocks explorer move on W) — DONE
 

@@ -9,7 +9,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs"]) {
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_pinned_plan", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -397,3 +397,22 @@ assert.equal(badConventionsStatus, 5);
 assert.equal(badConventions.code, "invalid_request");
 
 console.log("Web core conventions passed: configured daily notes, task counts and a typed invalid_request over host-read files.");
+
+// Pinned notes: the same planner as native — pin at a position, duplicates
+// refused, unknown fields kept, byte-stable formatting, and a typed error.
+let [pinStatus, pinPlan] = call("pkm_pinned_plan", {
+  json: '{"pinned": ["a.md"], "owner": "ada"}\n', op: "pin", path: "b.md", position: 0,
+});
+assert.equal(pinStatus, 0, JSON.stringify(pinPlan));
+assert.equal(pinPlan.text, '{\n  "pinned": [\n    "b.md",\n    "a.md"\n  ],\n  "owner": "ada"\n}\n');
+assert.equal(call("pkm_pinned_plan", { json: pinPlan.text, op: "pin", path: "b.md" })[1].code, "already_pinned");
+assert.equal(call("pkm_pinned_plan", { json: null, op: "pin", path: "x.txt" })[1].code, "invalid_pinned_path");
+assert.equal(call("pkm_pinned_plan", { json: "{oops", op: "pin", path: "a.md" })[1].code, "invalid_pinned");
+const [unpinStatus, unpinPlan] = call("pkm_pinned_plan", { json: pinPlan.text, op: "unpin", path: "b.md" });
+assert.equal(unpinStatus, 0);
+assert.equal(unpinPlan.text, '{\n  "pinned": [\n    "a.md"\n  ],\n  "owner": "ada"\n}\n');
+const [moveStatus, movePlan] = call("pkm_pinned_plan", { json: pinPlan.text, op: "move", path: "a.md", position: 0 });
+assert.equal(moveStatus, 0);
+assert.equal(movePlan.text, '{\n  "pinned": [\n    "a.md",\n    "b.md"\n  ],\n  "owner": "ada"\n}\n');
+assert.equal(call("pkm_pinned_plan", { json: pinPlan.text, op: "move", path: "a.md" })[0], 5);
+console.log("Web core pinned notes passed: pin at a position, duplicate refused, unknown fields kept, unpin and move.");
