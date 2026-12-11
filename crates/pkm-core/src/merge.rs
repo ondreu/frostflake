@@ -84,6 +84,127 @@ pub struct ConflictInfo {
     pub theirs: String,
 }
 
+/// What to keep when a pending conflict is answered: one core call
+/// ([`PendingConflict::resolved_bytes`]) applied by the caller as an
+/// ordinary revision-checked write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictChoice {
+    /// Keep the side already shown at the note's path; the other side stays
+    /// in history. The caller writes nothing new.
+    KeepShown,
+    /// Write the other side's bytes at the note's path (checked against the
+    /// shown side's revision); the shown side stays as the parent version.
+    KeepOther,
+    /// Keep both: write the other side at the path, exactly as `KeepOther`,
+    /// with the shown side remaining the parent version every history
+    /// reader sees. There is no marker form and no copy file; both sides
+    /// are one version apart in history.
+    KeepBoth,
+}
+
+/// The durable prompt record for one note (docs/sync-auto-merge.md): both
+/// versions, the overlapping ranges, the kind, and the heads it was made
+/// from. Held by the replica (mesh log/state or server sync state), never
+/// as a vault file. While it pends the note shows `shown`; the other side
+/// is one history step away, so nothing is lost meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PendingConflict {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// The side shown at the note's path while the conflict pends.
+    pub shown: String,
+    /// The other side, kept in history.
+    pub other: String,
+    pub ranges: Vec<ConflictRangeHead>,
+    pub kind: ConflictKindHead,
+    /// What the record was made from: version ids (mesh), sequence/revision
+    /// tags (server), opaque strings to the core.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heads: Vec<String>,
+    /// `true` when either side is not UTF-8 text; the bytes then live in
+    /// history as blobs, and `shown`/`other` hold the (lossy) preview only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+}
+
+/// A JSON byte range in the stored record (the core's ranges are `Range<>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConflictRangeHead {
+    pub base: (usize, usize),
+    pub ours: (usize, usize),
+    pub theirs: (usize, usize),
+}
+
+/// The conflict kind as stored (same names as [`ConflictKind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictKindHead {
+    SameWords,
+    SyntaxTouch,
+    BinaryOrKind,
+    Structure,
+    NoBase,
+}
+
+impl From<ConflictKind> for ConflictKindHead {
+    fn from(kind: ConflictKind) -> Self {
+        match kind {
+            ConflictKind::SameWords => ConflictKindHead::SameWords,
+            ConflictKind::SyntaxTouch => ConflictKindHead::SyntaxTouch,
+            ConflictKind::BinaryOrKind => ConflictKindHead::BinaryOrKind,
+            ConflictKind::Structure => ConflictKindHead::Structure,
+            ConflictKind::NoBase => ConflictKindHead::NoBase,
+        }
+    }
+}
+
+impl PendingConflict {
+    /// Builds the record from a [`conflict_info`] result. `shown` is the
+    /// deterministic side the vault shows (`ours` here; callers pass the
+    /// side their rule picks; for a server sync merge that is always the
+    /// incoming version, the one the server accepted first).
+    pub fn new(path: &str, heads: Vec<String>, info: ConflictInfo) -> Self {
+        let ranges = info
+            .ranges
+            .iter()
+            .map(|r| ConflictRangeHead {
+                base: (r.base.start, r.base.end),
+                ours: (r.ours.start, r.ours.end),
+                theirs: (r.theirs.start, r.theirs.end),
+            })
+            .collect();
+        Self {
+            path: path.to_owned(),
+            base: info.base,
+            shown: info.ours,
+            other: info.theirs,
+            ranges,
+            kind: info.kind.into(),
+            heads,
+            binary: false,
+        }
+    }
+
+    /// The bytes to write at the note's path for a choice, or `None` when
+    /// the shown side already has them (`KeepShown`). Callers write with
+    /// revision-checking against the shown side's current revision, so an
+    /// edit made meanwhile replans instead of being overwritten.
+    pub fn resolved_bytes(&self, choice: ConflictChoice) -> Option<String> {
+        match choice {
+            ConflictChoice::KeepShown => None,
+            ConflictChoice::KeepOther | ConflictChoice::KeepBoth => Some(self.other.clone()),
+        }
+    }
+
+    /// Whether editing the shown side to `edited` dissolves the conflict:
+    /// the texts agree again (the edit took the other side's bytes, or the
+    /// other side was withdrawn).
+    pub fn dissolved_by(&self, edited: &str) -> bool {
+        edited == self.other
+    }
+}
+
 /// Merges `ours` and `theirs`, two edits of `base`.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
     if ours == theirs || theirs == base {
