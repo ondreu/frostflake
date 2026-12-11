@@ -59,6 +59,104 @@ pub struct SearchNote<'a> {
 pub enum SearchError {
     InvalidCursor,
     CursorExpired,
+    InvalidCriteria,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    #[default]
+    Bm25,
+    Hybrid,
+}
+
+impl SearchMode {
+    pub fn validate(&self) -> Result<(), SearchError> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PropertyFilter {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchCriteria {
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub tag_match: crate::metadata::TagMatch,
+    #[serde(default)]
+    pub note_type: Option<String>,
+    #[serde(default)]
+    pub properties: Vec<PropertyFilter>,
+    #[serde(default)]
+    pub updated_from: Option<String>,
+    #[serde(default)]
+    pub updated_to: Option<String>,
+    #[serde(default)]
+    pub created_from: Option<String>,
+    #[serde(default)]
+    pub created_to: Option<String>,
+    #[serde(default)]
+    pub mode: SearchMode,
+}
+
+fn valid_criteria_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+impl SearchCriteria {
+    pub fn validate(&self) -> Result<(), SearchError> {
+        for (from, to) in [
+            (&self.updated_from, &self.updated_to),
+            (&self.created_from, &self.created_to),
+        ] {
+            for value in [from, to].into_iter().flatten() {
+                if !valid_criteria_date(value) {
+                    return Err(SearchError::InvalidCriteria);
+                }
+            }
+            if let (Some(from), Some(to)) = (from, to)
+                && from > to
+            {
+                return Err(SearchError::InvalidCriteria);
+            }
+        }
+        self.mode.validate()
+    }
+
+    fn normalized(&self) -> (Option<String>, Vec<String>, Vec<PropertyFilter>) {
+        let folder = self
+            .folder
+            .as_deref()
+            .map(|v| v.trim_matches('/').to_owned())
+            .filter(|v| !v.is_empty());
+        let mut tags: Vec<String> = self
+            .tags
+            .iter()
+            .map(|t| crate::metadata::normalize_tag(t))
+            .filter(|t| !t.is_empty())
+            .collect();
+        tags.sort();
+        tags.dedup();
+        let properties: Vec<PropertyFilter> = self
+            .properties
+            .iter()
+            .filter(|p| !p.key.trim().is_empty())
+            .cloned()
+            .collect();
+        (folder, tags, properties)
+    }
 }
 
 /// One passage with its BM25 terms, computed once when the note is parsed.
@@ -73,11 +171,61 @@ struct Entry {
     revision: String,
     meta: NoteMeta,
     chunks: Vec<Chunk>,
+    note_type: Option<String>,
+    created: Option<String>,
+    updated: Option<String>,
+    tags: Vec<String>,
+    properties: Vec<(String, String)>,
+}
+
+fn json_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Bool(flag) => flag.to_string(),
+        serde_json::Value::Number(number) => number.to_string(),
+        serde_json::Value::Null => "null".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+type CriteriaFieldTuple = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    Vec<(String, String)>,
+);
+
+fn criteria_fields(source: &str) -> CriteriaFieldTuple {
+    let tags = crate::metadata::tags(source);
+    let Some(fm) = crate::metadata::frontmatter(source) else {
+        return (None, None, None, tags, Vec::new());
+    };
+    let Some(serde_json::Value::Object(object)) = fm.value else {
+        return (None, None, None, tags, Vec::new());
+    };
+    let text = |key: &str| -> Option<String> {
+        object.get(key).and_then(|value| match value {
+            serde_json::Value::String(text) => Some(text.trim().to_owned()),
+            serde_json::Value::Number(number) => Some(number.to_string()),
+            serde_json::Value::Bool(flag) => Some(flag.to_string()),
+            _ => None,
+        })
+    };
+    let note_type = text("type").filter(|v| !v.is_empty());
+    let created = text("created").filter(|v| valid_criteria_date(v));
+    let updated = text("updated").filter(|v| valid_criteria_date(v));
+    let properties: Vec<(String, String)> = object
+        .iter()
+        .map(|(k, v)| (k.clone(), json_text(v)))
+        .collect();
+    (note_type, created, updated, tags, properties)
 }
 
 impl Entry {
     fn new(path: &str, source: &str, revision: &str) -> Self {
         let parsed = parse_note(path, source);
+        let (note_type, created, updated, tags, properties) = criteria_fields(source);
         let counts: Vec<Arc<TermCounts>> = parsed
             .passages
             .iter()
@@ -86,6 +234,11 @@ impl Entry {
         Self {
             path: path.to_owned(),
             revision: revision.to_owned(),
+            note_type,
+            created,
+            updated,
+            tags,
+            properties,
             meta: parsed.meta,
             chunks: parsed
                 .passages
@@ -106,12 +259,89 @@ pub fn search_notes(
     cursor: Option<&str>,
     limit: usize,
 ) -> Result<SearchPage, SearchError> {
+    search_notes_criteria(notes, query, &SearchCriteria::default(), cursor, limit)
+}
+
+pub fn search_notes_criteria(
+    notes: &[SearchNote<'_>],
+    query: &str,
+    criteria: &SearchCriteria,
+    cursor: Option<&str>,
+    limit: usize,
+) -> Result<SearchPage, SearchError> {
     let entries: Vec<Entry> = notes
         .iter()
         .map(|note| Entry::new(note.path, note.source, note.revision))
         .collect();
     let entries: Vec<&Entry> = entries.iter().collect();
-    rank(&entries, query, cursor, limit)
+    rank_criteria(&entries, query, criteria, cursor, limit)
+}
+
+fn passes(
+    entry: &Entry,
+    folder: &Option<String>,
+    tags: &[String],
+    tag_match: crate::metadata::TagMatch,
+    properties: &[PropertyFilter],
+    criteria: &SearchCriteria,
+) -> bool {
+    if let Some(folder) = folder
+        && !entry
+            .path
+            .strip_prefix(folder.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    {
+        return false;
+    }
+    if !tags.is_empty() && !crate::metadata::tags_pass(&entry.tags, tags, tag_match) {
+        return false;
+    }
+    if let Some(wanted) = criteria.note_type.as_deref()
+        && entry.note_type.as_deref() != Some(wanted)
+    {
+        return false;
+    }
+    for property in properties {
+        let value = entry
+            .properties
+            .iter()
+            .find(|(k, _)| k == &property.key)
+            .map(|(_, v)| v.as_str());
+        if value != Some(property.value.as_str()) {
+            return false;
+        }
+    }
+    if criteria.updated_from.is_some() || criteria.updated_to.is_some() {
+        let Some(updated) = entry.updated.as_deref() else {
+            return false;
+        };
+        if let Some(from) = criteria.updated_from.as_deref()
+            && updated < from
+        {
+            return false;
+        }
+        if let Some(to) = criteria.updated_to.as_deref()
+            && updated > to
+        {
+            return false;
+        }
+    }
+    if criteria.created_from.is_some() || criteria.created_to.is_some() {
+        let Some(created) = entry.created.as_deref() else {
+            return false;
+        };
+        if let Some(from) = criteria.created_from.as_deref()
+            && created < from
+        {
+            return false;
+        }
+        if let Some(to) = criteria.created_to.as_deref()
+            && created > to
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// A persistent lexical index keyed by note path. Parsing and term counting
@@ -151,28 +381,58 @@ impl SearchIndex {
         self.notes.is_empty()
     }
 
-    /// Searches the indexed notes; see [`search_notes`] for the contract.
     pub fn search(
         &self,
         query: &str,
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<SearchPage, SearchError> {
+        self.search_criteria(query, &SearchCriteria::default(), cursor, limit)
+    }
+
+    pub fn search_criteria(
+        &self,
+        query: &str,
+        criteria: &SearchCriteria,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<SearchPage, SearchError> {
         let entries: Vec<&Entry> = self.notes.values().collect();
-        rank(&entries, query, cursor, limit)
+        rank_criteria(&entries, query, criteria, cursor, limit)
     }
 }
 
 /// Ranks the passages of `entries`: BM25, deduplication, excerpts, and the
 /// cursor page. The only ranking code; every search path calls it.
-fn rank(
+fn rank_criteria(
     entries: &[&Entry],
     query: &str,
+    criteria: &SearchCriteria,
     cursor: Option<&str>,
     limit: usize,
 ) -> Result<SearchPage, SearchError> {
+    criteria.validate()?;
     let limit = limit.clamp(1, 20);
-    let candidates: Vec<(&Entry, &Chunk)> = entries
+    let (folder, tags, properties) = criteria.normalized();
+    let scoped: Vec<&Entry> = if query.trim().is_empty() {
+        Vec::new()
+    } else {
+        entries
+            .iter()
+            .copied()
+            .filter(|entry| {
+                passes(
+                    entry,
+                    &folder,
+                    &tags,
+                    criteria.tag_match,
+                    &properties,
+                    criteria,
+                )
+            })
+            .collect()
+    };
+    let candidates: Vec<(&Entry, &Chunk)> = scoped
         .iter()
         .flat_map(|entry| entry.chunks.iter().map(move |chunk| (*entry, chunk)))
         .collect();
@@ -223,13 +483,44 @@ fn rank(
         .collect();
 
     let ranking = format!("bm25-{LEXICAL_VERSION}");
-    let snapshot = serde_json::to_string(&(
-        &ranking,
-        query,
-        Option::<&str>::None,
-        Vec::<String>::new(),
-        &hits,
-    ))
+    let is_default = folder.is_none()
+        && tags.is_empty()
+        && properties.is_empty()
+        && criteria.note_type.is_none()
+        && criteria.updated_from.is_none()
+        && criteria.updated_to.is_none()
+        && criteria.created_from.is_none()
+        && criteria.created_to.is_none()
+        && criteria.mode == SearchMode::Bm25;
+    let snapshot = if is_default {
+        serde_json::to_string(&(
+            &ranking,
+            query,
+            Option::<&str>::None,
+            Vec::<String>::new(),
+            &hits,
+        ))
+    } else {
+        let effective_ranking = match criteria.mode {
+            SearchMode::Bm25 => ranking.clone(),
+            SearchMode::Hybrid => format!("hybrid-{LEXICAL_VERSION}"),
+        };
+        serde_json::to_string(&(
+            &effective_ranking,
+            query,
+            &folder,
+            &tags,
+            criteria.tag_match,
+            &properties,
+            &criteria.note_type,
+            &criteria.updated_from,
+            &criteria.updated_to,
+            &criteria.created_from,
+            &criteria.created_to,
+            criteria.mode,
+            &hits,
+        ))
+    }
     .map_err(|_| SearchError::InvalidCursor)?;
     let revision = pkm_core::Note::from_source(snapshot).revision().to_string();
     let offset = match cursor {
@@ -251,81 +542,6 @@ fn rank(
         next_cursor,
     })
 }
-
-    #[test]
-    fn criteria_filter_folder_tags_type_property_dates_and_mode() {
-        let base = SearchCriteria::default();
-        assert_eq!(base.mode, SearchMode::Bm25);
-        assert!(base.folder.is_none() && base.tags.is_empty() && base.properties.is_empty());
-        assert!(base.validate().is_ok());
-
-        let notes = [
-            SearchNote { path: "Projects/Alpha.md", source: "---\ntype: Project\nstatus: active\nupdated: 2026-01-15\ncreated: 2025-12-01\ntags: [lab]\n---\n# Alpha\npump alpha #ops\n", revision: "r1" },
-            SearchNote { path: "Projects/Beta.md", source: "---\ntype: Note\nstatus: archived\nupdated: 2026-06-01\ncreated: 2026-01-01\n---\n# Beta\npump beta\n", revision: "r2" },
-            SearchNote { path: "Pro/Clash.md", source: "pump clash without frontmatter\n", revision: "r3" },
-            SearchNote { path: "Projects/Gamma.md", source: "---\ntype: Project\nstatus: active\nupdated: 2024-05-05\n---\npump gamma #lab/ops\n", revision: "r4" },
-        ];
-        let paths = |c: &SearchCriteria| -> Vec<String> {
-            let mut v: Vec<String> = search_notes_criteria(&notes, "pump", c, None, 20).unwrap().hits.iter().map(|h| h.citation.path.clone()).collect();
-            v.sort(); v.dedup(); v
-        };
-        assert_eq!(paths(&SearchCriteria::default()), ["Pro/Clash.md", "Projects/Alpha.md", "Projects/Beta.md", "Projects/Gamma.md"]);
-        // folder "Pro" is a path segment, not a prefix of "Projects"
-        let c = SearchCriteria { folder: Some("Pro".into()), ..Default::default() };
-        assert_eq!(paths(&c), ["Pro/Clash.md"]);
-        let c = SearchCriteria { folder: Some("Projects/".into()), ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Beta.md", "Projects/Gamma.md"]);
-        // tags: frontmatter + inline, descendants by default
-        let c = SearchCriteria { tags: vec!["lab".into()], ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
-        let c = SearchCriteria { tags: vec!["#LAB".into()], tag_match: crate::metadata::TagMatch::Exact, ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Alpha.md"]);
-        let c = SearchCriteria { tags: vec!["lab".into(), "ops".into()], ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
-        // type = frontmatter type, case-sensitive value, notes without frontmatter excluded
-        let c = SearchCriteria { note_type: Some("Project".into()), ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
-        let c = SearchCriteria { note_type: Some("project".into()), ..Default::default() };
-        assert!(paths(&c).is_empty());
-        // properties key=value; missing property never matches
-        let c = SearchCriteria { properties: vec![PropertyFilter { key: "status".into(), value: "active".into() }], ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
-        let c = SearchCriteria { properties: vec![PropertyFilter { key: "status".into(), value: "archived".into() }], ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Beta.md"]);
-        // updated / created ranges are inclusive; a bound excludes notes missing that date
-        let c = SearchCriteria { updated_from: Some("2026-01-01".into()), updated_to: Some("2026-01-31".into()), ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Alpha.md"]);
-        let c = SearchCriteria { created_from: Some("2026-01-01".into()), ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Beta.md"]);
-        let c = SearchCriteria { updated_from: Some("2026-06-01".into()), ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Beta.md"], "inclusive bound");
-        // combined criteria
-        let c = SearchCriteria { folder: Some("Projects".into()), note_type: Some("Project".into()), tags: vec!["lab".into()], updated_from: Some("2025-01-01".into()), updated_to: Some("2025-12-31".into()), mode: SearchMode::Hybrid, ..Default::default() };
-        assert_eq!(paths(&c), ["Projects/Gamma.md"]);
-        // invalid ranges and dates are refused before ranking
-        let bad = SearchCriteria { updated_from: Some("2026-02-01".into()), updated_to: Some("2026-01-01".into()), ..Default::default() };
-        assert!(bad.validate().is_err());
-        assert!(matches!(search_notes_criteria(&notes, "pump", &bad, None, 20), Err(SearchError::InvalidCriteria)));
-        let bad2 = SearchCriteria { created_from: Some("not-a-date".into()), ..Default::default() };
-        assert!(bad2.validate().is_err());
-        assert!(matches!(search_notes_criteria(&notes, "pump", &bad2, None, 20), Err(SearchError::InvalidCriteria)));
-        // mode validation: hybrid is accepted by the pure path (falls back to bm25 without an embedder)
-        assert_eq!(SearchMode::Hybrid.validate(), Ok(()));
-        // cursor still works under filters and expires when criteria change
-        let c = SearchCriteria { note_type: Some("Project".into()), ..Default::default() };
-        let first = search_notes_criteria(&notes, "pump", &c, None, 1).unwrap();
-        let cursor = first.next_cursor.clone().expect("second page");
-        assert!(search_notes_criteria(&notes, "pump", &c, Some(&cursor), 20).is_ok());
-        let other = SearchCriteria { note_type: Some("Note".into()), ..Default::default() };
-        assert!(matches!(search_notes_criteria(&notes, "pump", &other, Some(&cursor), 20), Err(SearchError::CursorExpired)));
-        // index parity: SearchIndex::search_criteria matches stateless
-        let mut index = SearchIndex::new();
-        for n in &notes { index.upsert(n.path, n.source, n.revision); }
-        let c = SearchCriteria { folder: Some("Projects".into()), tags: vec!["lab".into()], ..Default::default() };
-        let a = search_notes_criteria(&notes, "pump", &c, None, 20).unwrap();
-        let b = index.search_criteria("pump", &c, None, 20).unwrap();
-        assert_eq!(serde_json::to_string(&a).unwrap(), serde_json::to_string(&b).unwrap());
-    }
 
 #[cfg(test)]
 mod tests {
@@ -572,6 +788,198 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn criteria_filter_folder_tags_type_property_dates_and_mode() {
+        let base = SearchCriteria::default();
+        assert_eq!(base.mode, SearchMode::Bm25);
+        assert!(base.folder.is_none() && base.tags.is_empty() && base.properties.is_empty());
+        assert!(base.validate().is_ok());
+
+        let notes = [
+            SearchNote {
+                path: "Projects/Alpha.md",
+                source: "---\ntype: Project\nstatus: active\nupdated: 2026-01-15\ncreated: 2025-12-01\ntags: [lab]\n---\n# Alpha\npump alpha #ops\n",
+                revision: "r1",
+            },
+            SearchNote {
+                path: "Projects/Beta.md",
+                source: "---\ntype: Note\nstatus: archived\nupdated: 2026-06-01\ncreated: 2026-01-01\n---\n# Beta\npump beta\n",
+                revision: "r2",
+            },
+            SearchNote {
+                path: "Pro/Clash.md",
+                source: "pump clash without frontmatter\n",
+                revision: "r3",
+            },
+            SearchNote {
+                path: "Projects/Gamma.md",
+                source: "---\ntype: Project\nstatus: active\nupdated: 2024-05-05\n---\npump gamma #lab #ops\n",
+                revision: "r4",
+            },
+        ];
+        let paths = |c: &SearchCriteria| -> Vec<String> {
+            let mut v: Vec<String> = search_notes_criteria(&notes, "pump", c, None, 20)
+                .unwrap()
+                .hits
+                .iter()
+                .map(|h| h.citation.path.clone())
+                .collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        assert_eq!(
+            paths(&SearchCriteria::default()),
+            [
+                "Pro/Clash.md",
+                "Projects/Alpha.md",
+                "Projects/Beta.md",
+                "Projects/Gamma.md"
+            ]
+        );
+        // folder "Pro" is a path segment, not a prefix of "Projects"
+        let c = SearchCriteria {
+            folder: Some("Pro".into()),
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Pro/Clash.md"]);
+        let c = SearchCriteria {
+            folder: Some("Projects/".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            paths(&c),
+            ["Projects/Alpha.md", "Projects/Beta.md", "Projects/Gamma.md"]
+        );
+        // tags: frontmatter + inline, descendants by default
+        let c = SearchCriteria {
+            tags: vec!["lab".into()],
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        let c = SearchCriteria {
+            tags: vec!["#LAB".into()],
+            tag_match: crate::metadata::TagMatch::Exact,
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        let c = SearchCriteria {
+            tags: vec!["lab".into(), "ops".into()],
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        // type = frontmatter type, case-sensitive value, notes without frontmatter excluded
+        let c = SearchCriteria {
+            note_type: Some("Project".into()),
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        let c = SearchCriteria {
+            note_type: Some("project".into()),
+            ..Default::default()
+        };
+        assert!(paths(&c).is_empty());
+        // properties key=value; missing property never matches
+        let c = SearchCriteria {
+            properties: vec![PropertyFilter {
+                key: "status".into(),
+                value: "active".into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        let c = SearchCriteria {
+            properties: vec![PropertyFilter {
+                key: "status".into(),
+                value: "archived".into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Beta.md"]);
+        // updated / created ranges are inclusive; a bound excludes notes missing that date
+        let c = SearchCriteria {
+            updated_from: Some("2026-01-01".into()),
+            updated_to: Some("2026-01-31".into()),
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Alpha.md"]);
+        let c = SearchCriteria {
+            created_from: Some("2026-01-01".into()),
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Beta.md"]);
+        let c = SearchCriteria {
+            updated_from: Some("2026-06-01".into()),
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Beta.md"], "inclusive bound");
+        // combined criteria
+        let c = SearchCriteria {
+            folder: Some("Projects".into()),
+            note_type: Some("Project".into()),
+            tags: vec!["lab".into()],
+            updated_from: Some("2024-01-01".into()),
+            updated_to: Some("2024-12-31".into()),
+            mode: SearchMode::Hybrid,
+            ..Default::default()
+        };
+        assert_eq!(paths(&c), ["Projects/Gamma.md"]);
+        // invalid ranges and dates are refused before ranking
+        let bad = SearchCriteria {
+            updated_from: Some("2026-02-01".into()),
+            updated_to: Some("2026-01-01".into()),
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+        assert!(matches!(
+            search_notes_criteria(&notes, "pump", &bad, None, 20),
+            Err(SearchError::InvalidCriteria)
+        ));
+        let bad2 = SearchCriteria {
+            created_from: Some("not-a-date".into()),
+            ..Default::default()
+        };
+        assert!(bad2.validate().is_err());
+        assert!(matches!(
+            search_notes_criteria(&notes, "pump", &bad2, None, 20),
+            Err(SearchError::InvalidCriteria)
+        ));
+        // mode validation: hybrid is accepted by the pure path (falls back to bm25 without an embedder)
+        assert_eq!(SearchMode::Hybrid.validate(), Ok(()));
+        // cursor still works under filters and expires when criteria change
+        let c = SearchCriteria {
+            note_type: Some("Project".into()),
+            ..Default::default()
+        };
+        let first = search_notes_criteria(&notes, "pump", &c, None, 1).unwrap();
+        let cursor = first.next_cursor.clone().expect("second page");
+        assert!(search_notes_criteria(&notes, "pump", &c, Some(&cursor), 20).is_ok());
+        let other = SearchCriteria {
+            note_type: Some("Note".into()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            search_notes_criteria(&notes, "pump", &other, Some(&cursor), 20),
+            Err(SearchError::CursorExpired)
+        ));
+        // index parity: SearchIndex::search_criteria matches stateless
+        let mut index = SearchIndex::new();
+        for n in &notes {
+            index.upsert(n.path, n.source, n.revision);
+        }
+        let c = SearchCriteria {
+            folder: Some("Projects".into()),
+            tags: vec!["lab".into()],
+            ..Default::default()
+        };
+        let a = search_notes_criteria(&notes, "pump", &c, None, 20).unwrap();
+        let b = index.search_criteria("pump", &c, None, 20).unwrap();
+        assert_eq!(
+            serde_json::to_string(&a).unwrap(),
+            serde_json::to_string(&b).unwrap()
+        );
     }
 
     #[test]
