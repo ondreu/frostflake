@@ -657,14 +657,6 @@ fn render_fence(contents: &[String], eol: &str) -> String {
 /// - duplicate: `{"op":"duplicate","units":[BlockId...]}`
 /// - delete: `{"op":"delete","units":[BlockId...]}`
 /// - transform: `{"op":"transform","unit":BlockId,"kind":BlockKindTarget}`
-fn steps_json(steps: &[Step]) -> String {
-    #[derive(Serialize)]
-    struct Answer<'a> {
-        steps: &'a [Step],
-    }
-    serde_json::to_string(&Answer { steps }).unwrap_or_else(|_| error_json(BlockPlanError::Empty))
-}
-
 fn error_json(error: BlockPlanError) -> String {
     format!("{{\"error\":\"{}\"}}", error.as_str())
 }
@@ -705,7 +697,26 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
         Op::Transform { unit, kind } => plan_block_transform(source, unit, *kind),
     };
     match result {
-        Ok(steps) => steps_json(&steps),
+        Ok(steps) => {
+            let mut out = String::from("{\"steps\":[");
+            for (i, step) in steps.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                // Manual field writes: avoids a second serde shape for the
+                // same Step[] transaction.rs already serializes.
+                out.push_str("{\"unitHash\":");
+                out.push_str(&serde_json::to_string(&step.unit_hash).unwrap_or_default());
+                out.push_str(&format!(
+                    ",\"startUtf16\":{},\"endUtf16\":{},\"text\":",
+                    step.start_utf16, step.end_utf16
+                ));
+                out.push_str(&serde_json::to_string(&step.text).unwrap_or_default());
+                out.push('}');
+            }
+            out.push_str("]}");
+            out
+        }
         Err(error) => error_json(error),
     }
 }
