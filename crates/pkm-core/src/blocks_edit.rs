@@ -42,7 +42,7 @@ impl BlockId {
 
 /// What a block becomes. Heading levels are 1..=6.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub enum BlockKindTarget {
     Heading(u8),
     Paragraph,
