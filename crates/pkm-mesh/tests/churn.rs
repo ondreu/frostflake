@@ -478,7 +478,7 @@ fn run_ops(ops: &[Op]) {
 }
 
 proptest::proptest! {
-    #![proptest_config(proptest::config::ProptestConfig::with_cases(48))]
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
 
     #[test]
     fn random_ops_with_aborts_and_crashes_converge_after_settle(
