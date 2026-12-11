@@ -364,15 +364,77 @@ async fn tag_tree(
     vault_task(move || vault.tag_tree(prefix.as_deref())).await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SearchCriteriaInput {
+    folder: Option<String>,
+    tags: Vec<String>,
+    tag_match: Option<String>,
+    note_type: Option<String>,
+    properties: Vec<pkm_vault_fs::PropertyFilter>,
+    updated_from: Option<String>,
+    updated_to: Option<String>,
+    created_from: Option<String>,
+    created_to: Option<String>,
+    mode: Option<String>,
+}
+
+impl Default for SearchCriteriaInput {
+    fn default() -> Self {
+        Self {
+            folder: None,
+            tags: Vec::new(),
+            tag_match: None,
+            note_type: None,
+            properties: Vec::new(),
+            updated_from: None,
+            updated_to: None,
+            created_from: None,
+            created_to: None,
+            mode: None,
+        }
+    }
+}
+
 #[tauri::command]
 async fn search(
     session: tauri::State<'_, Session>,
     query: String,
+    criteria: Option<SearchCriteriaInput>,
     cursor: Option<String>,
 ) -> Result<SearchPage, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    vault_task(move || vault.search(&query, cursor.as_deref(), 5)).await
+    vault_task(move || {
+        let input = criteria.unwrap_or_default();
+        let mode = match input.mode.as_deref() {
+            Some("hybrid") => pkm_vault_fs::SearchMode::Hybrid,
+            _ => {
+                if input.mode.is_none() && vault.ranking().starts_with("hybrid-") {
+                    pkm_vault_fs::SearchMode::Hybrid
+                } else {
+                    pkm_vault_fs::SearchMode::Bm25
+                }
+            }
+        };
+        let criteria = pkm_vault_fs::SearchCriteria {
+            folder: input.folder,
+            tags: input.tags,
+            tag_match: match input.tag_match.as_deref() {
+                Some("exact") => pkm_vault_fs::TagMatch::Exact,
+                _ => pkm_vault_fs::TagMatch::Descendants,
+            },
+            note_type: input.note_type,
+            properties: input.properties,
+            updated_from: input.updated_from,
+            updated_to: input.updated_to,
+            created_from: input.created_from,
+            created_to: input.created_to,
+            mode,
+        };
+        vault.search_criteria(&query, &criteria, cursor.as_deref(), 5)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1880,6 +1942,18 @@ fn plan_canvas_changes(source: String, request: String) -> String {
     pkm_core::canvas::canvas_changes_json(&source, &request)
 }
 
+/// The mermaid diagrams of a note as JSON (see `pkm_mermaid::model_json`).
+#[tauri::command]
+fn mermaid_model(source: String, request: String) -> String {
+    pkm_mermaid::model_json(&source, &request)
+}
+
+/// Plans one mermaid edit (see `pkm_mermaid::edit_note_json`).
+#[tauri::command]
+fn plan_mermaid_edit(source: String, request: String) -> String {
+    pkm_mermaid::edit_note_json(&source, &request)
+}
+
 /// Reads an Excalidraw drawing from its path and the text `read_note` returned:
 /// `{"kind", "compressed", "scene"}`, or `{"error", "message"}` (see
 /// `pkm_excalidraw::host::read_json`).
@@ -2372,6 +2446,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         recalculate_table,
         plan_canvas_edit,
         plan_canvas_changes,
+        mermaid_model,
+        plan_mermaid_edit,
         read_drawing,
         plan_drawing_save,
         create_drawing,

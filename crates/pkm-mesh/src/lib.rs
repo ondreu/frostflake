@@ -53,6 +53,15 @@ pub const MERGE_ALGORITHM: u16 = 6;
 pub struct Hash([u8; 32]);
 
 impl Hash {
+    /// Builds a hash from raw bytes (tests, wire decoding).
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     pub fn hex(&self) -> String {
         self.0.iter().map(|byte| format!("{byte:02x}")).collect()
     }

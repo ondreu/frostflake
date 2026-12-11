@@ -45,6 +45,20 @@ export type Capabilities = { write: boolean; batch: boolean; recover: boolean; s
 export type SearchHit = { path: string; title: string; excerpt: string };
 export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
 
+/** Full search criteria, the same on desktop, web, server and MCP. */
+export type SearchCriteria = {
+  folder?: string | null;
+  tags?: string[];
+  tagMatch?: "descendants" | "exact";
+  noteType?: string | null;
+  properties?: { key: string; value: string }[];
+  updatedFrom?: string | null;
+  updatedTo?: string | null;
+  createdFrom?: string | null;
+  createdTo?: string | null;
+  mode?: "bm25" | "hybrid";
+};
+
 /** A daily note: its vault path, and whether this call created it. */
 export type DailyNote = { path: string; created: boolean };
 /** One daily note of a page: the day it stands for and its vault path. */
@@ -373,7 +387,7 @@ export interface NoteHost {
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
   listPaths(): Promise<string[]>;
   /** Full-text search, by note title and body, like the desktop's search panel. */
-  search(query: string, cursor?: string | null): Promise<SearchPage>;
+  search(query: string, criteria?: SearchCriteria | null, cursor?: string | null): Promise<SearchPage>;
   /**
    * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
    * daily-notes settings when it does not exist, as one write through the
@@ -483,6 +497,10 @@ export interface NoteHost {
    * nothing.
    */
   planCanvasChanges(source: string, changes: CanvasChange[]): Promise<Patch | null>;
+  /** The mermaid diagrams of `source` as typed models. Optional: a host without them leaves it out. */
+  mermaidModel?(source: string, index?: number): Promise<MermaidModelResult>;
+  /** Patches (note coordinates) for one mermaid edit; the caller writes them at the note revision. Optional like mermaidModel. Throws {message}. */
+  planMermaidEdit?(source: string, index: number, operations: MermaidOperation[]): Promise<{ changed: boolean; patches: Patch[] }>;
   /**
    * Where a wikilink in the note at `source` leads, as Obsidian resolves it
    * (by name, preferring the note's folder, then the shortest path), or null
@@ -554,6 +572,70 @@ export type ConflictComparison = {
 
 /** Where a link leads: a vault path and, optionally, a heading or block in it. */
 export type LinkTarget = { path: string; heading?: string; block?: string };
+
+/** One mermaid fence as the shared core reports it (see docs/mermaid-editor.md). */
+export type MermaidFence = {
+  index: number;
+  language: string;
+  kind: "flowchart" | "sequence" | "other" | "unknown";
+  body_start_byte: number;
+  body_end_byte: number;
+  model: MermaidModel;
+};
+
+/** The typed model of one diagram; flowchart and sequence fields are present per kind. */
+export type MermaidModel = {
+  kind: string;
+  direction?: string | null;
+  nodes?: { id: string; label: string | null; shape: string; line: number; subgraph: string | null }[];
+  edges?: { from: string; to: string; label: string | null; arrow: string; line: number; index: number; segment: number }[];
+  subgraphs?: { id: string; label: string | null; line: number; parent: string | null; direction: string | null }[];
+  class_defs?: { name: string; line: number }[];
+  styles?: { line: number; text: string }[];
+  link_styles?: { line: number; text: string }[];
+  participants?: { id: string; alias: string | null; kind: string; line: number; implicit?: boolean }[];
+  messages?: { from: string; to: string; arrow: string; text: string; line: number; index: number; activate: boolean; deactivate: boolean }[];
+  notes?: { position: string; participants: string[]; text: string; line: number; index: number }[];
+  activations?: { participant: string; line: number; kind: string }[];
+  blocks?: { kind: string; label: string; line: number; index: number }[];
+};
+
+/** The result of reading a note's mermaid diagrams. */
+export type MermaidModelResult = { fences: MermaidFence[] };
+
+/** One operation of a mermaid edit, applied in order (see docs/mermaid-editor.md). */
+export type MermaidOperation =
+  | { op: "add_node"; id?: string; label: string; shape?: string; subgraph?: string }
+  | { op: "rename_node"; id: string; new_id: string }
+  | { op: "relabel_node"; id: string; label: string }
+  | { op: "reshape_node"; id: string; shape: string }
+  | { op: "delete_node"; id: string }
+  | { op: "add_edge"; from: string; to: string; label?: string; arrow?: string }
+  | { op: "relabel_edge"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "retype_edge"; from?: string; to?: string; index?: number; arrow: string }
+  | { op: "delete_edge"; from?: string; to?: string; index?: number }
+  | { op: "set_direction"; direction: string; subgraph?: string }
+  | { op: "add_to_subgraph"; id: string; subgraph: string }
+  | { op: "remove_from_subgraph"; id: string }
+  | { op: "create_subgraph"; id?: string; label: string; parent?: string }
+  | { op: "delete_subgraph"; id: string }
+  | { op: "add_participant"; id?: string; alias?: string }
+  | { op: "add_actor"; id?: string; alias?: string }
+  | { op: "rename_participant"; id: string; alias?: string; new_id?: string }
+  | { op: "reorder_participant"; id: string; to_index: number }
+  | { op: "delete_participant"; id: string }
+  | { op: "add_message"; from: string; to: string; arrow?: string; text?: string }
+  | { op: "edit_message"; index: number; text?: string; arrow?: string; from?: string; to?: string }
+  | { op: "delete_message"; index: number }
+  | { op: "move_message"; index: number; to_index: number }
+  | { op: "add_note"; position: string; participant?: string; participants?: string[]; text: string }
+  | { op: "edit_note"; index: number; text: string }
+  | { op: "delete_note"; index: number }
+  | { op: "add_activation"; participant: string }
+  | { op: "delete_activation"; participant: string }
+  | { op: "add_block"; kind: string; label?: string; after_index?: number }
+  | { op: "edit_block"; index: number; label?: string }
+  | { op: "delete_block"; index: number };
 
 /** A canvas color: a preset "1" to "6" or a hex color like "#FF0000". */
 export type CanvasColor = string;

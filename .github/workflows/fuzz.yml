@@ -1,0 +1,45 @@
+name: fuzz
+
+# Short libFuzzer runs over the untrusted parsers (fuzz/). Nightly
+# schedule plus manual dispatch only -- never on push or PR, so the
+# check gate stays fast. Each target runs at most 120 seconds.
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [sync_envelope, sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz@0.13.2
+      - name: Seed corpus exists
+        run: ls fuzz/corpus/${{ matrix.target }}/
+      - name: Fuzz ${{ matrix.target }} for 120 seconds
+        working-directory: fuzz
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=120 -timeout=25
+      - name: Upload crashes
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore

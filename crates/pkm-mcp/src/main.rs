@@ -11,7 +11,8 @@ use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
     DenseState, FileAuditLog, FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange,
-    ObjectCreate, TaskQuery, TaskStateFilter, Vault, VaultError,
+    ObjectCreate, PropertyFilter, SearchCriteria, SearchMode, TaskQuery, TaskStateFilter, Vault,
+    VaultError,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -91,6 +92,29 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for Raw<T> {
 struct ReadDrawing {
     /// Vault path of a drawing: `Name.excalidraw.md` (or a plain `.excalidraw` file).
     path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReadMermaid {
+    /// Path to a Markdown note relative to the vault root.
+    path: String,
+    /// Which mermaid fence to read (from 0); omitted reads the first.
+    index: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditMermaid {
+    /// Path to a Markdown note relative to the vault root.
+    path: String,
+    /// The revision from read_note or read_mermaid. A stale revision returns conflict.
+    expected_revision: String,
+    /// Which mermaid fence to edit (from 0); omitted edits the first.
+    index: Option<usize>,
+    /// Operations applied in order, all or nothing; later ones see earlier ones.
+    #[schemars(with = "Vec<pkm_mermaid::Operation>")]
+    operations: Raw<Vec<pkm_mermaid::Operation>>,
+    /// Why you change the diagram, recorded in the audit log: one line of at most 200 characters.
+    reason: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -620,6 +644,19 @@ fn tag_match(input: Option<TagMatchInput>) -> TagMatch {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum SearchModeInput {
+    Bm25,
+    Hybrid,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PropertyFilterInput {
+    key: String,
+    value: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Search {
     query: String,
     /// Optional vault-relative folder; only notes under it are ranked.
@@ -632,6 +669,21 @@ struct Search {
     /// filter (`project` matches `project/alpha`, never `projects`); "exact"
     /// matches the name only.
     tag_match: Option<TagMatchInput>,
+    /// Only notes whose frontmatter `type` equals this value are ranked.
+    note_type: Option<String>,
+    /// Frontmatter key=value requirements; every one must match.
+    properties: Option<Vec<PropertyFilterInput>>,
+    /// Inclusive updated_from/updated_to and created_from/created_to
+    /// (YYYY-MM-DD) filter on the frontmatter updated/created dates;
+    /// notes missing the bounded date are excluded.
+    updated_from: Option<String>,
+    updated_to: Option<String>,
+    created_from: Option<String>,
+    created_to: Option<String>,
+    /// Ranking mode: "bm25" (default) or "hybrid". Hybrid uses the local
+    /// embedding model when one is loaded and BM25 otherwise; there is no
+    /// semantic-only mode. The default follows PKM_SEARCH as before.
+    mode: Option<SearchModeInput>,
     /// next_cursor from the previous page of the same query.
     cursor: Option<String>,
     /// Hits per page, 1-20 (default 5).
@@ -980,6 +1032,7 @@ impl Server {
             tool_router.remove_route("set_cell");
             tool_router.remove_route("edit_canvas_card");
             tool_router.remove_route("change_canvas");
+            tool_router.remove_route("edit_mermaid");
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
@@ -1160,7 +1213,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Search current Markdown passages (one line each) by meaning and by words, ignoring case and diacritics. Each hit has a citation bound to the note revision, the note title, heading path, note_updated date, and note_archived flag; `ranking` names the ranking used. Pass next_cursor to continue; a changed result set or ranking expires the cursor. When cited passages give different values for the same fact, cite both and say that they conflict; prefer a non-archived note over an archived one, then the newer note_updated; if the dates are equal or missing, report the conflict without choosing. If no hit supports an answer, say the vault has insufficient source material.",
+        description = "Search current Markdown passages (one line each) by meaning and by words, ignoring case and diacritics. Optional filters folder/tags/tag_match/note_type/properties/updated_from/updated_to/created_from/created_to/mode (bm25|hybrid) restrict notes before ranking. Each hit has a citation bound to the note revision, the note title, heading path, note_updated date, and note_archived flag; `ranking` names the ranking used. Pass next_cursor to continue; a changed result set or ranking expires the cursor. When cited passages give different values for the same fact, cite both and say that they conflict; prefer a non-archived note over an archived one, then the newer note_updated; if the dates are equal or missing, report the conflict without choosing. If no hit supports an answer, say the vault has insufficient source material.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn search(
@@ -1169,13 +1222,40 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            let tags = input.tags.unwrap_or_default();
-            let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-            vault.search_filtered(
+            let mode = match input.mode {
+                Some(SearchModeInput::Bm25) => SearchMode::Bm25,
+                Some(SearchModeInput::Hybrid) => SearchMode::Hybrid,
+                None => {
+                    if vault.ranking().starts_with("hybrid-") {
+                        SearchMode::Hybrid
+                    } else {
+                        SearchMode::Bm25
+                    }
+                }
+            };
+            let criteria = SearchCriteria {
+                folder: input.folder,
+                tags: input.tags.unwrap_or_default(),
+                tag_match: tag_match(input.tag_match),
+                note_type: input.note_type,
+                properties: input
+                    .properties
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| PropertyFilter {
+                        key: p.key,
+                        value: p.value,
+                    })
+                    .collect(),
+                updated_from: input.updated_from,
+                updated_to: input.updated_to,
+                created_from: input.created_from,
+                created_to: input.created_to,
+                mode,
+            };
+            vault.search_criteria(
                 &input.query,
-                input.folder.as_deref(),
-                &tags,
-                tag_match(input.tag_match),
+                &criteria,
                 input.cursor.as_deref(),
                 input.limit.unwrap_or(5),
             )
@@ -1971,6 +2051,65 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Vault edit task failed", None))?;
         self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Read one mermaid diagram of a note as a typed model: for a flowchart its nodes (id, label, shape, subgraph), edges (from, to, label, arrow), subgraphs, direction, classDefs and styles; for a sequence diagram its participants and actors, messages, notes, activations and blocks. The index counts mermaid fences only, from 0 (default 0). Lines the core does not type (comments, directives, unsupported syntax, other diagram kinds) are kept verbatim and never edited. Returns the note revision for edit_mermaid. Errors: diagram_not_found, not_found.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_mermaid(
+        &self,
+        Parameters(input): Parameters<ReadMermaid>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            read_mermaid_value(&vault, &input.path, input.index)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Mermaid read task failed", None))?;
+        mermaid_tool_result(result)
+    }
+
+    #[tool(
+        description = "Edit one mermaid diagram of a note with operations applied in order, all or nothing, as minimal byte patches inside that fence; every other byte of the note stays. Flowchart: add_node (label, optional id/shape/subgraph; ids are generated n1, n2, ... when omitted), rename_node, relabel_node, reshape_node, delete_node (removes its edges), add_edge/relabel_edge/retype_edge/delete_edge (by from/to or by index), set_direction (optional subgraph), add_to_subgraph/remove_from_subgraph, create_subgraph/delete_subgraph. Sequence: add_participant/add_actor (generated P1, P2, ...), rename_participant (alias and/or new_id), reorder_participant, delete_participant (with its messages), add_message/edit_message/delete_message/move_message (by index), add_note/edit_note/delete_note, add_activation/delete_activation, add_block/edit_block/delete_block. Read with read_mermaid first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, diagram_not_found) nothing is written. Returns path, revision, changed (false when nothing differs), index, and the patches. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_mermaid(
+        &self,
+        Parameters(input): Parameters<EditMermaid>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let EditMermaid {
+            path,
+            expected_revision,
+            index,
+            operations,
+            reason,
+        } = input;
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            edit_mermaid_value(
+                &vault,
+                &path,
+                &expected_revision,
+                index.unwrap_or(0),
+                &operations.value,
+                reason.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Mermaid edit task failed", None))?;
+        let result = mermaid_tool_result(result);
+        self.written(result)
     }
 
     #[tool(
@@ -3413,6 +3552,126 @@ fn edit_patches(edit: &EditNote) -> Result<Vec<pkm_core::transaction::Patch>, St
         }
         _ => Err("Give either patches, or start_byte, end_byte and replacement.".to_owned()),
     }
+}
+
+fn mermaid_tool_result(
+    result: Result<serde_json::Value, MermaidFailure>,
+) -> Result<CallToolResult, ErrorData> {
+    match result {
+        Ok(value) => Ok(CallToolResult::structured(value)),
+        Err(MermaidFailure::Error(value)) => Ok(CallToolResult::structured_error(value)),
+        Err(MermaidFailure::Vault(error)) => vault_result(Err::<serde_json::Value, _>(error)),
+    }
+}
+
+enum MermaidFailure {
+    Error(serde_json::Value),
+    Vault(VaultError),
+}
+
+impl From<VaultError> for MermaidFailure {
+    fn from(error: VaultError) -> Self {
+        Self::Vault(error)
+    }
+}
+
+impl From<pkm_mermaid::EditError> for MermaidFailure {
+    fn from(error: pkm_mermaid::EditError) -> Self {
+        Self::Error(json!({"error": error.code, "message": error.message}))
+    }
+}
+
+type MermaidResult = Result<serde_json::Value, MermaidFailure>;
+
+fn read_mermaid_value(vault: &Vault, path: &str, index: Option<usize>) -> MermaidResult {
+    let note = vault.read_note(path).map_err(MermaidFailure::from)?;
+    let wanted = index.unwrap_or(0);
+    let fences = pkm_mermaid::find_fences(note.source());
+    let Some(fence) = fences.iter().find(|fence| fence.index == wanted) else {
+        return Err(MermaidFailure::Error(json!({
+            "error": "diagram_not_found",
+            "message": format!("the note has no mermaid fence at index {wanted}"),
+        })));
+    };
+    Ok(json!({
+        "path": path,
+        "revision": note.revision().to_string(),
+        "index": fence.index,
+        "kind": fence.diagram.kind().as_str(),
+        "body_start_byte": fence.body_start,
+        "body_end_byte": fence.body_end,
+        "model": fence.diagram.to_json(),
+    }))
+}
+
+fn edit_mermaid_value(
+    vault: &Arc<Vault>,
+    path: &str,
+    expected_revision: &str,
+    index: usize,
+    operations: &[pkm_mermaid::Operation],
+    reason: Option<&str>,
+) -> MermaidResult {
+    let expected: Revision = expected_revision
+        .parse()
+        .map_err(|_| MermaidFailure::Error(json!({"error": "invalid_revision"})))?;
+    let note = vault.read_note(path).map_err(MermaidFailure::from)?;
+    if note.revision() != expected {
+        return Err(MermaidFailure::Error(json!({
+            "error": "conflict",
+            "current_revision": note.revision().to_string(),
+        })));
+    }
+    let fences = pkm_mermaid::find_fences(note.source());
+    let Some(fence) = fences.iter().find(|fence| fence.index == index) else {
+        return Err(MermaidFailure::Error(json!({
+            "error": "diagram_not_found",
+            "message": format!("the note has no mermaid fence at index {index}"),
+        })));
+    };
+    let body = &note.source()[fence.body_start..fence.body_end];
+    let patches = pkm_mermaid::plan_edits(body, operations).map_err(MermaidFailure::from)?;
+    if patches.is_empty() {
+        return Ok(json!({
+            "path": path,
+            "revision": note.revision().to_string(),
+            "changed": false,
+            "index": index,
+            "patches": [],
+        }));
+    }
+    let shifted: Vec<pkm_core::transaction::Patch> = patches
+        .iter()
+        .map(|patch| pkm_core::transaction::Patch {
+            start_byte: fence.body_start + patch.start_byte,
+            end_byte: fence.body_start + patch.end_byte,
+            replacement: patch.replacement.clone(),
+        })
+        .collect();
+    let receipt = vault
+        .edit_mermaid(path, expected, index, operations, reason)
+        .map_err(MermaidFailure::from)?;
+    let patch_json: Vec<serde_json::Value> = shifted
+        .iter()
+        .map(|patch| {
+            json!({
+                "start_byte": patch.start_byte,
+                "end_byte": patch.end_byte,
+                "replacement": patch.replacement,
+            })
+        })
+        .collect();
+    let mut value = json!({
+        "path": path,
+        "revision": receipt.revision,
+        "changed": receipt.changed,
+        "index": index,
+        "patches": patch_json,
+    });
+    if let Some(status) = index_after_write(vault, vec![path.to_owned()]) {
+        value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+    }
+    Ok(value)
 }
 
 fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolResult, ErrorData> {
@@ -5747,6 +6006,89 @@ mod tests {
 
     fn drawing_edit(value: serde_json::Value) -> Parameters<EditDrawing> {
         Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn mermaid_edit_req(value: serde_json::Value) -> Parameters<EditMermaid> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn mermaid_read_req(path: &str, index: Option<usize>) -> Parameters<ReadMermaid> {
+        Parameters(ReadMermaid {
+            path: path.to_owned(),
+            index,
+        })
+    }
+
+    const MERMAID_NOTE: &str = "# Doc\n\n```mermaid\nflowchart TD\n    A[One] --> B[Two]\n```\n\n```mermaid\nsequenceDiagram\n    A->>B: hi\n```\n";
+
+    #[tokio::test]
+    async fn read_and_edit_mermaid_round_trip() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(&root.path().join("Note.md"), MERMAID_NOTE);
+        let server = server(root.path(), true);
+        let read = server
+            .read_mermaid(mermaid_read_req("Note.md", Some(0)))
+            .await
+            .unwrap();
+        assert_ne!(read.is_error, Some(true), "{read:?}");
+        let read = read.structured_content.unwrap();
+        assert_eq!(read["kind"], "flowchart");
+        assert_eq!(read["model"]["nodes"].as_array().unwrap().len(), 2);
+        let revision = read["revision"].as_str().unwrap().to_owned();
+
+        let edited = server
+            .edit_mermaid(mermaid_edit_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "index": 0,
+                "operations": [{"op": "relabel_node", "id": "A", "label": "Uno"}],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(edited.is_error, Some(true), "{edited:?}");
+        let edited = edited.structured_content.unwrap();
+        assert_eq!(edited["changed"], true);
+        let after = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        assert!(after.contains("A[Uno]"), "{after}");
+        assert!(
+            after.contains("sequenceDiagram\n    A->>B: hi"),
+            "second fence changed:\n{after}"
+        );
+
+        let stale = server
+            .edit_mermaid(mermaid_edit_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "index": 0,
+                "operations": [{"op": "relabel_node", "id": "A", "label": "Dos"}],
+            })))
+            .await
+            .unwrap();
+        assert_eq!(stale.is_error, Some(true));
+        assert_eq!(stale.structured_content.unwrap()["error"], "conflict");
+    }
+
+    #[tokio::test]
+    async fn edit_mermaid_is_absent_without_write() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(&root.path().join("Note.md"), MERMAID_NOTE);
+        let readonly = server(root.path(), false);
+        assert!(!readonly.tool_router.has_route("edit_mermaid"));
+        assert!(readonly.tool_router.has_route("read_mermaid"));
+        let read = readonly
+            .read_mermaid(mermaid_read_req("Note.md", Some(1)))
+            .await
+            .unwrap();
+        assert_eq!(read.structured_content.unwrap()["kind"], "sequence");
+        let missing = readonly
+            .read_mermaid(mermaid_read_req("Note.md", Some(9)))
+            .await
+            .unwrap();
+        assert_eq!(missing.is_error, Some(true));
+        assert_eq!(
+            missing.structured_content.unwrap()["error"],
+            "diagram_not_found"
+        );
     }
 
     fn drawing_read(path: &str) -> Parameters<ReadDrawing> {

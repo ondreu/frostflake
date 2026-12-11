@@ -126,6 +126,12 @@ const noCore: Core = {
   planCanvasChanges() {
     throw new Error("the sync worker does not edit notes");
   },
+  mermaidModel() {
+    throw new Error("the sync worker does not read diagrams");
+  },
+  planMermaidEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
   drawingRead() {
     throw new Error("the sync worker does not read drawings");
   },

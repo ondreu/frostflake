@@ -43,7 +43,7 @@ Last updated: December 10, 2026.
 | Web embeds (`<iframe>`, YouTube and X in notes, canvas link cards) and remote content setting | `packages/ui` (`web-embed*.ts(x)`), desktop and web hosts | Testing | Sandboxed cross-origin frame, Open in browser bar, remote images and embeds load by default with a setting (off by default in web server mode) ([design](docs/web-embeds.md)) |
 | Markdown table grid editing | `crates/pkm-core/src/table.rs`, hosts in desktop/web/MCP | Testing | Structural edits (insert/delete/move row or column, stable numeric-aware sort, set cell) as byte patches via `plan_table_edit`/`planTableEdit`/`edit_table`; no grid UI yet |
 | Table formulas (engine, recalculation as patches) | `crates/pkm-formula`, `crates/pkm-core/src/table_recalc.rs` | Testing | Desktop, WASM, and MCP bindings, reachable from the UI hosts as `recalculateTable`; no formula UI yet ([design](docs/table-formulas.md)) |
-| Visual Mermaid editor | | Not started | Mermaid renders today |
+| Visual Mermaid editor | `crates/pkm-mermaid`, `crates/pkm-vault-fs`, `crates/pkm-web`, `crates/pkm-mcp`, desktop commands, `apps/web/src/core.ts`, `packages/ui/src/host.ts` (types) | In progress (core) | Lossless flowchart + sequence core: typed model per fence, edits as byte patches through the revision-checked write, MCP `read_mermaid`/`edit_mermaid`, WASM in a separate lazily loaded module (`pkm_mermaid.wasm`, 103 KB Brotli); other diagram kinds round-trip unchanged; visual editor UI not yet ([design](docs/mermaid-editor.md)) |
 
 ### Apps
 
@@ -79,7 +79,10 @@ Sync is end-to-end encrypted: notes are encrypted on your devices before they re
 `scripts/check.sh` runs formatting, Clippy, all tests, WASM and lock-file
 checks, and the integration harnesses; CI runs it on every push to `main`.
 Desktop window tests: `scripts/desktop_checks.sh`. Web browser tests:
-`scripts/web_checks.sh`.
+`scripts/web_checks.sh`. Supply-chain, known-answer, property and fuzz checks for the
+crypto code are listed in [docs/crypto.md](docs/crypto.md#automated-checks):
+cargo-deny runs in CI on both lockfiles, and the parsers that take
+untrusted bytes have fuzz targets that run nightly in CI.
 
 ## Licence
 

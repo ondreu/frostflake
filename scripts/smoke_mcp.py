@@ -119,7 +119,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
-            "list_object_types", "read_drawing", "detect_conventions", "list_comments",
+            "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
@@ -287,8 +287,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
-                    "list_object_types", "read_drawing", "detect_conventions", "list_comments",
-                    "add_comment", "edit_comment", "remove_comment", "similar_pairs"}
+                    "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
+                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task"})
@@ -612,6 +612,17 @@ async def batch_smoke(command, root, *, recovery=False):
         assert daily.read_bytes() == header + body[3:], daily.read_bytes()
         found = (await client.tool("search", {"query": "review", "tags": ["review"]}))["structuredContent"]
         assert {hit["citation"]["path"] for hit in found["hits"]} == {daily.name}, found
+        # T4 criteria over MCP: type/property/date/mode restrict before ranking.
+        prop_hit = (await client.tool("search", {"query": "review", "properties": [{"key": "reviewed", "value": "true"}]}))["structuredContent"]
+        assert {hit["citation"]["path"] for hit in prop_hit["hits"]} == {daily.name}, prop_hit
+        prop_miss = (await client.tool("search", {"query": "review", "properties": [{"key": "reviewed", "value": "false"}]}))["structuredContent"]
+        assert prop_miss["hits"] == [], prop_miss
+        type_miss = (await client.tool("search", {"query": "review", "note_type": "Project"}))["structuredContent"]
+        assert type_miss["hits"] == [], type_miss
+        bad_range = await client.tool("search", {"query": "review", "updated_from": "2026-02-01", "updated_to": "2026-01-01"})
+        assert bad_range["isError"] is True and "invalid_search_criteria" in json.dumps(bad_range), bad_range
+        bm25_only = (await client.tool("search", {"query": "review", "mode": "bm25"}))["structuredContent"]
+        assert bm25_only["ranking"].startswith("bm25-"), bm25_only
         assert (await client.tool("apply_batch", meta))["structuredContent"] == tagged
 
     # Tag rename: the dry run lists three updates (frontmatter and two inline tags),

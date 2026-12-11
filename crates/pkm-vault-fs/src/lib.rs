@@ -35,6 +35,7 @@ mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
 mod listing;
+mod mermaids;
 mod moves;
 mod note_info;
 mod objects;
@@ -77,6 +78,7 @@ pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use durable::SYNC_POINTS;
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
+pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};
@@ -92,7 +94,8 @@ pub use recovery_report::{
     RecoveryVersion,
 };
 pub use search::{
-    Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
+    Citation, CitationResult, DenseState, IndexStatus, PropertyFilter, SearchCriteria, SearchHit,
+    SearchMode, SearchPage, WarmedIndex,
 };
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
@@ -143,6 +146,7 @@ pub enum VaultError {
     NotRegularFile,
     InvalidCursor,
     CursorExpired,
+    InvalidSearchCriteria,
     BatchUnavailable,
     InvalidBatch,
     BatchIdReused,
@@ -198,6 +202,8 @@ pub enum VaultError {
     InvalidSheet(String),
     /// A canvas card edit that cannot be planned.
     Canvas(pkm_core::canvas::CanvasError),
+    /// A mermaid edit that cannot be planned.
+    Mermaid(pkm_mermaid::EditError),
     /// A comment edit the shared core refused (its range, target, or text).
     Comment(pkm_core::comments::CommentError),
     /// An attachment larger than the caller's limit (`size` is the file's
@@ -230,6 +236,9 @@ impl fmt::Display for VaultError {
             Self::InvalidCursor => formatter.write_str("invalid search cursor"),
             Self::CursorExpired => {
                 formatter.write_str("search results changed; start a new search")
+            }
+            Self::InvalidSearchCriteria => {
+                formatter.write_str("invalid search criteria (check the date range)")
             }
             Self::BatchUnavailable => {
                 formatter.write_str("configure PKM_BATCH_STATE outside the vault")
@@ -278,6 +287,7 @@ impl fmt::Display for VaultError {
                 Ok(())
             }
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
+            Self::Mermaid(error) => formatter.write_str(&error.message),
             Self::Comment(error) => fmt::Display::fmt(error, formatter),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
             Self::Daily(error) => fmt::Display::fmt(error, formatter),
@@ -339,6 +349,7 @@ impl VaultError {
             Self::NotRegularFile => "not_regular_file",
             Self::InvalidCursor => "invalid_cursor",
             Self::CursorExpired => "cursor_expired",
+            Self::InvalidSearchCriteria => "invalid_search_criteria",
             Self::BatchUnavailable => "batch_unavailable",
             Self::InvalidBatch => "invalid_batch",
             Self::BatchIdReused => "idempotency_key_reuse",
@@ -366,6 +377,7 @@ impl VaultError {
             Self::TooLarge { .. } => "too_large",
             Self::NotText => "not_text",
             Self::Canvas(error) => error.code(),
+            Self::Mermaid(error) => error.code,
             Self::Comment(error) => error.code(),
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
