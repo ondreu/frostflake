@@ -185,6 +185,137 @@ Internet path: the same session messages over one iroh QUIC stream. The binding 
 - The tag is unkeyed. Anyone who knows the vault id (the create op id, which a former member knows) can compute it (`docs/p2p.md:331-334` says the same).
 - Hearing a tag only yields an address. The session still checks keys and membership.
 
+### 4.9 Device-signed key chain (server path, issue 1)
+
+Status: design written before implementation (branch `iris/crypto-keychain`); §7 item 1
+moves to FIXED only with the implementation and its malicious-server tests.
+
+**Problem (issue 1).** Epoch wraps are anonymous ephemeral-static boxes (`wrapping.rs:63-100`),
+device wrapping public keys are fetched from the server (`rotation.rs` `wraps()`), and the
+server checks a publish only against its own active-device list (`store.rs` `publish_epoch_inner`).
+A malicious server can therefore register its own wrapping key for a fake device, or publish a
+fresh epoch wrapping a key it chose to every real public key, and every honest client accepts.
+
+**Signing keys.** There is no existing server-path Ed25519 identity to reuse: the mesh
+`DeviceKey` (`device.key`, `pkm-mesh-native`) exists only on mesh devices and storage, and a
+server-only device (desktop server setup, web, `pkm-mcp --sync`, `pkm-sync-client`) has none.
+Every server-path device therefore gets a new long-term Ed25519 signing key
+(`DeviceSigningKey` in `pkm-sync-keys`, 32 random bytes, stored like `wrapping.key` in the
+private state folder, hex, 0600; on the web beside the wrapping secret in the wrapped secret
+store; a web session's is memory-only for its lease). The vault also has an **owner signing
+key** derived from the recovery kit seed (new HMAC label `pkm-sync owner signing key 1` in
+`pkm-pairing/src/keys.rs`, exposed as `RecoveryKit::owner_signing_secret`), whose public half
+is stored on the server vault row. The owner key is never stored on a device long-term; it is
+derived only when a restore or a root-signed change needs it, exactly like the mesh root key
+(§4.6). Ed25519 verification is strict (`verify_strict`, §7 item 9) everywhere below.
+
+**The chain.** Membership is a small signed op log, served by the server but verified by
+clients; the server is storage only. Wire type `ChainOp { change, parents, signer, signature }`
+in `pkm-sync` (`chain` module: payloads, verification, replay). `signer` is 64 lowercase hex
+(Ed25519 public key), `signature` is base64 of 64 bytes, keys in payloads are raw bytes
+decoded from hex, device ids are the 16-byte ids, and `op_id = SHA-256(payload || signature)`
+as 64 hex. Signed payload: `"pkm-sync key chain 1\0" || u64be(parent count) || parents(32 each)
+|| tag || fields || signer(32)`, tags `Create=0`, `Add=1`, `Remove=2`:
+- `Create { root(32), device(16), signing(32), wrapping(32) }` — parents empty, signer is the
+  root (owner) key. Exactly one per vault; a second is invalid.
+- `Add { device(16), signing(32), wrapping(32) }` — admits a device with both its keys.
+- `Remove { device(16) }` — ends a device's membership.
+
+Replay mirrors the mesh roster rules of §4.6 (the mesh `evaluate` semantics): an op counts
+when its signer is the root or was a member in its causal past (transitive parents); a removal
+wins over a concurrent addition of the same device it did not causally follow; an addition
+signed by a device concurrently removed does not count, iterated to a fixed point. The root
+is always a member pseudo-signer and is not removable. A replayed set with an unknown parent,
+a bad signature, a second `Create`, or a `Create` whose signer is not the root it names is
+refused whole — clients never take partial trust from a broken chain. The result is the
+member map `device -> (signing public, wrapping public)`.
+
+**Pinning (where trust enters).** A client never adopts a member set from the server alone.
+The set is *pinned* locally (`PinnedTrust`: root public key, op ids seen, members, last epoch
+head) and only evolves by verified ops:
+- **First device.** The claim derives the owner key from the kit, chooses signing/wrapping
+  keys and its device id, signs the `Create` op, and sends root public, all three public
+  keys, the device id and the op with `POST /v1/setup`. The server verifies the op and stores
+  it atomically with the vault and first device. The device pins root = derived owner public.
+- **Pairing a second device.** The joiner generates its device id (16 random bytes), signing
+  key and wrapping key, and announces all three publics plus the device id in the
+  SPAKE2-confirm body (after the existing wrapping/name/session lines). The member — which
+  already holds a pinned set — signs `Add { joiner device, joiner signing, joiner wrapping }`
+  (parents = its chain tips) and sends it in the approve request; the server verifies it
+  against the approving device's pinned signing key and appends it. The member seals the
+  **root public key** in the PAKE envelope (`PairingSecrets.root_signing_public`); the joiner
+  pins that root, fetches the chain, and replays it, refusing unless the `Create` signer
+  equals the pinned root. The SPAKE2 code is what authenticates this transfer: the user
+  approves a named member device on screen, so the member presenting the root is the trust
+  anchor for the joiner, and the server (which relays the envelope but cannot open it) cannot
+  substitute another root. The joiner's own `Add` must appear in the fetched chain or the
+  joiner is not a member and refuses epochs (fail closed; a withholding server only denies
+  service).
+- **Web sessions** are not members: no `Add` op, no signing rights, cannot publish epochs
+  (the server already refuses sessions there). They verify epochs like a device, seeded from
+  the envelope root and the fetched chain for their lease.
+- **Restore from the recovery kit.** The kit derives the owner key; a restored device seeds
+  its pin with that root public, fetches and replays the chain (genesis signer must match),
+  and re-establishes trust without any member device. Root-signed `Add`/`Remove` ops let a
+  restore also evict a thief's device from the chain when no member remains.
+
+**Registering a wrapping key.** `PUT /devices/self/wrapping-key` gains a signature by the
+device's own signing key over `"pkm-sync wrapping registration 1\0" || vault(16) || device(16)
+|| wrapping public(32)` (base64). The server verifies it against the device's pinned signing
+key from its own replay before storing. A server that invents a wrapping keypair for a fake
+device has no pinned signing key for it and no valid signature path; and clients refuse to
+rotate to any wrapping public that differs from the pinned member record, so redirection
+fails at the honest rotator too.
+
+**Epoch publications.** `EpochPublish` gains `wraps_digest` (hex) and `signature` (base64).
+The digest is canonical over the full wrap list: `SHA-256` of, for wraps sorted by device id,
+`device(16) || u64be(len) || sealed bytes`, then the recovery slot (`0x00`, or `0x01 ||
+u64be(len) || sealed`). The signature is by the publishing device's signing key over
+`"pkm-sync epoch publication 1\0" || vault(16) || epoch(16) || parent(0x00 | 0x01||parent16)
+|| digest(32) || publisher signing public(32)`. `GET /epochs` therefore returns the **full**
+wrap list per epoch plus `publisher`, `signature` and `wraps_digest` (wraps are sealed to
+their recipients; serving them to other members leaks nothing). A client accepts an epoch
+only when, in chain order from the initial epoch: every signature verifies strictly against
+a pinned member's signing key, the publisher is that member, the digest recomputes over the
+served wraps and recovery wrap, and its own wrap is in the list. Forks resolve as the server
+does — the chain walk follows the lowest child epoch id — so concurrent honest rotations
+still converge. The server additionally verifies the signature, digest and coverage (every
+active member wrapped, no inactive or unknown recipients) before accepting a publish, as
+defence in depth; the client checks are the security boundary, since a malicious server
+skips its own checks. Refusals are the typed `SyncError::Untrusted(code)` with stable codes
+(`unsigned_epoch`, `bad_epoch_signature`, `epoch_signer_not_member`, `wraps_digest_mismatch`,
+`unsigned_wrapping_key`, `bad_wrapping_signature`, `chain_genesis_mismatch`, `bad_chain_signature`,
+`chain_unknown_signer`, `epoch_rollback`, `member_wrapping_mismatch`).
+
+**Membership changes.** Add happens at pairing approval (above). Remove is a signed op
+posted to the new `POST /v1/vaults/{vault}/chain` by the remover (a member, or the root key
+on restore — the server verifies the op against its replay and the caller's token, then the
+caller revokes the device token as today). Persisted devices require every fetched chain to
+be a superset of the ops they have pinned; a truncated chain is refused. Rotation away from
+a removed device then works as today, except the rotator wraps only to pinned members
+(active sessions and other active devices may also receive wraps, but membership — who may
+publish or be trusted — comes only from the chain): the removed device gets no wrap for the
+new epoch and its epoch signatures stop counting the moment the `Remove` op is in a client's
+pinned chain.
+
+**Rollback (issue 18) interaction.** Signatures stop substitution, wrap redirection, and
+post-removal signing, and persisted devices detect two rollbacks: a chain that drops pinned
+ops, and an epoch list whose head is a strict ancestor of the persisted head (the pin stores
+the last accepted head and its parent). They do **not** solve issue 18 in general: a fresh or
+reset device cannot tell a legitimately restored server from a rolled-back one, the server
+can still withhold service, truncate history for new devices, and replay old *versions*
+within a consistent snapshot (§7 item 18 stays open for vault history). Backup-restore
+remains a user-visible path, not a silent one.
+
+**Endpoints and storage.** New `GET`/`POST /v1/vaults/{vault}/chain` (ops in insertion
+order; the response also carries the stored owner public for cross-checking the genesis).
+`devices` gains `signing_public`; `vaults` gains `owner_signing_public`; `epochs` gains
+`publisher`, `signature`, `wraps_digest`; new `chain_ops(vault_id, op_id, body)` table.
+No migrations or compatibility shims (no real users yet): unsigned epochs, unsigned wrapping
+registrations and chain-less vaults with epochs are refused; a vault with no chain and no
+epochs (CLI-provisioned, epoch 0 only) still syncs at the initial epoch and simply cannot
+rotate until it is claimed properly.
+
 ## 5. Threat model by attacker
 
 - **Malicious or compromised sync server.**
