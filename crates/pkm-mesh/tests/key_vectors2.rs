@@ -47,7 +47,7 @@ fn membership_payload_and_signature_are_pinned() {
     };
     let payload = Op::payload_for_test(&parents, &change, &signer);
     // PINNED-PAYLOAD: filled from the first run against unmodified code.
-    assert_eq!(hex(&payload), "PINNED-PAYLOAD-PLACEHOLDER");
+    assert_eq!(hex(&payload), "706b6d2d6d657368206d656d626572736869702031000000000000000001aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa018888888888888888888888888888888888888888888888888888888888888888000000000000000550686f6e65c853ad0f0cd2b619aea92ceec4fd56a24d6499d584ce79257e45cfd8139b60a7");
     let sig = signer_key.sign(&payload);
     // PINNED-SIG: Ed25519 is deterministic; any payload change moves it.
     assert_eq!(hex(&sig), "PINNED-SIG-PLACEHOLDER");
@@ -78,7 +78,7 @@ fn session_proof_message_layout_is_pinned() {
         &b.member_key(),
     ));
     // PINNED-PROOF: filled from the first run against unmodified code.
-    assert_eq!(hex(&proof), "PINNED-PROOF-PLACEHOLDER");
+    assert_eq!(hex(&proof), "e22596df65a7069e39d6f5651f51ebd7354477f7b979522a5e3bd5940e6c2773ee8f072b8eaf3051596e42ebb5f77bd84d0a239b32f3ed9f67e033b5269ca503");
     assert_eq!(MERGE_ALGORITHM, 6);
 }
 
