@@ -39,7 +39,13 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
         if (event.pointerType === "mouse") { event.preventDefault(); onPick(index); }
       }}
       onClick={(event) => {
+        // Touch taps synthesize a click with pointerType "mouse" in some
+        // engines (Chromium mobile emulation); the pointerdown above already
+        // handled a real mouse press, so a non-mouse pointerdown is the
+        // touch path. A synthesized click after a touch pointerdown must
+        // still pick, or the tap does nothing and the query stays literal.
         if ((event.nativeEvent as PointerEvent).pointerType !== "mouse") onPick(index);
+        else if (event.detail === 0) onPick(index);
       }}>
       <span className="slash-icon"><Icon name={iconFor(icon)} /></span>
       <span className="slash-text"><strong>{label}</strong><small>{description}</small></span>

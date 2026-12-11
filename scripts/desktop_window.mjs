@@ -511,7 +511,7 @@ try {
     `);
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
-  let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch." + "x".repeat(30) + "\r\n");
+  let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
 
