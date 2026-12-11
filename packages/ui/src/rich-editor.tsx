@@ -1670,10 +1670,11 @@ class NoteController {
   private focusPendingCaret(): void {
     const index = this.entries.findIndex((entry) => entry.kind === "pending");
     if (index < 0) return;
-    const view = this.editor.view;
-    const pos = offsetOf(view.state.doc, index) + 1;
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
-    view.focus();
+    const pos = offsetOf(this.editor.state.doc, index) + 1;
+    // editor.commands.focus(pos) focuses and places the caret atomically;
+    // a manual setSelection-then-focus loses the selection when the view
+    // regains focus (ProseMirror restores its own last selection).
+    this.editor.commands.focus(pos);
   }
 
   /** An empty document is one empty paragraph with the caret in it. */

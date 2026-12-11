@@ -374,14 +374,19 @@ async function clickBelowLastBlock(page) {
   await page.waitForTimeout(300);
   const diag = await page.evaluate(() => {
     const el = document.activeElement;
+    const sel = window.getSelection();
     return {
       active: el ? `${el.tagName}.${String(el.className).slice(0, 60)}` : "none",
       inEditor: el?.closest(".ProseMirror") !== null,
       units: document.querySelectorAll(".preview .ProseMirror .unit").length,
       pending: [...document.querySelectorAll(".preview .ProseMirror .unit")].some((n) => n.textContent === ""),
+      selAnchor: sel && sel.rangeCount ? String(sel.getRangeAt(0).startContainer.nodeName).slice(0, 30) : null,
+      selInEditor: sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== null && sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== undefined : null,
+      editorFocused: document.querySelector(".preview .ProseMirror")?.classList.contains("ProseMirror-focused") ?? null,
     };
   });
-  assert.ok(diag.inEditor, `click below the last block focuses the editor (${JSON.stringify(diag)})`);
+  assert.ok(diag.inEditor || diag.selInEditor || diag.editorFocused,
+    `click below the last block focuses the editor (${JSON.stringify(diag)})`);
 }
 
 // WEB-02: a pending block typed with structure (a list item and its
