@@ -245,20 +245,26 @@ pub fn verdict(member: bool) -> Vec<u8> {
 /// is what makes repeated drops converge instead of starving (bug B1).
 const MAX_HISTORY_CHUNK: usize = 4 * 1024 * 1024;
 
-/// The prefix of `entries` (already in dependency order) that fits one
-/// history round.
-fn chunk(entries: &[Entry]) -> Vec<Entry> {
-    let mut taken = 0usize;
+/// The next history round from `entries` starting at `from`: a prefix of
+/// at most [`MAX_HISTORY_CHUNK`] bytes of content (at least one entry),
+/// and the cursor after it. The full list is computed once per session
+/// (see step 4 in [`run_gated`]); slicing it here keeps rounds linear.
+fn chunk_from(entries: &[Entry], from: usize) -> (&[Entry], usize) {
+    let mut next = from;
     let mut bytes = 0usize;
-    for entry in entries {
-        let size = entry.version.content.as_ref().map_or(0, |c| c.len());
-        if taken > 0 && bytes + size > MAX_HISTORY_CHUNK {
+    while next < entries.len() {
+        let size = entries[next]
+            .version
+            .content
+            .as_ref()
+            .map_or(0, |c| c.len());
+        if next > from && bytes + size > MAX_HISTORY_CHUNK {
             break;
         }
         bytes += size;
-        taken += 1;
+        next += 1;
     }
-    entries[..taken].to_vec()
+    (&entries[from..next], next)
 }
 
 pub fn parse_verdict(bytes: &[u8]) -> Option<bool> {
@@ -389,10 +395,19 @@ pub fn run_gated(
     // point and the pair starves (bug B1). Chunking bounds the loss to a
     // chunk and keeps every landed chunk. Rounds repeat until one moves
     // nothing either way. The `HISTORY` wire shape is unchanged.
+    //
+    // Each side computes its missing list ONCE, from the peer's first
+    // frontier, and walks it with a cursor: recomputing (and cloning) the
+    // whole missing list every round made a session quadratic in the
+    // delta — measured at ~130 s for a 327-entry transfer before this
+    // cursor form. Prefixes of one dependency-ordered list stay
+    // applicable at the receiver, whose frontier only advances by them.
     let mut sent = 0;
     let mut received = 0;
     if initiator {
         conn.send(&history_message(Some(&device.replica.frontier()), &[]))?;
+        let mut to_send: Vec<Entry> = Vec::new();
+        let mut cursor = 0usize;
         loop {
             let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
             let frontier = frontier.ok_or(SessionError::Protocol)?;
@@ -400,6 +415,9 @@ pub fn run_gated(
                 .replica
                 .check_frontier(&frontier)
                 .map_err(SessionError::Sync)?;
+            if cursor == 0 && to_send.is_empty() {
+                to_send = device.replica.missing_for(&frontier);
+            }
             received += device
                 .replica
                 .receive(&entries)
@@ -409,36 +427,40 @@ pub fn run_gated(
             if !on_round(&peer) {
                 return Err(SessionError::NotMember(peer));
             }
-            let mine = chunk(&device.replica.missing_for(&frontier));
+            let (mine, next) = chunk_from(&to_send, cursor);
+            cursor = next;
             sent += mine.len();
             let drained = entries.is_empty() && mine.is_empty();
-            conn.send(&history_message(Some(&device.replica.frontier()), &mine))?;
+            conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
             if drained {
                 break;
             }
         }
     } else {
         let (frontier, _) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-        let mut frontier = frontier.ok_or(SessionError::Protocol)?;
+        let frontier = frontier.ok_or(SessionError::Protocol)?;
         device
             .replica
             .check_frontier(&frontier)
             .map_err(SessionError::Sync)?;
+        let to_send = device.replica.missing_for(&frontier);
+        let mut cursor = 0usize;
         loop {
             if !on_round(&peer) {
                 return Err(SessionError::NotMember(peer));
             }
-            let mine = chunk(&device.replica.missing_for(&frontier));
+            let (mine, next) = chunk_from(&to_send, cursor);
+            cursor = next;
             sent += mine.len();
             let sent_empty = mine.is_empty();
-            conn.send(&history_message(Some(&device.replica.frontier()), &mine))?;
-            let (next, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-            if let Some(next) = next {
+            conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
+            let (next_frontier, entries) =
+                parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+            if let Some(next_frontier) = next_frontier {
                 device
                     .replica
-                    .check_frontier(&next)
+                    .check_frontier(&next_frontier)
                     .map_err(SessionError::Sync)?;
-                frontier = next;
             }
             received += device
                 .replica
