@@ -809,6 +809,7 @@ impl<'a> Working<'a> {
                                 let at = (colon as isize + 1 + delta) as usize;
                                 let insertion = format!(" {new_text_value}");
                                 new_text.insert_str(at, &insertion);
+                                #[allow(unused_assignments)]
                                 delta += insertion.len() as isize;
                             }
                             None => {

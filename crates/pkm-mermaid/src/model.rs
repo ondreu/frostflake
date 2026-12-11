@@ -73,7 +73,7 @@ pub enum Item {
     BlockEnd,
     BoxStart(usize),
     BoxEnd,
-    Autonumber(usize),
+    Autonumber,
     Create(usize),
     Destroy(usize),
 }

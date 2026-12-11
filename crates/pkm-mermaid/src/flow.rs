@@ -459,7 +459,7 @@ pub fn parse_node_at(text: &str, at: usize) -> Option<(NodeOcc, usize)> {
                     let label_end = label_start + pos;
                     let raw = &text[label_start..label_end];
                     let (label, label_span) = read_label(raw, label_start);
-                    let actual_form = match (open, *close) {
+                    let actual_form = match (*open, *close) {
                         ("[/", "\\]") => NodeForm::Trapezoid,
                         ("[\\", "/]") => NodeForm::TrapezoidAlt,
                         _ => *form,
@@ -581,7 +581,7 @@ fn parse_at_form(
 ) -> Option<(NodeOcc, usize)> {
     let close = text[brace_at..].find('}')? + brace_at;
     let inside = &text[brace_at + 2..close];
-    let mut shape_word = "rect";
+    let mut shape_word = "rect".to_owned();
     let mut label: Option<String> = None;
     let mut label_span: Option<(usize, usize)> = None;
     for part in split_at_parts(inside) {
@@ -596,7 +596,7 @@ fn parse_at_form(
             _ => {}
         }
     }
-    let shape = NodeForm::from_at_word(shape_word)?;
+    let shape = NodeForm::from_at_word(&shape_word)?;
     Some((
         NodeOcc {
             id,
