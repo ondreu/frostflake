@@ -131,7 +131,7 @@ fn deletions_and_concurrent_edits_on_disk_reach_both_vaults() {
     assert_eq!(nodes[0].get("Plan.md").unwrap(), b"ONE\ntwo\nTHREE\n");
     assert_eq!(tree(nodes[0].folder.path()), tree(nodes[1].folder.path()));
 
-    // Overlapping edits keep both: a conflict copy appears as a file.
+    // Overlapping edits pend a record: one file, no copy.
     nodes[0].put("Plan.md", b"ONE\ntwo\nfrom desktop\n");
     nodes[1].put("Plan.md", b"ONE\ntwo\nfrom laptop\n");
     sync(&mut nodes);
@@ -142,8 +142,11 @@ fn deletions_and_concurrent_edits_on_disk_reach_both_vaults() {
         .map(|(path, _)| path)
         .filter(|path| path.starts_with("Plan"))
         .collect();
-    assert_eq!(plans.len(), 2, "{plans:?}");
-    assert!(plans.iter().any(|path| path.contains("(conflict ")));
+    assert_eq!(plans.len(), 1, "{plans:?}");
+    assert!(
+        !plans.iter().any(|path| path.contains("(conflict ")),
+        "{plans:?} must hold no copy file"
+    );
 }
 
 #[test]
