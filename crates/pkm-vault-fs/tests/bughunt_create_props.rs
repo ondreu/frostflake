@@ -128,12 +128,16 @@ fn create_note_sanitizes_hostile_titles_and_refuses_empty_ones() {
 fn create_note_refuses_a_second_create_that_sanitizes_to_the_same_name() {
     let f = fixture();
     let vault = open(&f);
-    let first = vault.create_note("a/b", None, "first\n", None, NOW).unwrap();
+    let first = vault
+        .create_note("a/b", None, "first\n", None, NOW)
+        .unwrap();
     assert_eq!(first.path, "a-b.md");
     // "a-b" and "a\\b" sanitize to the same file: both must refuse
     // `exists`, never overwrite.
     for title in ["a-b", "a\\b", "A-B"] {
-        let err = vault.create_note(title, None, "second\n", None, NOW).unwrap_err();
+        let err = vault
+            .create_note(title, None, "second\n", None, NOW)
+            .unwrap_err();
         assert_eq!(err.code(), "exists", "title {title:?}: {err:?}");
     }
     let bytes = fs::read(f.root.path().join("a-b.md")).unwrap();
@@ -182,7 +186,10 @@ fn create_note_long_title_lands_at_a_portable_path() {
     let title = "x".repeat(400);
     let receipt = vault.create_note(&title, None, "", None, NOW).unwrap();
     let segment = receipt.path.rsplit('/').next().unwrap();
-    assert!(pkm_core::portable::check_segment(segment).is_ok(), "{segment:?}");
+    assert!(
+        pkm_core::portable::check_segment(segment).is_ok(),
+        "{segment:?}"
+    );
     assert!(f.root.path().join(&receipt.path).exists());
 }
 
@@ -191,7 +198,9 @@ fn create_note_folder_traversal_is_refused() {
     let f = fixture();
     let vault = open(&f);
     for folder in ["../evil", "a/../b", ".obsidian", "a//b"] {
-        let err = vault.create_note("N", Some(folder), "", None, NOW).unwrap_err();
+        let err = vault
+            .create_note("N", Some(folder), "", None, NOW)
+            .unwrap_err();
         assert_eq!(err.code(), "unsafe_path", "folder {folder:?}: {err:?}");
     }
     assert!(!f.root.path().join("../evil/N.md").exists());

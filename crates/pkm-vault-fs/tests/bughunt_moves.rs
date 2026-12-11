@@ -92,7 +92,8 @@ fn do_move(vault: &Vault, root: &Path, batch_id: &str, from: &str, to: &str) {
     assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
 }
 
-const SPILLS: &str = "\u{feff}# Spills\r\n\r\nSee [kit](../Procedures/Kit.md) and [[Spills]] (self).\r\n";
+const SPILLS: &str =
+    "\u{feff}# Spills\r\n\r\nSee [kit](../Procedures/Kit.md) and [[Spills]] (self).\r\n";
 const KIT: &str = "Use [spills](../Research/Spills.md) and `[[Spills]]` code.\r\n";
 const DAILY: &str = "- Read [[Spills#Steps|the steps]], ![[Spills]], [[Research/Spills]] and [abs](/Research/Spills.md).\n";
 const OTHER: &str = "# Other\n\nNo links.\n";
@@ -108,14 +109,26 @@ fn rename_then_rename_back_restores_the_vault_byte_for_byte() {
     let vault = open(&f);
     let before = snapshot(f.root.path());
 
-    do_move(&vault, f.root.path(), "m1", "Research/Spills.md", "Archive/Spill kit.md");
+    do_move(
+        &vault,
+        f.root.path(),
+        "m1",
+        "Research/Spills.md",
+        "Archive/Spill kit.md",
+    );
     // Moved note kept BOM/CRLF and its own links still resolve.
     let moved = fs::read_to_string(f.root.path().join("Archive/Spill kit.md")).unwrap();
     assert!(moved.starts_with('\u{feff}'), "{moved:?}");
     assert!(moved.contains("../Procedures/Kit.md"), "{moved:?}");
     assert!(!f.root.path().join("Research/Spills.md").exists());
 
-    do_move(&vault, f.root.path(), "m2", "Archive/Spill kit.md", "Research/Spills.md");
+    do_move(
+        &vault,
+        f.root.path(),
+        "m2",
+        "Archive/Spill kit.md",
+        "Research/Spills.md",
+    );
     assert_eq!(snapshot(f.root.path()), before);
 }
 
@@ -124,7 +137,10 @@ fn delete_reports_broken_links_and_deletes_only_at_revision() {
     let target = "# Target\r\n";
     let f = fixture(&[
         ("Research/Target.md", target),
-        ("Daily/A.md", "See [[Target]], [md](../Research/Target.md) and `[[Target]]`.\n"),
+        (
+            "Daily/A.md",
+            "See [[Target]], [md](../Research/Target.md) and `[[Target]]`.\n",
+        ),
         ("Daily/B.md", "Nothing here.\n"),
     ]);
     let vault = open(&f);
@@ -147,7 +163,13 @@ fn delete_reports_broken_links_and_deletes_only_at_revision() {
 
     let applied = serde_json::to_value(vault.apply_batch(request("d1")).unwrap()).unwrap();
     assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
-    assert_eq!(applied["items"][0]["broken_links"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        applied["items"][0]["broken_links"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     assert!(!f.root.path().join("Research/Target.md").exists());
     // Linking notes are untouched byte for byte.
     assert_eq!(
@@ -176,7 +198,10 @@ fn delete_of_canvas_shown_note_reports_the_canvas_card() {
     }))
     .unwrap();
     let preview = serde_json::to_value(vault.preview_batch(&request).unwrap()).unwrap();
-    let broken = preview["items"][0]["broken_links"].as_array().unwrap().clone();
+    let broken = preview["items"][0]["broken_links"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert!(
         broken.iter().any(|b| b["path"] == "Maps/Board.canvas"),
         "canvas card not reported: {preview}"

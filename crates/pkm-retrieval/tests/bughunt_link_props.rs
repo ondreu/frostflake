@@ -73,11 +73,20 @@ fn rel_md(folder: &str, target: &str) -> String {
 
 /// Applies a plan to the vault, keyed by path after the move (the moved
 /// note under its new path).
-fn apply_plan(vault: &[(String, String)], plan: &LinkPlan, from: &str, to: &str) -> Vec<(String, String)> {
+fn apply_plan(
+    vault: &[(String, String)],
+    plan: &LinkPlan,
+    from: &str,
+    to: &str,
+) -> Vec<(String, String)> {
     vault
         .iter()
         .map(|(path, source)| {
-            let key = if path == from { to.to_owned() } else { path.clone() };
+            let key = if path == from {
+                to.to_owned()
+            } else {
+                path.clone()
+            };
             let edits: Vec<_> = plan.edits.iter().filter(|e| e.path == key).collect();
             (key, apply_link_edits(source, &edits))
         })
@@ -93,7 +102,11 @@ fn resolving_links(
     for (path, source) in vault {
         for link in links_to(source, &["md", "csv", "canvas", "base", "excalidraw"]) {
             if let Some(resolved) = resolver.resolve(path, &link) {
-                out.push((path.clone(), source[link.start_byte..link.end_byte].to_owned(), resolved));
+                out.push((
+                    path.clone(),
+                    source[link.start_byte..link.end_byte].to_owned(),
+                    resolved,
+                ));
             }
         }
     }
@@ -233,7 +246,10 @@ fn markdown_link_to_name_with_hash_is_percent_encoded_not_broken() {
     // %23 semantics preserved).
     let vault: Vec<(String, String)> = vec![
         ("Research/x#y.md".into(), "# XY\n".into()),
-        ("Daily/Today.md".into(), "See [xy](../Research/x%23y.md)!\n".into()),
+        (
+            "Daily/Today.md".into(),
+            "See [xy](../Research/x%23y.md)!\n".into(),
+        ),
     ];
     let plan = plan_link_updates(&vault, &[], "Research/x#y.md", "Archive/x y.md");
     assert!(plan.problems.is_empty(), "{plan:?}");
@@ -264,18 +280,33 @@ fn frontmatter_link_values_never_change() {
 #[test]
 fn delete_reports_exactly_the_links_that_break() {
     let vault: Vec<(String, String)> = vec![
-        ("Research/Spills.md".into(), "# S\n\nSelf [[Spills]] dies.\n".into()),
-        ("Research/Other.md".into(), "Same folder [[Spills]] breaks.\n".into()),
+        (
+            "Research/Spills.md".into(),
+            "# S\n\nSelf [[Spills]] dies.\n".into(),
+        ),
+        (
+            "Research/Other.md".into(),
+            "Same folder [[Spills]] breaks.\n".into(),
+        ),
         ("Archive/Spills.md".into(), "# Other Spills\n".into()),
         // From Daily, bare [[Spills]] resolves to the shortest path
         // (Research/Spills.md and Archive/Spills.md tie; sort picks
         // Archive/Spills.md lexicographically first among equal length?
         // lengths: "Research/Spills.md"=18, "Archive/Spills.md"=17 -> Archive wins)
-        ("Daily/Today.md".into(), "Bare [[Spills]] and `[[Spills]]` code.\n".into()),
-        ("Daily/Other.md".into(), "Path [[Research/Spills]] breaks.\n".into()),
+        (
+            "Daily/Today.md".into(),
+            "Bare [[Spills]] and `[[Spills]]` code.\n".into(),
+        ),
+        (
+            "Daily/Other.md".into(),
+            "Path [[Research/Spills]] breaks.\n".into(),
+        ),
     ];
     let broken = plan_broken_links(&vault, &[], &[], &[], "Research/Spills.md");
-    let got: Vec<(&str, &str)> = broken.iter().map(|b| (b.path.as_str(), b.link.as_str())).collect();
+    let got: Vec<(&str, &str)> = broken
+        .iter()
+        .map(|b| (b.path.as_str(), b.link.as_str()))
+        .collect();
     assert_eq!(
         got,
         [
@@ -290,7 +321,10 @@ fn delete_reports_exactly_the_links_that_break() {
 fn rename_then_back_restores_percent_encoded_markdown_link() {
     let vault: Vec<(String, String)> = vec![
         ("Research/Spill kit.md".into(), "# Kit\n".into()),
-        ("Daily/Today.md".into(), "[kit](../Research/Spill%20kit.md#Steps)\r\n".into()),
+        (
+            "Daily/Today.md".into(),
+            "[kit](../Research/Spill%20kit.md#Steps)\r\n".into(),
+        ),
     ];
     let plan = plan_link_updates(&vault, &[], "Research/Spill kit.md", "Archive/New kit.md");
     assert!(plan.problems.is_empty(), "{plan:?}");
@@ -318,7 +352,10 @@ fn wikilink_heading_and_block_styles_survive_rename() {
     assert!(plan.problems.is_empty(), "{plan:?}");
     let after = apply_plan(&vault, &plan, "Research/Spills.md", "Archive/Spill kit.md");
     let daily = &after.iter().find(|(p, _)| p == "Daily/Today.md").unwrap().1;
-    assert_eq!(daily, "[[Spill kit#Steps|alias]] ![[Spill kit#^blk1]] [[Spill kit#Top#Steps]]\n");
+    assert_eq!(
+        daily,
+        "[[Spill kit#Steps|alias]] ![[Spill kit#^blk1]] [[Spill kit#Top#Steps]]\n"
+    );
 }
 
 #[test]
@@ -327,7 +364,10 @@ fn case_only_rename_needs_no_edits_and_keeps_links() {
     // rewrite (or break) any link.
     let vault: Vec<(String, String)> = vec![
         ("Research/Spills.md".into(), "# S\n".into()),
-        ("Daily/Today.md".into(), "[[spills]] [x](../research/SPILLS.md)\n".into()),
+        (
+            "Daily/Today.md".into(),
+            "[[spills]] [x](../research/SPILLS.md)\n".into(),
+        ),
     ];
     let plan = plan_link_updates(&vault, &[], "Research/Spills.md", "research/SPILLS.md");
     assert!(plan.edits.is_empty(), "{plan:?}");

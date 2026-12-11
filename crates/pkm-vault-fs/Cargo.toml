@@ -37,4 +37,6 @@ uuid = { version = "1", features = ["v4"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+pkm-template = { path = "../pkm-template" }
+proptest = "1"
 tempfile = "3"

@@ -162,9 +162,19 @@ fn attachment_names_refused_and_accepted() {
 #[test]
 fn unique_suffix_sequence_and_case_insensitive() {
     let taken = vec!["Pixel.PNG".to_owned()];
-    assert_eq!(unique_attachment_path("A", "pixel.png", &taken), "A/pixel 1.png");
-    let taken = vec!["pixel.png".to_owned(), "pixel 1.png".to_owned(), "pixel 2.png".to_owned()];
-    assert_eq!(unique_attachment_path("A", "pixel.png", &taken), "A/pixel 3.png");
+    assert_eq!(
+        unique_attachment_path("A", "pixel.png", &taken),
+        "A/pixel 1.png"
+    );
+    let taken = vec![
+        "pixel.png".to_owned(),
+        "pixel 1.png".to_owned(),
+        "pixel 2.png".to_owned(),
+    ];
+    assert_eq!(
+        unique_attachment_path("A", "pixel.png", &taken),
+        "A/pixel 3.png"
+    );
     // No extension.
     let taken = vec!["README".to_owned(), "README 1".to_owned()];
     assert_eq!(unique_attachment_path("", "README", &taken), "README 2");
@@ -184,11 +194,19 @@ fn plan_attachment_folder_forms() {
         plan_attachment("x.png", 3, 100, app, None, note, &[]).map(|p| p.path)
     };
     assert_eq!(
-        plan(Some("{\"attachmentFolderPath\": \"/\"}"), Some("Research/N.md")).unwrap(),
+        plan(
+            Some("{\"attachmentFolderPath\": \"/\"}"),
+            Some("Research/N.md")
+        )
+        .unwrap(),
         "x.png"
     );
     assert_eq!(
-        plan(Some("{\"attachmentFolderPath\": \"./\"}"), Some("Research/N.md")).unwrap(),
+        plan(
+            Some("{\"attachmentFolderPath\": \"./\"}"),
+            Some("Research/N.md")
+        )
+        .unwrap(),
         "Research/x.png"
     );
     assert_eq!(
@@ -196,7 +214,11 @@ fn plan_attachment_folder_forms() {
         "x.png"
     );
     assert_eq!(
-        plan(Some("{\"attachmentFolderPath\": \"./sub\"}"), Some("Research/N.md")).unwrap(),
+        plan(
+            Some("{\"attachmentFolderPath\": \"./sub\"}"),
+            Some("Research/N.md")
+        )
+        .unwrap(),
         "Research/sub/x.png"
     );
     assert_eq!(
@@ -204,7 +226,11 @@ fn plan_attachment_folder_forms() {
         "sub/x.png"
     );
     assert_eq!(
-        plan(Some("{\"attachmentFolderPath\": \"Assets\"}"), Some("Research/N.md")).unwrap(),
+        plan(
+            Some("{\"attachmentFolderPath\": \"Assets\"}"),
+            Some("Research/N.md")
+        )
+        .unwrap(),
         "Assets/x.png"
     );
     // Missing/malformed app.json: default folder.
@@ -212,9 +238,17 @@ fn plan_attachment_folder_forms() {
     assert_eq!(plan(None, None).unwrap(), "Attachments/x.png");
     // Explicit folder wins.
     assert_eq!(
-        plan_attachment("x.png", 3, 100, Some("{\"attachmentFolderPath\": \"Assets\"}"), Some("Exp"), None, &[])
-            .unwrap()
-            .path,
+        plan_attachment(
+            "x.png",
+            3,
+            100,
+            Some("{\"attachmentFolderPath\": \"Assets\"}"),
+            Some("Exp"),
+            None,
+            &[]
+        )
+        .unwrap()
+        .path,
         "Exp/x.png"
     );
 }
@@ -243,8 +277,12 @@ fn open(f: &Fixture) -> Vault {
 fn import_never_overwrites_across_case() {
     let f = fixture(None);
     let vault = open(&f);
-    let a = vault.import_attachment(b"one", "Pixel.png", None, None).unwrap();
-    let b = vault.import_attachment(b"two", "pixel.PNG", None, None).unwrap();
+    let a = vault
+        .import_attachment(b"one", "Pixel.png", None, None)
+        .unwrap();
+    let b = vault
+        .import_attachment(b"two", "pixel.PNG", None, None)
+        .unwrap();
     assert_eq!(a.path, "Attachments/Pixel.png");
     assert_eq!(b.path, "Attachments/pixel 1.PNG");
     assert_eq!(fs::read(f.root.path().join(&a.path)).unwrap(), b"one");
@@ -313,12 +351,18 @@ fn import_very_long_name_at_limit_then_collision_stays_valid() {
             );
             assert_eq!(fs::read(f.root.path().join(&receipt.path)).unwrap(), b"new");
             // Original untouched.
-            assert_eq!(fs::read(f.root.path().join("Attachments").join(&name)).unwrap(), b"taken");
+            assert_eq!(
+                fs::read(f.root.path().join("Attachments").join(&name)).unwrap(),
+                b"taken"
+            );
         }
         Err(error) => {
             // A clean refusal is acceptable; a raw Io ENAMETOOLONG is not
             // a plan refusal, so report which one happened via code.
-            panic!("long-name collision import refused with code {:?}: {error:?}", error.code());
+            panic!(
+                "long-name collision import refused with code {:?}: {error:?}",
+                error.code()
+            );
         }
     }
 }
