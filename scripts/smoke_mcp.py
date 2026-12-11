@@ -412,8 +412,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
         formulas.unlink()
 
         # Table structure: a dry run plans the patch and writes nothing; the
-        # write applies it (here: sorting by quantity), and recalculating
-        # afterwards re-evaluates the moved formula comments' references.
+        # write applies it (here: sorting by quantity, which also rewrites
+        # formula references so each keeps pointing at its own cell), and
+        # recalculating afterwards fills the stored values.
         tabled = root / "Tabled.md"
         tabled_source = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
                          "| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B2*10 %% |\n")
@@ -430,9 +431,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 "op": "sort", "column": 1, "direction": "descending", "reason": "smoke"}))["structuredContent"]
             assert sorted_table["changed"] is True and sorted_table["patch"] == planned["patch"], sorted_table
             after_sort = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
-                          "| Valve | 2 | 0 %% =B2*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n")
+                          "| Valve | 2 | 0 %% =B3*10 %% |\n| Pump | 1 | 0 %% =B2*10 %% |\n")
             assert tabled.read_bytes() == after_sort.encode(), tabled.read_bytes()
-            # Now move the Pump row down; its formula comment travels with it.
+            # Now move the first row (Valve) down; its formula comment
+            # travels with it and its reference follows the Pump cell.
             moved = (await client.tool("edit_table", {
                 "path": tabled.name, "expected_revision": sorted_table["revision"], "table_index": 0,
                 "op": "move_row", "from": 1, "to": 2}))["structuredContent"]
@@ -440,9 +442,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
             after_move = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
                           "| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B2*10 %% |\n")
             assert tabled.read_bytes() == after_move.encode(), tabled.read_bytes()
-            # Recalculation reads the references as written: row 2 is Pump
-            # (B2 = 1, so the first formula gives 10) and row 3 is Valve
-            # (B3 = 2, so the second gives 20).
+            # Recalculation reads the references as written: Pump's
+            # formula reads B3 (Valve qty 2, so 20) and Valve's reads
+            # B2 (Pump qty 1, so 10) -- the fixture cross-wires them,
+            # and rewriting followed the cells, not the row slots.
             recalculated = (await client.tool("recalculate_table", {
                 "path": tabled.name, "expected_revision": moved["revision"], "table_index": 0}))["structuredContent"]
             assert recalculated["changed"] is True, recalculated
