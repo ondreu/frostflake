@@ -24,6 +24,9 @@ const noCore: Core = {
   configPath() {
     throw new Error("the sync worker does not write config files");
   },
+  pinnedPlan() {
+    throw new Error("the sync worker does not pin notes");
+  },
   detectConventions() {
     throw new Error("the sync worker does not detect conventions");
   },

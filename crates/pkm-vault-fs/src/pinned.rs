@@ -161,13 +161,20 @@ impl Vault {
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let source = self.pinned_source()?;
-        let current = source.as_deref().map(|text| Revision::of(text.as_bytes()));
+        let current = source
+            .as_deref()
+            .map(|text| Revision::of(text.as_bytes()));
+        // A missing pin file reads as the revision of empty text, as a
+        // missing types.json does in save_object_types: the caller's
+        // expected revision from list_pinned then matches a vault with no
+        // pin file too, and the write creates it.
         let expected = match expected_revision {
             Some(text) => {
                 let parsed = text.parse::<Revision>().ok();
-                if parsed != current {
+                let current_or_empty = current.unwrap_or_else(|| Revision::of(&[]));
+                if parsed != Some(current_or_empty) {
                     return Err(pkm_core::EditError::StaleRevision {
-                        actual: current.unwrap_or_else(|| Revision::of(&[])),
+                        actual: current_or_empty,
                     }
                     .into());
                 }
@@ -309,7 +316,7 @@ mod tests {
     #[test]
     fn a_malformed_pin_file_is_never_rewritten() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
-        std::fs::mkdir(root.path().join(".frostflake"))?;
+        std::fs::create_dir(root.path().join(".frostflake"))?;
         std::fs::write(root.path().join("a.md"), "# A\n")?;
         std::fs::write(root.path().join(PINNED_PATH), "{oops\n")?;
         let vault = Vault::open(root.path())?;

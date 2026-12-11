@@ -321,13 +321,12 @@ fn write_value(value: &Json, depth: usize, out: &mut String) {
                 return;
             }
             // The one-line empty form: only `pinned`, and it is empty.
-            if map.len() == 1 {
-                if let Some(Json::Array(items)) = map.get("pinned") {
-                    if items.is_empty() {
-                        out.push_str("{\"pinned\": []}");
-                        return;
-                    }
-                }
+            if map.len() == 1
+                && let Some(Json::Array(items)) = map.get("pinned")
+                && items.is_empty()
+            {
+                out.push_str("{\"pinned\": []}");
+                return;
             }
             out.push_str("{\n");
             let len = map.len();
