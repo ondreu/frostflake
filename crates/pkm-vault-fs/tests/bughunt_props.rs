@@ -41,8 +41,16 @@ fn frontmatter_date_kind_rejects_impossible_dates() {
         )
         .unwrap();
         fs::create_dir(root.path().join("Templates")).unwrap();
-        fs::write(root.path().join("Templates/Task.md"), "---\ntype: Task\n---\n").unwrap();
-        fs::write(root.path().join("Note.md"), "---\ntype: Task\ndue: 2026-01-01\n---\nBody\n").unwrap();
+        fs::write(
+            root.path().join("Templates/Task.md"),
+            "---\ntype: Task\n---\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("Note.md"),
+            "---\ntype: Task\ndue: 2026-01-01\n---\nBody\n",
+        )
+        .unwrap();
         let vault = Vault::open_with_batch_state(root.path(), state.path().join("batch")).unwrap();
         (root, state, vault)
     };
@@ -73,10 +81,21 @@ fn frontmatter_date_kind_rejects_impossible_dates() {
         Err(_) => false,
     };
     assert!(!applied_bad, "impossible date applied");
-    assert_eq!(fs::read_to_string(root.path().join("Note.md")).unwrap(), "---\ntype: Task\ndue: 2026-01-01\n---\nBody\n");
+    assert_eq!(
+        fs::read_to_string(root.path().join("Note.md")).unwrap(),
+        "---\ntype: Task\ndue: 2026-01-01\n---\nBody\n"
+    );
     let good = vault.apply_batch(mk("good-date", "2026-12-09")).unwrap();
-    assert!(matches!(good.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&good));
-    assert!(fs::read_to_string(root.path().join("Note.md")).unwrap().contains("due: 2026-12-09"));
+    assert!(
+        matches!(good.items[0].outcome, BatchOutcome::Applied { .. }),
+        "{}",
+        show(&good)
+    );
+    assert!(
+        fs::read_to_string(root.path().join("Note.md"))
+            .unwrap()
+            .contains("due: 2026-12-09")
+    );
 }
 
 fn show(result: &pkm_vault_fs::BatchResult) -> String {
@@ -94,7 +113,11 @@ fn batch(batch_id: &str, items: Vec<BatchItem>) -> BatchRequest {
 }
 
 fn item(id: &str, path: &str, op: BatchOperation) -> BatchItem {
-    BatchItem { item_id: id.into(), path: path.into(), operation: op }
+    BatchItem {
+        item_id: id.into(),
+        path: path.into(),
+        operation: op,
+    }
 }
 
 #[test]
@@ -121,10 +144,18 @@ fn batch_replay_is_idempotent_and_external_change_is_refused() {
         )
     };
     let first = vault.apply_batch(req()).unwrap();
-    assert!(matches!(first.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&first));
+    assert!(
+        matches!(first.items[0].outcome, BatchOutcome::Applied { .. }),
+        "{}",
+        show(&first)
+    );
     let after = vault.read_note("Note.md").unwrap().into_source();
     let replay = vault.apply_batch(req()).unwrap();
-    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&replay));
+    assert!(
+        matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }),
+        "{}",
+        show(&replay)
+    );
     assert_eq!(vault.read_note("Note.md").unwrap().into_source(), after);
     // External change, then a fresh batch against the old revision.
     let external = format!("{after}external change\n");
@@ -146,7 +177,8 @@ fn batch_replay_is_idempotent_and_external_change_is_refused() {
     let refused = vault.apply_batch(stale).unwrap();
     assert!(
         matches!(&refused.items[0].outcome, BatchOutcome::Rejected { reason, .. } if reason == "conflict"),
-        "{}", show(&refused)
+        "{}",
+        show(&refused)
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), external);
 }
@@ -161,15 +193,29 @@ fn create_note_batch_replay_creates_once() {
             vec![item(
                 "c1",
                 "New.md",
-                BatchOperation::Create { source: "# New\n".into(), create_folders: false },
+                BatchOperation::Create {
+                    source: "# New\n".into(),
+                    create_folders: false,
+                },
             )],
         )
     };
     let first = vault.apply_batch(req()).unwrap();
-    assert!(matches!(first.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&first));
+    assert!(
+        matches!(first.items[0].outcome, BatchOutcome::Applied { .. }),
+        "{}",
+        show(&first)
+    );
     let replay = vault.apply_batch(req()).unwrap();
-    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&replay));
-    assert_eq!(fs::read_to_string(_root.path().join("New.md")).unwrap(), "# New\n");
+    assert!(
+        matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }),
+        "{}",
+        show(&replay)
+    );
+    assert_eq!(
+        fs::read_to_string(_root.path().join("New.md")).unwrap(),
+        "# New\n"
+    );
 }
 
 #[test]
@@ -178,21 +224,41 @@ fn append_task_batch_and_toggle_paths_keep_other_bytes() {
     // planner offset flips only the mark byte. CRLF + BOM preserved.
     let (_root, _state, vault) = vault_with("Daily.md", "\u{feff}# Day\r\n\r\n- [ ] Open\r\n");
     let before = vault.read_note("Daily.md").unwrap();
-    let receipt = vault.add_task("New task", Some("Daily.md"), Some("2026-03-07T09:05:00+01:00"), true).unwrap();
+    let receipt = vault
+        .add_task(
+            "New task",
+            Some("Daily.md"),
+            Some("2026-03-07T09:05:00+01:00"),
+            true,
+        )
+        .unwrap();
     let mut after = vault.read_note("Daily.md").unwrap().into_source();
-    assert!(after.starts_with("# Day\r\n\r\n- [ ] Open\r\n") || after.starts_with("\u{feff}# Day\r\n\r\n- [ ] Open\r\n"), "{after:?}");
+    assert!(
+        after.starts_with("# Day\r\n\r\n- [ ] Open\r\n")
+            || after.starts_with("\u{feff}# Day\r\n\r\n- [ ] Open\r\n"),
+        "{after:?}"
+    );
     assert!(after.contains("- [ ] New task #task"), "{after:?}");
     assert!(after.starts_with('\u{feff}'), "BOM kept: {after:?}");
     // Toggle the first task closed via the blocks planner.
     let src = after.clone();
-    let block = pkm_core::blocks::blocks(&src).into_iter().find(|b| b.task.is_some()).unwrap();
+    let block = pkm_core::blocks::blocks(&src)
+        .into_iter()
+        .find(|b| b.task.is_some())
+        .unwrap();
     let (offset, mark) = pkm_core::blocks::toggle_task(block.task.unwrap());
     let rev: Revision = vault.read_note("Daily.md").unwrap().revision();
     let _ = receipt;
-    vault.edit_note("Daily.md", rev, offset..offset + 1, mark).unwrap();
+    vault
+        .edit_note("Daily.md", rev, offset..offset + 1, mark)
+        .unwrap();
     after = vault.read_note("Daily.md").unwrap().into_source();
     assert!(after.contains("- [x] Open"), "{after:?}");
-    assert_eq!(after.len(), src.len(), "toggle changes one byte, never length");
+    assert_eq!(
+        after.len(),
+        src.len(),
+        "toggle changes one byte, never length"
+    );
 }
 
 #[test]
@@ -202,12 +268,29 @@ fn daily_note_creation_is_once_and_never_rewrites() {
     use pkm_daily::DailySettings;
     let (_root, _state, vault) = vault_with("Keep.md", "kept\n");
     let settings = DailySettings::default();
-    let first = vault.daily_note("2026-03-07", &settings, Some("2026-03-07T09:05:00+01:00"), true).unwrap();
+    let first = vault
+        .daily_note(
+            "2026-03-07",
+            &settings,
+            Some("2026-03-07T09:05:00+01:00"),
+            true,
+        )
+        .unwrap();
     assert!(first.created, "{first:?}");
     let bytes1 = fs::read_to_string(_root.path().join(&first.path)).unwrap();
-    let second = vault.daily_note("2026-03-07", &settings, Some("2026-03-07T10:00:00+01:00"), true).unwrap();
+    let second = vault
+        .daily_note(
+            "2026-03-07",
+            &settings,
+            Some("2026-03-07T10:00:00+01:00"),
+            true,
+        )
+        .unwrap();
     assert!(!second.created);
-    assert_eq!(fs::read_to_string(_root.path().join(&first.path)).unwrap(), bytes1);
+    assert_eq!(
+        fs::read_to_string(_root.path().join(&first.path)).unwrap(),
+        bytes1
+    );
 }
 
 #[test]
@@ -215,20 +298,41 @@ fn backlinks_and_similar_readers_on_synthetic_vault() {
     // Readers: backlinks find the linker; similar pairs are symmetric,
     // scored in range, input order independent.
     let (_root, _state, vault) = vault_with("Target.md", "# Target\n");
-    fs::write(_root.path().join("Linker.md"), "See [[Target]] and [[Target#Head]].\n").unwrap();
-    fs::write(_root.path().join("Twin.md"), "# Target\n\nSame words here for similarity purposes.\n").unwrap();
+    fs::write(
+        _root.path().join("Linker.md"),
+        "See [[Target]] and [[Target#Head]].\n",
+    )
+    .unwrap();
+    fs::write(
+        _root.path().join("Twin.md"),
+        "# Target\n\nSame words here for similarity purposes.\n",
+    )
+    .unwrap();
     let links = vault.backlinks("Target.md", 10).unwrap();
     assert_eq!(links.len(), 2, "{links:?}");
     assert!(links.iter().all(|l| l.path == "Linker.md"));
     // Highlight slices equal the link bytes in the source note.
     let src = fs::read_to_string(_root.path().join("Linker.md")).unwrap();
     for l in &links {
-        assert_eq!(&src[l.link.start_byte..l.link.end_byte], &l.link_context.context[l.link_context.highlight.byte_start..l.link_context.highlight.byte_end]);
+        assert_eq!(
+            &src[l.link.start_byte..l.link.end_byte],
+            &l.link_context.context
+                [l.link_context.highlight.byte_start..l.link_context.highlight.byte_end]
+        );
     }
     let notes = vec![
-        pkm_retrieval::similar::SimilarNote { path: "Target.md".into(), text: fs::read_to_string(_root.path().join("Target.md")).unwrap() },
-        pkm_retrieval::similar::SimilarNote { path: "Twin.md".into(), text: fs::read_to_string(_root.path().join("Twin.md")).unwrap() },
-        pkm_retrieval::similar::SimilarNote { path: "Linker.md".into(), text: src.clone() },
+        pkm_retrieval::similar::SimilarNote {
+            path: "Target.md".into(),
+            text: fs::read_to_string(_root.path().join("Target.md")).unwrap(),
+        },
+        pkm_retrieval::similar::SimilarNote {
+            path: "Twin.md".into(),
+            text: fs::read_to_string(_root.path().join("Twin.md")).unwrap(),
+        },
+        pkm_retrieval::similar::SimilarNote {
+            path: "Linker.md".into(),
+            text: src.clone(),
+        },
     ];
     let opts = pkm_retrieval::similar::SimilarOptions::default();
     let pairs1 = pkm_retrieval::similar::similar_pairs(&notes, &opts);
@@ -249,7 +353,15 @@ fn tag_rename_batch_applies_and_replays() {
     assert_eq!(zero_items().len(), 0);
     let preview_req = batch(
         "tag-preview",
-        vec![item("t1", "", BatchOperation::RenameTag { from: "project".into(), to: "work".into(), plan: String::new() })],
+        vec![item(
+            "t1",
+            "",
+            BatchOperation::RenameTag {
+                from: "project".into(),
+                to: "work".into(),
+                plan: String::new(),
+            },
+        )],
     );
     let preview = vault.preview_batch(&preview_req).unwrap();
     let plan = match &preview.items[0].outcome {
@@ -258,17 +370,47 @@ fn tag_rename_batch_applies_and_replays() {
     };
     let apply_req = batch(
         "tag-apply",
-        vec![item("t1", "", BatchOperation::RenameTag { from: "project".into(), to: "work".into(), plan: plan.clone() })],
+        vec![item(
+            "t1",
+            "",
+            BatchOperation::RenameTag {
+                from: "project".into(),
+                to: "work".into(),
+                plan: plan.clone(),
+            },
+        )],
     );
     let applied = vault.apply_batch(apply_req).unwrap();
-    assert!(matches!(applied.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&applied));
-    assert_eq!(fs::read_to_string(_root.path().join("Note.md")).unwrap(), "#work/alpha here and #other.\n");
+    assert!(
+        matches!(applied.items[0].outcome, BatchOutcome::Applied { .. }),
+        "{}",
+        show(&applied)
+    );
+    assert_eq!(
+        fs::read_to_string(_root.path().join("Note.md")).unwrap(),
+        "#work/alpha here and #other.\n"
+    );
     // Replay: same batch id + plan returns the recorded outcome, bytes stay.
     let replay_req = batch(
         "tag-apply",
-        vec![item("t1", "", BatchOperation::RenameTag { from: "project".into(), to: "work".into(), plan })],
+        vec![item(
+            "t1",
+            "",
+            BatchOperation::RenameTag {
+                from: "project".into(),
+                to: "work".into(),
+                plan,
+            },
+        )],
     );
     let replay = vault.apply_batch(replay_req).unwrap();
-    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&replay));
-    assert_eq!(fs::read_to_string(_root.path().join("Note.md")).unwrap(), "#work/alpha here and #other.\n");
+    assert!(
+        matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }),
+        "{}",
+        show(&replay)
+    );
+    assert_eq!(
+        fs::read_to_string(_root.path().join("Note.md")).unwrap(),
+        "#work/alpha here and #other.\n"
+    );
 }

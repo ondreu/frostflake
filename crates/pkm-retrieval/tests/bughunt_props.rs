@@ -8,8 +8,8 @@ use pkm_retrieval::metadata::{
     TaskEdit, TaskField, edit_frontmatter, frontmatter, plan_task_edit, tasks,
 };
 use pkm_retrieval::tags::{TagRename, apply, plan_rename};
-use serde_json::{Map, Value, json};
 use proptest::prelude::*;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 
 fn apply_one(source: &str, start: usize, end: usize, replacement: &str) -> String {
@@ -20,19 +20,51 @@ fn apply_one(source: &str, start: usize, end: usize, replacement: &str) -> Strin
 
 fn dateish() -> impl Strategy<Value = String> {
     prop::sample::select(vec![
-        "2026-12-09", "2026-02-30", "2026-02-29", "2024-02-29", "2026-13-01", "2026-00-10",
-        "2026-12-32", "2026-12-00", "0000-01-01", "9999-12-31", "2026-1-9", "2026/12/09",
-        "2026-12-09T10:00:00Z", "2026-12-09 10:00", "not-a-date", "", " 2026-12-09 ",
+        "2026-12-09",
+        "2026-02-30",
+        "2026-02-29",
+        "2024-02-29",
+        "2026-13-01",
+        "2026-00-10",
+        "2026-12-32",
+        "2026-12-00",
+        "0000-01-01",
+        "9999-12-31",
+        "2026-1-9",
+        "2026/12/09",
+        "2026-12-09T10:00:00Z",
+        "2026-12-09 10:00",
+        "not-a-date",
+        "",
+        " 2026-12-09 ",
     ])
     .prop_map(str::to_owned)
 }
 
 fn json_value() -> impl Strategy<Value = Value> {
     prop::sample::select(vec![
-        json!("text"), json!("42"), json!("true"), json!("null"), json!("yes"), json!("~"),
-        json!("2026-12-09"), json!("2026-02-30"), json!("1.5"), json!("0x10"), json!("a: b"),
-        json!("a #b"), json!([1, "x"]), json!({"a": 1}), json!(0), json!(-1), json!(1.5),
-        json!(true), json!(false), json!(null), json!([]), json!(["a", "b"]),
+        json!("text"),
+        json!("42"),
+        json!("true"),
+        json!("null"),
+        json!("yes"),
+        json!("~"),
+        json!("2026-12-09"),
+        json!("2026-02-30"),
+        json!("1.5"),
+        json!("0x10"),
+        json!("a: b"),
+        json!("a #b"),
+        json!([1, "x"]),
+        json!({"a": 1}),
+        json!(0),
+        json!(-1),
+        json!(1.5),
+        json!(true),
+        json!(false),
+        json!(null),
+        json!([]),
+        json!(["a", "b"]),
     ])
 }
 
@@ -180,14 +212,23 @@ proptest! {
 #[test]
 fn date_property_accepts_only_real_calendar_dates() {
     // Regression: the date kind must refuse impossible calendar dates.
-    for bad in ["2026-02-30", "2026-02-29", "2026-13-01", "2026-12-32", "2026-04-31"] {
+    for bad in [
+        "2026-02-30",
+        "2026-02-29",
+        "2026-13-01",
+        "2026-12-32",
+        "2026-04-31",
+    ] {
         assert!(
             property_value("due", PropertyKind::Date, &json!(bad)).is_err(),
             "{bad} must be refused"
         );
     }
     for good in ["2024-02-29", "2026-12-09", "2026-02-28"] {
-        assert!(property_value("due", PropertyKind::Date, &json!(good)).is_ok(), "{good}");
+        assert!(
+            property_value("due", PropertyKind::Date, &json!(good)).is_ok(),
+            "{good}"
+        );
     }
     // Datetime with an impossible day or time is refused too.
     assert!(property_value("due", PropertyKind::Date, &json!("2026-02-30T10:00:00Z")).is_err());
@@ -210,19 +251,52 @@ fn regression_task_dates_must_be_real_calendar_dates() {
     // Minimal: marking done with an impossible `today`, and setting a due
     // date that does not exist, are refused.
     let source = "- [ ] Task\n";
-    for bad in ["2026-02-30", "2026-02-29", "2026-13-01", "2026-12-32", "2026-04-31"] {
+    for bad in [
+        "2026-02-30",
+        "2026-02-29",
+        "2026-13-01",
+        "2026-12-32",
+        "2026-04-31",
+    ] {
         assert_eq!(
-            plan_task_edit(source, 0, 10, &TaskEdit::Status { status: "done".into(), today: bad.into() }),
+            plan_task_edit(
+                source,
+                0,
+                10,
+                &TaskEdit::Status {
+                    status: "done".into(),
+                    today: bad.into()
+                }
+            ),
             Err("invalid_date"),
             "today={bad}"
         );
         assert_eq!(
-            plan_task_edit(source, 0, 10, &TaskEdit::Field { field: TaskField::Due, value: Some(bad.into()) }),
+            plan_task_edit(
+                source,
+                0,
+                10,
+                &TaskEdit::Field {
+                    field: TaskField::Due,
+                    value: Some(bad.into())
+                }
+            ),
             Err("invalid_value"),
             "due={bad}"
         );
     }
-    assert!(plan_task_edit(source, 0, 10, &TaskEdit::Status { status: "done".into(), today: "2024-02-29".into() }).is_ok());
+    assert!(
+        plan_task_edit(
+            source,
+            0,
+            10,
+            &TaskEdit::Status {
+                status: "done".into(),
+                today: "2024-02-29".into()
+            }
+        )
+        .is_ok()
+    );
     // The reader reports no due/completion for an impossible written date.
     let listed = tasks("- [ ] Task [due:: 2026-02-30]\n");
     assert_eq!(listed.len(), 1);
