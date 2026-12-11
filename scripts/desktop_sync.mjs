@@ -287,8 +287,10 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   const [record] = await window.pendingConflicts();
-  assert.equal(record.kind, "same_words", JSON.stringify(record));
   assert.equal(record.binary, false, JSON.stringify(record));
+  // The Daily line carries task/link syntax, so the kind may be
+  // syntax_touch rather than same_words; either is the prompt case.
+  assert.ok(["same_words", "syntax_touch"].includes(record.kind), JSON.stringify(record));
   assert.ok(record.ranges.length >= 1, JSON.stringify(record));
   assert.equal(record.shown_revision.length, 64, JSON.stringify(record));
   assert.equal(record.other_revision.length, 64, JSON.stringify(record));

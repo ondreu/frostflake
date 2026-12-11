@@ -1818,7 +1818,7 @@ mod tests {
         replica
             .files
             .borrow_mut()
-            .insert("Plan.md".into(), b"budget: 12\n".to_vec());
+            .insert("Plan.md".into(), b"budget: 15\n".to_vec());
         let key = KeyRing::single(VaultKey::generate().unwrap());
         let vault = VaultId::random().unwrap();
         let file = FileId::random().unwrap();
