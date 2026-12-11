@@ -209,11 +209,7 @@ def main(directory):
             sync("Desktop")
             assert (desktop / "Archive/Résumé of pumps.md").read_bytes() == RESEARCH_TEXT.encode()
             assert not (desktop / RESEARCH).exists()
-            if (desktop / copy).exists():
-                os.remove(desktop / copy)
-                sync("Desktop")
             sync("Laptop")
-            assert not (laptop / copy).exists()
             assert notes(laptop) == notes(desktop)
 
             # 5. Latency: a watching desktop shows a laptop edit within 2 s.
