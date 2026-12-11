@@ -95,7 +95,8 @@ pub use recovery_report::{
     RecoveryVersion,
 };
 pub use search::{
-    Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
+    Citation, CitationResult, DenseState, IndexStatus, PropertyFilter, SearchCriteria, SearchHit,
+    SearchMode, SearchPage, WarmedIndex,
 };
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
@@ -149,6 +150,7 @@ pub enum VaultError {
     NotRegularFile,
     InvalidCursor,
     CursorExpired,
+    InvalidSearchCriteria,
     BatchUnavailable,
     InvalidBatch,
     BatchIdReused,
@@ -245,6 +247,9 @@ impl fmt::Display for VaultError {
             Self::InvalidCursor => formatter.write_str("invalid search cursor"),
             Self::CursorExpired => {
                 formatter.write_str("search results changed; start a new search")
+            }
+            Self::InvalidSearchCriteria => {
+                formatter.write_str("invalid search criteria (check the date range)")
             }
             Self::BatchUnavailable => {
                 formatter.write_str("configure PKM_BATCH_STATE outside the vault")
@@ -356,6 +361,7 @@ impl VaultError {
             Self::NotRegularFile => "not_regular_file",
             Self::InvalidCursor => "invalid_cursor",
             Self::CursorExpired => "cursor_expired",
+            Self::InvalidSearchCriteria => "invalid_search_criteria",
             Self::BatchUnavailable => "batch_unavailable",
             Self::InvalidBatch => "invalid_batch",
             Self::BatchIdReused => "idempotency_key_reuse",

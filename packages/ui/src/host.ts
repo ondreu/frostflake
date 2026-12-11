@@ -33,6 +33,20 @@ export type Capabilities = { write: boolean; batch: boolean; recover: boolean; s
 export type SearchHit = { path: string; title: string; excerpt: string };
 export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
 
+/** Full search criteria, the same on desktop, web, server and MCP. */
+export type SearchCriteria = {
+  folder?: string | null;
+  tags?: string[];
+  tagMatch?: "descendants" | "exact";
+  noteType?: string | null;
+  properties?: { key: string; value: string }[];
+  updatedFrom?: string | null;
+  updatedTo?: string | null;
+  createdFrom?: string | null;
+  createdTo?: string | null;
+  mode?: "bm25" | "hybrid";
+};
+
 /** A daily note: its vault path, and whether this call created it. */
 export type DailyNote = { path: string; created: boolean };
 /** One daily note of a page: the day it stands for and its vault path. */
@@ -352,7 +366,7 @@ export interface NoteHost {
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
   listPaths(): Promise<string[]>;
   /** Full-text search, by note title and body, like the desktop's search panel. */
-  search(query: string, cursor?: string | null): Promise<SearchPage>;
+  search(query: string, criteria?: SearchCriteria | null, cursor?: string | null): Promise<SearchPage>;
   /**
    * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
    * daily-notes settings when it does not exist, as one write through the

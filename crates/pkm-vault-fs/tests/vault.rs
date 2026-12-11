@@ -383,3 +383,103 @@ fn search_cursor_expires_when_tag_match_changes() {
         Err(VaultError::CursorExpired)
     ));
 }
+
+#[test]
+fn search_criteria_filter_type_property_dates_folder_and_mode() {
+    use pkm_vault_fs::{PropertyFilter, SearchCriteria, SearchMode};
+    let root = tempfile::tempdir().unwrap();
+    let notes = [
+        (
+            "Projects/Alpha.md",
+            "---\ntype: Project\nstatus: active\nupdated: 2026-01-15\ncreated: 2025-12-01\ntags: [lab]\n---\n# Alpha\npump alpha #ops\n",
+        ),
+        (
+            "Projects/Beta.md",
+            "---\ntype: Note\nstatus: archived\nupdated: 2026-06-01\ncreated: 2026-01-01\n---\n# Beta\npump beta\n",
+        ),
+        ("Pro/Clash.md", "pump clash without frontmatter\n"),
+        (
+            "Projects/Gamma.md",
+            "---\ntype: Project\nstatus: active\nupdated: 2024-05-05\n---\npump gamma #lab #ops\n",
+        ),
+    ];
+    for (path, text) in notes {
+        let full = root.path().join(path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, text).unwrap();
+    }
+    let vault = pkm_vault_fs::Vault::open(root.path()).unwrap();
+    let paths = |c: &SearchCriteria| -> Vec<String> {
+        let mut v: Vec<String> = vault
+            .search_criteria("pump", c, None, 20)
+            .unwrap()
+            .hits
+            .iter()
+            .map(|h| h.citation.path.clone())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    assert_eq!(
+        paths(&SearchCriteria::default()),
+        [
+            "Pro/Clash.md",
+            "Projects/Alpha.md",
+            "Projects/Beta.md",
+            "Projects/Gamma.md"
+        ]
+    );
+    let c = SearchCriteria {
+        folder: Some("Pro".into()),
+        ..Default::default()
+    };
+    assert_eq!(paths(&c), ["Pro/Clash.md"], "Pro must not match Projects/");
+    let c = SearchCriteria {
+        note_type: Some("Project".into()),
+        ..Default::default()
+    };
+    assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+    let c = SearchCriteria {
+        properties: vec![PropertyFilter {
+            key: "status".into(),
+            value: "archived".into(),
+        }],
+        ..Default::default()
+    };
+    assert_eq!(paths(&c), ["Projects/Beta.md"]);
+    let c = SearchCriteria {
+        updated_from: Some("2026-01-01".into()),
+        updated_to: Some("2026-01-31".into()),
+        ..Default::default()
+    };
+    assert_eq!(paths(&c), ["Projects/Alpha.md"]);
+    let c = SearchCriteria {
+        created_from: Some("2026-01-01".into()),
+        ..Default::default()
+    };
+    assert_eq!(paths(&c), ["Projects/Beta.md"]);
+    let c = SearchCriteria {
+        tags: vec!["lab".into()],
+        mode: SearchMode::Hybrid,
+        ..Default::default()
+    };
+    assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+    let bad = SearchCriteria {
+        updated_from: Some("2026-02-01".into()),
+        updated_to: Some("2026-01-01".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        vault.search_criteria("pump", &bad, None, 20),
+        Err(pkm_vault_fs::VaultError::InvalidSearchCriteria)
+    ));
+    let bad2 = SearchCriteria {
+        created_from: Some("nope".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        vault.search_criteria("pump", &bad2, None, 20),
+        Err(pkm_vault_fs::VaultError::InvalidSearchCriteria)
+    ));
+}

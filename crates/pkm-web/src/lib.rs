@@ -10,7 +10,7 @@ use std::cell::RefCell;
 
 use pkm_core::transaction::Patch;
 use pkm_core::{EditError, Note, Revision};
-use pkm_retrieval::search::{SearchError, SearchIndex, SearchPage};
+use pkm_retrieval::search::{SearchCriteria, SearchError, SearchIndex, SearchPage};
 #[cfg(feature = "bench")]
 use pkm_syntax::parsed::Parsed;
 #[cfg(feature = "bench")]
@@ -1640,6 +1640,8 @@ pub struct SearchRequest {
     notes: Vec<SearchNote>,
     query: String,
     #[serde(default)]
+    criteria: Option<SearchCriteria>,
+    #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
@@ -1662,9 +1664,17 @@ pub fn search(request: &[u8]) -> (i32, String) {
             revision: &note.revision,
         })
         .collect();
-    page_result(pkm_retrieval::search::search_notes(
+    let criteria = request.criteria.unwrap_or_default();
+    if criteria.validate().is_err() {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_search_criteria"}).to_string(),
+        );
+    }
+    page_result(pkm_retrieval::search::search_notes_criteria(
         &notes,
         &request.query,
+        &criteria,
         request.cursor.as_deref(),
         request.limit.unwrap_or(5),
     ))
@@ -1686,6 +1696,7 @@ fn page_result(result: Result<SearchPage, SearchError>) -> (i32, String) {
             serde_json::json!({"code": match error {
                 SearchError::InvalidCursor => "invalid_cursor",
                 SearchError::CursorExpired => "cursor_expired",
+                SearchError::InvalidCriteria => "invalid_search_criteria",
             }})
             .to_string(),
         ),
@@ -1710,6 +1721,8 @@ pub enum IndexNotes {
 #[serde(deny_unknown_fields)]
 pub struct IndexSearchRequest {
     query: String,
+    #[serde(default)]
+    criteria: Option<SearchCriteria>,
     #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
@@ -1769,9 +1782,17 @@ pub fn index_search(request: &[u8]) -> (i32, String) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
+    let criteria = request.criteria.unwrap_or_default();
+    if criteria.validate().is_err() {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_search_criteria"}).to_string(),
+        );
+    }
     INDEX.with(|index| {
-        page_result(index.borrow().search(
+        page_result(index.borrow().search_criteria(
             &request.query,
+            &criteria,
             request.cursor.as_deref(),
             request.limit.unwrap_or(5),
         ))

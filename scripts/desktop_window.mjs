@@ -571,6 +571,23 @@ try {
   assert.equal(archived.context, "Old survey › Method · Note updated 2025-03-14 · Archived");
   assert.deepEqual(await files(vault), beforeSearch, "searching changed the vault");
 
+  // T4: one filtered search through the desktop command (folder + property).
+  const filtered = await window.invoke("search", {
+    query: "survey",
+    criteria: { folder: "Archive", properties: [{ key: "status", value: "archived" }], mode: "bm25" },
+    cursor: null,
+  });
+  assert.ok(filtered.ok, JSON.stringify(filtered));
+  const filteredPaths = [...new Set(filtered.ok.hits.map((hit) => hit.citation.path))].sort();
+  assert.deepEqual(filteredPaths, [ARCHIVED], JSON.stringify(filtered.ok));
+  const badRange = await window.invoke("search", {
+    query: "survey",
+    criteria: { updatedFrom: "2026-02-01", updatedTo: "2026-01-01" },
+    cursor: null,
+  });
+  assert.ok(badRange.error, JSON.stringify(badRange));
+  assert.match(JSON.stringify(badRange.error), /invalid_search_criteria/, JSON.stringify(badRange));
+
   // Record which browser storage APIs this WebView offers to a future shared web store.
   const webview = await window.run(`return {
     user_agent: navigator.userAgent,
