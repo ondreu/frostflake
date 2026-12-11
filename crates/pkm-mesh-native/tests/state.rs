@@ -303,9 +303,9 @@ fn the_map_names_who_added_each_device_and_which_are_active() {
 
 /// B3 decision 2, state layer: a device removed by a member learns of
 /// its removal through a refused session and the device map then shows
-/// itself as removed (never as "this device"), and its membership
-/// actions are refused. Uses on-disk state so the persisted roster and
-/// the map status survive a restart.
+/// itself as removed (never as "this device" or a member), and its
+/// membership actions are refused. Uses on-disk state so the persisted
+/// roster and the map status survive a restart.
 #[test]
 fn a_removed_device_shows_itself_as_removed_after_a_refused_session() {
     use pkm_mesh::connect;
@@ -340,7 +340,7 @@ fn a_removed_device_shows_itself_as_removed_after_a_refused_session() {
         .into_iter()
         .find(|d| d.key == beta)
         .expect("beta is named in its own map");
-    assert_eq!(me.status, DeviceStatus::Removed);
+    assert_eq!(me.status, DeviceStatus::RemovedSelf);
     let mut b = b;
     assert_eq!(
         b.device.remove(alpha),

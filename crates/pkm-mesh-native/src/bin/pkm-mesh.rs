@@ -39,7 +39,7 @@ use std::{
     process::ExitCode,
 };
 
-use pkm_mesh::{MemberKey, RecoveryKit, membership::DeviceKey, pairing};
+use pkm_mesh::{MemberKey, MembershipError, RecoveryKit, membership::DeviceKey, pairing};
 use pkm_mesh_native::{
     contacts::Via,
     noise::NoiseConn,
@@ -207,10 +207,20 @@ fn run() -> Result<(), String> {
         "remove" => {
             let mut state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
             let device = MemberKey::from_hex(args.get("--device")?).ok_or("device is not a key")?;
-            let removed = state
-                .device
-                .remove_stolen(device)
-                .map_err(|error| format!("{error:?}"))?;
+            // A refused cascade (caller not a member, or the cascade
+            // would include the caller) exits non-zero and prints no
+            // "removed" line (B3 decision 1).
+            let removed = state.device.remove_stolen(device).map_err(|error| {
+                match error {
+                    MembershipError::NotAMember(_) => format!(
+                        "refused: this device is not a member, so its removal would not count"
+                    ),
+                    MembershipError::WouldRemoveSelf(_) => format!(
+                        "refused: the removal cascade includes this device; \
+                         remove from another device, or use the recovery kit"
+                    ),
+                }
+            })?;
             state.flush().map_err(|error| error.to_string())?;
             println!("removed {} device(s)", removed.len());
         }
@@ -294,6 +304,7 @@ fn run() -> Result<(), String> {
                     DeviceStatus::ThisDevice => "this device",
                     DeviceStatus::Member => "member",
                     DeviceStatus::Removed => "removed",
+                    DeviceStatus::RemovedSelf => "removed (this device)",
                 };
                 let seen = match &device.contact {
                     Some(contact) => format!(

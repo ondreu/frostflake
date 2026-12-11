@@ -26,7 +26,7 @@ use pkm_pairing::{JOINER, MEMBER, PakeError, WRONG_CODE, acceptable, establish};
 pub use pkm_pairing::{MAX_NAME, new_code};
 
 use crate::{
-    Device, NotAMember,
+    Device, MembershipError,
     membership::{DeviceKey, MemberKey, Op, RosterError, Signer},
     session::Conn,
     store::{Reader, put_bytes, put_op},
@@ -172,7 +172,7 @@ pub fn host_with_server_key(
     };
     device
         .approve(joining, &name)
-        .map_err(|NotAMember(_)| PairError::NotAMember)?;
+        .map_err(|MembershipError::NotAMember(_)| PairError::NotAMember)?;
     let create: &Op = device.roster.create_op();
     let mut body = vec![if server_key.is_some() { 2 } else { 1 }];
     put_op(&mut body, create);
