@@ -768,9 +768,9 @@ churn schedules in `crates/pkm-mesh/tests/churn.rs`, and the loopback
 process harness rerun (converges in the quiet settle).
 
 Snapshot sessions are admitted one at a time per device
-(`MeshState::session_gate`): a clone transiently copies the in-memory
-history, and unbounded concurrent clones OOM-killed a 400 MB-history
-device at ~9 GB RSS in testing. A queued session holds no lock; if its
-wait outlasts the peer's read patience it fails and the next round
-retries, with landed rounds kept either way.
+(`MeshState::session_gate`, try-only so mutual dials cannot deadlock
+each other): a clone transiently copies the in-memory history, and
+unbounded concurrent clones OOM-killed a 400 MB-history device at ~9 GB
+RSS in testing. A refused session retries on the next round, with landed
+rounds kept either way.
 

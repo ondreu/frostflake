@@ -89,8 +89,9 @@ pub struct MeshState {
     /// Bounds snapshot-clone sessions to one at a time on this device:
     /// a clone transiently doubles the in-memory history, and unbounded
     /// concurrent clones OOM (bug B1 follow-up; unbounded history growth
-    /// itself is B2). Queued sessions hold no lock and fail over to the
-    /// next round if the peer's patience runs out first.
+    /// itself is B2). Admission is try-only (never queue with the
+    /// connection open — mutual dials would deadlock); a refused session
+    /// retries on the next round.
     pub session_gate: std::sync::Arc<SessionGate>,
 }
 
@@ -109,20 +110,22 @@ impl SessionGate {
         }
     }
 
-    /// Waits until no session is running on this device, then takes the
-    /// slot. The caller holds nothing while waiting.
-    pub fn acquire(&self) {
+    /// Takes the slot without waiting. Failing fast (rather than queueing
+    /// with the connection open) is load-bearing: two devices dialing each
+    /// other at the same moment would otherwise deadlock — each side's
+    /// outgoing session holding its gate while the incoming session waits
+    /// behind it — until read timeouts fire (the Dec-10 mutual-dial
+    /// lesson). A refused session retries on the next round.
+    pub fn try_acquire(&self) -> bool {
         let mut active = self
             .active
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        while *active > 0 {
-            active = self
-                .free
-                .wait(active)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *active > 0 {
+            return false;
         }
         *active = 1;
+        true
     }
 
     pub fn release(&self) {

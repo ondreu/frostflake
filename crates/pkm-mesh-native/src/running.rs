@@ -70,14 +70,18 @@ pub fn session(
     log: Log,
 ) -> Vec<Report> {
     // One snapshot session at a time on this device (see
-    // `MeshState::session_gate`): a queued session blocks here holding
-    // nothing; if the holder runs long, the peer's read patience ends
-    // this session with an error and the next round retries.
+    // `MeshState::session_gate`): if one is already running, fail fast and
+    // let the round retry — queueing here with the connection open would
+    // deadlock mutual dials (each side's outgoing session holding its
+    // gate while the incoming one waits behind it).
     let gate = {
         let state = lock_blocking(state);
         std::sync::Arc::clone(&state.session_gate)
     };
-    gate.acquire();
+    if !gate.try_acquire() {
+        log("session failed: busy with another session; try again");
+        return Vec::new();
+    }
     let mut reports = Vec::new();
     let result = (|| {
         // Brief lock: reconcile (edits made since the last pass go out in
