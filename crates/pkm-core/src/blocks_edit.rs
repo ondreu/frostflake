@@ -583,9 +583,9 @@ pub fn plan_block_transform(
             ))
         }
         BlockKindTarget::Paragraph => finish(contents.join(eol) + eol),
-        BlockKindTarget::BulletList => finish(render_list(&contents, "- ", "  ", eol)),
-        BlockKindTarget::NumberedList => finish(render_list(&contents, "1. ", "   ", eol)),
-        BlockKindTarget::Task => finish(render_list(&contents, "- [ ] ", "      ", eol)),
+        BlockKindTarget::BulletList => finish(render_lines(&contents, "- ", "  ", eol)),
+        BlockKindTarget::NumberedList => finish(render_lines(&contents, "1. ", "   ", eol)),
+        BlockKindTarget::Task => finish(render_lines(&contents, "- [ ] ", "      ", eol)),
         BlockKindTarget::Quote => finish(render_lines(&contents, "> ", "> ", eol)),
         BlockKindTarget::CodeFence => {
             if from == SourceKind::Fence {
@@ -631,10 +631,6 @@ fn render_lines(contents: &[String], first: &str, cont: &str, eol: &str) -> Stri
     s
 }
 
-fn render_list(contents: &[String], marker: &str, cont_indent: &str, eol: &str) -> String {
-    render_lines(contents, marker, cont_indent, eol)
-}
-
 fn render_fence(contents: &[String], eol: &str) -> String {
     let max_run = contents
         .iter()
@@ -661,6 +657,18 @@ fn render_fence(contents: &[String], eol: &str) -> String {
 /// - duplicate: `{"op":"duplicate","units":[BlockId...]}`
 /// - delete: `{"op":"delete","units":[BlockId...]}`
 /// - transform: `{"op":"transform","unit":BlockId,"kind":BlockKindTarget}`
+fn steps_json(steps: &[Step]) -> String {
+    #[derive(Serialize)]
+    struct Answer<'a> {
+        steps: &'a [Step],
+    }
+    serde_json::to_string(&Answer { steps }).unwrap_or_else(|_| error_json(BlockPlanError::Empty))
+}
+
+fn error_json(error: BlockPlanError) -> String {
+    format!("{{\"error\":\"{}\"}}", error.as_str())
+}
+
 pub fn plan_block_json(source: &str, request: &str) -> String {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields, tag = "op", rename_all = "camelCase")]
@@ -697,18 +705,8 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
         Op::Transform { unit, kind } => plan_block_transform(source, unit, *kind),
     };
     match result {
-        Ok(steps) => {
-            let mut out = String::from("{\"steps\":[");
-            for (i, step) in steps.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(step).unwrap_or_default());
-            }
-            out.push_str("]}");
-            out
-        }
-        Err(error) => format!("{{\"error\":\"{}\"}}", error.as_str()),
+        Ok(steps) => steps_json(&steps),
+        Err(error) => error_json(error),
     }
 }
 
