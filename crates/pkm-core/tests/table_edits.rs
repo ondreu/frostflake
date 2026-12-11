@@ -43,17 +43,22 @@ fn cell() -> impl Strategy<Value = String> {
 
 fn edit() -> impl Strategy<Value = TableEdit> {
     prop_oneof![
-        (0usize..4, proptest::collection::vec(cell(), 0..4))
-            .prop_map(|(row, values)| TableEdit::InsertRow {
+        (0usize..4, proptest::collection::vec(cell(), 0..4)).prop_map(|(row, values)| {
+            TableEdit::InsertRow {
                 row: row + 1,
                 values,
-            }),
+            }
+        }),
         (0usize..4).prop_map(|row| TableEdit::DeleteRow { row: row + 1 }),
         (0usize..4, 0usize..4).prop_map(|(from, to)| TableEdit::MoveRow {
             from: from + 1,
             to: to + 1,
         }),
-        (0usize..5, prop::option::of(cell()), proptest::collection::vec(cell(), 0..4))
+        (
+            0usize..5,
+            prop::option::of(cell()),
+            proptest::collection::vec(cell(), 0..4)
+        )
             .prop_map(|(column, header, values)| TableEdit::InsertColumn {
                 column,
                 header,
@@ -80,7 +85,9 @@ fn edit() -> impl Strategy<Value = TableEdit> {
 fn table(eol: &str, width: usize, rows: &[Vec<String>]) -> String {
     let escaped = |value: &str| value.replace('|', "\\|");
     let mut out = format!("Before{eol}{eol}");
-    let header: Vec<String> = (0..width).map(|column| format!(" H{} ", column + 1)).collect();
+    let header: Vec<String> = (0..width)
+        .map(|column| format!(" H{} ", column + 1))
+        .collect();
     out.push_str(&format!("|{}|{eol}", header.join("|")));
     let delimiter: Vec<String> = (0..width).map(|_| "---".to_owned()).collect();
     out.push_str(&format!("|{}|{eol}", delimiter.join("|")));

@@ -1,8 +1,8 @@
 //! Markdown (GFM) tables: one cell edit as one byte patch, every other byte
 //! of the note kept, padding and alignment rows included.
 
-use std::{cmp::Ordering, fmt};
 use std::ops::Range;
+use std::{cmp::Ordering, fmt};
 
 use serde::Deserialize;
 
@@ -253,10 +253,7 @@ pub fn table_cell_edit_json(
 
 /// The direction of a table sort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[cfg_attr(
-    feature = "schemars",
-    derive(schemars::JsonSchema)
-)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum SortDirection {
     /// Numbers and text ascending; empty cells last.
@@ -276,10 +273,7 @@ impl Default for SortDirection {
 /// (the delimiter row is not a row), exactly as [`set_cell`] counts; the
 /// row and column operations below count body rows and all columns.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[cfg_attr(
-    feature = "schemars",
-    derive(schemars::JsonSchema)
-)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TableEdit {
     /// Set one cell's text (pipes escaped); see [`set_cell`].
@@ -379,11 +373,7 @@ fn ending_at(source: &str, at: usize) -> &'static str {
 /// The first line ending used inside `range`, or LF.
 fn table_eol(source: &str, range: &Range<usize>) -> &'static str {
     let text = &source[range.clone()];
-    if text.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    }
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
 /// A parsed table: its lines (without endings), the header width, and
@@ -486,7 +476,11 @@ enum SortKey {
     Empty,
 }
 
-fn sort_key(source: &str, content: Option<&Range<usize>>, format: &pkm_formula::NumberFormat) -> SortKey {
+fn sort_key(
+    source: &str,
+    content: Option<&Range<usize>>,
+    format: &pkm_formula::NumberFormat,
+) -> SortKey {
     let Some(content) = content else {
         return SortKey::Empty;
     };
@@ -506,9 +500,7 @@ fn compare_keys(left: &SortKey, right: &SortKey, descending: bool) -> Ordering {
         (SortKey::Empty, SortKey::Empty) => Ordering::Equal,
         (SortKey::Empty, _) => Ordering::Greater,
         (_, SortKey::Empty) => Ordering::Less,
-        (SortKey::Number(x), SortKey::Number(y)) => {
-            x.partial_cmp(y).unwrap_or(Ordering::Equal)
-        }
+        (SortKey::Number(x), SortKey::Number(y)) => x.partial_cmp(y).unwrap_or(Ordering::Equal),
         (SortKey::Number(_), SortKey::Text(_)) => Ordering::Less,
         (SortKey::Text(_), SortKey::Number(_)) => Ordering::Greater,
         (SortKey::Text(x), SortKey::Text(y)) => x.cmp(y),
@@ -525,14 +517,14 @@ fn compare_keys(left: &SortKey, right: &SortKey, descending: bool) -> Ordering {
 
 /// The byte patch replacing the line texts of `span` (each line's ending
 /// kept at its own position), or None when the texts are unchanged.
-fn line_patch(
-    source: &str,
-    span: &[Range<usize>],
-    texts: &[String],
-) -> Option<Patch> {
+fn line_patch(source: &str, span: &[Range<usize>], texts: &[String]) -> Option<Patch> {
     debug_assert_eq!(span.len(), texts.len());
     let current: Vec<&str> = span.iter().map(|line| &source[line.clone()]).collect();
-    if current.iter().map(|text| *text).eq(texts.iter().map(String::as_str)) {
+    if current
+        .iter()
+        .map(|text| *text)
+        .eq(texts.iter().map(String::as_str))
+    {
         return None;
     }
     let mut replacement = String::new();
@@ -554,7 +546,10 @@ fn line_patch(
 /// and the trailing spaces, all as they were.
 fn rebuild_row(source: &str, line: &Range<usize>, segments: &[String]) -> String {
     let row = parse_row(source, line.clone());
-    let first = row.segments.first().map_or(line.start, |segment| segment.start);
+    let first = row
+        .segments
+        .first()
+        .map_or(line.start, |segment| segment.start);
     let mut out = source[line.start..first].to_owned();
     for (index, segment) in segments.iter().enumerate() {
         if index > 0 {
@@ -565,7 +560,10 @@ fn rebuild_row(source: &str, line: &Range<usize>, segments: &[String]) -> String
     if row.trailing_pipe {
         out.push('|');
     }
-    let last_end = row.segments.last().map_or(line.start, |segment| segment.end);
+    let last_end = row
+        .segments
+        .last()
+        .map_or(line.start, |segment| segment.end);
     out.push_str(&source[row.end.max(last_end)..line.end]);
     out
 }
@@ -647,11 +645,7 @@ pub fn plan_table_edit(
     let lines = &parsed.lines;
     let body_lines = &lines[2..2 + parsed.body];
     match edit {
-        TableEdit::SetCell {
-            row,
-            column,
-            value,
-        } => set_cell(source, range, *row, *column, value),
+        TableEdit::SetCell { row, column, value } => set_cell(source, range, *row, *column, value),
         TableEdit::InsertRow { row, values } => {
             if *row == 0 || *row > parsed.body + 1 || values.len() > parsed.width {
                 return Err(TableError::OutOfRange);
@@ -841,7 +835,9 @@ pub fn plan_table_edit(
                 })
                 .collect();
             let mut order: Vec<usize> = (0..parsed.body).collect();
-            order.sort_by(|&a, &b| compare_keys(&keys[a], &keys[b], *direction == SortDirection::Descending));
+            order.sort_by(|&a, &b| {
+                compare_keys(&keys[a], &keys[b], *direction == SortDirection::Descending)
+            });
             if order.iter().enumerate().all(|(index, &row)| index == row) {
                 return Ok(None);
             }
@@ -967,10 +963,7 @@ mod tests {
             Err(TableError::NotATable)
         );
     }
-    fn apply_edit(
-        source: &str,
-        edit: &TableEdit,
-    ) -> Result<String, TableError> {
+    fn apply_edit(source: &str, edit: &TableEdit) -> Result<String, TableError> {
         let start = source
             .find('|')
             .map_or(0, |pipe| source[..pipe].rfind('\n').map_or(0, |n| n + 1));
@@ -995,7 +988,8 @@ mod tests {
 
     #[test]
     fn insert_and_delete_rows_keep_every_other_byte() {
-        let table = "Before\r\n\r\n| A | B |\r\n|---|--:|\r\n| 1 | 2 |\r\n| 3 | 4 |\r\n\r\nAfter\r\n";
+        let table =
+            "Before\r\n\r\n| A | B |\r\n|---|--:|\r\n| 1 | 2 |\r\n| 3 | 4 |\r\n\r\nAfter\r\n";
         assert_eq!(
             apply_edit(table, &ins_row(2, &["x", "y"])).unwrap(),
             "Before\r\n\r\n| A | B |\r\n|---|--:|\r\n| 1 | 2 |\r\n| x | y |\r\n| 3 | 4 |\r\n\r\nAfter\r\n"
@@ -1028,7 +1022,10 @@ mod tests {
             apply_edit(eof, &ins_row(3, &["5", "6"])).unwrap(),
             "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |"
         );
-        assert_eq!(apply_edit(table, &ins_row(0, &[])), Err(TableError::OutOfRange));
+        assert_eq!(
+            apply_edit(table, &ins_row(0, &[])),
+            Err(TableError::OutOfRange)
+        );
         assert_eq!(
             apply_edit(table, &ins_row(4, &[])),
             Err(TableError::OutOfRange)
@@ -1054,7 +1051,10 @@ mod tests {
             apply_edit(table, &TableEdit::MoveRow { from: 3, to: 1 }).unwrap(),
             "| A | B | C |\n|:--|--:|:-:|\n| 7 | 8 | 9 |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n"
         );
-        assert_eq!(apply_edit(table, &TableEdit::MoveRow { from: 2, to: 2 }).unwrap(), table);
+        assert_eq!(
+            apply_edit(table, &TableEdit::MoveRow { from: 2, to: 2 }).unwrap(),
+            table
+        );
         assert_eq!(
             apply_edit(
                 table,
@@ -1160,10 +1160,13 @@ mod tests {
         let sorted = "| N |\n|---|\n| 1 |\n| 2 |\n";
         assert_eq!(apply_edit(sorted, &asc_column()).unwrap(), sorted);
         assert_eq!(
-            apply_edit(sorted, &TableEdit::Sort {
-                column: 5,
-                direction: SortDirection::Ascending,
-            }),
+            apply_edit(
+                sorted,
+                &TableEdit::Sort {
+                    column: 5,
+                    direction: SortDirection::Ascending,
+                }
+            ),
             Err(TableError::OutOfRange)
         );
     }
@@ -1195,12 +1198,7 @@ mod tests {
             Err(TableError::NotATable)
         );
         // JSON in, patch JSON out; unknown ops are invalid requests.
-        let json = table_edit_request_json(
-            table,
-            0,
-            table.len(),
-            r#"{"op":"delete_row","row":1}"#,
-        );
+        let json = table_edit_request_json(table, 0, table.len(), r#"{"op":"delete_row","row":1}"#);
         assert_eq!(
             json,
             format!(
@@ -1218,5 +1216,4 @@ mod tests {
             "null"
         );
     }
-
 }

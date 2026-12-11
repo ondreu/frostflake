@@ -2922,7 +2922,10 @@ mod table_edit_tests {
         // An unknown operation is an invalid request; a known edit on a
         // non-table carries the core's words.
         let bad = format!(r#"{{"start":0,"end":{},"op":"warp"}}"#, source.len());
-        assert_eq!(table_edit(source.as_bytes(), bad.as_bytes()).0, status::INVALID_REQUEST);
+        assert_eq!(
+            table_edit(source.as_bytes(), bad.as_bytes()).0,
+            status::INVALID_REQUEST
+        );
         let (code, output) = table_edit(
             b"just text\n",
             br#"{"start":0,"end":10,"op":"delete_row","row":1}"#,
