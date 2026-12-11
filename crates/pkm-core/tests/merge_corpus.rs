@@ -338,7 +338,8 @@ fn corpus_outcomes_match_expectations_and_counts() {
         let conflict = outcome == Merge::Conflict;
         after += conflict as usize;
         assert_eq!(
-            conflict, case.after_conflict,
+            conflict,
+            case.after_conflict,
             "{}: expected {} got {outcome:?}",
             case.name,
             if case.after_conflict {
@@ -371,6 +372,9 @@ fn corpus_outcomes_match_expectations_and_counts() {
             );
         }
     }
-    assert_eq!(before, 15, "conflict-copy count before the structured merge");
+    assert_eq!(
+        before, 15,
+        "conflict-copy count before the structured merge"
+    );
     assert_eq!(after, 12, "conflict-copy count after the structured merge");
 }

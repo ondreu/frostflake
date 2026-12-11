@@ -169,14 +169,15 @@ pub fn conflict_info(base: &str, ours: &str, theirs: &str) -> Option<ConflictInf
         let (bk, ok, tk) = (shared(bf), shared(of), shared(tf));
         for key in &bk {
             let val = |block: &str, wanted: &str| {
-                parse_front(block)
-                    .and_then(|front| front.entries.iter().find(|(k, _)| k == wanted).map(|(_, v)| v.clone()))
+                parse_front(block).and_then(|front| {
+                    front
+                        .entries
+                        .iter()
+                        .find(|(k, _)| k == wanted)
+                        .map(|(_, v)| v.clone())
+                })
             };
-            let (bv, ov, tv) = (
-                val(bf, key),
-                val(of, key),
-                val(tf, key),
-            );
+            let (bv, ov, tv) = (val(bf, key), val(of, key), val(tf, key));
             if ov != tv && ov != bv && tv != bv {
                 ranges.push(ConflictRange {
                     base: byte_offset(&bl, 0)..byte_offset(&bl, 0) + bf.len(),
@@ -239,7 +240,10 @@ fn top_blocks(text: &str, offset: usize) -> Vec<Block> {
         })
         .filter(|block| {
             block.end > offset
-                && !matches!(block.kind, pkm_syntax::Kind::Bom | pkm_syntax::Kind::Frontmatter)
+                && !matches!(
+                    block.kind,
+                    pkm_syntax::Kind::Bom | pkm_syntax::Kind::Frontmatter
+                )
         })
         .collect();
     if let Some(first) = blocks.first_mut() {
@@ -368,7 +372,10 @@ fn merge_block_lists(texts: &BlockTexts) -> Option<String> {
     let insertions = |sides: &[Side]| -> Vec<BlockPair> {
         // Changed blocks left after pairing every base block this side
         // did not keep are this side's insertions.
-        let kept = sides.iter().filter(|kind| matches!(kind, Side::Kept(_))).count();
+        let kept = sides
+            .iter()
+            .filter(|kind| matches!(kind, Side::Kept(_)))
+            .count();
         let mut changed: Vec<BlockPair> = sides
             .iter()
             .filter_map(|kind| match kind {
@@ -477,7 +484,11 @@ fn merge_block_inside(base: &str, ours: &str, theirs: &str) -> Option<String> {
 /// so a fence inside a list is opaque too.
 fn is_opaque_block(text: &str) -> bool {
     let first = text.lines().next().unwrap_or("");
-    if first.starts_with("    ") || first.starts_with('\t') || first.starts_with("```") || first.starts_with("~~~") {
+    if first.starts_with("    ")
+        || first.starts_with('\t')
+        || first.starts_with("```")
+        || first.starts_with("~~~")
+    {
         return true;
     }
     pkm_syntax::parsed::with_parsed(text, |parsed| {
@@ -490,15 +501,16 @@ fn is_opaque_block(text: &str) -> bool {
                     | pkm_syntax::Kind::MathBlock
                     | pkm_syntax::Kind::HtmlBlock
                     | pkm_syntax::Kind::Unknown
-            ) || tree
-                .nodes()
-                .any(|inner| {
-                    let range = tree.range(inner);
-                    let outer = tree.range(id);
-                    range.start >= outer.start
-                        && range.end <= outer.end
-                        && matches!(tree.kind(inner), pkm_syntax::Kind::Fence | pkm_syntax::Kind::IndentedCode)
-                })
+            ) || tree.nodes().any(|inner| {
+                let range = tree.range(inner);
+                let outer = tree.range(id);
+                range.start >= outer.start
+                    && range.end <= outer.end
+                    && matches!(
+                        tree.kind(inner),
+                        pkm_syntax::Kind::Fence | pkm_syntax::Kind::IndentedCode
+                    )
+            })
         })
     })
 }
@@ -507,7 +519,8 @@ fn is_opaque_block(text: &str) -> bool {
 /// it, or merges cell by cell; a row or cell both sides changed
 /// differently refuses.
 fn merge_table(base: &str, ours: &str, theirs: &str) -> Option<String> {
-    let rows = |text: &str| -> Vec<String> { lines(text).iter().map(|line| (*line).to_owned()).collect() };
+    let rows =
+        |text: &str| -> Vec<String> { lines(text).iter().map(|line| (*line).to_owned()).collect() };
     let (b, o, t) = (rows(base), rows(ours), rows(theirs));
     if b.len() != o.len() || b.len() != t.len() {
         return None;
@@ -554,7 +567,10 @@ fn merge_table_row(base: &str, ours: &str, theirs: &str) -> Option<String> {
             }
         }
         parts.push(current);
-        if parts.len() < 3 || !parts[0].trim().is_empty() || !parts[parts.len() - 1].trim().is_empty() {
+        if parts.len() < 3
+            || !parts[0].trim().is_empty()
+            || !parts[parts.len() - 1].trim().is_empty()
+        {
             return None;
         }
         parts.pop();
@@ -1429,7 +1445,11 @@ mod tests {
             // A table row's other cells merging is the December 11 change:
             // different cells of one row combine, by cell (docs/sync-auto-merge.md).
             if base.starts_with('|') {
-                assert_eq!(merge3(base, &ours, &theirs), Merge::Clean(base.replace(find_a, with_a).replace(find_b, with_b)), "{base:?}");
+                assert_eq!(
+                    merge3(base, &ours, &theirs),
+                    Merge::Clean(base.replace(find_a, with_a).replace(find_b, with_b)),
+                    "{base:?}"
+                );
                 continue;
             }
             assert_eq!(merge3(base, &ours, &theirs), Merge::Conflict, "{base:?}");
@@ -1735,7 +1755,9 @@ mod tests {
     fn generated_disjoint_edits_merge_to_both_and_preserve_other_bytes() {
         let mut state: u64 = 0x51ab;
         let mut next = |limit: usize| {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (state >> 33) as usize % limit
         };
         for _ in 0..300 {
@@ -1773,5 +1795,4 @@ mod tests {
             base.replace("valve", "gasket").replace("seals", "washers")
         );
     }
-
 }
