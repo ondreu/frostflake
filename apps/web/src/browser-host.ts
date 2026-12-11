@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type Comment, type CommandError, type Conventions, type CreateNoteRequest, type DailySettings, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest } from "../../../packages/ui/src/host.ts";
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -267,6 +267,30 @@ export function browserHost(
     }
     return candidates.length ? core.movedNote(copy, bytes, candidates) : null;
   };
+  /**
+   * Every note and movable file a move or delete may rewrite links in,
+   * with revisions: notes read as text (non-UTF-8 skipped, as the desktop
+   * walk skips them), sheets/canvases/bases by path.
+   */
+  const vaultForMove = async () => {
+    const notes: { path: string; source: string; revision: string }[] = [];
+    const files: string[] = [];
+    for (const path of await store.list()) {
+      if (path.split("/").some((part) => part.startsWith("."))) continue;
+      if (/\.(md)$/i.test(path)) {
+        try {
+          const stored = await store.read(path);
+          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+          notes.push({ path, source, revision: stored.revision });
+        } catch {
+          // Gone or not UTF-8 since listed: it has no links to rewrite.
+        }
+      } else if (/\.(csv|canvas|base|excalidraw)$/i.test(path)) {
+        files.push(path);
+      }
+    }
+    return { notes, files };
+  };
   return {
     async capabilities() {
       return { write: true, batch: false, recover: false, search: true };
@@ -317,14 +341,97 @@ export function browserHost(
       }
     },
     async moveNote(path, revision, newPath) {
+      // The same link plan the desktop batch move applies, planned by the
+      // shared core over the store's notes: every inbound link is
+      // rewritten in its own style, or nothing is written.
+      const { notes, files } = await vaultForMove();
+      const moved = notes.find((note) => note.path === path);
+      if (!moved) throw failed("not_found", `The note could not be moved: ${path} is not in this vault.`);
+      let plan;
+      try {
+        plan = core.planMoveLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path, newPath);
+      } catch (error) {
+        throw failed("move_failed", `The note could not be moved: ${describe(error)}`);
+      }
+      if (plan.problems.length > 0) {
+        const problem = plan.problems[0];
+        throw failed("link_problems", `The note could not be moved: a link in ${problem.path || "a note"} cannot keep its meaning (${problem.reason}).`);
+      }
+      // Preflight: every file the plan rewrites must still be at its
+      // planned revision, and the moved note at `revision`; any change
+      // aborts before the rename, so no partial silent writes.
+      const planned = new Map<string, string>();
+      for (const note of notes) planned.set(note.path, note.revision);
+      for (const edit of plan.edits) {
+        const at = edit.path === newPath ? path : edit.path;
+        if (!planned.has(at)) planned.set(at, notes.find((note) => note.path === at)?.revision ?? "");
+      }
+      for (const [at, expected] of planned) {
+        if (at === path && expected !== revision) {
+          throw { kind: "conflict", current_revision: expected };
+        }
+        let current: string;
+        try {
+          current = (await store.read(at)).revision;
+        } catch {
+          throw failed("move_failed", `The note could not be moved: ${at} changed while the move was planned.`);
+        }
+        if (current !== expected) throw { kind: "conflict", current_revision: current };
+      }
       try {
         await store.renameIf(path, newPath, revision);
       } catch (error) {
         throw failed("move_failed", `The note could not be moved: ${describe(error)}`);
       }
+      // The rename is done; apply each note's edits atomically. A note
+      // changed in between surfaces as a typed conflict naming it — the
+      // move itself is not undone, exactly like the desktop move.
+      const byPath = new Map<string, { startByte: number; endByte: number; replacement: string }[]>();
+      for (const edit of plan.edits) {
+        const list = byPath.get(edit.path) ?? [];
+        list.push({ startByte: edit.start_byte, endByte: edit.end_byte, replacement: edit.inserted });
+        byPath.set(edit.path, list);
+      }
+      for (const [at, patches] of byPath) {
+        const result = await store.edit({ path: at, expectedRevision: planned.get(at === newPath ? path : at) ?? "", patches });
+        if (!result.ok) {
+          throw failed("link_update_failed", `The note was moved to ${newPath}, but the links in ${at} could not be updated (${result.error}). Fix them by hand.`);
+        }
+      }
       onWrite();
-      const moved = await store.read(newPath);
-      return snapshot(newPath, moved.bytes, moved.revision);
+      const done = await store.read(newPath);
+      return snapshot(newPath, done.bytes, done.revision);
+    },
+    async renameNote(request: RenameNoteRequest) {
+      const slash = request.path.lastIndexOf("/");
+      const folder = slash >= 0 ? request.path.slice(0, slash + 1) : "";
+      const name = request.path.slice(slash + 1);
+      const dot = name.lastIndexOf(".");
+      const extension = dot > 0 ? name.slice(dot) : ".md";
+      const title = request.newTitle.trim().replace(/\.[^./]*$/, "").trim();
+      if (!title || title === "." || title === ".." || title.includes("/") || title.includes("\\")) {
+        throw failed("invalid_title", "The new title is not a valid note name.");
+      }
+      const current = await this.readNote(request.path);
+      return this.moveNote!(request.path, current.revision, `${folder}${title}${extension}`);
+    },
+    async planDelete(path) {
+      const { notes, files } = await vaultForMove();
+      try {
+        return core.planBrokenLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path);
+      } catch (error) {
+        throw failed("plan_failed", `The broken links could not be planned: ${describe(error)}`);
+      }
+    },
+    async deleteNote(request: { path: string; expectedRevision: string }) {
+      const brokenLinks = await this.planDelete!(request.path);
+      try {
+        await store.removeIf(request.path, request.expectedRevision);
+      } catch (error) {
+        throw failed("delete_failed", `The note could not be deleted: ${describe(error)}`);
+      }
+      onWrite();
+      return { brokenLinks };
     },
     async blocks(source) {
       return core.blocks(source);

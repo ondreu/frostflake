@@ -26,6 +26,7 @@ pub const SYNC_POINTS: &[&str] = &[
     "created_folder",
     "journal_directory",
     "move_directories",
+    "delete_directory",
 ];
 
 #[derive(Debug)]

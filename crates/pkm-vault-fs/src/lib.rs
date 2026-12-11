@@ -77,7 +77,7 @@ pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use durable::SYNC_POINTS;
-pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
+pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
@@ -111,10 +111,7 @@ pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
-/// The kinds of file a batch `move` moves, by extension: notes, sheets,
-/// canvases, bases, and plain Excalidraw drawings. Links to each are kept
-/// pointing at it.
-pub(crate) const MOVABLE_EXTENSIONS: &[&str] = &["md", "csv", "canvas", "base", "excalidraw"];
+pub(crate) use link_update::MOVABLE_EXTENSIONS;
 
 /// Crash points for interruption tests, debug builds only: when
 /// `PKM_TEST_CRASH_AT` names this point, the process aborts here without

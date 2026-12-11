@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, CreateNoteRequest, DailyNote, DailyNotePage, DrawingData, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, SearchCriteria } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -55,6 +55,65 @@ export const tauriHost: NoteHost = {
     const outcome = result.items[0];
     if (!outcome || outcome.status !== "applied") throw refused(outcome?.reason);
     return invoke<Snapshot>("read_note", { path: newPath });
+  },
+  async renameNote(request: RenameNoteRequest) {
+    // A same-folder move: the folder is the note's, the name is the new
+    // title without its extension, and the batch move keeps the kind.
+    const slash = request.path.lastIndexOf("/");
+    const folder = slash >= 0 ? request.path.slice(0, slash + 1) : "";
+    const name = request.path.slice(slash + 1);
+    const dot = name.lastIndexOf(".");
+    const extension = dot > 0 ? name.slice(dot) : ".md";
+    const title = request.newTitle.trim().replace(/\.[^./]*$/, "").trim();
+    if (!title || title === "." || title === ".." || title.includes("/") || title.includes("\\")) {
+      throw { kind: "failed" as const, code: "invalid_title", message: "The new title is not a valid note name." };
+    }
+    return tauriHost.moveNote!(request.path, (await invoke<Snapshot>("read_note", { path: request.path })).revision, `${folder}${title}${extension}`);
+  },
+  async deleteNote(request: DeleteNoteRequest) {
+    // The batch delete, previewed first so a read-only vault refuses
+    // before anything is written; the preview's broken links are only a
+    // preview — the applied outcome recomputes them on disk.
+    const batch = (batch_id: string) => ({
+      batch_id,
+      items: [item(request.path, { kind: "delete", expected_revision: request.expectedRevision })],
+    });
+    type Outcome = { status: string; reason?: string; broken_links?: BrokenLink[] };
+    const refused = (reason: string | undefined) => ({
+      kind: "failed" as const, code: reason ?? "delete_refused",
+      message: `The note could not be deleted${reason ? `: ${reason}` : ""}.`,
+    });
+    const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: batch(requestId()) });
+    const plan = preview.items[0];
+    if (!plan || plan.status !== "would_apply") throw refused(plan?.reason);
+    const result = await invoke<{ items: Outcome[] }>("apply_batch", { request: batch(requestId()) });
+    const outcome = result.items[0];
+    if (!outcome || outcome.status !== "applied") throw refused(outcome?.reason);
+    return { brokenLinks: outcome.broken_links ?? [] };
+  },
+  async planDelete(path) {
+    const batch = {
+      batch_id: requestId(),
+      items: [item(path, { kind: "delete", expected_revision: "" })],
+    };
+    type Outcome = { status: string; reason?: string; broken_links?: BrokenLink[]; current_revision?: string };
+    const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: batch });
+    const plan = preview.items[0];
+    if (!plan) throw { kind: "failed" as const, code: "delete_refused", message: "The note could not be planned for deletion." };
+    if (plan.status === "rejected" && plan.reason !== "invalid_revision" && plan.reason !== "conflict") {
+      throw { kind: "failed" as const, code: plan.reason ?? "delete_refused", message: `The note could not be planned for deletion: ${plan.reason ?? ""}.` };
+    }
+    // With an empty expected revision the preview may refuse as a
+    // conflict; the broken links are still listed on a would_apply, and
+    // otherwise the note's own revision is used for a real preview.
+    if (plan.status === "would_apply") return plan.broken_links ?? [];
+    const revision = plan.current_revision;
+    if (!revision) return [];
+    const retry = await invoke<{ items: Outcome[] }>("preview_batch", {
+      request: { batch_id: requestId(), items: [item(path, { kind: "delete", expected_revision: revision })] },
+    });
+    const again = retry.items[0];
+    return again && again.status === "would_apply" ? again.broken_links ?? [] : [];
   },
   async planTransaction(source, steps) {
     try {

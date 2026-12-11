@@ -586,6 +586,27 @@ struct RenameTag {
     reason: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct DeleteNote {
+    /// Path to an existing note (or sheet, canvas, base, or plain drawing)
+    /// relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the file being deleted.
+    expected_revision: String,
+    /// List the inbound links the delete would break (path, link, target,
+    /// start_byte, end_byte) without writing (default false). Works
+    /// without --allow-write.
+    dry_run: Option<bool>,
+    /// For a write: your ID for this delete (letters, digits, `-`, `_`).
+    /// Resending the same request with the same batch_id after an
+    /// interrupted reply finishes the delete and reports the first
+    /// outcome; a different delete needs a new ID.
+    batch_id: Option<String>,
+    /// Why you delete, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
 /// The table to recalculate: by index among the note's tables, or by its
 /// byte range.
 enum TableChoice {
@@ -2659,6 +2680,80 @@ impl Server {
     }
 
     #[tool(
+        description = "Delete one note (or sheet, canvas, base, or plain drawing) at its expected_revision. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte). First call with dry_run true: the result lists broken_links without writing; it works without --allow-write. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and deletes nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs --allow-write and batch state.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_note(
+        &self,
+        Parameters(input): Parameters<DeleteNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        if !dry_run && !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Deletes are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        if dry_run {
+            return self.delete_note_preview(input).await;
+        }
+        let Some(batch_id) = input.batch_id.clone() else {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "A write needs batch_id; run a dry run first to see the broken links.",
+            })));
+        };
+        let path = input.path.clone();
+        let request = BatchRequest {
+            batch_id,
+            items: vec![BatchItem {
+                item_id: "delete_note".into(),
+                path: input.path,
+                operation: BatchOperation::Delete {
+                    expected_revision: input.expected_revision,
+                },
+            }],
+            reason: input.reason,
+            now: None,
+            time_zone: None,
+        };
+        let vault = Arc::clone(&self.vault);
+        let index_paths = vec![path];
+        let result = tokio::task::spawn_blocking(move || {
+            let result = vault.apply_batch(request)?;
+            let mut value = serde_json::to_value(&result.items[0]).map_err(io::Error::other)?;
+            value["dry_run"] = json!(false);
+            if value["status"] == "applied"
+                && let Some(status) = index_after_write(&vault, index_paths)
+            {
+                value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+            }
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Delete task failed", None))?;
+        let applied = result
+            .as_ref()
+            .is_ok_and(|value| value["status"] == "applied");
+        if applied {
+            self.written(vault_result(result))
+        } else {
+            vault_result(result)
+        }
+    }
+
+    #[tool(
         description = "Rename a tag and every tag below it across the notes this client may read, or merge it into an existing tag: `#from/x` becomes `#to/x` inline and in frontmatter `tags`/`tag` items. Only the tag text changes, byte for byte; code, fences, comments, math, link targets, and URLs are never touched. A note that carries both names ends up with one (duplicate frontmatter items are removed; inline text stays). First call with dry_run true: the result lists tag_updates (path, expected_revision, start_byte, end_byte, replacement), skipped_notes with reasons (out_of_write_scope, frontmatter_unsupported, unexpected_result), and plan. Show the user the changes, then call again with dry_run false, the same from and to, that plan, and a new batch_id. If the vault changed since the dry run, the rename is rejected with tags_changed and nothing is written. Notes changed while the rename runs are not written and are listed in tag_conflicts. A status of would_skip or skipped with reason unchanged means no note carries the tag. Writing needs --allow-write.",
         annotations(
             read_only_hint = false,
@@ -2760,6 +2855,35 @@ impl Server {
 impl ServerHandler for Server {}
 
 impl Server {
+    /// The dry run of delete_note: the broken links without writing.
+    async fn delete_note_preview(&self, input: DeleteNote) -> Result<CallToolResult, ErrorData> {
+        let request = BatchRequest {
+            batch_id: input
+                .batch_id
+                .unwrap_or_else(|| "delete-note-dry-run".into()),
+            items: vec![BatchItem {
+                item_id: "delete_note".into(),
+                path: input.path,
+                operation: BatchOperation::Delete {
+                    expected_revision: input.expected_revision,
+                },
+            }],
+            reason: input.reason,
+            now: None,
+            time_zone: None,
+        };
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let preview = vault.preview_batch(&request)?;
+            let mut value = serde_json::to_value(&preview.items[0]).map_err(io::Error::other)?;
+            value["dry_run"] = json!(true);
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Delete preview failed", None))?;
+        vault_result(result)
+    }
+
     /// The dry run of rename_tag: the plan without writing.
     async fn rename_tag_preview(&self, input: RenameTag) -> Result<CallToolResult, ErrorData> {
         let request = BatchRequest {
@@ -5022,6 +5146,81 @@ mod tests {
             .structured_content
             .unwrap();
         assert_eq!(stale["reason"], "tags_changed");
+    }
+
+    fn delete_request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Parameters<T> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[tokio::test]
+    async fn rename_note_is_a_same_folder_move_and_delete_reports_broken_links() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("Daily")).unwrap();
+        let target = root.path().join("Daily/Old name.md");
+        fs_write(&target, "# Old name\n");
+        let linking = root.path().join("Daily/Linking.md");
+        fs_write(&linking, "See [[Old name]].\n");
+
+        let read_only = server(root.path(), false);
+        let vault = read_only.vault.clone();
+        let base = vault
+            .read_note("Daily/Old name.md")
+            .unwrap()
+            .revision()
+            .to_string();
+
+        // A read-only write is refused and changes nothing.
+        let refused = read_only
+            .delete_note(delete_request(
+                json!({ "path": "Daily/Old name.md", "expected_revision": base, "batch_id": "d1" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(refused.structured_content.unwrap()["error"], "read_only");
+        assert!(target.exists());
+
+        // The dry run lists the link the delete would break, without writing.
+        let preview = read_only
+            .delete_note(delete_request(
+                json!({ "path": "Daily/Old name.md", "expected_revision": base, "dry_run": true }),
+            ))
+            .await
+            .unwrap();
+        let preview = preview.structured_content.unwrap();
+        assert_eq!(preview["status"], "would_apply", "{preview}");
+        assert_eq!(
+            preview["broken_links"].as_array().unwrap().len(),
+            1,
+            "{preview}"
+        );
+        assert!(target.exists());
+
+        let writer = Server::new(
+            Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
+            true,
+            None,
+        );
+        let applied = writer
+            .delete_note(delete_request(
+                json!({ "path": "Daily/Old name.md", "expected_revision": base, "batch_id": "d1" }),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(applied["status"], "applied", "{applied}");
+        assert_eq!(
+            applied["broken_links"].as_array().unwrap().len(),
+            1,
+            "{applied}"
+        );
+        assert!(!target.exists());
+        assert_eq!(
+            std::fs::read_to_string(&linking).unwrap(),
+            "See [[Old name]].\n",
+            "the linking note is untouched"
+        );
     }
 
     fn daily_settings(value: serde_json::Value) -> Parameters<DailyNoteInput> {

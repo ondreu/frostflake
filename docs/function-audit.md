@@ -184,7 +184,8 @@ are units, syntax, and per-feature data. Bugs listed in the review (#12, #14,
 | Pinned notes (sidebar; stored in vault `.frostflake/` so they sync) | MISSING | — (no pinned implementation found in `host.ts`, vault-fs, or hosts; grep `pinned` empty in checked files) | Spec: pinned lives in the vault (`.frostflake/` settings). Needs a pin list file + host read/write (generic `writeConfig` READY) and UI. Core task small (T14) or UI-only with `writeConfig` if Codex owns the file format — recommend core defines the file (T14). |
 | Explorer: Files tree, folder paging, file kinds | READY | `listFolder`/`listPaths` (D/W), `folderPage`/`kindFromName` (`packages/ui/src/tree.ts`), `fileKind` (core `pkm_core::file_kind::classify`, D/W) | None. |
 | Explorer: Objects mode (types → bases), Tags mode | PARTIAL | Objects: `objectTypes` READY, explorer switch exists (UI). Tags: blocked on tagTree host gap (T12) | Codex UI after T12. |
-| Move/rename note with link updates | READY | Core: move planning in `crates/pkm-vault-fs/src/moves.rs` + `preview_batch` link updates; hosts: `moveNote` (D via batch, W via store `renameIf` — note: web rename does not rewrite links; desktop does) | Web link-rewrite on move is a PARTIAL sub-gap: browser store rename has no link updater. If the UI offers move on web, links break silently. Core task: port link-update planning to the web host or disable move-on-web in UI (T15). INBOX "move" processing (above) is affected on web too. |
+| Move/rename note with link updates | READY | Core: the pure link-update planner `pkm_retrieval::link_update::plan_link_updates` (`crates/pkm-retrieval/src/link_update.rs`), shared by desktop, web, and MCP; desktop move planning in `crates/pkm-vault-fs/src/moves.rs` + `preview_batch` link updates; hosts: `moveNote`/`renameNote` (D via the batch move, W via the store with the shared `pkm_plan_move_links` planner — every inbound link rewritten in its own style on both hosts, revision-checked, refused before writing on any problem) | None. INBOX "move" processing uses the same host path on web. |
+| Delete note with broken-link report | READY | Core: batch `Delete` op (`crates/pkm-vault-fs/src/batch.rs`, journaled and recoverable like other batch ops; broken links from the shared `plan_broken_links` planner); hosts: `deleteNote`/`planDelete` (D via the batch delete, W via the store `removeIf` with a revision check); MCP `delete_note` (write-gated, dry-run preview) | None. Deleting breaks inbound links by design; both hosts report them. |
 | Batch writes with preview (agent/MCP path) | READY | Core: `Vault::preview_batch`/`apply_batch` (`crates/pkm-vault-fs/src/batch.rs`); MCP `preview_batch`/`apply_batch`; D `preview_batch`/`apply_batch` commands | Web host: `capabilities().batch = false` (`browserHost`) — correct: browser writes are single-file. UI must not offer batch on web. |
 | Attachments: open by type (images incl. conversion, PDFs, text read-only, CSV grid, other→default app/download) | READY | Core: `pkm_core::file_kind::classify`, `Vault::file_kind`/`read_attachment`/`read_text`; hosts: `fileKind`/`attachmentUrl`/`convertImage`/`readText`/`openExternal` (D incl. Android intent, W blob/download); server mode attachment load-on-open | None for opening. |
 | Attachments: insert into note (pick/paste/drag file → vault file + embed link) | READY | Core: `pkm_core::attachments::plan_attachment` (Obsidian `attachmentFolderPath` else `Attachments/`, unique `name 1.ext`, traversal refused) + `Vault::import_attachment` (staged no-replace write, never follows symlinks); hosts: `importAttachment`/`importPaths` (D `import_attachment`/`import_paths`, W store write with null expected); editor paste/drop and explorer drop in the shared UI | None. WEB-04 fixed in core + editor wiring. |
@@ -203,8 +204,8 @@ are units, syntax, and per-feature data. Bugs listed in the review (#12, #14,
 
 Counted rows above (one row = one user-facing function):
 
-- Total functions audited: **111**
-- READY: **54**
+- Total functions audited: **112**
+- READY: **55**
 - PARTIAL: **28**
 - MISSING: **9**
 - UI-ONLY: **20**
@@ -426,15 +427,29 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Tests: pin/unpin round-trip; missing file → empty; malformed → error,
   file untouched.
 
-### T15. Web move must rewrite links or be disabled (correctness, unblocks explorer move on W)
+### T15. Web move must rewrite links or be disabled (correctness, unblocks explorer move on W) — DONE
 
-- Goal: browser `moveNote` applies the same link updates as desktop
-  (plan via core `pkm_plan_move_links`-equivalent over store sources) or
-  the host refuses moves with a typed error until it can.
-- Files: `apps/web/src/browser-host.ts` (`moveNote`), `crates/pkm-web`
-  (export link-plan), `crates/pkm-vault-fs/src/link_update.rs` (core rule reuse).
-- Tests: move a linked note on web fixture; every inbound wikilink updated;
-  conflict copy (`* conflict …*` naming) cases match desktop behaviour.
+- Done: the pure link-update planner moved to `pkm_retrieval::link_update`
+  (`plan_link_updates`/`plan_broken_links`), exported from `crates/pkm-web`
+  as `pkm_plan_move_links`/`pkm_plan_broken_links`; browser `moveNote`
+  plans with it over the store's notes, preflights every planned file's
+  revision, refuses on any problem before writing, then applies each
+  note's edits atomically. `renameNote`, `deleteNote`, and `planDelete`
+  exist on both hosts; the desktop delete is a journaled batch `Delete`
+  op and MCP has `delete_note`. External-vault link style follows the
+  existing link's own kind (no `.obsidian/app.json` conversion), identically
+  on both hosts.
+- Files: `crates/pkm-retrieval/src/link_update.rs`,
+  `crates/pkm-vault-fs/src/link_update.rs` (disk walk + scopes),
+  `crates/pkm-web/src/lib.rs`, `apps/web/src/core.ts`,
+  `apps/web/src/browser-host.ts`, `apps/desktop/src/tauri-host.ts`,
+  `crates/pkm-vault-fs/src/batch.rs` (Delete op),
+  `crates/pkm-mcp/src/main.rs` (`delete_note`).
+- Tests: `crates/pkm-retrieval/tests/link_update.rs` (planner byte cases);
+  `scripts/web_spike.mjs` rename-delete scenario (move, rename, delete,
+  stale-refusal, byte-exact inbound links); `scripts/desktop_window.mjs`
+  rename/delete section (read-only refusal); MCP `delete_note` smoke in
+  `scripts/smoke_mcp.py`.
 
 ### T16. Decide web recovery surface (unblocks settings/recovery UI honesty)
 
