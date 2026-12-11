@@ -35,7 +35,7 @@ pub struct NoteReceipt {
 
 /// One planned plain-note create: where it goes and its exact bytes.
 #[derive(Debug)]
-pub(crate) struct NotePlanInternal {
+pub struct NotePlanInternal {
     pub path: String,
     pub source: String,
 }
@@ -43,6 +43,16 @@ pub(crate) struct NotePlanInternal {
 /// The planned create `Vault::create_note` writes (re-exported for hosts
 /// that dry-run the same planning).
 pub type NotePlan = NotePlanInternal;
+
+/// What one `create_note` / template plan made, for hosts that dry-run it.
+impl NotePlanInternal {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+}
 
 fn type_error(item_id: &str, code: &'static str, message: impl Into<String>) -> VaultError {
     VaultError::NoteType {
