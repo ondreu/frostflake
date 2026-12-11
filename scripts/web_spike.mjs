@@ -2469,6 +2469,8 @@ async function daily(kind, url) {
 
     // Typing into the empty day saves through the editor's normal path:
     // an empty note is one empty paragraph with the caret already in it.
+    await editor.locator(".preview .ProseMirror").click();
+    await page.waitForTimeout(200);
     await page.keyboard.type("Plan the day with Zoë");
     await page.keyboard.press("Escape");
     const typed = await waitForStored(page, `Daily/${today.iso}.md`, (text) => text.includes("Plan the day with Zoë"));

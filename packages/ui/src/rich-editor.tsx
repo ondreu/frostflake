@@ -1733,10 +1733,12 @@ class NoteController {
     const onlyBlank = this.entries.every((entry) => entry.unit?.kind === "blank" || entry.unit?.kind === "bom");
     if (this.entries.length > 0 && !onlyBlank) return;
     // entries holds only hidden units here (an empty note parses to blanks);
-    // clear them so the pending node is the document's only child.
+    // clear them so the pending node is the document's only child. Focus is
+    // deferred: this runs inside sync(), and focusing mid-sync races the
+    // selection sync() itself is applying.
     this.entries = [];
     this.insertPendingAt(0, null);
-    this.focusPendingCaret();
+    queueMicrotask(() => this.focusPendingCaret());
   }
 
   /** Kept for tests that drive the pending path directly. */
