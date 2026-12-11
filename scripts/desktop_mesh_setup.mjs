@@ -107,6 +107,12 @@ async function files(directory) {
   return result;
 }
 
+/** Whether two `files()` maps hold the same paths with the same bytes. */
+function sameFiles(a, b) {
+  const keys = Object.keys(a).sort();
+  return keys.join("\n") === Object.keys(b).sort().join("\n") && keys.every((key) => a[key] === b[key]);
+}
+
 /** Every byte of every file under `directory`, as text, for secret checks. */
 async function allText(directory) {
   let text = "";
@@ -327,7 +333,9 @@ try {
   await window.click(await window.button("Join"));
   assert.equal(await pairing.exited, 0, pairing.errors());
   await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Phone (this device)')");
-  await waitFor(async () => Object.keys(await files(joined)).length === 3, "the laptop's notes in the joined vault");
+  // Both vaults start seeded; the join is done once the joined vault holds
+  // exactly the laptop's files, byte for byte.
+  await waitFor(async () => sameFiles(await files(joined), await files(laptop.vault)), "the laptop's notes in the joined vault");
   assert.deepEqual(await files(joined), await files(laptop.vault));
 
   // 5. Saving the kit to a file instead of typing words.
