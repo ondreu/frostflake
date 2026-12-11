@@ -325,7 +325,7 @@ pub fn parse(source: &str) -> Result<Query, QueryError> {
                 source,
                 &joined,
                 format!(
-                    "unexpected trailing input {:?}",
+                    "unexpected trailing input {:?} in `{joined}`",
                     parser.tokens[parser.pos..].join(" ")
                 ),
             ));

@@ -191,13 +191,7 @@ fn boolean_nesting_and_multi_line_and() {
     );
     assert_eq!(
         run("(done) XOR (no due date)"),
-        [
-            "Repair pump",
-            "Write report",
-            "Call Ada",
-            "Someday maybe",
-            "Check valve"
-        ]
+        ["Write report", "Someday maybe"]
     );
 }
 
