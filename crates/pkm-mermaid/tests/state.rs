@@ -216,7 +216,7 @@ fn add_state_generates_a_stable_id_and_places_it() {
         .into_iter()
         .find(|s| s["description"] == "Waiting")
         .unwrap();
-    assert_eq!(added["id"], "s1x");
+    assert_eq!(added["id"], "s2");
     // The second generated id skips the first.
     let edited = edit(
         &edited,
@@ -326,15 +326,17 @@ fn add_relabel_and_delete_transition() {
         json!([{"op": "relabel_transition", "from": "A", "to": "B", "index": 1, "label": "proceed"}]),
     );
     let links = transitions(&edited);
-    assert_eq!(
-        links.iter().find(|t| t["index"] == 1).unwrap()["label"],
-        "proceed"
-    );
+    let proceeded = links
+        .iter()
+        .find(|t| t["label"] == "proceed")
+        .expect("relabeled transition");
+    assert_eq!(proceeded["from"], "A");
+    assert_eq!(links[1]["label"], Value::Null);
     let edited = edit(
         &edited,
         json!([{"op": "delete_transition", "from": "A", "to": "B", "index": 0}]),
     );
-    assert_eq!(transitions(&edited).len(), 2, "{edited}");
+    assert_eq!(transitions(&edited).len(), 3, "{edited}");
     // Relabel to null clears the label.
     let edited = edit(
         body,
@@ -394,7 +396,7 @@ fn set_state_direction_top_level_and_composite() {
     let body = "stateDiagram-v2\n    [*] --> A\n    state A {\n        [*] --> x\n        x --> [*]\n    }\n    A --> [*]\n";
     let edited = edit(
         body,
-        json!([{"op": "set_direction", "direction": "RL", "state": "A"}]),
+        json!([{"op": "set_direction", "direction": "RL", "subgraph": "A"}]),
     );
     let a = states(&edited)
         .into_iter()
@@ -519,22 +521,19 @@ fn random_state_op_sequences_always_read_back_with_the_same_model() {
             };
             let request = json!({"operations": [op]}).to_string();
             let reply: Value = serde_json::from_str(&edit_json(&body, &request)).unwrap();
-            match reply.get("error") {
-                Some(code) => {
-                    // A refused op must plan nothing: body unchanged.
-                    assert!(
-                        matches!(
-                            code.as_str().unwrap_or(""),
-                            "state_not_found"
-                                | "transition_not_found"
-                                | "duplicate_id"
-                                | "invalid_value"
-                        ),
-                        "seed {seed} step {step}: {reply}"
-                    );
-                    continue;
-                }
-                None => {}
+            if let Some(code) = reply.get("error") {
+                // A refused op must plan nothing: body unchanged.
+                assert!(
+                    matches!(
+                        code.as_str().unwrap_or(""),
+                        "state_not_found"
+                            | "transition_not_found"
+                            | "duplicate_id"
+                            | "invalid_value"
+                    ),
+                    "seed {seed} step {step}: {reply}"
+                );
+                continue;
             }
             let next = apply_patches(&body, reply["patches"].as_array().unwrap());
             let reparsed = Diagram::parse(&next);

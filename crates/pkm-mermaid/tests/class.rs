@@ -528,22 +528,19 @@ fn random_class_op_sequences_always_read_back_with_the_same_model() {
             };
             let request = json!({"operations": [op]}).to_string();
             let reply: Value = serde_json::from_str(&edit_json(&body, &request)).unwrap();
-            match reply.get("error") {
-                Some(code) => {
-                    assert!(
-                        matches!(
-                            code.as_str().unwrap_or(""),
-                            "class_not_found"
-                                | "relationship_not_found"
-                                | "member_not_found"
-                                | "duplicate_id"
-                                | "invalid_value"
-                        ),
-                        "seed {seed} step {step}: {reply}"
-                    );
-                    continue;
-                }
-                None => {}
+            if let Some(code) = reply.get("error") {
+                assert!(
+                    matches!(
+                        code.as_str().unwrap_or(""),
+                        "class_not_found"
+                            | "relationship_not_found"
+                            | "member_not_found"
+                            | "duplicate_id"
+                            | "invalid_value"
+                    ),
+                    "seed {seed} step {step}: {reply}"
+                );
+                continue;
             }
             let next = apply_patches(&body, reply["patches"].as_array().unwrap());
             let reparsed = Diagram::parse(&next);

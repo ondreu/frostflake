@@ -7,9 +7,11 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::class::{self, ClassLine};
 use crate::flow::{self, FlowLine, LabelForm, NodeForm};
 use crate::model::{Diagram, DiagramKind, Item, Patch};
 use crate::seq::{self, SeqLine};
+use crate::state::{self, StateLine};
 
 /// Why an edit was refused: a stable code plus words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +210,122 @@ pub enum Operation {
     DeleteBlock {
         index: usize,
     },
+    // State
+    AddState {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        composite: Option<String>,
+        #[serde(default)]
+        kind: Option<String>,
+    },
+    RenameState {
+        id: String,
+        new_id: String,
+    },
+    RelabelState {
+        id: String,
+        description: Option<String>,
+    },
+    DeleteState {
+        id: String,
+    },
+    AddTransition {
+        from: String,
+        to: String,
+        #[serde(default)]
+        label: Option<String>,
+    },
+    RelabelTransition {
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        index: Option<usize>,
+        label: Option<String>,
+    },
+    DeleteTransition {
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        index: Option<usize>,
+    },
+    MoveState {
+        id: String,
+        composite: Option<String>,
+    },
+    // Class
+    AddClass {
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        annotation: Option<String>,
+        #[serde(default)]
+        namespace: Option<String>,
+    },
+    RenameClass {
+        name: String,
+        new_name: String,
+    },
+    DeleteClass {
+        name: String,
+    },
+    AddMember {
+        class: String,
+        member: String,
+    },
+    EditMember {
+        class: String,
+        index: usize,
+        member: String,
+    },
+    DeleteMember {
+        class: String,
+        index: usize,
+    },
+    AddRelationship {
+        from: String,
+        to: String,
+        #[serde(default)]
+        arrow: Option<String>,
+        #[serde(default)]
+        left_cardinality: Option<String>,
+        #[serde(default)]
+        right_cardinality: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
+    },
+    RelabelRelationship {
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        index: Option<usize>,
+        label: Option<String>,
+    },
+    RetypeRelationship {
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        index: Option<usize>,
+        arrow: String,
+    },
+    DeleteRelationship {
+        #[serde(default)]
+        from: Option<String>,
+        #[serde(default)]
+        to: Option<String>,
+        #[serde(default)]
+        index: Option<usize>,
+    },
 }
 
 /// Plans `operations` against one fence body: the byte patches in body
@@ -387,6 +505,8 @@ impl<'a> Working<'a> {
             trimmed.starts_with("flowchart")
                 || trimmed.starts_with("graph")
                 || trimmed == "sequenceDiagram"
+                || trimmed.starts_with("stateDiagram")
+                || trimmed == "classDiagram"
         })
     }
 
@@ -400,6 +520,8 @@ impl<'a> Working<'a> {
         match self.kind() {
             DiagramKind::Flowchart => self.apply_flow(operation),
             DiagramKind::Sequence => self.apply_seq(operation),
+            DiagramKind::State => self.apply_state(operation),
+            DiagramKind::Class => self.apply_class(operation),
             _ => Err(EditError::new(
                 "unsupported_diagram",
                 "this diagram kind has no typed operations yet; its lines are kept verbatim",
@@ -1184,6 +1306,962 @@ impl<'a> Working<'a> {
         }
     }
 
+    // -- state --------------------------------------------------------
+
+    fn state_model(&self) -> state::StateModel {
+        state::build_model(&self.diagram())
+    }
+
+    fn class_model(&self) -> class::ClassModel {
+        class::build_model(&self.diagram())
+    }
+
+    fn find_state(&self, id: &str) -> Result<state::StateInfo, EditError> {
+        let model = self.state_model();
+        model
+            .states
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| EditError::new("state_not_found", format!("no state {id:?}")))
+    }
+
+    fn apply_state(&mut self, operation: &Operation) -> Result<(), EditError> {
+        match operation {
+            Operation::AddState {
+                id,
+                description,
+                composite,
+                kind,
+            } => {
+                let model = self.state_model();
+                let used: HashSet<String> = model.states.iter().map(|s| s.id.clone()).collect();
+                let id = match id {
+                    Some(id) => {
+                        if used.contains(id) {
+                            return Err(EditError::new(
+                                "duplicate_id",
+                                format!("a state {id:?} already exists"),
+                            ));
+                        }
+                        id.clone()
+                    }
+                    None => fresh_id_in("s", &used),
+                };
+                let text = state::write_id(&id);
+                let parent = match composite {
+                    Some(parent) => {
+                        let Some(info) = model.states.iter().find(|s| &s.id == parent) else {
+                            return Err(EditError::new(
+                                "state_not_found",
+                                format!("no state {parent:?}"),
+                            ));
+                        };
+                        if !info.composite {
+                            return Err(EditError::invalid_value(
+                                "states can only be added to a composite state",
+                            ));
+                        }
+                        Some(parent.clone())
+                    }
+                    None => None,
+                };
+                let pseudo = match kind.as_deref() {
+                    None | Some("state") => "",
+                    Some("choice") => " <<choice>>",
+                    Some("fork") => " <<fork>>",
+                    Some("join") => " <<join>>",
+                    Some(other) => {
+                        return Err(EditError::invalid_value(&format!(
+                            "unknown state kind {other:?}"
+                        )));
+                    }
+                };
+                let lines = match (&description, pseudo.is_empty()) {
+                    (Some(desc), true) if !desc.is_empty() => {
+                        vec![format!("state {} as {}", quote_state_desc(desc), text)]
+                    }
+                    _ => vec![format!("state {text}{pseudo}")],
+                };
+                self.insert_state_lines(lines, parent.as_deref());
+                Ok(())
+            }
+            Operation::RenameState { id, new_id } => {
+                let model = self.state_model();
+                if !model.states.iter().any(|s| &s.id == id) {
+                    return Err(EditError::new(
+                        "state_not_found",
+                        format!("no state {id:?}"),
+                    ));
+                }
+                if model.states.iter().any(|s| &s.id == new_id) {
+                    return Err(EditError::new(
+                        "duplicate_id",
+                        format!("a state {new_id:?} already exists"),
+                    ));
+                }
+                for index in 0..self.lines.len() {
+                    let text = self.lines[index].clone();
+                    match state::parse_state_line(&text) {
+                        StateLine::Decl(decl) | StateLine::CompositeStart(decl)
+                            if decl.id == *id =>
+                        {
+                            let mut new_text = text.clone();
+                            new_text.replace_range(
+                                decl.id_span.0..decl.id_span.1,
+                                &state::write_id(new_id),
+                            );
+                            self.lines[index] = new_text;
+                        }
+                        StateLine::Description {
+                            id: did, id_span, ..
+                        } if did == *id => {
+                            let mut new_text = text.clone();
+                            new_text.replace_range(id_span.0..id_span.1, &state::write_id(new_id));
+                            self.lines[index] = new_text;
+                        }
+                        StateLine::Transition(occ) => {
+                            let mut new_text = text.clone();
+                            let mut delta = 0isize;
+                            if occ.from == *id {
+                                let replacement = state::write_id(new_id);
+                                new_text.replace_range(
+                                    (occ.from_span.0 as isize + delta) as usize
+                                        ..(occ.from_span.1 as isize + delta) as usize,
+                                    &replacement,
+                                );
+                                delta += replacement.len() as isize
+                                    - (occ.from_span.1 - occ.from_span.0) as isize;
+                            }
+                            if occ.to == *id {
+                                let replacement = state::write_id(new_id);
+                                new_text.replace_range(
+                                    (occ.to_span.0 as isize + delta) as usize
+                                        ..(occ.to_span.1 as isize + delta) as usize,
+                                    &replacement,
+                                );
+                            }
+                            if new_text != text {
+                                self.lines[index] = new_text;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
+            Operation::RelabelState { id, description } => {
+                let info = self.find_state(id)?;
+                let indent_of = |line: usize, w: &Working| w.indent_at(line);
+                // Quoted form: `state "desc" as id` — replace inside quotes.
+                if let (Some(line), Some(span)) = (info.quoted_line, info.quoted_span) {
+                    match description {
+                        Some(desc) => {
+                            let mut new_text = self.lines[line].clone();
+                            new_text.replace_range(span.0..span.1, desc);
+                            self.lines[line] = new_text;
+                        }
+                        None => {
+                            // Convert to a bare declaration.
+                            let indent = indent_of(line, self);
+                            self.lines[line] = format!("{indent}state {}", state::write_id(id));
+                        }
+                    }
+                    return Ok(());
+                }
+                // Description lines (`id: desc`).
+                if !info.desc_lines.is_empty() {
+                    match description {
+                        Some(desc) => {
+                            for (line, span) in info.desc_lines.iter().zip(info.desc_spans.iter()) {
+                                let mut new_text = self.lines[*line].clone();
+                                new_text.replace_range(span.0..span.1, desc);
+                                self.lines[*line] = new_text;
+                            }
+                        }
+                        None => {
+                            let mut remove: Vec<usize> = info.desc_lines.clone();
+                            remove.sort_unstable_by(|a, b| b.cmp(a));
+                            // If these were the state's only declaration,
+                            // keep a bare decl line behind.
+                            let keep_decl = info.decl_lines.is_empty()
+                                && info.quoted_line.is_none()
+                                && info.start_line.is_none();
+                            for line in remove {
+                                self.delete_line(line);
+                            }
+                            if keep_decl {
+                                let line = info.line.min(self.lines.len().saturating_sub(1));
+                                let indent = indent_of(line, self);
+                                self.insert_line(line, format!("{indent}{}", state::write_id(id)));
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+                // No description anywhere: set one.
+                match description {
+                    None => Ok(()),
+                    Some(desc) => {
+                        if desc.is_empty() {
+                            return Ok(());
+                        }
+                        // Append after the declaration line (or the
+                        // composite's opening line).
+                        let at = info
+                            .decl_lines
+                            .first()
+                            .copied()
+                            .or(info.start_line)
+                            .unwrap_or(info.line);
+                        let indent = indent_of(at, self);
+                        if info.start_line.is_some() || info.composite {
+                            // A composite keeps its body lines; the
+                            // description goes before the body.
+                            self.insert_line(
+                                at + 1,
+                                format!("{indent}{}: {}", state::write_id(id), desc),
+                            );
+                        } else {
+                            self.insert_line(
+                                at + 1,
+                                format!("{indent}{}: {}", state::write_id(id), desc),
+                            );
+                        }
+                        Ok(())
+                    }
+                }
+            }
+            Operation::DeleteState { id } => {
+                let info = self.find_state(id)?;
+                let model = self.state_model();
+                // Transition lines naming the state die with it.
+                let mut remove: Vec<usize> = Vec::new();
+                let mut remove_decl: Vec<usize> = info.desc_lines.clone();
+                remove_decl.extend(info.decl_lines.iter().copied());
+                if let Some(line) = info.quoted_line {
+                    remove_decl.push(line);
+                }
+                // A composite's body lines go too.
+                if info.composite {
+                    if let (Some(start), Some(end)) = (info.start_line, info.end_line) {
+                        for line in start..end {
+                            remove.push(line);
+                        }
+                    }
+                }
+                for t in &model.transitions {
+                    if t.occ.from == *id || t.occ.to == *id {
+                        remove.push(t.line);
+                    }
+                }
+                remove.extend(remove_decl);
+                remove.sort_unstable();
+                remove.dedup();
+                remove.sort_unstable_by(|a, b| b.cmp(a));
+                for line in remove {
+                    if line < self.lines.len() {
+                        self.delete_line(line);
+                    }
+                }
+                Ok(())
+            }
+            Operation::AddTransition { from, to, label } => {
+                let at = self.last_content_line();
+                let indent = self.indent_at(self.header_index().unwrap_or(0));
+                let mut line = format!(
+                    "{indent}{} --> {}",
+                    state::write_id(from),
+                    state::write_id(to)
+                );
+                if let Some(label) = label {
+                    if !label.is_empty() {
+                        line.push_str(": ");
+                        line.push_str(label);
+                    }
+                }
+                self.insert_line(at + 1, line);
+                Ok(())
+            }
+            Operation::RelabelTransition {
+                from,
+                to,
+                index,
+                label,
+            } => {
+                let (line_index, occ) =
+                    self.find_transition(from.as_deref(), to.as_deref(), *index)?;
+                let text = self.lines[line_index].clone();
+                let mut new_text = text.clone();
+                match (&occ.label_span, label) {
+                    (Some((start, end)), Some(label)) => {
+                        new_text.replace_range(*start..*end, label);
+                    }
+                    (Some((start, end)), None) => {
+                        let colon = occ.colon_span.unwrap_or(*start);
+                        new_text.replace_range(colon..*end, "");
+                    }
+                    (None, Some(label)) => {
+                        new_text.push_str(": ");
+                        new_text.push_str(label);
+                    }
+                    (None, None) => {}
+                }
+                self.lines[line_index] = new_text;
+                Ok(())
+            }
+            Operation::DeleteTransition { from, to, index } => {
+                let (line_index, _) =
+                    self.find_transition(from.as_deref(), to.as_deref(), *index)?;
+                self.delete_line(line_index);
+                Ok(())
+            }
+            Operation::MoveState { id, composite } => {
+                let model = self.state_model();
+                let Some(info) = model.states.iter().find(|s| &s.id == id).cloned() else {
+                    return Err(EditError::new(
+                        "state_not_found",
+                        format!("no state {id:?}"),
+                    ));
+                };
+                let target = match composite {
+                    Some(parent) => {
+                        let Some(pinfo) = model.states.iter().find(|s| &s.id == parent) else {
+                            return Err(EditError::new(
+                                "state_not_found",
+                                format!("no state {parent:?}"),
+                            ));
+                        };
+                        if !pinfo.composite {
+                            return Err(EditError::invalid_value(
+                                "states can only move into a composite state",
+                            ));
+                        }
+                        if parent == id {
+                            return Err(EditError::invalid_value(
+                                "a state cannot be moved into itself",
+                            ));
+                        }
+                        Some(parent.clone())
+                    }
+                    None => None,
+                };
+                // The state's own lines: its declaration/description
+                // lines (and the whole body for a composite).
+                let mut block: Vec<usize> = Vec::new();
+                if info.composite {
+                    if let (Some(start), Some(end)) = (info.start_line, info.end_line) {
+                        block = (start..end).collect();
+                    }
+                } else {
+                    block.extend(info.decl_lines.iter().copied());
+                    block.extend(info.desc_lines.iter().copied());
+                    if let Some(line) = info.quoted_line {
+                        block.push(line);
+                    }
+                    block.sort_unstable();
+                    block.dedup();
+                }
+                if block.is_empty() {
+                    return Err(EditError::new(
+                        "state_not_found",
+                        format!("state {id:?} has no line to move"),
+                    ));
+                }
+                let texts: Vec<String> = block.iter().map(|at| self.lines[*at].clone()).collect();
+                // Delete from the bottom up, then re-insert.
+                let mut sorted = block.clone();
+                sorted.sort_unstable_by(|a, b| b.cmp(a));
+                for line in sorted {
+                    self.delete_line(line);
+                }
+                // Destination: just inside the composite's closing line,
+                // else just after the last content line.
+                let dest = match &target {
+                    Some(parent) => {
+                        let span = self.composite_span(parent)?;
+                        span.end - 1
+                    }
+                    None => self.last_content_line() + 1,
+                };
+                let base_indent = match &target {
+                    Some(parent) => {
+                        let span = self.composite_span(parent)?;
+                        self.indent_at(span.start)
+                    }
+                    None => self.indent_at(self.header_index().unwrap_or(0)),
+                };
+                for (offset, text) in texts.iter().enumerate() {
+                    let trimmed = text.trim_start().to_owned();
+                    let reindented = if target.is_some() {
+                        format!("{base_indent}    {trimmed}")
+                    } else {
+                        format!("{base_indent}{trimmed}")
+                    };
+                    self.insert_line(dest + offset, reindented);
+                }
+                Ok(())
+            }
+            Operation::SetDirection {
+                direction,
+                subgraph,
+            } => {
+                if !state::is_direction(direction) {
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown direction {direction:?}"
+                    )));
+                }
+                match subgraph {
+                    None => {
+                        let model = self.state_model();
+                        match model.direction_line {
+                            Some(at) => {
+                                let indent = self.indent_at(at);
+                                self.lines[at] = format!("{indent}direction {direction}");
+                            }
+                            None => {
+                                let header =
+                                    self.header_index().ok_or_else(|| EditError::invalid_op())?;
+                                let indent = self.indent_at(header);
+                                self.insert_line(
+                                    header + 1,
+                                    format!("{indent}direction {direction}"),
+                                );
+                            }
+                        }
+                    }
+                    Some(state_id) => {
+                        let info = self.find_state(state_id)?;
+                        match info.direction_line {
+                            Some(at) => {
+                                let indent = self.indent_at(at);
+                                self.lines[at] = format!("{indent}direction {direction}");
+                            }
+                            None => {
+                                let start = info.start_line.unwrap_or(info.line);
+                                let indent = self.indent_at(start);
+                                self.insert_line(
+                                    start + 1,
+                                    format!("{indent}    direction {direction}"),
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(EditError::new(
+                "invalid_operation",
+                "that operation does not belong to a state diagram",
+            )),
+        }
+    }
+
+    fn insert_state_lines(&mut self, lines: Vec<String>, composite: Option<&str>) {
+        let dest = match composite {
+            Some(parent) => match self.composite_span(parent) {
+                Ok(span) => span.end - 1,
+                Err(_) => self.last_content_line() + 1,
+            },
+            None => self.last_content_line() + 1,
+        };
+        let indent = match composite {
+            Some(parent) => match self.composite_span(parent) {
+                Ok(span) => format!("{}    ", self.indent_at(span.start)),
+                Err(_) => self.indent_at(self.header_index().unwrap_or(0)),
+            },
+            None => self.indent_at(self.header_index().unwrap_or(0)),
+        };
+        for (offset, text) in lines.into_iter().enumerate() {
+            self.insert_line(dest + offset, format!("{indent}{text}"));
+        }
+    }
+
+    fn composite_span(&self, id: &str) -> Result<CompositeSpan, EditError> {
+        let model = self.state_model();
+        let Some(info) = model.states.iter().find(|s| s.id == id) else {
+            return Err(EditError::new(
+                "state_not_found",
+                format!("no state {id:?}"),
+            ));
+        };
+        match (info.start_line, info.end_line) {
+            (Some(start), Some(end)) => Ok(CompositeSpan { start, end }),
+            _ => Err(EditError::new(
+                "state_not_found",
+                format!("state {id:?} is not a composite"),
+            )),
+        }
+    }
+
+    fn find_transition(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+        wanted: Option<usize>,
+    ) -> Result<(usize, state::TransitionOcc), EditError> {
+        let model = self.state_model();
+        // `index` is the global transition ordinal, or — when from/to
+        // are also given — the ordinal among the matching transitions.
+        let scoped = from.is_some() || to.is_some();
+        let mut match_at = 0usize;
+        for (index, t) in model.transitions.iter().enumerate() {
+            let from_ok = from.is_none() || from == Some(t.occ.from.as_str());
+            let to_ok = to.is_none() || to == Some(t.occ.to.as_str());
+            if !(from_ok && to_ok) {
+                continue;
+            }
+            match wanted {
+                Some(want) if scoped => {
+                    if match_at == want {
+                        return Ok((t.line, t.occ.clone()));
+                    }
+                    match_at += 1;
+                }
+                Some(want) => {
+                    if index == want {
+                        return Ok((t.line, t.occ.clone()));
+                    }
+                }
+                None => return Ok((t.line, t.occ.clone())),
+            }
+        }
+        Err(EditError::new("transition_not_found", "no such transition"))
+    }
+
+    // -- class --------------------------------------------------------
+
+    fn find_class(&self, name: &str) -> Result<class::ClassInfo, EditError> {
+        let model = self.class_model();
+        model
+            .classes
+            .into_iter()
+            .find(|c| c.name == name)
+            .ok_or_else(|| EditError::new("class_not_found", format!("no class {name:?}")))
+    }
+
+    fn apply_class(&mut self, operation: &Operation) -> Result<(), EditError> {
+        match operation {
+            Operation::AddClass {
+                name,
+                annotation,
+                namespace,
+            } => {
+                let model = self.class_model();
+                let used: HashSet<String> = model.classes.iter().map(|c| c.name.clone()).collect();
+                let name = match name {
+                    Some(name) => {
+                        if used.contains(name) {
+                            return Err(EditError::new(
+                                "duplicate_id",
+                                format!("a class {name:?} already exists"),
+                            ));
+                        }
+                        name.clone()
+                    }
+                    None => fresh_id_in("Class", &used),
+                };
+                let head = class::write_name(&name);
+                let mut lines: Vec<String> = Vec::new();
+                match annotation {
+                    Some(ann) if !ann.is_empty() => {
+                        lines.push(format!("class {head} {{"));
+                        lines.push(format!("    {ann}"));
+                    }
+                    _ => lines.push(format!("class {head}")),
+                }
+                if annotation.as_deref().is_some_and(|a| !a.is_empty()) {
+                    lines.push("}".to_owned());
+                }
+                self.insert_class_lines(lines, namespace.as_deref());
+                Ok(())
+            }
+            Operation::RenameClass { name, new_name } => {
+                let model = self.class_model();
+                if !model.classes.iter().any(|c| &c.name == name) {
+                    return Err(EditError::new(
+                        "class_not_found",
+                        format!("no class {name:?}"),
+                    ));
+                }
+                if model.classes.iter().any(|c| &c.name == new_name) {
+                    return Err(EditError::new(
+                        "duplicate_id",
+                        format!("a class {new_name:?} already exists"),
+                    ));
+                }
+                for index in 0..self.lines.len() {
+                    let text = self.lines[index].clone();
+                    match class::parse_class_line(&text, false) {
+                        ClassLine::Decl(decl) | ClassLine::BodyStart(decl)
+                            if decl.name == *name =>
+                        {
+                            let mut new_text = text.clone();
+                            new_text.replace_range(
+                                decl.name_span.0..decl.name_span.1,
+                                &class::write_name(new_name),
+                            );
+                            self.lines[index] = new_text;
+                        }
+                        ClassLine::ColonMember {
+                            class: cname,
+                            class_span,
+                            ..
+                        } if cname == *name => {
+                            let mut new_text = text.clone();
+                            new_text.replace_range(
+                                class_span.0..class_span.1,
+                                &class::write_name(new_name),
+                            );
+                            self.lines[index] = new_text;
+                        }
+                        ClassLine::Relationship(rel) => {
+                            let mut new_text = text.clone();
+                            let mut delta = 0isize;
+                            if rel.from == *name {
+                                let replacement = class::write_name(new_name);
+                                new_text.replace_range(
+                                    (rel.from_span.0 as isize + delta) as usize
+                                        ..(rel.from_span.1 as isize + delta) as usize,
+                                    &replacement,
+                                );
+                                delta += replacement.len() as isize
+                                    - (rel.from_span.1 - rel.from_span.0) as isize;
+                            }
+                            if rel.to == *name {
+                                let replacement = class::write_name(new_name);
+                                new_text.replace_range(
+                                    (rel.to_span.0 as isize + delta) as usize
+                                        ..(rel.to_span.1 as isize + delta) as usize,
+                                    &replacement,
+                                );
+                            }
+                            if new_text != text {
+                                self.lines[index] = new_text;
+                            }
+                        }
+                        ClassLine::Note(note) => {
+                            if note.class.as_deref() == Some(name.as_str()) {
+                                if let Some(span) = note.class_span {
+                                    let mut new_text = text.clone();
+                                    new_text.replace_range(
+                                        span.0..span.1,
+                                        &class::write_name(new_name),
+                                    );
+                                    self.lines[index] = new_text;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
+            Operation::DeleteClass { name } => {
+                let info = self.find_class(name)?;
+                let model = self.class_model();
+                let mut remove: HashSet<usize> = HashSet::new();
+                // Declaration + body (members and annotations inside).
+                if let Some((start, end)) = info.body {
+                    for line in start..end {
+                        remove.insert(line);
+                    }
+                }
+                for line in &info.decl_lines {
+                    remove.insert(*line);
+                }
+                // Colon members.
+                for (index, line) in self.lines.iter().enumerate() {
+                    if let ClassLine::ColonMember { class: cname, .. } =
+                        class::parse_class_line(line, false)
+                    {
+                        if cname == *name {
+                            remove.insert(index);
+                        }
+                    }
+                }
+                // Relationships naming the class.
+                for rel in &model.relationships {
+                    if rel.occ.from == *name || rel.occ.to == *name {
+                        remove.insert(rel.line);
+                    }
+                }
+                let mut sorted: Vec<usize> = remove.into_iter().collect();
+                sorted.sort_unstable_by(|a, b| b.cmp(a));
+                for line in sorted {
+                    if line < self.lines.len() {
+                        self.delete_line(line);
+                    }
+                }
+                Ok(())
+            }
+            Operation::AddMember { class, member } => {
+                let info = self.find_class(class)?;
+                if class::parse_member_at(member, 0).is_none() && !member.trim().is_empty() {
+                    // Still accepted: the text is written verbatim.
+                }
+                self.insert_member_line(&info, &info.name, member);
+                Ok(())
+            }
+            Operation::EditMember {
+                class,
+                index,
+                member,
+            } => {
+                let info = self.find_class(class)?;
+                let Some(target) = info.members.get(*index) else {
+                    return Err(EditError::new(
+                        "member_not_found",
+                        "no member at that index",
+                    ));
+                };
+                let Some(line) = target.line else {
+                    return Err(EditError::new("member_not_found", "member has no line"));
+                };
+                let member = member.trim();
+                // Keep the line's own shape: a colon member keeps its
+                // `Name : ` prefix; a body member keeps its indent.
+                let text = self.lines[line].clone();
+                let indent_len = text.len() - text.trim_start().len();
+                let new_text = match class::parse_class_line(&text, false) {
+                    ClassLine::ColonMember { .. } => {
+                        let colon = text.find(':').unwrap_or(indent_len);
+                        let prefix = &text[..colon + 1];
+                        if member.is_empty() {
+                            prefix.trim_end().to_owned()
+                        } else {
+                            format!("{prefix} {member}")
+                        }
+                    }
+                    _ => format!("{}{member}", &text[..indent_len]),
+                };
+                self.lines[line] = new_text;
+                Ok(())
+            }
+            Operation::DeleteMember { class, index } => {
+                let info = self.find_class(class)?;
+                let Some(target) = info.members.get(*index) else {
+                    return Err(EditError::new(
+                        "member_not_found",
+                        "no member at that index",
+                    ));
+                };
+                let Some(line) = target.line else {
+                    return Err(EditError::new("member_not_found", "member has no line"));
+                };
+                self.delete_line(line);
+                Ok(())
+            }
+            Operation::AddRelationship {
+                from,
+                to,
+                arrow,
+                left_cardinality,
+                right_cardinality,
+                label,
+            } => {
+                let arrow = arrow.as_deref().unwrap_or("-->");
+                if !class::RELATION_ARROWS.contains(&arrow) {
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown relationship arrow {arrow:?}"
+                    )));
+                }
+                let mut line = class::write_name(from);
+                if let Some(card) = left_cardinality {
+                    line.push_str(&format!(" \"{card}\""));
+                }
+                line.push_str(&format!(" {arrow}"));
+                if let Some(card) = right_cardinality {
+                    line.push_str(&format!(" \"{card}\""));
+                }
+                line.push_str(&format!(" {}", class::write_name(to)));
+                if let Some(label) = label {
+                    if !label.is_empty() {
+                        line.push_str(": ");
+                        line.push_str(label);
+                    }
+                }
+                let indent = self.indent_at(self.header_index().unwrap_or(0));
+                let at = self.last_content_line();
+                self.insert_line(at + 1, format!("{indent}{line}"));
+                Ok(())
+            }
+            Operation::RelabelRelationship {
+                from,
+                to,
+                index,
+                label,
+            } => {
+                let (line_index, occ) =
+                    self.find_relationship(from.as_deref(), to.as_deref(), *index)?;
+                let text = self.lines[line_index].clone();
+                let mut new_text = text.clone();
+                match (&occ.label_span, label) {
+                    (Some((start, end)), Some(label)) => {
+                        new_text.replace_range(*start..*end, label);
+                    }
+                    (Some((_, end)), None) => {
+                        let colon = occ.colon_span.unwrap_or(*end);
+                        new_text.replace_range(colon..*end, "");
+                    }
+                    (None, Some(label)) => {
+                        new_text = new_text.trim_end().to_owned();
+                        new_text.push_str(": ");
+                        new_text.push_str(label);
+                    }
+                    (None, None) => {}
+                }
+                self.lines[line_index] = new_text;
+                Ok(())
+            }
+            Operation::RetypeRelationship {
+                from,
+                to,
+                index,
+                arrow,
+            } => {
+                if !class::RELATION_ARROWS.contains(&arrow.as_str()) {
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown relationship arrow {arrow:?}"
+                    )));
+                }
+                let (line_index, occ) =
+                    self.find_relationship(from.as_deref(), to.as_deref(), *index)?;
+                let text = self.lines[line_index].clone();
+                let mut new_text = text.clone();
+                new_text.replace_range(occ.arrow_span.0..occ.arrow_span.1, arrow);
+                self.lines[line_index] = new_text;
+                Ok(())
+            }
+            Operation::DeleteRelationship { from, to, index } => {
+                let (line_index, _) =
+                    self.find_relationship(from.as_deref(), to.as_deref(), *index)?;
+                self.delete_line(line_index);
+                Ok(())
+            }
+            _ => Err(EditError::new(
+                "invalid_operation",
+                "that operation does not belong to a class diagram",
+            )),
+        }
+    }
+
+    fn insert_class_lines(&mut self, lines: Vec<String>, namespace: Option<&str>) {
+        let dest = match namespace {
+            Some(ns) => match self.namespace_span(ns) {
+                Ok(span) => span.end - 1,
+                Err(_) => self.last_content_line() + 1,
+            },
+            None => self.last_content_line() + 1,
+        };
+        let indent = match namespace {
+            Some(ns) => match self.namespace_span(ns) {
+                Ok(span) => format!("{}    ", self.indent_at(span.start)),
+                Err(_) => self.indent_at(self.header_index().unwrap_or(0)),
+            },
+            None => self.indent_at(self.header_index().unwrap_or(0)),
+        };
+        for (offset, text) in lines.into_iter().enumerate() {
+            self.insert_line(dest + offset, format!("{indent}{text}"));
+        }
+    }
+
+    fn namespace_span(&self, name: &str) -> Result<CompositeSpan, EditError> {
+        let model = self.class_model();
+        let Some(ns) = model.namespaces.iter().find(|n| n.name == name) else {
+            return Err(EditError::new(
+                "namespace_not_found",
+                format!("no namespace {name:?}"),
+            ));
+        };
+        match ns.end_line {
+            Some(end) => Ok(CompositeSpan {
+                start: ns.start_line,
+                end,
+            }),
+            None => Err(EditError::new(
+                "namespace_not_found",
+                format!("namespace {name:?} is not closed"),
+            )),
+        }
+    }
+
+    fn insert_member_line(&mut self, info: &class::ClassInfo, class_name: &str, member: &str) {
+        let member = member.trim();
+        match info.body {
+            Some((start, end)) => {
+                let indent = format!("{}    ", self.indent_at(start));
+                let mut at = end - 1;
+                // Keep annotations first: insert after the annotation
+                // lines if the body starts with them.
+                for line in info.annotations.iter() {
+                    if *line + 1 < at {
+                        at = *line + 1;
+                    }
+                }
+                // Insert before the closing brace, after existing members.
+                let members_end = info
+                    .members
+                    .iter()
+                    .filter_map(|m| m.line)
+                    .max()
+                    .map(|line| line + 1)
+                    .unwrap_or(at);
+                let dest = members_end.min(end - 1);
+                self.insert_line(dest, format!("{indent}{member}"));
+            }
+            None => {
+                // Colon-line form, after the last member/decl line.
+                let at = info
+                    .members
+                    .iter()
+                    .filter_map(|m| m.line)
+                    .max()
+                    .or_else(|| info.decl_lines.last().copied())
+                    .map(|line| line + 1)
+                    .unwrap_or_else(|| self.last_content_line() + 1);
+                let indent = self.indent_at(info.line.min(self.lines.len().saturating_sub(1)));
+                let line = format!("{indent}{} : {member}", class::write_name(class_name));
+                self.insert_line(at, line);
+            }
+        }
+    }
+
+    fn find_relationship(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+        wanted: Option<usize>,
+    ) -> Result<(usize, class::RelationshipOcc), EditError> {
+        let model = self.class_model();
+        let scoped = from.is_some() || to.is_some();
+        let mut match_at = 0usize;
+        for (index, rel) in model.relationships.iter().enumerate() {
+            let from_ok = from.is_none() || from == Some(rel.occ.from.as_str());
+            let to_ok = to.is_none() || to == Some(rel.occ.to.as_str());
+            if !(from_ok && to_ok) {
+                continue;
+            }
+            match wanted {
+                Some(want) if scoped => {
+                    if match_at == want {
+                        return Ok((rel.line, rel.occ.clone()));
+                    }
+                    match_at += 1;
+                }
+                Some(want) => {
+                    if index == want {
+                        return Ok((rel.line, rel.occ.clone()));
+                    }
+                }
+                None => return Ok((rel.line, rel.occ.clone())),
+            }
+        }
+        Err(EditError::new(
+            "relationship_not_found",
+            "no such relationship",
+        ))
+    }
+
     // -- sequence helpers ---------------------------------------------
 
     fn add_seq_participant(
@@ -1884,4 +2962,13 @@ pub fn edit_json(body: &str, request_json: &str) -> String {
         }
         Err(error) => json!({"error": error.code, "message": error.message}).to_string(),
     }
+}
+
+struct CompositeSpan {
+    start: usize,
+    end: usize, // line after the closing `}`
+}
+
+fn quote_state_desc(desc: &str) -> String {
+    format!("\"{}\"", desc.replace('"', "&quot;"))
 }
