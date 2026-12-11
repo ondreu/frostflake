@@ -675,6 +675,8 @@ fn push_json_string(out: &mut String, value: &str) {
     out.push('"');
 }
 
+const INVALID_JSON: &str = "{\"error\":\"invalid_request\"}";
+
 pub fn plan_block_json(source: &str, request: &str) -> String {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields, tag = "op", rename_all = "camelCase")]
@@ -696,7 +698,7 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
     }
     let op: Op = match serde_json::from_str(request) {
         Ok(op) => op,
-        Err(_) => return "{\"error\":\"invalid_request\"}".to_owned(),
+        Err(_) => return INVALID_JSON.to_owned(),
     };
     let result = match &op {
         Op::Move { units, before } => {
@@ -717,7 +719,7 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
                 steps: &'a [Step],
             }
             serde_json::to_string(&Answer { steps: &steps })
-                .unwrap_or_else(|_| "{\"error\":\"invalid_request\"}".to_owned())
+                .unwrap_or_else(|_| INVALID_JSON.to_owned())
         }
         Err(error) => format!("{{\"error\":\"{}\"}}", error.as_str()),
     }
