@@ -51,6 +51,16 @@ fn wait_briefly(state: &Mutex<MeshState>) -> Option<MutexGuard<'_, MeshState>> {
 /// One session over an open connection, reconciling before and after;
 /// failures are printed and the device carries on (peers come and go).
 /// Returns what the reconciles did, for a running device's status.
+///
+/// The session itself runs on a snapshot clone WITHOUT holding the state
+/// lock (bug B1): holding it across a long transfer — reconcile, network,
+/// reconcile — starved every other session on the device, which then
+/// failed busy/EOF/reset in a storm while histories took minutes to move.
+/// Sessions are append-only exchanges, so the clone merges back under a
+/// brief lock afterwards whatever the outcome was (entries landed before a
+/// drop are kept, exactly as saving after each receive kept them before).
+/// A gate rechecked each history round aborts the sends if the live device
+/// has since learned the peer was removed.
 pub fn session(
     state: &Mutex<MeshState>,
     vault: &Vault,
@@ -61,28 +71,67 @@ pub fn session(
 ) -> Vec<Report> {
     let mut reports = Vec::new();
     let result = (|| {
-        // Both sides may dial at once after discovery. A session that
-        // holds the state while waiting for the peer's next message must
-        // not make the other session on this device wait forever: take
-        // the state briefly, and let the round retry on the next tick if
-        // the other session has it.
-        let mut state = wait_briefly(state).ok_or("busy with another session; try again")?;
-        // Edits made since the last reconcile go out in this session.
-        reports.push(report(&mut state, vault, "before a session", log)?);
-        let outcome = state
-            .sync_over(conn, initiator)
-            .map_err(|error| format!("{error:?}"))?;
-        reports.push(report(&mut state, vault, "after a session", log)?);
-        // Checked at the end: a connection that started on the relay may
-        // have moved to a direct path by now.
-        let via = if conn.through_relay() {
-            Via::Relay
-        } else {
-            via
+        // Brief lock: reconcile (edits made since the last pass go out in
+        // this session) and snapshot the device for the session.
+        let mut snapshot = {
+            let mut state = wait_briefly(state).ok_or("busy with another session; try again")?;
+            reports.push(report(&mut state, vault, "before a session", log)?);
+            state.device.clone()
         };
-        if let Err(error) = state.record_contact(outcome.peer, via, &outcome) {
-            log(&format!("contacts not saved: {error}"));
-        }
+        // Unlocked: the session proper. `NoSave` only frames in memory;
+        // nothing the clone sends was not already durable on the live
+        // device at snapshot time, and what it receives becomes durable
+        // at merge-back below, before it can leave again.
+        let gate = |peer: &pkm_mesh::MemberKey| match state.try_lock() {
+            Ok(guard) => guard.device.roster.is_member(peer),
+            Err(TryLockError::Poisoned(poisoned)) => {
+                poisoned.into_inner().device.roster.is_member(peer)
+            }
+            Err(TryLockError::WouldBlock) => true,
+        };
+        let outcome = pkm_mesh::session::run_gated(
+            &mut snapshot,
+            &mut pkm_mesh::session::NoSave,
+            conn,
+            initiator,
+            &gate,
+        );
+        // Brief lock: merge back what the session exchanged, make it
+        // durable, then reconcile so the folder shows it.
+        let outcome = {
+            let mut state = lock_blocking(state);
+            let entries = snapshot
+                .replica
+                .missing_for(&state.device.replica.frontier());
+            state
+                .device
+                .replica
+                .receive(&entries)
+                .map_err(|error| format!("merge back: {error:?}"))?;
+            let ops = snapshot.roster.missing_for(&state.device.roster.ids());
+            state
+                .device
+                .roster
+                .receive(&ops)
+                .map_err(|error| format!("merge back roster: {error:?}"))?;
+            state.device.refresh_cutoffs();
+            state
+                .flush()
+                .map_err(|error| format!("merge back save: {error}"))?;
+            reports.push(report(&mut state, vault, "after a session", log)?);
+            let outcome = outcome.map_err(|error| format!("{error:?}"))?;
+            // Checked at the end: a connection that started on the relay
+            // may have moved to a direct path by now.
+            let via = if conn.through_relay() {
+                Via::Relay
+            } else {
+                via
+            };
+            if let Err(error) = state.record_contact(outcome.peer, via, &outcome) {
+                log(&format!("contacts not saved: {error}"));
+            }
+            outcome
+        };
         Ok::<_, String>(outcome)
     })();
     match result {
@@ -95,6 +144,14 @@ pub fn session(
         Err(message) => log(&format!("session failed: {message}")),
     }
     reports
+}
+
+/// The state lock, blocking: used only when this session holds nothing the
+/// holder could wait on (the connection is idle by then).
+fn lock_blocking(state: &Mutex<MeshState>) -> MutexGuard<'_, MeshState> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The pause between rounds: `interval` seconds and up to half a second

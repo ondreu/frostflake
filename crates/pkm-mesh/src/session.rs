@@ -293,6 +293,22 @@ pub fn run(
     conn: &mut dyn Conn,
     initiator: bool,
 ) -> Result<Outcome, SessionError> {
+    run_gated(device, save, conn, initiator, &|_| true)
+}
+
+/// [`run`] with a gate checked before every history round is sent:
+/// `on_round(peer) == false` aborts the session with
+/// [`SessionError::NotMember`] before that round's entries leave this
+/// device (entries already received stay applied). A caller running the
+/// session on a snapshot without holding the device lock uses it to stop
+/// sending to a peer the live device has since learned was removed.
+pub fn run_gated(
+    device: &mut Device,
+    save: &mut dyn Save,
+    conn: &mut dyn Conn,
+    initiator: bool,
+    on_round: &dyn Fn(&MemberKey) -> bool,
+) -> Result<Outcome, SessionError> {
     // Whatever this device holds is saved before any of it leaves.
     save.save(device).map_err(SessionError::Save)?;
     let me = device.member_key();
@@ -390,6 +406,9 @@ pub fn run(
                 .map_err(SessionError::Sync)?;
             device.refresh_cutoffs();
             save.save(device).map_err(SessionError::Save)?;
+            if !on_round(&peer) {
+                return Err(SessionError::NotMember(peer));
+            }
             let mine = chunk(&device.replica.missing_for(&frontier));
             sent += mine.len();
             let drained = entries.is_empty() && mine.is_empty();
@@ -406,6 +425,9 @@ pub fn run(
             .check_frontier(&frontier)
             .map_err(SessionError::Sync)?;
         loop {
+            if !on_round(&peer) {
+                return Err(SessionError::NotMember(peer));
+            }
             let mine = chunk(&device.replica.missing_for(&frontier));
             sent += mine.len();
             let sent_empty = mine.is_empty();

@@ -878,6 +878,22 @@ pub struct Device {
     saved: store::Saved,
 }
 
+impl Clone for Device {
+    /// A snapshot under the caller's lock (see `running::session` in
+    /// pkm-mesh-native): the clone runs a session without holding the
+    /// device, and what it received merges back through the same
+    /// prefix-deduped `receive` paths as a network transfer.
+    fn clone(&self) -> Self {
+        Self {
+            key: std::sync::Arc::clone(&self.key),
+            roster: self.roster.clone(),
+            replica: self.replica.clone(),
+            bytes: self.bytes.clone(),
+            saved: self.saved.clone(),
+        }
+    }
+}
+
 /// Why a device's saved bytes could not be opened.
 #[derive(Debug, PartialEq, Eq)]
 pub enum OpenError {
