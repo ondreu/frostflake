@@ -469,9 +469,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 "path": tabled.name, "expected_revision": filled["revision"], "table_index": 0,
                 "op": "duplicate_row", "row": 1}))["structuredContent"]
             assert duplicated["changed"] is True, duplicated
-            after_dup = ("# Tabled\n\n| Item | Qty | Total |\n|---|---|---:|\n"
-                         "| Pump | 1 | 20 %% =B3*10 %% |\n| Pump | 1 | 20 %% =B3*10 %% |\n"
-                         "| Valve | 2 | 20 %% =B2*10 %% |\n")
+            after_dup = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
+                         "| Pump | 1 | 20 %% =B4*10 %% |\n| Pump | 1 | 20 %% =B4*10 %% |\n"
+                         "| Valve | 2 | 20 %% =B4*10 %% |\n")
             assert tabled.read_bytes() == after_dup.encode(), tabled.read_bytes()
             dup_col = (await client.tool("edit_table", {
                 "path": tabled.name, "expected_revision": duplicated["revision"], "table_index": 0,
@@ -481,9 +481,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 "path": tabled.name, "expected_revision": dup_col["revision"], "table_index": 0,
                 "op": "set_alignment", "column": 1, "alignment": "center"}))["structuredContent"]
             assert aligned["changed"] is True, aligned
-            after_align = ("# Tabled\n\n| Item | Qty | Qty 2 | Total |\n|---|:---:|---|---:|\n"
-                           "| Pump | 1 | 1 | 20 %% =B3*10 %% |\n| Pump | 1 | 1 | 20 %% =B3*10 %% |\n"
-                           "| Valve | 2 | 2 | 20 %% =B2*10 %% |\n")
+            after_align = ("# Tabled\n\n| Item | Qty | Qty 2 | Total |\n|---|:--:|--:|--:|\n"
+                           "| Pump | 1 | 1 | 20 %% =B4*10 %% |\n| Pump | 1 | 1 | 20 %% =B4*10 %% |\n"
+                           "| Valve | 2 | 2 | 20 %% =B4*10 %% |\n")
             assert tabled.read_bytes() == after_align.encode(), tabled.read_bytes()
             # Out-of-range requests are refused by code, not by a crash.
             refused = (await client.tool("edit_table", {

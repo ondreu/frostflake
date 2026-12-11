@@ -72,8 +72,7 @@ fn range_of(source: &str) -> Range<usize> {
 
 #[test]
 fn fill_down_copies_a_plain_value_over_existing_rows() {
-    let note =
-        "| Item | Qty |\n|---|---|\n| Pump | 2 |\n| Valve | 5 |\n| Bolt | 7 |\n";
+    let note = "| Item | Qty |\n|---|---|\n| Pump | 2 |\n| Valve | 5 |\n| Bolt | 7 |\n";
     let out = edited(
         note,
         &TableEdit::FillDown {
@@ -174,7 +173,10 @@ fn fill_down_over_an_empty_target_cell_keeps_the_segment_padding() {
             to_row: 2,
         },
     );
-    assert_eq!(out, "| Item | Note |\n|---|---|\n| Pump | x |\n| Valve | x |\n");
+    assert_eq!(
+        out,
+        "| Item | Note |\n|---|---|\n| Pump | x |\n| Valve | x |\n"
+    );
 }
 
 #[test]
@@ -244,7 +246,17 @@ fn fill_down_is_a_noop_when_from_row_equals_to_row() {
     )
     .unwrap();
     assert_eq!(patch, None);
-    assert_eq!(edited(note, &TableEdit::FillDown { column: 1, from_row: 2, to_row: 2 }), note);
+    assert_eq!(
+        edited(
+            note,
+            &TableEdit::FillDown {
+                column: 1,
+                from_row: 2,
+                to_row: 2
+            }
+        ),
+        note
+    );
 }
 
 #[test]
@@ -252,15 +264,35 @@ fn fill_down_refuses_bad_ranges_with_a_typed_error() {
     let note = "| A | B |\n|---|---|\n| 1 | x |\n| 2 | y |\n";
     for edit in [
         // from_row > to_row
-        TableEdit::FillDown { column: 0, from_row: 3, to_row: 2 },
+        TableEdit::FillDown {
+            column: 0,
+            from_row: 3,
+            to_row: 2,
+        },
         // from_row 0 is the header, not a body row
-        TableEdit::FillDown { column: 0, from_row: 0, to_row: 2 },
+        TableEdit::FillDown {
+            column: 0,
+            from_row: 0,
+            to_row: 2,
+        },
         // to_row past the last body row
-        TableEdit::FillDown { column: 0, from_row: 1, to_row: 3 },
+        TableEdit::FillDown {
+            column: 0,
+            from_row: 1,
+            to_row: 3,
+        },
         // column past the header width
-        TableEdit::FillDown { column: 2, from_row: 1, to_row: 2 },
+        TableEdit::FillDown {
+            column: 2,
+            from_row: 1,
+            to_row: 2,
+        },
         // empty range: from_row == to_row == 0
-        TableEdit::FillDown { column: 0, from_row: 0, to_row: 0 },
+        TableEdit::FillDown {
+            column: 0,
+            from_row: 0,
+            to_row: 0,
+        },
     ] {
         assert_eq!(
             plan_table_edit(note, 0..note.len(), &edit),
@@ -271,7 +303,15 @@ fn fill_down_refuses_bad_ranges_with_a_typed_error() {
     // A body-less table refuses every fill.
     let bare = "| A | B |\n|---|---|\n";
     assert_eq!(
-        plan_table_edit(bare, 0..bare.len(), &TableEdit::FillDown { column: 0, from_row: 1, to_row: 1 }),
+        plan_table_edit(
+            bare,
+            0..bare.len(),
+            &TableEdit::FillDown {
+                column: 0,
+                from_row: 1,
+                to_row: 1
+            }
+        ),
         Err(pkm_core::table::TableError::OutOfRange)
     );
 }
@@ -287,7 +327,10 @@ fn fill_down_on_crlf_keeps_crlf_and_other_lines_byte_for_byte() {
             to_row: 2,
         },
     );
-    assert_eq!(out, "Before\r\n| A | B |\r\n|---|---|\r\n| 1 | x |\r\n| 2 | x |\r\nAfter\r\n");
+    assert_eq!(
+        out,
+        "Before\r\n| A | B |\r\n|---|---|\r\n| 1 | x |\r\n| 2 | x |\r\nAfter\r\n"
+    );
     // Idempotent recalc: nothing left to patch after the fill.
     assert!(recalculate_table(&out, range_of(&out)).unwrap().is_empty());
 }
@@ -432,12 +475,20 @@ fn duplicate_column_of_a_formula_column_keeps_the_formula_in_the_copy() {
 fn duplicate_column_refuses_out_of_range() {
     let note = "| A | B |\n|---|---|\n| 1 | x |\n";
     assert_eq!(
-        plan_table_edit(note, 0..note.len(), &TableEdit::DuplicateColumn { column: 2 }),
+        plan_table_edit(
+            note,
+            0..note.len(),
+            &TableEdit::DuplicateColumn { column: 2 }
+        ),
         Err(pkm_core::table::TableError::OutOfRange)
     );
     let bare = "| A | B |\n|---|---|\n| 1 | x |\n";
     assert_eq!(
-        plan_table_edit(bare, 0..bare.len(), &TableEdit::DuplicateColumn { column: 99 }),
+        plan_table_edit(
+            bare,
+            0..bare.len(),
+            &TableEdit::DuplicateColumn { column: 99 }
+        ),
         Err(pkm_core::table::TableError::OutOfRange)
     );
 }
@@ -466,7 +517,10 @@ fn set_alignment_rewrites_only_the_delimiter_segment() {
             alignment: pkm_core::table::ColumnAlignment::Center,
         },
     );
-    assert_eq!(out, "| A | B | C | D |\n|---|:---:|---|---|\n| 1 | 2 | 3 | 4 |\n");
+    assert_eq!(
+        out,
+        "| A | B | C | D |\n|---|:---:|---|---|\n| 1 | 2 | 3 | 4 |\n"
+    );
     let out = edited(
         note,
         &TableEdit::SetAlignment {
@@ -474,7 +528,10 @@ fn set_alignment_rewrites_only_the_delimiter_segment() {
             alignment: pkm_core::table::ColumnAlignment::Right,
         },
     );
-    assert_eq!(out, "| A | B | C | D |\n|---|---|---:|---|\n| 1 | 2 | 3 | 4 |\n");
+    assert_eq!(
+        out,
+        "| A | B | C | D |\n|---|---|---:|---|\n| 1 | 2 | 3 | 4 |\n"
+    );
     let out = edited(
         note,
         &TableEdit::SetAlignment {
@@ -482,7 +539,10 @@ fn set_alignment_rewrites_only_the_delimiter_segment() {
             alignment: pkm_core::table::ColumnAlignment::Left,
         },
     );
-    assert_eq!(out, "| A | B | C | D |\n|:---|---|---|---|\n| 1 | 2 | 3 | 4 |\n");
+    assert_eq!(
+        out,
+        "| A | B | C | D |\n|:---|---|---|---|\n| 1 | 2 | 3 | 4 |\n"
+    );
     let out = edited(
         note,
         &TableEdit::SetAlignment {
@@ -543,7 +603,10 @@ fn set_alignment_none_removes_both_colons() {
             alignment: pkm_core::table::ColumnAlignment::Left,
         },
     );
-    assert_eq!(out, "| A | B | C |\n| :---: | :--- | :--- |\n| 1 | 2 | 3 |\n");
+    assert_eq!(
+        out,
+        "| A | B | C |\n| :---: | :--- | :--- |\n| 1 | 2 | 3 |\n"
+    );
 }
 
 #[test]
@@ -604,7 +667,10 @@ fn set_alignment_refuses_out_of_range_and_keeps_insert_neighbour_copy() {
             values: vec!["9".to_owned()],
         },
     );
-    assert_eq!(inserted, "| A | X | B |\n|:---:|:---:|---|\n| 1 | 9 | 2 |\n");
+    assert_eq!(
+        inserted,
+        "| A | X | B |\n|:---:|:---:|---|\n| 1 | 9 | 2 |\n"
+    );
 }
 
 #[test]
@@ -617,7 +683,10 @@ fn set_alignment_on_crlf_keeps_every_other_byte() {
             alignment: pkm_core::table::ColumnAlignment::Center,
         },
     );
-    assert_eq!(out, "Before\r\n| A | B |\r\n|---|:---:|\r\n| 1 | 2 |\r\nAfter\r\n");
+    assert_eq!(
+        out,
+        "Before\r\n| A | B |\r\n|---|:---:|\r\n| 1 | 2 |\r\nAfter\r\n"
+    );
     assert!(recalculate_table(&out, range_of(&out)).unwrap().is_empty());
 }
 
@@ -630,15 +699,9 @@ fn alignment_json_names_are_left_center_right_none() {
         ("right", pkm_core::table::ColumnAlignment::Right),
         ("none", pkm_core::table::ColumnAlignment::None),
     ] {
-        let request = format!(
-            "{{\"op\":\"set_alignment\",\"column\":0,\"alignment\":\"{word}\"}}"
-        );
-        let patched = pkm_core::table::table_edit_request_json(
-            "| A |\n|---|\n| 1 |\n",
-            0,
-            11,
-            &request,
-        );
+        let request = format!("{{\"op\":\"set_alignment\",\"column\":0,\"alignment\":\"{word}\"}}");
+        let patched =
+            pkm_core::table::table_edit_request_json("| A |\n|---|\n| 1 |\n", 0, 11, &request);
         assert!(!patched.contains("error"), "{word}: {patched}");
         let edit: TableEdit = serde_json::from_str(&request).unwrap();
         assert_eq!(

@@ -1359,12 +1359,8 @@ pub fn plan_table_edit(
                 // the copy changed, every line from the first body line.
                 let mut rewritten: Vec<String> = Vec::with_capacity(parsed.body);
                 for line in body_lines.iter() {
-                    let segments = rewritten_row_segments(
-                        source,
-                        line,
-                        edit,
-                        pkm_formula::rewrite::Axis::Row,
-                    );
+                    let segments =
+                        rewritten_row_segments(source, line, edit, pkm_formula::rewrite::Axis::Row);
                     rewritten.push(rebuild_row(source, line, &segments));
                 }
                 let above_changed = rewritten[..*row - 1]
@@ -1483,20 +1479,16 @@ pub fn plan_table_edit(
                 );
                 let copy_segment = {
                     let source_segment = segments[*column].clone();
-                    let lead = source_segment.len()
-                        - source_segment.trim_start_matches([' ', '\t']).len();
-                    let trail = source_segment.len()
-                        - source_segment.trim_end_matches([' ', '\t']).len();
-                    let opens = if lead == 0 && trail == 0 && !copied.is_empty() {
-                        " ".to_owned()
-                    } else if lead == 0 {
+                    let lead =
+                        source_segment.len() - source_segment.trim_start_matches([' ', '\t']).len();
+                    let trail =
+                        source_segment.len() - source_segment.trim_end_matches([' ', '\t']).len();
+                    let opens = if lead == 0 {
                         " ".to_owned()
                     } else {
                         source_segment[..lead].to_owned()
                     };
-                    let closes = if trail == 0 && !copied.is_empty() {
-                        " ".to_owned()
-                    } else if trail == 0 {
+                    let closes = if trail == 0 {
                         " ".to_owned()
                     } else {
                         source_segment[source_segment.len() - trail.min(source_segment.len())..]
