@@ -450,9 +450,12 @@ try {
   await window.type(unitField, ESCAPE);
   // Slice 5 latency: keystroke -> rendered in the desktop window. In-page
   // timestamps around real typed keys (WebDriver transport excluded by
-  // measuring inside the page), p50/p95 over 30 samples.
+  // measuring inside the page), p50/p95 over 30 samples. WebKitGTK's
+  // WebDriver execute returns a thenable awaited in-page, but a returned
+  // array of floats can come back non-iterable on some builds; the samples
+  // are computed in-page and only the two percentiles cross the boundary.
   {
-    const samples = await window.run(`
+    const stats = await window.run(`
       (async () => {
         const out = [];
         for (let i = 0; i < 30; i += 1) {
@@ -461,12 +464,12 @@ try {
           await new Promise((resolve) => requestAnimationFrame(resolve));
           out.push(performance.now() - t0);
         }
-        return out;
+        out.sort((a, b) => a - b);
+        return { p50: out[Math.floor(out.length * 0.5)], p95: out[Math.floor(out.length * 0.95)], n: out.length };
       })()`);
-    const sorted = [...samples].sort((a, b) => a - b);
-    const p50 = sorted[Math.floor(sorted.length * 0.5)];
-    const p95 = sorted[Math.floor(sorted.length * 0.95)];
-    console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${samples.length})`);
+    const { p50, p95, n } = stats;
+    assert.ok(Number.isFinite(p95), `desktop latency stats present: ${JSON.stringify(stats)}`);
+    console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
     await window.type(unitField, ESCAPE);
     await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
