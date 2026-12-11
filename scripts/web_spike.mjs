@@ -387,7 +387,7 @@ async function clickBelowLastBlock(page) {
       units: document.querySelectorAll(".preview .ProseMirror .unit").length,
       pending: [...document.querySelectorAll(".preview .ProseMirror .unit")].some((n) => n.textContent === ""),
       emptyRects: [...document.querySelectorAll(".preview .ProseMirror .unit")].filter((n) => n.textContent === "").map((n) => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; }),
-      clickAt: typeof target?.at === "string" ? target.at : null,
+
       selAnchor: sel && sel.rangeCount ? String(sel.getRangeAt(0).startContainer.nodeName).slice(0, 30) : null,
       selInEditor: sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== null && sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== undefined : null,
       editorFocused: document.querySelector(".preview .ProseMirror")?.classList.contains("ProseMirror-focused") ?? null,
