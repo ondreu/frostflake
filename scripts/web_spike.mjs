@@ -2606,15 +2606,15 @@ async function commentsHost(kind, url) {
     assert.equal(round.source, original, "removing the comment restores the original bytes");
     assert.deepEqual(round.gone, []);
     // A refused range and text keep the core's codes, unchanged bytes.
-    for (const [args, code] of [
-      [[original.length, original.length, "x"], "comment_invalid_range"],
-      [[0, 1, "bad %% text"], "comment_invalid_text"],
+    for (const [range, text, code] of [
+      [[original.length, original.length], "x", "comment_invalid_range"],
+      [[0, 1], "bad %% text", "comment_invalid_text"],
     ]) {
       const refusal = await page.evaluate(async ([source, start, end, text]) => {
         try { await window.pkmSpike.host.planCommentAdd(source, start, end, text); return null; }
         catch (error) { return { error: error?.error, kind: error?.kind, code: error?.code }; }
-      }, [original, ...args[0]]);
-      assert.equal(refusal.error ?? refusal.code, args[1], JSON.stringify(refusal));
+      }, [original, range[0], range[1], text]);
+      assert.equal(refusal.error ?? refusal.code, code, JSON.stringify(refusal));
     }
     const stored = await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.readBytes(path)) ?? []), path);
     assert.equal(Buffer.from(stored).toString("utf8"), original);
