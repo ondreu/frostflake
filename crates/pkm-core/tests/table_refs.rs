@@ -837,3 +837,51 @@ fn mirror_edit(model: &[Vec<OracleCell>], _width: usize, edit: &TableEdit) -> Ve
     }
     rows
 }
+
+/// MCP-equivalent sequence (scripts/smoke_mcp.py Tabled fixture):
+/// sort by quantity descending, then recalc. The smoke's starting
+/// fixture cross-wires its formulas (Pump reads B3, Valve reads B2),
+/// so spreadsheet-faithful rewriting keeps each formula pointing at
+/// the cell it pointed at before the sort: Valve's formula travels
+/// with Valve and still reads the Pump quantity cell, giving 10;
+/// Pump's still reads Valve's quantity cell, giving 20. Recalc also
+/// fills the stored `0` value parts -- the planner never stores
+/// values itself.
+#[test]
+fn mcp_smoke_sort_then_recalc_keeps_each_formula_on_its_cell() {
+    let note = "| Item | Qty | Total |\n|---|--:|--:|\n| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B2*10 %% |\n";
+    let sorted = edited(
+        note,
+        &TableEdit::Sort {
+            column: 1,
+            direction: SortDirection::Descending,
+        },
+    );
+    assert_eq!(
+        sorted,
+        "| Item | Qty | Total |\n|---|--:|--:|\n| Valve | 2 | 0 %% =B3*10 %% |\n| Pump | 1 | 0 %% =B2*10 %% |\n",
+    );
+    let rec = recalculated(&sorted);
+    assert_eq!(
+        rec,
+        "| Item | Qty | Total |\n|---|--:|--:|\n| Valve | 2 | 10 %% =B3*10 %% |\n| Pump | 1 | 20 %% =B2*10 %% |\n"
+    );
+    // A formula that references its own row: after the same sort it
+    // must still read its own row's quantity (Valve 20, Pump 10).
+    let own = "| Item | Qty | Total |\n|---|--:|--:|\n| Pump | 1 | 0 %% =B2*10 %% |\n| Valve | 2 | 0 %% =B3*10 %% |\n";
+    let own_sorted = edited(
+        own,
+        &TableEdit::Sort {
+            column: 1,
+            direction: SortDirection::Descending,
+        },
+    );
+    assert_eq!(
+        own_sorted,
+        "| Item | Qty | Total |\n|---|--:|--:|\n| Valve | 2 | 0 %% =B2*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n"
+    );
+    assert_eq!(
+        recalculated(&own_sorted),
+        "| Item | Qty | Total |\n|---|--:|--:|\n| Valve | 2 | 20 %% =B2*10 %% |\n| Pump | 1 | 10 %% =B3*10 %% |\n"
+    );
+}
