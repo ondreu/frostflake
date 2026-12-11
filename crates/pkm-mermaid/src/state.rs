@@ -517,12 +517,6 @@ pub fn write_id(id: &str) -> String {
     }
 }
 
-/// The direction word on a `direction …` line is validated by the
-/// caller; this is the canonical list re-exported for the editor.
-pub fn is_direction(word: &str) -> bool {
-    crate::flow::is_direction(word)
-}
-
 // --------------------------------------------------------------- model
 
 /// One state in the typed model.

@@ -1690,7 +1690,7 @@ impl<'a> Working<'a> {
                 direction,
                 subgraph,
             } => {
-                if !state::is_direction(direction) {
+                if !flow::is_direction(direction) {
                     return Err(EditError::invalid_value(&format!(
                         "unknown direction {direction:?}"
                     )));
