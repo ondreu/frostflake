@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use ed25519_dalek::{Signature, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 use crate::Hash;
@@ -279,7 +279,7 @@ impl Op {
         let Ok(key) = VerifyingKey::from_bytes(&self.signer.0) else {
             return false;
         };
-        key.verify(
+        key.verify_strict(
             &Self::payload(&self.parents, &self.change, &self.signer),
             &Signature::from_bytes(&self.signature),
         )
