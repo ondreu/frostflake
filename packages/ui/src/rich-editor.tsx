@@ -2199,7 +2199,7 @@ export default function RichEditor(props: PreviewProps) {
     && !controller.hasPending();
 
   return (
-    <div className="preview" ref={root}>
+    <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}>
       {lost !== null && (
         <div className="banner" role="alert">
           <p>Your text was not saved:</p>
@@ -2223,9 +2223,7 @@ export default function RichEditor(props: PreviewProps) {
         </div>
       )}
       <ViewContext.Provider value={view}>
-        <div onPointerDown={(event) => controller.clickBelow(event)}>
-          <EditorContent editor={controller.editor} />
-        </div>
+        <EditorContent editor={controller.editor} />
       </ViewContext.Provider>
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
