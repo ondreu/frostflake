@@ -125,6 +125,17 @@ pub enum BatchOperation {
         #[serde(default)]
         remove: Vec<String>,
     },
+    /// Deletes the note, sheet (`.csv`), canvas (`.canvas`), base
+    /// (`.base`), or plain Excalidraw drawing at `path`, only while it is
+    /// still at `expected_revision`. Inbound links are not rewritten:
+    /// they break, and `preview_batch` and the applied outcome list them
+    /// as `broken_links`. A concurrent change to a linking note after the
+    /// preview may add broken links the preview did not list. A delete
+    /// must be the only item of its batch, like a move, because the broken
+    /// links are planned against the vault on disk.
+    Delete {
+        expected_revision: String,
+    },
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -134,6 +145,10 @@ pub enum BatchOutcome {
         revision: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recovery_id: Option<String>,
+        /// Inbound links a delete broke, as `preview_batch` listed them
+        /// (recomputed at apply time from the vault on disk).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        broken_links: Vec<crate::BrokenLink>,
         /// Notes whose link updates were not applied because they changed
         /// after the move was planned; fix their links by hand.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -207,6 +222,9 @@ pub enum PreviewOutcome {
         /// The plan of a tag rename; copy it into `apply_batch`.
         #[serde(skip_serializing_if = "Option::is_none")]
         plan: Option<String>,
+        /// The inbound links a delete would break.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        broken_links: Vec<crate::BrokenLink>,
     },
     WouldSkip {
         reason: String,
@@ -413,6 +431,10 @@ enum Entry {
         /// For a tag rename: the updates still to apply on a replay.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tag_updates: Vec<crate::moves::LinkUpdate>,
+        /// For a delete: the inbound links it breaks, recomputed on a
+        /// replay from the vault on disk.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        broken_links: Vec<crate::BrokenLink>,
     },
     Done(BatchOutcome),
 }
@@ -429,16 +451,26 @@ enum Prepared {
     },
     Move(crate::moves::PlannedMove),
     RenameTag(crate::tag_rename::PlannedTagRename),
+    Delete(PlannedDelete),
 }
 
-/// A batch that holds a move or a tag rename holds nothing else, because
-/// both plan their updates against the vault on disk.
+/// A planned delete: the file's revision before removal and the inbound
+/// links it would break.
+pub(crate) struct PlannedDelete {
+    pub(crate) base: Revision,
+    pub(crate) broken_links: Vec<crate::BrokenLink>,
+}
+
+/// A batch that holds a move, a delete, or a tag rename holds nothing
+/// else, because each plans against the vault on disk.
 fn alone_rule(items: &[BatchItem]) -> bool {
     items.len() > 1
         && items.iter().any(|item| {
             matches!(
                 item.operation,
-                BatchOperation::Move { .. } | BatchOperation::RenameTag { .. }
+                BatchOperation::Move { .. }
+                | BatchOperation::RenameTag { .. }
+                | BatchOperation::Delete { .. }
             )
         })
 }
@@ -459,6 +491,7 @@ impl Prepared {
             Self::Create(note, _) | Self::Edit { note, .. } => note.revision().to_string(),
             Self::Move(planned) => planned.note.revision().to_string(),
             Self::RenameTag(planned) => planned.plan.clone(),
+            Self::Delete(planned) => planned.base.to_string(),
         }
     }
 
@@ -475,6 +508,7 @@ impl Prepared {
             BatchOperation::SetFrontmatter { .. } => "set_frontmatter",
             BatchOperation::Move { .. } => "move",
             BatchOperation::RenameTag { .. } => "tag_rename",
+            BatchOperation::Delete { .. } => "delete",
         };
         let (base, planned, start, end, inserted) = match self {
             Self::Create(note, _) => (None, note.revision(), 0, 0, note.source().len()),
@@ -492,6 +526,7 @@ impl Prepared {
                 replacement.len(),
             ),
             Self::Move(planned) => (Some(planned.base), planned.base, 0, 0, 0),
+            Self::Delete(planned) => (Some(planned.base), planned.base, 0, 0, 0),
             Self::RenameTag(_) => unreachable!("tag renames apply through apply_tag_rename"),
         };
         crate::audit::PlannedWrite {
@@ -643,6 +678,7 @@ impl Vault {
                     tag_updates: Vec::new(),
                     skipped_notes: Vec::new(),
                     plan: None,
+                    broken_links: Vec::new(),
                 },
                 Ok(Prepared::RenameTag(planned)) => PreviewOutcome::WouldApply {
                     current_revision: None,
@@ -656,6 +692,21 @@ impl Vault {
                     tag_updates: planned.updates,
                     skipped_notes: planned.skipped,
                     plan: Some(planned.plan),
+                    broken_links: Vec::new(),
+                },
+                Ok(Prepared::Delete(planned)) => PreviewOutcome::WouldApply {
+                    current_revision: Some(planned.base.to_string()),
+                    planned_revision: planned.base.to_string(),
+                    start_byte: 0,
+                    end_byte: 0,
+                    removed: String::new(),
+                    inserted: String::new(),
+                    new_path: None,
+                    link_updates: Vec::new(),
+                    tag_updates: Vec::new(),
+                    skipped_notes: Vec::new(),
+                    plan: None,
+                    broken_links: planned.broken_links,
                 },
                 Ok(Prepared::Create(note, _)) => {
                     let outcome = PreviewOutcome::WouldApply {
@@ -670,6 +721,7 @@ impl Vault {
                         tag_updates: Vec::new(),
                         skipped_notes: Vec::new(),
                         plan: None,
+                        broken_links: Vec::new(),
                     };
                     planned.borrow_mut().insert(item.path.clone(), note);
                     outcome
@@ -698,6 +750,7 @@ impl Vault {
                         tag_updates: Vec::new(),
                         skipped_notes: Vec::new(),
                         plan: None,
+                        broken_links: Vec::new(),
                     };
                     planned.borrow_mut().insert(item.path.clone(), note);
                     outcome
@@ -897,6 +950,7 @@ impl Vault {
                         link_conflicts: Vec::new(),
                         tag_conflicts: Vec::new(),
                         skipped_notes: Vec::new(),
+                        broken_links: Vec::new(),
                     })
                 }
                 Some(Entry::Pending { link_revisions, .. })
@@ -922,8 +976,27 @@ impl Vault {
                             link_conflicts,
                             tag_conflicts: Vec::new(),
                             skipped_notes: Vec::new(),
+                            broken_links: Vec::new(),
                         },
                         Err(error) => item.failure(error),
+                    })
+                }
+                // A delete interrupted after its remove: the file is gone,
+                // so the item applied; report the broken links it planned.
+                Some(Entry::Pending {
+                    after_revision,
+                    broken_links,
+                    ..
+                }) if matches!(item.operation, BatchOperation::Delete { .. })
+                    && self.read_movable(&item.path).is_err() =>
+                {
+                    Some(BatchOutcome::Applied {
+                        revision: after_revision.clone(),
+                        recovery_id: None,
+                        link_conflicts: Vec::new(),
+                        tag_conflicts: Vec::new(),
+                        skipped_notes: Vec::new(),
+                        broken_links: broken_links.clone(),
                     })
                 }
                 // A tag rename finishes the notes still due.
@@ -946,6 +1019,7 @@ impl Vault {
                         link_conflicts: Vec::new(),
                         tag_conflicts,
                         skipped_notes: Vec::new(),
+                        broken_links: Vec::new(),
                     })
                 }
                 _ => None,
@@ -968,6 +1042,7 @@ impl Vault {
                                 recovery_id: None,
                                 link_revisions: planned.revisions.clone(),
                                 tag_updates: planned.updates.clone(),
+                                broken_links: Vec::new(),
                             });
                             store.save(&name, &journal)?;
                             crate::crash_point("batch_pending");
@@ -982,6 +1057,7 @@ impl Vault {
                                     link_conflicts: Vec::new(),
                                     tag_conflicts,
                                     skipped_notes: planned.skipped,
+                                    broken_links: Vec::new(),
                                 },
                                 Err(error) if error.is_sync_failed() => return Err(error),
                                 Err(error) => item.failure(error),
@@ -1002,6 +1078,7 @@ impl Vault {
                                 recovery_id: None,
                                 link_revisions: planned.link_revisions.clone(),
                                 tag_updates: Vec::new(),
+                                broken_links: Vec::new(),
                             });
                             store.save(&name, &journal)?;
                             crate::crash_point("batch_pending");
@@ -1016,12 +1093,41 @@ impl Vault {
                                     link_conflicts,
                                     tag_conflicts: Vec::new(),
                                     skipped_notes: Vec::new(),
+                                    broken_links: Vec::new(),
                                 },
                                 // Visible but maybe not durable: keep the item
                                 // pending, so the same request reports it.
                                 Err(error) if error.is_sync_failed() => return Err(error),
                                 Err(error) => item.failure(error),
                             }
+                        }
+                    }
+                    Ok(Prepared::Delete(planned)) => {
+                        journal.entries[index] = Some(Entry::Pending {
+                            after_revision: planned.base.to_string(),
+                            recovery_id: None,
+                            link_revisions: Vec::new(),
+                            tag_updates: Vec::new(),
+                            broken_links: planned.broken_links.clone(),
+                        });
+                        store.save(&name, &journal)?;
+                        crate::crash_point("batch_pending");
+                        match self.apply_delete(
+                            &planned,
+                            &item.path,
+                            (&request.batch_id, &item.item_id),
+                            reason,
+                        ) {
+                            Ok(broken_links) => BatchOutcome::Applied {
+                                revision: planned.base.to_string(),
+                                recovery_id: None,
+                                link_conflicts: Vec::new(),
+                                tag_conflicts: Vec::new(),
+                                skipped_notes: Vec::new(),
+                                broken_links,
+                            },
+                            Err(error) if error.is_sync_failed() => return Err(error),
+                            Err(error) => item.failure(error),
                         }
                     }
                     Ok(prepared) => {
@@ -1033,6 +1139,7 @@ impl Vault {
                             recovery_id: recovery_id.clone(),
                             link_revisions: Vec::new(),
                             tag_updates: Vec::new(),
+                            broken_links: Vec::new(),
                         });
                         store.save(&name, &journal)?;
                         crate::crash_point("batch_pending");
@@ -1049,6 +1156,7 @@ impl Vault {
                                 link_conflicts: Vec::new(),
                                 tag_conflicts: Vec::new(),
                                 skipped_notes: Vec::new(),
+                                broken_links: Vec::new(),
                             },
                             Err(error) if error.is_sync_failed() => return Err(error),
                             Err(error) => item.failure(error),
@@ -1110,6 +1218,7 @@ impl Vault {
                         link_conflicts: Vec::new(),
                         tag_conflicts: Vec::new(),
                         skipped_notes: Vec::new(),
+                        broken_links: Vec::new(),
                     }
                 } else {
                     _item.failure(VaultError::RecoveryRequired { id: _id.into() })
@@ -1170,6 +1279,16 @@ impl Vault {
                 .plan_move(item, expected_revision, new_path, read)
                 .map(Prepared::Move);
         }
+        // A delete takes a note, sheet, canvas, base, or plain drawing,
+        // like a move. Its broken links are planned against the vault on
+        // disk, so the item must be alone in its batch (see `alone_rule`).
+        if let BatchOperation::Delete { expected_revision } = &item.operation {
+            self.movable_location(path)
+                .map_err(|error| item.failure(error))?;
+            return self
+                .plan_delete(item, expected_revision)
+                .map(Prepared::Delete);
+        }
         // Other batch items are note operations: a sheet changes cell by
         // cell (`Vault::set_cell`) and a canvas card by card
         // (`Vault::change_canvas`).
@@ -1209,8 +1328,10 @@ impl Vault {
             }
         };
         let (expected, start, end, replacement) = match &item.operation {
-            BatchOperation::Move { .. } | BatchOperation::RenameTag { .. } => {
-                unreachable!("moves and tag renames are planned above")
+            BatchOperation::Move { .. }
+            | BatchOperation::RenameTag { .. }
+            | BatchOperation::Delete { .. } => {
+                unreachable!("moves, tag renames, and deletes are planned above")
             }
             BatchOperation::Create {
                 source,
@@ -1357,6 +1478,191 @@ impl Vault {
         })
     }
 
+    /// Validates a delete and plans the inbound links it would break.
+    /// The file must still be at `expected_revision`; the broken links
+    /// come from the shared pure planner over every note this client may
+    /// read, so a linking note outside the read scope is not listed (the
+    /// same scope the preview applies). Refused in test-recovery mode,
+    /// like a move, because a recovered delete has no version to review.
+    pub(crate) fn plan_delete(
+        &self,
+        item: &BatchItem,
+        expected_revision: &str,
+    ) -> Result<PlannedDelete, BatchOutcome> {
+        let base: Revision = expected_revision
+            .parse()
+            .map_err(|_| item.rejected("invalid_revision", None, None))?;
+        #[cfg(any(target_os = "linux", windows))]
+        if self.recovery.is_some() {
+            return Err(item.rejected("delete_unavailable", None, None));
+        }
+        let current = self
+            .read_movable(&item.path)
+            .map_err(|error| item.failure(error))?;
+        if current.revision() != base {
+            return Err(item.failure(
+                EditError::StaleRevision {
+                    actual: current.revision(),
+                }
+                .into(),
+            ));
+        }
+        let mut notes = Vec::new();
+        let mut files = Vec::new();
+        visit_files(
+            &self.root,
+            "",
+            &self.access,
+            false,
+            &mut |directory, name, path| {
+                let extension = Path::new(name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase);
+                match extension.as_deref() {
+                    Some("md") => match crate::load_note(directory, name.as_ref()) {
+                        Ok((note, _)) => notes.push((path.to_owned(), note.source().to_owned())),
+                        Err(VaultError::NotRegularFile) => {}
+                        Err(VaultError::Io(error))
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                            ) => {}
+                        Err(error) => return Err(error),
+                    },
+                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
+                        files.push(path.to_owned());
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+        )
+        .map_err(|error| item.failure(error))?;
+        let broken_links =
+            pkm_retrieval::link_update::plan_broken_links(&notes, &files, &[], &[], &item.path);
+        Ok(PlannedDelete {
+            base,
+            broken_links,
+        })
+    }
+
+    /// Removes the file, audited as one `delete` write. The file is
+    /// re-read under this call and removed only if it is still at the
+    /// planned revision; the broken links are recomputed from the vault
+    /// on disk at that moment, so a linking note changed since the
+    /// preview is reported with its current links. `Ok` reports the
+    /// broken links; `Err` leaves the item pending in the journal so the
+    /// same request reports it.
+    pub(crate) fn apply_delete(
+        &self,
+        planned: &PlannedDelete,
+        path: &str,
+        batch: (&str, &str),
+        reason: Option<&str>,
+    ) -> Result<Vec<crate::BrokenLink>, VaultError> {
+        #[cfg(any(target_os = "linux", windows))]
+        if self.recovery.is_some() {
+            return Err(VaultError::MoveUnavailable);
+        }
+        let (directory, name) = self.movable_location(Path::new(path))?;
+        self.audited(
+            crate::audit::PlannedWrite {
+                kind: "delete",
+                batch: Some(batch),
+                path,
+                new_path: None,
+                base: Some(planned.base),
+                planned: planned.base,
+                start: 0,
+                end: 0,
+                inserted: 0,
+                reason,
+            },
+            || {
+                let (current, _) = crate::load_note(&directory, name)?;
+                if current.revision() != planned.base {
+                    return Err(EditError::StaleRevision {
+                        actual: current.revision(),
+                    }
+                    .into());
+                }
+                directory.remove_file(name)?;
+                crate::durable::sync_directory_after(&directory, "delete_directory")?;
+                Ok(())
+            },
+            |_| None,
+        )?;
+        // Report what the delete breaks now, recomputed from the vault on
+        // disk: a linking note changed since the preview may link (or no
+        // longer link) differently. The deleted file is already gone, so
+        // its own outbound links are not listed.
+        let item = BatchItem {
+            item_id: batch.1.into(),
+            path: path.into(),
+            operation: BatchOperation::Delete {
+                expected_revision: planned.base.to_string(),
+            },
+        };
+        match self.plan_delete_after_delete(&item, path) {
+            Ok(broken) => Ok(broken),
+            Err(_) => Ok(planned.broken_links.clone()),
+        }
+    }
+
+    /// The broken links of the just-deleted file, planned from the vault
+    /// as it is now (the file itself is gone). Used only to report what
+    /// the delete broke; a failure falls back to the planned list.
+    fn plan_delete_after_delete(
+        &self,
+        item: &BatchItem,
+        deleted: &str,
+    ) -> Result<Vec<crate::BrokenLink>, BatchOutcome> {
+        let mut notes = Vec::new();
+        let mut files = Vec::new();
+        visit_files(
+            &self.root,
+            "",
+            &self.access,
+            false,
+            &mut |directory, name, path| {
+                let extension = Path::new(name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase);
+                match extension.as_deref() {
+                    Some("md") => match crate::load_note(directory, name.as_ref()) {
+                        Ok((note, _)) => notes.push((path.to_owned(), note.source().to_owned())),
+                        Err(VaultError::NotRegularFile) => {}
+                        Err(VaultError::Io(error))
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                            ) => {}
+                        Err(error) => return Err(error),
+                    },
+                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
+                        files.push(path.to_owned());
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+        )
+        .map_err(|error| item.failure(error))?;
+        // The deleted path is absent from the vault now, so add it back
+        // to the resolver's path set: its inbound links still resolve to
+        // it in the before picture, which is what "broken" means.
+        files.push(deleted.to_owned());
+        Ok(pkm_retrieval::link_update::plan_broken_links(
+            &notes,
+            &files,
+            &[],
+            &[],
+            deleted,
+        ))
+    }
+
     fn apply_prepared(
         &self,
         path: &str,
@@ -1413,6 +1719,7 @@ impl Vault {
                     .recovery_id);
             }
             Prepared::Move(_) => unreachable!("moves apply through apply_move"),
+            Prepared::Delete(_) => unreachable!("deletes apply through apply_delete"),
             Prepared::RenameTag(_) => {
                 unreachable!("tag renames apply through apply_tag_rename")
             }
@@ -1595,6 +1902,9 @@ impl BatchItem {
                 expected_revision, ..
             }
             | BatchOperation::Move {
+                expected_revision, ..
+            }
+            | BatchOperation::Delete {
                 expected_revision, ..
             } => Some(expected_revision.clone()),
         };
@@ -1843,6 +2153,7 @@ mod tests {
                     recovery_id: None,
                     link_revisions: planned.link_revisions.clone(),
                     tag_updates: Vec::new(),
+                    broken_links: Vec::new(),
                 })],
             },
         )?;
@@ -1939,6 +2250,7 @@ mod tests {
                     recovery_id: None,
                     link_revisions: planned.revisions.clone(),
                     tag_updates: planned.updates.clone(),
+                    broken_links: Vec::new(),
                 })],
             },
         )?;
@@ -2040,6 +2352,7 @@ mod tests {
                     recovery_id: None,
                     link_revisions: planned.link_revisions.clone(),
                     tag_updates: Vec::new(),
+                    broken_links: Vec::new(),
                 })],
             },
         )?;
@@ -2165,6 +2478,7 @@ mod tests {
                         recovery_id: None,
                         link_revisions: Vec::new(),
                         tag_updates: Vec::new(),
+                        broken_links: Vec::new(),
                     }),
                     None,
                 ],
@@ -2244,6 +2558,7 @@ mod tests {
                     recovery_id: Some(id.clone()),
                     link_revisions: Vec::new(),
                     tag_updates: Vec::new(),
+                    broken_links: Vec::new(),
                 })],
             },
         )?;
@@ -2529,8 +2844,6 @@ mod tests {
         fs::create_dir(root.path().join("Research"))?;
         fs::create_dir(root.path().join("Daily"))?;
         let target = "# Target\r\n";
-        let daily = "See [[Target]], [[Target#Head|alias]], [md](../Target.md).\r\n"
-            .replace("../Target.md", "../Target.md");
         let daily = "See [[Target]], [[Target#Head|alias]], [md](../Research/Target.md).\r\n";
         fs::write(root.path().join("Research/Target.md"), target)?;
         fs::write(root.path().join("Daily/Today.md"), daily)?;
@@ -2542,6 +2855,8 @@ mod tests {
         let request = delete_request("delete-one", "Research/Target.md", &base);
         let preview = serde_json::to_value(vault.preview_batch(&request)?)?;
         assert_eq!(preview["items"][0]["status"], "would_apply", "{preview}");
+        let planned_broken: Vec<crate::BrokenLink> =
+            serde_json::from_value(preview["items"][0]["broken_links"].clone()).unwrap();
         let broken = preview["items"][0]["broken_links"]
             .as_array()
             .expect("the preview lists broken links");
@@ -2549,6 +2864,12 @@ mod tests {
         assert!(broken.iter().all(|link| link["path"] == "Daily/Today.md"));
         // The preview writes nothing.
         assert_eq!(fs::read_to_string(root.path().join("Research/Target.md"))?, target);
+
+        // A broken-links list that does not survive a round trip is no
+        // use to the caller: the struct must carry it through serde.
+        let decoded: Vec<crate::BrokenLink> =
+            serde_json::from_value(serde_json::to_value(&planned_broken).unwrap()).unwrap();
+        assert_eq!(decoded, planned_broken);
 
         // A stale revision refuses and removes nothing.
         let stale = serde_json::to_value(vault.apply_batch(delete_request(
@@ -2561,12 +2882,14 @@ mod tests {
 
         let applied = serde_json::to_value(vault.apply_batch(request)?)?;
         assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
+        // The recomputed list names the same broken links; after the
+        // delete the target no longer resolves, so the resolver still
+        // reports them against the deleted path.
         assert_eq!(
             applied["items"][0]["broken_links"]
                 .as_array()
-                .unwrap()
-                .len(),
-            3,
+                .map(|items| items.len()),
+            Some(3),
             "{applied}"
         );
         assert!(!root.path().join("Research/Target.md").exists());
@@ -2593,9 +2916,11 @@ mod tests {
         let text = "# Today\n";
         fs::write(root.path().join("Daily/Today.md"), text)?;
         let mut vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        // The write scope lies inside the read scope but excludes Daily,
+        // so check_write refuses the delete before anything is removed.
         vault.set_scopes(
             Some(crate::FolderScope::new(&["Daily"])?),
-            Some(crate::FolderScope::new(&["Nope"])?),
+            Some(crate::FolderScope::new(&["Daily/Sub"])?),
         )?;
         let base = Note::from_source(text.into()).revision().to_string();
         let refused = serde_json::to_value(vault.apply_batch(delete_request(

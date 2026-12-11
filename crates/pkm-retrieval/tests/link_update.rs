@@ -32,18 +32,14 @@ fn rename_keeps_every_link_style() {
         ("Research/Spills.md", "# Spills\n"),
         (
             "Daily/2026-12-06.md",
-            "See [[Spills]], [[Spills#Steps|the steps]], ![[Spills]], \\
-             [[Research/Spills.md]], [kit](../Research/Spills.md#Steps), \\
-             [abs](/Research/Spills.md), `[[Spills]]`, [[Other]].\r\n",
+            "See [[Spills]], [[Spills#Steps|the steps]], ![[Spills]], [[Research/Spills.md]], [kit](../Research/Spills.md#Steps), [abs](/Research/Spills.md), `[[Spills]]`, [[Other]].\r\n",
         ),
     ]);
     let plan = plan_link_updates(&vault, &[], "Research/Spills.md", "Research/Spill kit.md");
     assert!(plan.problems.is_empty(), "{plan:?}");
     assert_eq!(
         rewritten(&vault, &plan, "Daily/2026-12-06.md", "Daily/2026-12-06.md"),
-        "See [[Spill kit]], [[Spill kit#Steps|the steps]], ![[Spill kit]], \\
-         [[Research/Spill kit.md]], [kit](../Research/Spill%20kit.md#Steps), \\
-         [abs](/Research/Spill%20kit.md), `[[Spills]]`, [[Other]].\r\n"
+        "See [[Spill kit]], [[Spill kit#Steps|the steps]], ![[Spill kit]], [[Research/Spill kit.md]], [kit](../Research/Spill%20kit.md#Steps), [abs](/Research/Spill%20kit.md), `[[Spills]]`, [[Other]].\r\n"
     );
 }
 
