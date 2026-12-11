@@ -169,8 +169,7 @@ mod tests {
             let (stream, _) = listener.accept().unwrap();
             NoiseConn::handshake(stream, false)
         });
-        let mut client =
-            NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
+        let mut client = NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
         let mut server = server_thread.join().unwrap().unwrap();
         // Announce MAX_MESSAGE + 1, with no body: recv must refuse at the
         // header instead of looping for chunks that never arrive validly.

@@ -413,20 +413,23 @@ fn is_secure_base(url: &str) -> bool {
         host
     };
     let host = if host.starts_with('[') {
-        host.split(']').next().unwrap_or(host).trim_start_matches('[')
+        host.split(']')
+            .next()
+            .unwrap_or(host)
+            .trim_start_matches('[')
     } else {
         host.split(':').next().unwrap_or(host)
     };
-    host.eq_ignore_ascii_case("localhost")
-        || host == "::1"
-        || is_ipv4_loopback(host)
+    host.eq_ignore_ascii_case("localhost") || host == "::1" || is_ipv4_loopback(host)
 }
 
 /// Whether `host` is a numeric IPv4 loopback address (127.0.0.0/8) --
 /// a hostname that merely starts with "127." is not loopback.
 fn is_ipv4_loopback(host: &str) -> bool {
     let mut parts = host.split('.');
-    let Some(first) = parts.next() else { return false };
+    let Some(first) = parts.next() else {
+        return false;
+    };
     if first != "127" {
         return false;
     }
@@ -1671,7 +1674,9 @@ mod tests {
         // The pairing offer's join URL comes from the server, not the
         // user, so it is not re-validated here; the constructors above
         // are the gate for typed addresses and links.
-        assert!(SetupState::claim("https://sync.example.com", "code", "Desk", [7; 32], None).is_ok());
+        assert!(
+            SetupState::claim("https://sync.example.com", "code", "Desk", [7; 32], None).is_ok()
+        );
         assert!(SetupState::claim("http://127.0.0.1:9", "code", "Desk", [7; 32], None).is_ok());
         assert!(SetupState::claim("http://localhost:9", "code", "Desk", [7; 32], None).is_ok());
         assert!(SetupState::join("http://[::1]:9", "123456", "Phone").is_ok());
