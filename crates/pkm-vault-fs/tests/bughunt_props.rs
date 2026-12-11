@@ -223,7 +223,7 @@ fn append_task_batch_and_toggle_paths_keep_other_bytes() {
     // (a)(b) add_task appends one line; toggling via edit_note with the
     // planner offset flips only the mark byte. CRLF + BOM preserved.
     let (_root, _state, vault) = vault_with("Daily.md", "\u{feff}# Day\r\n\r\n- [ ] Open\r\n");
-    let before = vault.read_note("Daily.md").unwrap();
+    let _before = vault.read_note("Daily.md").unwrap();
     let receipt = vault
         .add_task(
             "New task",
