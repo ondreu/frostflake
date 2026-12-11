@@ -568,10 +568,21 @@ impl Vault {
         expected: Option<Revision>,
         text: &str,
     ) -> Result<(), VaultError> {
-        let (directory, name) = self.config_location(path)?;
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        self.write_config_locked(path, expected, text)
+    }
+
+    /// [`write_config`] for a caller already holding the save lock (the pin
+    /// writes and their batch journal), so the lock is never taken twice.
+    pub(crate) fn write_config_locked(
+        &self,
+        path: &str,
+        expected: Option<Revision>,
+        text: &str,
+    ) -> Result<(), VaultError> {
+        let (directory, name) = self.config_location(path)?;
         let current = self.config_revision(path)?;
         if current != expected {
             return Err(EditError::StaleRevision {

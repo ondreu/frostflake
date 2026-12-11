@@ -349,7 +349,7 @@ impl Vault {
                 inserted: text.len(),
                 reason,
             },
-            || self.write_config(pkm_core::pinned::PINNED_PATH, Some(base), text),
+            || self.write_config_locked(pkm_core::pinned::PINNED_PATH, Some(base), text),
             |_| None,
         )
     }

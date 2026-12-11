@@ -14,7 +14,8 @@
 //! duplicates are refused, so the list the sidebar shows is always a list of
 //! distinct notes in the order the user put them.
 
-use serde_json::{Map, Value as Json};
+use serde::de::{MapAccess, Visitor};
+use serde_json::Value as Json;
 
 /// The vault-relative path of the pin list file.
 pub const PINNED_PATH: &str = ".frostflake/pinned.json";
@@ -112,7 +113,10 @@ impl Pinned {
     /// Reads the pin list from the stored file's text (`None`: no file, an
     /// empty list). A missing `pinned` field is an empty list; a present one
     /// must be a list of distinct pinnable paths, or the file is refused and
-    /// left untouched by every caller. Unknown fields are kept as read.
+    /// left untouched by every caller. Unknown fields are kept as read, in
+    /// read order (serde_json's map sorts keys, so the top level is read
+    /// with a small order-preserving visitor and nested values keep
+    /// serde_json's own rendering).
     pub fn parse(source: Option<&str>) -> Result<Self, PinError> {
         let Some(source) = source else {
             return Ok(Self {
@@ -120,16 +124,10 @@ impl Pinned {
                 extra: Vec::new(),
             });
         };
-        let value: Json = serde_json::from_str(source)
-            .map_err(|error| PinError::InvalidPinned(error.to_string()))?;
-        let Json::Object(map) = value else {
-            return Err(PinError::InvalidPinned(
-                "pinned.json must be an object with a pinned list".into(),
-            ));
-        };
+        let fields = parse_top_level(source)?;
         let mut paths = Vec::new();
         let mut extra = Vec::new();
-        for (key, field) in map {
+        for (key, field) in fields {
             if key == "pinned" {
                 let Json::Array(items) = field else {
                     return Err(PinError::InvalidPinned(
@@ -174,20 +172,27 @@ impl Pinned {
     /// fields in the order they were read, 2-space indented, one trailing
     /// newline. An empty list with no kept fields renders on one line.
     pub fn to_json(&self) -> String {
-        let mut map = Map::new();
-        map.insert(
-            "pinned".into(),
-            Json::Array(
-                self.paths
-                    .iter()
-                    .map(|path| Json::String(path.clone()))
-                    .collect(),
-            ),
+        let pinned = Json::Array(
+            self.paths
+                .iter()
+                .map(|path| Json::String(path.clone()))
+                .collect::<Vec<_>>(),
         );
-        for (key, value) in &self.extra {
-            map.insert(key.clone(), value.clone());
+        let mut text = String::new();
+        if self.paths.is_empty() && self.extra.is_empty() {
+            text.push_str("{\"pinned\": []}");
+        } else {
+            text.push_str("{\n");
+            text.push_str("  \"pinned\": ");
+            write_value(&pinned, 1, &mut text);
+            for (key, value) in &self.extra {
+                text.push_str(",\n  ");
+                text.push_str(&serde_json::to_string(key).unwrap_or_default());
+                text.push_str(": ");
+                write_value(value, 1, &mut text);
+            }
+            text.push_str("\n}");
         }
-        let mut text = render(&Json::Object(map));
         text.push('\n');
         text
     }
@@ -281,17 +286,10 @@ pub fn plan(source: Option<&str>, operation: PinOp<'_>) -> Result<Option<String>
     Ok(Some(pinned.to_json()))
 }
 
-/// Byte-stable JSON rendering: 2-space indent, one value per line, object
-/// keys in map order, strings through serde_json (Unicode unescaped apart
-/// from the escapes JSON requires). A hand renderer, not
-/// `to_string_pretty`, so the empty pin list with no kept fields stays on
-/// one line (`{"pinned": []}`) while every non-empty form is pretty.
-fn render(value: &Json) -> String {
-    let mut out = String::new();
-    write_value(value, 0, &mut out);
-    out
-}
-
+/// Byte-stable JSON rendering for one value: 2-space indent, one value per
+/// line, strings through serde_json (Unicode unescaped apart from the
+/// escapes JSON requires). Nested objects render in serde_json's key order;
+/// only the top level of the pin file preserves read order (see `parse`).
 fn write_value(value: &Json, depth: usize, out: &mut String) {
     match value {
         Json::Null => out.push_str("null"),
@@ -320,14 +318,6 @@ fn write_value(value: &Json, depth: usize, out: &mut String) {
                 out.push_str("{}");
                 return;
             }
-            // The one-line empty form: only `pinned`, and it is empty.
-            if map.len() == 1
-                && let Some(Json::Array(items)) = map.get("pinned")
-                && items.is_empty()
-            {
-                out.push_str("{\"pinned\": []}");
-                return;
-            }
             out.push_str("{\n");
             let len = map.len();
             for (index, (key, field)) in map.iter().enumerate() {
@@ -344,6 +334,44 @@ fn write_value(value: &Json, depth: usize, out: &mut String) {
             out.push('}');
         }
     }
+}
+
+/// The top-level fields of a pin file, in read order. serde_json's default
+/// map sorts keys, so the top level is read with a small visitor instead;
+/// nested values parse as ordinary `Json` (their keys render sorted, but
+/// they survive a rewrite unchanged in meaning).
+fn parse_top_level(source: &str) -> Result<Vec<(String, Json)>, PinError> {
+    struct TopLevel;
+    impl<'de> Visitor<'de> for TopLevel {
+        type Value = Vec<(String, Json)>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a pinned.json object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+            let mut fields = Vec::new();
+            while let Some(key) = access.next_key::<String>()? {
+                let value = access.next_value::<Json>()?;
+                if fields.iter().any(|(seen, _)| seen == &key) {
+                    return Err(serde::de::Error::duplicate_field("pinned.json field"));
+                }
+                fields.push((key, value));
+            }
+            Ok(fields)
+        }
+    }
+    let mut de = serde_json::Deserializer::from_str(source);
+    let fields = de.deserialize_map(TopLevel).map_err(|error| {
+        PinError::InvalidPinned(format!("{error} at line {} column {}", error.line(), error.column()))
+    })?;
+    // Trailing content after the object is malformed, never silently kept.
+    if de.end().is_err() {
+        return Err(PinError::InvalidPinned(
+            "pinned.json has trailing content after the object".into(),
+        ));
+    }
+    Ok(fields)
 }
 
 #[cfg(test)]

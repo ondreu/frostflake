@@ -12,7 +12,8 @@ fn vault_with_notes() -> Result<(tempfile::TempDir, Vault), Box<dyn std::error::
     let root = tempfile::tempdir()?;
     fs::write(root.path().join("a.md"), "# A\nSee [[b]].\n")?;
     fs::write(root.path().join("b.md"), "# B\n")?;
-    Ok((root, Vault::open(root.path())?))
+    let vault = Vault::open(root.path())?;
+    Ok((root, vault))
 }
 
 #[test]

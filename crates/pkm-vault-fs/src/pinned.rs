@@ -179,11 +179,8 @@ impl Vault {
                 current
             }
             None => {
-                if current.is_some() {
-                    return Err(pkm_core::EditError::StaleRevision {
-                        actual: current.expect("checked above"),
-                    }
-                    .into());
+                if let Some(actual) = current {
+                    return Err(pkm_core::EditError::StaleRevision { actual }.into());
                 }
                 None
             }
@@ -212,7 +209,7 @@ impl Vault {
                 inserted: text.len(),
                 reason,
             },
-            || self.write_config(PINNED_PATH, expected, &text),
+            || self.write_config_locked(PINNED_PATH, expected, &text),
             |_| None,
         )?;
         let pinned = Pinned::parse(Some(&text)).map_err(pin_error)?;
