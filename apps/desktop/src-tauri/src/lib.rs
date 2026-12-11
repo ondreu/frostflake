@@ -722,7 +722,7 @@ async fn import_paths(
             let name = absolute
                 .file_name()
                 .and_then(|n| n.to_str())
-                .ok_or_else(|| CommandError::Failed {
+                .ok_or_else(|| VaultError::Attachment {
                     code: "invalid_attachment_name",
                     message: "The dropped file has no usable name.".into(),
                 })?
@@ -730,18 +730,18 @@ async fn import_paths(
             // Never follow a symlink out of the drop: metadata must say a
             // regular file and be reached without links.
             let metadata =
-                std::fs::symlink_metadata(&absolute).map_err(|error| CommandError::Failed {
+                std::fs::symlink_metadata(&absolute).map_err(|error| VaultError::Attachment {
                     code: "invalid_attachment_name",
                     message: format!("The dropped file {name} could not be read: {error}"),
                 })?;
             if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
-                return Err(CommandError::Failed {
+                return Err(VaultError::Attachment {
                     code: "invalid_attachment_name",
                     message: format!("The dropped file {name} is not a regular file."),
                 });
             }
             if metadata.len() > 64 * 1024 * 1024 {
-                return Err(CommandError::Failed {
+                return Err(VaultError::Attachment {
                     code: "too_large",
                     message: format!(
                         "The file {name} is {} bytes, more than the {}-byte limit.",
@@ -750,7 +750,7 @@ async fn import_paths(
                     ),
                 });
             }
-            let data = std::fs::read(&absolute).map_err(|error| CommandError::Failed {
+            let data = std::fs::read(&absolute).map_err(|error| VaultError::Attachment {
                 code: "invalid_attachment_name",
                 message: format!("The dropped file {name} could not be read: {error}"),
             })?;
