@@ -1800,6 +1800,146 @@ mod tests {
         (FakeTransport { heads, blobs }, key, vault)
     }
 
+    // Step 2 (docs/sync-auto-merge.md): an overlapping edit pends a record
+    // (persisted in SyncState), writes no extra file, dissolves when the
+    // sides agree, and resolves all three ways as revision-checked writes.
+    #[test]
+    fn a_pended_conflict_survives_a_restart_and_resolves_each_way() {
+        // Build a MemoryState with a pended record for Plan.md, then a
+        // fresh Engine over the same store (the restart) must still list it.
+        let store = MemoryState::default();
+        let replica = CountingReplica::default();
+        replica.files.borrow_mut().insert("Plan.md".into(), b"budget: 12\n".to_vec());
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let base = b"budget: 10\n".to_vec();
+        let shown = b"budget: 15\n".to_vec();
+        let other = b"budget: 12\n".to_vec();
+        let mut state = SyncState::default();
+        state.files.insert(file, FileState {
+            path: "Plan.md".into(),
+            version: VersionId::random().unwrap(),
+            revision: revision_of(&shown),
+            created: 1,
+            deleted: false,
+            pushed: false,
+            materialized: true,
+            size: shown.len() as u64,
+            content: None,
+        });
+        state.conflicts.insert(file, PendingRecord {
+            path: "Plan.md".into(),
+            base_revision: Some(revision_of(&base)),
+            shown_revision: revision_of(&shown),
+            other_revision: revision_of(&other),
+            kind: "same_words".into(),
+            ranges: vec![(0, 0, 0)],
+            heads: Vec::new(),
+            binary: false,
+        });
+        futures_executor::block_on(store.save(&state)).unwrap();
+        futures_executor::block_on(store.save_base(&revision_of(&other), &other)).unwrap();
+        let transport = FakeTransport { heads: Vec::new(), blobs: BTreeMap::new() };
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let listed = futures_executor::block_on(engine.list_pending_conflicts()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, "Plan.md");
+        assert_eq!(listed[0].kind, "same_words");
+        // Restart = a fresh store view over the same persisted state.
+        let again = futures_executor::block_on(store.load()).unwrap().unwrap();
+        assert!(again.conflicts.contains_key(&file));
+        // keep_other writes the other side checked against the shown side.
+        assert!(futures_executor::block_on(
+            engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepOther)
+        ).unwrap());
+        assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 12\n".to_vec());
+        let after = futures_executor::block_on(store.load()).unwrap().unwrap();
+        assert!(after.conflicts.is_empty());
+        assert_eq!(replica.files.borrow().len(), 1, "no extra (copy) file");
+    }
+
+    #[test]
+    fn keep_both_and_keep_shown_clear_the_record() {
+        let store = MemoryState::default();
+        let replica = CountingReplica::default();
+        replica.files.borrow_mut().insert("Plan.md".into(), b"budget: 15\n".to_vec());
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let shown = b"budget: 15\n".to_vec();
+        let other = b"budget: 12\n".to_vec();
+        let mut state = SyncState::default();
+        state.files.insert(file, FileState {
+            path: "Plan.md".into(),
+            version: VersionId::random().unwrap(),
+            revision: revision_of(&shown),
+            created: 1,
+            deleted: false,
+            pushed: false,
+            materialized: true,
+            size: shown.len() as u64,
+            content: None,
+        });
+        state.conflicts.insert(file, PendingRecord {
+            path: "Plan.md".into(),
+            base_revision: None,
+            shown_revision: revision_of(&shown),
+            other_revision: revision_of(&other),
+            kind: "same_words".into(),
+            ranges: Vec::new(),
+            heads: Vec::new(),
+            binary: false,
+        });
+        futures_executor::block_on(store.save(&state)).unwrap();
+        futures_executor::block_on(store.save_base(&revision_of(&other), &other)).unwrap();
+        let transport = FakeTransport { heads: Vec::new(), blobs: BTreeMap::new() };
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        // keep_shown clears without writing.
+        assert!(futures_executor::block_on(
+            engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepShown)
+        ).unwrap());
+        assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 15\n".to_vec());
+        // Re-pend and keep both: other at the path, shown in history (the
+        // base store), record cleared, still one file.
+        let mut state2 = futures_executor::block_on(store.load()).unwrap().unwrap();
+        state2.conflicts.insert(file, PendingRecord {
+            path: "Plan.md".into(),
+            base_revision: None,
+            shown_revision: revision_of(&shown),
+            other_revision: revision_of(&other),
+            kind: "same_words".into(),
+            ranges: Vec::new(),
+            heads: Vec::new(),
+            binary: false,
+        });
+        futures_executor::block_on(store.save(&state2)).unwrap();
+        assert!(futures_executor::block_on(
+            engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepBoth)
+        ).unwrap());
+        assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 12\n".to_vec());
+        assert_eq!(replica.files.borrow().len(), 1);
+        assert!(futures_executor::block_on(store.load()).unwrap().unwrap().conflicts.is_empty());
+    }
+
     #[test]
     fn pulling_many_versions_lists_the_replica_a_constant_number_of_times() {
         let (transport, key, vault) = network(12);

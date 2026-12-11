@@ -200,7 +200,7 @@ fn concurrent_edits_to_different_lines_merge_the_same_way_everywhere() {
 }
 
 #[test]
-fn overlapping_edits_keep_both_with_the_same_copy_name_everywhere() {
+fn overlapping_edits_pend_a_record_and_show_one_file_everywhere() {
     let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
     write(&mut a, "Plan.md", "budget: 10\n");
     meet(&mut a, &mut b, None).unwrap();
@@ -210,25 +210,51 @@ fn overlapping_edits_keep_both_with_the_same_copy_name_everywhere() {
     meet(&mut a, &mut b, None).unwrap();
     let view = a.view();
     assert_eq!(view, b.view());
-    assert_eq!(view.len(), 2, "{:?}", view.keys());
-    let copy = view
-        .keys()
-        .find(|path| path.contains("(conflict "))
-        .unwrap()
-        .clone();
-    assert!(
-        copy.starts_with("Plan (conflict ") && copy.ends_with(").md"),
-        "{copy}"
+    assert_eq!(view.len(), 1, "{:?}", view.keys());
+    assert!(!view.keys().any(|path| path.contains("(conflict ")));
+    let record_a = a.pending_conflict("Plan.md").expect("pending");
+    let record_b = b.pending_conflict("Plan.md").expect("pending");
+    assert_eq!(record_a, record_b);
+    assert_eq!(record_a.path, "Plan.md");
+    let mut sides = vec![record_a.shown.clone(), record_a.other.clone()];
+    sides.sort();
+    assert_eq!(sides, ["budget: 12\n", "budget: 15\n"]);
+    assert_eq!(
+        text(&view, "Plan.md").as_deref(),
+        Some(record_a.shown.as_str())
     );
-    assert_eq!(pkm_mesh::copy_origin(&copy).as_deref(), Some("Plan.md"));
-    let mut kept: Vec<_> = view
-        .values()
-        .map(|bytes| String::from_utf8(bytes.clone()).unwrap())
-        .collect();
-    kept.sort();
-    assert_eq!(kept, ["budget: 12\n", "budget: 15\n"]);
 
-    // Writing the note settles the conflict on every device.
+    // Resolving keep-other writes the other side on every device; the
+    // shown side stays reachable as its parent version.
+    assert!(a.resolve_pending("Plan.md", pkm_core::merge::ConflictChoice::KeepOther));
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        assert_eq!(device.view().len(), 1);
+        assert_eq!(
+            text(&device.view(), "Plan.md").as_deref(),
+            Some(record_a.other.as_str())
+        );
+        assert!(device.pending_conflict("Plan.md").is_none());
+    }
+    // Keep-both from a fresh conflict: other at the path, shown in history.
+    let (mut c, mut d) = (Replica::new("c"), Replica::new("d"));
+    write(&mut c, "Plan.md", "budget: 10\n");
+    meet(&mut c, &mut d, None).unwrap();
+    write(&mut c, "Plan.md", "budget: 12\n");
+    write(&mut d, "Plan.md", "budget: 15\n");
+    meet(&mut c, &mut d, None).unwrap();
+    let rec = c.pending_conflict("Plan.md").expect("pending");
+    assert!(c.resolve_pending("Plan.md", pkm_core::merge::ConflictChoice::KeepBoth));
+    meet(&mut c, &mut d, None).unwrap();
+    for device in [&c, &d] {
+        assert_eq!(device.view().len(), 1);
+        assert_eq!(
+            text(&device.view(), "Plan.md").as_deref(),
+            Some(rec.other.as_str())
+        );
+        assert!(device.pending_conflict("Plan.md").is_none());
+    }
+    // Writing the note still settles any conflict the same way.
     write(&mut b, "Plan.md", "budget: 13\n");
     meet(&mut a, &mut b, None).unwrap();
     for device in [&a, &b] {
@@ -241,7 +267,7 @@ fn overlapping_edits_keep_both_with_the_same_copy_name_everywhere() {
 }
 
 #[test]
-fn keeping_a_conflict_copy_makes_it_a_note_of_its_own() {
+fn a_note_at_a_former_copy_name_is_its_own_note() {
     let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
     write(&mut a, "Plan.md", "v0\n");
     meet(&mut a, &mut b, None).unwrap();
@@ -249,19 +275,21 @@ fn keeping_a_conflict_copy_makes_it_a_note_of_its_own() {
     write(&mut b, "Plan.md", "from b\n");
     meet(&mut a, &mut b, None).unwrap();
     let view = a.view();
-    let copy = view
-        .keys()
-        .find(|path| path.contains("(conflict "))
-        .unwrap()
-        .clone();
-    let winner = text(&view, "Plan.md").unwrap();
-    write(&mut a, &copy, "kept and edited\n");
+    assert_eq!(view.len(), 1, "no copy file: {:?}", view.keys());
+    let shown = text(&view, "Plan.md").unwrap();
+    // The old copy name is just a path now: writing it makes that note,
+    // and the original conflict still pends.
+    write(&mut a, "Plan (conflict 3f9edc47).md", "kept and edited\n");
     meet(&mut a, &mut b, None).unwrap();
     for device in [&a, &b] {
         let view = device.view();
         assert_eq!(view.len(), 2, "{:?}", view.keys());
-        assert_eq!(text(&view, "Plan.md").as_deref(), Some(winner.as_str()));
-        assert_eq!(text(&view, &copy).as_deref(), Some("kept and edited\n"));
+        assert_eq!(text(&view, "Plan.md").as_deref(), Some(shown.as_str()));
+        assert_eq!(
+            text(&view, "Plan (conflict 3f9edc47).md").as_deref(),
+            Some("kept and edited\n")
+        );
+        assert!(device.pending_conflict("Plan.md").is_some());
     }
 }
 
@@ -364,7 +392,7 @@ fn identical_writes_on_two_devices_are_one_version() {
 }
 
 #[test]
-fn binary_files_never_merge() {
+fn binary_files_pend_the_same_way() {
     let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
     a.write("photo.png", Some(vec![1, 2, 3]));
     meet(&mut a, &mut b, None).unwrap();
@@ -373,11 +401,15 @@ fn binary_files_never_merge() {
     meet(&mut a, &mut b, None).unwrap();
     let view = a.view();
     assert_eq!(view, b.view());
-    assert_eq!(view.len(), 2, "{:?}", view.keys());
-    assert!(
-        view.keys()
-            .any(|path| path.starts_with("photo (conflict ") && path.ends_with(").png"))
+    assert_eq!(view.len(), 1, "{:?}", view.keys());
+    assert!(view.contains_key("photo.png"));
+    let record = a.pending_conflict("photo.png").expect("pending");
+    assert!(record.binary);
+    assert_eq!(
+        record.kind,
+        pkm_core::merge::ConflictKindHead::BinaryOrKind
     );
+    assert_eq!(record, b.pending_conflict("photo.png").expect("pending"));
 }
 
 #[test]
@@ -481,43 +513,22 @@ fn many_files_and_devices_stay_fast() {
 }
 
 #[test]
-fn a_copy_name_taken_by_a_real_note_is_lengthened_the_same_way_everywhere() {
+fn a_real_note_at_a_former_copy_name_is_untouched() {
     let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
     write(&mut a, "Plan.md", "v0\n");
     meet(&mut a, &mut b, None).unwrap();
     write(&mut a, "Plan.md", "from a\n");
     write(&mut b, "Plan.md", "from b\n");
-    // Find the copy name this conflict will get, and take it with a note.
-    let mut probe_a = a.clone();
-    let mut probe_b = b.clone();
-    meet(&mut probe_a, &mut probe_b, None).unwrap();
-    let short = probe_a
-        .view()
-        .into_keys()
-        .find(|path| path.contains("(conflict "))
-        .unwrap();
-    write(&mut a, &short, "a real note with that name\n");
+    write(&mut a, "Plan (conflict 3f9edc47).md", "a real note\n");
     meet(&mut a, &mut b, None).unwrap();
     let view = a.view();
     assert_eq!(view, b.view());
+    assert_eq!(view.len(), 2, "{:?}", view.keys());
     assert_eq!(
-        text(&view, &short).as_deref(),
-        Some("a real note with that name\n")
+        text(&view, "Plan (conflict 3f9edc47).md").as_deref(),
+        Some("a real note\n")
     );
-    let long = view
-        .keys()
-        .find(|path| path.contains("(conflict ") && **path != short)
-        .unwrap()
-        .clone();
-    assert_eq!(long.len(), short.len() + 4, "{long}");
-    // Keeping the lengthened copy works like any other copy.
-    write(&mut b, &long, "kept\n");
-    meet(&mut a, &mut b, None).unwrap();
-    for device in [&a, &b] {
-        let view = device.view();
-        assert_eq!(view.len(), 3, "{:?}", view.keys());
-        assert_eq!(text(&view, &long).as_deref(), Some("kept\n"));
-    }
+    assert!(a.pending_conflict("Plan.md").is_some());
 }
 
 #[test]
@@ -529,22 +540,14 @@ fn names_differing_only_in_case_or_unicode_form_are_one_file() {
     settle(&mut devices);
     assert_converged(&devices);
     let view = devices[0].view();
-    // The two creations conflict as one file: one keeps the path (in its
-    // own spelling), the other becomes a copy named after that spelling.
+    // The two creations conflict as one file: one spelling is shown, the
+    // other side pends as a record (no copy file).
     let plans: Vec<&String> = view
         .keys()
         .filter(|path| path_key(path).starts_with("plan"))
         .collect();
-    assert_eq!(plans.len(), 2, "{plans:?}");
-    let owner = plans
-        .iter()
-        .find(|path| !path.contains("conflict"))
-        .unwrap();
-    let copy = plans.iter().find(|path| path.contains("conflict")).unwrap();
-    assert!(
-        copy.starts_with(&owner[..owner.len() - 3]),
-        "{owner} {copy}"
-    );
+    assert_eq!(plans.len(), 1, "{plans:?}");
+    assert!(devices[0].pending_conflict("Plan.md").is_some());
     // Writing the composed spelling edits the decomposed note.
     write(&mut devices[1], "Caf\u{e9}.md", "composed now\n");
     settle(&mut devices);
@@ -662,4 +665,45 @@ fn a_conflict_copy_name_gives_its_note() {
     ] {
         assert_eq!(copy_origin(name), None, "{name}");
     }
+}
+
+#[test]
+fn an_edit_that_takes_the_other_side_dissolves_the_pending_conflict() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", "budget: 10\n");
+    meet(&mut a, &mut b, None).unwrap();
+    write(&mut a, "Plan.md", "budget: 12\n");
+    write(&mut b, "Plan.md", "budget: 15\n");
+    meet(&mut a, &mut b, None).unwrap();
+    let record = a.pending_conflict("Plan.md").expect("pending");
+    // The user edits the shown side to the other side's bytes: agreement.
+    write(&mut a, "Plan.md", &record.other);
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        assert!(device.pending_conflict("Plan.md").is_none());
+        assert_eq!(
+            text(&device.view(), "Plan.md").as_deref(),
+            Some(record.other.as_str())
+        );
+        assert_eq!(device.view().len(), 1);
+    }
+}
+
+#[test]
+fn a_pending_conflict_survives_a_restart_in_the_mesh() {
+    // The record is a pure function of the log: a replica rebuilt from the
+    // same entries pends the same conflict (durable bytes round-trip).
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", "budget: 10\n");
+    meet(&mut a, &mut b, None).unwrap();
+    write(&mut a, "Plan.md", "budget: 12\n");
+    write(&mut b, "Plan.md", "budget: 15\n");
+    meet(&mut a, &mut b, None).unwrap();
+    let before = a.pending_conflicts();
+    assert_eq!(before.len(), 1);
+    // Same entries, fresh replica: meet with a clone rebuilt via bytes.
+    let mut c = a.clone();
+    assert_eq!(c.pending_conflicts(), before);
+    meet(&mut c, &mut b, None).unwrap();
+    assert_eq!(c.pending_conflicts(), before);
 }
