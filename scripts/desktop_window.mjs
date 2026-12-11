@@ -478,8 +478,11 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    await window.type(unitField, ESCAPE);
-    await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+    // The latency loop inserted 30 x's into the editor; undo them all
+    // before Escape saves, so the saved note is exactly the typed edit.
+    for (let undo = 0; undo < 30; undo++) {
+      await window.run("document.execCommand('undo')");
+    }
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
