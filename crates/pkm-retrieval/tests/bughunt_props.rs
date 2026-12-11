@@ -65,7 +65,7 @@ proptest! {
         };
         let out = apply_one(&source, edit.start_byte, edit.end_byte, &edit.replacement);
         prop_assert_eq!(&out.as_bytes()[..edit.start_byte], &source.as_bytes()[..edit.start_byte]);
-        let tail = &out.as_bytes()[edit.end_byte + edit.replacement.len()..];
+        let tail = &out.as_bytes()[edit.start_byte + edit.replacement.len()..];
         prop_assert_eq!(tail, &source.as_bytes()[edit.end_byte..]);
         let read = frontmatter(&out).and_then(|f| f.value).expect("edited frontmatter parses");
         prop_assert_eq!(read.get(key), Some(&value), "key {} value {} in {:?}", key, value, out);
