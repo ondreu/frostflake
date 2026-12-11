@@ -23,7 +23,7 @@ proptest! {
     /// forbidden char, no trailing dot/space, not a reserved device name
     /// as a whole segment once `.md` is appended).
     #[test]
-    fn file_name_part_always_portable(title in ".*") -> TestCaseResult {
+    fn file_name_part_always_portable(title in ".*") {
         let part = file_name_part(&title);
         if part.is_empty() {
             return Ok(());
@@ -37,7 +37,6 @@ proptest! {
         // No separator or control character survives.
         prop_assert!(!part.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0']), "{part:?}");
         prop_assert!(!part.chars().any(char::is_control), "{part:?}");
-        Ok(())
     }
 
     /// Sanitizing is idempotent: a safe name stays itself.

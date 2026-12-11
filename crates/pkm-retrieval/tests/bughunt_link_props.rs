@@ -47,7 +47,12 @@ struct GenLink {
 }
 
 fn gen_link(source_path: &str, target_path: &str, inert: bool) -> GenLink {
-    let folder_of = |p: &str| -> &str { p.rsplit_once('/').map_or("", |(f, _)| f) };
+    let folder_of = |p: &str| -> &str {
+        match p.rsplit_once('/') {
+            Some((f, _)) => f,
+            None => "",
+        }
+    };
     let target_stem = target_path.strip_suffix(".md").unwrap_or(target_path);
     let target_name = target_stem.rsplit('/').next().unwrap_or(target_stem);
     let suffixes = ["", "#Steps", "#^abc123", "|alias text", "#Steps|the steps"];
@@ -128,7 +133,7 @@ proptest! {
         names in prop::collection::vec(prop::sample::select(NOTE_NAMES.to_vec()), 1..=4),
         extra in proptest::bool::ANY,
         _seed in 0u8..10,
-    ) -> TestCaseResult {
+    ) {
         // Build a small vault: note i in folder derived from i, name from names[i % len].
         let mut vault: Vec<(String, String)> = Vec::new();
         let mut paths: Vec<String> = Vec::new();
@@ -235,7 +240,6 @@ proptest! {
             original_sorted.sort();
             prop_assert_eq!(restored_sorted, original_sorted);
         }
-        Ok(())
     }
 }
 
