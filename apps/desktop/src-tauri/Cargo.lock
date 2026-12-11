@@ -3980,6 +3980,7 @@ dependencies = [
  "pkm-embed",
  "pkm-excalidraw",
  "pkm-image",
+ "pkm-mermaid",
  "pkm-mesh",
  "pkm-mesh-native",
  "pkm-profile",
@@ -4029,6 +4030,14 @@ name = "pkm-image"
 version = "0.1.0"
 dependencies = [
  "image",
+]
+
+[[package]]
+name = "pkm-mermaid"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4200,6 +4209,7 @@ dependencies = [
  "jiff 1.1.0",
  "pkm-core",
  "pkm-daily",
+ "pkm-mermaid",
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
