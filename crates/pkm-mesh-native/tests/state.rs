@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use pkm_mesh::{RecoveryKit, connect};
+use pkm_mesh::{MembershipError, RecoveryKit, connect};
 use pkm_mesh_native::state::{MeshState, StateError};
 use pkm_vault_fs::Vault;
 
@@ -299,4 +299,55 @@ fn the_map_names_who_added_each_device_and_which_are_active() {
     let map = device_map(&failed, now + 11, 20);
     assert_eq!(map.state, "error");
     assert!(!map.devices[1].active);
+}
+
+/// B3 decision 2, state layer: a device removed by a member learns of
+/// its removal through a refused session and the device map then shows
+/// itself as removed (never as "this device"), and its membership
+/// actions are refused. Uses on-disk state so the persisted roster and
+/// the map status survive a restart.
+#[test]
+fn a_removed_device_shows_itself_as_removed_after_a_refused_session() {
+    use pkm_mesh::connect;
+    use pkm_mesh_native::state::DeviceStatus;
+
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = MeshState::create_first(state_a.path(), &root(), "alpha").unwrap();
+    let mut b =
+        MeshState::create_joining(state_b.path(), a.device.roster.create_op().clone()).unwrap();
+    let (alpha, beta) = (a.device.member_key(), b.device.member_key());
+    a.device.approve(beta, "beta").unwrap();
+    a.flush().unwrap();
+    b.flush().unwrap();
+    connect(&mut a.device, &mut b.device, None).unwrap();
+    a.flush().unwrap();
+    b.flush().unwrap();
+
+    // Alpha removes beta; the next session is refused, but the removal
+    // reaches beta through it.
+    a.device.remove(beta).unwrap();
+    a.flush().unwrap();
+    assert!(connect(&mut a.device, &mut b.device, None).is_err());
+    b.flush().unwrap();
+    assert!(!b.device.roster.is_member(&beta));
+
+    // After a restart beta's own map shows itself as removed, and it
+    // cannot remove alpha back.
+    drop(b);
+    let b = MeshState::open(state_b.path()).unwrap();
+    let me = b
+        .devices()
+        .into_iter()
+        .find(|d| d.key == beta)
+        .expect("beta is named in its own map");
+    assert_eq!(me.status, DeviceStatus::Removed);
+    let mut b = b;
+    assert_eq!(
+        b.device.remove(alpha),
+        Err(MembershipError::NotAMember(beta))
+    );
+    assert_eq!(
+        b.device.remove_stolen(alpha),
+        Err(MembershipError::NotAMember(beta))
+    );
 }
