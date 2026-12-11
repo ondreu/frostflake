@@ -1,3 +1,4 @@
+#![warn(clippy::all)]
 //! A lossless model of one Mermaid fence body.
 //!
 //! Parsing never normalises: every source line keeps its exact bytes
