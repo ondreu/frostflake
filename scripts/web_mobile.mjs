@@ -162,8 +162,8 @@ try {
   assert.equal(await page.getByRole("group", { name: "Day" }).count(), 1, "the header has previous, Today, next");
   await page.screenshot({ path: join(outDir, "phone-daily.png") });
   // Typing saves, and the phone shows the status in the view.
-  await day.locator(".preview .ProseMirror").click();
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() =>
+    document.activeElement?.closest(".ProseMirror") !== null);
   await page.keyboard.type("Phone note");
   await page.keyboard.press("Escape");
   await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
@@ -384,15 +384,10 @@ try {
   await importFixture(slash.page);
   await slash.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Daily/ }).click();
   const slashDay = slash.page.locator(".daily-editor");
-  // Clicking the ProseMirror surface focuses it; but the pointerdown must
-  // not close the slash card before typing opens it, so type first and let
-  // the click land only if the caret is not already in the editor.
-  const caretInEditor = await slash.page.evaluate(() =>
+  // The empty note places its caret, but only after its first sync; wait
+  // for the editor to hold focus before typing the slash query.
+  await slash.page.waitForFunction(() =>
     document.activeElement?.closest(".ProseMirror") !== null);
-  if (!caretInEditor) {
-    await slashDay.locator(".preview .ProseMirror").click();
-    await slash.page.waitForTimeout(200);
-  }
   await slash.page.keyboard.type("/task");
   const card = slash.page.locator('[data-slash-kind="items"]');
   await card.waitFor();
