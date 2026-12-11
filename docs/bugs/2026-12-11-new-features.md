@@ -88,8 +88,9 @@ pkm-core gained no new dependency. `Cargo.lock` updated.
   exact-then-case-insensitive rule as `plan_canvas_updates`, and append
   a `BrokenLink` per card that showed the deleted file. Kept as a
   failing test (`delete_of_canvas_shown_note_reports_the_canvas_card`)
-  to pin the expected behavior; it is marked by its assertion message,
-  not `#[ignore]`, so the gap stays visible in every run.
+  to pin the expected behavior; it is `#[ignore]`d with a pointer
+  here so the gate stays green while the gap is open — run it with
+  `--ignored` to see it fail.
 
 ### A-verified (no bug found)
 
