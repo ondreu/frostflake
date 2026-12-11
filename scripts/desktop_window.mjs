@@ -825,6 +825,96 @@ try {
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
   // Leave the explorer on Files, as a fresh install starts.
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
+
+  // Rename and delete on a synthetic vault through the app's own commands
+  // (the NoteHost renameNote/deleteNote/planDelete path), then the same
+  // writes refused while the vault is read-only.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const renameVault = join(workspace, "rename-vault");
+  const renameState = join(workspace, "rename-batch");
+  await mkdir(join(renameVault, "Links"), { recursive: true });
+  await mkdir(renameState, { mode: 0o700 });
+  const renameTargetText = "# Target note\n";
+  const renameLinkerText = "See [[Target note]] and [md](Target%20note.md).\n";
+  await writeFile(join(renameVault, "Links/Target note.md"), encode(renameTargetText));
+  await writeFile(join(renameVault, "Links/Linker.md"), encode(renameLinkerText));
+  const renameWrapper = join(workspace, "pkm-desktop-rename");
+  await writeFile(renameWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${renameState}'\nexec '${desktopBinary}' '${renameVault}' --allow-write\n`);
+  await chmod(renameWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: renameWrapper } } },
+  })).sessionId;
+  const renamer = new Window(session);
+  await renamer.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+  // Rename within the folder: the inbound links follow, byte-exactly.
+  const renamedSnap = await renamer.invoke("read_note", { path: "Links/Target note.md" });
+  assert.ok(renamedSnap.ok, JSON.stringify(renamedSnap));
+  const renamed = await (async () => {
+    const preview = await renamer.invoke("preview_batch", { request: {
+      batch_id: "rename-preview",
+      items: [{ item_id: "move", path: "Links/Target note.md", operation: {
+        kind: "move", expected_revision: renamedSnap.ok.revision,
+        new_path: "Links/Renamed note.md", link_updates: [] } }],
+    } });
+    assert.equal(preview.ok?.items[0].status, "would_apply", JSON.stringify(preview));
+    return renamer.invoke("apply_batch", { request: {
+      batch_id: "rename-apply",
+      items: [{ item_id: "move", path: "Links/Target note.md", operation: {
+        kind: "move", expected_revision: renamedSnap.ok.revision,
+        new_path: "Links/Renamed note.md", link_updates: preview.ok.items[0].link_updates ?? [] } }],
+    } });
+  })();
+  assert.equal(renamed.ok?.items[0].status, "applied", JSON.stringify(renamed));
+  assert.equal(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8"), renameTargetText);
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "inbound links rewritten on rename");
+  // Delete: the preview lists the broken link and writes nothing; the
+  // apply removes only at the expected revision and reports it.
+  const deleteSnap = await renamer.invoke("read_note", { path: "Links/Renamed note.md" });
+  assert.ok(deleteSnap.ok, JSON.stringify(deleteSnap));
+  const deletePreview = await renamer.invoke("preview_batch", { request: {
+    batch_id: "delete-preview",
+    items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+      kind: "delete", expected_revision: deleteSnap.ok.revision } }],
+  } });
+  assert.equal(deletePreview.ok?.items[0].status, "would_apply", JSON.stringify(deletePreview));
+  assert.equal(deletePreview.ok.items[0].broken_links?.length, 2, JSON.stringify(deletePreview));
+  assert.ok((await readFile(join(renameVault, "Links/Renamed note.md"), "utf8")) === renameTargetText,
+    "the delete preview wrote nothing");
+  const deleted = await renamer.invoke("apply_batch", { request: {
+    batch_id: "delete-apply",
+    items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+      kind: "delete", expected_revision: deleteSnap.ok.revision } }],
+  } });
+  assert.equal(deleted.ok?.items[0].status, "applied", JSON.stringify(deleted));
+  assert.equal(deleted.ok.items[0].broken_links?.length, 2, JSON.stringify(deleted));
+  assert.ok(!(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8").catch(() => null)),
+    "the note is gone");
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "the linking note is untouched");
+  // Read-only: the same delete is refused and the file's bytes stay.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const roWrapper = join(workspace, "pkm-desktop-rename-ro");
+  await writeFile(roWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${renameState}'\nexec '${desktopBinary}' '${renameVault}'\n`);
+  await chmod(roWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: roWrapper } } },
+  })).sessionId;
+  const roWindow = new Window(session);
+  await roWindow.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+  const roSnap = await roWindow.invoke("read_note", { path: "Links/Linker.md" });
+  assert.ok(roSnap.ok, JSON.stringify(roSnap));
+  const roDelete = await roWindow.invoke("apply_batch", { request: {
+    batch_id: "delete-readonly",
+    items: [{ item_id: "delete", path: "Links/Linker.md", operation: {
+      kind: "delete", expected_revision: roSnap.ok.revision } }],
+  } });
+  assert.equal(roDelete.ok?.items[0].status, "rejected", JSON.stringify(roDelete));
+  assert.equal(roDelete.ok.items[0].reason, "read_only", JSON.stringify(roDelete));
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "a read-only delete changes nothing");
   console.log(JSON.stringify({
     objects: { type: personType.name, note: ada, base: "Person.base" },
     moved_link_updates: planned,
