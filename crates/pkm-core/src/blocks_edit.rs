@@ -145,10 +145,7 @@ fn is_blank(unit: &Block) -> bool {
 
 /// The note's line ending: its first one (LF or CRLF), LF when it has none.
 fn note_eol(source: &str) -> &'static str {
-    match source.find('\n') {
-        Some(at) if at > 0 && source.as_bytes()[at - 1] == b'\r' => "\r\n",
-        _ => "\n",
-    }
+    crate::transaction::note_line_ending(source)
 }
 
 fn utf16(source: &str, byte: usize) -> usize {

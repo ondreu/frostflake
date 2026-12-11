@@ -212,6 +212,14 @@ fn plan_in(
     ))
 }
 
+/// The note's own first line ending (LF or CRLF; LF when it has none).
+pub(crate) fn note_line_ending(source: &str) -> &'static str {
+    match source.find('\n') {
+        Some(at) if at > 0 && source.as_bytes()[at - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    }
+}
+
 /// The line ending of the unit's lines (else the note's first one; LF when
 /// the note has none).
 fn line_ending(source: &str, unit: &Range<usize>) -> &'static str {
