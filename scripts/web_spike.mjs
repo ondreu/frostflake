@@ -356,6 +356,17 @@ async function markdownStructure(page) {
   }
 }
 
+// Clicks below the last block in the preview: the caret lands in a new empty
+// paragraph at the end (the pending path), ready for typing.
+async function clickBelowLastBlock(page) {
+  const box = await page.locator(".preview").boundingBox();
+  assert.ok(box, "preview has a box");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 12);
+  await page.waitForTimeout(120);
+  const focused = await page.evaluate(() => document.activeElement?.closest(".ProseMirror") !== null);
+  assert.ok(focused, "click below the last block focuses the editor");
+}
+
 // WEB-02: a pending block typed with structure (a list item and its
 // continuation, a fence with body, a math block, an ordered item) must reach
 // the stored bytes on Escape, and still show in the live editor after the
@@ -382,27 +393,14 @@ async function pendingStructureLoss(page) {
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, PENDING_LOSS, "preview");
-    await page.getByRole("button", { name: "Add text" }).click();
+    assert.equal(await page.getByRole("button", { name: "Add text" }).count(), 0,
+      `${c.name}: no Add text button (COMPONENTS: click anywhere and type)`);
+    await clickBelowLastBlock(page);
     for (const part of c.type) {
       if (part === "Enter") await page.keyboard.press("Enter");
       else await page.keyboard.type(part);
     }
-    // WEB-02 diagnosis 2: the save's own status tells which path failed.
-    await page.evaluate(() => {
-      window.__pendingDiag = [];
-      const orig = window.pkmSpike?.host?.editNote;
-    });
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(1500);
-    console.log("PENDING", c.name, JSON.stringify(await page.evaluate(async () => {
-      const stored = await window.pkmSpike.store.readBytes("Data/Pending structure.md");
-      return {
-        status: document.querySelector("p.status")?.textContent ?? "",
-        storedNow: new TextDecoder().decode(stored ?? new Uint8Array()),
-        previewEnd: document.querySelector(".preview")?.textContent?.slice(-200) ?? "",
-        alert: document.querySelector("[role=alert]")?.textContent?.slice(0, 200) ?? "",
-      };
-    })));
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
     assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
@@ -410,6 +408,18 @@ async function pendingStructureLoss(page) {
       `${c.name}: nothing typed may be reported lost`);
     report.pendingLoss.push({ case: c.name, bytes: c.expected });
   }
+  // Empty document: one empty paragraph with the caret, typing saves.
+  const EMPTY = "Data/Empty pending.md";
+  await putExternal(page, EMPTY, encode(""));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, EMPTY, "preview");
+  await page.keyboard.type("first line");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, EMPTY, encode("first line\n"));
+  assert.equal(await page.getByText("Your text was not saved:").count(), 0,
+    "empty: nothing typed may be reported lost");
+  report.pendingLoss.push({ case: "empty-document", bytes: "first line\n" });
 }
 
 // Slash menu: the query is replaced by exactly the item's Markdown through the
@@ -1176,7 +1186,7 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual((await exportStore(page))[DAILY], encode(current));
   await page.locator(".preview .unit", { hasText: "Then dinner." }).waitFor();
   await page.getByRole("button", { name: "Dismiss" }).click();
-  await page.getByRole("button", { name: "Add text" }).click();
+  await clickBelowLastBlock(page);
   await page.keyboard.type("Closing line.");
   await page.keyboard.press("Escape");
   current += "\r\nClosing line.\r\n";
@@ -2404,8 +2414,8 @@ async function daily(kind, url) {
     assert.equal(stored[`Daily/${today.iso}.md`].length, 0, "no template: the note starts empty");
     assert.equal(Object.keys(stored).filter((path) => path.includes(today.iso)).length, 1, "one file for today");
 
-    // Typing into the day saves through the editor's normal path.
-    await editor.getByRole("button", { name: "Add text" }).click();
+    // Typing into the empty day saves through the editor's normal path:
+    // an empty note is one empty paragraph with the caret already in it.
     await page.keyboard.type("Plan the day with Zoë");
     await page.keyboard.press("Escape");
     const typed = await waitForStored(page, `Daily/${today.iso}.md`, (text) => text.includes("Plan the day with Zoë"));

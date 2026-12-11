@@ -517,6 +517,11 @@ class NoteController {
           pointerdown: () => { this.rejectedNotice = false; return false; },
           keyup: () => { this.rejectedNotice = false; return false; },
           click: (_view, event) => {
+            // Click below the last block: caret in a new empty paragraph at
+            // the end (pending, saved when typed), per COMPONENTS.md. ProseMirror
+            // places the caret in the last node for a click in its own box; a
+            // click in the preview's empty area below every node is ours.
+            if (this.clickBelowLast(event)) return true;
             // #14: a web link opens outside the app; other schemes are refused.
             if (!(event.target instanceof Element)) return false;
             const anchor = event.target.closest("a[href]");
@@ -1163,6 +1168,7 @@ class NoteController {
     if (tr.docChanged || tr.selectionSet) {
       editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
     }
+    this.ensureEmptyCaret();
     this.env.changed();
     this.paintHighlight();
   }
@@ -1597,7 +1603,28 @@ class NoteController {
     this.env.changed();
   }
 
-  /** The "Add text" button: a pending paragraph at the end, focused. */
+  /** A click below the last block: caret in a new empty paragraph at the end. */
+  private clickBelowLast(event: MouseEvent): boolean {
+    if (!this.env.canWrite || this.hasPending()) return false;
+    const view = this.editor.view;
+    const last = view.dom.lastElementChild;
+    if (!last || !(event.target instanceof Element)) return false;
+    // Inside the last node's own box ProseMirror already placed the caret.
+    const rect = last.getBoundingClientRect();
+    if (event.clientY <= rect.bottom + 2) return false;
+    const lastEntry = this.entries[this.entries.length - 1];
+    this.insertPendingAt(this.entries.length, lastEntry?.unit ?? lastEntry?.after ?? null);
+    view.focus();
+    return true;
+  }
+
+  /** An empty document is one empty paragraph with the caret in it. */
+  private ensureEmptyCaret(): void {
+    if (!this.env.canWrite || this.hasPending() || this.entries.length > 0) return;
+    this.insertPendingAt(0, null);
+  }
+
+  /** Kept for tests that drive the pending path directly. */
   addAtEnd(): void {
     if (!this.env.canWrite || this.hasPending()) return;
     const last = this.entries[this.entries.length - 1];
@@ -2030,7 +2057,16 @@ export default function RichEditor(props: PreviewProps) {
 
   const env: Env = {
     host, canWrite, onNote, onStatus, onRecovery,
-    lost: (text) => setLost((previous) => (previous ? `${previous}\n\n${text}` : text)),
+    lost: (text) => setLost((previous) => {
+      // Never re-report text the banner already holds, and never report a
+      // repeat of a save that already reported it (the pending rebase used
+      // to re-report the same text on every save cycle).
+      if (!previous) return text;
+      if (previous.split("\n\n").includes(text)) return previous;
+      const kept = previous.split("\n\n").filter((part) => !text.split("\n\n").includes(part));
+      const joined = [...kept, text].join("\n\n");
+      return joined === previous ? previous : joined;
+    }),
     changed: () => setVersion((value) => value + 1),
   };
   const [controller] = useState(() => new NoteController(env));
@@ -2167,12 +2203,7 @@ export default function RichEditor(props: PreviewProps) {
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />
       )}
-      {empty && <p className="instruction">This note is empty.</p>}
-      {canWrite && base !== null && !controller.hasPending() && (
-        <button type="button" className="secondary add-text" onClick={() => controller.addAtEnd()}>
-          Add text
-        </button>
-      )}
+      {empty && !canWrite && <p className="instruction">This note is empty.</p>}
     </div>
   );
 }

@@ -731,6 +731,26 @@ try {
   await calendar.click(await calendar.button("Editor"));
   await calendar.until(dailyDay(today));
 
+  // WEB-02 desktop: typing into today's empty day saves exactly once, however
+  // many save cycles run, and never reports the text as lost. The empty note
+  // is one empty paragraph with the caret; there is no Add text button.
+  {
+    const todayPath = `Daily/${today}.md`;
+    assert.equal(await calendar.run("return document.querySelectorAll('button').length > 0 && ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Add text')"), true,
+      "no Add text button on desktop either (COMPONENTS: click anywhere and type)");
+    await calendar.until("return document.activeElement?.closest(\"[aria-label='Note text']\") != null || document.querySelector('.preview .ProseMirror') !== null");
+    const field = await calendar.css(".preview .ProseMirror");
+    await calendar.type(field, "Plan the day with Zoë");
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await calendar.type(field, ESCAPE);
+      await calendar.until("return document.querySelector('p.status')?.textContent === 'Saved.'");
+    }
+    assert.equal(await readFile(join(dailyVault, todayPath), "utf8"), "Plan the day with Zoë\n",
+      "the typed pending text reaches the file exactly once");
+    assert.equal(await calendar.run("return document.querySelector('[role=alert]')?.textContent?.includes('Your text was not saved') ?? false"), false,
+      "saved text is never reported as lost");
+  }
+
   // Objects: a vault with a template note and no types.json. Settings -> Objects
   // adds the Person type (the core validates and writes .frostflake/types.json),
   // a refused edit leaves the file's bytes alone, and New object creates the note and
