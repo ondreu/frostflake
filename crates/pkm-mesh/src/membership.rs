@@ -126,13 +126,16 @@ impl RecoveryKit {
         Self(bip39::Mnemonic::from_entropy(&entropy).expect("32 bytes make 24 words"))
     }
 
-    /// Reads the words back, ignoring case and extra spaces.
+    /// Reads the words back, ignoring case and extra spaces. Only the
+    /// 24-word form Frostflake generates (256-bit entropy) is a kit:
+    /// `bip39` also parses shorter phrases, and accepting one would
+    /// silently derive a weaker root than the user saved.
     pub fn from_words(words: &str) -> Result<Self, InvalidKit> {
-        let normalized = words
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
+        let parts: Vec<&str> = words.split_whitespace().collect();
+        if parts.len() != 24 {
+            return Err(InvalidKit);
+        }
+        let normalized = parts.join(" ").to_lowercase();
         bip39::Mnemonic::parse(normalized)
             .map(Self)
             .map_err(|_| InvalidKit)
