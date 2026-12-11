@@ -23,6 +23,7 @@ type Exports = {
   pkm_properties(ptr: number, len: number): number;
   pkm_frontmatter_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_tasks(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_tasks_query(ptr: number, len: number): number;
   pkm_task_filter(ptr: number, len: number): number;
   pkm_add_task(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_task_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -169,6 +170,16 @@ export type Core = {
    * for every checkbox). Throws `{code}`.
    */
   listTasks(source: string, globalFilter: string | null): NoteTask[];
+  /**
+   * Runs one `tasks` query block over the host-supplied note index with the
+   * pure core. Throws `{kind: "failed", code: "invalid_task_query", message}`.
+   */
+  queryTasks(request: {
+    source: string;
+    today: string;
+    globalFilter?: string | null;
+    notes: { path: string; revision: string; tasks: (NoteTask & { path?: string; heading?: string })[] }[];
+  }): { tasks: VaultTask[]; groups?: { key: string; tasks: VaultTask[] }[]; hide?: string[]; show?: string[] };
   /** The vault's global filter from `.frostflake/tasks.json` text (empty for a missing file). */
   taskFilter(config: string): string;
   /** The byte patch that appends one task line to a note's source. Throws `{code}`. */
@@ -540,6 +551,60 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
         }
         return note as unknown as NoteTask;
       });
+    },
+    queryTasks(request) {
+      const shaped = {
+        source: request.source,
+        today: request.today,
+        global_filter: request.globalFilter ?? null,
+        notes: request.notes.map((note) => ({
+          path: note.path,
+          revision: note.revision,
+          tasks: note.tasks.map((task) => ({
+            path: task.path ?? note.path,
+            line: task.line,
+            start_byte: task.start_byte,
+            end_byte: task.end_byte,
+            status: task.status,
+            text: task.text,
+            due: task.due ?? null,
+            scheduled: task.scheduled ?? null,
+            start: task.start ?? null,
+            created: task.created ?? null,
+            completion: task.completion ?? null,
+            priority: task.priority ?? null,
+            repeat: task.repeat ?? null,
+            tags: task.tags ?? [],
+            heading: task.heading ?? null,
+          })),
+        })),
+      };
+      const bytes = new TextEncoder().encode(JSON.stringify(shaped));
+      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_tasks_query(ptr, len));
+      const text = new TextDecoder().decode(result());
+      const output = text ? JSON.parse(text) : null;
+      if (status !== 0) {
+        throw {
+          kind: "failed",
+          code: output?.code ?? "invalid_task_query",
+          message: output?.message ?? "The tasks query could not be run.",
+        };
+      }
+      const fix = (task: Record<string, unknown> & { path?: string }) => {
+        const note = request.notes.find((entry) => entry.path === task.path);
+        const { path: _path, ...rest } = task;
+        void _path;
+        return { ...rest, path: task.path ?? "", revision: note?.revision ?? "" } as unknown as VaultTask;
+      };
+      return {
+        tasks: (output.tasks ?? []).map(fix),
+        groups: (output.groups ?? []).map((group: { key: string; tasks: Record<string, unknown>[] }) => ({
+          key: group.key,
+          tasks: group.tasks.map(fix),
+        })),
+        hide: output.hide ?? [],
+        show: output.show ?? [],
+      };
     },
     taskFilter(config) {
       const bytes = new TextEncoder().encode(config);

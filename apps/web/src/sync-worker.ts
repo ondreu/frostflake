@@ -90,6 +90,9 @@ const noCore: Core = {
   listTasks() {
     throw new Error("the sync worker does not read tasks");
   },
+  queryTasks() {
+    throw new Error("the sync worker does not run task queries");
+  },
   taskFilter() {
     throw new Error("the sync worker does not read tasks");
   },

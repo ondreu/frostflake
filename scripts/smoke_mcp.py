@@ -120,7 +120,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table"}, tools
+            "similar_pairs", "edit_table", "query_tasks"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions.
@@ -177,6 +177,15 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert task["path"] == note.name and task["status"] == "open", task_page
         assert task["text"] == "[[Research]] [x-import:: preserve]", task_page
         assert source.encode()[task["start_byte"]:task["end_byte"]] == "- [ ] [[Research]] [x-import:: preserve]".encode()
+        queried = (await client.tool("query_tasks", {
+            "source": "not done\ndescription includes Research",
+            "today": "2026-12-11",
+        }))["structuredContent"]
+        assert [hit["text"] for hit in queried["tasks"]] == ["[[Research]] [x-import:: preserve]"], queried
+        assert queried["tasks"][0]["path"] == note.name, queried
+        bad_query = await client.call("tools/call", {"name": "query_tasks", "arguments": {
+            "source": "frobnicate everything", "today": "2026-12-11"}})
+        assert "frobnicate everything" in str(bad_query), bad_query
         auto = (await client.tool("query_base", {}))["structuredContent"]
         assert auto["views"][0]["name"] == "All notes", auto
         assert note.name in [row["path"] for group in auto["groups"] for row in group["rows"]], auto
@@ -288,7 +297,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs"}
+                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "query_tasks"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task"})

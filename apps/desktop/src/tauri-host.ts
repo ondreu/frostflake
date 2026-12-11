@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, Step, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, Step, SheetGrid, Snapshot, SyntaxResult, TasksQueryResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -325,6 +325,39 @@ export const tauriHost: NoteHost = {
     });
   },
   taskFilter: () => invoke<string>("task_filter"),
+  async queryTasks(source, today) {
+    type RawQueryTask = Omit<VaultTask, "due" | "scheduled" | "start" | "created" | "completion" | "priority" | "repeat" | "heading"> & {
+      due: string | null; scheduled: string | null; start: string | null; created: string | null;
+      completion: string | null; priority: string | null; repeat: string | null; heading: string | null;
+    };
+    type RawQueryResult = {
+      tasks: RawQueryTask[];
+      groups?: { key: string; tasks: RawQueryTask[] }[];
+      hide?: string[];
+      show?: string[];
+    };
+    const fix = (task: RawQueryTask): VaultTask => {
+      const { due, scheduled, start, created, completion, priority, repeat, heading, ...rest } = task;
+      void heading;
+      return {
+        ...rest,
+        ...(due ? { due } : {}),
+        ...(scheduled ? { scheduled } : {}),
+        ...(start ? { start } : {}),
+        ...(created ? { created } : {}),
+        ...(completion ? { completion } : {}),
+        ...(priority ? { priority: priority as VaultTask["priority"] } : {}),
+        ...(repeat ? { repeat } : {}),
+      };
+    };
+    const raw = await invoke<RawQueryResult>("query_tasks", { source, today: today ?? null });
+    return {
+      tasks: raw.tasks.map(fix),
+      groups: (raw.groups ?? []).map((group) => ({ key: group.key, tasks: group.tasks.map(fix) })),
+      hide: raw.hide ?? [],
+      show: raw.show ?? [],
+    } satisfies TasksQueryResult;
+  },
   addTask: (text, target) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
     "add_task", { request: { text, target: target ?? null } }),
   async listComments(source) {
