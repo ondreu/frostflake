@@ -484,15 +484,17 @@ try {
     await window.run(`
       const editor = document.querySelector(".preview .ProseMirror");
       const selection = window.getSelection();
-      const anchor = selection.anchorNode.data ?? selection.anchorNode.textContent ?? "";
-      const at = anchor.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
-      if (at >= 0) {
-        const range = document.createRange();
-        range.setStart(selection.anchorNode, Math.min(at, anchor.length));
-        range.setEnd(selection.anchorNode, Math.min(at + 30, anchor.length));
-        selection.removeAllRanges();
-        selection.addRange(range);
-        document.execCommand("delete", false, null);
+      if (selection.anchorNode) {
+        const anchor = selection.anchorNode.data ?? selection.anchorNode.textContent ?? "";
+        const at = anchor.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+        if (at >= 0) {
+          const range = document.createRange();
+          range.setStart(selection.anchorNode, Math.min(at, anchor.length));
+          range.setEnd(selection.anchorNode, Math.min(at + 30, anchor.length));
+          selection.removeAllRanges();
+          selection.addRange(range);
+          document.execCommand("delete", false, null);
+        }
       }
     `);
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
