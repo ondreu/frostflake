@@ -1071,6 +1071,7 @@ impl<'a> Working<'a> {
                             id_span: (0, 0),
                             id_quoted: false,
                             has_as: false,
+                            line: None,
                         });
                     }
                 }
@@ -1427,7 +1428,7 @@ fn fresh_subgraph_id(view: &FlowNodes) -> String {
 }
 
 fn occ_line(occ: &mut seq::ParticipantOcc, line: usize) {
-    let _ = (occ, line);
+    occ.line = Some(line);
 }
 
 fn from_text(id: &str) -> String {
