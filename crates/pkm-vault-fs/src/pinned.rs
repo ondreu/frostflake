@@ -161,6 +161,9 @@ impl Vault {
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let source = self.pinned_source()?;
+        // A malformed pin file is refused with its own code before the
+        // revision is compared: the file is never rewritten here.
+        let _ = Pinned::parse(source.as_deref()).map_err(pin_error)?;
         let current = source.as_deref().map(|text| Revision::of(text.as_bytes()));
         // A missing pin file reads as the revision of empty text, as a
         // missing types.json does in save_object_types: the caller's
@@ -284,7 +287,7 @@ mod tests {
         );
 
         // A stale pin revision is a conflict and writes nothing.
-        let stale = vault.unpin_note("a.md", Some(&pinned.revision), None);
+        let stale = vault.unpin_note("a.md", Some(&again.revision), None);
         assert_eq!(stale.err().map(|e| e.code()), Some("conflict"));
         assert!(root.path().join(PINNED_PATH).exists());
         Ok(())
