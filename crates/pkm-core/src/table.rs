@@ -515,8 +515,7 @@ fn compare_keys(left: &SortKey, right: &SortKey, descending: bool) -> Ordering {
 fn line_patch(source: &str, span: &[Range<usize>], texts: &[String]) -> Option<Patch> {
     debug_assert_eq!(span.len(), texts.len());
     let current: Vec<&str> = span.iter().map(|line| &source[line.clone()]).collect();
-    if current.iter().copied().eq(texts.iter().map(String::as_str))
-    {
+    if current.iter().copied().eq(texts.iter().map(String::as_str)) {
         return None;
     }
     let mut replacement = String::new();
