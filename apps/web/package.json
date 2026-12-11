@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "wasm": "cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-web -p pkm-mermaid-web && mkdir -p public && cp ../../target/wasm32-unknown-unknown/wasm/pkm_web.wasm ../../target/wasm32-unknown-unknown/wasm/pkm_mermaid.wasm public/ && npm run sync-wasm",
+    "wasm": "cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-web -p pkm-mermaid-web && mkdir -p public && cp ../../target/wasm32-unknown-unknown/wasm/pkm_web.wasm public/ && cp ../../target/wasm32-unknown-unknown/wasm/pkm_mermaid_web.wasm public/pkm_mermaid.wasm && npm run sync-wasm",
     "sync-wasm": "cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-sync-web && wasm-bindgen --target web --out-dir src/generated ../../target/wasm32-unknown-unknown/wasm/pkm_sync_web.wasm",
     "build": "npm run wasm && tsc && vite build"
   },
