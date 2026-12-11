@@ -289,6 +289,18 @@ fn deletion_steps(source: &str, units: &[Block], first: usize, last: usize) -> V
 /// Plans moving the named blocks (with nested list children) to before
 /// `target`, or to the end of the note. Moved bytes are preserved exactly;
 /// the seams keep exactly one blank line, as the surrounding style has it.
+fn seam_insert(moved: &str, lead: bool, trail: bool, eol: &str) -> String {
+    let mut text = String::with_capacity(moved.len() + 2 * eol.len());
+    if lead {
+        text.push_str(eol);
+    }
+    text.push_str(moved);
+    if trail {
+        text.push_str(eol);
+    }
+    text
+}
+
 pub fn plan_block_move(
     source: &str,
     unit_ids: &[BlockId],
@@ -335,14 +347,12 @@ pub fn plan_block_move(
         Some(d) => {
             let blank_before_d = d > 0 && is_blank(&units[d - 1]);
             let preceded = prev_content(&units, d).is_some_and(|p| p < first || p > last);
-            let mut text = String::new();
-            if !blank_before_d && preceded && separated_note {
-                text.push_str(eol);
-            }
-            text.push_str(&moved);
-            if separated_note {
-                text.push_str(eol);
-            }
+            let text = seam_insert(
+                &moved,
+                !blank_before_d && preceded && separated_note,
+                separated_note,
+                eol,
+            );
             steps.push(step_for(
                 source,
                 &units[d],
@@ -353,11 +363,7 @@ pub fn plan_block_move(
         None => {
             let anchor = units.len() - 1;
             let trailing_blank = is_blank(&units[anchor]);
-            let mut text = String::new();
-            if !trailing_blank && separated_note {
-                text.push_str(eol);
-            }
-            text.push_str(&moved);
+            let text = seam_insert(&moved, !trailing_blank && separated_note, false, eol);
             steps.push(step_for(
                 source,
                 &units[anchor],
