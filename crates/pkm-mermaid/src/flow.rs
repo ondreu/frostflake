@@ -784,11 +784,13 @@ fn read_edge_label(text: &str, at: usize) -> (Option<String>, Option<(usize, usi
         let mut scan = i;
         let mut arrow_at: Option<usize> = None;
         while scan < text.len() {
-            if scan > i && (text[scan..].starts_with("--") || text[scan..].starts_with("==") || text[scan..].starts_with("-.")) {
-                let after = skip_ws(text, scan + 2);
-                if parse_node_at(text, after).is_some() {
-                    arrow_at = Some(scan);
-                    break;
+            if scan > i {
+                if let Some(hit) = match_arrow_at(text, scan) {
+                    let after = skip_ws(text, hit.end);
+                    if parse_node_at(text, after).is_some() {
+                        arrow_at = Some(scan);
+                        break;
+                    }
                 }
             }
             scan += text[scan..].chars().next().unwrap().len_utf8();
@@ -814,9 +816,8 @@ fn read_edge_label(text: &str, at: usize) -> (Option<String>, Option<(usize, usi
         let mut label_end = text.len();
         let mut scan = 0usize;
         while scan < rest.len() {
-            if rest[scan..].starts_with("--") || rest[scan..].starts_with("==") || rest[scan..].starts_with("-.") {
-                // Only an arrow if an id follows it.
-                let after = skip_ws(text, label_start + scan + 2);
+            if let Some(hit) = match_arrow_at(text, label_start + scan) {
+                let after = skip_ws(text, hit.end);
                 if parse_node_at(text, after).is_some() {
                     label_end = label_start + scan;
                     break;
