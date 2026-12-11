@@ -376,7 +376,6 @@ async function clickBelowLastBlock(page) {
     return { x: rect.left + rect.width / 2, y, at: at ? `${at.tagName}.${String(at.className).slice(0, 40)}` : "none" };
   });
   assert.ok(target, "editor is open for click-below");
-  console.log("CLICKBELOW at:", JSON.stringify(target));
   await page.mouse.click(target.x, target.y);
   await page.waitForTimeout(300);
   const diag = await page.evaluate(() => {
@@ -405,7 +404,6 @@ async function clickBelowLastBlock(page) {
 // the node, and the reload after Escape lost the typed text for good.
 const PENDING_LOSS = "Data/Pending structure.md";
 async function pendingStructureLoss(page) {
-  page.on("console", (msg) => { if (msg.text().startsWith("SAVE")) console.log("BROWSER", msg.text()); });
   const cases = [
     { name: "bullet-list",
       type: ["- typed item one", "Enter", "typed item two"],
@@ -432,28 +430,8 @@ async function pendingStructureLoss(page) {
       if (part === "Enter") await page.keyboard.press("Enter");
       else await page.keyboard.type(part);
       await page.waitForTimeout(120);
-      console.log("TYPESTEP", c.name, part, JSON.stringify(await page.evaluate(() => ({
-        active: document.activeElement?.tagName,
-        selInEditor: (() => { const sel = window.getSelection(); return sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") != null : null; })(),
-        lastUnits: [...document.querySelectorAll(".preview .ProseMirror .unit")].map((n) => n.textContent).slice(-3),
-      }))));
     }
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(1200);
-    const diag = await page.evaluate(async (path) => {
-      const stored = await window.pkmSpike.store.readBytes(path);
-      const sel = window.getSelection();
-      return {
-        storedNow: stored ? new TextDecoder().decode(stored) : null,
-        status: document.querySelector("p.status")?.textContent ?? "",
-        statusType: typeof document.querySelector("p.status")?.textContent,
-        alert: document.querySelector("[role=alert]")?.textContent?.slice(0, 200) ?? "",
-        units: [...document.querySelectorAll(".preview .ProseMirror .unit")].map((n) => n.textContent).slice(-4),
-        active: document.activeElement?.tagName,
-        selAnchor: sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.textContent?.slice(0, 40) : null,
-      };
-    }, PENDING_LOSS);
-    console.log("PENDING", c.name, JSON.stringify(diag));
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
     assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
