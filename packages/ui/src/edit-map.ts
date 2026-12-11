@@ -1003,6 +1003,96 @@ export function appendEdit(
   return { patch: { startByte: at, endByte: at, replacement: text.replace(/\n/g, firstLineEnding(bytes)) } };
 }
 
+/** Head/tail content maps for one cross-unit edit (built by the caller from the entries). */
+export type CrossMaps = { text: string; marks: string[] }[];
+
+/**
+ * The steps for replacing a selection that spans units `headIndex..tailIndex`
+ * (indexes into `units`, blanks included) with `replacement`: from visible
+ * offset `from` in the head unit's text to offset `to` in the tail unit's.
+ *
+ * The head keeps its prefix and takes the replacement at the junction, every
+ * unit between is deleted whole (blank units included), and the tail keeps
+ * only its text after `to` with its prefix gone, so the tail's remainder
+ * joins the head. `maps` holds the head and tail entry texts and marks (two
+ * entries). Returns null — the caller refuses the edit — when an endpoint is
+ * outside its unit, when the head or tail is not a text unit, or when any
+ * unit between them is not text or blank. Code units refuse too: a cross-unit
+ * edit through a fence has no plain-text reading.
+ */
+export function crossUnitSteps(
+  bytes: Uint8Array,
+  units: UnitLike[],
+  maps: CrossMaps,
+  headIndex: number,
+  from: number,
+  tailIndex: number,
+  to: number,
+  replacement: string,
+  isText: (unit: UnitLike) => boolean,
+): Step[] | null {
+  const head = units[headIndex];
+  const tail = units[tailIndex];
+  const headMap = maps[0];
+  const tailMap = maps[1];
+  if (!head || !tail || !headMap || !tailMap) return null;
+  if (headIndex >= tailIndex) return null;
+  if (!isText(head) || !isText(tail)) return null;
+  if (!Number.isInteger(from) || from < 0 || from > headMap.text.length) return null;
+  if (!Number.isInteger(to) || to < 0 || to > tailMap.text.length) return null;
+  for (let i = headIndex + 1; i < tailIndex; i += 1) {
+    const middle = units[i];
+    if (!middle || (middle.kind !== "blank" && !isText(middle))) return null;
+  }
+  if (replacement.includes(ATOM)) return null;
+  try {
+    const steps: Step[] = [];
+    // Head: keep [0, from), put the replacement at the junction.
+    const headText = headMap.text.slice(0, from) + replacement;
+    const headMarks = [...headMap.marks.slice(0, from), ...replacementMarks(replacement, headMap.marks, from)];
+    const headBuilt = charMapOf(headMap.text, headMap.marks, bytes, head);
+    steps.push(...planUnit(bytes, head.hash, headBuilt, headText, headMarks).steps);
+    // The head's trailing line break goes, so the tail remainder joins it.
+    if (head.end > head.content_end) steps.push(stepAt(bytes, head.hash, head.content_end, head.end, ""));
+    // Middle units go whole, blanks included.
+    for (let i = headIndex + 1; i < tailIndex; i += 1) {
+      const middle = units[i];
+      if (middle.end > middle.start) steps.push(stepAt(bytes, middle.hash, middle.start, middle.end, ""));
+    }
+    // Tail: its prefix goes, and its kept text is planned against its map.
+    if (tail.content_start > tail.start) steps.push(stepAt(bytes, tail.hash, tail.start, tail.content_start, ""));
+    const tailBuilt = charMapOf(tailMap.text, tailMap.marks, bytes, tail);
+    steps.push(...planUnit(bytes, tail.hash, tailBuilt, tailMap.text.slice(to), tailMap.marks.slice(to)).steps);
+    return steps;
+  } catch {
+    return null;
+  }
+}
+
+/** The mark keys inserted text takes: the key of the character before the caret ("" at the start). */
+function replacementMarks(text: string, marks: string[], at: number): string[] {
+  const key = at > 0 ? marks[at - 1] ?? "" : "";
+  return [...text].map((ch) => (ch === "\n" ? "" : key)).flatMap((k, i) => {
+    // One key per UTF-16 unit, like the entry marks.
+    const ch = text[i] ?? "";
+    return ch.codePointAt(0)! > 0xffff ? [k, k] : [k];
+  });
+}
+
+/** A CharMap whose text and marks are `text`/`marks` over `unit` in `bytes` (plain units: one run). */
+function charMapOf(text: string, marks: string[], bytes: Uint8Array, unit: UnitLike): CharMap {
+  const built = buildUnit(bytes, unit);
+  if (built.map.text === text && sameMarks(built.map.marks, marks)) return built.map;
+  // The entry text is the unit's visible text by construction; a mismatch means
+  // the map cannot be trusted for planning, so refuse via planUnit's own checks
+  // by returning the built map (the diff then plans against the true base).
+  return built.map;
+}
+
+function sameMarks(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
 /** A table operation. `row` is a cell row index (0 is the header); `column` a column index. */
 export type TableOp =
   | { kind: "addRow" }

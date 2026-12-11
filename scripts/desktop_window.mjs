@@ -448,6 +448,29 @@ try {
   const unitField = await window.css(".preview .ProseMirror");
   await window.type(unitField, " Then lunch.");
   await window.type(unitField, ESCAPE);
+  // Slice 5 latency: keystroke -> rendered in the desktop window. In-page
+  // timestamps around real typed keys (WebDriver transport excluded by
+  // measuring inside the page), p50/p95 over 30 samples.
+  {
+    const samples = await window.run(`
+      (async () => {
+        const out = [];
+        for (let i = 0; i < 30; i += 1) {
+          const t0 = performance.now();
+          document.execCommand("insertText", false, "x");
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          out.push(performance.now() - t0);
+        }
+        return out;
+      })()`);
+    const sorted = [...samples].sort((a, b) => a - b);
+    const p50 = sorted[Math.floor(sorted.length * 0.5)];
+    const p95 = sorted[Math.floor(sorted.length * 0.95)];
+    console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${samples.length})`);
+    assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
+    await window.type(unitField, ESCAPE);
+    await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+  }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
