@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type CommandError, type Conventions, type DailySettings, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type Comment, type CommandError, type Conventions, type DailySettings, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -577,6 +577,18 @@ export function browserHost(
         path, revision: current.revision,
         start_byte: patch.startByte, end_byte: patch.endByte,
       };
+    },
+    async listComments(source) {
+      return core.comments(source);
+    },
+    async planCommentAdd(source, start, end, text) {
+      return core.planCommentAdd(source, start, end, text);
+    },
+    async planCommentEdit(source: string, comment: Comment, text: string) {
+      return core.planCommentEdit(source, comment, text);
+    },
+    async planCommentRemove(source: string, comment: Comment) {
+      return core.planCommentRemove(source, comment);
     },
     async planTaskEdit(source, task, edit) {
       return core.planTaskEdit(source, task, edit);
