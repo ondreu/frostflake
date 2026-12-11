@@ -699,12 +699,7 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
             serde_json::to_string(&Answer { steps: &steps })
                 .unwrap_or_else(|_| INVALID_JSON.to_owned())
         }
-        Err(error) => {
-            let mut s = String::from("{\"error\":\"");
-            s.push_str(error.as_str());
-            s.push_str("\"}");
-            s
-        }
+        Err(error) => format!("{{\"error\":\"{}\"}}", error.as_str()),
     }
 }
 
