@@ -370,6 +370,18 @@ try {
   await rm(join(vault, "Data"), { recursive: true });
   assert.deepEqual(await files(vault), original);
 
+  // Excalidraw shows a pasted picture from its `files` entry as a data: URL, so the
+  // desktop's policy (tauri.conf.json img-src) must allow data: images, as the web app does.
+  const dataImage = await window.call("POST", "/execute/async", {
+    script: `const done = arguments[arguments.length - 1];
+      const image = new Image();
+      image.onload = () => done(image.naturalWidth);
+      image.onerror = () => done("blocked");
+      image.src = "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"/>');`,
+    args: [],
+  });
+  assert.equal(dataImage, 3, "a data: image (an Excalidraw pasted picture) loads under the desktop policy");
+
   // HTML embeds and table full screen, under the desktop's own CSP (tauri.conf.json).
   // The synthetic note sits in its own folder, removed again below.
   const FRAMES = "Embeds/Frames.md";
