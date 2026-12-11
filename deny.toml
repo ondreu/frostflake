@@ -16,7 +16,7 @@ ignore = []
 # by bumping the lockfile updates this file in the same commit.
 unmaintained = "workspace"
 unsound = "workspace"
-yanked = "all"
+yanked = "warn"
 
 [bans]
 multiple-versions = "warn"
