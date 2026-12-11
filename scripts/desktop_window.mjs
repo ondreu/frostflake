@@ -490,8 +490,26 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    await window.type(unitField, ESCAPE);
-    await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+    // The latency loop inserted 30 x's at the caret; delete them by range
+    // so the editor state (and its element handles) stays exactly as the
+    // typed edit left it, and the save below writes only that edit.
+    await window.run(`
+      const editor = document.querySelector(".preview .ProseMirror");
+      const selection = window.getSelection();
+      if (selection.anchorNode) {
+        const anchor = selection.anchorNode.data ?? selection.anchorNode.textContent ?? "";
+        const at = anchor.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+        if (at >= 0) {
+          const range = document.createRange();
+          range.setStart(selection.anchorNode, Math.min(at, anchor.length));
+          range.setEnd(selection.anchorNode, Math.min(at + 30, anchor.length));
+          selection.removeAllRanges();
+          selection.addRange(range);
+          document.execCommand("delete", false, null);
+        }
+      }
+    `);
+    await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
@@ -854,6 +872,99 @@ try {
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
   // Leave the explorer on Files, as a fresh install starts.
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
+
+  // Rename and delete on a synthetic vault through the app's own commands
+  // (the NoteHost renameNote/deleteNote/planDelete path), then the same
+  // writes refused while the vault is read-only.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const renameVault = join(workspace, "rename-vault");
+  const renameState = join(workspace, "rename-batch");
+  await mkdir(join(renameVault, "Links"), { recursive: true });
+  await mkdir(renameState, { mode: 0o700 });
+  const renameTargetText = "# Target note\n";
+  const renameLinkerText = "See [[Target note]] and [md](Target%20note.md).\n";
+  await writeFile(join(renameVault, "Links/Target note.md"), encode(renameTargetText));
+  await writeFile(join(renameVault, "Links/Linker.md"), encode(renameLinkerText));
+  const renameWrapper = join(workspace, "pkm-desktop-rename");
+  await writeFile(renameWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${renameState}'\nexec '${desktopBinary}' '${renameVault}' --allow-write\n`);
+  await chmod(renameWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: renameWrapper } } },
+  })).sessionId;
+  const renamer = new Window(session);
+  await renamer.until("return document.querySelector('header p')?.textContent.length > 0");
+  // Rename within the folder: the inbound links follow, byte-exactly.
+  const renamedSnap = await renamer.invoke("read_note", { path: "Links/Target note.md" });
+  assert.ok(renamedSnap.ok, JSON.stringify(renamedSnap));
+  const renamed = await (async () => {
+    const preview = await renamer.invoke("preview_batch", { request: {
+      batch_id: "rename-preview",
+      items: [{ item_id: "move", path: "Links/Target note.md", operation: {
+        kind: "move", expected_revision: renamedSnap.ok.revision,
+        new_path: "Links/Renamed note.md", link_updates: [] } }],
+    } });
+    assert.equal(preview.ok?.items[0].status, "would_apply", JSON.stringify(preview));
+    return renamer.invoke("apply_batch", { request: {
+      batch_id: "rename-apply",
+      items: [{ item_id: "move", path: "Links/Target note.md", operation: {
+        kind: "move", expected_revision: renamedSnap.ok.revision,
+        new_path: "Links/Renamed note.md", link_updates: preview.ok.items[0].link_updates ?? [] } }],
+    } });
+  })();
+  assert.equal(renamed.ok?.items[0].status, "applied", JSON.stringify(renamed));
+  assert.equal(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8"), renameTargetText);
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "inbound links rewritten on rename");
+  // Delete: the preview lists the broken link and writes nothing; the
+  // apply removes only at the expected revision and reports it.
+  const deleteSnap = await renamer.invoke("read_note", { path: "Links/Renamed note.md" });
+  assert.ok(deleteSnap.ok, JSON.stringify(deleteSnap));
+  const deletePreview = await renamer.invoke("preview_batch", { request: {
+    batch_id: "delete-preview",
+    items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+      kind: "delete", expected_revision: deleteSnap.ok.revision } }],
+  } });
+  assert.equal(deletePreview.ok?.items[0].status, "would_apply", JSON.stringify(deletePreview));
+  assert.equal(deletePreview.ok.items[0].broken_links?.length, 2, JSON.stringify(deletePreview));
+  assert.ok((await readFile(join(renameVault, "Links/Renamed note.md"), "utf8")) === renameTargetText,
+    "the delete preview wrote nothing");
+  const deleted = await renamer.invoke("apply_batch", { request: {
+    batch_id: "delete-apply",
+    items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+      kind: "delete", expected_revision: deleteSnap.ok.revision } }],
+  } });
+  assert.equal(deleted.ok?.items[0].status, "applied", JSON.stringify(deleted));
+  assert.equal(deleted.ok.items[0].broken_links?.length, 2, JSON.stringify(deleted));
+  assert.ok(!(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8").catch(() => null)),
+    "the note is gone");
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "the linking note is untouched");
+  // Read-only: the same delete is refused and the file's bytes stay.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const renameRoWrapper = join(workspace, "pkm-desktop-rename-ro");
+  await writeFile(renameRoWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${renameState}'\nexec '${desktopBinary}' '${renameVault}'\n`);
+  await chmod(renameRoWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: renameRoWrapper } } },
+  })).sessionId;
+  const roWindow = new Window(session);
+  await roWindow.until("return document.querySelector('header p')?.textContent.length > 0");
+  const roSnap = await roWindow.invoke("read_note", { path: "Links/Linker.md" });
+  assert.ok(roSnap.ok, JSON.stringify(roSnap));
+  const roDelete = await roWindow.invoke("apply_batch", { request: {
+    batch_id: "delete-readonly",
+    items: [{ item_id: "delete", path: "Links/Linker.md", operation: {
+      kind: "delete", expected_revision: roSnap.ok.revision } }],
+  } });
+  // The Tauri command itself refuses while read-only (the batch outcome
+  // never lands); either refusal proves the file stays untouched.
+  assert.ok(roDelete.error?.code === "read_only"
+    || (roDelete.ok?.items[0].status === "rejected" && roDelete.ok.items[0].reason === "read_only"),
+    JSON.stringify(roDelete));
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "a read-only delete changes nothing");
   // T5/T5b: plain-note creation and attachment import through the app's
   // own commands, on a fresh copy. create_note plans in the core and
   // writes through the batch path; a second create is `exists`; import

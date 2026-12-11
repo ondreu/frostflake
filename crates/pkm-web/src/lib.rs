@@ -886,6 +886,102 @@ struct ResolveLink {
     target: String,
 }
 
+/// The request [`plan_move_links`] reads: the vault's notes (path and
+/// source before the move), the paths of its sheets, canvases, and bases,
+/// and the move itself.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanMoveLinks {
+    notes: Vec<NoteSource>,
+    #[serde(default)]
+    files: Vec<String>,
+    from: String,
+    to: String,
+}
+
+/// One note of a link plan request.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoteSource {
+    path: String,
+    source: String,
+}
+
+/// Plans the link edits a move of `from` to `to` needs, as
+/// `{"edits": [{"path", "start_byte", "end_byte", "removed", "inserted"}],
+/// "problems": [{"path", "start_byte", "end_byte", "reason"}]}`
+/// ([`pkm_retrieval::link_update::plan_link_updates`]), the same planner
+/// the desktop batch move uses. Edits refer to each note's path after the
+/// move.
+pub fn plan_move_links(request: &[u8]) -> (i32, String) {
+    match serde_json::from_slice::<PlanMoveLinks>(request) {
+        Ok(request) => {
+            let notes: Vec<(String, String)> = request
+                .notes
+                .into_iter()
+                .map(|note| (note.path, note.source))
+                .collect();
+            let plan = pkm_retrieval::link_update::plan_link_updates(
+                &notes,
+                &request.files,
+                &request.from,
+                &request.to,
+            );
+            (
+                status::OK,
+                serde_json::to_string(&plan)
+                    .unwrap_or_else(|_| "{\"edits\": [], \"problems\": []}".to_owned()),
+            )
+        }
+        Err(_) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
+/// The request [`plan_broken_links`] reads: the vault's notes (path and
+/// source before the deletion), the paths of its sheets, canvases, and
+/// bases, and the file being deleted.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanBrokenLinks {
+    notes: Vec<NoteSource>,
+    #[serde(default)]
+    files: Vec<String>,
+    deleted: String,
+}
+
+/// Plans the inbound links deleting `deleted` would break, as a JSON list
+/// of `{"path", "link", "target", "start_byte", "end_byte"}`
+/// ([`pkm_retrieval::link_update::plan_broken_links`]).
+pub fn plan_broken_links(request: &[u8]) -> (i32, String) {
+    match serde_json::from_slice::<PlanBrokenLinks>(request) {
+        Ok(request) => {
+            let notes: Vec<(String, String)> = request
+                .notes
+                .into_iter()
+                .map(|note| (note.path, note.source))
+                .collect();
+            let broken = pkm_retrieval::link_update::plan_broken_links(
+                &notes,
+                &request.files,
+                &[],
+                &[],
+                &request.deleted,
+            );
+            (
+                status::OK,
+                serde_json::to_string(&broken).unwrap_or_else(|_| "[]".to_owned()),
+            )
+        }
+        Err(_) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
 /// Resolves a wikilink: `{"path", "heading"?, "block"?}`, or `null` when no
 /// file matches ([`pkm_retrieval::links::resolve_wikilink`]).
 pub fn resolve_link(request: &[u8]) -> (i32, String) {
@@ -2071,6 +2167,32 @@ pub unsafe extern "C" fn pkm_drawing_new(
 pub unsafe extern "C" fn pkm_query_base(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = query_base(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans the link edits of a move; the input is the JSON request of
+/// [`plan_move_links`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_move_links(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = plan_move_links(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans the broken links of a delete; the input is the JSON request of
+/// [`plan_broken_links`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_broken_links(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = plan_broken_links(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
