@@ -6,7 +6,6 @@
 use pkm_mesh::membership::{Change, DeviceKey, MemberKey, Op, RecoveryKit, Signer};
 use pkm_mesh::session::proof_message;
 use pkm_mesh::{Hash, MERGE_ALGORITHM};
-use std::collections::BTreeMap;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -41,7 +40,7 @@ fn membership_payload_and_signature_are_pinned() {
     let signer_key = DeviceKey::from_secret([0x77; 32]);
     let signer = signer_key.member_key();
     let device = MemberKey([0x88; 32]);
-    let parents = vec![pkm_mesh::OpId(Hash([0xAA; 32]))];
+    let parents = vec![Hash::from_bytes([0xAA; 32])];
     let change = Change::Add {
         device,
         name: "Phone".to_owned(),
