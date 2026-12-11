@@ -352,12 +352,37 @@ export function matchPending<T extends UnitLike>(
   text: string,
   minByte: number,
 ): { unit: T; map: CharMap } | null {
+  const typedLines = text.split("\n");
+  // A pending paragraph that grew a second line by Enter ("- one" then
+  // "two") was saved as two units; the first one starts the text and is not
+  // the whole of it. Match it by its first line as raw bytes, so the node
+  // rebases onto the list item and the continuation follows as its own saved
+  // unit; without this the save wrote the bytes but the rebase discarded the
+  // node and the text vanished on the next render (WEB-02).
+  const firstLineOf = (unit: T) => {
+    const raw = decode(bytes, unit.start, unit.end).replace(/\r\n/g, "\n");
+    const nl = raw.indexOf("\n");
+    return nl < 0 ? raw : raw.slice(0, nl);
+  };
   for (const unit of units) {
-    if (unit.start < minByte || HIDDEN_KINDS.has(unit.kind) || !SHOWN_TEXT_KINDS.has(unit.kind)) continue;
-    const built = buildUnit(bytes, unit);
-    // Typed markdown ("# Title", "1. item") becomes a prefix and visible text;
-    // comparing only the visible text discards the pending node after the save.
-    if (built.map.text === text || decode(bytes, unit.start, unit.end) === text) return { unit, map: built.map };
+    if (unit.start < minByte || HIDDEN_KINDS.has(unit.kind)) continue;
+    const shown = SHOWN_TEXT_KINDS.has(unit.kind);
+    const raw = decode(bytes, unit.start, unit.end);
+    if (shown) {
+      const built = buildUnit(bytes, unit);
+      // Typed markdown ("# Title", "1. item") becomes a prefix and visible text;
+      // comparing only the visible text discards the pending node after the save.
+      if (built.map.text === text || raw === text) return { unit, map: built.map };
+      if (typedLines.length > 1 && firstLineOf(unit) === typedLines[0]) return { unit, map: built.map };
+      continue;
+    }
+    // A block typed into the pending paragraph ("```js" with a body, "$$" with
+    // its content) parses as a fence or math unit, never a text unit. The
+    // pending text is the opening lines and the body's first line; match the
+    // unit by the raw bytes it starts with, so the node rebases onto it
+    // instead of being discarded (and its text reported lost) after a save
+    // that did write it.
+    if (raw.startsWith(text)) return { unit, map: buildUnit(bytes, unit).map };
   }
   return null;
 }
