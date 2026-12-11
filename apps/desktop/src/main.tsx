@@ -6,6 +6,7 @@ import { RecoveryPanel } from "./recovery-panel";
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { listenForSharedText } from "./share";
+import { listenForFileDrop } from "./drop";
 import { appPlatform, closeVault, currentVault, mobileVaults, tauriVaults, type VaultInfo } from "./tauri-vaults";
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import "../../../packages/ui/src/tokens.css";
@@ -43,6 +44,7 @@ function App({ vault }: { vault: VaultInfo }) {
     syncChanges={syncChanges}
     status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
     onShare={listenForSharedText}
+    onFileDrop={listenForFileDrop}
     settings={(context) => [{
       id: "vault", name: "Vault", icon: "folder",
       render: () => <VaultSettings vault={vault} />,

@@ -28,7 +28,7 @@ export function SearchPanel({ open, busy }: { open: (path: string) => Promise<vo
     setStatus("");
     try {
       const term = cursor ? submitted : query.trim();
-      const result = await invoke<SearchPage>("search", { query: term, cursor });
+      const result = await invoke<SearchPage>("search", { query: term, criteria: null, cursor });
       setSubmitted(term);
       setPage(result);
       if (!result.hits.length) setStatus("No results.");
