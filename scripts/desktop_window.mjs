@@ -459,7 +459,7 @@ try {
   // string, so no returned shape can break the harness.
   {
     const statsText = await window.run(`
-      (() => {
+      return (() => {
         const out = [];
         for (let i = 0; i < 30; i += 1) {
           const t0 = performance.now();
