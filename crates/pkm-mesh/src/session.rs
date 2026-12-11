@@ -393,7 +393,7 @@ pub fn run(
             let mine = chunk(&device.replica.missing_for(&frontier));
             sent += mine.len();
             let drained = entries.is_empty() && mine.is_empty();
-            conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
+            conn.send(&history_message(Some(&device.replica.frontier()), &mine))?;
             if drained {
                 break;
             }
@@ -409,7 +409,7 @@ pub fn run(
             let mine = chunk(&device.replica.missing_for(&frontier));
             sent += mine.len();
             let sent_empty = mine.is_empty();
-            conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
+            conn.send(&history_message(Some(&device.replica.frontier()), &mine))?;
             let (next, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
             if let Some(next) = next {
                 device
