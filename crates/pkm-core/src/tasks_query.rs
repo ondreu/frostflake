@@ -672,7 +672,7 @@ impl Parser {
                 let period = format!("{lower} {unit}");
                 Ok((period.clone(), period))
             }
-            other => Err(self.fail(format!("unknown date `{other}`"))),
+            other => Err(self.fail(format!("unknown date `{other}` in `{}`", self.line))),
         }
     }
 
