@@ -1687,9 +1687,17 @@ async function scenario(kind, url, workspace) {
   await settle();
   assert.match(await storedText(PUMP), /Agent drawing \^note/, "the reloaded drawing is the external version");
 
-  // Back to the fixture: the new drawing goes, and the Pump drawing is put back.
+  // Reload restores the drawing tab. Font loads during restore stay local.
+  const remoteDrawingFonts = [];
+  const remoteFont = (request) => { if (request.resourceType() === "font" && !request.url().startsWith(url)) remoteDrawingFonts.push(request.url()); };
+  page.on("request", remoteFont);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  await page.locator(`.drawing-editor[data-path="${PUMP}"] .excalidraw`).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  assert.deepEqual(remoteDrawingFonts, [], "restoring a drawing never requests a font outside Frostflake");
+  page.off("request", remoteFont);
+  // Back to the fixture: the new drawing goes, and the Pump drawing is put back.
   await page.evaluate((path) => window.pkmSpike.store.remove(path), NEW);
   await putExternal(page, PUMP, encode(fixture[PUMP]));
   await page.reload();

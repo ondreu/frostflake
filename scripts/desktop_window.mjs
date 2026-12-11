@@ -215,9 +215,14 @@ try {
   })).sessionId;
   const window = new Window(session);
   await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
-  // Desktop keeps every panel: search, batch, and recovery. (Section titles
-  // are styled in capitals, which innerText applies.)
-  for (const text of ["Search the vault", "Batch changes", "Recovery records"]) {
+  // The citation search moved into Deep search. Batch and recovery stay in a note's context.
+  await window.click(await window.css(".deep-open"));
+  await window.click(await window.css(".search-extra summary"));
+  await window.until("return document.querySelector('.search-extra[open] input') !== null");
+  await window.until("return document.body.innerText.toLowerCase().includes('search the vault')");
+  await window.goTo(DAILY);
+  await window.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
+  for (const text of ["Batch changes", "Recovery records"]) {
     await window.until("return document.body.innerText.toLowerCase().includes(arguments[0].toLowerCase())", text);
   }
 
