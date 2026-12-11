@@ -54,6 +54,9 @@ const noCore: Core = {
   newNote() {
     throw new Error("the sync worker does not create notes");
   },
+  planNote() {
+    throw new Error("the sync worker does not create notes");
+  },
   noteTypes() {
     throw new Error("the sync worker does not create notes");
   },
@@ -116,6 +119,12 @@ const noCore: Core = {
   },
   resolveLink() {
     throw new Error("the sync worker does not follow links");
+  },
+  planMoveLinks() {
+    throw new Error("the sync worker does not move notes");
+  },
+  planBrokenLinks() {
+    throw new Error("the sync worker does not delete notes");
   },
   planCanvasEdit() {
     throw new Error("the sync worker does not edit notes");
