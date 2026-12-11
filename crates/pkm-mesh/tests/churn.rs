@@ -43,7 +43,9 @@ impl Folder {
         }
     }
     fn put(&self, path: &str, bytes: &[u8]) {
-        self.files.borrow_mut().insert(path.to_owned(), bytes.to_vec());
+        self.files
+            .borrow_mut()
+            .insert(path.to_owned(), bytes.to_vec());
     }
     fn put_text(&self, path: &str, text: &str) {
         self.put(path, text.as_bytes());
@@ -80,7 +82,11 @@ impl Disk for Folder {
             .collect())
     }
     fn read(&self, path: &str) -> Result<Vec<u8>, Refused> {
-        self.files.borrow().get(path).cloned().ok_or(Refused::Missing)
+        self.files
+            .borrow()
+            .get(path)
+            .cloned()
+            .ok_or(Refused::Missing)
     }
     fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), Refused> {
         if let Some((at, edited)) = self.sabotage.borrow_mut().take()
@@ -329,7 +335,9 @@ fn churn(seed: u64, steps: usize) {
                 if !view.is_empty() {
                     let victim = view[rng.below(view.len())].clone();
                     let edited = format!("d{index} raced-edit {step}\n");
-                    nodes[index].folder.sabotage_next_write(&victim, edited.into_bytes());
+                    nodes[index]
+                        .folder
+                        .sabotage_next_write(&victim, edited.into_bytes());
                 }
                 let _ = nodes[index].reconcile();
             }
@@ -401,8 +409,7 @@ fn op_strategy() -> impl proptest::strategy::Strategy<Value = Op> {
         (who.clone(), file.clone()).prop_map(|(w, f)| Op::Append(w, f)),
         (who.clone(), file.clone()).prop_map(|(w, f)| Op::SameLine(w, f)),
         (who.clone(), file.clone()).prop_map(|(w, f)| Op::Binary(w, f)),
-        (who.clone(), file.clone(), file.clone())
-            .prop_map(|(w, from, to)| Op::Rename(w, from, to)),
+        (who.clone(), file.clone(), file.clone()).prop_map(|(w, from, to)| Op::Rename(w, from, to)),
         (who.clone(), file.clone()).prop_map(|(w, f)| Op::RacedReconcile(w, f)),
         who.clone().prop_map(Op::Reconcile),
         who.clone().prop_map(Op::LoseApplied),
