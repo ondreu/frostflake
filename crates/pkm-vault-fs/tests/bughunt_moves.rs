@@ -101,13 +101,17 @@ const OTHER: &str = "# Other\n\nNo links.\n";
 #[test]
 fn rename_then_rename_back_restores_the_vault_byte_for_byte() {
     let f = fixture(&[
+        ("Archive/placeholder.md", "# Archive\n"),
         ("Research/Spills.md", SPILLS),
         ("Procedures/Kit.md", KIT),
         ("Daily/2026-12-06.md", DAILY),
         ("Research/Other.md", OTHER),
     ]);
     let vault = open(&f);
-    let before = snapshot(f.root.path());
+    let mut before = snapshot(f.root.path());
+    // The placeholder only keeps the Archive folder existing for the
+    // move; it is not part of the compared vault.
+    before.remove(Path::new("Archive/placeholder.md"));
 
     do_move(
         &vault,
@@ -120,6 +124,9 @@ fn rename_then_rename_back_restores_the_vault_byte_for_byte() {
     let moved = fs::read_to_string(f.root.path().join("Archive/Spill kit.md")).unwrap();
     assert!(moved.starts_with('\u{feff}'), "{moved:?}");
     assert!(moved.contains("../Procedures/Kit.md"), "{moved:?}");
+    // The placeholder keeps the Archive folder; drop it from both
+    // snapshots by removing before comparing (it is not part of the move).
+    fs::remove_file(f.root.path().join("Archive/placeholder.md")).unwrap();
     assert!(!f.root.path().join("Research/Spills.md").exists());
 
     do_move(
