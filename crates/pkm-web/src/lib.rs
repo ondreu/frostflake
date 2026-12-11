@@ -1012,9 +1012,15 @@ pub unsafe extern "C" fn pkm_apply_patches(
 /// Plans an editor transaction: the request is the JSON
 /// `{"steps": [...]}` and the answer `{"patches": [...]}` or
 /// `{"error": code}` ([`pkm_core::transaction::plan_transaction_json`]).
+fn utf8_pair<'a>(source: &'a [u8], request: &'a [u8]) -> Option<(&'a str, &'a str)> {
+    match (std::str::from_utf8(source), std::str::from_utf8(request)) {
+        (Ok(source), Ok(request)) => Some((source, request)),
+        _ => None,
+    }
+}
+
 pub fn plan_transaction(source: &[u8], request: &[u8]) -> (i32, String) {
-    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
-    else {
+    let Some((source, request)) = utf8_pair(source, request) else {
         return (status::INVALID_UTF8, String::new());
     };
     (
@@ -1028,8 +1034,7 @@ pub fn plan_transaction(source: &[u8], request: &[u8]) -> (i32, String) {
 /// [`pkm_core::blocks_edit::plan_block_json`] and the answer
 /// `{"steps": [...]}` or `{"error": code}`.
 pub fn plan_block(source: &[u8], request: &[u8]) -> (i32, String) {
-    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
-    else {
+    let Some((source, request)) = utf8_pair(source, request) else {
         return (status::INVALID_UTF8, String::new());
     };
     (
