@@ -543,16 +543,15 @@ pub fn plan_block_transform(
         _ => {}
     }
     let ends_with_eol = source[unit.start..unit.end].ends_with('\n');
-    let finish = |mut text: String| -> String {
-        if !ends_with_eol
-            && let Some(stripped) = text
-                .strip_suffix("\r\n")
-                .or_else(|| text.strip_suffix('\n'))
-        {
-            text = stripped.to_owned();
+    fn finish(text: String, ends_with_eol: bool) -> String {
+        if ends_with_eol {
+            return text;
         }
-        text
-    };
+        match text.strip_suffix(['\r', '\n']) {
+            Some(stripped) => stripped.to_owned(),
+            None => text,
+        }
+    }
     let new_text: String = match kind {
         BlockKindTarget::Heading(level) => {
             if contents.len() != 1 {
@@ -562,18 +561,25 @@ pub fn plan_block_transform(
             h.push(' ');
             h.push_str(&contents[0]);
             h.push_str(eol);
-            finish(h)
+            finish(h, ends_with_eol)
         }
-        BlockKindTarget::Paragraph => finish(render_lines(&contents, "", "", eol)),
-        BlockKindTarget::BulletList => finish(render_lines(&contents, "- ", "  ", eol)),
-        BlockKindTarget::NumberedList => finish(render_lines(&contents, "1. ", "   ", eol)),
-        BlockKindTarget::Task => finish(render_lines(&contents, "- [ ] ", "      ", eol)),
-        BlockKindTarget::Quote => finish(render_lines(&contents, "> ", "> ", eol)),
+        BlockKindTarget::Paragraph => finish(render_lines(&contents, "", "", eol), ends_with_eol),
+        BlockKindTarget::BulletList => {
+            finish(render_lines(&contents, "- ", "  ", eol), ends_with_eol)
+        }
+        BlockKindTarget::NumberedList => {
+            finish(render_lines(&contents, "1. ", "   ", eol), ends_with_eol)
+        }
+        BlockKindTarget::Task => finish(
+            render_lines(&contents, "- [ ] ", "      ", eol),
+            ends_with_eol,
+        ),
+        BlockKindTarget::Quote => finish(render_lines(&contents, "> ", "> ", eol), ends_with_eol),
         BlockKindTarget::CodeFence => {
             if from == SourceKind::Fence {
                 return Ok(Vec::new());
             }
-            finish(render_fence(&contents, eol))
+            finish(render_fence(&contents, eol), ends_with_eol)
         }
     };
     if matches!(from, SourceKind::Task(true)) && kind == BlockKindTarget::Task {
