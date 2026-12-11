@@ -586,7 +586,7 @@ pub fn plan_block_transform(
         BlockKindTarget::BulletList => finish(render_list(&contents, "- ", "  ", eol)),
         BlockKindTarget::NumberedList => finish(render_list(&contents, "1. ", "   ", eol)),
         BlockKindTarget::Task => finish(render_list(&contents, "- [ ] ", "      ", eol)),
-        BlockKindTarget::Quote => finish(render_lines(&contents, &|_, _| "> ".to_owned(), eol)),
+        BlockKindTarget::Quote => finish(render_lines(&contents, "> ", "> ", eol)),
         BlockKindTarget::CodeFence => {
             if from == SourceKind::Fence {
                 return Ok(Vec::new());
@@ -614,13 +614,17 @@ fn content_indent(source: &str, unit: &Block) -> usize {
     prefix.len() + 3 * prefix.matches('\t').count()
 }
 
-fn render_lines(contents: &[String], prefix: &dyn Fn(usize, &str) -> String, eol: &str) -> String {
+fn render_lines(contents: &[String], first: &str, cont: &str, eol: &str) -> String {
     let mut s = String::new();
     for (i, line) in contents.iter().enumerate() {
         if i > 0 {
             s.push_str(eol);
+            if !line.trim().is_empty() {
+                s.push_str(cont);
+            }
+        } else {
+            s.push_str(first);
         }
-        s.push_str(&prefix(i, line));
         s.push_str(line);
     }
     s.push_str(eol);
@@ -628,19 +632,7 @@ fn render_lines(contents: &[String], prefix: &dyn Fn(usize, &str) -> String, eol
 }
 
 fn render_list(contents: &[String], marker: &str, cont_indent: &str, eol: &str) -> String {
-    render_lines(
-        contents,
-        &|i, line| {
-            if i == 0 {
-                marker.to_owned()
-            } else if line.trim().is_empty() {
-                String::new()
-            } else {
-                cont_indent.to_owned()
-            }
-        },
-        eol,
-    )
+    render_lines(contents, marker, cont_indent, eol)
 }
 
 fn render_fence(contents: &[String], eol: &str) -> String {
@@ -706,12 +698,15 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
     };
     match result {
         Ok(steps) => {
-            #[derive(Serialize)]
-            struct Answer<'a> {
-                steps: &'a [Step],
+            let mut out = String::from("{\"steps\":[");
+            for (i, step) in steps.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(step).unwrap_or_default());
             }
-            serde_json::to_string(&Answer { steps: &steps })
-                .unwrap_or_else(|_| "{\"error\":\"invalid_request\"}".to_owned())
+            out.push_str("]}");
+            out
         }
         Err(error) => format!("{{\"error\":\"{}\"}}", error.as_str()),
     }
