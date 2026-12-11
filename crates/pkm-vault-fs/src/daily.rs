@@ -225,7 +225,7 @@ impl Vault {
     }
 
     /// Whether a vault folder exists, looking through symbolic links never.
-    fn daily_folder_exists(&self, folder: &str) -> Result<bool, VaultError> {
+    pub(crate) fn daily_folder_exists(&self, folder: &str) -> Result<bool, VaultError> {
         let folder = folder.trim_matches('/');
         if folder.is_empty() {
             return Ok(true);

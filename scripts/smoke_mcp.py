@@ -118,15 +118,15 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
-            "list_tags", "rename_tag", "daily_note", "list_daily_notes", "task_filter",
+            "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table"}, tools
-        # recalculate_table and rename_tag write when not a dry run, and daily_note
+        # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "daily_note")), tools
+                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -255,6 +255,28 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 "from": "project", "to": "work", "batch_id": "read-only", "plan": dry["plan"]})
             assert refused["structuredContent"]["error"] == "read_only", refused
             assert tags_note.read_bytes() == tags_source.encode()
+            # delete_note: a dry run lists the broken link without writing,
+            # and a write without --allow-write is refused.
+            target_note = root / "Delete target.md"
+            linking_note = root / "Delete linking.md"
+            target_note.write_text("# Delete target\n")
+            linking_note.write_text("See [[Delete target]].\n")
+            try:
+                read = (await client.tool("read_note", {"path": target_note.name}))["structuredContent"]
+                dry = (await client.tool("delete_note", {
+                    "path": target_note.name, "expected_revision": read["revision"],
+                    "dry_run": True}))["structuredContent"]
+                assert dry["dry_run"] is True and dry["status"] == "would_apply", dry
+                assert len(dry["broken_links"]) == 1 and dry["broken_links"][0]["path"] == linking_note.name, dry
+                assert target_note.exists(), "delete dry run removed the note"
+                refused = await client.tool("delete_note", {
+                    "path": target_note.name, "expected_revision": read["revision"],
+                    "batch_id": "delete-readonly"})
+                assert refused["structuredContent"]["error"] == "read_only", refused
+                assert target_note.exists()
+            finally:
+                target_note.unlink(missing_ok=True)
+                linking_note.unlink(missing_ok=True)
         finally:
             tags_note.unlink()
     assert note.read_bytes() == source.encode()
@@ -264,7 +286,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
-                    "list_tags", "rename_tag", "daily_note", "list_daily_notes", "task_filter",
+                    "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs"}
         if batches:
@@ -629,6 +651,17 @@ async def batch_smoke(command, root, *, recovery=False):
         assert daily.read_bytes() == header + body[3:], daily.read_bytes()
         found = (await client.tool("search", {"query": "review", "tags": ["review"]}))["structuredContent"]
         assert {hit["citation"]["path"] for hit in found["hits"]} == {daily.name}, found
+        # T4 criteria over MCP: type/property/date/mode restrict before ranking.
+        prop_hit = (await client.tool("search", {"query": "review", "properties": [{"key": "reviewed", "value": "true"}]}))["structuredContent"]
+        assert {hit["citation"]["path"] for hit in prop_hit["hits"]} == {daily.name}, prop_hit
+        prop_miss = (await client.tool("search", {"query": "review", "properties": [{"key": "reviewed", "value": "false"}]}))["structuredContent"]
+        assert prop_miss["hits"] == [], prop_miss
+        type_miss = (await client.tool("search", {"query": "review", "note_type": "Project"}))["structuredContent"]
+        assert type_miss["hits"] == [], type_miss
+        bad_range = await client.tool("search", {"query": "review", "updated_from": "2026-02-01", "updated_to": "2026-01-01"})
+        assert bad_range["isError"] is True and "invalid_search_criteria" in json.dumps(bad_range), bad_range
+        bm25_only = (await client.tool("search", {"query": "review", "mode": "bm25"}))["structuredContent"]
+        assert bm25_only["ranking"].startswith("bm25-"), bm25_only
         assert (await client.tool("apply_batch", meta))["structuredContent"] == tagged
 
     # Tag rename: the dry run lists three updates (frontmatter and two inline tags),
@@ -648,6 +681,18 @@ async def batch_smoke(command, root, *, recovery=False):
                 # Recovery test mode has no rename: even the dry run is refused.
                 assert dry["status"] == "rejected" and dry["reason"] == "rename_tag_unavailable", dry
                 return
+            if recovery:
+                # Recovery test mode has no delete either: the dry run is refused.
+                delete_target = root / "Delete target.md"
+                delete_target.write_text("# Delete target\n")
+                try:
+                    read = (await client.tool("read_note", {"path": delete_target.name}))["structuredContent"]
+                    refused = (await client.tool("delete_note", {
+                        "path": delete_target.name, "expected_revision": read["revision"],
+                        "dry_run": True}))["structuredContent"]
+                    assert refused["status"] == "rejected" and refused["reason"] == "delete_unavailable", refused
+                finally:
+                    delete_target.unlink(missing_ok=True)
             assert dry["status"] == "would_apply" and len(dry["tag_updates"]) == 3, dry
             assert work.read_bytes() == work_source.encode(), "rename dry run wrote the note"
             write = {"from": "project", "to": "work", "batch_id": "rename-work", "plan": dry["plan"]}
@@ -661,6 +706,40 @@ async def batch_smoke(command, root, *, recovery=False):
             resent = (await client.tool("rename_tag", write))["structuredContent"]
             assert resent == applied, (resent, applied)
             assert work.read_bytes() == work_renamed.encode(), "a resend wrote again"
+            # delete_note through the same batch core: the dry run lists the
+            # broken link, the write removes only at the expected revision,
+            # and a resend reports the first outcome.
+            delete_target = root / "Delete target.md"
+            delete_linking = root / "Delete linking.md"
+            delete_target.write_text("# Delete target\n")
+            delete_linking.write_text("See [[Delete target]].\n")
+            try:
+                read = (await client.tool("read_note", {"path": delete_target.name}))["structuredContent"]
+                dry = (await client.tool("delete_note", {
+                    "path": delete_target.name, "expected_revision": read["revision"],
+                    "dry_run": True}))["structuredContent"]
+                assert dry["dry_run"] is True and dry["status"] == "would_apply", dry
+                assert len(dry["broken_links"]) == 1 and dry["broken_links"][0]["path"] == delete_linking.name, dry
+                assert delete_target.exists(), "delete dry run removed the note"
+                # A stale revision refuses and removes nothing.
+                stale = (await client.tool("delete_note", {
+                    "path": delete_target.name,
+                    "expected_revision": "0" * 64,
+                    "batch_id": "delete-stale"}))["structuredContent"]
+                assert stale["status"] == "rejected" and stale["reason"] == "conflict", stale
+                assert delete_target.exists()
+                write = {"path": delete_target.name, "expected_revision": read["revision"],
+                         "batch_id": "delete-one"}
+                applied = (await client.tool("delete_note", write))["structuredContent"]
+                assert applied["status"] == "applied" and applied["dry_run"] is False, applied
+                assert len(applied["broken_links"]) == 1, applied
+                assert not delete_target.exists()
+                assert delete_linking.read_text() == "See [[Delete target]].\n", "the linking note is untouched"
+                resent = (await client.tool("delete_note", write))["structuredContent"]
+                assert resent == applied, (resent, applied)
+            finally:
+                delete_target.unlink(missing_ok=True)
+                delete_linking.unlink(missing_ok=True)
             stale_dry = (await client.tool("rename_tag", {
                 "from": "work", "to": "reviewed", "dry_run": True}))["structuredContent"]
             edited = work_renamed + "Edited outside.\r\n"
@@ -870,6 +949,47 @@ async def drawing_smoke(command, root):
         followed = next(element for element in after["elements"] if element["id"] == "flow")
         assert followed["start"] == "pump" and followed["end"] == "tank", followed
         assert followed != arrow, "the bound arrow follows its moved shape"
+
+
+
+async def mermaid_smoke(command, root):
+    """read_mermaid/edit_mermaid on state and class diagrams: a typed read,
+    one edit per kind changing only its fence, a stale revision refused."""
+    source = ("# Doc\n\n```mermaid\nstateDiagram-v2\n    [*] --> Idle\n"
+              "    Idle --> Running : start\n    Running --> [*]\n```\n\n"
+              "```mermaid\nclassDiagram\n    class Animal {\n        +int age\n    }\n"
+              "    Animal <|-- Duck\n```\n")
+    note = root / "Diagram.md"
+    note.write_text(source)
+    async with connect(command, root, writable=True) as client:
+        state = (await client.tool("read_mermaid", {"path": note.name, "index": 0}))["structuredContent"]
+        assert state["kind"] == "state", state
+        assert [s["id"] for s in state["model"]["states"]] == ["Idle", "Running"], state
+        assert state["model"]["transitions"][1]["label"] == "start", state
+        edited = (await client.tool("edit_mermaid", {
+            "path": note.name, "expected_revision": state["revision"], "index": 0,
+            "operations": [{"op": "relabel_state", "id": "Idle", "description": "Waiting"}]}))["structuredContent"]
+        assert edited["changed"] is True, edited
+        after = note.read_text()
+        assert "Idle: Waiting" in after, after
+        assert "classDiagram" in after and "+int age" in after, after
+
+        klass = (await client.tool("read_mermaid", {"path": note.name, "index": 1}))["structuredContent"]
+        assert klass["kind"] == "class", klass
+        animal = next(c for c in klass["model"]["classes"] if c["name"] == "Animal")
+        assert animal["members"][0]["name"] == "age", animal
+        assert klass["model"]["relationships"][0]["arrow"] == "<|--", klass
+        edited = (await client.tool("edit_mermaid", {
+            "path": note.name, "expected_revision": klass["revision"], "index": 1,
+            "operations": [{"op": "add_member", "class": "Animal", "member": "+String name"}]}))["structuredContent"]
+        assert edited["changed"] is True, edited
+        after = note.read_text()
+        assert "+String name" in after, after
+        assert "Idle: Waiting" in after, after
+        stale = await client.tool("edit_mermaid", {
+            "path": note.name, "expected_revision": klass["revision"], "index": 1,
+            "operations": [{"op": "add_member", "class": "Animal", "member": "+bool wild"}]})
+        assert stale["isError"] is True and stale["structuredContent"]["error"] == "conflict", stale
 
 
 async def typed_smoke(command, root, state):
@@ -1121,6 +1241,9 @@ if __name__ == "__main__":
             with TemporaryDirectory(prefix="pkm-mcp-drawing-") as directory:
                 asyncio.run(drawing_smoke(command, Path(directory)))
             print("MCP drawing smoke passed: dry run, create and resend, read back, bound arrow after a move, stale revision refused")
+            with TemporaryDirectory(prefix="pkm-mcp-mermaid-") as directory:
+                asyncio.run(mermaid_smoke(command, Path(directory)))
+            print("MCP mermaid smoke passed: state and class read/edit, one fence at a time, stale revision refused")
             if not recovery:
                 with TemporaryDirectory(prefix="pkm-mcp-move-") as directory:
                     asyncio.run(move_smoke(command, Path(directory)))

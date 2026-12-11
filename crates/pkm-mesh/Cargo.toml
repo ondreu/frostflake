@@ -13,3 +13,7 @@ pkm-core = { path = "../pkm-core" }
 pkm-pairing = { path = "../pkm-pairing" }
 sha2 = "0.10"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[dev-dependencies]
+proptest = "1"
+sha2 = "0.10"

@@ -3,7 +3,7 @@
 //! same way, and nothing here writes.
 
 use std::{
-    io::Read,
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
 
@@ -12,6 +12,21 @@ use cap_std::fs::{Dir, File, OpenOptions};
 use pkm_core::file_kind::{FileKind, SNIFF_LEN, classify};
 
 use crate::{Vault, VaultError};
+
+/// The receipt of an attachment import: where the file landed and the
+/// text the note inserts for it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AttachmentReceipt {
+    pub path: String,
+    pub embed: String,
+}
+
+fn attachment_error(code: &'static str, message: impl Into<String>) -> VaultError {
+    VaultError::Attachment {
+        code,
+        message: message.into(),
+    }
+}
 
 /// The segments of a vault-relative path that names a file: relative, made of
 /// normal components only, with no empty, `.`, `..`, or hidden segment, and
@@ -99,7 +114,7 @@ impl Vault {
         let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
         // Read one byte past the limit: a file that grew since the metadata
         // call is still refused.
-        file.by_ref()
+        std::io::Read::by_ref(&mut file)
             .take(max_bytes.saturating_add(1))
             .read_to_end(&mut bytes)?;
         let read = bytes.len() as u64;
@@ -130,6 +145,166 @@ impl Vault {
         })?;
         paths.sort();
         Ok(paths)
+    }
+
+    /// Imports one external file's bytes into the vault (T5b): the folder
+    /// and unique name are planned in the core
+    /// ([`pkm_core::attachments::plan_attachment`] — an external Obsidian
+    /// vault's `attachmentFolderPath`, else our default folder), and the
+    /// bytes are written for a path that does not exist yet and never
+    /// follow a symbolic link. A taken name gains ` 1`, ` 2`, …; nothing is
+    /// ever overwritten. `folder` (an explorer drop target) wins over the
+    /// setting; `note_path` is the note the file is pasted into.
+    pub fn import_attachment(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        folder: Option<&str>,
+        note_path: Option<&str>,
+    ) -> Result<AttachmentReceipt, VaultError> {
+        self.plan_and_write_attachment(bytes, name, folder, note_path, 64 * 1024 * 1024)
+    }
+
+    /// Like [`Vault::import_attachment`] with the caller's size limit
+    /// (the desktop caps imported bytes here, in words).
+    pub fn import_attachment_limited(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        folder: Option<&str>,
+        note_path: Option<&str>,
+        limit: u64,
+    ) -> Result<AttachmentReceipt, VaultError> {
+        self.plan_and_write_attachment(bytes, name, folder, note_path, limit)
+    }
+
+    fn plan_and_write_attachment(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        folder: Option<&str>,
+        note_path: Option<&str>,
+        limit: u64,
+    ) -> Result<AttachmentReceipt, VaultError> {
+        pkm_core::attachments::check_attachment_name(name)
+            .map_err(|error| attachment_error(error.code(), error.to_string()))?;
+        if bytes.len() as u64 > limit {
+            let error = pkm_core::attachments::AttachmentError::TooLarge {
+                size: bytes.len() as u64,
+                limit,
+            };
+            return Err(attachment_error(error.code(), error.to_string()));
+        }
+        // The Obsidian setting, when the vault has one: read without
+        // following links, exactly like the vault's own configuration.
+        let app_json = self
+            .read_vault_file(".obsidian/app.json", 1024 * 1024)
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        let obsidian = match app_json.as_deref() {
+            Some(text) => pkm_core::attachments::obsidian_attachment_folder(text)
+                .map_err(|error| attachment_error(error.code(), error.to_string()))?,
+            None => None,
+        };
+        let target_folder =
+            pkm_core::attachments::attachment_folder(folder, obsidian.as_deref(), note_path)
+                .map_err(|error| attachment_error(error.code(), error.to_string()))?;
+        self.check_write(Path::new(&target_folder))?;
+        // Names already in use in the target folder, so the planned name
+        // is free: a file, a folder, or a link at the candidate path all
+        // count as taken.
+        let taken = self.attachment_taken_names(&target_folder)?;
+        let plan = pkm_core::attachments::plan_attachment(
+            name,
+            bytes.len() as u64,
+            limit,
+            None,
+            Some(&target_folder),
+            None,
+            &taken,
+        )
+        .map_err(|error| attachment_error(error.code(), error.to_string()))?;
+        self.write_attachment_file(&plan.path, bytes)?;
+        Ok(AttachmentReceipt {
+            path: plan.path,
+            embed: plan.embed,
+        })
+    }
+
+    /// The entry names in `folder` (vault-relative, `""` for the root),
+    /// created durably when missing: the candidates an import must not
+    /// reuse. A folder spelled differently on disk up to case is not
+    /// borrowed: the planned path keeps the caller's spelling.
+    fn attachment_taken_names(&self, folder: &str) -> Result<Vec<String>, VaultError> {
+        let mut directory = self.root.try_clone()?;
+        if !folder.is_empty() {
+            for part in folder.split('/') {
+                match directory.open_dir_nofollow(part) {
+                    Ok(next) => directory = next,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        directory.create_dir(part)?;
+                        crate::durable::sync_directory_after(&directory, "created_folder")?;
+                        directory = directory.open_dir_nofollow(part)?;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+        let mut names = Vec::new();
+        for entry in directory.entries()? {
+            names.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+        Ok(names)
+    }
+
+    /// Writes `bytes` at the planned `path`, which does not exist and is
+    /// reached without following any symbolic link: staged under a hidden
+    /// name next to the target and committed without replacing, so a race
+    /// that creates the path meanwhile refuses instead of overwriting.
+    fn write_attachment_file(&self, path: &str, bytes: &[u8]) -> Result<(), VaultError> {
+        self.check_write(Path::new(path))?;
+        let guard = crate::SAVE_LOCK
+            .lock()
+            .map_err(|_| std::io::Error::other("vault save lock is poisoned"))?;
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(crate::batch::BatchStore::lock)
+            .transpose()?;
+        let result = self.audited(
+            crate::audit::PlannedWrite {
+                kind: "create",
+                batch: None,
+                path,
+                new_path: None,
+                base: None,
+                planned: pkm_core::Revision::of(bytes),
+                start: 0,
+                end: 0,
+                inserted: bytes.len(),
+                reason: Some("imported attachment"),
+            },
+            || {
+                let (directory, name) = self.sync_location(path)?;
+                let mut staged = crate::staging::StagedFile::new_named(&directory)?;
+                staged.write_all(bytes)?;
+                crate::durable::sync_file(staged.as_file(), "created_file")?;
+                staged.commit_new(name).map_err(|error| {
+                    use std::io::ErrorKind;
+                    if error.kind() == ErrorKind::AlreadyExists {
+                        attachment_error("exists", "the file already exists")
+                    } else {
+                        VaultError::from(error)
+                    }
+                })?;
+                crate::durable::sync_directory_after(&directory, "created_directory")?;
+                Ok(())
+            },
+            |_| None,
+        );
+        drop(guard);
+        result
     }
 
     /// The absolute path of an attachment, for the operating system to open

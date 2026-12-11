@@ -64,6 +64,8 @@ export type EditorProps = {
   syncChanges?: number;
   /** Listen for text shared from another app; the callback opens the saved note. */
   onShare?: (open: (path: string) => void) => () => void;
+  /** Listen for system file drops (desktop); the callback receives imported paths and a refresh. */
+  onFileDrop?: (onImported: (path: string) => void) => () => void;
 };
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
@@ -109,7 +111,7 @@ function NoteCard({ note }: { note: Snapshot }) {
   );
 }
 
-export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDock, status: statusSlot, settings, onShare, syncChanges }: EditorProps) {
+export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
   const [recent, setRecent] = useState<string[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities>({
     write: false, batch: false, recover: false, search: false,
@@ -339,6 +341,27 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   const openPathRef = useRef(openPath);
   openPathRef.current = openPath;
   useEffect(() => onShare?.((path) => void openPathRef.current(path)), [onShare]);
+  // System file drops (desktop): imports already landed natively; refresh
+  // the tree and say where each file went.
+  useEffect(() => onFileDrop?.((path) => { refreshFiles(); setStatus(`Imported ${path}.`); }), [onFileDrop]);
+  // A drop over the open note (from the desktop bridge): import the paths
+  // into the note and let the editor insert their embeds.
+  useEffect(() => {
+    const importer = host.importPaths;
+    if (!importer) return;
+    const onDrop = (event: Event) => {
+      const detail = (event as CustomEvent<{ paths: string[] }>).detail;
+      const target = note?.path;
+      if (!detail?.paths?.length || !target) return;
+      void importer({ paths: detail.paths, notePath: target }).then((imported) => {
+        refreshFiles();
+        for (const item of imported) setStatus(`Imported ${item.path}.`);
+        window.dispatchEvent(new CustomEvent("pkm-embed-imported", { detail: imported }));
+      }, (error) => setStatus(errorMessage(error)));
+    };
+    window.addEventListener("pkm-import-paths", onDrop);
+    return () => window.removeEventListener("pkm-import-paths", onDrop);
+  }, [host, note?.path]);
 
   /** Whether the graph, the Tasks view, the Inbox view, or the Daily view replaces the note. */
   const overlay = graphOn || tasksOn || inboxOn || dailyOn;
@@ -453,6 +476,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
             onTarget={(next) => { setGraphOn(false); setTasksOn(false); setInboxOn(false); setDailyOn(false); setBase(next); }} />
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
+            onImported={(path) => { refreshFiles(); setStatus(`Imported ${path}.`); }}
             open={(next) => void openPath(next)}
             newDrawing={host.createDrawing && canWrite ? (folder) => void newDrawingIn(folder) : undefined} />
           {recent.length > 0 && (
@@ -634,6 +658,7 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={setNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor}
+              onFilesImported={refreshFiles}
               openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>

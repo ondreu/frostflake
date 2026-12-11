@@ -45,6 +45,7 @@ mod recovery_report;
 mod rename;
 mod sealed;
 mod search;
+mod seed;
 mod sheets;
 mod staging;
 mod sync_replica;
@@ -64,6 +65,7 @@ pub use app_vaults::{
     batch_state_dir, open_app_vault, remove_vault, vault_location, vault_name, vault_path,
     vaults_root,
 };
+pub use attachments::AttachmentReceipt;
 pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };
@@ -76,7 +78,7 @@ pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use durable::SYNC_POINTS;
-pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
+pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
@@ -94,25 +96,24 @@ pub use recovery_report::{
     RecoveryVersion,
 };
 pub use search::{
-    Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
+    Citation, CitationResult, DenseState, IndexStatus, PropertyFilter, SearchCriteria, SearchHit,
+    SearchMode, SearchPage, WarmedIndex,
 };
+pub use seed::{SeedFile, seed_plan};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
     AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, TASKS_SETTINGS_PATH, TaskHit, TaskPage,
     TaskQuery, TaskStateFilter,
 };
 pub use typed::{
-    NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir, default_profile_path, find_profile,
-    profile_hash, read_profile, resolve_now, time_zone_of,
+    NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir,
+    default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
 };
 pub use vector_store::default_index_dir;
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
-/// The kinds of file a batch `move` moves, by extension: notes, sheets,
-/// canvases, bases, and plain Excalidraw drawings. Links to each are kept
-/// pointing at it.
-pub(crate) const MOVABLE_EXTENSIONS: &[&str] = &["md", "csv", "canvas", "base", "excalidraw"];
+pub(crate) use link_update::MOVABLE_EXTENSIONS;
 
 /// Crash points for interruption tests, debug builds only: when
 /// `PKM_TEST_CRASH_AT` names this point, the process aborts here without
@@ -148,6 +149,7 @@ pub enum VaultError {
     NotRegularFile,
     InvalidCursor,
     CursorExpired,
+    InvalidSearchCriteria,
     BatchUnavailable,
     InvalidBatch,
     BatchIdReused,
@@ -215,6 +217,13 @@ pub enum VaultError {
     },
     /// An attachment read as text whose bytes are not UTF-8.
     NotText,
+    /// An attachment import (`import_attachment`) cannot be made; nothing
+    /// was written. The code is the core planner's (`invalid_attachment_name`,
+    /// `too_large`) or a write refusal mapped like an object's.
+    Attachment {
+        code: &'static str,
+        message: String,
+    },
     /// The file is not a conflict copy that sync or the mesh made.
     NotAConflictCopy,
     /// The note of a conflict copy is gone, and a file that looks like it
@@ -237,6 +246,9 @@ impl fmt::Display for VaultError {
             Self::InvalidCursor => formatter.write_str("invalid search cursor"),
             Self::CursorExpired => {
                 formatter.write_str("search results changed; start a new search")
+            }
+            Self::InvalidSearchCriteria => {
+                formatter.write_str("invalid search criteria (check the date range)")
             }
             Self::BatchUnavailable => {
                 formatter.write_str("configure PKM_BATCH_STATE outside the vault")
@@ -292,6 +304,7 @@ impl fmt::Display for VaultError {
             Self::DailyRejected(reason) => {
                 write!(formatter, "the daily note was not written: {reason}")
             }
+            Self::Attachment { message, .. } => formatter.write_str(message),
             Self::NotAConflictCopy => formatter
                 .write_str("this file is not a conflict copy; its name has no (conflict …) part"),
             Self::ConflictNoteMoved(path) => write!(
@@ -347,6 +360,7 @@ impl VaultError {
             Self::NotRegularFile => "not_regular_file",
             Self::InvalidCursor => "invalid_cursor",
             Self::CursorExpired => "cursor_expired",
+            Self::InvalidSearchCriteria => "invalid_search_criteria",
             Self::BatchUnavailable => "batch_unavailable",
             Self::InvalidBatch => "invalid_batch",
             Self::BatchIdReused => "idempotency_key_reuse",
@@ -359,6 +373,7 @@ impl VaultError {
             Self::AuditUnavailable => "audit_unavailable",
             Self::InvalidReason => "invalid_reason",
             Self::MoveUnavailable => "move_unavailable",
+            Self::Attachment { code, .. } => code,
             Self::NotAConflictCopy => "not_a_conflict_copy",
             Self::ConflictNoteMoved(_) => "conflict_note_moved",
             Self::ConflictNoteReplaced => "conflict_note_replaced",

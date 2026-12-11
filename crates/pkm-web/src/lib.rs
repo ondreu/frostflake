@@ -10,7 +10,7 @@ use std::cell::RefCell;
 
 use pkm_core::transaction::Patch;
 use pkm_core::{EditError, Note, Revision};
-use pkm_retrieval::search::{SearchError, SearchIndex, SearchPage};
+use pkm_retrieval::search::{SearchCriteria, SearchError, SearchIndex, SearchPage};
 #[cfg(feature = "bench")]
 use pkm_syntax::parsed::Parsed;
 #[cfg(feature = "bench")]
@@ -31,6 +31,8 @@ pub mod status {
     pub const TOO_LARGE: i32 = 7;
     /// Two patches touch the same bytes, or are not sorted.
     pub const OVERLAP: i32 = 8;
+    /// A plain-note plan was refused (result: `{"code", "message"}`).
+    pub const NOTE_ERROR: i32 = 13;
     /// A daily-note call was refused (result: `{"code", "message"}`).
     pub const DAILY_ERROR: i32 = 9;
     /// An object-type or object-create call was refused (result:
@@ -148,6 +150,109 @@ pub fn new_note(request: &[u8]) -> (i32, String) {
             serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
         ),
     }
+}
+
+/// Renders one vault template into a plain note (T5): the template's text
+/// with the shared template variables (title, date, time), the caller's
+/// body appended after it, at `folder/title.md`. The host passes the
+/// template text it read and its local time, exactly as the daily-note
+/// plan does; planning stays in the core, identical to the native
+/// `Vault::plan_note_from_template` apart from where the template came from.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TemplateNoteRequest {
+    pub title: String,
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub body: String,
+    pub template: String,
+    pub now: pkm_profile::LocalTime,
+}
+
+/// What `pkm_plan_note` returns: `{path, source}`, or a status and an
+/// error as JSON (`invalid_title`, `unsafe_path`, `invalid_template`).
+pub fn plan_note(request: &[u8]) -> (i32, String) {
+    let request: TemplateNoteRequest = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
+            );
+        }
+    };
+    let title = request
+        .title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let name = pkm_profile::file_name_part(&title);
+    if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
+        return (
+            status::NOTE_ERROR,
+            serde_json::json!({
+                "code": "invalid_title",
+                "message": "the title has no characters a file name can use",
+            })
+            .to_string(),
+        );
+    }
+    let folder = match request.folder.as_deref() {
+        Some(folder) => {
+            let folder = folder.trim_matches('/');
+            if folder.is_empty()
+                || folder
+                    .split('/')
+                    .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+                || pkm_core::portable::check_relative_path(folder).is_err()
+            {
+                return (
+                    status::NOTE_ERROR,
+                    serde_json::json!({
+                        "code": "unsafe_path",
+                        "message": format!("{folder:?} is not a folder in the vault"),
+                    })
+                    .to_string(),
+                );
+            }
+            folder.to_owned()
+        }
+        None => String::new(),
+    };
+    let now = request.now;
+    let date = format!("{:04}-{:02}-{:02}", now.year, now.month, now.day);
+    let time = format!("{:02}:{:02}", now.hour, now.minute);
+    let mut source = match pkm_daily::render_template(&request.template, &date, &time, &title) {
+        Ok(source) => source,
+        Err(error) => {
+            return (
+                status::NOTE_ERROR,
+                serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+            );
+        }
+    };
+    if !request.body.is_empty() {
+        if !source.is_empty() && !source.ends_with('\n') {
+            source.push('\n');
+        }
+        if !source.is_empty() && !source.ends_with("\n\n") {
+            source.push('\n');
+        }
+        source.push_str(&request.body);
+        if !request.body.ends_with('\n') {
+            source.push('\n');
+        }
+    }
+    let path = if folder.is_empty() {
+        format!("{name}.md")
+    } else {
+        format!("{folder}/{name}.md")
+    };
+    (
+        status::OK,
+        serde_json::json!({"path": path, "source": source}).to_string(),
+    )
 }
 
 /// The presets a new vault can start from, with where each puts the
@@ -781,6 +886,102 @@ struct ResolveLink {
     target: String,
 }
 
+/// The request [`plan_move_links`] reads: the vault's notes (path and
+/// source before the move), the paths of its sheets, canvases, and bases,
+/// and the move itself.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanMoveLinks {
+    notes: Vec<NoteSource>,
+    #[serde(default)]
+    files: Vec<String>,
+    from: String,
+    to: String,
+}
+
+/// One note of a link plan request.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoteSource {
+    path: String,
+    source: String,
+}
+
+/// Plans the link edits a move of `from` to `to` needs, as
+/// `{"edits": [{"path", "start_byte", "end_byte", "removed", "inserted"}],
+/// "problems": [{"path", "start_byte", "end_byte", "reason"}]}`
+/// ([`pkm_retrieval::link_update::plan_link_updates`]), the same planner
+/// the desktop batch move uses. Edits refer to each note's path after the
+/// move.
+pub fn plan_move_links(request: &[u8]) -> (i32, String) {
+    match serde_json::from_slice::<PlanMoveLinks>(request) {
+        Ok(request) => {
+            let notes: Vec<(String, String)> = request
+                .notes
+                .into_iter()
+                .map(|note| (note.path, note.source))
+                .collect();
+            let plan = pkm_retrieval::link_update::plan_link_updates(
+                &notes,
+                &request.files,
+                &request.from,
+                &request.to,
+            );
+            (
+                status::OK,
+                serde_json::to_string(&plan)
+                    .unwrap_or_else(|_| "{\"edits\": [], \"problems\": []}".to_owned()),
+            )
+        }
+        Err(_) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
+/// The request [`plan_broken_links`] reads: the vault's notes (path and
+/// source before the deletion), the paths of its sheets, canvases, and
+/// bases, and the file being deleted.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanBrokenLinks {
+    notes: Vec<NoteSource>,
+    #[serde(default)]
+    files: Vec<String>,
+    deleted: String,
+}
+
+/// Plans the inbound links deleting `deleted` would break, as a JSON list
+/// of `{"path", "link", "target", "start_byte", "end_byte"}`
+/// ([`pkm_retrieval::link_update::plan_broken_links`]).
+pub fn plan_broken_links(request: &[u8]) -> (i32, String) {
+    match serde_json::from_slice::<PlanBrokenLinks>(request) {
+        Ok(request) => {
+            let notes: Vec<(String, String)> = request
+                .notes
+                .into_iter()
+                .map(|note| (note.path, note.source))
+                .collect();
+            let broken = pkm_retrieval::link_update::plan_broken_links(
+                &notes,
+                &request.files,
+                &[],
+                &[],
+                &request.deleted,
+            );
+            (
+                status::OK,
+                serde_json::to_string(&broken).unwrap_or_else(|_| "[]".to_owned()),
+            )
+        }
+        Err(_) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
 /// Resolves a wikilink: `{"path", "heading"?, "block"?}`, or `null` when no
 /// file matches ([`pkm_retrieval::links::resolve_wikilink`]).
 pub fn resolve_link(request: &[u8]) -> (i32, String) {
@@ -1012,14 +1213,34 @@ pub unsafe extern "C" fn pkm_apply_patches(
 /// Plans an editor transaction: the request is the JSON
 /// `{"steps": [...]}` and the answer `{"patches": [...]}` or
 /// `{"error": code}` ([`pkm_core::transaction::plan_transaction_json`]).
+fn utf8_pair<'a>(source: &'a [u8], request: &'a [u8]) -> Option<(&'a str, &'a str)> {
+    match (std::str::from_utf8(source), std::str::from_utf8(request)) {
+        (Ok(source), Ok(request)) => Some((source, request)),
+        _ => None,
+    }
+}
+
 pub fn plan_transaction(source: &[u8], request: &[u8]) -> (i32, String) {
-    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
-    else {
+    let Some((source, request)) = utf8_pair(source, request) else {
         return (status::INVALID_UTF8, String::new());
     };
     (
         status::OK,
         pkm_core::transaction::plan_transaction_json(source, request),
+    )
+}
+
+/// Plans a block-handle operation (move, transform, duplicate, delete) as
+/// `Step[]` for `plan_transaction`: the request is the JSON in
+/// [`pkm_core::blocks_edit::plan_block_json`] and the answer
+/// `{"steps": [...]}` or `{"error": code}`.
+pub fn plan_block(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Some((source, request)) = utf8_pair(source, request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (
+        status::OK,
+        pkm_core::blocks_edit::plan_block_json(source, request),
     )
 }
 
@@ -1038,6 +1259,29 @@ pub unsafe extern "C" fn pkm_plan_transaction(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         plan_transaction(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a block-handle operation (see [`plan_block`]). The result is the
+/// answer JSON.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_block(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        plan_block(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )
@@ -1163,6 +1407,19 @@ pub unsafe extern "C" fn pkm_reparse_bench(
             input(replacement_ptr, replacement_len),
         )
     };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Renders one vault template into a plain note (see [`plan_note`]). On
+/// success the result is `{"path", "source"}`; otherwise `{"code", "message"}`.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_note(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = plan_note(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
@@ -1522,6 +1779,8 @@ pub struct SearchRequest {
     notes: Vec<SearchNote>,
     query: String,
     #[serde(default)]
+    criteria: Option<SearchCriteria>,
+    #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
@@ -1544,9 +1803,17 @@ pub fn search(request: &[u8]) -> (i32, String) {
             revision: &note.revision,
         })
         .collect();
-    page_result(pkm_retrieval::search::search_notes(
+    let criteria = request.criteria.unwrap_or_default();
+    if criteria.validate().is_err() {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_search_criteria"}).to_string(),
+        );
+    }
+    page_result(pkm_retrieval::search::search_notes_criteria(
         &notes,
         &request.query,
+        &criteria,
         request.cursor.as_deref(),
         request.limit.unwrap_or(5),
     ))
@@ -1568,6 +1835,7 @@ fn page_result(result: Result<SearchPage, SearchError>) -> (i32, String) {
             serde_json::json!({"code": match error {
                 SearchError::InvalidCursor => "invalid_cursor",
                 SearchError::CursorExpired => "cursor_expired",
+                SearchError::InvalidCriteria => "invalid_search_criteria",
             }})
             .to_string(),
         ),
@@ -1592,6 +1860,8 @@ pub enum IndexNotes {
 #[serde(deny_unknown_fields)]
 pub struct IndexSearchRequest {
     query: String,
+    #[serde(default)]
+    criteria: Option<SearchCriteria>,
     #[serde(default)]
     cursor: Option<String>,
     #[serde(default)]
@@ -1651,9 +1921,17 @@ pub fn index_search(request: &[u8]) -> (i32, String) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
+    let criteria = request.criteria.unwrap_or_default();
+    if criteria.validate().is_err() {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code": "invalid_search_criteria"}).to_string(),
+        );
+    }
     INDEX.with(|index| {
-        page_result(index.borrow().search(
+        page_result(index.borrow().search_criteria(
             &request.query,
+            &criteria,
             request.cursor.as_deref(),
             request.limit.unwrap_or(5),
         ))
@@ -1932,6 +2210,32 @@ pub unsafe extern "C" fn pkm_drawing_new(
 pub unsafe extern "C" fn pkm_query_base(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = query_base(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans the link edits of a move; the input is the JSON request of
+/// [`plan_move_links`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_move_links(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = plan_move_links(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans the broken links of a delete; the input is the JSON request of
+/// [`plan_broken_links`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_broken_links(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = plan_broken_links(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
@@ -2423,6 +2727,52 @@ pub unsafe extern "C" fn pkm_detect_conventions(ptr: *const u8, len: usize) -> i
     code
 }
 
+/// The files a new vault starts with, as JSON `[{"path", "bytes"}]` with
+/// the bytes as UTF-8 text: the same plan `Vault::seed` writes on native
+/// hosts, for the injected `today` (`YYYY-MM-DD`). The web host writes each
+/// file through its store and nothing else; a non-empty store is refused by
+/// the host before it writes (the native check lives in `Vault::seed`).
+pub fn seed_plan(request: &[u8]) -> (i32, String) {
+    let request: serde_json::Value = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
+            );
+        }
+    };
+    let Some(today) = request.get("today").and_then(serde_json::Value::as_str) else {
+        return (
+            status::INVALID_REQUEST,
+            r#"{"code":"invalid_request","message":"today (YYYY-MM-DD) is required"}"#.to_owned(),
+        );
+    };
+    let files: Vec<serde_json::Value> = pkm_objects::seed::seed_plan(today)
+        .iter()
+        .map(|file| {
+            serde_json::json!({
+                "path": file.path,
+                "source": String::from_utf8_lossy(&file.bytes),
+            })
+        })
+        .collect();
+    (status::OK, serde_json::json!({"files": files}).to_string())
+}
+
+/// [`seed_plan`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_seed_plan(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = seed_plan(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// [`create_object`] over the WebAssembly ABI.
 ///
 /// # Safety
@@ -2496,6 +2846,28 @@ mod object_tests {
         assert_eq!(json(&(code, output))["code"], "invalid_json");
 
         let (code, _) = object_types(b"not json");
+        assert_eq!(code, status::INVALID_REQUEST);
+    }
+
+    #[test]
+    fn seed_plan_export_returns_the_native_plan_byte_for_byte() {
+        let request = br#"{"today": "2026-12-11"}"#;
+        let (code, output) = seed_plan(request);
+        assert_eq!(code, status::OK, "{output}");
+        let value = json(&(code, output));
+        let files = value["files"].as_array().unwrap();
+        let native = pkm_vault_fs::seed_plan("2026-12-11");
+        assert_eq!(files.len(), native.len());
+        for (planned, expected) in files.iter().zip(&native) {
+            assert_eq!(planned["path"], expected.path);
+            assert_eq!(
+                planned["source"].as_str().unwrap().as_bytes(),
+                expected.bytes.as_slice(),
+                "{}",
+                expected.path
+            );
+        }
+        let (code, _) = seed_plan(br#"{}"#);
         assert_eq!(code, status::INVALID_REQUEST);
     }
 
