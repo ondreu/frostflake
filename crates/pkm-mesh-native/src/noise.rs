@@ -156,6 +156,39 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    /// Regression (crypto review 2026-12-11, checklist 10): a peer that
+    /// has completed only the unauthenticated Noise handshake must not be
+    /// able to make the device buffer an unbounded message. The length
+    /// header is checked, and the grow loop stops at the cap instead of
+    /// accumulating chunks until `total`.
+    #[test]
+    fn an_oversized_announcement_is_refused_before_buffering() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_thread = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            NoiseConn::handshake(stream, false)
+        });
+        let mut client = NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
+        let mut server = server_thread.join().unwrap().unwrap();
+        // Announce MAX_MESSAGE + 1, with no body: recv must refuse at the
+        // header instead of looping for chunks that never arrive validly.
+        let header = (MAX_MESSAGE + 1).to_be_bytes();
+        let mut framed = header.to_vec();
+        framed.extend_from_slice(b"payload");
+        for chunk in framed.chunks(MAX_NOISE - TAG) {
+            client.send_chunk(chunk).unwrap();
+        }
+        let started = std::time::Instant::now();
+        let error = server.recv().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "recv must refuse promptly, took {:?}",
+            started.elapsed()
+        );
+    }
+
     #[test]
     fn handshake_and_session_work_when_an_accepted_stream_is_nonblocking() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

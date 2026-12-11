@@ -76,12 +76,19 @@ gates run one after another on a clean tree at that commit).
 | `scripts/web_checks.sh` (`NODE_OPTIONS=--max-old-space-size=4096`) | 2026-12-10, `3d10aff`: exit 0. `pkm_web.wasm` 493,377 Brotli bytes (cap 570,000). Web spike (OPFS and IndexedDB): Daily creates today's note once, previous / next / Today, typing saves, the outliner pages 26 days newest first, invalid settings and a missing template in words; Objects: Settings lists, adds and refuses types (file bytes unchanged), conflict and Reload, New object with exact note bytes and base created / unchanged / edited by hand, duplicate titles, the explorer's Objects list opens the base. Phone: dock Home, Inbox, Tasks, Daily, Agent with badges, Daily opens today, an object created from the floating button |
 | `scripts/desktop_checks.sh` | 2026-12-10, `3d10aff`: exit 0. Desktop window: Daily creates today's note on disk and nothing else, previous and Today, the outliner; Objects: a type saved through Settings (types.json bytes on disk), a bad key refused with the file unchanged, an object created with its note and base, a duplicate refused, the base opened from the explorer. On `2dbc629` it failed because the explorer mode an earlier run left in the app's storage hid the Files tree; the check now selects Files first |
 
+## Desktop image policy (`desktop_window.mjs` data: image step, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `desktop_window.mjs` data: image | 2026-12-11: red without the fix (`claude/gate-csp-red` `3bb1ba3`, desktop job: `'blocked' !== 3`), green with it (`ca19cc7`, all five jobs success) |
+
 ## Heavy-job disk floors (`scripts/tests/run_heavy_floor.sh`, merged `c086dee`)
 
 | Check | Latest result |
 | --- | --- |
 | `run_heavy_floor.sh` | 2026-12-10: red on the old script (4 cases), green after: marker, home floor, Data floor refuse with exit 75; clear case exit 0 |
 | GitHub CI branch gate | 2026-12-10, `c086dee`: all five jobs success |
+| NAS disk guard (Iris) | 2026-12-11 13:10 UTC: synthetic test of the idle-and-pushed rule red before the `pushed()` fix, green after; desktop probe with 8 s timeout and retry logs the desktop at once |
 
 ## Desktop tooling: pinned Playwright and rig wrapper (merged `352d8ab`, December 11)
 
@@ -1409,6 +1416,7 @@ title still gives `idempotency_key_reuse`.
 | Android plugin registration | `1eb7e35` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; emulator rerun pending |
 | UI slices 4 and 5 (Daily, Objects, phone dock) | `112f76c` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit |
 | Tiptap round 2, hidden-folder sync rule, New object defaults, nightly workflow | `1c2e981` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 210) |
+| Syntax tree phase B slice 5 (undo/redo, IME, cross-unit selections, end-to-end latency) | (slice commit) | `web_spike` `slice5*` scenarios byte-exact (undo grouping, refused undo over an outside change, synthetic composition with no intermediate save, cross-unit delete + undo); keystroke->rendered DOM p50 18.10 ms / p95 19.40 ms (n=30, 5,000-line note, includes one rAF) and Escape flush to stored bytes 6,887 ms under concurrent gate load on the Bazzite desktop (Playwright 1.65.2 Chromium) — the plan+reparse budgets (native p95 3.78 ms of 4, WASM 5.4 ms of 10, December 9) are unchanged; `history.test.ts` (11) and `crossUnitSteps` cases in `edit-map.test.ts` green |
 | Android kit save on the emulator | `887aba1` | Iris: kit file written (273 bytes), Synced shown, no panic in logcat |
 
 ## Mesh simultaneous-dial stall (December 10, 2026, branch `iris/mesh-wouldblock`)

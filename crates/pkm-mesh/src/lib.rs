@@ -46,7 +46,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 5;
+pub const MERGE_ALGORITHM: u16 = 6;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -136,14 +136,13 @@ impl Entry {
 
     /// Whether the author's device key signed this entry.
     pub fn verify(&self) -> bool {
-        use ed25519_dalek::Verifier;
         let Some(key) = MemberKey::from_hex(&self.author.device) else {
             return false;
         };
         let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&key.0) else {
             return false;
         };
-        key.verify(
+        key.verify_strict(
             &self.hash().0,
             &ed25519_dalek::Signature::from_bytes(&self.signature),
         )

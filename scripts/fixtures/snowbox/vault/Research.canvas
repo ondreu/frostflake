@@ -1,0 +1,32 @@
+{
+  "nodes": [
+    {
+      "id": "note1",
+      "type": "file",
+      "file": "Knowledge.md",
+      "x": 0,
+      "y": 0,
+      "width": 300,
+      "height": 180
+    },
+    {
+      "id": "note2",
+      "type": "text",
+      "text": "Review findings",
+      "x": 400,
+      "y": 0,
+      "width": 240,
+      "height": 160
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge1",
+      "fromNode": "note1",
+      "fromSide": "right",
+      "toNode": "note2",
+      "toSide": "left",
+      "label": "review"
+    }
+  ]
+}

@@ -370,6 +370,18 @@ try {
   await rm(join(vault, "Data"), { recursive: true });
   assert.deepEqual(await files(vault), original);
 
+  // Excalidraw shows a pasted picture from its `files` entry as a data: URL, so the
+  // desktop's policy (tauri.conf.json img-src) must allow data: images, as the web app does.
+  const dataImage = await window.call("POST", "/execute/async", {
+    script: `const done = arguments[arguments.length - 1];
+      const image = new Image();
+      image.onload = () => done(image.naturalWidth);
+      image.onerror = () => done("blocked");
+      image.src = "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"/>');`,
+    args: [],
+  });
+  assert.equal(dataImage, 3, "a data: image (an Excalidraw pasted picture) loads under the desktop policy");
+
   // HTML embeds and table full screen, under the desktop's own CSP (tauri.conf.json).
   // The synthetic note sits in its own folder, removed again below.
   const FRAMES = "Embeds/Frames.md";
@@ -448,6 +460,39 @@ try {
   const unitField = await window.css(".preview .ProseMirror");
   await window.type(unitField, " Then lunch.");
   await window.type(unitField, ESCAPE);
+  // Slice 5 latency: keystroke -> rendered in the desktop window, measured
+  // in-page (WebDriver transport excluded). WebKitGTK's /execute/sync does
+  // NOT await a returned Promise (it came back null there), so the loop
+  // runs synchronously in-page with no rAF wait: 30 insertText calls, each
+  // timed. One rAF costs a frame of render time the CPU loop cannot see;
+  // the web spike records the rAF-inclusive numbers, this step records the
+  // in-page dispatch cost. Percentiles are computed in-page; only the two
+  // numbers (and the sample count) cross the WebDriver boundary, as a
+  // string, so no returned shape can break the harness.
+  {
+    const statsText = await window.run(`
+      return (() => {
+        const out = [];
+        for (let i = 0; i < 30; i += 1) {
+          const t0 = performance.now();
+          document.execCommand("insertText", false, "x");
+          out.push(performance.now() - t0);
+        }
+        out.sort((a, b) => a - b);
+        return out[Math.floor(out.length * 0.5)].toFixed(2) + "," + out[Math.floor(out.length * 0.95)].toFixed(2) + "," + out.length;
+      })()`);
+    assert.equal(typeof statsText, "string", `desktop latency stats are a string (got ${JSON.stringify(statsText)})`);
+    const [p50Text, p95Text, nText] = statsText.split(",");
+    const p50 = Number.parseFloat(p50Text);
+    const p95 = Number.parseFloat(p95Text);
+    const n = Number.parseInt(nText, 10);
+    assert.ok(Number.isFinite(p50) && Number.isFinite(p95) && n === 30,
+      `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
+    console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
+    assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
+    await window.type(unitField, ESCAPE);
+    await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+  }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));

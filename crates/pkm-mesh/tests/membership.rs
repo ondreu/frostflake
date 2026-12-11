@@ -549,3 +549,50 @@ fn a_removed_device_cannot_remove_back_and_a_member_can_readd_it() {
         b"after the re-add\n".to_vec()
     );
 }
+
+/// Regression (crypto review 2026-12-11, checklist 9 / §7 item 9): a
+/// signature with a non-canonical `s` (the classic Ed25519 malleation,
+/// `s + L`) must not verify, so the same membership op cannot gain a
+/// second op id. Membership, entry and session verification use
+/// `verify_strict`, which also rejects weak/small-order keys that plain
+/// `verify` lets through.
+#[test]
+fn a_malleated_membership_signature_is_refused() {
+    let (_, mut devices) = vault(&["Desktop", "Phone"]);
+    let phone = devices[1].member_key();
+    devices[0].remove(phone).unwrap();
+    let mut ops = devices[0].roster.missing_for(&devices[1].roster.ids());
+    assert_eq!(ops.len(), 1);
+    // Malleate: s' = s + L (mod 2^256), R unchanged. The payload is the
+    // same, so a lenient verifier would accept it under a second op id.
+    let sig = &mut ops[0].signature;
+    let mut s_bytes = [0u8; 32];
+    s_bytes.copy_from_slice(&sig[32..]);
+    // L = 2^252 + 27742317777372353535851937790883648493, little-endian.
+    const L: [u8; 32] = [
+        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde,
+        0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x10,
+    ];
+    let mut carry = 0u16;
+    for i in 0..32 {
+        let sum = s_bytes[i] as u16 + L[i] as u16 + carry;
+        s_bytes[i] = sum as u8;
+        carry = sum >> 8;
+    }
+    sig[32..].copy_from_slice(&s_bytes);
+    // The malleated op must be refused by the receiving device.
+    let result = devices[1].roster.receive(&ops);
+    assert!(
+        matches!(result, Err(RosterError::BadSignature)),
+        "malleated op must be refused, got {result:?}"
+    );
+    // The honest op (the sender roster still holds it unmutated) is
+    // accepted by the same receiver.
+    let honest = devices[0].roster.missing_for(&devices[1].roster.ids());
+    assert_eq!(
+        devices[1].roster.receive(&honest),
+        Ok(1),
+        "honest op must still be accepted"
+    );
+}

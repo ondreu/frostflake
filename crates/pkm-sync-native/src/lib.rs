@@ -332,7 +332,16 @@ impl FileStateStore {
     }
 
     pub fn save_rotation(&self, bytes: &[u8]) -> Result<(), SyncError> {
-        write_durably(&self.root, "rotation.json", bytes).map_err(state_error)
+        write_durably(&self.root, "rotation.json", bytes).map_err(state_error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(
+                self.root.join("rotation.json"),
+                fs::Permissions::from_mode(0o600),
+            );
+        }
+        Ok(())
     }
 
     pub fn rotation_pending(&self) -> bool {

@@ -9,6 +9,7 @@ pub mod ast;
 mod eval;
 pub mod number;
 pub mod parser;
+pub mod rewrite;
 pub mod value;
 
 pub use number::NumberFormat;

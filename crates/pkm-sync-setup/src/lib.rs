@@ -385,13 +385,60 @@ fn clean_base(input: &str) -> Result<String, SetupError> {
     {
         return Err(SetupError::InvalidAddress);
     }
-    Ok(
-        if input.starts_with("http://") || input.starts_with("https://") {
-            input.to_owned()
-        } else {
-            format!("http://{input}")
-        },
-    )
+    let with_scheme = if input.starts_with("http://") || input.starts_with("https://") {
+        input.to_owned()
+    } else {
+        format!("http://{input}")
+    };
+    if !is_secure_base(&with_scheme) {
+        return Err(SetupError::InvalidAddress);
+    }
+    Ok(with_scheme)
+}
+
+/// Plain HTTP carries the bearer token and the setup code in the clear, so
+/// it is accepted only for loopback hosts. Everything else needs HTTPS.
+fn is_secure_base(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(host) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let host = host.split('/').next().unwrap_or("");
+    // Strip port and userinfo; keep bracketed IPv6 whole.
+    let host = if let Some(rest) = host.rsplit('@').next() {
+        rest
+    } else {
+        host
+    };
+    let host = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .unwrap_or(host)
+            .trim_start_matches('[')
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "::1" || is_ipv4_loopback(host)
+}
+
+/// Whether `host` is a numeric IPv4 loopback address (127.0.0.0/8) --
+/// a hostname that merely starts with "127." is not loopback.
+fn is_ipv4_loopback(host: &str) -> bool {
+    let mut parts = host.split('.');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if first != "127" {
+        return false;
+    }
+    parts.all(|part| {
+        !part.is_empty()
+            && part.len() <= 3
+            && part.bytes().all(|byte| byte.is_ascii_digit())
+            && part.parse::<u16>().is_ok_and(|value| value <= 255)
+    }) && host.matches('.').count() == 3
 }
 
 fn split_address(input: &str) -> Result<(String, Option<String>), SetupError> {
@@ -1255,7 +1302,7 @@ mod tests {
         let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
 
         let mut claim =
-            SetupState::claim("http://server", "setup-code", "Desk", key, None).unwrap();
+            SetupState::claim("https://server", "setup-code", "Desk", key, None).unwrap();
         assert_eq!(claim.build_request().unwrap().path, "/v1/setup");
         let claimed = claim.handle_response(200, &[], br#"{"vault_id":"11111111111111111111111111111111","device_id":"22222222222222222222222222222222","token":"claim-token"}"#);
         assert!(
@@ -1264,7 +1311,7 @@ mod tests {
         );
 
         let mut join = SetupState::join_with_rng(
-            "http://server/v1/pairing/slot-a",
+            "https://server/v1/pairing/slot-a",
             "123456",
             "Phone",
             &mut FixedRng(1),
@@ -1302,7 +1349,7 @@ mod tests {
         }
 
         let mut add = SetupState::add(
-            "http://server",
+            "https://server",
             vault,
             "member-token",
             key,
@@ -1313,7 +1360,7 @@ mod tests {
         let next = add.handle_response(
             200,
             &[],
-            br#"{"slot":"slot-b","join_url":"http://server/v1/pairing/slot-b","expires_at":1}"#,
+            br#"{"slot":"slot-b","join_url":"https://server/v1/pairing/slot-b","expires_at":1}"#,
         );
         assert!(matches!(next, Next::Wait { .. }), "{next:?}");
         let code = add.offer().unwrap().code;
@@ -1373,7 +1420,7 @@ mod tests {
         );
 
         let mut remove = SetupState::remove(
-            "http://server",
+            "https://server",
             vault,
             "member-token",
             "33333333333333333333333333333333".parse().unwrap(),
@@ -1391,7 +1438,7 @@ mod tests {
     fn host_at_approval(confirm: &str) -> (SetupState, Pake) {
         let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
         let mut add = SetupState::add(
-            "http://server",
+            "https://server",
             vault,
             "member-token",
             [7; 32],
@@ -1402,7 +1449,7 @@ mod tests {
         add.handle_response(
             200,
             &[],
-            br#"{"slot":"slot-s","join_url":"http://server/v1/pairing/slot-s","expires_at":0}"#,
+            br#"{"slot":"slot-s","join_url":"https://server/v1/pairing/slot-s","expires_at":0}"#,
         );
         let code = add.offer().unwrap().code;
         let (joiner, start) = PakeJoiner::start(&code, binding("slot-s"));
@@ -1492,7 +1539,7 @@ mod tests {
     fn offer_expiry_and_cancellation_are_visible() {
         let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
         let mut host = SetupState::add(
-            "http://server",
+            "https://server",
             vault,
             "member-token",
             [7; 32],
@@ -1503,12 +1550,12 @@ mod tests {
         let next = host.handle_response(
             200,
             &[],
-            br#"{"slot":"slot-c","join_url":"http://server/v1/pairing/slot-c","expires_at":160}"#,
+            br#"{"slot":"slot-c","join_url":"https://server/v1/pairing/slot-c","expires_at":160}"#,
         );
         assert!(matches!(next, Next::Wait { .. }));
         let offer = host.offer().unwrap();
         assert_eq!(offer.slot, "slot-c");
-        assert_eq!(offer.join_url, "http://server/v1/pairing/slot-c");
+        assert_eq!(offer.join_url, "https://server/v1/pairing/slot-c");
         assert_eq!(offer.expires_at, 160);
         assert_eq!(
             host.status(),
@@ -1532,7 +1579,7 @@ mod tests {
         ));
 
         let mut cancelled = SetupState::add(
-            "http://server",
+            "https://server",
             vault,
             "member-token",
             [7; 32],
@@ -1543,7 +1590,7 @@ mod tests {
         let next = cancelled.handle_response(
             200,
             &[],
-            br#"{"slot":"slot-d","join_url":"http://server/v1/pairing/slot-d","expires_at":0}"#,
+            br#"{"slot":"slot-d","join_url":"https://server/v1/pairing/slot-d","expires_at":0}"#,
         );
         assert!(matches!(next, Next::Wait { .. }));
         cancelled.cancel().unwrap();
@@ -1573,5 +1620,65 @@ mod tests {
         let request = remove.build_request().unwrap();
         assert!(format!("{request:?}").contains("[redacted]"));
         assert!(!format!("{request:?}").contains("marker-token"));
+    }
+
+    /// Regression (crypto review 2026-12-11): setup carries setup codes,
+    /// pairing codes and bearer tokens, so plain HTTP off loopback is
+    /// refused by every constructor; HTTPS and loopback HTTP still work.
+    #[test]
+    fn plain_http_off_loopback_is_refused_in_setup() {
+        use pkm_sync::VaultId;
+        let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
+        for host in ["http://sync.example.com", "sync.example.com:8080"] {
+            assert!(
+                matches!(
+                    SetupState::claim(host, "code", "Desk", [7; 32], None),
+                    Err(SetupError::InvalidAddress)
+                ),
+                "claim {host}"
+            );
+            assert!(
+                matches!(
+                    SetupState::join(host, "123456", "Phone"),
+                    Err(SetupError::InvalidAddress)
+                ),
+                "join {host}"
+            );
+            assert!(
+                matches!(
+                    SetupState::add(host, vault, "tok", [7; 32], 0, &mut FixedRng(1)),
+                    Err(SetupError::InvalidAddress)
+                ),
+                "add {host}"
+            );
+            assert!(
+                matches!(
+                    SetupState::devices(host, vault, "tok"),
+                    Err(SetupError::InvalidAddress)
+                ),
+                "devices {host}"
+            );
+            assert!(
+                matches!(
+                    SetupState::remove(
+                        host,
+                        vault,
+                        "tok",
+                        "22222222222222222222222222222222".parse().unwrap()
+                    ),
+                    Err(SetupError::InvalidAddress)
+                ),
+                "remove {host}"
+            );
+        }
+        // The pairing offer's join URL comes from the server, not the
+        // user, so it is not re-validated here; the constructors above
+        // are the gate for typed addresses and links.
+        assert!(
+            SetupState::claim("https://sync.example.com", "code", "Desk", [7; 32], None).is_ok()
+        );
+        assert!(SetupState::claim("http://127.0.0.1:9", "code", "Desk", [7; 32], None).is_ok());
+        assert!(SetupState::claim("http://localhost:9", "code", "Desk", [7; 32], None).is_ok());
+        assert!(SetupState::join("http://[::1]:9", "123456", "Phone").is_ok());
     }
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, byteAt, cellStep, changes, continuation,
-  deleteBytes, enterStep, fenceBody, insertByte, joinNextSteps, joinSteps, markKey, matchPending, matchSavedPending, planUnit, rebaseMap,
+  crossUnitSteps, deleteBytes, enterStep, fenceBody, insertByte, joinNextSteps, joinSteps, markKey, matchPending, matchSavedPending, planUnit, rebaseMap,
   shiftMap, tableStep, utf16At, type CharMap, type Step,
 } from "../src/edit-map.ts";
 
@@ -874,4 +874,71 @@ test("tableStep adds a row after a last line without a line ending, without addi
   const step = tableStep(bytesOf(source), table, { kind: "addRow" });
   assert.ok(step);
   assert.equal(applyStep(source, step, "\r\n"), "| a |\r\n|---|\r\n| b |\r\n|   |");
+});
+
+test("crossUnitSteps deletes a selection spanning two paragraphs as one edit", () => {
+  const source = "Alpha\r\n\r\nBeta\r\n";
+  const units = [
+    unit({ kind: "paragraph", hash: "p1", start: 0, end: 7, content_start: 0, content_end: 5 }),
+    unit({ kind: "blank", hash: "b", start: 7, end: 9, content_start: 7, content_end: 7 }),
+    unit({ kind: "paragraph", hash: "p2", start: 9, end: 15, content_start: 9, content_end: 13 }),
+  ];
+  units[0].inline = [{ t: "text", text: "Alpha", start: 0, end: 5 }];
+  units[2].inline = [{ t: "text", text: "Beta", start: 9, end: 13 }];
+  const bytes = bytesOf(source);
+  const maps = [buildUnit(bytes, units[0]).map, buildUnit(bytes, units[2]).map];
+  // From "lpha" in Alpha (visible offset 1) to "Be" in Beta (visible offset 2).
+  const steps = crossUnitSteps(bytes, units, maps, 0, 1, 2, 2, "", isText);
+  assert.ok(steps);
+  assert.equal(applySteps(source, steps, "\r\n"), "Ata\r\n");
+});
+
+test("crossUnitSteps replaces a selection spanning three units with typed text", () => {
+  const source = "One\n\nTwo\n\nThree\n";
+  const units = [
+    unit({ kind: "paragraph", hash: "p1", start: 0, end: 4, content_start: 0, content_end: 3 }),
+    unit({ kind: "blank", hash: "b1", start: 4, end: 5, content_start: 4, content_end: 4 }),
+    unit({ kind: "paragraph", hash: "p2", start: 5, end: 9, content_start: 5, content_end: 8 }),
+    unit({ kind: "blank", hash: "b2", start: 9, end: 10, content_start: 9, content_end: 9 }),
+    unit({ kind: "paragraph", hash: "p3", start: 10, end: 16, content_start: 10, content_end: 15 }),
+  ];
+  units[0].inline = [{ t: "text", text: "One", start: 0, end: 3 }];
+  units[4].inline = [{ t: "text", text: "Three", start: 10, end: 15 }];
+  const bytes = bytesOf(source);
+  const maps = [buildUnit(bytes, units[0]).map, buildUnit(bytes, units[4]).map];
+  const steps = crossUnitSteps(bytes, units, maps, 0, 1, 4, 3, " X ", isText);
+  assert.ok(steps);
+  assert.equal(applySteps(source, steps, "\n"), "O X ee\n");
+});
+
+test("crossUnitSteps refuses a selection touching a table or a fence", () => {
+  const source = "A\n\n| a |\n|---|\n| b |\n\nB\n";
+  const table = unit({ kind: "table", hash: "t", start: 3, end: 19, content_start: 3, content_end: 18 });
+  const units = [
+    unit({ kind: "paragraph", hash: "p1", start: 0, end: 2, content_start: 0, content_end: 1 }),
+    unit({ kind: "blank", hash: "b1", start: 2, end: 3, content_start: 2, content_end: 2 }),
+    table,
+    unit({ kind: "blank", hash: "b2", start: 19, end: 20, content_start: 19, content_end: 19 }),
+    unit({ kind: "paragraph", hash: "p2", start: 20, end: 22, content_start: 20, content_end: 21 }),
+  ];
+  units[0].inline = [{ t: "text", text: "A", start: 0, end: 1 }];
+  units[4].inline = [{ t: "text", text: "B", start: 20, end: 21 }];
+  const bytes = bytesOf(source);
+  const maps = [buildUnit(bytes, units[0]).map, buildUnit(bytes, units[4]).map];
+  assert.equal(crossUnitSteps(bytes, units, maps, 0, 0, 4, 1, "", isText), null);
+});
+
+test("crossUnitSteps refuses endpoints outside their units", () => {
+  const source = "Alpha\n\nBeta\n";
+  const units = [
+    unit({ kind: "paragraph", hash: "p1", start: 0, end: 6, content_start: 0, content_end: 5 }),
+    unit({ kind: "blank", hash: "b", start: 6, end: 7, content_start: 6, content_end: 6 }),
+    unit({ kind: "paragraph", hash: "p2", start: 7, end: 12, content_start: 7, content_end: 11 }),
+  ];
+  units[0].inline = [{ t: "text", text: "Alpha", start: 0, end: 5 }];
+  units[2].inline = [{ t: "text", text: "Beta", start: 7, end: 11 }];
+  const bytes = bytesOf(source);
+  const maps = [buildUnit(bytes, units[0]).map, buildUnit(bytes, units[2]).map];
+  assert.equal(crossUnitSteps(bytes, units, maps, 0, 99, 2, 1, "", isText), null);
+  assert.equal(crossUnitSteps(bytes, units, maps, 0, 1, 2, 99, "", isText), null);
 });
