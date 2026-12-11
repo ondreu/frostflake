@@ -4103,6 +4103,8 @@ dependencies = [
  "pkm-profile",
  "pkm-retrieval",
  "pkm-sync",
+ "pkm-template",
+ "proptest",
  "rustix",
  "schemars",
  "serde",
