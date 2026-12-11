@@ -1,5 +1,6 @@
 #![allow(dead_code)]
-#![allow(clippy::collapsible_if, clippy::collapsible_match, clippy::redundant_closure, clippy::question_mark, clippy::manual_strip, clippy::unnecessary_unwrap, clippy::match_like_matches_macro, clippy::if_same_then_else, clippy::indexing_slicing, clippy::self_assignment)]`n#![allow(unused_variables)]
+#![allow(clippy::collapsible_if, clippy::collapsible_match, clippy::redundant_closure, clippy::question_mark, clippy::manual_strip, clippy::unnecessary_unwrap, clippy::match_like_matches_macro, clippy::if_same_then_else, clippy::indexing_slicing, clippy::self_assignment)]
+#![allow(unused_variables)]
 
 //! A lossless model of one Mermaid fence body.
 //!
