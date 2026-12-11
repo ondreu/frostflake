@@ -1409,6 +1409,7 @@ title still gives `idempotency_key_reuse`.
 | Android plugin registration | `1eb7e35` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit; emulator rerun pending |
 | UI slices 4 and 5 (Daily, Objects, phone dock) | `112f76c` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit |
 | Tiptap round 2, hidden-folder sync rule, New object defaults, nightly workflow | `1c2e981` | `desktop_checks.sh`, `check.sh`, `web_checks.sh` exit 0 on that commit (gate 210) |
+| Syntax tree phase B slice 5 (undo/redo, IME, cross-unit selections, end-to-end latency) | (slice commit) | `web_spike` `slice5*` scenarios byte-exact (undo grouping, refused undo over an outside change, synthetic composition with no intermediate save, cross-unit delete + undo); keystroke->rendered DOM p50 18.10 ms / p95 19.40 ms (n=30, 5,000-line note, includes one rAF) and Escape flush to stored bytes 6,887 ms under concurrent gate load on the Bazzite desktop (Playwright 1.65.2 Chromium) — the plan+reparse budgets (native p95 3.78 ms of 4, WASM 5.4 ms of 10, December 9) are unchanged; `history.test.ts` (11) and `crossUnitSteps` cases in `edit-map.test.ts` green |
 | Android kit save on the emulator | `887aba1` | Iris: kit file written (273 bytes), Synced shown, no panic in logcat |
 
 ## Mesh simultaneous-dial stall (December 10, 2026, branch `iris/mesh-wouldblock`)

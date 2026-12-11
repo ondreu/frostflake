@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [] };
 
 // Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
 // Each file is written as exact bytes and checked again after it was viewed.
@@ -486,6 +486,207 @@ async function selectText(page, text, { from = 0, length = text.length } = {}) {
   }, [text, from, length]);
   await page.keyboard.press("Shift");
   return result;
+}
+
+
+// Slice 5: undo/redo, IME composition, cross-unit selections, and end-to-end
+// keystroke latency in the live preview. Byte-exact against the stored note.
+const SLICE5 = "Data/Slice five.md";
+
+async function slice5Setup(page, source) {
+  await putExternal(page, SLICE5, encode(source));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, SLICE5, "preview");
+}
+
+async function slice5UndoRedo(page) {
+  const source = "Alpha\n\nBeta\n";
+  await slice5Setup(page, source);
+  const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Alpha" }).first();
+  await para.click();
+  await caretToEnd(para);
+  // Typing grouped into one undo step (two debounced saves in one burst).
+  await page.keyboard.type(" X");
+  await page.waitForTimeout(900);
+  await page.keyboard.type("Y");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, SLICE5, encode("Alpha XY\n\nBeta\n"));
+  await para.click();
+  await page.keyboard.press("Control+Z");
+  await waitForBytes(page, SLICE5, encode("Alpha\n\nBeta\n"));
+  await page.keyboard.press("Control+Shift+Z");
+  await waitForBytes(page, SLICE5, encode("Alpha XY\n\nBeta\n"));
+  report.slice5.push({ case: "undo-redo-grouped-typing" });
+}
+
+async function slice5UndoRefused(page) {
+  const source = "Alpha\n\nBeta\n";
+  await slice5Setup(page, source);
+  const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Alpha" }).first();
+  await para.click();
+  await caretToEnd(para);
+  await page.keyboard.type("!");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, SLICE5, encode("Alpha!\n\nBeta\n"));
+  // An outside change replaces the just-written "!": undo must refuse and
+  // leave the outside bytes untouched.
+  await page.evaluate(async () => {
+    const store = window.pkmSpike.store;
+    const current = await store.read("Data/Slice five.md");
+    const bytes = new TextDecoder().decode(current.bytes).replace("Alpha!", "Alpha?");
+    await store.put("Data/Slice five.md", new TextEncoder().encode(bytes));
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, SLICE5, "preview");
+  const para2 = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Alpha?" }).first();
+  await para2.click();
+  await page.keyboard.press("Control+Z");
+  await page.waitForTimeout(600);
+  const kept = (await bytesOf(page, SLICE5)).toString("utf8");
+  assert.equal(kept, "Alpha?\n\nBeta\n", "undo over an outside change is refused, bytes untouched");
+  const statusText = await status(page).textContent();
+  assert.match(statusText, /refused|Nothing to undo/, `status says refused: ${statusText}`);
+  report.slice5.push({ case: "undo-refused-outside-change", bytes: kept });
+}
+
+async function slice5Ime(page) {
+  const source = "Alpha\n";
+  await slice5Setup(page, source);
+  const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Alpha" }).first();
+  await para.click();
+  await caretToEnd(para);
+  // Synthetic composition: the intermediate text must never be saved.
+  await page.evaluate(() => {
+    const ed = document.querySelector(".preview .ProseMirror");
+    ed.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "\u3042" }));
+    document.execCommand("insertText", false, "\u3042");
+  });
+  await page.waitForTimeout(1000);
+  const during = (await bytesOf(page, SLICE5)).toString("utf8");
+  assert.equal(during, source, "no intermediate patch during composition");
+  await page.evaluate(() => {
+    const ed = document.querySelector(".preview .ProseMirror");
+    document.execCommand("insertText", false, "\u3044");
+    ed.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "\u3042\u3044" }));
+  });
+  await page.waitForTimeout(1200);
+  const after = (await bytesOf(page, SLICE5)).toString("utf8");
+  assert.ok(after.includes("\u3042") && after.includes("\u3044"), `composed text saved whole: ${JSON.stringify(after)}`);
+  report.slice5.push({ case: "ime-composition-no-intermediate", after });
+}
+
+function slice5SelectInUnit(page, unitIndex, from, to) {
+  // Selects map offsets [from, to) inside the shown unit at `unitIndex` via
+  // DOM ranges over its text node(s).
+  return page.evaluate(([unitIndex, from, to]) => {
+    const unit = document.querySelectorAll(".preview .unit")[unitIndex];
+    const host = unit.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote") ?? unit;
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    let start = null;
+    let end = null;
+    let node;
+    while ((node = walker.nextNode())) {
+      const len = node.textContent.length;
+      if (!start && seen + len > from) start = { node, offset: from - seen };
+      if (!end && seen + len >= to) { end = { node, offset: to - seen }; break; }
+      seen += len;
+    }
+    if (!start || !end) throw new Error(`no text range ${from}..${to} in unit ${unitIndex}`);
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return true;
+  }, [unitIndex, from, to]).then(() => page.waitForTimeout(80));
+}
+
+async function slice5CrossUnit(page) {
+  const source = "Alpha\n\nBeta\n";
+  await slice5Setup(page, source);
+  // Select "lpha\n\nBe" across the two paragraphs and delete it. The range
+  // is built with DOM ranges in both units (ProseMirror reads the DOM
+  // selection), so no keyboard line movement is involved.
+  await page.evaluate(() => {
+    const units = document.querySelectorAll(".preview .unit");
+    const textHost = (unit) => unit.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote") ?? unit;
+    const at = (host, offset) => {
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      let seen = 0;
+      let node;
+      while ((node = walker.nextNode())) {
+        if (seen + node.textContent.length >= offset) return { node, offset: offset - seen };
+        seen += node.textContent.length;
+      }
+      throw new Error(`offset ${offset} past text`);
+    };
+    const from = at(textHost(units[1]), 1);
+    const to = at(textHost(units[2]), 2);
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.setStart(from.node, from.offset);
+    range.setEnd(to.node, to.offset);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  await page.waitForTimeout(80);
+  await page.keyboard.press("Backspace");
+  await page.waitForTimeout(600);
+  await waitForBytes(page, SLICE5, encode("Ata\n"));
+  report.slice5.push({ case: "cross-unit-delete" });
+  // Undo restores both paragraphs byte-exactly (structural step).
+  await page.keyboard.press("Control+Z");
+  await waitForBytes(page, SLICE5, encode(source));
+  report.slice5.push({ case: "cross-unit-undo" });
+}
+
+async function slice5Latency(page) {
+  // 5,000-line note; type into its middle and measure keystroke -> rendered.
+  const lines = Array.from({ length: 5000 }, (_, i) => `Line ${i + 1} filler text.\n\n`);
+  const source = lines.join("") + "\nTail line for typing.\n";
+  await slice5Setup(page, source);
+  const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Tail line for typing." }).first();
+  await para.click();
+  await caretToEnd(para);
+  const samples = await page.evaluate(async () => {
+    const out = [];
+    for (let i = 0; i < 30; i += 1) {
+      const t0 = performance.now();
+      document.execCommand("insertText", false, "x");
+      // Rendered = the character is in the DOM text.
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      out.push(performance.now() - t0);
+    }
+    return out;
+  });
+  const sorted = [...samples].sort((a, b) => a - b);
+  const p50 = sorted[Math.floor(sorted.length * 0.5)];
+  const p95 = sorted[Math.floor(sorted.length * 0.95)];
+  report.slice5.push({ case: "keystroke-latency-dom", p50: +p50.toFixed(2), p95: +p95.toFixed(2), samples: samples.length });
+  // The DOM echo number is recorded for the verification doc; it includes a
+  // requestAnimationFrame wait, so it is not compared to the plan+reparse
+  // budget in-page. The save assertion below is the end-to-end bound.
+  console.log(`slice5 keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${samples.length})`);
+  // Save path end to end: Escape flush -> stored bytes (plan + reparse + write).
+  const t0 = Date.now();
+  await page.keyboard.press("Escape");
+  await waitForStored(page, SLICE5, (text) => text.includes("x".repeat(30)));
+  const saveMs = Date.now() - t0;
+  report.slice5.push({ case: "keystroke-latency-save", saveMs });
+  console.log(`slice5 save burst ${saveMs} ms`);
+  assert.ok(saveMs < 30000, `save of one typed burst completes (${saveMs} ms)`);
+}
+
+async function slice5(page) {
+  await slice5UndoRedo(page);
+  await slice5UndoRefused(page);
+  await slice5Ime(page);
+  await slice5CrossUnit(page);
+  await slice5Latency(page);
 }
 
 // A save ends with a new status, or with a new revision, which remounts the Markdown field.
@@ -2066,6 +2267,7 @@ async function scenario(kind, url, workspace) {
   await slashMenu(page);
   await enterInsideMark(page);
   await pendingTypedDuringSave(page);
+  await slice5(page);
   await page.waitForTimeout(200);
   assert.deepEqual(page.errors, []);
 

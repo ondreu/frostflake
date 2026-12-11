@@ -1296,6 +1296,53 @@ a link keeps its href in both halves; Enter in a quote continues the same quote 
 removing a table column next to an empty cell leaves one extra space; the
 keystroke latency end to end is not measured yet.
 
+### Slice 5 record (December 11, 2026)
+
+Built in `packages/ui/src/history.ts` (pure, 10 node tests), `edit-map.ts`
+(`crossUnitSteps`, 4 tests) and `rich-editor.tsx`:
+
+- **Undo/redo.** Every saved edit — the debounced typing save, structural
+  commits (join, task toggle, table cell/structure, cross-unit edits) and
+  property writes — records its byte patches and their inverse against the
+  note text before and after. Ctrl+Z undoes, Ctrl+Shift+Z / Ctrl+Y redo:
+  the open edits are flushed first (so just-typed text becomes one step),
+  then the inverse (or forward) patches go through one atomic `editNote`
+  against the current revision. Consecutive insert-only typing saves at
+  one edge within 1.5 s merge into one step; any other save is its own
+  step. **Outside change: refuse, never overwrite.** Before applying, the
+  editor checks that the bytes the patches would replace still hold what
+  the step wrote (undo) or removed (redo); when an outside change altered
+  them the undo/redo is refused with a status message and the step stays
+  on the stack. An outside change after every patch leaves the positions
+  valid and the undo applies, keeping that change. A new edit clears the
+  redo stack; switching notes clears both stacks. Undo steps span units:
+  a cross-unit delete undoes to the exact earlier bytes.
+- **IME/composition.** `compositionstart`/`compositionend` (and
+  `view.composing`) gate every save path — the debounced save, Escape,
+  blur and immediate flushes all defer while a composition is open, and
+  highlight painting pauses too. The composition's final text is saved
+  once it ends; no intermediate patch is planned or written. The web
+  spike drives synthetic composition events and asserts the stored bytes
+  are unchanged mid-composition and whole after it.
+- **Cross-unit selections.** Typing, paste and Backspace/Delete over a
+  selection spanning two or more text units flush the open edits, then
+  `crossUnitSteps` plans one step per unit against the saved base: the
+  head keeps its prefix and takes the replacement at the junction (its
+  trailing line break goes), every unit between — blanks included — is
+  deleted whole, and the tail loses its prefix and its selected head, so
+  its remainder joins the head. One `planTransaction`, one `editNote`,
+  byte-exact (spike: deleting `Alpha`..`Be` leaves `Ata`). A selection
+  touching a table, fence, code unit, atom or pending node refuses with
+  a message and writes nothing. Cut remains clipboard-only (the guard
+  still rejects its transaction); drag and drop stays off.
+
+End-to-end latency (targets: p95 <= 4 ms native, <= 10 ms Chromium WASM,
+for plan+reparse; the editor saves debounced, so keystroke echo is local
+and the save path carries plan+reparse+write): the web spike measures
+keystroke->rendered DOM on a 5,000-line note plus the Escape flush to
+stored bytes; the desktop window check measures keystroke->rendered
+in-page. Numbers recorded in `docs/verification.md`.
+
 Bundle (`vite build`, apps/web): the editor is its own lazy chunk,
 `rich-editor-*.js`, 408.69 kB (132.44 kB gzip), loaded when a note first opens in Preview. The shared UI chunk went from 426.46 kB
 (136.21 kB gzip) to 349.46 kB (110.03 kB gzip), because the preview renderers moved into

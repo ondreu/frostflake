@@ -14,10 +14,11 @@ import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
 import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
-  ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, enterBreak, fenceBody,
+  ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
+import { UndoStack } from "./history";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
 import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
@@ -41,13 +42,21 @@ type Entry = {
   after?: Unit | null;
 };
 
+/** A cross-unit replacement to resolve against the base after its flush (slice 5). */
+type CrossSpec = {
+  headHash: string; headStart: number; headPrefix: string;
+  tailHash: string; tailStart: number; tailSuffix: string;
+  headIndex: number; tailIndex: number;
+  from: number; to: number; text: string;
+};
+
 /** A node whose text the editor changed and the note has not yet got. */
 type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[] };
 
 /** The note the entries describe: the editor's base. */
 type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
 
-type SaveOptions = { restore?: { entry: Entry; position: number } };
+type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean };
 type SyncOptions = { restoreByte?: number; discard?: Set<Entry> };
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
@@ -484,6 +493,10 @@ class NoteController {
   private timer: number | undefined;
   private generation = 0;
   private rejectedNotice = false;
+  /** Undo/redo of saved edits (slice 5); see history.ts. Forgetten on a note switch. */
+  readonly history = new UndoStack();
+  /** True while an IME composition is open; no save runs until it ends. */
+  composing = false;
 
   constructor(env: Env) {
     this.env = env;
@@ -495,6 +508,12 @@ class NoteController {
         handlePaste: (view, event) => this.paste(view, event),
         handleDrop: () => true,
         handleDOMEvents: {
+          compositionstart: () => { this.composing = true; return false; },
+          compositionend: () => {
+            this.composing = false;
+            this.scheduleSave();
+            return false;
+          },
           pointerdown: () => { this.rejectedNotice = false; return false; },
           keyup: () => { this.rejectedNotice = false; return false; },
           click: (_view, event) => {
@@ -513,7 +532,7 @@ class NoteController {
       onUpdate: ({ transaction }) => {
         if (!transaction.getMeta("frostflake")) {
           this.scheduleSave();
-          this.paintHighlight();
+          if (!this.editor.view.composing) this.paintHighlight();
         }
         this.updateMenu();
       },
@@ -523,7 +542,7 @@ class NoteController {
         // before its click handler picks the item.
         const next = event.relatedTarget;
         if (!(next instanceof Element) || !next.closest(".slash-menu")) this.closeMenu();
-        void this.flush();
+        void this.flush({ group: true });
       },
     });
   }
@@ -602,7 +621,6 @@ class NoteController {
       name: "frostflakeKeys",
       priority: 1000,
       addKeyboardShortcuts() {
-        // Slice 5: undo and redo, and IME composition, hook in here.
         return {
           Enter: () => (ctl.menu ? ctl.chooseFromMenu() : ctl.enter()),
           Backspace: () => (ctl.menu?.kind === "languages" ? ctl.removeLanguageChar() : ctl.backspace()),
@@ -610,6 +628,11 @@ class NoteController {
           ArrowDown: () => ctl.moveMenu(1),
           Delete: () => ctl.deleteForward(),
           Escape: () => (ctl.menu ? ctl.closeMenu() : ctl.escape()),
+          "Mod-z": () => ctl.undo(),
+          "Ctrl-z": () => ctl.undo(),
+          "Ctrl-Shift-z": () => ctl.redo(),
+          "Mod-Shift-z": () => ctl.redo(),
+          "Mod-y": () => ctl.redo(),
         };
       },
     });
@@ -642,13 +665,51 @@ class NoteController {
   private guard(): Plugin {
     return new Plugin({
       props: {
+        handleDOMEvents: {
+          // Slice 5: a cross-unit delete/typing arrives as a beforeinput the
+          // guard transaction would reject; route range replacements (and
+          // plain deletes of a non-empty range) through the one atomic
+          // cross-unit edit instead. Caret-only inputs pass through.
+          beforeinput: (view, event) => {
+            const input = event as InputEvent;
+            if (!this.editor.isEditable) return false;
+            const cross = this.crossRange(view.state.selection);
+            if (!cross) return false;
+            if (input.inputType === "deleteContentBackward" || input.inputType === "deleteContentForward") {
+              event.preventDefault();
+              this.replaceCrossUnit(cross, "");
+              return true;
+            }
+            if (input.inputType === "insertText" && input.data) {
+              event.preventDefault();
+              this.replaceCrossUnit(cross, input.data);
+              return true;
+            }
+            if (input.inputType === "insertFromPaste") {
+              event.preventDefault();
+              const text = (input as InputEvent & { dataTransfer?: DataTransfer | null }).dataTransfer?.getData("text/plain") ?? "";
+              if (text) this.replaceCrossUnit(cross, text);
+              return true;
+            }
+            return false;
+          },
+        },
         // While the language picker is open, typed letters filter it instead
         // of entering the note, so "/code" stays until a language is chosen.
-        handleTextInput: (_view, from, to, text) => {
-          if (this.menu?.kind !== "languages" || from !== to) return false;
-          this.menu = { ...this.menu, query: this.menu.query + text, selected: 0 };
-          this.env.changed();
-          return true;
+        handleTextInput: (view, from, to, text) => {
+          if (this.menu?.kind === "languages" && from === to) {
+            this.menu = { ...this.menu, query: this.menu.query + text, selected: 0 };
+            this.env.changed();
+            return true;
+          }
+          // Typing over a selection that spans units replaces it as one edit
+          // (slice 5); a code unit or an atom stops it with a message.
+          const cross = this.crossRange(view.state.selection);
+          if (cross && from !== to) {
+            this.replaceCrossUnit(cross, text);
+            return true;
+          }
+          return false;
         },
       },
       filterTransaction: (tr) => {
@@ -678,14 +739,117 @@ class NoteController {
     this.env.onStatus("Edit one block at a time for now.");
   }
 
-  /** Paste inserts the plain text into one text or code unit; anything else is ignored. */
+  /** Paste inserts the plain text into one text or code unit; across units it is one edit (slice 5). */
   private paste(view: EditorView, event: ClipboardEvent): boolean {
     const { state } = view;
     const sel = state.selection;
-    if (!this.inOneBlock(sel)) return true;
     const text = event.clipboardData?.getData("text/plain") ?? "";
+    const cross = this.crossRange(sel);
+    if (cross) {
+      if (text) this.replaceCrossUnit(cross, text);
+      return true;
+    }
+    if (!this.inOneBlock(sel)) return true;
     if (text) view.dispatch(state.tr.insertText(text, sel.from, sel.to));
     return true;
+  }
+
+  /**
+   * The endpoints of a selection spanning more than one top-level node, as
+   * entry indexes and offsets in the nodes' text; null when it sits inside
+   * one node. Blank units have no node, so indexes count shown nodes only;
+   * the caller maps them back to base units.
+   */
+  private crossRange(sel: Selection): { head: number; from: number; tail: number; to: number } | null {
+    if (sel.empty) return null;
+    const { $from, $to } = sel;
+    if ($from.depth !== 1 || $to.depth !== 1) return null;
+    const head = $from.index(0);
+    const tail = $to.index(0);
+    if (head === tail) return null;
+    return { head, from: $from.parentOffset, tail, to: $to.parentOffset };
+  }
+
+  /**
+   * Replaces a cross-unit selection with `text` as one atomic edit (slice 5):
+   * flushes the open edits first, then plans the steps over the saved base
+   * (per-unit steps, one planTransaction, one editNote). Endpoints are
+   * re-resolved against the flushed base by unit hash, else by the kept
+   * prefix/suffix text; when they cannot be found the edit is refused and
+   * nothing is written. A selection touching a non-text unit (table, fence,
+   * atom, pending) likewise refuses with a message.
+   */
+  private replaceCrossUnit(range: { head: number; from: number; tail: number; to: number }, text: string): void {
+    const base = this.base;
+    if (!base) return;
+    const shown = base.units.filter(isShown);
+    const headUnit = shown[range.head];
+    const tailUnit = shown[range.tail];
+    const headEntry = this.entries[range.head];
+    const tailEntry = this.entries[range.tail];
+    if (!headUnit || !tailUnit || !headEntry?.unit || !tailEntry?.unit) {
+      this.notifyRejected();
+      return;
+    }
+    if (headEntry.kind !== "text" || tailEntry.kind !== "text") {
+      this.notifyRejected();
+      return;
+    }
+    const spec: CrossSpec = {
+      headHash: headUnit.hash, headStart: headUnit.start,
+      headPrefix: textAndMarks(this.editor.state.doc.child(range.head)).text.slice(0, range.from),
+      tailHash: tailUnit.hash, tailStart: tailUnit.start,
+      tailSuffix: textAndMarks(this.editor.state.doc.child(range.tail)).text.slice(range.to),
+      headIndex: range.head, tailIndex: range.tail,
+      from: range.from, to: range.to, text,
+    };
+    void this.enqueue(async () => {
+      await this.save();
+      await this.applyCrossUnit(spec);
+    });
+  }
+
+  /** The resolved endpoints of a cross-unit replacement against a fresh base. */
+  private applyCrossUnit(spec: CrossSpec): Promise<void> {
+    const base = this.base;
+    if (!base) return Promise.resolve();
+    const resolve = (hash: string, start: number, kept: string, atStart: boolean) => {
+      const byHash = findUnit(base.units, hash, start);
+      if (byHash) return byHash;
+      // The unit was edited by the flush (its hash changed): find the text unit
+      // whose text still starts (head) or ends (tail) with the kept part.
+      return base.units.find((unit) => TEXT_KINDS.has(unit.kind)
+        && (atStart
+          ? visibleOf(base.bytes, unit.content_start, unit.content_end).startsWith(kept)
+          : visibleOf(base.bytes, unit.content_start, unit.content_end).endsWith(kept))) ?? null;
+    };
+    let head = resolve(spec.headHash, spec.headStart, spec.headPrefix, true);
+    let tail = resolve(spec.tailHash, spec.tailStart, spec.tailSuffix, false);
+    // Position fallback: the shown units in order (hash/text misses happen
+    // when the flush saved an edit inside an endpoint unit).
+    const shownNow = base.units.filter(isShown);
+    if (!head) head = shownNow[spec.headIndex] ?? null;
+    if (!tail) tail = shownNow[spec.tailIndex] ?? null;
+    const deny = () => {
+      this.notifyRejected();
+      return Promise.resolve();
+    };
+    if (!head || !tail) return deny();
+    const headIndex = base.units.indexOf(head);
+    const tailIndex = base.units.indexOf(tail);
+    if (headIndex < 0 || tailIndex <= headIndex) return deny();
+    const headBuilt = buildUnit(base.bytes, head);
+    const tailBuilt = buildUnit(base.bytes, tail);
+    const steps = crossUnitSteps(base.bytes, base.units, [
+      { text: headBuilt.map.text, marks: headBuilt.map.marks },
+      { text: tailBuilt.map.text, marks: tailBuilt.map.marks },
+    ], headIndex, spec.from, tailIndex, spec.to, spec.text, (unit) => TEXT_KINDS.has(unit.kind));
+    if (!steps || steps.length === 0) return deny();
+    // Caret byte: just after the junction in the kept head text.
+    const junction = headBuilt.map.right[spec.from] ?? head.content_start;
+    return this.commit(steps, CONFLICT_SAVE, junction).then(() => {
+      this.editor.view.focus();
+    });
   }
 
   private inOneBlock(sel: Selection): boolean {
@@ -1016,6 +1180,7 @@ class NoteController {
 
   /** Applies a newer note from outside: an edit that is open follows its unit, or its text is kept below. */
   async follow(snapshot: Snapshot): Promise<void> {
+    if (this.base && snapshot.path !== this.base.path) this.history.clear();
     const seen = this.generation;
     let next: Unit[];
     try {
@@ -1060,8 +1225,16 @@ class NoteController {
     return run;
   }
 
-  /** Saves the open edits now. */
+  /**
+   * Saves the open edits now. During an IME composition nothing is saved
+   * (slice 5): the flush is deferred until the composition ends, so no
+   * intermediate composition text is ever planned or written.
+   */
   flush(options: SaveOptions = {}): Promise<unknown> {
+    if (this.composing || this.editor.view.composing) {
+      this.scheduleSave();
+      return Promise.resolve(undefined);
+    }
     window.clearTimeout(this.timer);
     return this.enqueue(() => this.save(options));
   }
@@ -1069,12 +1242,11 @@ class NoteController {
   private scheduleSave(): void {
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
-      // Slice 5: an IME composition is saved only once it ends.
-      if (this.editor.view.composing) {
+      if (this.composing || this.editor.view.composing) {
         this.scheduleSave();
         return;
       }
-      void this.flush();
+      void this.flush({ group: true });
     }, SAVE_AFTER_MS);
   }
 
@@ -1211,6 +1383,8 @@ class NoteController {
     lost.push(...unmatched);
     this.sync(snapshot, next, { restoreByte, discard });
     if (wrote) {
+      // One undo step per save (typing saves group in the stack; slice 5).
+      this.history.record(base.source, snapshot.source, Date.now(), options.group === true);
       this.env.onNote(snapshot);
       if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
       this.env.onStatus("Saved.");
@@ -1259,6 +1433,9 @@ class NoteController {
       const patches = await this.env.host.planTransaction(base.source, steps);
       const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches });
       await this.adopt(saved, { restoreByte });
+      if (saved.source !== base.source) {
+        this.history.record(base.source, saved.source, Date.now(), false);
+      }
       return true;
     } catch (error) {
       const result = error as { kind?: string; recovery_id?: string; code?: string } | null;
@@ -1376,6 +1553,9 @@ class NoteController {
         try {
           const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
           await this.adopt(saved);
+          if (saved.source !== latest.source) {
+            this.history.record(latest.source, saved.source, Date.now(), false);
+          }
           this.env.onStatus("Saved.");
           return true;
         } catch (error) {
@@ -1457,6 +1637,80 @@ class NoteController {
     });
   }
 
+  // ---- Undo/redo (slice 5) ---------------------------------------------------
+
+  /**
+   * Undoes the last saved edit (or redo stack top for redo), as one atomic
+   * byte-patch edit. The open edits are saved first. When an outside change
+   * altered the bytes the step would replace, the undo REFUSES with a status
+   * message and the step stays on the stack: nothing is overwritten. An
+   * outside change after every patch keeps the positions valid and applies.
+   */
+  undo(): boolean {
+    if (!this.editor.isEditable || this.composing || this.editor.view.composing) return false;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      const entry = this.history.peekUndo();
+      if (!base || !entry) {
+        this.env.onStatus(this.history.canUndo() ? "Nothing to undo." : "Nothing to undo yet.");
+        return;
+      }
+      if (!this.history.checkUndo(base.source).ok) {
+        this.env.onStatus("The note changed elsewhere, so undo was refused. Your text is unchanged.");
+        return;
+      }
+      try {
+        const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: entry.inverse });
+        this.history.popUndo();
+        this.history.pushRedo(entry);
+        await this.adopt(saved);
+        this.env.onStatus("Undone.");
+      } catch (error) {
+        const result = error as { kind?: string } | null;
+        if (result?.kind === "conflict" || result?.kind === "recovery_required") {
+          this.env.onStatus("The note changed elsewhere, so undo was refused. Your text is unchanged.");
+          return;
+        }
+        this.env.onStatus(errorMessage(error));
+      }
+    });
+    return true;
+  }
+
+  /** Redoes the last undone edit; same refusal rule as undo. */
+  redo(): boolean {
+    if (!this.editor.isEditable || this.composing || this.editor.view.composing) return false;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      const entry = this.history.peekRedo();
+      if (!base || !entry) {
+        this.env.onStatus("Nothing to redo yet.");
+        return;
+      }
+      if (!this.history.checkRedo(base.source).ok) {
+        this.env.onStatus("The note changed elsewhere, so redo was refused. Your text is unchanged.");
+        return;
+      }
+      try {
+        const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: entry.forward });
+        this.history.popRedo();
+        this.history.pushUndo(entry);
+        await this.adopt(saved);
+        this.env.onStatus("Redone.");
+      } catch (error) {
+        const result = error as { kind?: string } | null;
+        if (result?.kind === "conflict" || result?.kind === "recovery_required") {
+          this.env.onStatus("The note changed elsewhere, so redo was refused. Your text is unchanged.");
+          return;
+        }
+        this.env.onStatus(errorMessage(error));
+      }
+    });
+    return true;
+  }
+
   // ---- Keys -----------------------------------------------------------------
 
   private selectionAt(edge: "start" | "end" | "any"): { index: number; kind: string; unit: Unit | null } | null {
@@ -1509,6 +1763,11 @@ class NoteController {
 
   backspace(): boolean {
     if (!this.editor.isEditable) return false;
+    const cross = this.crossRange(this.editor.state.selection);
+    if (cross) {
+      this.replaceCrossUnit(cross, "");
+      return true;
+    }
     const found = this.selectionAt("start");
     if (!found) return false;
     const entry = this.entries[found.index];
@@ -1522,6 +1781,11 @@ class NoteController {
 
   deleteForward(): boolean {
     if (!this.editor.isEditable) return false;
+    const cross = this.crossRange(this.editor.state.selection);
+    if (cross) {
+      this.replaceCrossUnit(cross, "");
+      return true;
+    }
     const found = this.selectionAt("end");
     if (!found) return false;
     const entry = this.entries[found.index];
@@ -1560,7 +1824,7 @@ class NoteController {
   }
 
   escape(): boolean {
-    void this.flush();
+    void this.flush({ group: true });
     this.editor.view.dom.blur();
     return true;
   }
