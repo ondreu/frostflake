@@ -50,7 +50,7 @@ fn membership_payload_and_signature_are_pinned() {
     assert_eq!(hex(&payload), "706b6d2d6d657368206d656d626572736869702031000000000000000001aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa018888888888888888888888888888888888888888888888888888888888888888000000000000000550686f6e65c853ad0f0cd2b619aea92ceec4fd56a24d6499d584ce79257e45cfd8139b60a7");
     let sig = signer_key.sign(&payload);
     // PINNED-SIG: Ed25519 is deterministic; any payload change moves it.
-    assert_eq!(hex(&sig), "PINNED-SIG-PLACEHOLDER");
+    assert_eq!(hex(&sig), "bf351836f403e7ec7d8fd5728f77b096aa8bcf052b7926b142aee18acda8a32d6bf105e6d7fa4efcb55c700f9b8775ec7d89863e70c9fa0aa1bd1589b5a1fa01");
 }
 
 #[test]
