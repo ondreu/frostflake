@@ -102,8 +102,8 @@ pub use search::{
 pub use seed::{SeedFile, seed_plan};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
-    AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, TASKS_SETTINGS_PATH, TaskHit, TaskPage,
-    TaskQuery, TaskStateFilter,
+    AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup, QueryTaskHit,
+    TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
 };
 pub use typed::{
     NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir,
@@ -198,6 +198,9 @@ pub enum VaultError {
     InvalidTaskSettings(String),
     /// The text of a task must fit on one non-empty line.
     InvalidTaskText(String),
+    /// A `tasks` query block the core subset cannot run; the message
+    /// names the offending line and the block source is never modified.
+    InvalidTaskQuery(String),
     /// A `.base` file that cannot be read as a base; the message is in words.
     InvalidBase(String),
     /// A `.csv` file that cannot be read as a sheet, or a cell outside it;
@@ -319,6 +322,7 @@ impl fmt::Display for VaultError {
             Self::InvalidTaskSettings(message) | Self::InvalidTaskText(message) => {
                 formatter.write_str(message)
             }
+            Self::InvalidTaskQuery(message) => formatter.write_str(message),
             Self::InvalidBase(message) | Self::InvalidSheet(message) => {
                 formatter.write_str(message)
             }
@@ -384,6 +388,7 @@ impl VaultError {
             Self::Object { code, .. } => code,
             Self::InvalidTaskSettings(_) => "invalid_task_settings",
             Self::InvalidTaskText(_) => "invalid_task_text",
+            Self::InvalidTaskQuery(_) => "invalid_task_query",
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",
             Self::TooLarge { .. } => "too_large",
