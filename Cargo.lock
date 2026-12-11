@@ -3922,6 +3922,7 @@ dependencies = [
  "pkm-core",
  "pkm-objects",
  "pkm-syntax",
+ "proptest",
  "serde",
  "serde_json",
  "unicode-normalization",
