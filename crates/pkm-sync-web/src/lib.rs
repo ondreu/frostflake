@@ -491,9 +491,9 @@ pub async fn resolve_pending(
 ) -> Result<String, JsError> {
     let device = settings(&settings_json)?;
     let choice = match choice.as_str() {
-        "keep_shown" => pkm_core::merge::ConflictChoice::KeepShown,
-        "keep_other" => pkm_core::merge::ConflictChoice::KeepOther,
-        "keep_both" => pkm_core::merge::ConflictChoice::KeepBoth,
+        "keep_shown" => pkm_sync::engine::ConflictChoice::KeepShown,
+        "keep_other" => pkm_sync::engine::ConflictChoice::KeepOther,
+        "keep_both" => pkm_sync::engine::ConflictChoice::KeepBoth,
         _ => {
             return Ok(serde_json::json!({"ok": false, "code": "invalid_choice"}).to_string());
         }
