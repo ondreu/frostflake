@@ -35,6 +35,7 @@ mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
 mod listing;
+mod mermaids;
 mod moves;
 mod note_info;
 mod objects;
@@ -77,6 +78,7 @@ pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
+pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};
@@ -201,6 +203,8 @@ pub enum VaultError {
     InvalidSheet(String),
     /// A canvas card edit that cannot be planned.
     Canvas(pkm_core::canvas::CanvasError),
+    /// A mermaid edit that cannot be planned.
+    Mermaid(pkm_mermaid::EditError),
     /// A comment edit the shared core refused (its range, target, or text).
     Comment(pkm_core::comments::CommentError),
     /// An attachment larger than the caller's limit (`size` is the file's
@@ -281,6 +285,7 @@ impl fmt::Display for VaultError {
                 Ok(())
             }
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
+            Self::Mermaid(error) => formatter.write_str(&error.message),
             Self::Comment(error) => fmt::Display::fmt(error, formatter),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
             Self::Daily(error) => fmt::Display::fmt(error, formatter),
@@ -369,6 +374,7 @@ impl VaultError {
             Self::TooLarge { .. } => "too_large",
             Self::NotText => "not_text",
             Self::Canvas(error) => error.code(),
+            Self::Mermaid(error) => error.code,
             Self::Comment(error) => error.code(),
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",

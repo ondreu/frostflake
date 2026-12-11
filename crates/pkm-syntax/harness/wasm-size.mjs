@@ -45,13 +45,23 @@ console.log(report);
 if (process.env.GITHUB_STEP_SUMMARY) {
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");
 }
-if (basename(path) === "pkm_web.wasm") {
-  if (brotli.length > WEB_BROTLI_CAP) {
-    console.error(`pkm_web.wasm is ${brotli.length} Brotli bytes; the cap is ${WEB_BROTLI_CAP}.`);
+// Per-module Brotli caps (each measured module plus headroom; see the
+// measurement notes above). Every shipped module must have no imports.
+// The mermaid module measured 103,119 Brotli bytes (462,195 raw) on the
+// Bazzite desktop; the cap is that plus ~5%, mirroring WEB_BROTLI_CAP.
+const MERMAID_BROTLI_CAP = 108_000;
+const CAPS = {
+  "pkm_web.wasm": WEB_BROTLI_CAP,
+  "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
+};
+const name = basename(path);
+if (name in CAPS) {
+  if (brotli.length > CAPS[name]) {
+    console.error(`${name} is ${brotli.length} Brotli bytes; the cap is ${CAPS[name]}.`);
     process.exitCode = 1;
   }
   if (imports !== 0) {
-    console.error(`pkm_web.wasm has ${imports} WASM imports; the module must have none.`);
+    console.error(`${name} has ${imports} WASM imports; the module must have none.`);
     process.exitCode = 1;
   }
 }

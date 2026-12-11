@@ -3823,6 +3823,7 @@ dependencies = [
  "pkm-daily",
  "pkm-embed",
  "pkm-excalidraw",
+ "pkm-mermaid",
  "pkm-mesh",
  "pkm-mesh-native",
  "pkm-profile",
@@ -3837,6 +3838,23 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower-service",
+]
+
+[[package]]
+name = "pkm-mermaid"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pkm-mermaid-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-mermaid",
+ "serde_json",
 ]
 
 [[package]]
@@ -4078,6 +4096,7 @@ dependencies = [
  "jiff",
  "pkm-core",
  "pkm-daily",
+ "pkm-mermaid",
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
