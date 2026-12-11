@@ -507,3 +507,45 @@ fn remove_stolen_takes_the_devices_it_admitted_too() {
         assert!(!devices[0].roster.is_member(&key));
     }
 }
+
+/// A removed device must not be able to remove others back, and a member
+/// must be able to re-admit a removed device. Regression (bughunt
+/// 2026-12-11): after Desktop removes Phone and they meet (the session
+/// is refused, but the roster exchange still delivers), Phone tries to
+/// remove Desktop back. `Device::remove` refuses it locally, but the
+/// `pkm-mesh remove` CLI goes through `remove_stolen`, whose cascade
+/// removed 3 devices in the probe (the target plus the devices the
+/// caller itself had admitted, including the caller). This test pins
+/// the library contract: a non-member's removal is refused, and a
+/// member can re-admit the removed device afterwards.
+#[test]
+fn a_removed_device_cannot_remove_back_and_a_member_can_readd_it() {
+    let (_, mut devices) = vault(&["Desktop", "Laptop", "Phone"]);
+    let desktop = devices[0].member_key();
+    let phone = devices[2].member_key();
+    // Desktop removes the phone. A direct session with the phone is now
+    // refused, but the removal still reaches the phone through the laptop.
+    devices[0].remove(phone).unwrap();
+    assert!(pair(&mut devices, 0, 2).is_err());
+    pair(&mut devices, 0, 1).unwrap();
+    assert!(pair(&mut devices, 1, 2).is_err());
+    assert!(!devices[2].roster.is_member(&phone));
+    // The removed phone tries to remove the desktop back. It is no longer
+    // a member, so this must be refused and must not spread.
+    assert!(devices[2].remove(desktop).is_err());
+    assert!(devices[2].remove_stolen(desktop).is_err());
+    pair(&mut devices, 0, 1).unwrap();
+    assert!(devices[0].roster.is_member(&desktop));
+    assert!(devices[1].roster.is_member(&desktop));
+    // A member can re-admit the removed device: it becomes a member again
+    // and syncs.
+    devices[0].approve(phone, "Phone").unwrap();
+    pair(&mut devices, 0, 2).unwrap();
+    assert!(devices[2].roster.is_member(&phone));
+    write(&mut devices[0], "Secret.md", "after the re-add\n");
+    pair(&mut devices, 0, 2).unwrap();
+    assert_eq!(
+        devices[2].replica.view()["Secret.md"],
+        b"after the re-add\n".to_vec()
+    );
+}
