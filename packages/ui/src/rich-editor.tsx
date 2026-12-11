@@ -1293,14 +1293,6 @@ class NoteController {
     }, SAVE_AFTER_MS);
   }
 
-  /** The pending node's text right now, not the text captured when the save began. */
-  private pendingText(entry: Entry): string {
-    const index = this.entries.indexOf(entry);
-    if (index < 0) return "";
-    const node = this.editor.state.doc.child(index);
-    return node && node.type.name === "textUnit" ? textAndMarks(node).text : "";
-  }
-
   /** Saves the open edits as one write of byte patches; see the save contract in plan.md. */
   private async save(options: SaveOptions = {}, attempt = 0): Promise<void> {
     const base = this.base;
