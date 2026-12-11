@@ -1657,7 +1657,7 @@ pub fn edit_json(body: &str, request_json: &str) -> String {
     let operations: Vec<Operation> = match serde_json::from_value(operations.clone()) {
         Ok(operations) => operations,
         Err(_) => {
-            return json!({"error": "invalid_request", "message": "operations do not match the schema"})
+            return json!({"error": "invalid_operation", "message": "an operation is unknown or malformed"})
                 .to_string();
         }
     };

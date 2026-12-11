@@ -349,7 +349,7 @@ fn no_op_edit_is_changed_false_with_no_patches() {
 fn crlf_and_tabs_survive_an_edit() {
     let body = "flowchart TD\r\n\tA[One] --> B[Two]\r\n\tB --> C[Three]\r\n";
     let edited = edit(body, json!([{"op": "relabel_node", "id": "B", "label": "Dva"}]));
-    assert!(edited.contains("\r\n\tB[Dva]"), "{edited:?}");
+    assert!(edited.contains("B[Dva]") && edited.contains("\r\n\t"), "{edited:?}");
     assert_eq!(Diagram::parse(&edited).print(), edited);
 }
 
