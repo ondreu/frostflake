@@ -680,6 +680,34 @@ pub fn table_recalculate(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
+/// The request [`table_edit`] reads: the table unit's byte range and
+/// the edit (`{"op": …}`, see [`pkm_core::table::TableEdit`]).
+#[derive(serde::Deserialize)]
+struct TableEditRequest {
+    start: usize,
+    end: usize,
+    #[serde(flatten)]
+    edit: pkm_core::table::TableEdit,
+}
+
+/// Plans one structural Markdown table edit: the byte patch, `null` for
+/// no change, or `{"error"}` ([`pkm_core::table::table_edit_json`]).
+pub fn table_edit(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match serde_json::from_slice::<TableEditRequest>(request) {
+        Ok(request) => (
+            status::OK,
+            pkm_core::table::table_edit_json(source, request.start, request.end, &request.edit),
+        ),
+        Err(_) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
 /// Evaluates a base from a JSON request (`pkm_retrieval::bases::QueryRequest`:
 /// the `.base` text or none for the automatic base, the view, the local
 /// wall-clock time, and the notes with their text): the result as JSON, or
@@ -1757,6 +1785,29 @@ pub unsafe extern "C" fn pkm_table_recalculate(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         table_recalculate(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a structural Markdown table edit; inputs are the note and the
+/// JSON request `{"start", "end", "op", …}`.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_table_edit(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        table_edit(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )
@@ -2845,5 +2896,38 @@ mod property_edit_tests {
             add_task(source.as_bytes(), br##"{"text":" ","filter":"#task"}"##).0,
             status::INVALID_REQUEST
         );
+    }
+}
+
+#[cfg(test)]
+mod table_edit_tests {
+    use super::*;
+
+    #[test]
+    fn table_edit_plans_and_refuses_bad_requests() {
+        let source = "| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n";
+        let request = format!(
+            r#"{{"start":0,"end":{},"op":"move_row","from":1,"to":2}}"#,
+            source.len()
+        );
+        let (code, output) = table_edit(source.as_bytes(), request.as_bytes());
+        assert_eq!(code, status::OK, "{output}");
+        let plan: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let start = plan["start_byte"].as_u64().unwrap() as usize;
+        let end = plan["end_byte"].as_u64().unwrap() as usize;
+        let mut edited = source.to_owned();
+        edited.replace_range(start..end, plan["replacement"].as_str().unwrap());
+        assert_eq!(edited, "| A | B |\n|---|---|\n| 3 | 4 |\n| 1 | 2 |\n");
+
+        // An unknown operation is an invalid request; a known edit on a
+        // non-table carries the core's words.
+        let bad = format!(r#"{{"start":0,"end":{},"op":"warp"}}"#, source.len());
+        assert_eq!(table_edit(source.as_bytes(), bad.as_bytes()).0, status::INVALID_REQUEST);
+        let (code, output) = table_edit(
+            b"just text\n",
+            br#"{"start":0,"end":10,"op":"delete_row","row":1}"#,
+        );
+        assert_eq!(code, status::OK);
+        assert_eq!(output, r#"{"error":"This is not a table any more."}"#);
     }
 }

@@ -165,6 +165,17 @@ export type BaseResult = {
   unsupported: string[];
 };
 
+/** What a structural table edit does; rows count as planTableCellEdit (row 0 is the header for set_cell, body rows from 1 for the row operations). */
+export type TableEdit =
+  | { op: "set_cell"; row: number; column: number; value: string }
+  | { op: "insert_row"; row: number; values?: string[] }
+  | { op: "delete_row"; row: number }
+  | { op: "move_row"; from: number; to: number }
+  | { op: "insert_column"; column: number; header?: string; values?: string[] }
+  | { op: "delete_column"; column: number }
+  | { op: "move_column"; from: number; to: number }
+  | { op: "sort"; column: number; direction?: "ascending" | "descending" };
+
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
 
@@ -403,6 +414,22 @@ export interface NoteHost {
   planTableCellEdit(
     source: string, unit: { start: number; end: number }, row: number, column: number, value: string,
   ): Promise<Patch | null>;
+  /**
+   * The byte patch for one structural edit of the Markdown table unit at
+   * `unit.start..unit.end` (insert/delete/move row or column, sort by a
+   * column, or set one cell), planned by the shared core: padding, the
+   * alignment row, line endings, and every byte outside the table are
+   * kept, and a formula comment moves with its cell. Or null when
+   * nothing changes. Throws `{message}`.
+   */
+  planTableEdit(source: string, unit: { start: number; end: number }, edit: TableEdit): Promise<Patch | null>;
+  /**
+   * The byte patches that bring the formula cells of the Markdown table
+   * unit at `unit.start..unit.end` up to date (empty when every value is
+   * current), planned by the shared core; the caller writes them covering
+   * the range with `editNote` at the note's revision. Throws `{message}`.
+   */
+  recalculateTable(source: string, unit: { start: number; end: number }): Promise<Patch[]>;
   /**
    * The patch that moves, resizes, or retexts one canvas card, changing
    * only those values in the file, or null when nothing changes. Throws

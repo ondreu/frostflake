@@ -41,8 +41,8 @@ Last updated: December 10, 2026.
 | Sheets (CSV grid) | `crates/pkm-core` | Testing | Cell edits as byte patches |
 | HTML embeds (```` ```artefact ````) and full-screen views | `packages/ui` | Testing | Sandboxed frame, inline styles allowed, scripts blocked |
 | Web embeds (`<iframe>`, YouTube and X in notes, canvas link cards) and remote content setting | `packages/ui` (`web-embed*.ts(x)`), desktop and web hosts | Testing | Sandboxed cross-origin frame, Open in browser bar, remote images and embeds load by default with a setting (off by default in web server mode) ([design](docs/web-embeds.md)) |
-| Markdown table grid editing | | Designed | Waits for syntax tree phase B and the UI redesign |
-| Table formulas (engine, recalculation as patches) | `crates/pkm-formula`, `crates/pkm-core/src/table_recalc.rs` | Testing | Desktop, WASM, and MCP bindings; no formula UI yet ([design](docs/table-formulas.md)) |
+| Markdown table grid editing | `crates/pkm-core/src/table.rs`, hosts in desktop/web/MCP | Testing | Structural edits (insert/delete/move row or column, stable numeric-aware sort, set cell) as byte patches via `plan_table_edit`/`planTableEdit`/`edit_table`; no grid UI yet |
+| Table formulas (engine, recalculation as patches) | `crates/pkm-formula`, `crates/pkm-core/src/table_recalc.rs` | Testing | Desktop, WASM, and MCP bindings, reachable from the UI hosts as `recalculateTable`; no formula UI yet ([design](docs/table-formulas.md)) |
 | Visual Mermaid editor | | Not started | Mermaid renders today |
 
 ### Apps

@@ -1,8 +1,10 @@
 //! Markdown (GFM) tables: one cell edit as one byte patch, every other byte
 //! of the note kept, padding and alignment rows included.
 
-use std::fmt;
+use std::{cmp::Ordering, fmt};
 use std::ops::Range;
+
+use serde::Deserialize;
 
 use crate::sheet::Patch;
 
@@ -24,6 +26,16 @@ impl fmt::Display for TableError {
     }
 }
 
+impl TableError {
+    /// The short code the JSON and MCP hosts report.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotATable => "not_a_table",
+            Self::OutOfRange => "out_of_range",
+        }
+    }
+}
+
 impl std::error::Error for TableError {}
 
 /// A row's cells: each cell's whole segment between pipes, and its content
@@ -32,8 +44,8 @@ pub(crate) struct Row {
     pub(crate) segments: Vec<Range<usize>>,
     pub(crate) contents: Vec<Range<usize>>,
     /// Whether the row ends with a pipe; where new cells go.
-    trailing_pipe: bool,
-    end: usize,
+    pub(crate) trailing_pipe: bool,
+    pub(crate) end: usize,
 }
 
 pub(crate) fn parse_row(source: &str, line: Range<usize>) -> Row {
@@ -239,6 +251,637 @@ pub fn table_cell_edit_json(
     }
 }
 
+/// The direction of a table sort.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema)
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SortDirection {
+    /// Numbers and text ascending; empty cells last.
+    Ascending,
+    /// Numbers and text descending; empty cells still last.
+    Descending,
+}
+
+impl Default for SortDirection {
+    fn default() -> Self {
+        Self::Ascending
+    }
+}
+
+/// One structural edit of a Markdown (GFM) table, as the JSON hosts send
+/// it (tagged by `op`). Row 0 is the header and row 1 the first body row
+/// (the delimiter row is not a row), exactly as [`set_cell`] counts; the
+/// row and column operations below count body rows and all columns.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema)
+)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TableEdit {
+    /// Set one cell's text (pipes escaped); see [`set_cell`].
+    SetCell {
+        /// Row 0 is the header, row 1 the first body row.
+        row: usize,
+        /// Column from 0.
+        column: usize,
+        /// The new cell text, as shown (pipes are escaped for storage).
+        value: String,
+    },
+    /// Insert a body row before body row `row` (1-based: `1` is before
+    /// the first body row, one past the last appends). `values` are the
+    /// shown cell texts in column order; missing trailing cells are
+    /// empty, and more values than the table has columns is out of range.
+    InsertRow {
+        /// Body position to insert before, from 1 to one past the last
+        /// body row.
+        row: usize,
+        /// The new row's cell texts, in column order.
+        #[serde(default)]
+        values: Vec<String>,
+    },
+    /// Delete body row `row` (1-based, like [`TableEdit::SetCell`]).
+    DeleteRow {
+        /// Body row to delete, from 1.
+        row: usize,
+    },
+    /// Move body row `from` so it ends up at body row `to` (both 1-based,
+    /// counted in the table as it is before the move); the rows between
+    /// shift one place. Moving a row onto itself changes nothing.
+    MoveRow {
+        /// Body row to move, from 1.
+        from: usize,
+        /// Body row it becomes, from 1.
+        to: usize,
+    },
+    /// Insert a column at `column` (0-based; `column` equal to the width
+    /// appends at the right). `header` is the new header cell's shown
+    /// text (empty when absent) and `values` the body cells top to
+    /// bottom; missing values are empty, and more values than the table
+    /// has body rows is out of range. The new delimiter cell copies the
+    /// alignment style of the column to its left (or to its right when
+    /// inserting at the left edge).
+    InsertColumn {
+        /// Column index the new column takes, from 0 to the width.
+        column: usize,
+        /// The new header cell's text.
+        #[serde(default)]
+        header: Option<String>,
+        /// The new column's body cells, top to bottom.
+        #[serde(default)]
+        values: Vec<String>,
+    },
+    /// Delete column `column` (0-based); the last column cannot be
+    /// deleted.
+    DeleteColumn {
+        /// Column to delete, from 0.
+        column: usize,
+    },
+    /// Move column `from` so it ends up at column `to` (both 0-based,
+    /// counted before the move); the columns between shift one place.
+    /// Header, delimiter, and body cells move together, so a formula
+    /// comment stays with its cell.
+    MoveColumn {
+        /// Column to move, from 0.
+        from: usize,
+        /// Column it becomes, from 0.
+        to: usize,
+    },
+    /// Sort the body rows by `column` (0-based), stably: numbers come
+    /// before text, numbers compare by value in the table's number
+    /// format and text by its shown text ignoring letter case; empty
+    /// cells are last in both directions. A formula cell sorts by its
+    /// value part. Rows missing the cell sort as empty there.
+    Sort {
+        /// Column to sort by, from 0.
+        column: usize,
+        /// Ascending by default.
+        #[serde(default)]
+        direction: SortDirection,
+    },
+}
+
+/// The line ending at `at` in `source` (`"\r\n"`, `"\n"`, or `""`).
+fn ending_at(source: &str, at: usize) -> &'static str {
+    let bytes = source.as_bytes();
+    if bytes.get(at) == Some(&b'\r') && bytes.get(at + 1) == Some(&b'\n') {
+        "\r\n"
+    } else if bytes.get(at) == Some(&b'\n') {
+        "\n"
+    } else {
+        ""
+    }
+}
+
+/// The first line ending used inside `range`, or LF.
+fn table_eol(source: &str, range: &Range<usize>) -> &'static str {
+    let text = &source[range.clone()];
+    if text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// A parsed table: its lines (without endings), the header width, and
+/// how many body rows it has (lines stop at the first blank line, as
+/// [`crate::table_recalc::recalculate_table`] reads them).
+struct Parsed {
+    lines: Vec<Range<usize>>,
+    width: usize,
+    body: usize,
+}
+
+fn parse_table(source: &str, range: Range<usize>) -> Result<Parsed, TableError> {
+    if range.start > range.end
+        || range.end > source.len()
+        || !source.is_char_boundary(range.start)
+        || !source.is_char_boundary(range.end)
+    {
+        return Err(TableError::NotATable);
+    }
+    let all = lines(source, range.clone());
+    if all.len() < 2 || !source[all[1].clone()].contains('-') {
+        return Err(TableError::NotATable);
+    }
+    let width = parse_row(source, all[0].clone()).segments.len();
+    let mut body = 0;
+    for line in &all[2..] {
+        if source[line.clone()].trim().is_empty() {
+            break;
+        }
+        body += 1;
+    }
+    Ok(Parsed {
+        lines: all,
+        width,
+        body,
+    })
+}
+
+/// The shown value of one cell content: a trailing `%% … %%` comment
+/// (formula or not) is removed, as [`crate::table_recalc`] reads a plain
+/// cell's value.
+fn cell_value(source: &str, content: &Range<usize>) -> String {
+    let text = &source[content.clone()];
+    if let Some(body) = text.strip_suffix("%%")
+        && let Some(open) = body.rfind("%%")
+    {
+        return shown(body[..open].trim_end_matches([' ', '\t', '\u{a0}']));
+    }
+    shown(text)
+}
+
+/// Whether a cell content holds a formula comment (`%% =… %%`).
+fn is_formula_cell(source: &str, content: &Range<usize>) -> bool {
+    let text = &source[content.clone()];
+    let Some(body) = text.strip_suffix("%%") else {
+        return false;
+    };
+    let Some(open) = body.rfind("%%") else {
+        return false;
+    };
+    body[open + 2..]
+        .trim_start_matches([' ', '\t', '\u{a0}'])
+        .starts_with('=')
+}
+
+/// The table's number format, read exactly as recalculation reads it:
+/// the first valid header `%% numbers: SAMPLE %%` override, else the
+/// format inferred from the plain body cells.
+fn number_format(source: &str, parsed: &Parsed) -> pkm_formula::NumberFormat {
+    let header = parse_row(source, parsed.lines[0].clone());
+    let mut format = None;
+    for content in &header.contents {
+        let text = &source[content.clone()];
+        if let Some(body) = text.strip_suffix("%%")
+            && let Some(open) = body.rfind("%%")
+            && format.is_none()
+        {
+            format = pkm_formula::number::parse_override(&body[open + 2..]);
+        }
+    }
+    if let Some(format) = format {
+        return format;
+    }
+    let mut plain: Vec<String> = Vec::new();
+    for line in parsed.lines[2..2 + parsed.body].iter() {
+        let row = parse_row(source, line.clone());
+        for content in &row.contents {
+            if !is_formula_cell(source, content) {
+                plain.push(cell_value(source, content));
+            }
+        }
+    }
+    pkm_formula::number::infer(plain.iter().map(String::as_str))
+}
+
+/// One sort key: a number, text (lowercased for comparison), or empty.
+enum SortKey {
+    Number(f64),
+    Text(String),
+    Empty,
+}
+
+fn sort_key(source: &str, content: Option<&Range<usize>>, format: &pkm_formula::NumberFormat) -> SortKey {
+    let Some(content) = content else {
+        return SortKey::Empty;
+    };
+    let text = cell_value(source, content);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return SortKey::Empty;
+    }
+    match pkm_formula::number::parse(trimmed, format) {
+        Some(number) => SortKey::Number(number),
+        None => SortKey::Text(trimmed.to_lowercase()),
+    }
+}
+
+fn compare_keys(left: &SortKey, right: &SortKey, descending: bool) -> Ordering {
+    let order = |a: &SortKey, b: &SortKey| match (a, b) {
+        (SortKey::Empty, SortKey::Empty) => Ordering::Equal,
+        (SortKey::Empty, _) => Ordering::Greater,
+        (_, SortKey::Empty) => Ordering::Less,
+        (SortKey::Number(x), SortKey::Number(y)) => {
+            x.partial_cmp(y).unwrap_or(Ordering::Equal)
+        }
+        (SortKey::Number(_), SortKey::Text(_)) => Ordering::Less,
+        (SortKey::Text(_), SortKey::Number(_)) => Ordering::Greater,
+        (SortKey::Text(x), SortKey::Text(y)) => x.cmp(y),
+    };
+    // Empty cells stay last either way; everything else reverses.
+    if matches!(left, SortKey::Empty) || matches!(right, SortKey::Empty) {
+        order(left, right)
+    } else if descending {
+        order(right, left)
+    } else {
+        order(left, right)
+    }
+}
+
+/// The byte patch replacing the line texts of `span` (each line's ending
+/// kept at its own position), or None when the texts are unchanged.
+fn line_patch(
+    source: &str,
+    span: &[Range<usize>],
+    texts: &[String],
+) -> Option<Patch> {
+    debug_assert_eq!(span.len(), texts.len());
+    let current: Vec<&str> = span.iter().map(|line| &source[line.clone()]).collect();
+    if current.iter().map(|text| *text).eq(texts.iter().map(String::as_str)) {
+        return None;
+    }
+    let mut replacement = String::new();
+    for (index, text) in texts.iter().enumerate() {
+        if index > 0 {
+            replacement.push_str(ending_at(source, span[index - 1].end));
+        }
+        replacement.push_str(text);
+    }
+    Some(Patch {
+        start: span[0].start,
+        end: span[span.len() - 1].end,
+        replacement,
+    })
+}
+
+/// One row rebuilt from its cell segments: the leading indent, the
+/// segments joined by pipes, the trailing pipe when the row had one,
+/// and the trailing spaces, all as they were.
+fn rebuild_row(source: &str, line: &Range<usize>, segments: &[String]) -> String {
+    let row = parse_row(source, line.clone());
+    let first = row.segments.first().map_or(line.start, |segment| segment.start);
+    let mut out = source[line.start..first].to_owned();
+    for (index, segment) in segments.iter().enumerate() {
+        if index > 0 {
+            out.push('|');
+        }
+        out.push_str(segment);
+    }
+    if row.trailing_pipe {
+        out.push('|');
+    }
+    let last_end = row.segments.last().map_or(line.start, |segment| segment.end);
+    out.push_str(&source[row.end.max(last_end)..line.end]);
+    out
+}
+
+/// The segments of one row as their source texts (missing cells of a
+/// short row are absent, not invented).
+fn row_segments(source: &str, line: &Range<usize>) -> Vec<String> {
+    parse_row(source, line.clone())
+        .segments
+        .iter()
+        .map(|segment| source[segment.clone()].to_owned())
+        .collect()
+}
+
+/// A delimiter segment in the style of `neighbour` (its spaces, colons,
+/// and dash count), or ` --- ` when there is none.
+fn delimiter_segment(neighbour: Option<&str>) -> String {
+    let Some(neighbour) = neighbour else {
+        return " --- ".to_owned();
+    };
+    let lead = neighbour.len() - neighbour.trim_start_matches([' ', '\t']).len();
+    let (left_colon, rest) = match neighbour[lead..].strip_prefix(':') {
+        Some(rest) => (true, rest),
+        None => (false, &neighbour[lead..]),
+    };
+    let dashes = rest.bytes().take_while(|&b| b == b'-').count().max(1);
+    let after = &rest[dashes.min(rest.len())..];
+    let right_colon = after.trim_start_matches([' ', '\t']).starts_with(':');
+    let trail = neighbour.len() - neighbour.trim_end_matches([' ', '\t']).len();
+    format!(
+        "{}{}{}{}{}",
+        &neighbour[..lead],
+        if left_colon { ":" } else { "" },
+        "-".repeat(dashes),
+        if right_colon { ":" } else { "" },
+        &neighbour[neighbour.len() - trail.min(neighbour.len())..],
+    )
+}
+
+/// A new row's line text in the header row's pipe style.
+fn new_row_text(source: &str, parsed: &Parsed, values: &[String]) -> String {
+    let header = parse_row(source, parsed.lines[0].clone());
+    let mut out = String::new();
+    let first_start = header
+        .segments
+        .first()
+        .map_or(parsed.lines[0].start, |segment| segment.start);
+    out.push_str(&source[parsed.lines[0].start..first_start]);
+    for column in 0..parsed.width {
+        if column > 0 {
+            out.push('|');
+        }
+        let value = values.get(column).map_or("", String::as_str);
+        if value.is_empty() {
+            out.push(' ');
+        } else {
+            out.push(' ');
+            out.push_str(&escaped(value));
+            out.push(' ');
+        }
+    }
+    if header.trailing_pipe {
+        out.push('|');
+    }
+    out
+}
+
+/// Plans one structural edit of the table at `range` (an edit unit of
+/// kind `table`) as one byte patch, or None when nothing changes. Only
+/// bytes of the affected lines change; the delimiter row keeps its
+/// alignment markers (moving with its column), line endings stay the
+/// table's own, and a formula comment moves with its cell.
+pub fn plan_table_edit(
+    source: &str,
+    range: Range<usize>,
+    edit: &TableEdit,
+) -> Result<Option<Patch>, TableError> {
+    let parsed = parse_table(source, range.clone())?;
+    let lines = &parsed.lines;
+    let body_lines = &lines[2..2 + parsed.body];
+    match edit {
+        TableEdit::SetCell {
+            row,
+            column,
+            value,
+        } => set_cell(source, range, *row, *column, value),
+        TableEdit::InsertRow { row, values } => {
+            if *row == 0 || *row > parsed.body + 1 || values.len() > parsed.width {
+                return Err(TableError::OutOfRange);
+            }
+            let text = new_row_text(source, &parsed, values);
+            let eol = table_eol(source, &range);
+            if *row == parsed.body + 1 {
+                // Append after the last body line (or the delimiter row
+                // when the table has no body lines yet).
+                let anchor = if parsed.body > 0 {
+                    lines[1 + parsed.body].clone()
+                } else {
+                    lines[1].clone()
+                };
+                let at = anchor.end;
+                let ending = ending_at(source, at);
+                if ending.is_empty() {
+                    return Ok(Some(Patch {
+                        start: at,
+                        end: at,
+                        replacement: format!("{eol}{text}"),
+                    }));
+                }
+                return Ok(Some(Patch {
+                    start: at + ending.len(),
+                    end: at + ending.len(),
+                    replacement: format!("{text}{eol}"),
+                }));
+            }
+            let target = lines[1 + *row].clone();
+            Ok(Some(Patch {
+                start: target.start,
+                end: target.start,
+                replacement: format!("{text}{eol}"),
+            }))
+        }
+        TableEdit::DeleteRow { row } => {
+            if *row == 0 || *row > parsed.body {
+                return Err(TableError::OutOfRange);
+            }
+            let line = lines[1 + *row].clone();
+            if *row < parsed.body {
+                // The line and its ending go.
+                let next = lines[2 + *row].start;
+                return Ok(Some(Patch {
+                    start: line.start,
+                    end: next,
+                    replacement: String::new(),
+                }));
+            }
+            // The last body line: the ending before it goes with it, so
+            // the previous line keeps its own (or none, at EOF).
+            let previous = lines[*row].clone();
+            let full_end = line.end + ending_at(source, line.end).len();
+            Ok(Some(Patch {
+                start: previous.end,
+                end: full_end,
+                replacement: String::new(),
+            }))
+        }
+        TableEdit::MoveRow { from, to } => {
+            if *from == 0 || *to == 0 || *from > parsed.body || *to > parsed.body {
+                return Err(TableError::OutOfRange);
+            }
+            if from == to || parsed.body < 2 {
+                return Ok(None);
+            }
+            let from = *from - 1;
+            let to = *to - 1;
+            let mut order: Vec<usize> = (0..parsed.body).collect();
+            let moved = order.remove(from);
+            order.insert(to, moved);
+            let texts: Vec<String> = order
+                .iter()
+                .map(|&index| source[body_lines[index].clone()].to_owned())
+                .collect();
+            Ok(line_patch(source, body_lines, &texts))
+        }
+        TableEdit::InsertColumn {
+            column,
+            header,
+            values,
+        } => {
+            if *column > parsed.width || values.len() > parsed.body {
+                return Err(TableError::OutOfRange);
+            }
+            let mut texts: Vec<String> = Vec::with_capacity(lines.len().min(2 + parsed.body));
+            // Header.
+            {
+                let line = &lines[0];
+                let mut segments = row_segments(source, line);
+                while segments.len() < *column {
+                    segments.push(" ".to_owned());
+                }
+                let value = header.as_deref().map_or_else(String::new, escaped);
+                let cell = if value.is_empty() {
+                    " ".to_owned()
+                } else {
+                    format!(" {value} ")
+                };
+                segments.insert(*column, cell);
+                texts.push(rebuild_row(source, line, &segments));
+            }
+            // Delimiter: copy the neighbour's alignment style.
+            {
+                let line = &lines[1];
+                let segments = row_segments(source, line);
+                let neighbour = if *column > 0 {
+                    segments.get(column - 1)
+                } else {
+                    segments.first()
+                };
+                let mut segments = segments;
+                while segments.len() < *column {
+                    segments.push(delimiter_segment(None));
+                }
+                segments.insert(*column, delimiter_segment(neighbour.map(String::as_str)));
+                texts.push(rebuild_row(source, line, &segments));
+            }
+            // Body rows.
+            for (index, line) in body_lines.iter().enumerate() {
+                let mut segments = row_segments(source, line);
+                while segments.len() < *column {
+                    segments.push(" ".to_owned());
+                }
+                let value = values.get(index).map_or("", String::as_str);
+                let cell = if value.is_empty() {
+                    " ".to_owned()
+                } else {
+                    format!(" {} ", escaped(value))
+                };
+                segments.insert(*column, cell);
+                texts.push(rebuild_row(source, line, &segments));
+            }
+            Ok(line_patch(source, &lines[..2 + parsed.body], &texts))
+        }
+        TableEdit::DeleteColumn { column } => {
+            if *column >= parsed.width || parsed.width < 2 {
+                return Err(TableError::OutOfRange);
+            }
+            let texts: Vec<String> = lines[..2 + parsed.body]
+                .iter()
+                .map(|line| {
+                    let mut segments = row_segments(source, line);
+                    if *column < segments.len() {
+                        segments.remove(*column);
+                    }
+                    rebuild_row(source, line, &segments)
+                })
+                .collect();
+            Ok(line_patch(source, &lines[..2 + parsed.body], &texts))
+        }
+        TableEdit::MoveColumn { from, to } => {
+            if *from >= parsed.width || *to >= parsed.width {
+                return Err(TableError::OutOfRange);
+            }
+            if from == to {
+                return Ok(None);
+            }
+            let texts: Vec<String> = lines[..2 + parsed.body]
+                .iter()
+                .map(|line| {
+                    let mut segments = row_segments(source, line);
+                    if *from < segments.len() {
+                        let moved = segments.remove(*from);
+                        let at = (*to).min(segments.len());
+                        segments.insert(at, moved);
+                    }
+                    rebuild_row(source, line, &segments)
+                })
+                .collect();
+            Ok(line_patch(source, &lines[..2 + parsed.body], &texts))
+        }
+        TableEdit::Sort { column, direction } => {
+            if *column >= parsed.width {
+                return Err(TableError::OutOfRange);
+            }
+            if parsed.body < 2 {
+                return Ok(None);
+            }
+            let format = number_format(source, &parsed);
+            let keys: Vec<SortKey> = body_lines
+                .iter()
+                .map(|line| {
+                    let row = parse_row(source, line.clone());
+                    sort_key(source, row.contents.get(*column), &format)
+                })
+                .collect();
+            let mut order: Vec<usize> = (0..parsed.body).collect();
+            order.sort_by(|&a, &b| compare_keys(&keys[a], &keys[b], *direction == SortDirection::Descending));
+            if order.iter().enumerate().all(|(index, &row)| index == row) {
+                return Ok(None);
+            }
+            let texts: Vec<String> = order
+                .iter()
+                .map(|&index| source[body_lines[index].clone()].to_owned())
+                .collect();
+            Ok(line_patch(source, body_lines, &texts))
+        }
+    }
+}
+
+/// [`plan_table_edit`] as JSON for the apps: `{"start_byte", "end_byte",
+/// "replacement"}`, `null` when nothing changes, or `{"error"}` in words.
+pub fn table_edit_json(source: &str, start: usize, end: usize, edit: &TableEdit) -> String {
+    match plan_table_edit(source, start..end, edit) {
+        Ok(Some(patch)) => format!(
+            "{{\"start_byte\":{},\"end_byte\":{},\"replacement\":{}}}",
+            patch.start,
+            patch.end,
+            crate::sheet::json_string(&patch.replacement)
+        ),
+        Ok(None) => "null".to_owned(),
+        Err(error) => format!(
+            "{{\"error\":{}}}",
+            crate::sheet::json_string(&error.to_string())
+        ),
+    }
+}
+
+/// [`plan_table_edit`] from its JSON form (`{"op": …}` as hosts send):
+/// the patch JSON, `null`, `{"error"}` in words, or `{"error":
+/// "invalid_request"}` when the JSON is not a table edit.
+pub fn table_edit_request_json(source: &str, start: usize, end: usize, request: &str) -> String {
+    match serde_json::from_str::<TableEdit>(request) {
+        Ok(edit) => table_edit_json(source, start, end, &edit),
+        Err(_) => "{\"error\":\"invalid_request\"}".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,4 +967,256 @@ mod tests {
             Err(TableError::NotATable)
         );
     }
+    fn apply_edit(
+        source: &str,
+        edit: &TableEdit,
+    ) -> Result<String, TableError> {
+        let start = source
+            .find('|')
+            .map_or(0, |pipe| source[..pipe].rfind('\n').map_or(0, |n| n + 1));
+        let patch = plan_table_edit(source, start..source.len(), edit)?;
+        Ok(match patch {
+            Some(patch) => format!(
+                "{}{}{}",
+                &source[..patch.start],
+                patch.replacement,
+                &source[patch.end..]
+            ),
+            None => source.to_owned(),
+        })
+    }
+
+    fn ins_row(row: usize, values: &[&str]) -> TableEdit {
+        TableEdit::InsertRow {
+            row,
+            values: values.iter().map(|value| value.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn insert_and_delete_rows_keep_every_other_byte() {
+        let table = "Before\r\n\r\n| A | B |\r\n|---|--:|\r\n| 1 | 2 |\r\n| 3 | 4 |\r\n\r\nAfter\r\n";
+        assert_eq!(
+            apply_edit(table, &ins_row(2, &["x", "y"])).unwrap(),
+            "Before\r\n\r\n| A | B |\r\n|---|--:|\r\n| 1 | 2 |\r\n| x | y |\r\n| 3 | 4 |\r\n\r\nAfter\r\n"
+        );
+        assert_eq!(
+            apply_edit(table, &ins_row(1, &["only"])).unwrap(),
+            table.replace("| 1 | 2 |\r\n", "| only |  |\r\n| 1 | 2 |\r\n")
+        );
+        // Appending, values escaped, and a missing trailing cell empty.
+        assert_eq!(
+            apply_edit(table, &ins_row(3, &["a|b"])).unwrap(),
+            table.replace("| 3 | 4 |\r\n", "| 3 | 4 |\r\n| a\\|b |  |\r\n")
+        );
+        assert_eq!(
+            apply_edit(table, &TableEdit::DeleteRow { row: 1 }).unwrap(),
+            table.replace("| 1 | 2 |\r\n", "")
+        );
+        // Deleting a ragged row and the last row at EOF without newline.
+        let ragged = "| a | b | c |\n|---|---|---|\n| x |\n| y | z |\n";
+        assert_eq!(
+            apply_edit(ragged, &TableEdit::DeleteRow { row: 1 }).unwrap(),
+            "| a | b | c |\n|---|---|---|\n| y | z |\n"
+        );
+        let eof = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |";
+        assert_eq!(
+            apply_edit(eof, &TableEdit::DeleteRow { row: 2 }).unwrap(),
+            "| a | b |\n|---|---|\n| 1 | 2 |"
+        );
+        assert_eq!(
+            apply_edit(eof, &ins_row(3, &["5", "6"])).unwrap(),
+            "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |"
+        );
+        assert_eq!(apply_edit(table, &ins_row(0, &[])), Err(TableError::OutOfRange));
+        assert_eq!(
+            apply_edit(table, &ins_row(4, &[])),
+            Err(TableError::OutOfRange)
+        );
+        assert_eq!(
+            apply_edit(table, &ins_row(1, &["a", "b", "c"])),
+            Err(TableError::OutOfRange)
+        );
+        assert_eq!(
+            apply_edit(table, &TableEdit::DeleteRow { row: 3 }),
+            Err(TableError::OutOfRange)
+        );
+    }
+
+    #[test]
+    fn move_row_and_insert_delete_move_column() {
+        let table = "| A | B | C |\n|:--|--:|:-:|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n| 7 | 8 | 9 |\n";
+        assert_eq!(
+            apply_edit(table, &TableEdit::MoveRow { from: 1, to: 3 }).unwrap(),
+            "| A | B | C |\n|:--|--:|:-:|\n| 4 | 5 | 6 |\n| 7 | 8 | 9 |\n| 1 | 2 | 3 |\n"
+        );
+        assert_eq!(
+            apply_edit(table, &TableEdit::MoveRow { from: 3, to: 1 }).unwrap(),
+            "| A | B | C |\n|:--|--:|:-:|\n| 7 | 8 | 9 |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n"
+        );
+        assert_eq!(apply_edit(table, &TableEdit::MoveRow { from: 2, to: 2 }).unwrap(), table);
+        assert_eq!(
+            apply_edit(
+                table,
+                &TableEdit::InsertColumn {
+                    column: 1,
+                    header: Some("New".to_owned()),
+                    values: vec!["a".to_owned(), "b".to_owned()],
+                },
+            )
+            .unwrap(),
+            "| A | New | B | C |\n|:--|---|--:|:-:|\n| 1 | a | 2 | 3 |\n| 4 | b | 5 | 6 |\n| 7 |   | 8 | 9 |\n"
+        );
+        assert_eq!(
+            apply_edit(table, &TableEdit::DeleteColumn { column: 0 }).unwrap(),
+            "| B | C |\n|--:|:-:|\n| 2 | 3 |\n| 5 | 6 |\n| 8 | 9 |\n"
+        );
+        assert_eq!(
+            apply_edit(table, &TableEdit::MoveColumn { from: 0, to: 2 }).unwrap(),
+            "| B | C | A |\n|--:|:-:|:--|\n| 2 | 3 | 1 |\n| 5 | 6 | 4 |\n| 8 | 9 | 7 |\n"
+        );
+        // Appending a column, and refusing to delete the last one.
+        assert_eq!(
+            apply_edit(
+                table,
+                &TableEdit::InsertColumn {
+                    column: 3,
+                    header: None,
+                    values: vec![],
+                },
+            )
+            .unwrap(),
+            "| A | B | C |  |\n|:--|--:|:-:|:-:|\n| 1 | 2 | 3 |  |\n| 4 | 5 | 6 |  |\n| 7 | 8 | 9 |  |\n"
+        );
+        let one = "| A |\n|---|\n| 1 |\n";
+        assert_eq!(
+            apply_edit(one, &TableEdit::DeleteColumn { column: 0 }),
+            Err(TableError::OutOfRange)
+        );
+        assert_eq!(
+            apply_edit(
+                table,
+                &TableEdit::InsertColumn {
+                    column: 4,
+                    header: None,
+                    values: vec![],
+                },
+            ),
+            Err(TableError::OutOfRange)
+        );
+    }
+
+    #[test]
+    fn column_edits_keep_formula_comments_with_their_cells() {
+        let table = "| Item | Qty | Total |\n|---|--:|--:|\n| Valve | 2 | 0 %% =B2*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n";
+        let moved = apply_edit(table, &TableEdit::MoveColumn { from: 2, to: 0 }).unwrap();
+        assert_eq!(
+            moved,
+            "| Total | Item | Qty |\n|--:|---|--:|\n| 0 %% =B2*10 %% | Valve | 2 |\n| 0 %% =B3*10 %% | Pump | 1 |\n"
+        );
+        // The comment words travel; references re-evaluate on recalculation.
+        assert!(moved.contains("%% =B2*10 %% | Valve"));
+    }
+
+    #[test]
+    fn sort_is_numeric_aware_stable_and_keeps_empties_last() {
+        let table = "| Name | N |\n|---|---|\n| b | 10 |\n| a | 2 |\n| c | 10 |\n| d | |\n| e | x |\n| f | 1 |\n";
+        let asc = TableEdit::Sort {
+            column: 1,
+            direction: SortDirection::Ascending,
+        };
+        assert_eq!(
+            apply_edit(table, &asc).unwrap(),
+            "| Name | N |\n|---|---|\n| f | 1 |\n| a | 2 |\n| b | 10 |\n| c | 10 |\n| e | x |\n| d | |\n"
+        );
+        let desc = TableEdit::Sort {
+            column: 1,
+            direction: SortDirection::Descending,
+        };
+        assert_eq!(
+            apply_edit(table, &desc).unwrap(),
+            "| Name | N |\n|---|---|\n| e | x |\n| b | 10 |\n| c | 10 |\n| a | 2 |\n| f | 1 |\n| d | |\n"
+        );
+        // Text ignores case; equal keys keep their order (b before c above).
+        let words = "| W |\n|---|\n| Banana |\n| apple |\n| Cherry |\n";
+        assert_eq!(
+            apply_edit(
+                words,
+                &TableEdit::Sort {
+                    column: 0,
+                    direction: SortDirection::Ascending,
+                },
+            )
+            .unwrap(),
+            "| W |\n|---|\n| apple |\n| Banana |\n| Cherry |\n"
+        );
+        // Decimal-comma numbers sort by value, not as text.
+        let commas = "| N |\n|---|\n| 2,5 |\n| 10,1 |\n| 1,9 |\n";
+        assert_eq!(
+            apply_edit(commas, &asc_column()).unwrap(),
+            "| N |\n|---|\n| 1,9 |\n| 2,5 |\n| 10,1 |\n"
+        );
+        // Already sorted changes nothing.
+        let sorted = "| N |\n|---|\n| 1 |\n| 2 |\n";
+        assert_eq!(apply_edit(sorted, &asc_column()).unwrap(), sorted);
+        assert_eq!(
+            apply_edit(sorted, &TableEdit::Sort {
+                column: 5,
+                direction: SortDirection::Ascending,
+            }),
+            Err(TableError::OutOfRange)
+        );
+    }
+
+    fn asc_column() -> TableEdit {
+        TableEdit::Sort {
+            column: 0,
+            direction: SortDirection::Ascending,
+        }
+    }
+
+    #[test]
+    fn set_cell_through_the_planner_and_bad_tables() {
+        let table = "| A | B |\n|---|---|\n| x \\| y | 2 |\n";
+        assert_eq!(
+            apply_edit(
+                table,
+                &TableEdit::SetCell {
+                    row: 1,
+                    column: 0,
+                    value: "p|q".to_owned(),
+                },
+            )
+            .unwrap(),
+            "| A | B |\n|---|---|\n| p\\|q | 2 |\n"
+        );
+        assert_eq!(
+            plan_table_edit("just text\n", 0..10, &ins_row(1, &[])),
+            Err(TableError::NotATable)
+        );
+        // JSON in, patch JSON out; unknown ops are invalid requests.
+        let json = table_edit_request_json(
+            table,
+            0,
+            table.len(),
+            r#"{"op":"delete_row","row":1}"#,
+        );
+        assert_eq!(
+            json,
+            format!(
+                "{{\"start_byte\":{},\"end_byte\":{},\"replacement\":\"\"}}",
+                table.find("\n| x").unwrap(),
+                table.len()
+            )
+        );
+        assert_eq!(
+            table_edit_request_json(table, 0, table.len(), r#"{"op":"warp"}"#),
+            "{\"error\":\"invalid_request\"}"
+        );
+        assert_eq!(
+            table_edit_request_json(table, 0, table.len(), r#"{"op":"sort","column":1}"#),
+            "null"
+        );
+    }
+
 }

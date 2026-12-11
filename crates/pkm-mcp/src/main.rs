@@ -377,7 +377,122 @@ struct ChangeCanvas {
     path: String,
     /// Revision returned by read_note for the canvas being changed.
     expected_revision: String,
-    /// The changes, applied in order: each sees the ones before it (add a
+    /// One structural edit of a Markdown table, as `edit_table` sends it:
+/// the operation and its fields (see `pkm_core::table::TableEdit`).
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum EditTableOp {
+    /// Set one cell's text (pipes escaped). Row 0 is the header.
+    SetCell {
+        /// Row 0 is the header, row 1 the first body row.
+        row: usize,
+        /// Column from 0.
+        column: usize,
+        /// The new cell text, as shown.
+        value: String,
+    },
+    /// Insert a body row before body row `row` (1 is before the first
+    /// body row; one past the last appends).
+    InsertRow {
+        /// Body position to insert before, from 1.
+        row: usize,
+        /// The new row's cell texts, in column order; missing cells are
+        /// empty.
+        #[serde(default)]
+        values: Vec<String>,
+    },
+    /// Delete body row `row` (1 is the first body row).
+    DeleteRow {
+        /// Body row to delete, from 1.
+        row: usize,
+    },
+    /// Move body row `from` so it ends up at body row `to` (both 1-based).
+    MoveRow {
+        /// Body row to move, from 1.
+        from: usize,
+        /// Body row it becomes, from 1.
+        to: usize,
+    },
+    /// Insert a column at `column` (0-based; the width appends). The new
+    /// delimiter copies the neighbouring alignment.
+    InsertColumn {
+        /// Column index the new column takes, from 0 to the width.
+        column: usize,
+        /// The new header cell's text.
+        #[serde(default)]
+        header: Option<String>,
+        /// The new column's body cells, top to bottom.
+        #[serde(default)]
+        values: Vec<String>,
+    },
+    /// Delete column `column` (0-based); the last column stays.
+    DeleteColumn {
+        /// Column to delete, from 0.
+        column: usize,
+    },
+    /// Move column `from` so it ends up at column `to` (both 0-based);
+    /// formula comments move with their cells.
+    MoveColumn {
+        /// Column to move, from 0.
+        from: usize,
+        /// Column it becomes, from 0.
+        to: usize,
+    },
+    /// Sort body rows by `column`, stably and numeric-aware; empty
+    /// cells are last in both directions.
+    Sort {
+        /// Column to sort by, from 0.
+        column: usize,
+        /// "ascending" (default) or "descending".
+        #[serde(default)]
+        direction: pkm_core::table::SortDirection,
+    },
+}
+
+impl From<EditTableOp> for pkm_core::table::TableEdit {
+    fn from(op: EditTableOp) -> Self {
+        match op {
+            EditTableOp::SetCell { row, column, value } => Self::SetCell { row, column, value },
+            EditTableOp::InsertRow { row, values } => Self::InsertRow { row, values },
+            EditTableOp::DeleteRow { row } => Self::DeleteRow { row },
+            EditTableOp::MoveRow { from, to } => Self::MoveRow { from, to },
+            EditTableOp::InsertColumn { column, header, values } => {
+                Self::InsertColumn { column, header, values }
+            }
+            EditTableOp::DeleteColumn { column } => Self::DeleteColumn { column },
+            EditTableOp::MoveColumn { from, to } => Self::MoveColumn { from, to },
+            EditTableOp::Sort { column, direction } => Self::Sort { column, direction },
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EditTable {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the note being edited.
+    expected_revision: String,
+    /// The table's index in the note, from 0, counted in the order of the
+    /// note's tables. Give this, or start_byte and end_byte, not both.
+    table_index: Option<usize>,
+    /// Inclusive UTF-8 byte offset where the table starts, as an edit unit
+    /// of kind table gives it. Use with end_byte instead of table_index.
+    start_byte: Option<usize>,
+    /// Exclusive UTF-8 byte offset where the table ends.
+    end_byte: Option<usize>,
+    /// The structural edit to plan (see the operation descriptions).
+    #[serde(flatten)]
+    edit: EditTableOp,
+    /// Report the patch without writing the note (default false). Works
+    /// without --allow-write.
+    dry_run: Option<bool>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+/// The changes, applied in order: each sees the ones before it (add a
     /// node, then connect to it). A new node or edge needs an id that no
     /// node or edge has.
     ops: Vec<pkm_core::canvas::Change>,
@@ -2251,6 +2366,140 @@ impl Server {
         }
     }
 
+
+    #[tool(
+        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), and sort (column, direction ascending or descending, stable, numeric-aware, empty cells last). Only the table's own lines change: padding, the alignment (delimiter) row, line endings (LF or CRLF), and every byte outside the table stay, and a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves; references inside formulas are not rewritten, so recalculate_table re-evaluates them afterwards. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_table(
+        &self,
+        Parameters(input): Parameters<EditTable>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let choice = match (input.table_index, input.start_byte, input.end_byte) {
+            (Some(index), None, None) => TableChoice::Index(index),
+            (None, Some(start), Some(end)) => TableChoice::Range(start, end),
+            _ => {
+                return Ok(CallToolResult::structured_error(json!({
+                    "error": "invalid_request",
+                    "message": "Give either table_index, or both start_byte and end_byte.",
+                })));
+            }
+        };
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        if pkm_vault_fs::is_sheet_path(&input.path)
+            || pkm_vault_fs::is_not_markdown_path(&input.path)
+        {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "Only Markdown notes have formula tables.",
+            })));
+        }
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let edit: pkm_core::table::TableEdit = input.edit.into();
+        let vault = Arc::clone(&self.vault);
+        let path = input.path;
+        let reason = input.reason;
+        let outcome = tokio::task::spawn_blocking(
+            move || -> Result<Result<serde_json::Value, serde_json::Value>, VaultError> {
+                let note = vault.read_note(&path)?;
+                let current = note.revision();
+                if current != revision {
+                    return Ok(Err(
+                        json!({"error": "conflict", "current_revision": current.to_string()}),
+                    ));
+                }
+                let source = note.source();
+                let range = match choice {
+                    TableChoice::Index(index) => {
+                        match pkm_core::table_recalc::table_ranges(source).get(index) {
+                            Some(range) => range.clone(),
+                            None => return Ok(Err(json!({"error": "table_not_found"}))),
+                        }
+                    }
+                    TableChoice::Range(start, end) => start..end,
+                };
+                let patch = match pkm_core::table::plan_table_edit(source, range, &edit) {
+                    Ok(patch) => patch,
+                    Err(error) => {
+                        return Ok(Err(json!({
+                            "error": error.code(),
+                            "message": error.to_string(),
+                        })));
+                    }
+                };
+                let changed = patch.is_some();
+                if dry_run || !changed {
+                    return Ok(Ok(json!({
+                        "path": path,
+                        "dry_run": dry_run,
+                        "changed": changed,
+                        "patch": patch.map(|patch| json!({
+                            "start_byte": patch.start,
+                            "end_byte": patch.end,
+                            "replacement": patch.replacement,
+                        })),
+                        "revision": current.to_string(),
+                    })));
+                }
+                let patch = patch.expect("a changed edit has a patch");
+                let receipt = vault.edit_note_with_reason(
+                    &path,
+                    current,
+                    patch.start..patch.end,
+                    &patch.replacement,
+                    reason.as_deref(),
+                )?;
+                let mut value = json!({
+                    "path": path,
+                    "dry_run": false,
+                    "changed": true,
+                    "patch": {
+                        "start_byte": patch.start,
+                        "end_byte": patch.end,
+                        "replacement": patch.replacement,
+                    },
+                    "revision": receipt.note.revision().to_string(),
+                });
+                if let Some(id) = receipt.recovery_id {
+                    value["recovery_id"] = json!(id);
+                }
+                if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
+                    value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+                }
+                Ok(Ok(value))
+            },
+        )
+        .await
+        .map_err(|_| ErrorData::internal_error("Table edit task failed", None))?;
+        let value = match outcome {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return Ok(CallToolResult::structured_error(error)),
+            Err(error) => {
+                return vault_result(Err::<serde_json::Value, VaultError>(error));
+            }
+        };
+        if value["changed"] == true && value["dry_run"] == false {
+            self.written(Ok(CallToolResult::structured(value)))
+        } else {
+            Ok(CallToolResult::structured(value))
+        }
+    }
+
     #[tool(
         description = "List the vault's tags as a tree. Tags nest by `/`: `#project/alpha/design` is under `project/alpha` and `project`, inline and in frontmatter (`tags`, `tag`). Each node has its full normalized name (lowercase), its last segment, direct_notes (notes carrying the name itself), total_notes (distinct notes carrying it or a tag below it), and children sorted by segment; tagged_notes counts the notes with any listed tag. Only notes this client may read are counted. With prefix, only that tag's subtree. Filter list_notes, search, and list_tasks by a tag to find its notes.",
         annotations(read_only_hint = true, open_world_hint = false)
@@ -3985,6 +4234,172 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    fn edit_table_request(value: serde_json::Value) -> Parameters<EditTable> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[test]
+    fn edit_table_is_offered_in_both_modes_and_describes_its_operations() {
+        let root = tempfile::tempdir().unwrap();
+        for allow_write in [false, true] {
+            assert!(
+                server(root.path(), allow_write)
+                    .tool_router
+                    .has_route("edit_table")
+            );
+        }
+        let tool = server(root.path(), false)
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "edit_table")
+            .unwrap();
+        let description = tool.description.unwrap_or_default();
+        for word in ["insert_row", "move_column", "sort", "dry_run", "--allow-write", "conflict"] {
+            assert!(description.contains(word), "{word}");
+        }
+        let annotations = tool.annotations.unwrap();
+        assert_eq!(annotations.read_only_hint, Some(false));
+        assert_eq!(annotations.destructive_hint, Some(false));
+        assert_eq!(annotations.open_world_hint, Some(false));
+        let schema = serde_json::to_string(&tool.input_schema).unwrap();
+        for word in ["insert_row", "delete_column", "move_row", "ascending"] {
+            assert!(schema.contains(word), "{word}: {schema}");
+        }
+    }
+
+    #[tokio::test]
+    async fn edit_table_dry_run_plans_and_a_write_applies_one_patch() {
+        const NOTE: &str = "# Parts\n\n| Item | Qty |\n|---|--:|\n| Valve | 2 |\n| Pump | 1 |\n";
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Parts.md");
+        fs_write(&path, NOTE);
+        let server = server(root.path(), true);
+        let revision = Revision::of(NOTE.as_bytes()).to_string();
+
+        let dry = server
+            .edit_table(edit_table_request(json!({
+                "path": "Parts.md", "expected_revision": revision, "table_index": 0,
+                "op": "move_row", "from": 1, "to": 2, "dry_run": true,
+            })))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(dry["changed"], true);
+        assert_eq!(dry["dry_run"], true);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), NOTE);
+
+        let written = server
+            .edit_table(edit_table_request(json!({
+                "path": "Parts.md", "expected_revision": revision, "table_index": 0,
+                "op": "move_row", "from": 1, "to": 2, "reason": "test",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(written.is_error, Some(true), "{written:?}");
+        let value = written.structured_content.unwrap();
+        assert_eq!(value["changed"], true);
+        let expected = "# Parts\n\n| Item | Qty |\n|---|--:|\n| Pump | 1 |\n| Valve | 2 |\n";
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        assert_eq!(value["revision"], Revision::of(expected.as_bytes()).to_string());
+
+        // Moving a row onto itself changes nothing and writes nothing.
+        let current = value["revision"].as_str().unwrap().to_owned();
+        let same = server
+            .edit_table(edit_table_request(json!({
+                "path": "Parts.md", "expected_revision": current, "table_index": 0,
+                "op": "move_row", "from": 1, "to": 1,
+            })))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(same["changed"], false);
+        assert_eq!(same["patch"], serde_json::Value::Null);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn edit_table_read_only_refuses_writes_but_allows_dry_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Parts.md");
+        fs_write(&path, PARTS);
+        let server = server(root.path(), false);
+        let revision = Revision::of(PARTS.as_bytes()).to_string();
+
+        let refused = server
+            .edit_table(edit_table_request(json!({
+                "path": "Parts.md", "expected_revision": revision, "table_index": 0,
+                "op": "delete_row", "row": 1,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true));
+        assert_eq!(refused.structured_content.unwrap()["error"], "read_only");
+
+        let dry = server
+            .edit_table(edit_table_request(json!({
+                "path": "Parts.md", "expected_revision": revision, "table_index": 0,
+                "op": "delete_row", "row": 1, "dry_run": true,
+            })))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(dry["changed"], true);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), PARTS);
+    }
+
+    #[tokio::test]
+    async fn edit_table_reports_bad_requests_by_code() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(&root.path().join("Parts.md"), PARTS);
+        fs_write(&root.path().join("Prices.csv"), "a,b\n1,2\n");
+        let server = server(root.path(), true);
+        let revision = Revision::of(PARTS.as_bytes()).to_string();
+
+        for (extra, code) in [
+            (json!({"op": "delete_row", "row": 1}), "invalid_request"),
+            (json!({"op": "delete_row", "row": 1, "table_index": 0, "start_byte": 0, "end_byte": 1}), "invalid_request"),
+            (json!({"op": "delete_row", "row": 1, "table_index": 3}), "table_not_found"),
+            (json!({"op": "delete_row", "row": 1, "start_byte": 0, "end_byte": 4}), "not_a_table"),
+            (json!({"op": "delete_row", "row": 9, "table_index": 0}), "out_of_range"),
+            (json!({"op": "delete_column", "column": 9, "table_index": 0}), "out_of_range"),
+        ] {
+            let mut request = json!({
+                "path": "Parts.md", "expected_revision": revision, "dry_run": true,
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                request[key] = value.clone();
+            }
+            let result = server
+                .edit_table(edit_table_request(request))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(true), "{result:?}");
+            assert_eq!(result.structured_content.unwrap()["error"], code);
+        }
+
+        let malformed = server
+            .edit_table(edit_table_request(json!({
+                "path": "Parts.md", "expected_revision": "not-a-revision",
+                "table_index": 0, "op": "delete_row", "row": 1, "dry_run": true,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(malformed.structured_content.unwrap()["error"], "invalid_revision");
+
+        let sheet = server
+            .edit_table(edit_table_request(json!({
+                "path": "Prices.csv", "expected_revision": revision,
+                "table_index": 0, "op": "delete_row", "row": 1, "dry_run": true,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(sheet.structured_content.unwrap()["error"], "not_a_note");
     }
 
     fn fs_write(path: &std::path::Path, text: &str) {

@@ -509,6 +509,12 @@ export function browserHost(
     async planTableCellEdit(source, unit, row, column, value) {
       return core.planTableCellEdit(source, unit.start, unit.end, row, column, value);
     },
+    async planTableEdit(source, unit, edit) {
+      return core.planTableEdit(source, unit.start, unit.end, edit);
+    },
+    async recalculateTable(source, unit) {
+      return core.recalculateTable(source, unit.start, unit.end);
+    },
     async planPropertyEdit(source, edit) {
       // The core checks declared kinds against this vault's types text before
       // it plans a patch; the shared UI calls this same host method on both apps.

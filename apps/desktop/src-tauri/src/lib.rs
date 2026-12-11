@@ -1744,6 +1744,14 @@ fn plan_table_cell_edit(
     pkm_core::table::table_cell_edit_json(&source, start, end, row, column, &value)
 }
 
+/// Plans one structural Markdown table edit in the table unit at
+/// `start..end` (JSON patch, `null`, or `{"error"}`); the request is the
+/// JSON edit (`{"op": …}`) the shared UI sends.
+#[tauri::command]
+fn plan_table_edit(source: String, start: usize, end: usize, request: String) -> String {
+    pkm_core::table::table_edit_request_json(&source, start, end, &request)
+}
+
 /// Plans the recalculation of the table unit at `start..end`: JSON
 /// `{"patches": [...]}` (empty when every formula value is current) or
 /// `{"error"}`.
@@ -2359,6 +2367,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sheet_grid,
         plan_cell_edit,
         plan_table_cell_edit,
+        plan_table_edit,
         plan_table_recalc,
         recalculate_table,
         plan_canvas_edit,
