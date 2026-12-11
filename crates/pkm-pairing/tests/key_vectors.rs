@@ -89,8 +89,14 @@ fn the_pake_transcript_and_envelope_key_are_pinned() {
     let (host, hmsg) =
         PakeHost::start_with_rng("123456", BINDING, &mut XorShift(0xfedc_ba98_7654_3211));
     // PINNED-JMSG / PINNED-HMSG: filled from the first run.
-    assert_eq!(hex(&jmsg), "41eddcccd0dfe3e36fe7b5b49bebdd77d1e71e1998d2ea7949602d4338d9273dc4");
-    assert_eq!(hex(&hmsg), "42de51acb577e4647432d2e6116e9e07d3219b5fe364f835e8cb66e1a7f7b6752a");
+    assert_eq!(
+        hex(&jmsg),
+        "41eddcccd0dfe3e36fe7b5b49bebdd77d1e71e1998d2ea7949602d4338d9273dc4"
+    );
+    assert_eq!(
+        hex(&hmsg),
+        "42de51acb577e4647432d2e6116e9e07d3219b5fe364f835e8cb66e1a7f7b6752a"
+    );
     let joined = joiner.step(&hmsg).unwrap();
     let hosted = host.step(&jmsg).unwrap();
     // Tags agree byte for byte on both sides.
@@ -98,7 +104,10 @@ fn the_pake_transcript_and_envelope_key_are_pinned() {
     let tag_h = hosted.seal(JOINER, b"confirmation");
     assert_eq!(tag_j, tag_h);
     // PINNED-TAG: pins shared-key derivation + binding inclusion.
-    assert_eq!(hex(&tag_j), "94b2d73285a8245d348c88b588764ac9f1d8e21792474ddb759e39d7f1afc7a7636f6e6669726d6174696f6e");
+    assert_eq!(
+        hex(&tag_j),
+        "94b2d73285a8245d348c88b588764ac9f1d8e21792474ddb759e39d7f1afc7a7636f6e6669726d6174696f6e"
+    );
     // Envelope under the same channel: fixed secrets struct. The nonce
     // is random, so pin the open result and the length, and pin that a
     // different binding fails (the AAD binding).
