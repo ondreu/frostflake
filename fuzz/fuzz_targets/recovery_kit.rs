@@ -3,6 +3,7 @@
 //! -- never panic. Valid kits derived here are the test words.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+use pkm_mesh::membership::Signer;
 use pkm_mesh::RecoveryKit;
 
 fuzz_target!(|data: &[u8]| {
