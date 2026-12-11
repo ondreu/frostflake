@@ -725,6 +725,14 @@ pub fn parse_edge_line(text: &str) -> Option<(Vec<NodeOcc>, Vec<EdgeOcc>)> {
             if label_form == LabelForm::Pipe && text[cursor..].starts_with('|') {
                 cursor += 1;
             }
+            // A loose (colon) label is followed by its own arrow token:
+            // skip that arrow, it is not a second edge.
+            if label_form == LabelForm::Colon {
+                let at = skip_ws(text, cursor);
+                if let Some(second) = match_arrow_at(text, at) {
+                    cursor = second.end;
+                }
+            }
         }
         cursor = skip_ws(text, cursor);
         let (to_node, to_end) = parse_node_at(text, cursor)?;
