@@ -607,6 +607,32 @@ struct DeleteNote {
     reason: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct PinNote {
+    /// Path to an existing note relative to the vault root.
+    path: String,
+    /// Where in the pin list to pin: 0-based position; omitted appends.
+    position: Option<usize>,
+    /// The pin file's revision from list_pinned. Omit to pin against the
+    /// current file (a changed file between the list and the pin is still
+    /// checked under the save lock); give it to refuse a stale pin list.
+    expected_revision: Option<String>,
+    /// Why you pin, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct UnpinNote {
+    /// Path of the pinned note relative to the vault root.
+    path: String,
+    /// The pin file's revision from list_pinned, as for pin_note.
+    expected_revision: Option<String>,
+    /// Why you unpin, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
 /// The table to recalculate: by index among the note's tables, or by its
 /// byte range.
 enum TableChoice {
@@ -1033,6 +1059,8 @@ impl Server {
             tool_router.remove_route("edit_canvas_card");
             tool_router.remove_route("change_canvas");
             tool_router.remove_route("edit_mermaid");
+            tool_router.remove_route("pin_note");
+            tool_router.remove_route("unpin_note");
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
@@ -2054,7 +2082,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Read one mermaid diagram of a note as a typed model: for a flowchart its nodes (id, label, shape, subgraph), edges (from, to, label, arrow), subgraphs, direction, classDefs and styles; for a sequence diagram its participants and actors, messages, notes, activations and blocks. The index counts mermaid fences only, from 0 (default 0). Lines the core does not type (comments, directives, unsupported syntax, other diagram kinds) are kept verbatim and never edited. Returns the note revision for edit_mermaid. Errors: diagram_not_found, not_found.",
+        description = "Read one mermaid diagram of a note as a typed model: for a flowchart its nodes (id, label, shape, subgraph), edges (from, to, label, arrow), subgraphs, direction, classDefs and styles; for a sequence diagram its participants and actors, messages, notes, activations and blocks; for a state diagram its states (id, description, kind choice/fork/join/state, composite, parent, direction), transitions and notes; for a class diagram its classes (name, annotation, generic, label, namespace, members with visibility/type/name/kind/return_type/classifier), relationships (from, to, arrow, cardinalities, label), namespaces and notes. The index counts mermaid fences only, from 0 (default 0). Lines the core does not type (comments, directives, unsupported syntax, other diagram kinds) are kept verbatim and never edited. Returns the note revision for edit_mermaid. Errors: diagram_not_found, not_found.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_mermaid(
@@ -2071,7 +2099,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit one mermaid diagram of a note with operations applied in order, all or nothing, as minimal byte patches inside that fence; every other byte of the note stays. Flowchart: add_node (label, optional id/shape/subgraph; ids are generated n1, n2, ... when omitted), rename_node, relabel_node, reshape_node, delete_node (removes its edges), add_edge/relabel_edge/retype_edge/delete_edge (by from/to or by index), set_direction (optional subgraph), add_to_subgraph/remove_from_subgraph, create_subgraph/delete_subgraph. Sequence: add_participant/add_actor (generated P1, P2, ...), rename_participant (alias and/or new_id), reorder_participant, delete_participant (with its messages), add_message/edit_message/delete_message/move_message (by index), add_note/edit_note/delete_note, add_activation/delete_activation, add_block/edit_block/delete_block. Read with read_mermaid first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, diagram_not_found) nothing is written. Returns path, revision, changed (false when nothing differs), index, and the patches. Writing needs --allow-write.",
+        description = "Edit one mermaid diagram of a note with operations applied in order, all or nothing, as minimal byte patches inside that fence; every other byte of the note stays. Flowchart: add_node (label, optional id/shape/subgraph; ids are generated n1, n2, ... when omitted), rename_node, relabel_node, reshape_node, delete_node (removes its edges), add_edge/relabel_edge/retype_edge/delete_edge (by from/to or by index), set_direction (optional subgraph), add_to_subgraph/remove_from_subgraph, create_subgraph/delete_subgraph. Sequence: add_participant/add_actor (generated P1, P2, ...), rename_participant (alias and/or new_id), reorder_participant, delete_participant (with its messages), add_message/edit_message/delete_message/move_message (by index), add_note/edit_note/delete_note, add_activation/delete_activation,  State: add_state (description, optional id/composite/kind; ids generated s1, s2, ...), rename_state, relabel_state (description null clears), delete_state (removes its transitions), add_transition/relabel_transition/delete_transition (by from/to or by index; index scoped when from/to are given), move_state (composite null moves out), set_direction (optional subgraph = composite state id). Class: add_class (name, optional annotation/namespace; names generated Class1, Class2, ...), rename_class, delete_class (with its members and relationships), add_member/edit_member/delete_member (by class name and member index), add_relationship/relabel_relationship/retype_relationship/delete_relationship (by from/to or by index). add_block/edit_block/delete_block. Read with read_mermaid first and pass its revision as expected_revision; a stale revision returns conflict with current_revision. If any operation fails (node_not_found, edge_not_found, duplicate_id, invalid_value, diagram_not_found) nothing is written. Returns path, revision, changed (false when nothing differs), index, and the patches. Writing needs --allow-write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -2677,6 +2705,118 @@ impl Server {
             .await
             .map_err(|_| ErrorData::internal_error("Tag tree task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "List the vault's pinned notes, in order, from `.frostflake/pinned.json` (the sidebar pin list, which syncs with the vault). Each entry is a path and missing (true when the note is gone or outside this client's read scope; a missing entry is reported, never dropped). The result also gives the pin file's revision, which pin_note and unpin_note accept as expected_revision. A missing pin file lists none. A malformed pin file is an error (invalid_pinned) and is never rewritten.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_pinned(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.list_pinned())
+            .await
+            .map_err(|_| ErrorData::internal_error("Pinned list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Pin one note in the sidebar pin list (`.frostflake/pinned.json`), at position (0-based; omitted appends). The note must exist (not_found otherwise); a duplicate is already_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards (pinned entries with missing flags, and the new revision). Moving or renaming a pinned note rewrites its entry, and deleting it removes it, both through the batch path. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn pin_note(
+        &self,
+        Parameters(input): Parameters<PinNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        // Resolve the caller's expected revision to the current one when
+        // omitted, so the vault's revision check still applies under its
+        // save lock (a concurrent change since this read conflicts).
+        let result = tokio::task::spawn_blocking(move || {
+            let expected = match input.expected_revision.as_deref() {
+                Some(revision) => {
+                    let current = vault.list_pinned()?.revision;
+                    if revision != current {
+                        return Err(pkm_vault_fs::VaultError::Edit(
+                            pkm_core::EditError::StaleRevision {
+                                actual: current.parse().map_err(|_| {
+                                    pkm_vault_fs::VaultError::Io(io::Error::other(
+                                        "pin file revision is not a revision",
+                                    ))
+                                })?,
+                            },
+                        ));
+                    }
+                    Some(current)
+                }
+                None => Some(vault.list_pinned()?.revision),
+            };
+            vault.pin_note(
+                &input.path,
+                input.position,
+                expected.as_deref(),
+                input.reason.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Pin task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Remove one note from the sidebar pin list (`.frostflake/pinned.json`). A path that is not pinned is not_pinned. Give expected_revision from list_pinned to refuse a pin list that changed since (conflict). Returns the list afterwards. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn unpin_note(
+        &self,
+        Parameters(input): Parameters<UnpinNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let expected = match input.expected_revision.as_deref() {
+                Some(revision) => {
+                    let current = vault.list_pinned()?.revision;
+                    if revision != current {
+                        return Err(pkm_vault_fs::VaultError::Edit(
+                            pkm_core::EditError::StaleRevision {
+                                actual: current.parse().map_err(|_| {
+                                    pkm_vault_fs::VaultError::Io(io::Error::other(
+                                        "pin file revision is not a revision",
+                                    ))
+                                })?,
+                            },
+                        ));
+                    }
+                    Some(current)
+                }
+                None => Some(vault.list_pinned()?.revision),
+            };
+            vault.unpin_note(&input.path, expected.as_deref(), input.reason.as_deref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Unpin task failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(
@@ -6066,6 +6206,59 @@ mod tests {
             .unwrap();
         assert_eq!(stale.is_error, Some(true));
         assert_eq!(stale.structured_content.unwrap()["error"], "conflict");
+    }
+
+    #[tokio::test]
+    async fn read_and_edit_state_and_class_mermaid() {
+        let root = tempfile::tempdir().unwrap();
+        let note = "# Doc\n\n```mermaid\nstateDiagram-v2\n    [*] --> Idle\n    Idle --> Running : start\n    Running --> [*]\n```\n\n```mermaid\nclassDiagram\n    class Animal {\n        +int age\n    }\n    Animal <|-- Duck\n```\n";
+        fs_write(&root.path().join("Note.md"), note);
+        let server = server(root.path(), true);
+
+        let read = server
+            .read_mermaid(mermaid_read_req("Note.md", Some(0)))
+            .await
+            .unwrap();
+        assert_ne!(read.is_error, Some(true), "{read:?}");
+        let read = read.structured_content.unwrap();
+        assert_eq!(read["kind"], "state");
+        assert_eq!(read["model"]["states"].as_array().unwrap().len(), 2);
+        let revision = read["revision"].as_str().unwrap().to_owned();
+        let edited = server
+            .edit_mermaid(mermaid_edit_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "index": 0,
+                "operations": [{"op": "relabel_state", "id": "Idle", "description": "Waiting"}],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(edited.is_error, Some(true), "{edited:?}");
+        assert_eq!(edited.structured_content.unwrap()["changed"], true);
+        let after = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        assert!(after.contains("Idle: Waiting"), "{after}");
+
+        let read = server
+            .read_mermaid(mermaid_read_req("Note.md", Some(1)))
+            .await
+            .unwrap();
+        let read = read.structured_content.unwrap();
+        assert_eq!(read["kind"], "class");
+        assert_eq!(read["model"]["classes"].as_array().unwrap().len(), 2);
+        let revision = read["revision"].as_str().unwrap().to_owned();
+        let edited = server
+            .edit_mermaid(mermaid_edit_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "index": 1,
+                "operations": [{"op": "add_member", "class": "Animal", "member": "+String name"}],
+            })))
+            .await
+            .unwrap();
+        assert_ne!(edited.is_error, Some(true), "{edited:?}");
+        let after = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        assert!(after.contains("+String name"), "{after}");
+        assert!(after.contains("Idle: Waiting"), "{after}");
     }
 
     #[tokio::test]

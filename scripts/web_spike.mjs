@@ -2351,6 +2351,45 @@ async function scenario(kind, url, workspace) {
 // next, typing into the day, the outliner (newest first, paged by scrolling), and the
 // settings errors. Daily notes are seeded through the store, not the shared fixture, so
 // the other scenarios' file counts stay as they are.
+// Seeding (T6): a vault created through the welcome screen is written from
+// the shared core plan (WASM pkm_seed_plan) through the store. The files on
+// disk are compared byte for byte with a fresh plan for today, asked of the
+// same core in the page, so the bytes come from the core on both sides.
+async function seeded(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    page.on("pageerror", (error) => { throw error; });
+    await page.goto(url);
+    await page.getByRole("button", { name: "Create a vault" }).waitFor();
+    await page.getByRole("button", { name: "Create a vault" }).click();
+    await page.getByLabel("Name").fill("Seeded vault");
+    await page.getByRole("button", { name: "Create vault" }).click();
+    await page.waitForFunction(() => window.pkmSpike?.store);
+    const today = await page.evaluate(() => {
+      const now = new Date();
+      const pad = (value) => String(value).padStart(2, "0");
+      return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    });
+    const plan = await page.evaluate((day) => window.pkmSpike.core.seedPlan(day), today);
+    const byPath = new Map(Object.entries(await exportStore(page)));
+    assert.equal(byPath.size, plan.length, `store holds the ${plan.length} seeded files`);
+    for (const file of plan) {
+      const stored = byPath.get(file.path);
+      assert.ok(stored, `seeded file ${file.path} is in the store`);
+      assert.equal(Buffer.from(stored).toString("utf8"), file.source, `seeded bytes of ${file.path}`);
+    }
+    const startHere = Buffer.from(byPath.get("Start here.md")).toString("utf8");
+    assert.ok(startHere.includes("Welcome to your new vault"));
+    assert.ok(byPath.has(`Daily/${today}.md`), "today's daily note seeded");
+    report.rendering.push({ seeded: kind, files: plan.length });
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function daily(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -2614,6 +2653,55 @@ async function renameDelete(kind, url) {
     }, staleDeleted);
     assert.ok(staleRefused, "a stale delete revision is refused");
     assert.ok((await storePaths()).includes(staleDeleted), "a refused delete removes nothing");
+
+    // Pinned notes through the host: pin/list/move/unpin, a duplicate and a
+    // missing note refused, and the entry following a rename and a delete.
+    const pinnedPath = ".frostflake/pinned.json";
+    const pinTarget = "Links/Own links.md";
+    const pinned = await page.evaluate(async (path) => window.pkmSpike.host.pin(path), pinTarget);
+    assert.deepEqual(pinned, [{ path: pinTarget, missing: false }], JSON.stringify(pinned));
+    assert.equal(await readText(pinnedPath), '{\n  "pinned": [\n    "Links/Own links.md"\n  ]\n}\n');
+    const listedPins = await page.evaluate(() => window.pkmSpike.host.listPinned());
+    assert.deepEqual(listedPins, pinned);
+    const duplicate = await page.evaluate(async (path) => {
+      try { await window.pkmSpike.host.pin(path); return null; } catch (error) { return error.code ?? null; }
+    }, pinTarget);
+    assert.equal(duplicate, "already_pinned");
+    const missingPin = await page.evaluate(async () => {
+      try { await window.pkmSpike.host.pin("No such note.md"); return null; } catch (error) { return error.code ?? null; }
+    });
+    assert.equal(missingPin, "not_found");
+    // The entry follows a rename, then leaves with the note on delete.
+    await page.evaluate(async ([from, title]) => {
+      const host = window.pkmSpike.host;
+      return host.renameNote({ path: from, newTitle: title });
+    }, [pinTarget, "Renamed own links"]);
+    const afterRename = await page.evaluate(() => window.pkmSpike.host.listPinned());
+    assert.deepEqual(afterRename, [{ path: "Links/Renamed own links.md", missing: false }], JSON.stringify(afterRename));
+    assert.equal(await readText(pinnedPath), '{\n  "pinned": [\n    "Links/Renamed own links.md"\n  ]\n}\n');
+    await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Links/Renamed own links.md");
+    const afterDelete = await page.evaluate(() => window.pkmSpike.host.listPinned());
+    assert.deepEqual(afterDelete, [], JSON.stringify(afterDelete));
+    assert.equal(await readText(pinnedPath), '{"pinned": []}\n');
+    // A missing pinned note is reported, not dropped.
+    await putExternal(page, "Pinned gone.md", encode("# Gone\n"));
+    await page.evaluate(() => window.pkmSpike.host.pin("Pinned gone.md"));
+    await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Pinned gone.md");
+    // The delete above removed its entry too; pin a dangling path directly
+    // in the store and confirm the list reports it missing.
+    await putExternal(page, pinnedPath, new TextEncoder().encode('{"pinned": ["Pinned gone.md"]}\n'));
+    const dangling = await page.evaluate(() => window.pkmSpike.host.listPinned());
+    assert.deepEqual(dangling, [{ path: "Pinned gone.md", missing: true }], JSON.stringify(dangling));
+    const unpinned = await page.evaluate(() => window.pkmSpike.host.unpin("Pinned gone.md"));
+    assert.deepEqual(unpinned, []);
 
     assert.deepEqual(page.errors, []);
     report.renameDelete.push({ store: kind, moved: true, renamed: true, deleted: true, broken: 5 });
@@ -3257,6 +3345,7 @@ try {
   const only = process.env.WEB_SPIKE_ONLY;
   for (const kind of ["opfs", "indexeddb"]) {
     if (only === "objects") { await objects(kind, url); continue; }
+    if (only === "seeded") { await seeded(kind, url); continue; }
     if (only === "createimport") { await createImport(kind, url); continue; }
     if (only === "rendering") { await rendering(kind, url); continue; }
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
@@ -3265,6 +3354,7 @@ try {
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
+    await seeded(kind, url);
     await taskSettings(kind, url);
     await commentsHost(kind, url);
     await objects(kind, url);

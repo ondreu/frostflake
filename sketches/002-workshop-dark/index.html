@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workshop (dark) — Rust PKM</title>
+<style>
+@font-face{font-family:Inter;src:url(../fonts/InterVariable.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(../fonts/JetBrainsMono-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+:root{
+  --bg:#1E2228; --panel:#252A31; --panel-2:#2A3038; --canvas:#20252B;
+  --ink:#DBE1E9; --ink-2:#B7C0CC; --muted:#8B95A3; --faint:#69737F;
+  --line:#343B45; --line-2:#3E4651;
+  --accent:#4E9BFF; --accent-ink:#BBD8FF; --accent-soft:#203A57;
+  --accent-bg:rgba(78,155,255,.13);
+  --green:#57C08B; --amber:#E0A458; --violet:#B18CFF;
+  --font:Inter,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,monospace;
+  --r:5px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font);font-size:13px;line-height:1.5;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+svg [fill="currentColor"]{fill:currentColor;stroke:none}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#3A424D;border:3px solid transparent;background-clip:content-box;border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
+
+.app{display:grid;grid-template-rows:30px 32px 76px minmax(0,1fr) 40px 26px;height:100vh}
+
+/* menu bar */
+.menubar{display:flex;align-items:center;gap:2px;background:#191D22;border-bottom:1px solid #14181D;padding:0 10px;font-size:12px;color:var(--ink-2)}
+.brand{display:flex;align-items:center;gap:7px;font-weight:600;color:#E9EEF4;margin-right:8px}
+.brand .logo{width:15px;height:15px;border-radius:3px;background:var(--accent);display:grid;place-items:center}
+.brand .logo svg{width:9px;height:9px;stroke:#0E1A2A;stroke-width:2}
+.menu{padding:3px 7px;border-radius:4px;color:var(--muted)}
+.menu:hover{background:#2B313A;color:var(--ink)}
+.menubar .grow{flex:1}
+.mb-tab{display:flex;align-items:center;gap:7px;height:22px;padding:0 9px;border-radius:4px;font-size:12px;color:var(--muted)}
+.mb-tab.active{background:#2C333C;color:var(--ink)}
+.mb-tab .x{color:var(--faint);font-size:12px}
+.mb-tab .x:hover{color:var(--ink)}
+.mb-right{display:flex;align-items:center;gap:10px;margin-left:10px;color:var(--muted);font-size:11.5px}
+.mb-right .ok{color:var(--green);display:flex;align-items:center;gap:5px}
+
+/* ribbon */
+.ribbon-tabs{display:flex;align-items:flex-end;gap:0;background:var(--panel);border-bottom:1px solid var(--line);padding:0 12px}
+.rt{padding:7px 13px 8px;font-size:12px;color:var(--muted);border-bottom:2px solid transparent;position:relative;top:1px}
+.rt:hover{color:var(--ink-2)}
+.rt.active{color:#EAF1FA;border-bottom-color:var(--accent);background:linear-gradient(180deg,rgba(78,155,255,.08),transparent)}
+.ribbon-tabs .grow{flex:1}
+.cmd-hint{display:flex;align-items:center;gap:7px;margin-bottom:6px;height:24px;padding:0 9px;border:1px solid var(--line);border-radius:4px;color:var(--muted);font-size:11.5px}
+.cmd-hint:hover{border-color:var(--line-2);color:var(--ink-2)}
+.cmd-hint kbd{font-family:var(--font);font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 4px}
+
+.ribbon{display:flex;align-items:stretch;gap:0;background:var(--panel);border-bottom:1px solid var(--line);padding:5px 10px 3px;overflow:hidden}
+.rb-group{display:flex;flex-direction:column;justify-content:space-between;padding:0 10px;border-right:1px solid var(--line)}
+.rb-group:first-child{padding-left:2px}
+.rb-group:last-child{border-right:0}
+.rb-row{display:flex;gap:3px}
+.rb-btn{width:52px;height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border-radius:4px;color:var(--ink-2);font-size:10px;letter-spacing:.01em}
+.rb-btn svg{width:16px;height:16px;color:#A9B4C2}
+.rb-btn:hover{background:#313842;color:#fff}
+.rb-btn:hover svg{color:var(--accent)}
+.rb-btn.on{background:var(--accent-bg);color:var(--accent-ink)}
+.rb-btn.on svg{color:var(--accent)}
+.rb-btn .big{font-size:14px;font-weight:600;line-height:1}
+.rb-btn .big.serif{font-family:Georgia,serif;font-weight:700}
+.rb-cap{font-size:9px;letter-spacing:.05em;text-transform:uppercase;color:var(--faint);padding-top:3px;text-align:center}
+
+/* body */
+.body{display:grid;grid-template-columns:250px minmax(0,1fr) 304px;min-height:0}
+.panel{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--line)}
+.panel-head{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-bottom:1px solid var(--line);font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.panel-head .grow{flex:1}
+.icon-btn{width:24px;height:24px;display:grid;place-items:center;border-radius:4px;color:var(--muted)}
+.icon-btn:hover{background:#323A44;color:var(--ink)}
+.tree{padding:6px;overflow:auto;flex:1}
+.tr{display:flex;align-items:center;gap:6px;height:26px;padding:0 7px;border-radius:4px;font-size:12.5px;color:var(--ink-2);position:relative}
+.tr:hover{background:#2E353E}
+.tr .caret{width:12px;height:12px;color:var(--faint)}
+.tr .ico{width:14px;height:14px;color:var(--faint)}
+.tr .count{margin-left:auto;font-size:10.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.tr.root{color:#E2E8EF;font-weight:550}
+.tr.active{background:var(--accent-bg);color:#EAF3FF}
+.tr.active:before{content:"";position:absolute;left:-6px;top:3px;bottom:3px;width:2px;border-radius:2px;background:var(--accent)}
+.tr.active .ico{color:var(--accent)}
+.tr.level-1{padding-left:20px}
+.tr.level-2{padding-left:34px}
+.tree-sep{height:1px;background:var(--line);margin:6px 4px}
+.tree-cap{font-size:9.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);padding:8px 8px 4px}
+.tree-foot{border-top:1px solid var(--line);padding:7px 10px;font-size:10.5px;color:var(--faint);display:flex;justify-content:space-between}
+
+/* editor */
+.editor-wrap{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--canvas)}
+.crumb-bar{display:flex;align-items:center;gap:8px;height:34px;padding:0 16px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:10.5px;color:var(--faint);flex:none}
+.crumb-bar .cur{color:var(--ink-2)}
+.crumb-bar .grow{flex:1}
+.crumb-bar .rev{color:#9FB0C0}
+.crumb-bar .rev b{color:var(--accent)}
+.scroll{flex:1;overflow:auto;padding:30px 40px 80px}
+.doc{max-width:720px;margin:0 auto}
+h1{font-size:30px;line-height:1.2;letter-spacing:-.018em;font-weight:630;color:#F1F4F8;margin:8px 0 14px}
+.kicker{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;color:var(--faint)}
+.kicker .type{color:var(--accent);border:1px solid rgba(78,155,255,.35);background:rgba(78,155,255,.08);border-radius:3px;padding:1px 5px}
+.chips{display:flex;gap:5px;margin-bottom:24px}
+.chip{font-size:10.5px;padding:2px 7px;border-radius:3px;border:1px solid #3B444F;color:#B9C4D1;background:#262C34}
+.chip.b{border-color:#38506C;background:#22303F;color:#A9C9F2}
+p{font-size:15.5px;line-height:1.75;color:#C4CDD8;margin-bottom:15px}
+p.lede{font-size:16.5px;line-height:1.7;color:#D3DBE5}
+h2{font-size:16px;font-weight:620;color:#E8EDF3;margin:26px 0 10px}
+a.entity{color:#9CC7FF;text-decoration:none;border-bottom:1px dotted rgba(156,199,255,.45)}
+a.entity:hover{border-bottom-style:solid}
+.cite{display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:10px;color:#A9B6C4;background:#272E37;border:1px solid #3B4552;border-radius:3px;padding:1px 5px;white-space:nowrap}
+cite{color:var(--violet)}
+blockquote{margin:20px 0;padding:10px 14px;background:#262C34;border-left:2px solid var(--accent);border-radius:0 4px 4px 0;font-size:15.5px;line-height:1.65;color:#D7DFE8}
+.tasks{list-style:none;display:grid;gap:7px;margin:2px 0 18px}
+.tasks li{display:flex;gap:9px;font-size:14.5px;color:#C4CDD8}
+.box{width:14px;height:14px;border:1.5px solid #55606E;border-radius:3px;margin-top:3px;flex:none}
+.box.done{background:var(--accent);border-color:var(--accent);position:relative}
+.box.done:after{content:"";position:absolute;left:3.5px;top:.5px;width:4px;height:8px;border:solid #0F1A26;border-width:0 1.6px 1.6px 0;transform:rotate(42deg)}
+.selection{background:rgba(78,155,255,.22);outline:1px solid rgba(78,155,255,.35);border-radius:2px;padding:0 1px}
+
+/* inspector */
+.inspector{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.ins-tabs{display:flex;height:34px;border-bottom:1px solid var(--line);flex:none}
+.ins-tabs button{flex:1;font-size:11.5px;color:var(--muted);border-bottom:2px solid transparent}
+.ins-tabs button.active{color:var(--ink);border-bottom-color:var(--accent);background:rgba(78,155,255,.05)}
+.ins-scroll{overflow:auto;flex:1}
+.ins-section{padding:13px 14px;border-bottom:1px solid var(--line)}
+.ins-section h4{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:600;margin-bottom:9px;display:flex;align-items:center;gap:6px}
+.ins-section h4 .grow{flex:1}
+.kv{display:grid;grid-template-columns:74px 1fr;gap:6px 10px;font-size:11.5px}
+.kv dt{color:var(--faint)}
+.kv dd{margin:0;color:var(--ink-2);text-align:right;overflow-wrap:anywhere}
+.kv dd.mono{font-family:var(--mono);font-size:10px;color:#9BA8B7}
+.link-row{display:flex;align-items:center;gap:7px;padding:5px 6px;margin:0 -6px;border-radius:4px;font-size:11.5px;color:var(--ink-2);text-decoration:none}
+.link-row:hover{background:#2E353E}
+.link-row svg{color:var(--faint)}
+.link-row .n{margin-left:auto;color:var(--faint);font-size:10px}
+.agent{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--line-2);border-radius:5px;background:#282E36;margin-bottom:6px}
+.agent .dot{width:6px;height:6px;border-radius:50%;background:var(--green);flex:none}
+.agent .who{flex:1;min-width:0}
+.agent .who b{display:block;font-size:11.5px;font-weight:600;color:var(--ink)}
+.agent .who span{display:block;font-size:10px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agent .scope{font-family:var(--mono);font-size:9px;color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:1px 4px}
+.ghost{width:100%;height:26px;border:1px solid var(--line-2);border-radius:4px;font-size:11px;color:var(--ink-2)}
+.ghost:hover{border-color:var(--accent);color:var(--accent-ink)}
+
+/* history + status */
+.history{display:flex;align-items:center;gap:8px;background:var(--panel);border-top:1px solid var(--line);padding:0 12px;font-size:11px;color:var(--muted);min-width:0}
+.history .label{display:flex;align-items:center;gap:6px;color:var(--faint);font-size:10px;letter-spacing:.06em;text-transform:uppercase;flex:none}
+.steps{display:flex;gap:1px}
+.steps button{width:20px;height:20px;display:grid;place-items:center;border-radius:3px;color:var(--faint)}
+.steps button:hover{background:#323A44;color:var(--ink)}
+.steps button:disabled{opacity:.35;cursor:default}
+.events{display:flex;gap:5px;overflow:hidden;flex:1;min-width:0}
+.ev{display:flex;align-items:center;gap:6px;height:24px;padding:0 8px;border:1px solid var(--line);border-radius:4px;background:#272D35;font-size:10.5px;color:var(--ink-2);white-space:nowrap}
+.ev i{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+.ev.now{border-color:rgba(78,155,255,.5);background:rgba(78,155,255,.1);color:#D7E8FF}
+.ev.now i{background:var(--accent)}
+.ev.agent i{background:var(--violet)}
+.ev.sync i{background:var(--green)}
+.history .more{color:var(--faint);flex:none}
+.status{display:flex;align-items:center;gap:12px;background:#191D22;border-top:1px solid #14181D;padding:0 12px;font-size:10.5px;color:var(--faint);font-family:var(--mono)}
+.status .ok{display:flex;align-items:center;gap:5px;color:var(--green);font-family:var(--font)}
+.status .grow{flex:1}
+.status .path{color:#8E9AA8}
+
+/* palette */
+.scrim{position:fixed;inset:0;background:rgba(8,11,15,.45);display:none;z-index:40}
+.scrim.open{display:block}
+.palette{position:fixed;left:50%;top:15vh;transform:translateX(-50%);width:600px;max-width:calc(100vw - 40px);background:#252B33;border:1px solid #3D4652;border-radius:8px;box-shadow:0 30px 70px rgba(0,0,0,.5);z-index:41;display:none;overflow:hidden}
+.palette.open{display:block}
+.palette .input{display:flex;align-items:center;gap:9px;height:44px;padding:0 13px;border-bottom:1px solid var(--line)}
+.palette .input input{flex:1;border:0;outline:0;background:transparent;font:inherit;font-size:14px;color:var(--ink)}
+.palette .input svg{color:var(--faint)}
+.palette ul{list-style:none;padding:5px;max-height:300px;overflow:auto}
+.palette li{display:flex;align-items:center;gap:9px;height:34px;padding:0 9px;border-radius:4px;font-size:12.5px;color:var(--ink-2)}
+.palette li.active{background:rgba(78,155,255,.14);color:#E6F1FF}
+.palette li svg{color:var(--faint)}
+.palette li .hint{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--faint)}
+.palette .foot{display:flex;gap:14px;padding:7px 13px;border-top:1px solid var(--line);font-size:10px;color:var(--faint);font-family:var(--mono)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-note" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-caret" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.4 1.4"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.4-1.4"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-quote" viewBox="0 0 24 24"><path d="M6 17c-2 0-3-1.3-3-3.2C3 10.4 5 7.4 8.4 6l.8 1.6C7 8.6 6 10.2 6 11.7c1.3 0 2.4 1 2.4 2.5S7.4 17 6 17Zm9 0c-2 0-3-1.3-3-3.2 0-3.4 2-6.4 5.4-7.8l.8 1.6C16 8.6 15 10.2 15 11.7c1.3 0 2.4 1 2.4 2.5S16.4 17 15 17Z" fill="currentColor"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-bold" viewBox="0 0 24 24"><path d="M7 4h6a4 4 0 0 1 0 8H7zM7 12h7a4 4 0 0 1 0 8H7z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-italic" viewBox="0 0 24 24"><path d="M15 4h-5M14 20H9M14 4 10 20"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-code" viewBox="0 0 24 24"><path d="m8 7-4 5 4 5M16 7l4 5-4 5"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-sync" viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.7-5.7L20 8"/><path d="M20 4v4h-4M20 12a8 8 0 0 1-13.7 5.7L4 16"/><path d="M4 20v-4h4"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.8 2.8M14.9 14.9l2.8 2.8M17.7 6.3l-2.8 2.8M9.1 14.9l-2.8 2.8"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M15 4.5v15"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.5l6.3-.8L12 3Z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-outline" viewBox="0 0 24 24"><path d="M4 6h16M8 12h12M12 18h8"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-new" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M12 12v5M9.5 14.5h5"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-table" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 10h16M10 5v14"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-arrow-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-arrow-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+</defs></svg>
+
+<div class="app">
+  <div class="menubar">
+    <span class="brand"><span class="logo"><svg viewBox="0 0 24 24" style="stroke:#0E1A2A;stroke-width:2"><path d="M6 8h12M6 13h12M6 18h8"/></svg></span>Rust PKM</span>
+    <button class="menu">File</button><button class="menu">Edit</button><button class="menu">Vault</button><button class="menu">Agent</button><button class="menu">View</button>
+    <div class="grow"></div>
+    <div class="mb-tab active">Grid stability <span class="x">×</span></div>
+    <div class="mb-tab">Daily · Dec 6 <span class="x">×</span></div>
+    <button class="icon-btn"><svg width="14" height="14"><use href="#i-plus"/></svg></button>
+    <div class="mb-right">
+      <span class="ok"><svg width="12" height="12"><use href="#i-sync"/></svg>Synced</span>
+      <span>2 agents</span>
+      <svg width="14" height="14"><use href="#i-dots"/></svg>
+    </div>
+  </div>
+
+  <div class="ribbon-tabs">
+    <button class="rt active">Write</button>
+    <button class="rt">Read</button>
+    <button class="rt">Organize</button>
+    <button class="rt">Agent</button>
+    <button class="rt">Sync</button>
+    <div class="grow"></div>
+    <button class="cmd-hint"><svg width="12" height="12"><use href="#i-search"/></svg>Command <kbd>⌘K</kbd></button>
+  </div>
+
+  <div class="ribbon">
+    <div class="rb-group">
+      <div class="rb-row">
+        <button class="rb-btn"><span class="big" style="font-weight:700">B</span>Bold</button>
+        <button class="rb-btn"><span class="big serif">I</span>Italic</button>
+        <button class="rb-btn"><svg><use href="#i-code"/></svg>Code</button>
+        <button class="rb-btn"><svg><use href="#i-link"/></svg>Link</button>
+      </div>
+      <div class="rb-cap">Text</div>
+    </div>
+    <div class="rb-group">
+      <div class="rb-row">
+        <button class="rb-btn"><span class="big">H1</span>Heading</button>
+        <button class="rb-btn"><span class="big">H2</span>Section</button>
+        <button class="rb-btn"><svg><use href="#i-list"/></svg>List</button>
+        <button class="rb-btn"><svg><use href="#i-quote"/></svg>Quote</button>
+        <button class="rb-btn"><svg><use href="#i-check"/></svg>Task</button>
+      </div>
+      <div class="rb-cap">Blocks</div>
+    </div>
+    <div class="rb-group">
+      <div class="rb-row">
+        <button class="rb-btn"><svg><use href="#i-new"/></svg>New note</button>
+        <button class="rb-btn"><svg><use href="#i-note"/></svg>Citation</button>
+        <button class="rb-btn"><svg><use href="#i-table"/></svg>Table</button>
+      </div>
+      <div class="rb-cap">Insert</div>
+    </div>
+    <div class="rb-group">
+      <div class="rb-row">
+        <button class="rb-btn on"><svg><use href="#i-search"/></svg>Search</button>
+        <button class="rb-btn"><svg><use href="#i-link"/></svg>Backlinks</button>
+        <button class="rb-btn"><svg><use href="#i-outline"/></svg>Outline</button>
+      </div>
+      <div class="rb-cap">Find</div>
+    </div>
+    <div class="rb-group">
+      <div class="rb-row">
+        <button class="rb-btn"><svg><use href="#i-move"/></svg>Move</button>
+        <button class="rb-btn"><svg><use href="#i-history"/></svg>Revisions</button>
+        <button class="rb-btn"><svg><use href="#i-sync"/></svg>Sync now</button>
+        <button class="rb-btn"><svg><use href="#i-spark"/></svg>Hermes</button>
+      </div>
+      <div class="rb-cap">Vault</div>
+    </div>
+  </div>
+
+  <div class="body">
+    <aside class="panel">
+      <div class="panel-head">Browser
+        <div class="grow"></div>
+        <button class="icon-btn" title="New note"><svg width="13" height="13"><use href="#i-plus"/></svg></button>
+        <button class="icon-btn" title="Filter"><svg width="13" height="13"><use href="#i-dots"/></svg></button>
+      </div>
+      <div class="tree">
+        <div class="tr root"><svg class="caret"><use href="#i-chev"/></svg><svg class="ico"><use href="#i-folder"/></svg>Research<span class="count">4</span></div>
+        <div class="tr level-1 active"><svg class="caret" style="visibility:hidden"><use href="#i-caret"/></svg><svg class="ico"><use href="#i-note"/></svg>Grid stability</div>
+        <div class="tr level-1"><svg class="caret" style="visibility:hidden"><use href="#i-caret"/></svg><svg class="ico"><use href="#i-note"/></svg>Café sources</div>
+        <div class="tr level-1"><svg class="caret" style="visibility:hidden"><use href="#i-caret"/></svg><svg class="ico"><use href="#i-note"/></svg>Survey sources</div>
+        <div class="tr level-1"><svg class="caret" style="visibility:hidden"><use href="#i-caret"/></svg><svg class="ico"><use href="#i-note"/></svg>Reserve market notes</div>
+        <div class="tr root"><svg class="caret"><use href="#i-chev"/></svg><svg class="ico"><use href="#i-folder"/></svg>Daily<span class="count">31</span></div>
+        <div class="tr root"><svg class="caret"><use href="#i-chev"/></svg><svg class="ico"><use href="#i-folder"/></svg>Projects<span class="count">6</span></div>
+        <div class="tr root"><svg class="caret"><use href="#i-chev"/></svg><svg class="ico"><use href="#i-folder"/></svg>Notes<span class="count">128</span></div>
+        <div class="tree-sep"></div>
+        <div class="tree-cap">Saved views</div>
+        <div class="tr"><svg class="ico"><use href="#i-clock"/></svg>Recent<span class="count">24</span></div>
+        <div class="tr"><svg class="ico"><use href="#i-check"/></svg>Open tasks<span class="count">7</span></div>
+        <div class="tr"><svg class="ico"><use href="#i-star"/></svg>Starred<span class="count">12</span></div>
+        <div class="tr"><svg class="ico"><use href="#i-spark"/></svg>Agent inbox<span class="count">3</span></div>
+      </div>
+      <div class="tree-foot"><span>Local vault</span><span>1,284 notes · 38 MB</span></div>
+    </aside>
+
+    <main class="editor-wrap">
+      <div class="crumb-bar">
+        <span>Research</span><span>/</span><span class="cur">Grid stability.md</span>
+        <div class="grow"></div>
+        <span class="rev">rev <b>r7f3a2c</b></span>
+        <span>saved 14:32</span>
+      </div>
+      <div class="scroll">
+        <article class="doc">
+          <div class="kicker"><span class="type">NOTE</span><span>research · 412 words</span></div>
+          <h1>Grid stability under a high PV share</h1>
+          <div class="chips"><span class="chip">#energy</span><span class="chip b">#grid</span><span class="chip">+ tag</span></div>
+
+          <p class="lede">Solar covers most of the midday load now, but the evening ramp is getting steeper every year. The question is not whether the grid stays stable — it is what it costs to keep it stable when inverters replace spinning mass.</p>
+
+          <p>Notes from the <a class="entity" href="#">Café sources</a> conversation, extended with the 2025 fault-ride-through data. <span class="selection">Inertia is no longer a by-product of generation; it has to be bought.</span> That changes who pays for frequency control.</p>
+
+          <blockquote>“A grid with 60 % inverter-based generation behaves like a 1990s grid only if someone pays for the difference.”</blockquote>
+
+          <p>The cheapest lever is still demand response, but the real constraint is the 10-minute reserve market. See <span class="cite"><svg width="8" height="8"><use href="#i-quote"/></svg>Kundur 1994 · §12.3</span> for the classical model and <span class="cite"><svg width="8" height="8"><use href="#i-quote"/></svg>ENTSO-E 2024 · p. 31</span> for the ramp numbers.</p>
+
+          <h2>Open questions</h2>
+          <ul class="tasks">
+            <li><span class="box done"></span><span>Pull the 2025 fault-ride-through table into the vault</span></li>
+            <li><span class="box"></span><span>Compare reserve prices with the 2019 baseline</span></li>
+            <li><span class="box"></span><span>Ask Hermes to find the ENTSO-E methodology note</span></li>
+          </ul>
+
+        </article>
+      </div>
+    </main>
+
+    <aside class="inspector">
+      <div class="ins-tabs">
+        <button class="active">Links</button><button>History</button><button>Agent</button>
+      </div>
+      <div class="ins-scroll">
+        <section class="ins-section">
+          <h4>Document</h4>
+          <dl class="kv">
+            <dt>Type</dt><dd>Note</dd>
+            <dt>Path</dt><dd class="mono">Research/Grid stability.md</dd>
+            <dt>Revision</dt><dd class="mono">r7f3a2c</dd>
+            <dt>Updated</dt><dd>Today 14:32</dd>
+          </dl>
+        </section>
+        <section class="ins-section">
+          <h4>Backlinks <span class="grow"></span><span style="color:#69737F;font-weight:400">3</span></h4>
+          <a class="link-row" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Switchboard handbook<span class="n">Projects</span></a>
+          <a class="link-row" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Daily · Dec 4<span class="n">Daily</span></a>
+          <a class="link-row" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Reserve market notes<span class="n">Research</span></a>
+        </section>
+        <section class="ins-section">
+          <h4>Outgoing <span class="grow"></span><span style="color:#69737F;font-weight:400">2</span></h4>
+          <a class="link-row" href="#"><svg width="12" height="12"><use href="#i-link"/></svg>Café sources</a>
+          <a class="link-row" href="#"><svg width="12" height="12"><use href="#i-link"/></svg>Switchboard handbook</a>
+        </section>
+        <section class="ins-section">
+          <h4>Agents</h4>
+          <div class="agent">
+            <i class="dot"></i>
+            <div class="who"><b>Hermes</b><span>Read/write · Research/</span></div>
+            <span class="scope">2 writes</span>
+          </div>
+          <div class="agent">
+            <i class="dot" style="background:#4E9BFF"></i>
+            <div class="who"><b>Desktop</b><span>Local editor</span></div>
+            <span class="scope">idle</span>
+          </div>
+          <button class="ghost" style="margin-top:8px">Review agent changes</button>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <div class="history">
+    <span class="label"><svg width="12" height="12"><use href="#i-history"/></svg>History</span>
+    <div class="steps">
+      <button><svg width="13" height="13"><use href="#i-arrow-left"/></svg></button>
+      <button><svg width="13" height="13"><use href="#i-arrow-right"/></svg></button>
+    </div>
+    <div class="events">
+      <span class="ev now"><i></i>Saved r7f3a2c · 14:32</span>
+      <span class="ev agent"><i></i>Hermes +1 task · 14:28</span>
+      <span class="ev sync"><i></i>Synced · 14:28</span>
+      <span class="ev"><i></i>Café sources renamed · 11:02</span>
+      <span class="ev"><i></i>Recovery clean · Nov 30</span>
+    </div>
+    <span class="more">12 events · replayable</span>
+  </div>
+
+  <div class="status">
+    <span class="ok"><i style="width:6px;height:6px;border-radius:50%;background:var(--green);display:inline-block"></i>Index ready · 1,284 notes · hybrid</span>
+    <span class="grow"></span>
+    <span class="path">Research/Grid stability.md</span>
+    <span>rev r7f3a2c</span>
+    <span>v0.1.0</span>
+    <span>2 agents</span>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<div class="palette" id="palette">
+  <div class="input">
+    <svg width="15" height="15"><use href="#i-search"/></svg>
+    <input id="q" placeholder="Search notes, commands, agents…" autocomplete="off">
+    <span style="font-family:var(--mono);font-size:10px;color:#69737F;border:1px solid #3B444F;border-radius:3px;padding:1px 4px">esc</span>
+  </div>
+  <ul id="results">
+    <li class="active"><svg width="13" height="13"><use href="#i-note"/></svg>Grid stability under a high PV share<span class="hint">note</span></li>
+    <li><svg width="13" height="13"><use href="#i-note"/></svg>Café sources<span class="hint">note</span></li>
+    <li><svg width="13" height="13"><use href="#i-note"/></svg>Switchboard handbook<span class="hint">project</span></li>
+    <li><svg width="13" height="13"><use href="#i-spark"/></svg>Ask Hermes about this note<span class="hint">⌘⏎</span></li>
+    <li><svg width="13" height="13"><use href="#i-move"/></svg>Move note…<span class="hint">batch</span></li>
+    <li><svg width="13" height="13"><use href="#i-history"/></svg>Show revision history<span class="hint">rev</span></li>
+  </ul>
+  <div class="foot"><span>↑↓ navigate</span><span>⏎ open</span><span>⌘K toggle</span></div>
+</div>
+
+<script>
+const palette=document.getElementById('palette'),scrim=document.getElementById('scrim'),q=document.getElementById('q'),results=document.getElementById('results');
+const toggle=(open)=>{palette.classList.toggle('open',open);scrim.classList.toggle('open',open);if(open)setTimeout(()=>q.focus(),0)};
+document.querySelector('.cmd-hint').addEventListener('click',()=>toggle(true));
+scrim.addEventListener('click',()=>toggle(false));
+addEventListener('keydown',(e)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();toggle(!palette.classList.contains('open'))}if(e.key==='Escape')toggle(false)});
+q.addEventListener('input',()=>{const t=q.value.toLowerCase();[...results.children].forEach(li=>li.style.display=li.textContent.toLowerCase().includes(t)?'':'none')});
+[...document.querySelectorAll('.rt')].forEach(t=>t.addEventListener('click',()=>{document.querySelectorAll('.rt').forEach(x=>x.classList.remove('active'));t.classList.add('active')}));
+[...document.querySelectorAll('.ins-tabs button')].forEach(t=>t.addEventListener('click',()=>{document.querySelectorAll('.ins-tabs button').forEach(x=>x.classList.remove('active'));t.classList.add('active')}));
+[...document.querySelectorAll('.tr')].forEach(r=>r.addEventListener('click',()=>{document.querySelectorAll('.tr').forEach(x=>x.classList.remove('active'));r.classList.add('active')}));
+</script>
+</body>
+</html>

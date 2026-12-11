@@ -48,6 +48,9 @@ pub(crate) struct PlannedMove {
     /// Each updated note's revision after its updates, so a replay can tell
     /// an applied update from a note that changed.
     pub(crate) link_revisions: Vec<(String, String)>,
+    /// The pin file's new text and its planned revision, when the moved
+    /// note is pinned: the entry follows the note in the same batch.
+    pub(crate) pinned: Option<(Revision, String)>,
 }
 
 /// A replacement of `start..end` with the text.
@@ -224,6 +227,20 @@ impl Vault {
             link_revisions.push((to.to_owned(), note.revision().to_string()));
         }
         link_revisions.sort();
+        // The pin entry follows the note: plan its rewrite here so the move
+        // and the pin update are one journaled batch (a stale pin file is a
+        // conflict at apply time). A move onto a path that is already pinned
+        // would duplicate the entry, so it is refused like a link problem.
+        let pinned = match self.pinned_after(&item.path, Some(to)) {
+            Ok(Some((base, text))) => {
+                if base.is_none() {
+                    return Err(item.rejected("invalid_pinned", None, None));
+                }
+                Some((base.expect("checked above"), text))
+            }
+            Ok(None) => None,
+            Err(error) => return Err(item.failure(error)),
+        };
         Ok(PlannedMove {
             from: item.path.clone(),
             to: to.to_owned(),
@@ -231,6 +248,7 @@ impl Vault {
             updates,
             note,
             link_revisions,
+            pinned,
         })
     }
 
@@ -291,7 +309,75 @@ impl Vault {
             }
             crate::crash_point("move_link_updated");
         }
+        // The pin entry, when the moved note was pinned: one audited config
+        // write, revision-checked against the planned base. A pin file that
+        // changed since the plan is a conflict, reported like a link
+        // conflict (the move itself already happened and is not undone).
+        if let Some((base, text)) = &planned.pinned {
+            match self.apply_pinned_update(*base, text, batch, reason) {
+                Ok(()) => {}
+                Err(error) if error.is_sync_failed() => return Err(error),
+                Err(_) => conflicts.push(pkm_core::pinned::PINNED_PATH.to_owned()),
+            }
+        }
+        crate::crash_point("move_pinned_updated");
         Ok(conflicts)
+    }
+
+    /// Writes one planned pin file (a move's rename or a delete's removal of
+    /// an entry), audited as a `pin` write in the batch. The base revision
+    /// is rechecked inside `write_config`, so a pin file changed since the
+    /// plan writes nothing.
+    pub(crate) fn apply_pinned_update(
+        &self,
+        base: Revision,
+        text: &str,
+        batch: (&str, &str),
+        reason: Option<&str>,
+    ) -> Result<(), VaultError> {
+        let planned = Revision::of(text.as_bytes());
+        self.audited(
+            PlannedWrite {
+                kind: "pin",
+                batch: Some(batch),
+                path: pkm_core::pinned::PINNED_PATH,
+                new_path: None,
+                base: Some(base),
+                planned,
+                start: 0,
+                end: 0,
+                inserted: text.len(),
+                reason,
+            },
+            || self.write_config_locked(pkm_core::pinned::PINNED_PATH, Some(base), text),
+            |_| None,
+        )
+    }
+
+    /// Finishes a move's pin update after an interruption: applies it when
+    /// the pin file is still at the planned base, skips it when it already
+    /// holds the planned text, and reports it otherwise.
+    pub(crate) fn resume_pinned(
+        &self,
+        pinned: Option<(Revision, String)>,
+        batch: (&str, &str),
+        reason: Option<&str>,
+    ) -> Vec<String> {
+        let Some((base, text)) = pinned else {
+            return Vec::new();
+        };
+        let current = self
+            .config_revision(pkm_core::pinned::PINNED_PATH)
+            .ok()
+            .flatten();
+        let planned = Revision::of(text.as_bytes());
+        if current == Some(planned) {
+            return Vec::new();
+        }
+        if current == Some(base) && self.apply_pinned_update(base, &text, batch, reason).is_ok() {
+            return Vec::new();
+        }
+        vec![pkm_core::pinned::PINNED_PATH.to_owned()]
     }
 
     /// Finishes a move whose rename happened before the process stopped:

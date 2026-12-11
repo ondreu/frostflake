@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod blocks;
+pub mod blocks_edit;
 pub mod canvas;
 pub mod comments;
 pub mod compare;
@@ -7,6 +8,7 @@ pub mod conventions;
 pub mod file_kind;
 pub mod merge;
 pub mod paths;
+pub mod pinned;
 pub mod portable;
 pub mod sheet;
 pub mod table;

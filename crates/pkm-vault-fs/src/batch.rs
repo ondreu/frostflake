@@ -433,6 +433,11 @@ enum Entry {
         /// replay from the vault on disk.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         broken_links: Vec<crate::BrokenLink>,
+        /// For a move or delete of a pinned note: the pin file's planned
+        /// text and the base it was planned from, so a replay finishes the
+        /// pin update. Absent when the note is not pinned.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pinned: Option<(String, String)>,
     },
     Done(BatchOutcome),
 }
@@ -457,6 +462,9 @@ enum Prepared {
 pub(crate) struct PlannedDelete {
     pub(crate) base: Revision,
     pub(crate) broken_links: Vec<crate::BrokenLink>,
+    /// The pin file's new text and its planned revision, when the deleted
+    /// note was pinned: the entry is removed in the same batch.
+    pub(crate) pinned: Option<(Revision, String)>,
 }
 
 /// A batch that holds a move, a delete, or a tag rename holds nothing
@@ -951,10 +959,13 @@ impl Vault {
                         broken_links: Vec::new(),
                     })
                 }
-                Some(Entry::Pending { link_revisions, .. })
-                    if matches!(item.operation, BatchOperation::Move { .. })
-                        && self.read_movable(&item.path).is_err()
-                        && self.read_movable(item.written_path()).is_ok() =>
+                Some(Entry::Pending {
+                    link_revisions,
+                    pinned,
+                    ..
+                }) if matches!(item.operation, BatchOperation::Move { .. })
+                    && self.read_movable(&item.path).is_err()
+                    && self.read_movable(item.written_path()).is_ok() =>
                 {
                     // The rename happened; finish the link updates still due.
                     let BatchOperation::Move { link_updates, .. } = &item.operation else {
@@ -967,15 +978,26 @@ impl Vault {
                         (&request.batch_id, &item.item_id),
                         reason,
                     );
+                    // ... and the pin entry, when the moved note was pinned.
+                    let pinned_base = pinned.as_ref().and_then(|(base, _)| base.parse().ok());
+                    let pinned_plan = pinned
+                        .as_ref()
+                        .map(|(_, text)| text.clone())
+                        .map(|text| (pinned_base.expect("journaled pinned base"), text));
+                    let mut pin_conflicts =
+                        self.resume_pinned(pinned_plan, (&request.batch_id, &item.item_id), reason);
                     Some(match resumed {
-                        Ok((revision, link_conflicts)) => BatchOutcome::Applied {
-                            revision,
-                            recovery_id: None,
-                            link_conflicts,
-                            tag_conflicts: Vec::new(),
-                            skipped_notes: Vec::new(),
-                            broken_links: Vec::new(),
-                        },
+                        Ok((revision, mut link_conflicts)) => {
+                            link_conflicts.append(&mut pin_conflicts);
+                            BatchOutcome::Applied {
+                                revision,
+                                recovery_id: None,
+                                link_conflicts,
+                                tag_conflicts: Vec::new(),
+                                skipped_notes: Vec::new(),
+                                broken_links: Vec::new(),
+                            }
+                        }
                         Err(error) => item.failure(error),
                     })
                 }
@@ -984,14 +1006,23 @@ impl Vault {
                 Some(Entry::Pending {
                     after_revision,
                     broken_links,
+                    pinned,
                     ..
                 }) if matches!(item.operation, BatchOperation::Delete { .. })
                     && self.read_movable(&item.path).is_err() =>
                 {
+                    // The pin entry goes with the interrupted delete.
+                    let pinned_base = pinned.as_ref().and_then(|(base, _)| base.parse().ok());
+                    let pinned_plan = pinned
+                        .as_ref()
+                        .map(|(_, text)| text.clone())
+                        .map(|text| (pinned_base.expect("journaled pinned base"), text));
+                    let pin_conflicts =
+                        self.resume_pinned(pinned_plan, (&request.batch_id, &item.item_id), reason);
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
                         recovery_id: None,
-                        link_conflicts: Vec::new(),
+                        link_conflicts: pin_conflicts,
                         tag_conflicts: Vec::new(),
                         skipped_notes: Vec::new(),
                         broken_links: broken_links.clone(),
@@ -1041,6 +1072,7 @@ impl Vault {
                                 link_revisions: planned.revisions.clone(),
                                 tag_updates: planned.updates.clone(),
                                 broken_links: Vec::new(),
+                                pinned: None,
                             });
                             store.save(&name, &journal)?;
                             crate::crash_point("batch_pending");
@@ -1077,6 +1109,10 @@ impl Vault {
                                 link_revisions: planned.link_revisions.clone(),
                                 tag_updates: Vec::new(),
                                 broken_links: Vec::new(),
+                                pinned: planned
+                                    .pinned
+                                    .as_ref()
+                                    .map(|(base, text)| (base.to_string(), text.clone())),
                             });
                             store.save(&name, &journal)?;
                             crate::crash_point("batch_pending");
@@ -1107,6 +1143,10 @@ impl Vault {
                             link_revisions: Vec::new(),
                             tag_updates: Vec::new(),
                             broken_links: planned.broken_links.clone(),
+                            pinned: planned
+                                .pinned
+                                .as_ref()
+                                .map(|(base, text)| (base.to_string(), text.clone())),
                         });
                         store.save(&name, &journal)?;
                         crate::crash_point("batch_pending");
@@ -1138,6 +1178,7 @@ impl Vault {
                             link_revisions: Vec::new(),
                             tag_updates: Vec::new(),
                             broken_links: Vec::new(),
+                            pinned: None,
                         });
                         store.save(&name, &journal)?;
                         crate::crash_point("batch_pending");
@@ -1539,7 +1580,20 @@ impl Vault {
         .map_err(|error| item.failure(error))?;
         let broken_links =
             pkm_retrieval::link_update::plan_broken_links(&notes, &files, &[], &[], &item.path);
-        Ok(PlannedDelete { base, broken_links })
+        // A deleted note leaves the pin list in the same batch.
+        let pinned = match self.pinned_after(&item.path, None) {
+            Ok(Some((base, text))) => match base {
+                Some(base) => Some((base, text)),
+                None => return Err(item.rejected("invalid_pinned", None, None)),
+            },
+            Ok(None) => None,
+            Err(error) => return Err(item.failure(error)),
+        };
+        Ok(PlannedDelete {
+            base,
+            broken_links,
+            pinned,
+        })
     }
 
     /// Removes the file, audited as one `delete` write. The file is
@@ -1588,6 +1642,14 @@ impl Vault {
             },
             |_| None,
         )?;
+        // The pin entry for the deleted note, when it was pinned: one
+        // audited, revision-checked config write before the outcome is
+        // reported. A pin file that changed since the plan surfaces as an
+        // error here, leaving the item pending so a resend reports it; the
+        // file itself is already gone, exactly like a move's rename.
+        if let Some((base, text)) = &planned.pinned {
+            self.apply_pinned_update(*base, text, batch, reason)?;
+        }
         // Report what the delete breaks now, recomputed from the vault on
         // disk: a linking note changed since the preview may link (or no
         // longer link) differently. The deleted file is already gone, so
@@ -2149,6 +2211,7 @@ mod tests {
                     link_revisions: planned.link_revisions.clone(),
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
+                    pinned: None,
                 })],
             },
         )?;
@@ -2246,6 +2309,7 @@ mod tests {
                     link_revisions: planned.revisions.clone(),
                     tag_updates: planned.updates.clone(),
                     broken_links: Vec::new(),
+                    pinned: None,
                 })],
             },
         )?;
@@ -2348,6 +2412,7 @@ mod tests {
                     link_revisions: planned.link_revisions.clone(),
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
+                    pinned: None,
                 })],
             },
         )?;
@@ -2474,6 +2539,7 @@ mod tests {
                         link_revisions: Vec::new(),
                         tag_updates: Vec::new(),
                         broken_links: Vec::new(),
+                        pinned: None,
                     }),
                     None,
                 ],
@@ -2554,6 +2620,7 @@ mod tests {
                     link_revisions: Vec::new(),
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
+                    pinned: None,
                 })],
             },
         )?;

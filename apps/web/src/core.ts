@@ -13,6 +13,7 @@ type Exports = {
     patchesPtr: number, patchesLen: number,
   ): number;
   pkm_plan_transaction(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_plan_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_new_note(ptr: number, len: number): number;
   pkm_plan_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
@@ -60,8 +61,10 @@ type Exports = {
   pkm_daily_dates(ptr: number, len: number): number;
   pkm_object_types(ptr: number, len: number): number;
   pkm_create_object(ptr: number, len: number): number;
+  pkm_pinned_plan(ptr: number, len: number): number;
   pkm_config_path(ptr: number, len: number): number;
   pkm_detect_conventions(ptr: number, len: number): number;
+  pkm_seed_plan(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -113,7 +116,7 @@ export type TemplateNoteRequest = {
 };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -137,6 +140,8 @@ export type Core = {
   applyPatches(bytes: Uint8Array, expectedRevision: string, patches: Patch[]): EditResult;
   /** The sorted, non-overlapping byte patches for an editor transaction; throws `{code}`. */
   planTransaction(source: string, steps: Step[]): Patch[];
+  /** Block-handle steps for `planTransaction`; throws `{code}`. */
+  planBlock(source: string, plan: BlockPlan): Step[];
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
   /** Renders one vault template into a plain note; throws `{code, message}`. */
   planNote(request: TemplateNoteRequest): TemplateNote;
@@ -283,10 +288,25 @@ export type Core = {
   /** Refuses a host config path outside `.frostflake/`; throws `{code, message}`. */
   configPath(path: string): void;
   /**
+   * Plans one pin operation against the stored `.frostflake/pinned.json`
+   * text (`null` when the vault has none): the new text, or null when
+   * nothing changes. Throws `{code, message}`: invalid_pinned,
+   * invalid_pinned_path, already_pinned, not_pinned, invalid_position.
+   */
+  pinnedPlan(
+    json: string | null, op: "pin" | "unpin" | "move", path: string, position?: number,
+  ): string | null;
+  /**
    * Applies the shared convention rules to files the host read itself.
    * Read-only: no storage access and no writes. Throws `{code, message}`.
    */
   detectConventions(request: DetectionRequest): Conventions;
+  /**
+   * The files a new vault starts with for `today` (YYYY-MM-DD): the same
+   * plan the native core writes. The host writes each file through its
+   * store; nothing is written here. Throws `{code, message}`.
+   */
+  seedPlan(today: string): { path: string; source: string }[];
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -432,6 +452,14 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result())) as { patches?: Patch[]; error?: string };
       if (output.error !== undefined) throw { code: output.error };
       return output.patches ?? [];
+    },
+    planBlock(source, plan) {
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(plan))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_plan_block(sp, sl, rp, rl));
+      if (status !== 0) throw new Error("The note is not valid UTF-8.");
+      const output = JSON.parse(new TextDecoder().decode(result())) as { steps?: Step[]; error?: string };
+      if (output.error !== undefined) throw { code: output.error };
+      return output.steps ?? [];
     },
     planNote(request) {
       const input = new TextEncoder().encode(JSON.stringify({
@@ -825,6 +853,22 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
         const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string; message?: string };
         throw { code: output.code ?? "invalid_config_path", message: output.message ?? "The config path was refused." };
       }
+    },
+    pinnedPlan(json, op, path, position) {
+      const request = new TextEncoder().encode(JSON.stringify({ json, op, path, position: position ?? null }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_pinned_plan(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { code: output?.code ?? "invalid_pinned", message: output?.message ?? "The pin list could not be read." };
+      return (output.text ?? null) as string | null;
+    },
+    seedPlan(today) {
+      const bytes = new TextEncoder().encode(JSON.stringify({ today }));
+      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_seed_plan(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result())) as { files?: { path: string; source: string }[]; code?: string; message?: string };
+      if (status !== 0) {
+        throw { code: output.code ?? "invalid_request", message: output.message ?? "The seed plan could not be made." };
+      }
+      return output.files ?? [];
     },
     detectConventions(request) {
       const bytes = new TextEncoder().encode(JSON.stringify(request));
