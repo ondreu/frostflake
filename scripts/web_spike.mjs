@@ -386,7 +386,18 @@ async function pendingStructureLoss(page) {
       if (part === "Enter") await page.keyboard.press("Enter");
       else await page.keyboard.type(part);
     }
+    // WEB-02 diagnosis 2: the save's own status tells which path failed.
+    await page.evaluate(() => {
+      window.__pendingDiag = [];
+      const orig = window.pkmSpike?.host?.editNote;
+    });
     await page.keyboard.press("Escape");
+    await page.waitForTimeout(1500);
+    console.log("PENDING", c.name, JSON.stringify(await page.evaluate(() => ({
+      status: document.querySelector("p.status")?.textContent ?? "",
+      lost: [...document.querySelectorAll(".preview *")].filter((n) => n.textContent?.includes("Your text was not saved")).length,
+      previewEnd: document.querySelector(".preview")?.textContent?.slice(-200) ?? "",
+    }))));
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
     assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
