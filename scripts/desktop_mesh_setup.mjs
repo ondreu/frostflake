@@ -275,7 +275,12 @@ try {
   const laptopKey = joining.lines.find((line) => line.startsWith("joined; this device is ")).slice(-64);
   assert.equal(shown, laptopKey.slice(0, 16).match(/.{4}/g).join(" "));
   assert.deepEqual(await files(laptop.vault), await files(vault));
-  assert.deepEqual(Object.keys(await files(laptop.vault)).sort(), ["Inbox.md", "Projects/Pump.md"]);
+  // A new vault starts seeded (Start here, templates, ...); the two notes
+  // written above must be among the files that reached the laptop.
+  const laptopFiles = Object.keys(await files(laptop.vault));
+  for (const path of ["Inbox.md", "Projects/Pump.md", "Start here.md"]) {
+    assert.ok(laptopFiles.includes(path), `${path} reached the laptop: ${laptopFiles.join(", ")}`);
+  }
   await window.until("return document.querySelector(\"section[aria-label='Add a device'] [role=status]\")?.textContent === 'Laptop was added. It now syncs with your devices.'");
   await window.until("return [...document.querySelectorAll('.device-list .device-name')].some((name) => name.textContent === 'Laptop')");
   await window.click(await window.button("Done"));
