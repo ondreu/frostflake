@@ -762,40 +762,28 @@ fn read_edge_label(text: &str, at: usize) -> (Option<String>, Option<(usize, usi
     }
     // `-->|label|` has the pipe right after the arrow; handled above
     // because `at` is the arrow end already.
-    // Loose bare label: `-- some text -->`: words up to an arrow that is
-    // followed by a node. Only when the following words are not a plain
-    // node+arrow chain start (handled by the caller when this returns
-    // None). We detect it by looking ahead for an arrow token.
+    // Loose bare label: `-- some text -->`: words (with at least one
+    // space) up to an arrow that is followed by a node.
     {
         let mut scan = i;
-        let mut saw_arrow = false;
+        let mut arrow_at: Option<usize> = None;
         while scan < text.len() {
             if scan > i && (text[scan..].starts_with("--") || text[scan..].starts_with("==") || text[scan..].starts_with("-.")) {
                 let after = skip_ws(text, scan + 2);
                 if parse_node_at(text, after).is_some() {
-                    saw_arrow = true;
+                    arrow_at = Some(scan);
                     break;
                 }
             }
             scan += text[scan..].chars().next().unwrap().len_utf8();
         }
-        if saw_arrow {
-            // The label is i..scan trimmed, but only treat as label when
-            // it is not itself a single id followed by an arrow (that is
-            // the chained-edge case the caller handles).
+        if let Some(scan) = arrow_at {
             let raw = &text[i..scan];
             let trimmed = raw.trim();
-            let single_id_chain = !trimmed.contains(char::is_whitespace)
-                && parse_node_at(text, i).is_some_and(|(node, end)| {
-                    let after = skip_ws(text, end);
-                    after == skip_ws(text, scan)
-                });
-            if !single_id_chain {
+            if trimmed.contains(char::is_whitespace) {
                 let start = i + (raw.len() - raw.trim_start().len());
                 let end = start + trimmed.len();
-                if end > start {
-                    return (Some(trimmed.to_owned()), Some((start, end)), LabelForm::Colon);
-                }
+                return (Some(trimmed.to_owned()), Some((start, end)), LabelForm::Colon);
             }
         }
     }
