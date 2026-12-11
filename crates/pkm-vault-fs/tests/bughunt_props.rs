@@ -72,11 +72,15 @@ fn frontmatter_date_kind_rejects_impossible_dates() {
         Ok(result) => matches!(result.items[0].outcome, BatchOutcome::Applied { .. }),
         Err(_) => false,
     };
-    assert!(!applied_bad, "impossible date applied: {bad:?}");
+    assert!(!applied_bad, "impossible date applied");
     assert_eq!(fs::read_to_string(root.path().join("Note.md")).unwrap(), "---\ntype: Task\ndue: 2026-01-01\n---\nBody\n");
     let good = vault.apply_batch(mk("good-date", "2026-12-09")).unwrap();
-    assert!(matches!(good.items[0].outcome, BatchOutcome::Applied { .. }), "{good:?}");
+    assert!(matches!(good.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&good));
     assert!(fs::read_to_string(root.path().join("Note.md")).unwrap().contains("due: 2026-12-09"));
+}
+
+fn show(result: &pkm_vault_fs::BatchResult) -> String {
+    serde_json::to_string(result).unwrap_or_else(|_| "<unprintable>".into())
 }
 
 fn batch(batch_id: &str, items: Vec<BatchItem>) -> BatchRequest {
@@ -117,10 +121,10 @@ fn batch_replay_is_idempotent_and_external_change_is_refused() {
         )
     };
     let first = vault.apply_batch(req()).unwrap();
-    assert!(matches!(first.items[0].outcome, BatchOutcome::Applied { .. }), "{first:?}");
+    assert!(matches!(first.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&first));
     let after = vault.read_note("Note.md").unwrap().into_source();
     let replay = vault.apply_batch(req()).unwrap();
-    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{replay:?}");
+    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&replay));
     assert_eq!(vault.read_note("Note.md").unwrap().into_source(), after);
     // External change, then a fresh batch against the old revision.
     let external = format!("{after}external change\n");
@@ -142,7 +146,7 @@ fn batch_replay_is_idempotent_and_external_change_is_refused() {
     let refused = vault.apply_batch(stale).unwrap();
     assert!(
         matches!(&refused.items[0].outcome, BatchOutcome::Rejected { reason, .. } if reason == "conflict"),
-        "{refused:?}"
+        "{}", show(&refused)
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), external);
 }
@@ -162,9 +166,9 @@ fn create_note_batch_replay_creates_once() {
         )
     };
     let first = vault.apply_batch(req()).unwrap();
-    assert!(matches!(first.items[0].outcome, BatchOutcome::Applied { .. }), "{first:?}");
+    assert!(matches!(first.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&first));
     let replay = vault.apply_batch(req()).unwrap();
-    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{replay:?}");
+    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&replay));
     assert_eq!(fs::read_to_string(_root.path().join("New.md")).unwrap(), "# New\n");
 }
 
@@ -257,7 +261,7 @@ fn tag_rename_batch_applies_and_replays() {
         vec![item("t1", "", BatchOperation::RenameTag { from: "project".into(), to: "work".into(), plan: plan.clone() })],
     );
     let applied = vault.apply_batch(apply_req).unwrap();
-    assert!(matches!(applied.items[0].outcome, BatchOutcome::Applied { .. }), "{applied:?}");
+    assert!(matches!(applied.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&applied));
     assert_eq!(fs::read_to_string(_root.path().join("Note.md")).unwrap(), "#work/alpha here and #other.\n");
     // Replay: same batch id + plan returns the recorded outcome, bytes stay.
     let replay_req = batch(
@@ -265,6 +269,6 @@ fn tag_rename_batch_applies_and_replays() {
         vec![item("t1", "", BatchOperation::RenameTag { from: "project".into(), to: "work".into(), plan })],
     );
     let replay = vault.apply_batch(replay_req).unwrap();
-    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{replay:?}");
+    assert!(matches!(replay.items[0].outcome, BatchOutcome::Applied { .. }), "{}", show(&replay));
     assert_eq!(fs::read_to_string(_root.path().join("Note.md")).unwrap(), "#work/alpha here and #other.\n");
 }
