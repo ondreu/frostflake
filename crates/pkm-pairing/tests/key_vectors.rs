@@ -98,7 +98,7 @@ fn the_pake_transcript_and_envelope_key_are_pinned() {
     let tag_h = hosted.seal(JOINER, b"confirmation");
     assert_eq!(tag_j, tag_h);
     // PINNED-TAG: pins shared-key derivation + binding inclusion.
-    assert_eq!(hex(&tag_j), "PINNED-TAG-PLACEHOLDER");
+    assert_eq!(hex(&tag_j), "94b2d73285a8245d348c88b588764ac9f1d8e21792474ddb759e39d7f1afc7a7636f6e6669726d6174696f6e");
     // Envelope under the same channel: fixed secrets struct. The nonce
     // is random, so pin the open result and the length, and pin that a
     // different binding fails (the AAD binding).
