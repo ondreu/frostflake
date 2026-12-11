@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::flow::{self, FlowLine, LabelForm, NodeForm};
-use crate::model::{Diagram, DiagramKind, Item, Line, Patch};
+use crate::model::{Diagram, DiagramKind, Item, Patch};
 use crate::seq::{self, SeqLine};
 
 /// Why an edit was refused: a stable code plus words.
