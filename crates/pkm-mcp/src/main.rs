@@ -4765,6 +4765,59 @@ mod tests {
         assert_eq!(stale["reason"], "tags_changed");
     }
 
+    fn delete_request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Parameters<T> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[tokio::test]
+    async fn rename_note_is_a_same_folder_move_and_delete_reports_broken_links() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("Daily")).unwrap();
+        let target = root.path().join("Daily/Old name.md");
+        fs_write(&target, "# Old name\n");
+        let linking = root.path().join("Daily/Linking.md");
+        fs_write(&linking, "See [[Old name]].\n");
+
+        let read_only = server(root.path(), false);
+        let vault = read_only.vault.clone();
+        let base = vault.read_note("Daily/Old name.md").unwrap().revision();
+
+        // A read-only write is refused and changes nothing.
+        let refused = read_only
+            .delete_note(delete_request(json!({ "path": "Daily/Old name.md", "expected_revision": base, "batch_id": "d1" })))
+            .await
+            .unwrap();
+        assert_eq!(refused.structured_content.unwrap()["error"], "read_only");
+        assert!(target.exists());
+
+        // The dry run lists the link the delete would break, without writing.
+        let preview = read_only
+            .delete_note(delete_request(json!({ "path": "Daily/Old name.md", "expected_revision": base, "dry_run": true })))
+            .await
+            .unwrap();
+        let preview = preview.structured_content.unwrap();
+        assert_eq!(preview["status"], "would_apply", "{preview}");
+        assert_eq!(preview["broken_links"].as_array().unwrap().len(), 1, "{preview}");
+        assert!(target.exists());
+
+        let writer = Server::new(
+            Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
+            true,
+            None,
+        );
+        let applied = writer
+            .delete_note(delete_request(json!({ "path": "Daily/Old name.md", "expected_revision": base, "batch_id": "d1" })))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(applied["status"], "applied", "{applied}");
+        assert_eq!(applied["broken_links"].as_array().unwrap().len(), 1, "{applied}");
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_to_string(&linking).unwrap(), "See [[Old name]].\n", "the linking note is untouched");
+    }
+
     fn daily_settings(value: serde_json::Value) -> Parameters<DailyNoteInput> {
         Parameters(serde_json::from_value(value).unwrap())
     }

@@ -118,15 +118,15 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
-            "list_tags", "rename_tag", "daily_note", "list_daily_notes", "task_filter",
+            "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table"}, tools
-        # recalculate_table and rename_tag write when not a dry run, and daily_note
+        # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "daily_note")), tools
+                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -255,6 +255,28 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 "from": "project", "to": "work", "batch_id": "read-only", "plan": dry["plan"]})
             assert refused["structuredContent"]["error"] == "read_only", refused
             assert tags_note.read_bytes() == tags_source.encode()
+            # delete_note: a dry run lists the broken link without writing,
+            # and a write without --allow-write is refused.
+            target_note = root / "Delete target.md"
+            linking_note = root / "Delete linking.md"
+            target_note.write_text("# Delete target\n")
+            linking_note.write_text("See [[Delete target]].\n")
+            try:
+                read = (await client.tool("read_note", {"path": target_note.name}))["structuredContent"]
+                dry = (await client.tool("delete_note", {
+                    "path": target_note.name, "expected_revision": read["revision"],
+                    "dry_run": True}))["structuredContent"]
+                assert dry["dry_run"] is True and dry["status"] == "would_apply", dry
+                assert len(dry["broken_links"]) == 1 and dry["broken_links"][0]["path"] == linking_note.name, dry
+                assert target_note.exists(), "delete dry run removed the note"
+                refused = await client.tool("delete_note", {
+                    "path": target_note.name, "expected_revision": read["revision"],
+                    "batch_id": "delete-readonly"})
+                assert refused["structuredContent"]["error"] == "read_only", refused
+                assert target_note.exists()
+            finally:
+                target_note.unlink(missing_ok=True)
+                linking_note.unlink(missing_ok=True)
         finally:
             tags_note.unlink()
     assert note.read_bytes() == source.encode()
@@ -264,7 +286,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
-                    "list_tags", "rename_tag", "daily_note", "list_daily_notes", "task_filter",
+                    "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "detect_conventions", "list_comments",
                     "add_comment", "edit_comment", "remove_comment", "similar_pairs"}
         if batches:

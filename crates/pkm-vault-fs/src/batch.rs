@@ -2504,4 +2504,110 @@ mod tests {
         assert_eq!(fs::read(root.path().join("A/Note.md"))?, text.as_bytes());
         Ok(())
     }
+
+    fn delete_request(batch_id: &str, path: &str, revision: &str) -> BatchRequest {
+        BatchRequest {
+            batch_id: batch_id.into(),
+            reason: None,
+            now: None,
+            time_zone: None,
+            items: vec![BatchItem {
+                item_id: "delete".into(),
+                path: path.into(),
+                operation: BatchOperation::Delete {
+                    expected_revision: revision.into(),
+                },
+            }],
+        }
+    }
+
+    #[test]
+    fn a_delete_previews_its_broken_links_and_applies_only_at_its_revision()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("Research"))?;
+        fs::create_dir(root.path().join("Daily"))?;
+        let target = "# Target\r\n";
+        let daily = "See [[Target]], [[Target#Head|alias]], [md](../Target.md).\r\n"
+            .replace("../Target.md", "../Target.md");
+        let daily = "See [[Target]], [[Target#Head|alias]], [md](../Research/Target.md).\r\n";
+        fs::write(root.path().join("Research/Target.md"), target)?;
+        fs::write(root.path().join("Daily/Today.md"), daily)?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let base = vault
+            .read_movable("Research/Target.md")?
+            .revision()
+            .to_string();
+        let request = delete_request("delete-one", "Research/Target.md", &base);
+        let preview = serde_json::to_value(vault.preview_batch(&request)?)?;
+        assert_eq!(preview["items"][0]["status"], "would_apply", "{preview}");
+        let broken = preview["items"][0]["broken_links"]
+            .as_array()
+            .expect("the preview lists broken links");
+        assert_eq!(broken.len(), 3, "{preview}");
+        assert!(broken.iter().all(|link| link["path"] == "Daily/Today.md"));
+        // The preview writes nothing.
+        assert_eq!(fs::read_to_string(root.path().join("Research/Target.md"))?, target);
+
+        // A stale revision refuses and removes nothing.
+        let stale = serde_json::to_value(vault.apply_batch(delete_request(
+            "delete-stale",
+            "Research/Target.md",
+            &Note::from_source("other".into()).revision().to_string(),
+        ))?)?;
+        assert_eq!(stale["items"][0]["reason"], "conflict", "{stale}");
+        assert!(root.path().join("Research/Target.md").exists());
+
+        let applied = serde_json::to_value(vault.apply_batch(request)?)?;
+        assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
+        assert_eq!(
+            applied["items"][0]["broken_links"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3,
+            "{applied}"
+        );
+        assert!(!root.path().join("Research/Target.md").exists());
+        // The linking note is byte-identical: deleting breaks links, it
+        // never edits them.
+        assert_eq!(fs::read_to_string(root.path().join("Daily/Today.md"))?, daily);
+
+        // Reapplying the same batch is a replay, not an error.
+        let resent = serde_json::to_value(vault.apply_batch(delete_request(
+            "delete-one",
+            "Research/Target.md",
+            &base,
+        ))?)?;
+        assert_eq!(resent["items"][0]["status"], "applied", "{resent}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_delete_refuses_outside_the_write_scope_and_leaves_the_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("Daily"))?;
+        let text = "# Today\n";
+        fs::write(root.path().join("Daily/Today.md"), text)?;
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        vault.set_scopes(
+            Some(crate::FolderScope::new(&["Daily"])?),
+            Some(crate::FolderScope::new(&["Nope"])?),
+        )?;
+        let base = Note::from_source(text.into()).revision().to_string();
+        let refused = serde_json::to_value(vault.apply_batch(delete_request(
+            "delete-scoped",
+            "Daily/Today.md",
+            &base,
+        ))?)?;
+        assert_eq!(refused["items"][0]["status"], "rejected", "{refused}");
+        assert_eq!(
+            fs::read_to_string(root.path().join("Daily/Today.md"))?,
+            text
+        );
+        Ok(())
+    }
 }
