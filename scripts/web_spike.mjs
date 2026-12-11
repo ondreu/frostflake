@@ -365,10 +365,15 @@ async function clickBelowLastBlock(page) {
     const editor = document.querySelector(".preview .ProseMirror");
     if (!editor) return null;
     const units = [...editor.querySelectorAll(".unit")];
-    const last = units[units.length - 1] ?? editor.lastElementChild;
+    // An empty pending paragraph may already sit at the end (zero height);
+    // measure the last non-empty unit so the click lands below real content.
+    const real = [...units].reverse().find((n) => n.textContent !== "");
+    const last = real ?? units[units.length - 1] ?? editor.lastElementChild;
     if (!last) return null;
     const rect = last.getBoundingClientRect();
-    return { x: rect.left + rect.width / 2, y: rect.bottom + 10, rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width } };
+    const y = rect.bottom + 10;
+    const at = document.elementFromPoint(rect.left + rect.width / 2, y);
+    return { x: rect.left + rect.width / 2, y, at: at ? `${at.tagName}.${String(at.className).slice(0, 40)}` : "none" };
   });
   assert.ok(target, "editor is open for click-below");
   await page.mouse.click(target.x, target.y);
@@ -382,6 +387,7 @@ async function clickBelowLastBlock(page) {
       units: document.querySelectorAll(".preview .ProseMirror .unit").length,
       pending: [...document.querySelectorAll(".preview .ProseMirror .unit")].some((n) => n.textContent === ""),
       emptyRects: [...document.querySelectorAll(".preview .ProseMirror .unit")].filter((n) => n.textContent === "").map((n) => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; }),
+      clickAt: typeof target?.at === "string" ? target.at : null,
       selAnchor: sel && sel.rangeCount ? String(sel.getRangeAt(0).startContainer.nodeName).slice(0, 30) : null,
       selInEditor: sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== null && sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== undefined : null,
       editorFocused: document.querySelector(".preview .ProseMirror")?.classList.contains("ProseMirror-focused") ?? null,
