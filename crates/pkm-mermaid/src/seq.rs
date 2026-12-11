@@ -15,6 +15,8 @@ pub struct ParticipantOcc {
     pub id_quoted: bool,
     /// Whether the line used the `as` form at all.
     pub has_as: bool,
+    /// Source line index, set by the working-document queries.
+    pub line: Option<usize>,
 }
 
 /// A message occurrence.
@@ -285,6 +287,7 @@ fn parse_participant_line(
             id_span,
             id_quoted,
             has_as: true,
+            line: None,
         });
     }
     let _ = rest;
@@ -296,6 +299,7 @@ fn parse_participant_line(
         id_span,
         id_quoted,
         has_as: false,
+        line: None,
     })
 }
 

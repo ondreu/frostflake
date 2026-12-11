@@ -844,8 +844,8 @@ pub fn write_label(label: &str, _quote: char) -> String {
 
 /// The canonical shape name for a `shape` operation value.
 pub fn canonical_shape(shape: &str) -> Option<&'static str> {
-    NodeForm::from_shape(shape).or(match shape {
+    match shape {
         "odd" => Some("rect"),
-        _ => None,
-    })
+        _ => NodeForm::from_shape(shape).map(|form| form.shape()),
+    }
 }
