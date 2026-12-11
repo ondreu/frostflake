@@ -177,20 +177,20 @@ fn dropped_long_transfers_still_converge() {
         let bytes = vec![(index % 251) as u8; 64 * 1024];
         devices[1].replica.write(&path, Some(bytes));
     }
-    let [a, b] = &mut devices[..] else {
-        unreachable!()
-    };
     let budget = 5 * 1024 * 1024;
     let mut converged = false;
     for _round in 0..12 {
         let (mut left, mut right) = byte_pipes(budget);
-        let () = std::thread::scope(|scope| {
-            let first = scope.spawn(move || run(a, &mut NoSave, &mut left, true));
-            let second = scope.spawn(move || run(b, &mut NoSave, &mut right, false));
+        let (head, tail) = devices.split_at_mut(1);
+        let _ = std::thread::scope(|scope| {
+            let first = scope.spawn(|| run(&mut head[0], &mut NoSave, &mut left, true));
+            let second = scope.spawn(|| run(&mut tail[0], &mut NoSave, &mut right, false));
             let _ = first.join().unwrap();
             let _ = second.join().unwrap();
         });
-        if a.replica.view() == b.replica.view() && a.replica.frontier() == b.replica.frontier() {
+        if devices[0].replica.view() == devices[1].replica.view()
+            && devices[0].replica.frontier() == devices[1].replica.frontier()
+        {
             converged = true;
             break;
         }
@@ -199,8 +199,8 @@ fn dropped_long_transfers_still_converge() {
         converged,
         "replicas did not converge under repeated mid-transfer drops"
     );
-    assert_eq!(a.replica.view(), b.replica.view());
-    assert_eq!(a.replica.view().len(), 100);
+    assert_eq!(devices[0].replica.view(), devices[1].replica.view());
+    assert_eq!(devices[0].replica.view().len(), 100);
 }
 
 #[test]
