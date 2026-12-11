@@ -1880,6 +1880,18 @@ fn plan_canvas_changes(source: String, request: String) -> String {
     pkm_core::canvas::canvas_changes_json(&source, &request)
 }
 
+/// The mermaid diagrams of a note as JSON (see `pkm_mermaid::model_json`).
+#[tauri::command]
+fn mermaid_model(source: String, request: String) -> String {
+    pkm_mermaid::model_json(&source, &request)
+}
+
+/// Plans one mermaid edit (see `pkm_mermaid::edit_note_json`).
+#[tauri::command]
+fn plan_mermaid_edit(source: String, request: String) -> String {
+    pkm_mermaid::edit_note_json(&source, &request)
+}
+
 /// Reads an Excalidraw drawing from its path and the text `read_note` returned:
 /// `{"kind", "compressed", "scene"}`, or `{"error", "message"}` (see
 /// `pkm_excalidraw::host::read_json`).
@@ -2372,6 +2384,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         recalculate_table,
         plan_canvas_edit,
         plan_canvas_changes,
+        mermaid_model,
+        plan_mermaid_edit,
         read_drawing,
         plan_drawing_save,
         create_drawing,

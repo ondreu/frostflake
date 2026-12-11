@@ -37,6 +37,7 @@ impl EditError {
 /// those of `docs/mermaid-editor.md`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum Operation {
     // Flowchart
     AddNode {

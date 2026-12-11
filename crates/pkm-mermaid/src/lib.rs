@@ -14,7 +14,7 @@ mod model;
 mod seq;
 
 pub use edit::{EditError, Operation, edit_json, plan_edits};
-pub use json::{edit_note_json, model_json};
+pub use json::{Fence, edit_note_json, find_fences, model_json};
 pub use model::{Diagram, DiagramKind, Patch};
 
 /// Parses one fence body (the text between the ```mermaid line's end and
