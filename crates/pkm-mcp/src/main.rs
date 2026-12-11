@@ -479,6 +479,41 @@ enum EditTableOp {
         #[serde(default)]
         direction: pkm_core::table::SortDirection,
     },
+    /// Copy the cell at (`from_row`, `column`) into every body row
+    /// down to `to_row` (1-based): its value part and its trailing
+    /// formula comment. A relative A1 reference copies verbatim;
+    /// `[@Name]` follows each filled row.
+    FillDown {
+        /// Column to copy, from 0.
+        column: usize,
+        /// Body row holding the source cell, from 1.
+        from_row: usize,
+        /// Last body row the value is copied into, from `from_row`.
+        to_row: usize,
+    },
+    /// Insert a copy of body row `row` (1-based) right below it,
+    /// formula comments included; references of the surviving cells
+    /// are rewritten like an insert, the copy keeps the original's
+    /// formula text.
+    DuplicateRow {
+        /// Body row to duplicate, from 1.
+        row: usize,
+    },
+    /// Insert a copy of `column` (0-based) right of it: header (with
+    /// the next free numeric suffix appended), body cells, and the
+    /// delimiter segment copy; references rewrite like an insert.
+    DuplicateColumn {
+        /// Column to duplicate, from 0.
+        column: usize,
+    },
+    /// Set the alignment of `column` (0-based) by rewriting only its
+    /// delimiter segment (dash count and spacing stay).
+    SetAlignment {
+        /// Column whose delimiter segment is rewritten, from 0.
+        column: usize,
+        /// "left", "center", "right", or "none".
+        alignment: pkm_core::table::ColumnAlignment,
+    },
 }
 
 impl From<EditTableOp> for pkm_core::table::TableEdit {
@@ -500,6 +535,20 @@ impl From<EditTableOp> for pkm_core::table::TableEdit {
             EditTableOp::DeleteColumn { column } => Self::DeleteColumn { column },
             EditTableOp::MoveColumn { from, to } => Self::MoveColumn { from, to },
             EditTableOp::Sort { column, direction } => Self::Sort { column, direction },
+            EditTableOp::FillDown {
+                column,
+                from_row,
+                to_row,
+            } => Self::FillDown {
+                column,
+                from_row,
+                to_row,
+            },
+            EditTableOp::DuplicateRow { row } => Self::DuplicateRow { row },
+            EditTableOp::DuplicateColumn { column } => Self::DuplicateColumn { column },
+            EditTableOp::SetAlignment { column, alignment } => {
+                Self::SetAlignment { column, alignment }
+            }
         }
     }
 }
@@ -2455,7 +2504,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), and sort (column, direction ascending or descending, stable, numeric-aware, empty cells last). Only the table's own lines change: padding, the alignment (delimiter) row, line endings (LF or CRLF), and every byte outside the table stay, and a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves; references inside formulas are not rewritten, so recalculate_table re-evaluates them afterwards. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
+        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), sort (column, direction ascending or descending, stable, numeric-aware, empty cells last), fill_down (column, from_row, to_row; copies the source cell's value and formula comment into the rows below, relative A1 references verbatim, [@Name] follows the row), duplicate_row (row from 1, copy inserted below with references rewritten like an insert), duplicate_column (column from 0, copy inserted right with a uniquely suffixed header), and set_alignment (column, alignment left, center, right, or none; rewrites only that delimiter segment). Only the table's own lines change: padding, line endings (LF or CRLF), and every byte outside the table stay; a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves, and structural edits (insert, delete, move, sort, duplicate) rewrite A1 references in the same patch so each keeps pointing at the same cell, while fill_down copies them verbatim. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -4468,6 +4517,10 @@ mod tests {
             "insert_row",
             "move_column",
             "sort",
+            "fill_down",
+            "duplicate_row",
+            "duplicate_column",
+            "set_alignment",
             "dry_run",
             "--allow-write",
             "conflict",
@@ -4479,7 +4532,17 @@ mod tests {
         assert_eq!(annotations.destructive_hint, Some(false));
         assert_eq!(annotations.open_world_hint, Some(false));
         let schema = serde_json::to_string(&tool.input_schema).unwrap();
-        for word in ["insert_row", "delete_column", "move_row", "ascending"] {
+        for word in [
+            "insert_row",
+            "delete_column",
+            "move_row",
+            "ascending",
+            "fill_down",
+            "duplicate_row",
+            "duplicate_column",
+            "set_alignment",
+            "center",
+        ] {
             assert!(schema.contains(word), "{word}: {schema}");
         }
     }
@@ -4598,6 +4661,22 @@ mod tests {
             ),
             (
                 json!({"op": "delete_column", "column": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "fill_down", "column": 0, "from_row": 2, "to_row": 1, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "duplicate_row", "row": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "duplicate_column", "column": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "set_alignment", "column": 9, "alignment": "center", "table_index": 0}),
                 "out_of_range",
             ),
         ] {
