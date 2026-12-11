@@ -11,7 +11,8 @@ use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
     DenseState, FileAuditLog, FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange,
-    ObjectCreate, TaskQuery, TaskStateFilter, Vault, VaultError,
+    ObjectCreate, PropertyFilter, SearchCriteria, SearchMode, TaskQuery, TaskStateFilter, Vault,
+    VaultError,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -622,6 +623,19 @@ fn tag_match(input: Option<TagMatchInput>) -> TagMatch {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum SearchModeInput {
+    Bm25,
+    Hybrid,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PropertyFilterInput {
+    key: String,
+    value: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Search {
     query: String,
     /// Optional vault-relative folder; only notes under it are ranked.
@@ -634,6 +648,21 @@ struct Search {
     /// filter (`project` matches `project/alpha`, never `projects`); "exact"
     /// matches the name only.
     tag_match: Option<TagMatchInput>,
+    /// Only notes whose frontmatter `type` equals this value are ranked.
+    note_type: Option<String>,
+    /// Frontmatter key=value requirements; every one must match.
+    properties: Option<Vec<PropertyFilterInput>>,
+    /// Inclusive updated_from/updated_to and created_from/created_to
+    /// (YYYY-MM-DD) filter on the frontmatter updated/created dates;
+    /// notes missing the bounded date are excluded.
+    updated_from: Option<String>,
+    updated_to: Option<String>,
+    created_from: Option<String>,
+    created_to: Option<String>,
+    /// Ranking mode: "bm25" (default) or "hybrid". Hybrid uses the local
+    /// embedding model when one is loaded and BM25 otherwise; there is no
+    /// semantic-only mode. The default follows PKM_SEARCH as before.
+    mode: Option<SearchModeInput>,
     /// next_cursor from the previous page of the same query.
     cursor: Option<String>,
     /// Hits per page, 1-20 (default 5).
@@ -1163,7 +1192,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Search current Markdown passages (one line each) by meaning and by words, ignoring case and diacritics. Each hit has a citation bound to the note revision, the note title, heading path, note_updated date, and note_archived flag; `ranking` names the ranking used. Pass next_cursor to continue; a changed result set or ranking expires the cursor. When cited passages give different values for the same fact, cite both and say that they conflict; prefer a non-archived note over an archived one, then the newer note_updated; if the dates are equal or missing, report the conflict without choosing. If no hit supports an answer, say the vault has insufficient source material.",
+        description = "Search current Markdown passages (one line each) by meaning and by words, ignoring case and diacritics. Optional filters folder/tags/tag_match/note_type/properties/updated_from/updated_to/created_from/created_to/mode (bm25|hybrid) restrict notes before ranking. Each hit has a citation bound to the note revision, the note title, heading path, note_updated date, and note_archived flag; `ranking` names the ranking used. Pass next_cursor to continue; a changed result set or ranking expires the cursor. When cited passages give different values for the same fact, cite both and say that they conflict; prefer a non-archived note over an archived one, then the newer note_updated; if the dates are equal or missing, report the conflict without choosing. If no hit supports an answer, say the vault has insufficient source material.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn search(
@@ -1172,13 +1201,40 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            let tags = input.tags.unwrap_or_default();
-            let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-            vault.search_filtered(
+            let mode = match input.mode {
+                Some(SearchModeInput::Bm25) => SearchMode::Bm25,
+                Some(SearchModeInput::Hybrid) => SearchMode::Hybrid,
+                None => {
+                    if vault.ranking().starts_with("hybrid-") {
+                        SearchMode::Hybrid
+                    } else {
+                        SearchMode::Bm25
+                    }
+                }
+            };
+            let criteria = SearchCriteria {
+                folder: input.folder,
+                tags: input.tags.unwrap_or_default(),
+                tag_match: tag_match(input.tag_match),
+                note_type: input.note_type,
+                properties: input
+                    .properties
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| PropertyFilter {
+                        key: p.key,
+                        value: p.value,
+                    })
+                    .collect(),
+                updated_from: input.updated_from,
+                updated_to: input.updated_to,
+                created_from: input.created_from,
+                created_to: input.created_to,
+                mode,
+            };
+            vault.search_criteria(
                 &input.query,
-                input.folder.as_deref(),
-                &tags,
-                tag_match(input.tag_match),
+                &criteria,
                 input.cursor.as_deref(),
                 input.limit.unwrap_or(5),
             )
