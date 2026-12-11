@@ -3,7 +3,7 @@
 // and fetch. This file only schedules rounds; the engine decides what to
 // pull, push, merge, and keep as conflict copies, as on native devices.
 
-import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, type SyncHost } from "./generated/pkm_sync_web.js";
+import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, listPending, resolvePending, type SyncHost } from "./generated/pkm_sync_web.js";
 import { IndexedDbStore, type NoteStore, sha256 } from "./storage.ts";
 import { sealSecret, useSecret } from "./server-keys.ts";
 import { nextBackoffMs, parseRetryAfter, planRotation, retryDelayMs } from "./rotation-plan.ts";
@@ -34,7 +34,7 @@ export type SyncStatus = {
   rounds: number;
   pulled: number;
   pushed: number;
-  recent_conflicts: { copy: string; note: string; seconds_ago: number }[];
+  recent_conflicts: { note: string; kind: string; seconds_ago: number }[];
   too_large: string[];
   /** Web only: another tab of this browser syncs the vault; this one waits. */
   other_tab: boolean;
@@ -63,7 +63,7 @@ type Round = {
   pulled: number;
   pushed: number;
   merged: string[];
-  conflicts: { copy: string; note: string }[];
+  conflicts: { note: string; kind: string }[];
   renamed: [string, string][];
   converged: boolean;
   rewound: boolean;
@@ -309,10 +309,20 @@ export function syncHost(
 }
 
 /** Runs the engine's steps, on this thread or in a worker. */
+export type PendingConflict = {
+  path: string; kind: string; base_revision: string | null;
+  shown_revision: string; other_revision: string;
+  ranges: [number, number, number][]; binary: boolean;
+};
+
 export interface SyncRunner {
   /** One round; `reads` counts files read for their revision. */
   round(settingsJson: string, nowMs: number): Promise<{ outcome: string; reads: number }>;
   wait(settingsJson: string, after: number, seconds: number): Promise<boolean>;
+  /** Pending-conflict records held by this device (no copy files). */
+  listPending?(settingsJson: string): Promise<PendingConflict[]>;
+  /** Answers one pending conflict: keep_shown | keep_other | keep_both. */
+  resolvePending?(settingsJson: string, path: string, choice: string): Promise<boolean>;
   /**
    * One key rotation attempt (`fresh` starts a new epoch; otherwise the saved
    * checkpoint resumes). Only runners for durable devices have it.
@@ -336,6 +346,20 @@ export function localRunner(host: SyncHost & { takeReads(): number }): SyncRunne
     async rotate(settingsJson, fresh) {
       await loadSyncModule();
       return rotateKeys(settingsJson, host, fresh);
+    },
+    async listPending(settingsJson) {
+      await loadSyncModule();
+      const outcome = JSON.parse(await listPending(settingsJson, host)) as
+        | { ok: PendingConflict[] } | { error: { message: string } };
+      if ("error" in outcome) throw new Error(outcome.error.message);
+      return outcome.ok;
+    },
+    async resolvePending(settingsJson, path, choice) {
+      await loadSyncModule();
+      const outcome = JSON.parse(await resolvePending(settingsJson, host, path, choice)) as
+        | { ok: boolean } | { error: { message: string } };
+      if ("error" in outcome) throw new Error(outcome.error.message);
+      return outcome.ok;
     },
   };
 }
@@ -376,6 +400,9 @@ export function workerRunner(location: SyncLocation): SyncRunner {
     round: (settingsJson, nowMs) => call({ op: "round", settingsJson, nowMs }),
     wait: (settingsJson, after, seconds) => call({ op: "wait", settingsJson, after, seconds }),
     rotate: (settingsJson, fresh) => call<string>({ op: "rotate", settingsJson, fresh }),
+    listPending: (settingsJson) => call<PendingConflict[]>({ op: "listPending", settingsJson }),
+    resolvePending: (settingsJson, path, choice) =>
+      call<boolean>({ op: "resolvePending", settingsJson, path, choice }),
   };
 }
 
@@ -416,7 +443,7 @@ export class WebSync {
   private writes = 0;
   private syncedWrites = 0;
   private unfinishedPush = false;
-  private conflicts: { copy: string; note: string; at: number }[] = [];
+  private conflicts: { note: string; kind: string; at: number }[] = [];
   private listeners = new Set<() => void>();
   private settingsJson: string;
   // Key rotation, between rounds (see rotation-plan.ts for the decisions).
@@ -507,6 +534,20 @@ export class WebSync {
     if (this.status.state !== "retrying" && this.status.state !== "stopped") this.schedule(this.timing.debounceMs);
   }
 
+  /** The pending-conflict records this device holds. */
+  async pendingConflicts(): Promise<PendingConflict[]> {
+    if (!this.runner.listPending) return [];
+    return this.runner.listPending(this.settingsJson);
+  }
+
+  /** Answers a pending conflict and schedules the round that pushes it. */
+  async resolvePending(path: string, choice: string): Promise<boolean> {
+    if (!this.runner.resolvePending) return false;
+    const done = await this.runner.resolvePending(this.settingsJson, path, choice);
+    if (done) this.notifyWrite(false);
+    return done;
+  }
+
   /** Starts a round now, ending any backoff wait (the "Retry now" action). */
   retryNow() {
     if (this.stopped) return;
@@ -520,7 +561,7 @@ export class WebSync {
       ...this.status,
       pending: this.writes > this.syncedWrites || this.unfinishedPush,
       last_success_seconds_ago: this.lastSuccess === null ? null : Math.floor((now - this.lastSuccess) / 1000),
-      recent_conflicts: this.conflicts.map(({ copy, note, at }) => ({ copy, note, seconds_ago: Math.floor((now - at) / 1000) })),
+      recent_conflicts: this.conflicts.map(({ note, kind, at }) => ({ note, kind, seconds_ago: Math.floor((now - at) / 1000) })),
       key_rotation_pending: this.rotationOwed || this.roundRotationPending,
       key_rotation: this.rotation === null ? null : {
         ...this.rotation,

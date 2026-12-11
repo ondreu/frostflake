@@ -173,7 +173,9 @@ function open(location: SyncLocation): Promise<SyncRunner> {
 type Request =
   | { id: number; location: SyncLocation; op: "round"; settingsJson: string; nowMs: number }
   | { id: number; location: SyncLocation; op: "wait"; settingsJson: string; after: number; seconds: number }
-  | { id: number; location: SyncLocation; op: "rotate"; settingsJson: string; fresh: boolean };
+  | { id: number; location: SyncLocation; op: "rotate"; settingsJson: string; fresh: boolean }
+  | { id: number; location: SyncLocation; op: "listPending"; settingsJson: string }
+  | { id: number; location: SyncLocation; op: "resolvePending"; settingsJson: string; path: string; choice: string };
 
 self.onmessage = async (event: MessageEvent<Request>) => {
   const request = event.data;
@@ -184,6 +186,12 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       value = await sync.round(request.settingsJson, request.nowMs);
     } else if (request.op === "wait") {
       value = await sync.wait(request.settingsJson, request.after, request.seconds);
+    } else if (request.op === "listPending") {
+      if (!sync.listPending) throw new Error("this sync runner cannot list pending conflicts");
+      value = await sync.listPending(request.settingsJson);
+    } else if (request.op === "resolvePending") {
+      if (!sync.resolvePending) throw new Error("this sync runner cannot resolve conflicts");
+      value = await sync.resolvePending(request.settingsJson, request.path, request.choice);
     } else {
       if (!sync.rotate) throw new Error("this sync runner cannot rotate keys");
       value = await sync.rotate(request.settingsJson, request.fresh);

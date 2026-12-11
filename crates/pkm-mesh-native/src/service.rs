@@ -69,10 +69,14 @@ pub struct MeshStatus {
     pub next_round_at: Option<u64>,
     /// Paths the mesh wrote to the vault folder, newest last, with when.
     pub recent_writes: Vec<(u64, String)>,
+    /// Pending-conflict records at snapshot time (path, shown bytes and the
+    /// other side are read from the replica; the list is just paths here).
+    pub pending_conflicts: Vec<String>,
 }
 
 impl MeshStatus {
-    /// Conflict copies among the recent writes, newest last.
+    /// Legacy conflict copies never written any more; kept for source
+    /// compatibility with older callers (always empty reports).
     pub fn recent_conflict_copies(&self) -> impl Iterator<Item = &(u64, String)> {
         self.recent_writes
             .iter()
@@ -144,6 +148,7 @@ impl MeshService {
             last_round: None,
             next_round_at: None,
             recent_writes: Vec::new(),
+            pending_conflicts: Vec::new(),
         };
         let service = Arc::new(Self {
             vault_id: state.device.roster.create_op().id().hex(),
@@ -230,10 +235,46 @@ impl MeshService {
     fn refresh(&self, state: &MeshState) {
         let devices = state.devices();
         let discovered = lock(&self.heard).iter().cloned().collect();
+        let pending: Vec<String> = state
+            .device
+            .replica
+            .pending_conflicts()
+            .into_iter()
+            .map(|record| record.path)
+            .collect();
         let mut snapshot = lock(&self.snapshot);
         snapshot.as_of = contacts::now();
         snapshot.devices = devices;
         snapshot.discovered = discovered;
+        snapshot.pending_conflicts = pending;
+    }
+
+    /// The pending-conflict records held by this device, fresh from the
+    /// replica (waits for a session in progress on the state lock).
+    pub fn pending_conflicts(&self) -> Vec<pkm_core::merge::PendingConflict> {
+        let state = lock(&self.state);
+        state.device.replica.pending_conflicts()
+    }
+
+    /// Answers a pending mesh conflict: appends the chosen side as a new
+    /// version (for keep-shown/other/both alike; the shown side stays the
+    /// parent in history), makes it durable, and wakes a round so the
+    /// vault folder shows it. Returns whether a conflict pended.
+    pub fn resolve_pending(
+        &self,
+        path: &str,
+        choice: pkm_core::merge::ConflictChoice,
+    ) -> Result<bool, String> {
+        let mut state = lock(&self.state);
+        let done = state.device.replica.resolve_pending(path, choice);
+        if done {
+            state.flush().map_err(|error| error.to_string())?;
+        }
+        drop(state);
+        if done {
+            self.round_soon();
+        }
+        Ok(done)
     }
 
     fn stopped(&self) -> bool {
