@@ -841,7 +841,9 @@ test("matchPending finds a typed list whose Enter stayed in the pending text", (
   ];
   const match = matchPending(bytesOf(source), items, "- typed item one\ntyped item two", 16);
   assert.ok(match, "the saved list item must be found, not discarded");
-  assert.equal(match.unit.kind, "list_item");
+  assert.ok("units" in match, "the pending text saved as two units: item plus continuation");
+  assert.deepEqual(match.units.map((u) => u.kind), ["list_item", "list_paragraph"]);
+  assert.equal(match.map.text, "typed item one\ntyped item two");
 });
 
 test("matchPending finds a typed fence and a math block saved from a pending paragraph", () => {
