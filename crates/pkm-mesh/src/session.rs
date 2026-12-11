@@ -251,7 +251,7 @@ fn chunk(entries: &[Entry]) -> Vec<Entry> {
     let mut taken = 0usize;
     let mut bytes = 0usize;
     for entry in entries {
-        let size = entry.version.content.as_ref().map_or(0, Vec::len);
+        let size = entry.version.content.as_ref().map_or(0, |c| c.len());
         if taken > 0 && bytes + size > MAX_HISTORY_CHUNK {
             break;
         }

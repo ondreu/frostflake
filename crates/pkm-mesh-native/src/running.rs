@@ -89,7 +89,7 @@ pub fn session(
         let mut snapshot = {
             let mut state = wait_briefly(state).ok_or("busy with another session; try again")?;
             reports.push(report(&mut state, vault, "before a session", log)?);
-            state.device.clone()
+            state.device.session_snapshot()
         };
         // Unlocked: the session proper. `NoSave` only frames in memory;
         // nothing the clone sends was not already durable on the live
