@@ -137,7 +137,7 @@ fn flowchart_model_lists_nodes_edges_subgraphs_and_styles() {
     let value = model(body);
     let ids: Vec<&str> = nodes(body).iter().map(|n| n["id"].as_str().unwrap()).collect();
     assert!(ids.contains(&"A") && ids.contains(&"B"), "{ids:?}");
-    let a = nodes(body).iter().find(|n| n["id"] == "A").unwrap();
+    let a = nodes(body).into_iter().find(|n| n["id"] == "A").unwrap();
     assert_eq!(a["label"], "One");
     assert_eq!(a["subgraph"], "Inner");
     let subgraphs = value["subgraphs"].as_array().unwrap();
@@ -152,20 +152,22 @@ fn flowchart_model_lists_nodes_edges_subgraphs_and_styles() {
 
 #[test]
 fn flowchart_model_reads_shapes_and_arrow_kinds() {
-    let shapes: Vec<&str> = nodes(CORPUS[1]).iter().map(|n| n["shape"].as_str().unwrap()).collect();
+    let bound = nodes(CORPUS[1]);
+    let shapes: Vec<&str> = bound.iter().map(|n| n["shape"].as_str().unwrap()).collect();
     for shape in [
         "round", "circle", "double-circle", "subroutine", "cylindrical", "parallelogram",
         "parallelogram-alt", "trapezoid", "trapezoid-alt", "hexagon", "flag", "stadium",
     ] {
         assert!(shapes.contains(&shape), "missing shape {shape} in {shapes:?}");
     }
-    let arrows: Vec<&str> = edges(CORPUS[3]).iter().map(|e| e["arrow"].as_str().unwrap()).collect();
+    let bound = edges(CORPUS[3]);
+    let arrows: Vec<&str> = bound.iter().map(|e| e["arrow"].as_str().unwrap()).collect();
     for arrow in ["---", "-->", "===", "==>", "-.->", "-.-", "--x", "--o", "x--x", "o--o", "<-->", "~~~"] {
         assert!(arrows.contains(&arrow), "missing arrow {arrow} in {arrows:?}");
     }
-    let loose = edges(CORPUS[3]).iter().find(|e| e["to"] == "N").unwrap();
+    let loose = edges(CORPUS[3]).into_iter().find(|e| e["to"] == "N").unwrap();
     assert_eq!(loose["label"], "loose text");
-    let thick = edges(CORPUS[3]).iter().find(|e| e["from"] == "A2").unwrap();
+    let thick = edges(CORPUS[3]).into_iter().find(|e| e["from"] == "A2").unwrap();
     assert_eq!(thick["label"], "thick label");
 }
 
@@ -176,9 +178,9 @@ fn flowchart_model_reads_at_shape_form_and_quoted_special_labels() {
     assert_eq!(chain[0]["from"], "A");
     assert_eq!(chain[1]["from"], "B");
     assert_eq!(chain[1]["to"], "C");
-    let a = nodes(body).iter().find(|n| n["id"] == "A").unwrap();
+    let a = nodes(body).into_iter().find(|n| n["id"] == "A").unwrap();
     assert_eq!(a["label"], "one; two");
-    let cyl = nodes(CORPUS[2]).iter().find(|n| n["id"] == "A").unwrap();
+    let cyl = nodes(CORPUS[2]).into_iter().find(|n| n["id"] == "A").unwrap();
     assert_eq!(cyl["shape"], "cylindrical");
     assert_eq!(cyl["label"], "Database");
 }
