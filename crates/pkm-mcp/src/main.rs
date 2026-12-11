@@ -501,11 +501,6 @@ struct EditTable {
     reason: Option<String>,
 }
 
-/// Why you make this change, recorded in the audit log: one line of at
-    /// most 200 characters, without note text.
-    reason: Option<String>,
-}
-
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RecalculateTable {
