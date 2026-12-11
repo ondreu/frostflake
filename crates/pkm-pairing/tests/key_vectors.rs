@@ -90,7 +90,7 @@ fn the_pake_transcript_and_envelope_key_are_pinned() {
         PakeHost::start_with_rng("123456", BINDING, &mut XorShift(0xfedc_ba98_7654_3211));
     // PINNED-JMSG / PINNED-HMSG: filled from the first run.
     assert_eq!(hex(&jmsg), "41eddcccd0dfe3e36fe7b5b49bebdd77d1e71e1998d2ea7949602d4338d9273dc4");
-    assert_eq!(hex(&hmsg), "PINNED-HMSG-PLACEHOLDER");
+    assert_eq!(hex(&hmsg), "42de51acb577e4647432d2e6116e9e07d3219b5fe364f835e8cb66e1a7f7b6752a");
     let joined = joiner.step(&hmsg).unwrap();
     let hosted = host.step(&jmsg).unwrap();
     // Tags agree byte for byte on both sides.
