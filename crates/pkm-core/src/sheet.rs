@@ -231,9 +231,11 @@ impl Sheet {
             return None;
         }
         // New rows at the end; the file's last line gets its line ending.
+        // A file with no rows yet (empty, or a lone BOM) has no last line
+        // to close: the first new row starts right at the end.
         let end = source.len();
         let mut replacement = String::new();
-        if !source.is_empty() && !source.ends_with('\n') {
+        if !self.rows.is_empty() && !source.ends_with('\n') {
             replacement.push_str(self.eol);
         }
         for _ in self.rows.len()..row {
