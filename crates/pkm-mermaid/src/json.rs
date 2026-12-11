@@ -15,6 +15,8 @@ impl Diagram {
         match self.kind {
             DiagramKind::Flowchart => self.flow_json(),
             DiagramKind::Sequence => self.seq_json(),
+            DiagramKind::State => crate::state::model_value(&crate::state::build_model(self)),
+            DiagramKind::Class => crate::class::model_value(&crate::class::build_model(self)),
             DiagramKind::Other => json!({
                 "kind": "other",
                 "lines": self.lines.len(),
