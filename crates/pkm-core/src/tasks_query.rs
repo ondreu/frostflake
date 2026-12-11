@@ -284,7 +284,7 @@ pub fn parse(source: &str) -> Result<Query, QueryError> {
                     source,
                     line,
                     format!(
-                        "unknown group field {field:?}; supported: {}",
+                        "unknown group field {field:?} in `{line}`; supported: {}",
                         GROUP_FIELDS.join(", ")
                     ),
                 ));
@@ -368,7 +368,7 @@ fn parse_sort<'a>(rest: &'a str, source: &str, line: &str) -> Result<(String, bo
             source,
             line,
             format!(
-                "unknown sort field {field:?}; supported: {}",
+                "unknown sort field {field:?} in `{line}`; supported: {}",
                 SORT_FIELDS.join(", ")
             ),
         ));
