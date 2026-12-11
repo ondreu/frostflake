@@ -37,8 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [] };
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], pendingLoss: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [] , pendingLoss: [] };
 
 // Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
 // Each file is written as exact bytes and checked again after it was viewed.

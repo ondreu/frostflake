@@ -1609,14 +1609,10 @@ class NoteController {
    * the editor), where handleClick does not fire at all.
    */
   private clickBelowLast(event: MouseEvent): boolean {
-    if (!this.env.canWrite || this.hasPending()) return false;
-    const view = this.editor.view;
-    const target = event.target instanceof Element ? event.target : null;
-    if (!target) return false;
-    // A click on a node inside the editor is ProseMirror's.
-    if (target.closest(".ProseMirror")) return false;
-    // Only clicks in the preview region below the editor's last node count.
-    const last = view.dom.lastElementChild;
+    if (!this.env.canWrite) return false;
+    // handleClick only fires for clicks inside the editor box; a click there
+    // below the last node means "caret at the end".
+    const last = this.editor.view.dom.lastElementChild;
     if (!last) return false;
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return false;
     return this.placeCaretAtEnd();
@@ -1642,10 +1638,7 @@ class NoteController {
 
   /** Clicks below the last block (React pointerdown on the preview shell). */
   clickBelow(event: { clientY: number; target: EventTarget | null }): void {
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest(".ProseMirror")) return;
-    const view = this.editor.view;
-    const last = view.dom.lastElementChild;
+    const last = this.editor.view.dom.lastElementChild;
     if (!last) return;
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
     this.placeCaretAtEnd();
