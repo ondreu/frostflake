@@ -194,11 +194,25 @@ pub fn unique_attachment_path(folder: &str, name: &str, taken: &[String]) -> Str
     let mut n = 0u32;
     while taken.iter().any(|other| key(other) == key(&candidate)) {
         n += 1;
+        let suffix = n.to_string();
         candidate = match name.rsplit_once('.') {
             Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
-                format!("{stem} {n}.{ext}")
+                // Keep the whole segment within the portable length
+                // limit: the suffix must fit too, or the write fails on
+                // every filesystem. Truncate the stem at a char
+                // boundary (and never leave a trailing dot or space).
+                let tail = format!(" {suffix}.{ext}");
+                let budget =
+                    crate::portable::MAX_SEGMENT_UTF16.saturating_sub(tail.encode_utf16().count());
+                let stem = truncate_utf16(stem, budget);
+                format!("{stem}{tail}")
             }
-            _ => format!("{name} {n}"),
+            _ => {
+                let tail = format!(" {suffix}");
+                let budget =
+                    crate::portable::MAX_SEGMENT_UTF16.saturating_sub(tail.encode_utf16().count());
+                format!("{}{tail}", truncate_utf16(name, budget))
+            }
         };
     }
     if folder.is_empty() {
@@ -206,6 +220,22 @@ pub fn unique_attachment_path(folder: &str, name: &str, taken: &[String]) -> Str
     } else {
         format!("{folder}/{candidate}")
     }
+}
+
+/// `text` shortened to at most `max_units` UTF-16 code units, cut at a
+/// char boundary and without a trailing dot or space.
+fn truncate_utf16(text: &str, max_units: usize) -> String {
+    let mut units = 0usize;
+    let mut end = text.len();
+    for (index, character) in text.char_indices() {
+        let width = character.len_utf16();
+        if units + width > max_units {
+            end = index;
+            break;
+        }
+        units += width;
+    }
+    text[..end].trim_end_matches(['.', ' ']).to_owned()
 }
 
 /// The text a note inserts for an imported file: an embed for images and
