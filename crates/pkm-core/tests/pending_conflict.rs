@@ -22,7 +22,9 @@ fn keep_both_resolves_to_shown_plus_history() {
     let base = "budget: 10\n";
     let info = conflict_info(base, "budget: 12\n", "budget: 15\n").expect("overlap");
     let record = PendingConflict::new("Plan.md", vec!["h".into()], info);
-    let shown = record.resolved_bytes(ConflictChoice::KeepShown).expect("shown");
+    // KeepShown writes nothing: the shown side is already at the path.
+    assert_eq!(record.resolved_bytes(ConflictChoice::KeepShown), None);
+    let shown = record.shown.clone();
     let other = record.resolved_bytes(ConflictChoice::KeepOther).expect("other");
     let both = record.resolved_bytes(ConflictChoice::KeepBoth).expect("both");
     assert_eq!(both, other);
@@ -39,5 +41,5 @@ fn unrelated_histories_are_no_base_pending_conflicts() {
     assert_eq!(merge3(base, ours, theirs), pkm_core::merge::Merge::Conflict);
     let info = conflict_info(base, ours, theirs).expect("conflict");
     let record = PendingConflict::new("N.md", vec![], info);
-    assert_eq!(record.kind, pkm_core::merge::ConflictKind::SameWords);
+    assert_eq!(record.kind, pkm_core::merge::ConflictKindHead::SameWords);
 }

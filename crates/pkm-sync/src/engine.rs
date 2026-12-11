@@ -11,7 +11,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pkm_core::merge::{ConflictChoice, ConflictKindHead, Merge, PendingConflict, conflict_info, merge3};
+use pkm_core::merge::{Merge, conflict_info, merge3};
+
+pub use pkm_core::merge::ConflictChoice;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -991,8 +993,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         Some(current) => {
                             self.merge_into(
                                 state,
-                                &file,
                                 version.file_id,
+                                &file,
                                 &path,
                                 current,
                                 &theirs,
@@ -1054,11 +1056,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// written and pushed by the next scan; an overlap records a pending
     /// conflict (the local side stays in history) and takes the remote
     /// version into the vault.
+    #[allow(clippy::too_many_arguments)]
     async fn merge_into(
         &self,
         state: &mut SyncState,
-        file: &FileState,
         file_id: FileId,
+        file: &FileState,
         path: &str,
         current: &str,
         theirs: &[u8],
@@ -1093,15 +1096,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.store
                     .save_base(&revision_of(&ours), &ours)
                     .await?;
-                self.pending_conflict(
-                    state,
-                    file,
-                    path,
-                    base.as_deref(),
-                    &ours,
-                    theirs,
-                )
-                .await;
+                self.pending_conflict(state, file, file_id, base.as_deref(), &ours, theirs)
+                    .await;
                 self.replica.write(path, theirs, Some(current)).await?;
                 local.wrote(path, theirs);
             }
@@ -1272,7 +1268,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             PendingRecord {
                 path: file.path.clone(),
                 base_revision: base
-                    .map(|b| revision_of(b))
+                    .map(revision_of)
                     .or_else(|| Some(file.revision.clone())),
                 shown_revision: revision_of(theirs),
                 other_revision: revision_of(ours),

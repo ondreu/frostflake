@@ -21,7 +21,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[derive(Deserialize, JsonSchema)]
 struct ReadNote {
@@ -1150,11 +1150,11 @@ impl Server {
                 Some(Replica::Server(service)) => service
                     .resolve_pending(&input.path, choice)
                     .map_err(|error| {
-                        VaultError::Io(std::io::Error::new(std::io::ErrorKind::Other, error.to_string()))
+                        VaultError::Io(std::io::Error::other(error.to_string()))
                     })?,
                 Some(Replica::Mesh(service)) => {
                     service.resolve_pending(&input.path, choice).map_err(|error| {
-                        VaultError::Io(std::io::Error::new(std::io::ErrorKind::Other, error))
+                        VaultError::Io(std::io::Error::other(error))
                     })?
                 }
                 None => false,
