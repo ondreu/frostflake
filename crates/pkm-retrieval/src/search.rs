@@ -252,6 +252,81 @@ fn rank(
     })
 }
 
+    #[test]
+    fn criteria_filter_folder_tags_type_property_dates_and_mode() {
+        let base = SearchCriteria::default();
+        assert_eq!(base.mode, SearchMode::Bm25);
+        assert!(base.folder.is_none() && base.tags.is_empty() && base.properties.is_empty());
+        assert!(base.validate().is_ok());
+
+        let notes = [
+            SearchNote { path: "Projects/Alpha.md", source: "---\ntype: Project\nstatus: active\nupdated: 2026-01-15\ncreated: 2025-12-01\ntags: [lab]\n---\n# Alpha\npump alpha #ops\n", revision: "r1" },
+            SearchNote { path: "Projects/Beta.md", source: "---\ntype: Note\nstatus: archived\nupdated: 2026-06-01\ncreated: 2026-01-01\n---\n# Beta\npump beta\n", revision: "r2" },
+            SearchNote { path: "Pro/Clash.md", source: "pump clash without frontmatter\n", revision: "r3" },
+            SearchNote { path: "Projects/Gamma.md", source: "---\ntype: Project\nstatus: active\nupdated: 2024-05-05\n---\npump gamma #lab/ops\n", revision: "r4" },
+        ];
+        let paths = |c: &SearchCriteria| -> Vec<String> {
+            let mut v: Vec<String> = search_notes_criteria(&notes, "pump", c, None, 20).unwrap().hits.iter().map(|h| h.citation.path.clone()).collect();
+            v.sort(); v.dedup(); v
+        };
+        assert_eq!(paths(&SearchCriteria::default()), ["Pro/Clash.md", "Projects/Alpha.md", "Projects/Beta.md", "Projects/Gamma.md"]);
+        // folder "Pro" is a path segment, not a prefix of "Projects"
+        let c = SearchCriteria { folder: Some("Pro".into()), ..Default::default() };
+        assert_eq!(paths(&c), ["Pro/Clash.md"]);
+        let c = SearchCriteria { folder: Some("Projects/".into()), ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Beta.md", "Projects/Gamma.md"]);
+        // tags: frontmatter + inline, descendants by default
+        let c = SearchCriteria { tags: vec!["lab".into()], ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        let c = SearchCriteria { tags: vec!["#LAB".into()], tag_match: crate::metadata::TagMatch::Exact, ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Alpha.md"]);
+        let c = SearchCriteria { tags: vec!["lab".into(), "ops".into()], ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        // type = frontmatter type, case-sensitive value, notes without frontmatter excluded
+        let c = SearchCriteria { note_type: Some("Project".into()), ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        let c = SearchCriteria { note_type: Some("project".into()), ..Default::default() };
+        assert!(paths(&c).is_empty());
+        // properties key=value; missing property never matches
+        let c = SearchCriteria { properties: vec![PropertyFilter { key: "status".into(), value: "active".into() }], ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+        let c = SearchCriteria { properties: vec![PropertyFilter { key: "status".into(), value: "archived".into() }], ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Beta.md"]);
+        // updated / created ranges are inclusive; a bound excludes notes missing that date
+        let c = SearchCriteria { updated_from: Some("2026-01-01".into()), updated_to: Some("2026-01-31".into()), ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Alpha.md"]);
+        let c = SearchCriteria { created_from: Some("2026-01-01".into()), ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Beta.md"]);
+        let c = SearchCriteria { updated_from: Some("2026-06-01".into()), ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Beta.md"], "inclusive bound");
+        // combined criteria
+        let c = SearchCriteria { folder: Some("Projects".into()), note_type: Some("Project".into()), tags: vec!["lab".into()], updated_from: Some("2025-01-01".into()), updated_to: Some("2025-12-31".into()), mode: SearchMode::Hybrid, ..Default::default() };
+        assert_eq!(paths(&c), ["Projects/Gamma.md"]);
+        // invalid ranges and dates are refused before ranking
+        let bad = SearchCriteria { updated_from: Some("2026-02-01".into()), updated_to: Some("2026-01-01".into()), ..Default::default() };
+        assert!(bad.validate().is_err());
+        assert!(matches!(search_notes_criteria(&notes, "pump", &bad, None, 20), Err(SearchError::InvalidCriteria)));
+        let bad2 = SearchCriteria { created_from: Some("not-a-date".into()), ..Default::default() };
+        assert!(bad2.validate().is_err());
+        assert!(matches!(search_notes_criteria(&notes, "pump", &bad2, None, 20), Err(SearchError::InvalidCriteria)));
+        // mode validation: hybrid is accepted by the pure path (falls back to bm25 without an embedder)
+        assert_eq!(SearchMode::Hybrid.validate(), Ok(()));
+        // cursor still works under filters and expires when criteria change
+        let c = SearchCriteria { note_type: Some("Project".into()), ..Default::default() };
+        let first = search_notes_criteria(&notes, "pump", &c, None, 1).unwrap();
+        let cursor = first.next_cursor.clone().expect("second page");
+        assert!(search_notes_criteria(&notes, "pump", &c, Some(&cursor), 20).is_ok());
+        let other = SearchCriteria { note_type: Some("Note".into()), ..Default::default() };
+        assert!(matches!(search_notes_criteria(&notes, "pump", &other, Some(&cursor), 20), Err(SearchError::CursorExpired)));
+        // index parity: SearchIndex::search_criteria matches stateless
+        let mut index = SearchIndex::new();
+        for n in &notes { index.upsert(n.path, n.source, n.revision); }
+        let c = SearchCriteria { folder: Some("Projects".into()), tags: vec!["lab".into()], ..Default::default() };
+        let a = search_notes_criteria(&notes, "pump", &c, None, 20).unwrap();
+        let b = index.search_criteria("pump", &c, None, 20).unwrap();
+        assert_eq!(serde_json::to_string(&a).unwrap(), serde_json::to_string(&b).unwrap());
+    }
+
 #[cfg(test)]
 mod tests {
     use super::*;
