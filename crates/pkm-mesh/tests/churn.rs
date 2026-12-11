@@ -376,3 +376,105 @@ fn churn_random_schedules_converge() {
         churn(seed, 180);
     }
 }
+
+/// One generated churn operation (see [`churn`] for the fixed-seed driver).
+#[derive(Debug, Clone, Copy)]
+enum Op {
+    Delete(u8, u8),
+    Append(u8, u8),
+    SameLine(u8, u8),
+    Binary(u8, u8),
+    Rename(u8, u8, u8),
+    RacedReconcile(u8, u8),
+    Reconcile(u8),
+    LoseApplied(u8),
+    CrashRestart(u8, bool),
+    Meet(u8, u8, Option<u8>),
+}
+
+fn op_strategy() -> impl proptest::strategy::Strategy<Value = Op> {
+    use proptest::prelude::*;
+    let who = 0u8..3;
+    let file = 0u8..PATHS.len() as u8;
+    prop_oneof![
+        (who.clone(), file.clone()).prop_map(|(w, f)| Op::Delete(w, f)),
+        (who.clone(), file.clone()).prop_map(|(w, f)| Op::Append(w, f)),
+        (who.clone(), file.clone()).prop_map(|(w, f)| Op::SameLine(w, f)),
+        (who.clone(), file.clone()).prop_map(|(w, f)| Op::Binary(w, f)),
+        (who.clone(), file.clone(), file.clone())
+            .prop_map(|(w, from, to)| Op::Rename(w, from, to)),
+        (who.clone(), file.clone()).prop_map(|(w, f)| Op::RacedReconcile(w, f)),
+        who.clone().prop_map(Op::Reconcile),
+        who.clone().prop_map(Op::LoseApplied),
+        (who.clone(), proptest::bool::ANY).prop_map(|(w, keep)| Op::CrashRestart(w, keep)),
+        (who.clone(), who.clone(), proptest::option::of(0u8..4))
+            .prop_map(|(a, b, limit)| Op::Meet(a, b, limit)),
+    ]
+}
+
+/// Runs a generated op sequence (with its aborts and crashes) and settles.
+fn run_ops(ops: &[Op]) {
+    let mut nodes = nodes(3);
+    for (step, op) in ops.iter().enumerate() {
+        let at = |idx: u8| (idx as usize) % nodes.len();
+        let path = |idx: u8| PATHS[(idx as usize) % PATHS.len()];
+        match *op {
+            Op::Delete(w, f) => nodes[at(w)].folder.remove(path(f)),
+            Op::Append(w, f) => append_line(&nodes[at(w)], path(f), step, &format!("d{}", at(w))),
+            Op::SameLine(w, f) => nodes[at(w)]
+                .folder
+                .put_text(path(f), &format!("d{} same-line {step}\n", at(w))),
+            Op::Binary(w, f) => {
+                let bytes: Vec<u8> = (0..48).map(|byte| byte + step as u8).collect();
+                nodes[at(w)].folder.put(path(f), &bytes);
+            }
+            Op::Rename(w, from, to) => {
+                let node = &nodes[at(w)];
+                let (src, dst) = (path(from), path(to));
+                if src != dst && node.folder.files.borrow().contains_key(src) {
+                    node.folder.rename_outside(src, dst);
+                }
+            }
+            Op::RacedReconcile(w, f) => {
+                let node = &mut nodes[at(w)];
+                let view: Vec<String> = node.device.replica.view().into_keys().collect();
+                if !view.is_empty() {
+                    let victim = view[(f as usize) % view.len()].clone();
+                    node.folder.sabotage_next_write(
+                        &victim,
+                        format!("d{} raced-edit {step}\n", at(w)).into_bytes(),
+                    );
+                }
+                let _ = node.reconcile();
+            }
+            Op::Reconcile(w) => {
+                let _ = nodes[at(w)].reconcile();
+            }
+            Op::LoseApplied(w) => nodes[at(w)].applied = Applied::default(),
+            Op::CrashRestart(w, keep) => {
+                let node = &mut nodes[at(w)];
+                let before = (!keep).then(|| node.applied.clone());
+                node.crash_restart(before);
+            }
+            Op::Meet(a, b, limit) => {
+                let (i, j) = (at(a), at(b));
+                if i != j {
+                    meet(&mut nodes, i, j, limit.map(|value| value as usize));
+                }
+            }
+        }
+    }
+    settle(&mut nodes);
+    assert_converged(&nodes, "proptest");
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn random_ops_with_aborts_and_crashes_converge_after_settle(
+        ops in proptest::collection::vec(op_strategy(), 0..90),
+    ) {
+        run_ops(&ops);
+    }
+}
