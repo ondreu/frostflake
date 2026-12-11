@@ -2562,6 +2562,71 @@ async function ephemeral(kind, url) {
   }
 }
 
+// Comments round-trip through the browser host: plan a range comment, write
+// it with editNote, read it back, edit its text, remove it. Bytes outside
+// the planned patch stay put at every step, and a refused plan throws the
+// core's {error, message} codes.
+async function commentsHost(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await openPage(context, url, kind);
+    const path = "Comments/Range.md";
+    const original = "# Note\n\nSecond and third word of this sentence.\n";
+    await putExternal(page, path, encode(original));
+    await page.waitForFunction(() => window.pkmSpike?.host);
+    const applyPatch = (source, patch) => {
+      const bytes = Buffer.from(source, "utf8");
+      return Buffer.concat([bytes.subarray(0, patch.startByte),
+        Buffer.from(patch.replacement, "utf8"), bytes.subarray(patch.endByte)]).toString("utf8");
+    };
+    const round = await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const fail = (code) => { throw new Error(`expected ${code}`); };
+      const read = await host.readNote(path);
+      const start = new TextEncoder().encode(read.source.slice(0, read.source.indexOf("third"))).length;
+      const end = start + "third word".length;
+      const add = await host.planCommentAdd(read.source, start, end, "check this");
+      const added = await host.editNote({ path, revision: read.revision, patches: [add] });
+      const listed = await host.listComments(added.source);
+      if (listed.length !== 1 || listed[0].text !== "check this" || listed[0].kind !== "range") fail("list after add: " + JSON.stringify(listed));
+      const edit = await host.planCommentEdit(added.source, listed[0], "pump checked");
+      const edited = await host.editNote({ path, revision: added.revision, patches: [edit] });
+      const relisted = await host.listComments(edited.source);
+      if (relisted.length !== 1 || relisted[0].text !== "pump checked") fail("list after edit: " + JSON.stringify(relisted));
+      const remove = await host.planCommentRemove(edited.source, relisted[0]);
+      const removed = await host.editNote({ path, revision: edited.revision, patches: [remove] });
+      const gone = await host.listComments(removed.source);
+      return { source: removed.source, gone, add, edit, remove };
+    }, path);
+    const expectedAdded = original.replace("third word", "%%>%%third word%%check this%%");
+    // The patches themselves: applying add to the original gives the marked
+    // note, and removing the comment restores the original byte for byte.
+    assert.equal(applyPatch(original, round.add), expectedAdded);
+    assert.equal(round.source, original, "removing the comment restores the original bytes");
+    assert.deepEqual(round.gone, []);
+    // A refused range and text keep the core's codes, unchanged bytes.
+    for (const [args, code] of [
+      [[original.length, original.length, "x"], "comment_invalid_range"],
+      [[0, 1, "bad %% text"], "comment_invalid_text"],
+    ]) {
+      const refusal = await page.evaluate(async ([source, start, end, text]) => {
+        try { await window.pkmSpike.host.planCommentAdd(source, start, end, text); return null; }
+        catch (error) { return { error: error?.error, kind: error?.kind, code: error?.code }; }
+      }, [original, ...args[0]]);
+      assert.equal(refusal.error ?? refusal.code, args[1], JSON.stringify(refusal));
+    }
+    const stored = await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.readBytes(path)) ?? []), path);
+    assert.equal(Buffer.from(stored).toString("utf8"), original);
+    assert.deepEqual(page.errors, []);
+    report.comments = report.comments ?? [];
+    report.comments.push({ requested: kind, store: page.store.kind });
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 // The task filter is a vault setting, not a UI constant: it must be readable
 // through the host and used for new task lines and the task list. The exact
 // bytes outside the appended line stay as they were.
@@ -2712,10 +2777,12 @@ try {
     if (only === "objects") { await objects(kind, url); continue; }
     if (only === "rendering") { await rendering(kind, url); continue; }
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
+    if (only === "comments") { await commentsHost(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
     await taskSettings(kind, url);
+    await commentsHost(kind, url);
     await objects(kind, url);
     await rendering(kind, url);
   }

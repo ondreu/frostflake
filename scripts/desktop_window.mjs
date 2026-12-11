@@ -295,6 +295,48 @@ try {
     await window.until(`return document.querySelector('.tasks-view')?.textContent?.includes('Call Ada')`);
     await rm(join(vault, "Tasks fixture.md"));
   }
+  // Comments through the Tauri command layer, the way the host calls it:
+  // note_comments reads, plan_comment_* plans, edit_note writes. Removing
+  // the comment restores the note byte for byte; a bad text is refused with
+  // the core's code and writes nothing.
+  {
+    const notePath = "Comments/Range.md";
+    const original = "# Note\n\nSecond and third word of this sentence.\n";
+    await mkdir(join(vault, "Comments"), { recursive: true });
+    await writeFile(join(vault, notePath), encode(original));
+    const start = Buffer.byteLength(original.slice(0, original.indexOf("third")));
+    const end = start + "third word".length;
+    const plan = async (command, args) => {
+      const { ok, error } = await window.invoke(command, args);
+      assert.equal(error, undefined, `${command}: ${JSON.stringify(error)}`);
+      return JSON.parse(ok);
+    };
+    const listed = await plan("note_comments", { source: original });
+    assert.deepEqual(listed, []);
+    const add = await plan("plan_comment_add", { source: original, start, end, text: "check this" });
+    const added = original.slice(0, add.start_byte) + add.replacement + original.slice(add.end_byte);
+    assert.equal(added, original.replace("third word", "%%>%%third word%%check this%%"));
+    await writeFile(join(vault, notePath), encode(added));
+    const afterAdd = await plan("note_comments", { source: added });
+    assert.equal(afterAdd.length, 1);
+    assert.equal(afterAdd[0].text, "check this");
+    assert.equal(afterAdd[0].kind, "range");
+    const edit = await plan("plan_comment_edit", { source: added, comment: afterAdd[0], text: "pump checked" });
+    const edited = added.slice(0, edit.start_byte) + edit.replacement + added.slice(edit.end_byte);
+    assert.equal(edited, added.replace("%%check this%%", "%%pump checked%%"));
+    await writeFile(join(vault, notePath), encode(edited));
+    const afterEdit = await plan("note_comments", { source: edited });
+    assert.equal(afterEdit[0].text, "pump checked");
+    const remove = await plan("plan_comment_remove", { source: edited, comment: afterEdit[0] });
+    const removed = edited.slice(0, remove.start_byte) + remove.replacement + edited.slice(remove.end_byte);
+    assert.equal(removed, original, "bytes outside the comment marker are unchanged");
+    await writeFile(join(vault, notePath), encode(removed));
+    assert.deepEqual(await plan("note_comments", { source: removed }), []);
+    const bad = await window.invoke("plan_comment_add", { source: original, start, end, text: "bad %% text" });
+    assert.equal(bad.ok?.error ?? bad.error?.code, "comment_invalid_text", JSON.stringify(bad));
+    await rm(join(vault, "Comments"), { recursive: true });
+    assert.deepEqual(await files(vault), original, "no comment byte survives outside the note");
+  }
   const { ok: plan } = await window.invoke("plan_cell_edit", { source: "a,b\n", row: 0, column: 1, value: "x,y" });
   assert.deepEqual(JSON.parse(plan), { start_byte: 2, end_byte: 3, replacement: '"x,y"' });
   const tableNote = "| a | b |\n|---|---|\n| x |  |\n";
