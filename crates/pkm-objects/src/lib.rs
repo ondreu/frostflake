@@ -1016,3 +1016,350 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
     }
     out
 }
+
+/// The seven default object types a new vault starts with, in menu order:
+/// Note, Person, Project, Meeting, Book, Idea, Task. Each declares a
+/// folder one deep, its template under `Templates/`, a `.base` beside it,
+/// and its properties (see [`default_template`]).
+pub fn default_types() -> TypeSet {
+    fn property(key: &str, kind: PropertyKind) -> Property {
+        Property {
+            key: key.to_owned(),
+            kind,
+            target: None,
+            default: None,
+        }
+    }
+    fn link(key: &str, target: &str) -> Property {
+        Property {
+            key: key.to_owned(),
+            kind: PropertyKind::Link,
+            target: Some(target.to_owned()),
+            default: None,
+        }
+    }
+    fn checkbox(key: &str, default: bool) -> Property {
+        Property {
+            key: key.to_owned(),
+            kind: PropertyKind::Checkbox,
+            target: None,
+            default: Some(Json::Bool(default)),
+        }
+    }
+    fn text(key: &str, default: &str) -> Property {
+        Property {
+            key: key.to_owned(),
+            kind: PropertyKind::Text,
+            target: None,
+            default: Some(Json::String(default.to_owned())),
+        }
+    }
+    let types = vec![
+        ObjectType {
+            name: "Note".into(),
+            icon: "file".into(),
+            folder: "Notes".into(),
+            file_name: default_file_name(),
+            template: "Templates/Note.md".into(),
+            base: "Notes.base".into(),
+            properties: vec![
+                text("status", "active"),
+                Property {
+                    key: "tags".into(),
+                    kind: PropertyKind::List,
+                    target: None,
+                    default: None,
+                },
+            ],
+            view: BaseView::default(),
+        },
+        ObjectType {
+            name: "Person".into(),
+            icon: "user".into(),
+            folder: "People".into(),
+            file_name: default_file_name(),
+            template: "Templates/Person.md".into(),
+            base: "People.base".into(),
+            properties: vec![
+                text("organization", ""),
+                Property {
+                    key: "roles".into(),
+                    kind: PropertyKind::List,
+                    target: None,
+                    default: None,
+                },
+                Property {
+                    key: "met".into(),
+                    kind: PropertyKind::Date,
+                    target: None,
+                    default: None,
+                },
+                checkbox("active", true),
+            ],
+            view: BaseView::default(),
+        },
+        ObjectType {
+            name: "Project".into(),
+            icon: "folder".into(),
+            folder: "Projects".into(),
+            file_name: default_file_name(),
+            template: "Templates/Project.md".into(),
+            base: "Projects.base".into(),
+            properties: vec![
+                text("status", "Todo"),
+                Property {
+                    key: "due".into(),
+                    kind: PropertyKind::Date,
+                    target: None,
+                    default: None,
+                },
+                checkbox("completed", false),
+                link("lead", "Person"),
+            ],
+            view: BaseView::default(),
+        },
+        ObjectType {
+            name: "Meeting".into(),
+            icon: "calendar".into(),
+            folder: "Meetings".into(),
+            file_name: "{{date}} {{title}}".into(),
+            template: "Templates/Meeting.md".into(),
+            base: "Meetings.base".into(),
+            properties: vec![
+                Property {
+                    key: "held_on".into(),
+                    kind: PropertyKind::Date,
+                    target: None,
+                    default: None,
+                },
+                Property {
+                    key: "attendees".into(),
+                    kind: PropertyKind::List,
+                    target: None,
+                    default: None,
+                },
+                text("location", ""),
+            ],
+            view: BaseView::default(),
+        },
+        ObjectType {
+            name: "Book".into(),
+            icon: "book".into(),
+            folder: "Books".into(),
+            file_name: default_file_name(),
+            template: "Templates/Book.md".into(),
+            base: "Books.base".into(),
+            properties: vec![
+                text("author", ""),
+                text("status", "to-read"),
+                Property {
+                    key: "rating".into(),
+                    kind: PropertyKind::Number,
+                    target: None,
+                    default: None,
+                },
+                Property {
+                    key: "finished".into(),
+                    kind: PropertyKind::Date,
+                    target: None,
+                    default: None,
+                },
+            ],
+            view: BaseView::default(),
+        },
+        ObjectType {
+            name: "Idea".into(),
+            icon: "lightbulb".into(),
+            folder: "Ideas".into(),
+            file_name: default_file_name(),
+            template: "Templates/Idea.md".into(),
+            base: "Ideas.base".into(),
+            properties: vec![
+                text("status", "new"),
+                Property {
+                    key: "tags".into(),
+                    kind: PropertyKind::List,
+                    target: None,
+                    default: None,
+                },
+            ],
+            view: BaseView::default(),
+        },
+        ObjectType {
+            name: "Task".into(),
+            icon: "check".into(),
+            folder: "Tasks".into(),
+            file_name: default_file_name(),
+            template: "Templates/Task.md".into(),
+            base: "Task.base".into(),
+            properties: vec![
+                text("status", "Todo"),
+                Property {
+                    key: "due".into(),
+                    kind: PropertyKind::Date,
+                    target: None,
+                    default: None,
+                },
+                text("priority", "medium"),
+                checkbox("done", false),
+                link("project", "Project"),
+            ],
+            view: BaseView::default(),
+        },
+    ];
+    let _ = property;
+    TypeSet {
+        version: VERSION,
+        types,
+    }
+}
+
+/// `.frostflake/types.json` for a new vault: the default types, serialized
+/// deterministically (two-space indent, keys in declaration order) so every
+/// host writes the same bytes.
+pub fn default_types_json() -> String {
+    let mut json = serde_json::to_string_pretty(&default_types()).expect("types serialize");
+    json.push('\n');
+    json
+}
+
+/// The template text a new vault ships for `type_name` (`Templates/<name>.md`),
+/// or `None` when the name is not one of the default types. The frontmatter
+/// declares exactly the type's properties, in order, after `type:`.
+pub fn default_template(type_name: &str) -> Option<&'static str> {
+    Some(match type_name {
+        "Note" => NOTE_TEMPLATE,
+        "Person" => PERSON_TEMPLATE,
+        "Project" => PROJECT_TEMPLATE,
+        "Meeting" => MEETING_TEMPLATE,
+        "Book" => BOOK_TEMPLATE,
+        "Idea" => IDEA_TEMPLATE,
+        "Task" => TASK_TEMPLATE,
+        _ => return None,
+    })
+}
+
+/// A template note for `type_name` whose frontmatter declares exactly
+/// `properties`, in order, each with the empty value of its kind (`""` for
+/// text, `0` for number, `false` for checkbox, `[]` for list, empty for
+/// date and link), under a `# {{title}}` heading. Rendering it through
+/// [`plan_object`] fills any declared property the template leaves out, so
+/// the result always carries every key.
+pub fn template_from_fields(type_name: &str, properties: &[(String, PropertyKind)]) -> String {
+    let mut out = String::from("---\n");
+    out.push_str("type: ");
+    out.push_str(&yaml_scalar(type_name));
+    out.push('\n');
+    for (key, kind) in properties {
+        out.push_str(&empty_line(key, *kind, "\n"));
+    }
+    out.push_str("---\n# {{title}}\n");
+    out
+}
+
+const NOTE_TEMPLATE: &str = "\
+---
+type: Note
+status: active
+tags: []
+---
+# {{title}}
+
+## Notes
+
+";
+
+const PERSON_TEMPLATE: &str = "\
+---
+type: Person
+organization:
+roles: []
+met:
+active: true
+---
+# {{title}}
+
+## Notes
+
+";
+
+const PROJECT_TEMPLATE: &str = "\
+---
+type: Project
+status: Todo
+due:
+completed: false
+lead:
+---
+# {{title}}
+
+## Goal
+
+## Tasks
+
+- [ ] 
+";
+
+const MEETING_TEMPLATE: &str = "\
+---
+type: Meeting
+held_on: {{date}}
+attendees: []
+location:
+---
+# {{title}}
+
+## Agenda
+
+## Notes
+
+## Actions
+
+- [ ] 
+";
+
+const BOOK_TEMPLATE: &str = "\
+---
+type: Book
+author:
+status: to-read
+rating:
+finished:
+---
+# {{title}}
+
+## Summary
+
+## Notes
+
+";
+
+const IDEA_TEMPLATE: &str = "\
+---
+type: Idea
+status: new
+tags: []
+---
+# {{title}}
+
+## What it is
+
+## Why it matters
+
+";
+
+const TASK_TEMPLATE: &str = "\
+---
+type: Task
+status: Todo
+due:
+priority: medium
+done: false
+project:
+---
+# {{title}}
+
+## Details
+
+- [ ] 
+";

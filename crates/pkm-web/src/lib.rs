@@ -2423,6 +2423,52 @@ pub unsafe extern "C" fn pkm_detect_conventions(ptr: *const u8, len: usize) -> i
     code
 }
 
+/// The files a new vault starts with, as JSON `[{"path", "bytes"}]` with
+/// the bytes as UTF-8 text: the same plan `Vault::seed` writes on native
+/// hosts, for the injected `today` (`YYYY-MM-DD`). The web host writes each
+/// file through its store and nothing else; a non-empty store is refused by
+/// the host before it writes (the native check lives in `Vault::seed`).
+pub fn seed_plan(request: &[u8]) -> (i32, String) {
+    let request: serde_json::Value = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
+            );
+        }
+    };
+    let Some(today) = request.get("today").and_then(serde_json::Value::as_str) else {
+        return (
+            status::INVALID_REQUEST,
+            r#"{"code":"invalid_request","message":"today (YYYY-MM-DD) is required"}"#.to_owned(),
+        );
+    };
+    let files: Vec<serde_json::Value> = pkm_vault_fs::seed_plan(today)
+        .iter()
+        .map(|file| {
+            serde_json::json!({
+                "path": file.path,
+                "source": String::from_utf8_lossy(&file.bytes),
+            })
+        })
+        .collect();
+    (status::OK, serde_json::json!({"files": files}).to_string())
+}
+
+/// [`seed_plan`] over the WebAssembly ABI.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_seed_plan(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = seed_plan(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// [`create_object`] over the WebAssembly ABI.
 ///
 /// # Safety
@@ -2496,6 +2542,28 @@ mod object_tests {
         assert_eq!(json(&(code, output))["code"], "invalid_json");
 
         let (code, _) = object_types(b"not json");
+        assert_eq!(code, status::INVALID_REQUEST);
+    }
+
+    #[test]
+    fn seed_plan_export_returns_the_native_plan_byte_for_byte() {
+        let request = br#"{"today": "2026-12-11"}"#;
+        let (code, output) = seed_plan(request);
+        assert_eq!(code, status::OK, "{output}");
+        let value = json(&(code, output));
+        let files = value["files"].as_array().unwrap();
+        let native = pkm_vault_fs::seed_plan("2026-12-11");
+        assert_eq!(files.len(), native.len());
+        for (planned, expected) in files.iter().zip(&native) {
+            assert_eq!(planned["path"], expected.path);
+            assert_eq!(
+                planned["source"].as_str().unwrap().as_bytes(),
+                expected.bytes.as_slice(),
+                "{}",
+                expected.path
+            );
+        }
+        let (code, _) = seed_plan(br#"{}"#);
         assert_eq!(code, status::INVALID_REQUEST);
     }
 

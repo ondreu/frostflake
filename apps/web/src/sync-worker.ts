@@ -27,6 +27,9 @@ const noCore: Core = {
   detectConventions() {
     throw new Error("the sync worker does not detect conventions");
   },
+  seedPlan() {
+    throw new Error("the sync worker does not create notes");
+  },
   comments() {
     throw new Error("the sync worker does not read comments");
   },

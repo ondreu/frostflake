@@ -45,6 +45,7 @@ mod recovery_report;
 mod rename;
 mod sealed;
 mod search;
+mod seed;
 mod sheets;
 mod staging;
 mod sync_replica;
@@ -96,6 +97,7 @@ pub use recovery_report::{
 pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, SearchHit, SearchPage, WarmedIndex,
 };
+pub use seed::{SeedFile, seed_plan};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
     AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, TASKS_SETTINGS_PATH, TaskHit, TaskPage,

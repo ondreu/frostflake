@@ -872,6 +872,22 @@ async fn create_vault(
             format!("The profile could not be saved: {error}"),
         )
     })?;
+    // Seed the new vault from the shared core plan (T6): the same bytes
+    // the web app writes through its store. `prepare_new` already refused
+    // a non-empty folder; `seed` refuses again before writing anything.
+    // An external vault opened from disk is never seeded.
+    {
+        let seeded_path = path.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
+            let vault = Vault::open(&seeded_path)
+                .map_err(|error| failed("open_failed", error.to_string()))?;
+            vault
+                .seed()
+                .map_err(|error| failed(error.code(), error.to_string()))
+        })
+        .await
+        .map_err(|error| failed("worker_failed", error.to_string()))??;
+    }
     switch_to(&session, &config, path, name, VaultKind::App).await
 }
 

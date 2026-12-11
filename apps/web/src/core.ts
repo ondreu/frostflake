@@ -59,6 +59,7 @@ type Exports = {
   pkm_create_object(ptr: number, len: number): number;
   pkm_config_path(ptr: number, len: number): number;
   pkm_detect_conventions(ptr: number, len: number): number;
+  pkm_seed_plan(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -252,6 +253,12 @@ export type Core = {
    * Read-only: no storage access and no writes. Throws `{code, message}`.
    */
   detectConventions(request: DetectionRequest): Conventions;
+  /**
+   * The files a new vault starts with for `today` (YYYY-MM-DD): the same
+   * plan the native core writes. The host writes each file through its
+   * store; nothing is written here. Throws `{code, message}`.
+   */
+  seedPlan(today: string): { path: string; source: string }[];
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -745,6 +752,15 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
         const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string; message?: string };
         throw { code: output.code ?? "invalid_config_path", message: output.message ?? "The config path was refused." };
       }
+    },
+    seedPlan(today) {
+      const bytes = new TextEncoder().encode(JSON.stringify({ today }));
+      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_seed_plan(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result())) as { files?: { path: string; source: string }[]; code?: string; message?: string };
+      if (status !== 0) {
+        throw { code: output.code ?? "invalid_request", message: output.message ?? "The seed plan could not be made." };
+      }
+      return output.files ?? [];
     },
     detectConventions(request) {
       const bytes = new TextEncoder().encode(JSON.stringify(request));
