@@ -215,17 +215,21 @@ fn meet(nodes: &mut [Node], i: usize, j: usize, limit: Option<usize>) {
     }
 }
 
-/// Reconcile + full meetings until a whole round changes nothing.
+/// Reconcile + full meetings until a whole round changes nothing. A quiet
+/// settle has no external edits left, so any armed race is spent.
 fn settle(nodes: &mut [Node]) {
-    for _ in 0..30 {
+    for node in nodes.iter_mut() {
+        *node.folder.sabotage.borrow_mut() = None;
+    }
+    for _ in 0..12 {
         let mut changed = false;
         for node in nodes.iter_mut() {
             let before = node.device.replica.frontier();
             let report = node.reconcile().expect("settle reconcile");
-            if !report.taken.is_empty() || !report.written.is_empty() {
-                changed = true;
-            }
-            if node.device.replica.frontier() != before {
+            if !report.taken.is_empty()
+                || !report.written.is_empty()
+                || node.device.replica.frontier() != before
+            {
                 changed = true;
             }
         }
@@ -235,14 +239,18 @@ fn settle(nodes: &mut [Node]) {
             }
         }
         if !changed {
+            // One last reconcile pass delivers what the meetings brought in;
+            // if it still writes or takes, the next round absorbs it.
+            let mut quiet = true;
             for node in nodes.iter_mut() {
                 let report = node.reconcile().expect("settle reconcile");
                 if !report.taken.is_empty() || !report.written.is_empty() {
-                    // One more round will absorb it.
-                    break;
+                    quiet = false;
                 }
             }
-            return;
+            if quiet {
+                return;
+            }
         }
     }
     panic!("did not settle");
@@ -325,7 +333,9 @@ fn churn(seed: u64, steps: usize) {
             5 => {
                 // Attachment-ish binary, small here (the 20 MiB case is the
                 // process harness; the mechanism must not depend on size).
-                let bytes: Vec<u8> = (0..64).map(|byte| byte + step as u8).collect();
+                let bytes: Vec<u8> = (0..64u8)
+                    .map(|byte| byte.wrapping_add(step as u8))
+                    .collect();
                 nodes[index].folder.put(path, &bytes);
             }
             6 => {
@@ -441,7 +451,9 @@ fn run_ops(ops: &[Op]) {
                 .folder
                 .put_text(path(f), &format!("d{} same-line {step}\n", at(w))),
             Op::Binary(w, f) => {
-                let bytes: Vec<u8> = (0..48).map(|byte| byte + step as u8).collect();
+                let bytes: Vec<u8> = (0..48u8)
+                    .map(|byte| byte.wrapping_add(step as u8))
+                    .collect();
                 nodes[at(w)].folder.put(path(f), &bytes);
             }
             Op::Rename(w, from, to) => {
