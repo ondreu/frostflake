@@ -3,7 +3,7 @@
 // call resolves with its reply, and the worker runs calls in the order they were
 // sent. The page sets `ready` after the bootstrap's last batch.
 
-import type { SearchPage } from "../../../packages/ui/src/host.ts";
+import type { SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
 import type { IndexNote, SearchWorkerReply, SearchWorkerRequest } from "./search-worker.ts";
 
 export class SearchIndexWorker {
@@ -48,8 +48,8 @@ export class SearchIndexWorker {
     for (const path of paths) this.paths.delete(path);
   }
 
-  search(query: string, cursor: string | null = null, limit = 5): Promise<SearchPage> {
-    return this.send<SearchPage>((id) => ({ id, op: "search", query, cursor, limit }));
+  search(query: string, criteria: SearchCriteria | null = null, cursor: string | null = null, limit = 5): Promise<SearchPage> {
+    return this.send<SearchPage>((id) => ({ id, op: "search", query, criteria, cursor, limit }));
   }
 
   async clear(): Promise<void> {

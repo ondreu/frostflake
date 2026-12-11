@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod blocks;
 pub mod canvas;
 pub mod comments;

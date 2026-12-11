@@ -14,6 +14,7 @@ type Exports = {
   ): number;
   pkm_plan_transaction(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_new_note(ptr: number, len: number): number;
+  pkm_plan_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
   pkm_profile_presets(): number;
   pkm_blocks(ptr: number, len: number): number;
@@ -45,6 +46,8 @@ type Exports = {
   pkm_drawing_save(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number, scenePtr: number, sceneLen: number): number;
   pkm_drawing_new(pathPtr: number, pathLen: number, scenePtr: number, sceneLen: number): number;
   pkm_resolve_link(ptr: number, len: number): number;
+  pkm_plan_move_links(ptr: number, len: number): number;
+  pkm_plan_broken_links(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_similar_pairs(ptr: number, len: number): number;
   pkm_conflicts(ptr: number, len: number): number;
@@ -65,6 +68,12 @@ export type EditResult =
   | { ok: true; revision: string; bytes: Uint8Array }
   | { ok: false; error: "conflict"; current_revision: string }
   | { ok: false; error: "invalid_range" | "invalid_utf8" | "invalid_revision" | "overlapping_patches" };
+
+/** The link edits a move needs, planned by the shared core: byte ranges of each link's file part, grouped by the note holding it (at its path after the move). */
+export type LinkPlan = {
+  edits: { path: string; start_byte: number; end_byte: number; removed: string; inserted: string }[];
+  problems: { path: string; start_byte: number; end_byte: number; reason: string }[];
+};
 
 /** A property value: text, or a list of text (a YAML list). */
 export type PropertyValue = string | string[];
@@ -91,8 +100,20 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
+/** A note rendered from a vault template (T5): its path and source. */
+export type TemplateNote = { path: string; source: string };
+
+/** What `planNote` asks for: the title, folder, body, the template text, and the caller's local time. */
+export type TemplateNoteRequest = {
+  title: string;
+  folder?: string | null;
+  body?: string;
+  template: string;
+  now: NewNoteRequest["now"];
+};
+
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchPage, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -117,6 +138,8 @@ export type Core = {
   /** The sorted, non-overlapping byte patches for an editor transaction; throws `{code}`. */
   planTransaction(source: string, steps: Step[]): Patch[];
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
+  /** Renders one vault template into a plain note; throws `{code, message}`. */
+  planNote(request: TemplateNoteRequest): TemplateNote;
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
   /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
   presets(): { presets: PresetChoice[]; max: number };
@@ -160,7 +183,7 @@ export type Core = {
   /** The byte patch that removes a comment; throws `{error, message}`. */
   planCommentRemove(source: string, comment: Comment): Patch;
   /** Full-text search over saved notes, with the native BM25 ranking. */
-  search(notes: { path: string; source: string; revision: string }[], query: string, cursor?: string | null, limit?: number): SearchPage;
+  search(notes: { path: string; source: string; revision: string }[], query: string, criteria?: SearchCriteria | null, cursor?: string | null, limit?: number): SearchPage;
   /** Empties the persistent search index. */
   indexClear(): void;
   /** Adds or replaces notes in the persistent index; all or nothing. Throws `{code}`. */
@@ -168,7 +191,7 @@ export type Core = {
   /** Removes the notes at these paths from the persistent index; unknown paths are ignored. */
   indexRemove(paths: string[]): void;
   /** Searches the persistent index with the same ranking and pages as `search`. Throws `{code}`. */
-  indexSearch(query: string, cursor?: string | null, limit?: number): SearchPage;
+  indexSearch(query: string, criteria?: SearchCriteria | null, cursor?: string | null, limit?: number): SearchPage;
   /**
    * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
    * is the local wall-clock time. Throws `{message}` in words.
@@ -198,6 +221,18 @@ export type Core = {
   /** The file text of a new drawing at `path` (an empty `scene` means a blank drawing); throws `{kind, code, message}`. */
   drawingNew(path: string, scene: string): string;
   resolveLink(paths: string[], source: string, target: string): LinkTarget | null;
+  /**
+   * The link edits keeping every link meaning the same file after `from`
+   * moves to `to`, planned by the shared core over `notes` (the vault's
+   * notes before the move) and `files` (its sheets, canvases, and bases).
+   * Throws `{message}`.
+   */
+  planMoveLinks(notes: { path: string; source: string }[], files: string[], from: string, to: string): LinkPlan;
+  /**
+   * The inbound links deleting `deleted` would break, planned by the
+   * shared core over `notes` and `files`. Throws `{message}`.
+   */
+  planBrokenLinks(notes: { path: string; source: string }[], files: string[], deleted: string): BrokenLink[];
   /** The note graph over `notes`; throws `{message}`. */
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
   /** The top similar-note pairs over `notes` (score at least 0.30, bounded); throws `{message}`. */
@@ -336,6 +371,23 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     return new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
   }
 
+  // SearchCriteria (camelCase host shape) -> the core's snake_case wire shape.
+  function criteriaWire(criteria?: SearchCriteria | null): Record<string, unknown> | undefined {
+    if (!criteria) return undefined;
+    const wire: Record<string, unknown> = {};
+    if (criteria.folder != null) wire.folder = criteria.folder;
+    if (criteria.tags?.length) wire.tags = criteria.tags;
+    if (criteria.tagMatch) wire.tag_match = criteria.tagMatch;
+    if (criteria.noteType != null) wire.note_type = criteria.noteType;
+    if (criteria.properties?.length) wire.properties = criteria.properties;
+    if (criteria.updatedFrom != null) wire.updated_from = criteria.updatedFrom;
+    if (criteria.updatedTo != null) wire.updated_to = criteria.updatedTo;
+    if (criteria.createdFrom != null) wire.created_from = criteria.createdFrom;
+    if (criteria.createdTo != null) wire.created_to = criteria.createdTo;
+    if (criteria.mode) wire.mode = criteria.mode;
+    return Object.keys(wire).length ? wire : undefined;
+  }
+
   // A search page from the module's JSON result, or a thrown `{code}`.
   function toPage(status: number): SearchPage {
     const output = JSON.parse(new TextDecoder().decode(result())) as {
@@ -380,6 +432,16 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result())) as { patches?: Patch[]; error?: string };
       if (output.error !== undefined) throw { code: output.error };
       return output.patches ?? [];
+    },
+    planNote(request) {
+      const input = new TextEncoder().encode(JSON.stringify({
+        title: request.title, folder: request.folder ?? null, body: request.body ?? "",
+        template: request.template, now: request.now,
+      }));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_plan_note(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result())) as TemplateNote | NoteTypeError;
+      if (status !== 0) throw output as NoteTypeError;
+      return output as TemplateNote;
     },
     newNote(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));
@@ -514,8 +576,10 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw { error: output?.error ?? "invalid_request", message: output?.message };
       return { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } as Patch;
     },
-    search(notes, query, cursor = null, limit = 5) {
-      const request = new TextEncoder().encode(JSON.stringify({ notes, query, cursor, limit }));
+    search(notes, query, criteria = null, cursor = null, limit = 5) {
+      const wire = criteriaWire(criteria);
+      const body = wire ? { notes, query, criteria: wire, cursor, limit } : { notes, query, cursor, limit };
+      const request = new TextEncoder().encode(JSON.stringify(body));
       return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_search(ptr, len)));
     },
     indexClear() {
@@ -529,8 +593,10 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const request = new TextEncoder().encode(JSON.stringify(paths));
       checkIndex(withInputs([request], ([ptr, len]) => wasm.pkm_index_remove(ptr, len)));
     },
-    indexSearch(query, cursor = null, limit = 5) {
-      const request = new TextEncoder().encode(JSON.stringify({ query, cursor, limit }));
+    indexSearch(query, criteria = null, cursor = null, limit = 5) {
+      const wire = criteriaWire(criteria);
+      const body = wire ? { query, criteria: wire, cursor, limit } : { query, cursor, limit };
+      const request = new TextEncoder().encode(JSON.stringify(body));
       return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_index_search(ptr, len)));
     },
     queryBase(base, view, nowMs, notes, path) {
@@ -603,6 +669,20 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: "The link could not be followed." };
       return output as LinkTarget | null;
+    },
+    planMoveLinks(notes, files, from, to) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, files, from, to }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_plan_move_links(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: "The move links could not be planned." };
+      return output as LinkPlan;
+    },
+    planBrokenLinks(notes, files, deleted) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, files, deleted }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_plan_broken_links(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: "The broken links could not be planned." };
+      return output as BrokenLink[];
     },
     conflicts(paths) {
       const request = new TextEncoder().encode(JSON.stringify(paths));

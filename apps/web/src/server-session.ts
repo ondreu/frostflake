@@ -10,7 +10,7 @@ import { WebSync, type SyncRunner, type SyncStatus, type Timing, TIMING } from "
 import { SearchIndexWorker } from "./search-index.ts";
 import { readIndexNotes } from "./index-batch.ts";
 import type { SessionGrant, ServerWorkerMessage, ServerWorkerRequest } from "./server-worker.ts";
-import type { SearchPage } from "../../../packages/ui/src/host.ts";
+import type { SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
 import {
   COPY, canExtend, classifyError, estimatePeak, memoryBudget, type SaveState, type ServerState, type VaultEstimate,
 } from "./server-rules.ts";
@@ -448,8 +448,8 @@ export class ServerSession {
     this.sync?.retryNow();
   }
 
-  async search(query: string, cursor: string | null = null, limit = 20): Promise<SearchPage> {
-    return this.index.search(query, cursor, limit);
+  async search(query: string, criteria: SearchCriteria | null = null, cursor: string | null = null, limit = 20): Promise<SearchPage> {
+    return this.index.search(query, criteria, cursor, limit);
   }
 
   /** A blob URL for an attachment, revoked when the session ends. */

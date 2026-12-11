@@ -12,6 +12,7 @@
 pub mod backlink_context;
 pub mod bases;
 pub mod graph;
+pub mod link_update;
 pub mod links;
 pub mod metadata;
 pub mod search;
