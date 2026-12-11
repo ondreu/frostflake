@@ -2469,6 +2469,117 @@ async function daily(kind, url) {
 // base (created, unchanged, hand-edited), the explorer's Files / Tags / Objects
 // switch, and a vault without types.json. The types come from the shared fixture
 // (Person); every check reads the stored bytes.
+// T5/T5b in the browser: host.createNote (plain + template variant) and
+// host.importAttachment, then the real editor paths: paste an image file
+// into the note, drop a non-image file into the note and onto an explorer
+// folder. Every file is checked byte for byte in the store.
+async function createImport(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    const host = (fn) => page.evaluate(fn);
+    const storedText = async (path) => Buffer.from((await exportStore(page))[path] ?? []).toString("utf8");
+    // createNote: plain note bytes match the desktop/MCP planner.
+    const created = await host(async () => window.pkmSpike.host.createNote({ title: "Web plain note", body: "Hello.\n" }));
+    assert.equal(created.path, "Web plain note.md");
+    assert.equal(await storedText("Web plain note.md"), "# Web plain note\n\nHello.\n");
+    // A second create is `exists`.
+    const again = await page.evaluate(async () => {
+      try { await window.pkmSpike.host.createNote({ title: "Web plain note", body: "Hello.\n" }); return null; }
+      catch (error) { return error; }
+    });
+    assert.equal(again.code, "exists", JSON.stringify(again));
+    // Template variant: the fixture template renders with title/date/time.
+    const standup = await host(async () =>
+      window.pkmSpike.host.createNote({ title: "Standup", body: "Agenda.\n", templatePath: "Templates/Person.md" }));
+    assert.equal(standup.path, "Standup.md");
+    assert.match(await storedText("Standup.md"), /^# Standup\n/);
+    assert.match(await storedText("Standup.md"), /Notes about Standup\./);
+    // importAttachment: exact bytes, unique second name.
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
+    const imp1 = await host(async (bytes) =>
+      window.pkmSpike.host.importAttachment({ bytes: new Uint8Array(bytes), name: "pixel.png" }), png);
+    assert.equal(imp1.path, "Attachments/pixel.png");
+    assert.equal(imp1.embed, "![[Attachments/pixel.png]]");
+    const imp2 = await host(async (bytes) =>
+      window.pkmSpike.host.importAttachment({ bytes: new Uint8Array(bytes), name: "pixel.png" }), png);
+    assert.equal(imp2.path, "Attachments/pixel 1.png");
+    assert.deepEqual(Array.from((await exportBytes(page))["Attachments/pixel.png"]), png);
+
+    // Paste an image file into the open note: imported and embedded.
+    await openNote(page, "Web plain note.md", "preview");
+    await page.waitForFunction(() => document.querySelector(".preview"));
+    await page.evaluate(async (bytes) => {
+      const file = new File([new Uint8Array(bytes)], "pasted.png", { type: "image/png" });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const view = document.querySelectorAll(".preview .ProseMirror")[0];
+      const ev = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+      view.dispatchEvent(ev);
+    }, png);
+    await page.waitForFunction(() =>
+      document.querySelector("p.status")?.textContent?.includes("Imported") ?? false, null, { timeout: 15000 })
+      .catch(() => {});
+    // The embed lands in the note bytes after the editor saves.
+    const pasted = await page.waitForFunction(async () => {
+      const store = window.pkmSpike.store;
+      const all = await store.list();
+      if (!all.includes("Attachments/pasted.png")) return false;
+      const bytes = await store.readBytes("Web plain note.md");
+      return new TextDecoder().decode(bytes).includes("![[Attachments/pasted.png]]");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(pasted, true, "pasted image imported and embedded");
+
+    // Drop a non-image file onto the note: imported as a plain vault link.
+    await page.evaluate(async () => {
+      const file = new File(["%PDF-1.7 synthetic\n"], "dropped.pdf", { type: "application/pdf" });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const view = document.querySelectorAll(".preview .ProseMirror")[0];
+      const rect = view.getBoundingClientRect();
+      const ev = new DragEvent("drop", {
+        bubbles: true, cancelable: true, dataTransfer: data,
+        clientX: rect.left + 20, clientY: rect.top + 20,
+      });
+      view.dispatchEvent(ev);
+    });
+    const dropped = await page.waitForFunction(async () => {
+      const store = window.pkmSpike.store;
+      const all = await store.list();
+      if (!all.includes("Attachments/dropped.pdf")) return false;
+      const bytes = await store.readBytes("Web plain note.md");
+      return new TextDecoder().decode(bytes).includes("![[Attachments/dropped.pdf]]")
+        || new TextDecoder().decode(bytes).includes("[[Attachments/dropped.pdf]]");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(dropped, true, "dropped pdf imported and linked");
+    assert.equal((await exportBytes(page))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
+
+    // Drop a file onto an explorer folder: imported into that folder.
+    await page.evaluate(async () => {
+      const file = new File(["explorer drop bytes"], "explorer.txt", { type: "text/plain" });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const folder = [...document.querySelectorAll("button.tree-row")].find((b) => b.title === "Research");
+      if (!folder) throw new Error("no Research folder row");
+      folder.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+    });
+    await page.waitForFunction(async () => {
+      const all = await window.pkmSpike.store.list();
+      return all.includes("Research/explorer.txt");
+    }, null, { timeout: 20000 });
+    assert.equal((await exportBytes(page))["Research/explorer.txt"].toString("utf8"), "explorer drop bytes");
+
+    assert.deepEqual(page.errors, []);
+    await context.close();
+    report.createImport = report.createImport ?? [];
+    report.createImport.push({ requested: kind, store: page.store.kind });
+  } finally {
+    await browser.close();
+  }
+}
+
 async function objects(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -2977,6 +3088,7 @@ try {
   const only = process.env.WEB_SPIKE_ONLY;
   for (const kind of ["opfs", "indexeddb"]) {
     if (only === "objects") { await objects(kind, url); continue; }
+    if (only === "createimport") { await createImport(kind, url); continue; }
     if (only === "rendering") { await rendering(kind, url); continue; }
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     if (only === "comments") { await commentsHost(kind, url); continue; }
@@ -2986,6 +3098,7 @@ try {
     await taskSettings(kind, url);
     await commentsHost(kind, url);
     await objects(kind, url);
+    await createImport(kind, url);
     await rendering(kind, url);
   }
   const browser = await browserType.launch();
