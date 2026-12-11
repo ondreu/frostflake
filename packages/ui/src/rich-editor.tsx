@@ -493,6 +493,8 @@ class NoteController {
   private timer: number | undefined;
   private generation = 0;
   private rejectedNotice = false;
+  /** True while Escape's own blur (after its flush) is in flight. */
+  private blurredByEscape = false;
   /** Undo/redo of saved edits (slice 5); see history.ts. Forgetten on a note switch. */
   readonly history = new UndoStack();
   /** True while an IME composition is open; no save runs until it ends. */
@@ -545,7 +547,10 @@ class NoteController {
         // before its click handler picks the item.
         const next = event.relatedTarget;
         if (!(next instanceof Element) || !next.closest(".slash-menu")) this.closeMenu();
-        void this.flush({ group: true });
+        // Escape blurs only after its flush settles; a blur flush here would
+        // queue a second save that re-captures the still-unsaved pending
+        // node and reports it lost (WEB-02). The queued save covers this blur.
+        if (!this.blurredByEscape) void this.flush({ group: true });
       },
     });
   }
@@ -1914,8 +1919,14 @@ class NoteController {
   }
 
   escape(): boolean {
-    void this.flush({ group: true });
-    this.editor.view.dom.blur();
+    // Flush first, blur only after the save settles: blurring synchronously
+    // fires onBlur, which flushes again while the first save is queued, and
+    // the second save re-captures the still-unsaved pending node.
+    void this.flush({ group: true }).finally(() => {
+      this.blurredByEscape = true;
+      this.editor.view.dom.blur();
+      this.blurredByEscape = false;
+    });
     return true;
   }
 
