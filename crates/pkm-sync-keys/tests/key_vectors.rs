@@ -40,7 +40,7 @@ fn the_epoch_wrap_key_is_plain_sha256_not_hkdf() {
         )
         .unwrap();
     // PINNED-WRAP: filled from the first run against unmodified code.
-    assert_eq!(sealed, "PINNED-WRAP-PLACEHOLDER");
+    assert_eq!(sealed, "D6poTtKIZ7l/Smot7l34zpdOdrcBjj8iocTPJnhXDyAzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMsyrTfD99f9H35OwdSrugnM0Nnu6Rt62Lt70sqlm2yepkOMdSWcoXNFO70LH2JqwE=");
     // And it opens only for the recipient under that epoch.
     assert_eq!(
         recipient.unwrap(&sealed, epoch).unwrap().as_bytes(),
@@ -96,7 +96,7 @@ fn the_recovery_wrap_opens_with_the_kit_derived_secret() {
         )
         .unwrap();
     // PINNED-RECOVERY-WRAP: same pinning discipline as above.
-    assert_eq!(sealed, "PINNED-RECOVERY-WRAP-PLACEHOLDER");
+    assert_eq!(sealed, "D6poTtKIZ7l/Smot7l34zpdOdrcBjj8iocTPJnhXDyAzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzPUXcTByb0emDC0K3xc8VOALFhrcv546bfRpzMwBcvY9fHcvpRjdp0NQ+HliMx5HLE=");
     assert_eq!(
         recovery.unwrap(&sealed, epoch).unwrap().as_bytes(),
         &EPOCH_KEY
