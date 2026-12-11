@@ -67,6 +67,12 @@ Last updated: December 10, 2026.
 | Device-to-device sync (mesh) | `crates/pkm-mesh*` | Testing | Signed membership, recovery kit, desktop setup |
 | Self-hosting guide | `docs/self-hosting.md` | Tested | Commands, image transfer, Compose with Caddy, browser/native pairing, exact-byte sync, rotation, removal, and `/v1/about` checked on a NAS on December 9, 2026; native CLI join CA support remains a documented code gap |
 
+## Security and cryptography
+
+Sync is end-to-end encrypted: notes are encrypted on your devices before they reach a sync server or another device, so a server operator stores only ciphertext. Frostflake uses established, widely reviewed libraries for the primitives (ChaCha20-Poly1305 for encryption, X25519 for key agreement, Ed25519 for device signatures, the Noise protocol for direct device-to-device connections, HMAC-SHA-256 for key derivation, BIP39 recovery words, and TLS through rustls). The way Frostflake combines them (pairing, recovery, key epochs, mesh membership) is its own design and **has not had an external audit**. [docs/crypto.md](docs/crypto.md) lists every key, protocol, and assumption, with the threat model and known open issues.
+
+**Break it.** If you can read a note you should not be able to read, impersonate a device, keep access after being removed from a vault, or recover a key, we want to know. Please report it privately rather than in a public issue: through GitHub's private vulnerability reporting for this repository, or by email to SECURITY-CONTACT-TODO. See [SECURITY.md](SECURITY.md).
+
 ## Checks
 
 `scripts/check.sh` runs formatting, Clippy, all tests, WASM and lock-file
