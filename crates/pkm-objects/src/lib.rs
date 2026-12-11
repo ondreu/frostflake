@@ -844,16 +844,36 @@ fn given_text(value: &Json) -> String {
 
 /// An ISO date, or a date-time with an offset (`Z` or `±HH:MM`). A date kind
 /// holds both: the time is part of the date value when the caller supplies it.
+/// Whether `text` (in `YYYY-MM-DD` shape) is a real calendar date.
+fn is_calendar_date(text: &str) -> bool {
+    if !is_date(text) {
+        return false;
+    }
+    let (Ok(year), Ok(month), Ok(day)) = (
+        text[..4].parse::<i32>(),
+        text[5..7].parse::<u32>(),
+        text[8..10].parse::<u32>(),
+    ) else {
+        return false;
+    };
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=max_day).contains(&day)
+}
+
 fn is_iso_date(text: &str) -> bool {
     if is_date(text) {
-        let month = text[5..7].parse::<u32>();
-        let day = text[8..10].parse::<u32>();
-        return matches!(month, Ok(1..=12)) && matches!(day, Ok(1..=31));
+        return is_calendar_date(text);
     }
     let Some((date, rest)) = text.split_once(['T', 't']) else {
         return false;
     };
-    if !is_date(date) || !matches!(date[5..7].parse::<u32>(), Ok(1..=12)) {
+    if !is_calendar_date(date) {
         return false;
     }
     let rest = rest.strip_suffix(['Z', 'z']).unwrap_or(rest);

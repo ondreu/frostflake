@@ -474,15 +474,34 @@ fn task_state(mark: char) -> String {
     }
 }
 
+/// The `YYYY-MM-DD`-shaped date at the start of `text` (after leading
+/// spaces), if it is a real calendar date. A date-shaped token that is not
+/// a real date is not a date field value, so plans never write one and
+/// readers never sort by one.
 fn date_at(text: &str) -> Option<String> {
     let candidate = text.trim_start().get(..10)?;
     let bytes = candidate.as_bytes();
-    let valid = bytes.len() == 10
+    let shaped = bytes.len() == 10
         && bytes.iter().enumerate().all(|(index, byte)| match index {
             4 | 7 => *byte == b'-',
             _ => byte.is_ascii_digit(),
         });
-    valid.then(|| candidate.to_owned())
+    if !shaped {
+        return None;
+    }
+    let (year, month, day) = (
+        candidate[..4].parse::<i32>().ok()?,
+        candidate[5..7].parse::<u32>().ok()?,
+        candidate[8..10].parse::<u32>().ok()?,
+    );
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        _ => return None,
+    };
+    (1..=max_day).contains(&day).then(|| candidate.to_owned())
 }
 
 /// The inline fields a task line can carry, in either Dataview form or the
