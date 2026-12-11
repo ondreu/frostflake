@@ -47,12 +47,12 @@ struct GenLink {
 }
 
 fn gen_link(source_path: &str, target_path: &str, inert: bool) -> GenLink {
-    let folder_of = |p: &str| -> &str {
+    fn folder_of(p: &str) -> &str {
         match p.rsplit_once('/') {
             Some((f, _)) => f,
             None => "",
         }
-    };
+    }
     let target_stem = target_path.strip_suffix(".md").unwrap_or(target_path);
     let target_name = target_stem.rsplit('/').next().unwrap_or(target_stem);
     let suffixes = ["", "#Steps", "#^abc123", "|alias text", "#Steps|the steps"];
@@ -129,7 +129,7 @@ proptest! {
     /// renaming back restores the vault byte for byte.
     #[test]
     fn rename_preserves_resolution_and_bytes(
-        folders in prop::sample::select(FOLDERS.to_vec()),
+        _folders in prop::sample::select(FOLDERS.to_vec()),
         names in prop::collection::vec(prop::sample::select(NOTE_NAMES.to_vec()), 1..=4),
         extra in proptest::bool::ANY,
         _seed in 0u8..10,
