@@ -490,6 +490,8 @@ class NoteController {
   /** The slash card, open while the caret holds a "/query". */
   menu: MenuState | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Promises of saves queued or running right now; a flush joins them. */
+  private saveInFlight: Promise<unknown> | null = null;
   private timer: number | undefined;
   private generation = 0;
   private rejectedNotice = false;
@@ -1245,7 +1247,19 @@ class NoteController {
       return Promise.resolve(undefined);
     }
     window.clearTimeout(this.timer);
-    return this.enqueue(() => this.save(options));
+    // A save that is already queued or running covers this flush: queueing a
+    // second one re-captures the same unsaved nodes against the pre-save
+    // base and then discards them as lost (WEB-02, the Escape+blur race).
+    if (this.saveInFlight) return this.saveInFlight;
+    const run = this.enqueue(async () => {
+      try {
+        await this.save(options);
+      } finally {
+        if (this.saveInFlight === run) this.saveInFlight = null;
+      }
+    });
+    this.saveInFlight = run;
+    return run;
   }
 
   private scheduleSave(): void {
@@ -1925,7 +1939,7 @@ class NoteController {
     void this.flush({ group: true }).finally(() => {
       this.blurredByEscape = true;
       this.editor.view.dom.blur();
-      this.blurredByEscape = false;
+      queueMicrotask(() => { this.blurredByEscape = false; });
     });
     return true;
   }
