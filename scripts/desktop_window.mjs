@@ -511,24 +511,14 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    // The latency loop inserted 30 x's at the caret; delete them by range
-    // so the editor state (and its element handles) stays exactly as the
-    // typed edit left it, and the save below writes only that edit.
+    // The latency loop inserted 30 x's at the caret; delete them with 30
+    // backspaces at the same caret, so the editor state stays exactly as the
+    // typed edit left it and the save below writes only that edit. (A range
+    // over the selection's anchor text node missed x's that the editor had
+    // split across text nodes: a CI flake on December 11.)
     await window.run(`
-      const editor = document.querySelector(".preview .ProseMirror");
-      const selection = window.getSelection();
-      if (selection.anchorNode) {
-        const anchor = selection.anchorNode.data ?? selection.anchorNode.textContent ?? "";
-        const at = anchor.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
-        if (at >= 0) {
-          const range = document.createRange();
-          range.setStart(selection.anchorNode, Math.min(at, anchor.length));
-          range.setEnd(selection.anchorNode, Math.min(at + 30, anchor.length));
-          selection.removeAllRanges();
-          selection.addRange(range);
-          document.execCommand("delete", false, null);
-        }
-      }
+      document.querySelector(".preview .ProseMirror").focus();
+      for (let i = 0; i < 30; i++) document.execCommand("delete", false, null);
     `);
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }

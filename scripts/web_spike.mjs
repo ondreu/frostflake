@@ -3072,7 +3072,10 @@ async function objects(kind, url) {
     const explorer = page.getByRole("group", { name: "Explorer mode" });
     assert.deepEqual(await explorer.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
     assert.equal(await explorer.getByRole("button", { name: "Tags" }).isDisabled(), true);
-    assert.equal(await explorer.getByRole("button", { name: "Tags" }).getAttribute("title"), "Coming later");
+    // Chunk A (V9): the disabled Tags button is described by a visible "Tag explorer · Planned" note.
+    const tagsPlanId = await explorer.getByRole("button", { name: "Tags" }).getAttribute("aria-describedby");
+    assert.ok(tagsPlanId, "Tags points at its Planned label");
+    assert.equal((await page.locator(`[id="${tagsPlanId}"]`).textContent())?.trim(), "Tag explorer · Planned");
     await explorer.getByRole("button", { name: "Objects" }).click();
     const objectsNav = page.getByRole("navigation", { name: "Objects" });
     await objectsNav.getByRole("button", { name: "Person" }).click();
