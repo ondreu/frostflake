@@ -2249,11 +2249,7 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   await page.getByRole("button", { name: /Go to file/ }).waitFor();
   // Reopen the sources note (the reload drops the open note), as before this test.
-  await page.keyboard.press("Control+K");
-  const graphSwitcher = page.getByRole("dialog", { name: "Go to file" });
-  await graphSwitcher.getByRole("combobox", { name: "File name" }).fill("cafe sou");
-  await graphSwitcher.getByRole("combobox", { name: "File name" }).press("Enter");
-  await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
+  await openNote(page, "Research/Café sources.md", "preview");
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   const graphView = page.getByRole("region", { name: "Graph" });
