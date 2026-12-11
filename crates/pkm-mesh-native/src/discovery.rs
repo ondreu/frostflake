@@ -59,7 +59,7 @@ pub fn decode(datagram: &[u8], instance: u64, vault: &str, hour: u64) -> Option<
         return None;
     }
     let got = &datagram[17..33];
-    let known = [hour, hour.saturating_sub(1), hour + 1];
+    let known = [hour, hour.saturating_sub(1), hour.saturating_add(1)];
     if !known.iter().any(|&hour| tag(vault, hour) == got) {
         return None;
     }
