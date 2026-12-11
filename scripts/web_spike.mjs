@@ -2506,7 +2506,7 @@ async function createImport(kind, url) {
     const imp2 = await host(async (bytes) =>
       window.pkmSpike.host.importAttachment({ bytes: new Uint8Array(bytes), name: "pixel.png" }), png);
     assert.equal(imp2.path, "Attachments/pixel 1.png");
-    assert.deepEqual(Array.from((await exportBytes(page))["Attachments/pixel.png"]), png);
+    assert.ok((await exportBytes(page))["Attachments/pixel.png"].equals(Buffer.from(png)), "imported bytes exact");
 
     // Paste an image file into the open note: imported and embedded.
     await openNote(page, "Web plain note.md", "preview");
