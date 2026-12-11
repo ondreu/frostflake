@@ -977,8 +977,8 @@ impl<'a> Working<'a> {
                 // Find the matching end (counting nested block opens).
                 let mut depth = 0i32;
                 let mut end_at = None;
-                for at in line_index..self.lines.len() {
-                    match seq::parse_seq_line(&self.lines[at]) {
+                for (at, line) in self.lines.iter().enumerate().skip(line_index) {
+                    match seq::parse_seq_line(line) {
                         SeqLine::BlockOpen(_) | SeqLine::BoxStart(_) => depth += 1,
                         SeqLine::BlockEnd | SeqLine::BoxEnd => {
                             depth -= 1;
