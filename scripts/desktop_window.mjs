@@ -493,7 +493,7 @@ try {
     await window.type(unitField, ESCAPE);
     await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   }
-  let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
+  let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch." + "x".repeat(30) + "\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
 

@@ -358,9 +358,19 @@ async function markdownStructure(page) {
 // Clicks below the last block in the preview: the caret lands in a new empty
 // paragraph at the end (the pending path), ready for typing.
 async function clickBelowLastBlock(page) {
-  const box = await page.locator(".preview").boundingBox();
-  assert.ok(box, "preview has a box");
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 12);
+  // Click in the strip just below the editor's last node, inside the
+  // .preview padding: the click-to-type handler creates a pending
+  // paragraph there. The editor is centred, so the preview box bottom is
+  // far below the alert/status area and not used here.
+  const target = await page.evaluate(() => {
+    const editor = document.querySelector(".preview .ProseMirror");
+    if (!editor) return null;
+    const lastRect = editor.lastElementChild?.getBoundingClientRect();
+    if (!lastRect) return null;
+    return { x: lastRect.left + lastRect.width / 2, y: lastRect.bottom + 10 };
+  });
+  assert.ok(target, "editor is open for click-below");
+  await page.mouse.click(target.x, target.y);
   await page.waitForTimeout(300);
   const focused = await page.evaluate(() => document.activeElement?.closest(".ProseMirror") !== null);
   assert.ok(focused, "click below the last block focuses the editor");
