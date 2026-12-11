@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, type NoteHost } from "./host";
+import { errorMessage, type NoteHost, type SearchHit } from "./host";
 import { Icon, type IconName } from "./icons";
-import { rankPaths } from "./switch";
+import { mergeBodyHits, rankPaths, type BodyHit } from "./switch";
 
 // The quick switcher: type part of a file's name or path, pick it with the
 // arrow keys, open it with Enter. Notes, sheets, and bases. The app can add
@@ -15,7 +15,7 @@ function kindIcon(path: string) {
 /** An action the switcher offers besides files, such as "New object…". */
 export type SwitcherCommand = { id: string; label: string; icon: IconName; run: () => void };
 
-type Item = { kind: "file"; path: string } | { kind: "command"; command: SwitcherCommand };
+type Item = { kind: "file"; path: string; excerpt?: string } | { kind: "command"; command: SwitcherCommand };
 
 /** The commands whose label contains every word typed. */
 export function matchCommands(commands: SwitcherCommand[], query: string): SwitcherCommand[] {
@@ -35,6 +35,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: 
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [bodyHits, setBodyHits] = useState<SearchHit[]>([]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -51,7 +52,18 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: 
     return () => { live = false; };
   }, [host]);
 
-  const files: Item[] = (paths ? rankPaths(paths, query, recent) : []).map((path) => ({ kind: "file", path }));
+  useEffect(() => {
+    const term = query.trim();
+    if (!term) { setBodyHits([]); return; }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void host.search(term).then((page) => { if (live) setBodyHits(page.hits); }, () => { if (live) setBodyHits([]); });
+    }, 150);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [host, query]);
+
+  const merged = paths ? mergeBodyHits(rankPaths(paths, query, recent), bodyHits as BodyHit[]) : [];
+  const files: Item[] = merged.map((entry) => ({ kind: "file", path: entry.path, excerpt: entry.excerpt }));
   const found: Item[] = matchCommands(commands, query).map((command) => ({ kind: "command", command }));
   // Typing "new ..." asks for a command; otherwise files come first.
   const items = /^new\b/i.test(query.trim()) ? [...found, ...files] : [...files, ...found];
@@ -101,7 +113,8 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: 
                 onMouseMove={() => setActive(at)} onClick={() => run(item)}>
                 <Icon name={kindIcon(path)} />
                 <span className="switcher-name">{path.slice(slash + 1).replace(/\.excalidraw\.md$|\.(md|csv|base|canvas|excalidraw)$/i, "")}</span>
-                {slash > 0 && <span className="switcher-folder">{path.slice(0, slash)}</span>}
+                {item.excerpt && <span className="switcher-folder">{item.excerpt}</span>}
+                {slash > 0 && !item.excerpt && <span className="switcher-folder">{path.slice(0, slash)}</span>}
               </li>
             );
           })}
