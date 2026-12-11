@@ -73,7 +73,7 @@ export function Explorer({ host, current, open, refresh = 0, disabled, newDrawin
 
   /** A file dropped on the explorer: import it into `folder` (a note row means its folder, empty space the root). */
   async function dropFiles(event: React.DragEvent, folder: string) {
-    const files = [...(event.dataTransfer?.files ?? [])];
+    const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length) return;
     event.preventDefault();
     const importer = host.importAttachment;

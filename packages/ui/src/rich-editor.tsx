@@ -746,7 +746,7 @@ class NoteController {
   private paste(view: EditorView, event: ClipboardEvent): boolean {
     const { state } = view;
     const sel = state.selection;
-    const files = [...(event.clipboardData?.files ?? [])];
+    const files = Array.from(event.clipboardData?.files ?? []);
     // Any pasted file is imported into the vault and its embed inserted at
     // the cursor (WEB-04); plain text keeps the existing path.
     if (files.length && this.env.host.importAttachment && this.env.canWrite) {
@@ -767,14 +767,14 @@ class NoteController {
 
   /** A file dropped from the system into the note: import it and insert its embed at the drop position (WEB-04). */
   private drop(view: EditorView, event: DragEvent): boolean {
-    const files = [...(event.dataTransfer?.files ?? [])];
+    const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length) return true;
     if (!this.env.host.importAttachment || !this.env.canWrite) {
       this.env.onStatus("This vault is read-only, so the file was not imported.");
       return true;
     }
     event.preventDefault();
-    const pos = view.posAtCoords({ clientX: event.clientX, clientY: event.clientY });
+    const pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
     const at = pos?.pos ?? view.state.selection.from;
     void this.importFiles(view, files, at, at);
     return true;
