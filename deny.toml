@@ -30,9 +30,6 @@ skip-tree = [
 ]
 
 [licenses]
-unlicensed = "deny"
-copyleft = "warn"
-default = "deny"
 allow = [
     "MIT",
     "Apache-2.0",
