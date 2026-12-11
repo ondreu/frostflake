@@ -482,7 +482,6 @@ impl From<EditTableOp> for pkm_core::table::TableEdit {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 struct EditTable {
     /// Path to an existing Markdown note relative to the vault root.
     path: String,
@@ -4412,6 +4411,14 @@ mod tests {
             assert_eq!(result.is_error, Some(true), "{result:?}");
             assert_eq!(result.structured_content.unwrap()["error"], code);
         }
+
+        // An unknown operation is not a request of this tool.
+        assert!(
+            serde_json::from_value::<EditTable>(json!({
+                "path": "Parts.md", "expected_revision": revision, "table_index": 0, "op": "warp",
+            }))
+            .is_err()
+        );
 
         let malformed = server
             .edit_table(edit_table_request(json!({
