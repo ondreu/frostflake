@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use pkm_retrieval::metadata::{TagMatch, tags_pass};
+pub use pkm_retrieval::search::{PropertyFilter, SearchCriteria, SearchMode};
 use pkm_retrieval::{
     Bm25, DENSE_SHARE, LEXICAL_VERSION, NoteMeta, Passage, PassageEmbedder, TermCounts,
     duplicate_key, fuse_zscore, parse_note,
@@ -130,6 +131,8 @@ struct Candidate {
     key: String,
     /// The note carries every tag the search requires.
     tagged: bool,
+    /// The note passes every non-tag criterion (folder/type/property/dates).
+    criteria_ok: bool,
     path: Arc<str>,
     revision: Arc<str>,
     meta: Arc<NoteMeta>,
@@ -211,6 +214,16 @@ impl Vault {
         required: &[String],
         tag_match: TagMatch,
     ) -> Result<Vec<Candidate>, VaultError> {
+        self.criteria_candidates(&SearchCriteria {
+            tags: required.to_vec(),
+            tag_match,
+            ..SearchCriteria::default()
+        })
+    }
+
+    fn criteria_candidates(&self, criteria: &SearchCriteria) -> Result<Vec<Candidate>, VaultError> {
+        let (folder, required, properties) = normalized_parts(criteria);
+        let tag_match = criteria.tag_match;
         let mut candidates = Vec::new();
         visit_notes(
             &self.root,
@@ -233,8 +246,10 @@ impl Vault {
                 let parsed = parse_note(path, note.source());
                 let tagged = required.is_empty() || {
                     let tags = pkm_retrieval::metadata::tags(note.source());
-                    tags_pass(&tags, required, tag_match)
+                    tags_pass(&tags, &required, tag_match)
                 };
+                let criteria_ok =
+                    note_passes_criteria(path, note.source(), &folder, &properties, criteria);
                 let path: Arc<str> = path.into();
                 let revision: Arc<str> = note.revision().to_string().into();
                 let meta = Arc::new(parsed.meta.clone());
@@ -245,6 +260,7 @@ impl Vault {
                             .revision()
                             .to_string(),
                         tagged,
+                        criteria_ok,
                         path: Arc::clone(&path),
                         revision: Arc::clone(&revision),
                         meta: Arc::clone(&meta),
@@ -378,6 +394,7 @@ impl Vault {
                         .revision()
                         .to_string(),
                     tagged: true,
+                    criteria_ok: true,
                     path: Arc::clone(&shared),
                     revision: Arc::clone(&revision),
                     meta: Arc::clone(&meta),
@@ -526,28 +543,40 @@ impl Vault {
         cursor: Option<&str>,
         limit: usize,
     ) -> Result<SearchPage, VaultError> {
+        let criteria = SearchCriteria {
+            folder: folder.map(str::to_owned),
+            tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+            tag_match,
+            ..SearchCriteria::default()
+        };
+        self.search_criteria(query, &criteria, cursor, limit)
+    }
+
+    pub fn search_criteria(
+        &self,
+        query: &str,
+        criteria: &SearchCriteria,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<SearchPage, VaultError> {
+        criteria
+            .validate()
+            .map_err(|_| VaultError::InvalidSearchCriteria)?;
         let limit = limit.clamp(1, 20);
-        let mut tags: Vec<String> = tags
-            .iter()
-            .map(|tag| pkm_retrieval::metadata::normalize_tag(tag))
-            .filter(|tag| !tag.is_empty())
-            .collect();
-        tags.sort();
-        tags.dedup();
-        let folder = folder
-            .map(|folder| folder.trim_matches('/'))
-            .filter(|folder| !folder.is_empty());
+        let (folder, tags, _properties) = normalized_parts(criteria);
+        let tag_match = criteria.tag_match;
         let candidates = if query.trim().is_empty() {
             Vec::new()
         } else {
-            self.tagged_candidates(&tags, tag_match)?
+            self.criteria_candidates(criteria)?
         };
         let index = self.bm25(&candidates)?;
         let keyword = index.scores(query);
         let scope: Vec<usize> = (0..candidates.len())
             .filter(|&index| {
                 candidates[index].tagged
-                    && folder.is_none_or(|folder| {
+                    && candidates[index].criteria_ok
+                    && folder.as_deref().is_none_or(|folder| {
                         candidates[index]
                             .path
                             .strip_prefix(folder)
@@ -562,7 +591,8 @@ impl Vault {
             .filter(|&&index| keyword[index] > 0.0)
             .map(|&index| (keyword[index], index))
             .collect();
-        if let Some(dense) = &self.dense
+        if criteria.mode == SearchMode::Hybrid
+            && let Some(dense) = &self.dense
             && !scope.is_empty()
         {
             let in_scope: Vec<&Candidate> = scope.iter().map(|&index| &candidates[index]).collect();
@@ -615,12 +645,54 @@ impl Vault {
             })
             .collect();
 
-        // The match mode joins the snapshot only with a tag filter, so an
-        // unfiltered cursor stays identical to the web search's.
-        let snapshot = if tags.is_empty() {
-            serde_json::to_string(&(&ranking, query, folder, &tags, &hits))
+        let is_default = folder.is_none()
+            && tags.is_empty()
+            && criteria.note_type.is_none()
+            && criteria.properties.is_empty()
+            && criteria.updated_from.is_none()
+            && criteria.updated_to.is_none()
+            && criteria.created_from.is_none()
+            && criteria.created_to.is_none()
+            && criteria.mode == SearchMode::Bm25;
+        let snapshot = if is_default {
+            if tags.is_empty() {
+                serde_json::to_string(&(&ranking, query, folder.as_deref(), &tags, &hits))
+            } else {
+                serde_json::to_string(&(
+                    &ranking,
+                    query,
+                    folder.as_deref(),
+                    &tags,
+                    tag_match,
+                    &hits,
+                ))
+            }
         } else {
-            serde_json::to_string(&(&ranking, query, folder, &tags, tag_match, &hits))
+            let effective_ranking = match criteria.mode {
+                SearchMode::Bm25 => ranking.clone(),
+                SearchMode::Hybrid => {
+                    if self.dense.is_some() {
+                        ranking.clone()
+                    } else {
+                        format!("hybrid-{LEXICAL_VERSION}")
+                    }
+                }
+            };
+            serde_json::to_string(&(
+                &effective_ranking,
+                query,
+                &folder,
+                &tags,
+                tag_match,
+                &criteria.properties,
+                &criteria.note_type,
+                &criteria.updated_from,
+                &criteria.updated_to,
+                &criteria.created_from,
+                &criteria.created_to,
+                criteria.mode,
+                &hits,
+            ))
         }
         .map_err(io::Error::other)?;
         let revision = pkm_core::Note::from_source(snapshot).revision().to_string();
@@ -670,6 +742,135 @@ impl Vault {
             excerpt: excerpt.to_owned(),
         })
     }
+}
+
+fn json_text_value(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Bool(flag) => flag.to_string(),
+        serde_json::Value::Number(number) => number.to_string(),
+        serde_json::Value::Null => "null".to_owned(),
+        other => other.to_string(),
+    }
+}
+
+fn valid_date_text(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+fn normalized_parts(
+    criteria: &SearchCriteria,
+) -> (Option<String>, Vec<String>, Vec<PropertyFilter>) {
+    let folder = criteria
+        .folder
+        .as_deref()
+        .map(|v| v.trim_matches('/').to_owned())
+        .filter(|v| !v.is_empty());
+    let mut tags: Vec<String> = criteria
+        .tags
+        .iter()
+        .map(|t| pkm_retrieval::metadata::normalize_tag(t))
+        .filter(|t| !t.is_empty())
+        .collect();
+    tags.sort();
+    tags.dedup();
+    let properties: Vec<PropertyFilter> = criteria
+        .properties
+        .iter()
+        .filter(|p| !p.key.trim().is_empty())
+        .cloned()
+        .collect();
+    (folder, tags, properties)
+}
+
+fn note_passes_criteria(
+    path: &str,
+    source: &str,
+    folder: &Option<String>,
+    properties: &[PropertyFilter],
+    criteria: &SearchCriteria,
+) -> bool {
+    if let Some(folder) = folder
+        && !path
+            .strip_prefix(folder.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    {
+        return false;
+    }
+    if criteria.note_type.is_none()
+        && properties.is_empty()
+        && criteria.updated_from.is_none()
+        && criteria.updated_to.is_none()
+        && criteria.created_from.is_none()
+        && criteria.created_to.is_none()
+    {
+        return true;
+    }
+    let Some(fm) = pkm_retrieval::metadata::frontmatter(source) else {
+        return false;
+    };
+    let Some(serde_json::Value::Object(object)) = fm.value else {
+        return false;
+    };
+    if let Some(wanted) = criteria.note_type.as_deref() {
+        let value = object.get("type").and_then(|v| match v {
+            serde_json::Value::String(t) => Some(t.trim()),
+            _ => None,
+        });
+        if value != Some(wanted) {
+            return false;
+        }
+    }
+    for property in properties {
+        let value = object.get(&property.key).map(json_text_value);
+        if value.as_deref() != Some(property.value.as_str()) {
+            return false;
+        }
+    }
+    let date_of = |key: &str| -> Option<String> {
+        object.get(key).and_then(|v| match v {
+            serde_json::Value::String(t) => {
+                Some(t.trim().to_owned()).filter(|t| valid_date_text(t))
+            }
+            _ => None,
+        })
+    };
+    if criteria.updated_from.is_some() || criteria.updated_to.is_some() {
+        let Some(updated) = date_of("updated") else {
+            return false;
+        };
+        if let Some(from) = criteria.updated_from.as_deref()
+            && updated.as_str() < from
+        {
+            return false;
+        }
+        if let Some(to) = criteria.updated_to.as_deref()
+            && updated.as_str() > to
+        {
+            return false;
+        }
+    }
+    if criteria.created_from.is_some() || criteria.created_to.is_some() {
+        let Some(created) = date_of("created") else {
+            return false;
+        };
+        if let Some(from) = criteria.created_from.as_deref()
+            && created.as_str() < from
+        {
+            return false;
+        }
+        if let Some(to) = criteria.created_to.as_deref()
+            && created.as_str() > to
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Visits the Markdown notes under `directory` that `access` may read,
