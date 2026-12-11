@@ -74,6 +74,7 @@ pub use batch::{
 pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
+pub use attachments::AttachmentReceipt;
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
@@ -102,8 +103,8 @@ pub use tasks::{
     TaskQuery, TaskStateFilter,
 };
 pub use typed::{
-    NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir, default_profile_path, find_profile,
-    profile_hash, read_profile, resolve_now, time_zone_of,
+    NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir,
+    default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
 };
 pub use vector_store::default_index_dir;
 
@@ -215,6 +216,13 @@ pub enum VaultError {
     },
     /// An attachment read as text whose bytes are not UTF-8.
     NotText,
+    /// An attachment import (`import_attachment`) cannot be made; nothing
+    /// was written. The code is the core planner's (`invalid_attachment_name`,
+    /// `too_large`) or a write refusal mapped like an object's.
+    Attachment {
+        code: &'static str,
+        message: String,
+    },
     /// The file is not a conflict copy that sync or the mesh made.
     NotAConflictCopy,
     /// The note of a conflict copy is gone, and a file that looks like it
@@ -292,6 +300,7 @@ impl fmt::Display for VaultError {
             Self::DailyRejected(reason) => {
                 write!(formatter, "the daily note was not written: {reason}")
             }
+            Self::Attachment { message, .. } => formatter.write_str(message),
             Self::NotAConflictCopy => formatter
                 .write_str("this file is not a conflict copy; its name has no (conflict …) part"),
             Self::ConflictNoteMoved(path) => write!(
@@ -359,6 +368,7 @@ impl VaultError {
             Self::AuditUnavailable => "audit_unavailable",
             Self::InvalidReason => "invalid_reason",
             Self::MoveUnavailable => "move_unavailable",
+            Self::Attachment { code, .. } => code,
             Self::NotAConflictCopy => "not_a_conflict_copy",
             Self::ConflictNoteMoved(_) => "conflict_note_moved",
             Self::ConflictNoteReplaced => "conflict_note_replaced",

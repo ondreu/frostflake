@@ -1,0 +1,328 @@
+//! Attachment import planning (T5b): where an imported file goes and what
+//! the note inserts for it. One rule for every host: an external Obsidian
+//! vault's `attachmentFolderPath` decides the folder, otherwise our default
+//! folder (`Attachments/`). The name is made unique without ever
+//! overwriting, and traversal or separator names are refused.
+//!
+//! Nothing here touches the file system: the hosts pass the vault's
+//! `.obsidian/app.json` text (or `None`), the note the file is pasted into,
+//! and the names already in use in the target folder.
+
+use serde::Serialize;
+
+use crate::file_kind::FileKind;
+
+/// Our attachment folder when a vault names none of its own.
+pub const DEFAULT_FOLDER: &str = "Attachments";
+
+/// The error codes an attachment plan refuses with; hosts return them as is.
+pub const ERR_INVALID_NAME: &str = "invalid_attachment_name";
+/// The imported bytes are larger than the caller's limit.
+pub const ERR_TOO_LARGE: &str = "too_large";
+
+/// The Obsidian `attachmentFolderPath` of a vault, read from its
+/// `.obsidian/app.json` text: `"/"` (the vault root), `"./"` (beside the
+/// note), `"./sub"` (a subfolder of the note's folder), or a named
+/// vault-relative folder. Anything else (missing file, invalid JSON, a
+/// non-string or unusable value) names no folder, and the caller uses
+/// [`DEFAULT_FOLDER`].
+///
+/// The returned folder is the normalized target: `None` for the vault root,
+/// `"./sub"` style values resolved against the note by the caller only for
+/// the `./` forms; a named folder is returned as written (trimmed of
+/// slashes). A value that would escape the vault, or names a hidden folder,
+/// is refused (no folder), never followed.
+pub fn obsidian_attachment_folder(app_json: &str) -> Result<Option<String>, AttachmentError> {
+    // Invalid JSON names no folder: the caller uses our default folder.
+    let value: serde_json::Value = match serde_json::from_str(app_json) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let Some(raw) = value.get("attachmentFolderPath").and_then(|v| v.as_str()) else {
+        return Ok(None);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if raw == "/" || raw == "./" {
+        return Ok(Some(raw.to_owned()));
+    }
+    if let Some(rest) = raw.strip_prefix("./") {
+        // "./sub": every segment must be a plain vault segment.
+        let sub = rest.trim_end_matches('/');
+        if sub.split('/').all(|seg| {
+            !seg.is_empty()
+                && seg != "."
+                && seg != ".."
+                && !seg.starts_with('.')
+                && crate::portable::check_segment(seg).is_ok()
+        }) {
+            return Ok(Some(format!("./{sub}")));
+        }
+        return Err(AttachmentError::InvalidName);
+    }
+    let named = raw.trim_matches('/');
+    if named.is_empty() {
+        return Ok(None);
+    }
+    if named.split('/').any(|seg| seg.starts_with('.')) {
+        return Err(AttachmentError::InvalidName);
+    }
+    crate::portable::check_relative_path(named)
+        .map_err(|_| AttachmentError::InvalidName)?;
+    Ok(Some(named.to_owned()))
+}
+
+/// Why an attachment import cannot be planned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachmentError {
+    /// The file name is empty, hidden, or carries a separator or traversal.
+    InvalidName,
+    /// The bytes exceed the caller's size limit.
+    TooLarge { size: u64, limit: u64 },
+}
+
+impl AttachmentError {
+    /// The stable error code hosts report.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidName => ERR_INVALID_NAME,
+            Self::TooLarge { .. } => ERR_TOO_LARGE,
+        }
+    }
+}
+
+impl std::fmt::Display for AttachmentError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidName => formatter.write_str(
+                "the file name must be one plain name: no path, no separators, not hidden",
+            ),
+            Self::TooLarge { size, limit } => write!(
+                formatter,
+                "the file is {size} bytes, more than the {limit}-byte limit"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for AttachmentError {}
+
+/// The planned import: the vault path to write and the text the note
+/// inserts for it at the cursor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AttachmentPlan {
+    pub path: String,
+    pub embed: String,
+}
+
+/// Checks one import file name: a single plain name, never a path. A name
+/// with a separator, a traversal segment, or a leading dot (hidden) is
+/// refused by every host, so no caller can write outside the chosen folder.
+pub fn check_attachment_name(name: &str) -> Result<(), AttachmentError> {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+        || name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.trim() != name
+        || name.ends_with('.')
+    {
+        return Err(AttachmentError::InvalidName);
+    }
+    crate::portable::check_segment(name).map_err(|_| AttachmentError::InvalidName)
+}
+
+/// The folder an import goes to: an explicit folder (the explorer drop
+/// target) wins; otherwise the Obsidian setting against `note_path`;
+/// otherwise our default folder. `""` is the vault root. A `./` setting
+/// without a note goes to the root, as Obsidian has no note folder then.
+pub fn attachment_folder(
+    explicit: Option<&str>,
+    obsidian: Option<&str>,
+    note_path: Option<&str>,
+) -> Result<String, AttachmentError> {
+    if let Some(folder) = explicit {
+        return validate_folder(folder);
+    }
+    match obsidian {
+        None => Ok(DEFAULT_FOLDER.to_owned()),
+        Some("/") => Ok(String::new()),
+        Some("./") => Ok(note_folder(note_path)),
+        Some(setting) if let Some(sub) = setting.strip_prefix("./") => {
+            let base = note_folder(note_path);
+            let sub = sub.trim_matches('/');
+            if base.is_empty() {
+                let folder = validate_folder(sub)?;
+                return Ok(folder);
+            }
+            validate_folder(&format!("{base}/{sub}"))
+        }
+        Some(named) => validate_folder(named),
+    }
+}
+
+fn note_folder(note_path: Option<&str>) -> String {
+    match note_path.and_then(|path| path.rfind('/')) {
+        Some(index) => note_path.unwrap()[..index].to_owned(),
+        None => String::new(),
+    }
+}
+
+fn validate_folder(folder: &str) -> Result<String, AttachmentError> {
+    let folder = folder.trim_matches('/');
+    if folder.is_empty() {
+        return Ok(String::new());
+    }
+    if folder.split('/').any(|seg| seg.starts_with('.')) {
+        return Err(AttachmentError::InvalidName);
+    }
+    crate::portable::check_relative_path(folder).map_err(|_| AttachmentError::InvalidName)?;
+    Ok(folder.to_owned())
+}
+
+/// The unique vault path for `name` in `folder`, given the names already in
+/// use there (file names only): `name`, then `name 1.ext`, `name 2.ext`, ….
+/// A name without an extension gains the suffix at the end. Comparison is
+/// by the portable key (case and Unicode form), so a variant that would be
+/// the same file on a case-insensitive disk is skipped too.
+pub fn unique_attachment_path(folder: &str, name: &str, taken: &[String]) -> String {
+    let key = |candidate: &str| crate::paths::path_key(candidate);
+    let mut candidate = name.to_owned();
+    let mut n = 0u32;
+    while taken.iter().any(|other| key(other) == key(&candidate)) {
+        n += 1;
+        candidate = match name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => {
+                format!("{stem} {n}.{ext}")
+            }
+            _ => format!("{name} {n}"),
+        };
+    }
+    if folder.is_empty() {
+        candidate
+    } else {
+        format!("{folder}/{candidate}")
+    }
+}
+
+/// The text a note inserts for an imported file: an embed for images and
+/// other embeddable kinds (PDF, audio, video), and a plain vault link for
+/// everything else. The path is written as the vault path, the style
+/// Obsidian uses for wiki links.
+pub fn attachment_embed(path: &str, kind: &FileKind) -> String {
+    match kind {
+        FileKind::Image { .. } | FileKind::Pdf | FileKind::Media { .. } => {
+            format!("![[{path}]]")
+        }
+        _ => format!("[[{path}]]"),
+    }
+}
+
+/// Plans one import: validates the name and size, picks the folder, makes
+/// the name unique among `taken` (file names in the folder), and returns
+/// the path with its embed text. `app_json` is the vault's
+/// `.obsidian/app.json` text, or `None` for our own vaults; `note_path` is
+/// the note the file goes into, when the import happens inside one.
+pub fn plan_attachment(
+    name: &str,
+    size: u64,
+    limit: u64,
+    app_json: Option<&str>,
+    explicit_folder: Option<&str>,
+    note_path: Option<&str>,
+    taken: &[String],
+) -> Result<AttachmentPlan, AttachmentError> {
+    check_attachment_name(name)?;
+    if size > limit {
+        return Err(AttachmentError::TooLarge { size, limit });
+    }
+    let obsidian = match app_json {
+        Some(text) => obsidian_attachment_folder(text)?,
+        None => None,
+    };
+    let folder = attachment_folder(explicit_folder, obsidian.as_deref(), note_path)?;
+    let path = unique_attachment_path(&folder, name, taken);
+    let kind = crate::file_kind::classify_name(&path);
+    let embed = attachment_embed(&path, &kind);
+    Ok(AttachmentPlan { path, embed })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obsidian_folder_values() {
+        assert_eq!(
+            obsidian_attachment_folder("{\"attachmentFolderPath\": \"/\"}").unwrap(),
+            Some("/".into())
+        );
+        assert_eq!(
+            obsidian_attachment_folder("{\"attachmentFolderPath\": \"./\"}").unwrap(),
+            Some("./".into())
+        );
+        assert_eq!(
+            obsidian_attachment_folder("{\"attachmentFolderPath\": \"./sub\"}").unwrap(),
+            Some("./sub".into())
+        );
+        assert_eq!(
+            obsidian_attachment_folder("{\"attachmentFolderPath\": \"Assets\"}").unwrap(),
+            Some("Assets".into())
+        );
+        assert_eq!(obsidian_attachment_folder("{}").unwrap(), None);
+        assert_eq!(obsidian_attachment_folder("not json").unwrap(), None);
+        assert_eq!(
+            obsidian_attachment_folder("{\"attachmentFolderPath\": \"../x\"}").unwrap_err(),
+            AttachmentError::InvalidName
+        );
+    }
+
+    #[test]
+    fn folders_resolve_against_the_note() {
+        assert_eq!(attachment_folder(None, Some("./"), Some("Research/N.md")).unwrap(), "Research");
+        assert_eq!(attachment_folder(None, Some("./"), None).unwrap(), "");
+        assert_eq!(
+            attachment_folder(None, Some("./sub"), Some("Research/N.md")).unwrap(),
+            "Research/sub"
+        );
+        assert_eq!(attachment_folder(None, Some("/"), Some("Research/N.md")).unwrap(), "");
+        assert_eq!(attachment_folder(None, None, None).unwrap(), "Attachments");
+        assert_eq!(
+            attachment_folder(Some("Research"), Some("Assets"), Some("N.md")).unwrap(),
+            "Research"
+        );
+    }
+
+    #[test]
+    fn unique_names_never_collide() {
+        let taken = vec!["pixel.png".to_owned(), "pixel 1.png".to_owned()];
+        assert_eq!(unique_attachment_path("Attachments", "pixel.png", &taken), "Attachments/pixel 2.png");
+        assert_eq!(unique_attachment_path("", "pixel.png", &taken), "pixel 2.png");
+        assert_eq!(unique_attachment_path("A", "README", &["README".to_owned()]), "A/README 1");
+    }
+
+    #[test]
+    fn names_are_refused() {
+        for name in ["../evil.png", "a/b.png", "a\\b.png", "", ".hidden.png", ".."] {
+            assert_eq!(check_attachment_name(name).unwrap_err(), AttachmentError::InvalidName, "{name:?}");
+        }
+        assert!(check_attachment_name("my file (1).png").is_ok());
+    }
+
+    #[test]
+    fn embeds_follow_kind() {
+        assert_eq!(
+            attachment_embed("Attachments/a.png", &FileKind::Image { mime: "image/png".into() }),
+            "![[Attachments/a.png]]"
+        );
+        assert_eq!(attachment_embed("Attachments/a.pdf", &FileKind::Pdf), "![[Attachments/a.pdf]]");
+        assert_eq!(
+            attachment_embed("Attachments/a.zip", &FileKind::Other { mime: "application/zip".into() }),
+            "[[Attachments/a.zip]]"
+        );
+    }
+}
