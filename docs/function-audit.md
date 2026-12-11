@@ -335,7 +335,7 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
   `missing_template`/`invalid_template`; frontmatter keys == declared
   properties; custom field list round-trips.
 
-### T8. Block move/transform planners (unblocks C block handle)
+### T8. Block move/transform planners (unblocks C block handle) — DONE (merged `acaf3c1`)
 
 - Goal: `plan_block_move(source, unit_hashes, before_hash)`,
   `plan_block_transform(source, unit_hash, kind)` (heading/paragraph/list/
