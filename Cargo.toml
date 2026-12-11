@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pkm-core", "crates/pkm-daily", "crates/pkm-formula", "crates/pkm-syntax", "crates/pkm-vault-fs", "crates/pkm-mcp", "crates/pkm-web", "crates/pkm-embed", "crates/pkm-retrieval", "crates/pkm-sync", "crates/pkm-sync-server", "crates/pkm-sync-native", "crates/pkm-sync-setup", "crates/pkm-sync-web", "crates/pkm-sync-keys","crates/pkm-profile", "crates/pkm-template", "crates/pkm-objects", "crates/pkm-pairing", "crates/pkm-mesh", "crates/pkm-mesh-native", "crates/pkm-mesh-iroh", "crates/pkm-image", "crates/pkm-excalidraw"]
+members = ["crates/pkm-core", "crates/pkm-daily", "crates/pkm-formula", "crates/pkm-syntax", "crates/pkm-vault-fs", "crates/pkm-mcp", "crates/pkm-web", "crates/pkm-embed", "crates/pkm-retrieval", "crates/pkm-sync", "crates/pkm-sync-server", "crates/pkm-sync-native", "crates/pkm-sync-setup", "crates/pkm-sync-web", "crates/pkm-sync-keys","crates/pkm-profile", "crates/pkm-template", "crates/pkm-objects", "crates/pkm-pairing", "crates/pkm-mesh", "crates/pkm-mesh-native", "crates/pkm-mesh-iroh", "crates/pkm-image", "crates/pkm-excalidraw", "crates/pkm-mermaid", "crates/pkm-mermaid-web"]
 exclude = ["third_party/comrak"]
 resolver = "3"
 
@@ -7,10 +7,12 @@ resolver = "3"
 # MCP server and tests responsive.
 # The shipped browser modules (pkm_web, pkm_sync_web) are size-capped
 # (crates/pkm-syntax/harness/wasm-size.mjs). The wasm profile uses opt-level
-# "s" with whole-program optimization; the native release profile is unchanged.
+# "z" with whole-program optimization ("z" cut pkm_web by 12% against "s" on
+# December 11: 576,256 -> 505,578 Brotli bytes); the native release profile
+# is unchanged.
 [profile.wasm]
 inherits = "release"
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true

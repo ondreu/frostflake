@@ -42,7 +42,7 @@ Use for every UI change. Mark only items actually verified; explain N/A and fail
 - [ ] All repository material, UI default strings and new i18n keys in English; do not translate additional locales during frontier-agent implementation.
 - [ ] Plan localization before release; delegate bulk translations to a low-cost subagent when available, preserve placeholders/plurals and review in context.
 - [ ] Follow UI review/spec and approved design references; no stale duplicate specs.
-- [ ] Run required five CI jobs and relevant repo tests; report exact commands, results and remaining blockers.
+- [ ] Run the six required CI jobs (check, web, desktop, docker, windows, supply-chain) and relevant repo tests; report exact commands, results and remaining blockers.
 
 ## Visual QA (mandatory)
 - [ ] Render actual UI, not merely inspect source.

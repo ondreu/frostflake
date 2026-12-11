@@ -490,8 +490,26 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    await window.type(unitField, ESCAPE);
-    await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+    // The latency loop inserted 30 x's at the caret; delete them by range
+    // so the editor state (and its element handles) stays exactly as the
+    // typed edit left it, and the save below writes only that edit.
+    await window.run(`
+      const editor = document.querySelector(".preview .ProseMirror");
+      const selection = window.getSelection();
+      if (selection.anchorNode) {
+        const anchor = selection.anchorNode.data ?? selection.anchorNode.textContent ?? "";
+        const at = anchor.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+        if (at >= 0) {
+          const range = document.createRange();
+          range.setStart(selection.anchorNode, Math.min(at, anchor.length));
+          range.setEnd(selection.anchorNode, Math.min(at + 30, anchor.length));
+          selection.removeAllRanges();
+          selection.addRange(range);
+          document.execCommand("delete", false, null);
+        }
+      }
+    `);
+    await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch." + "x".repeat(30) + "\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
@@ -570,6 +588,23 @@ try {
   assert.ok(archived, JSON.stringify(results));
   assert.equal(archived.context, "Old survey › Method · Note updated 2025-03-14 · Archived");
   assert.deepEqual(await files(vault), beforeSearch, "searching changed the vault");
+
+  // T4: one filtered search through the desktop command (folder + property).
+  const filtered = await window.invoke("search", {
+    query: "survey",
+    criteria: { folder: "Archive", properties: [{ key: "status", value: "archived" }], mode: "bm25" },
+    cursor: null,
+  });
+  assert.ok(filtered.ok, JSON.stringify(filtered));
+  const filteredPaths = [...new Set(filtered.ok.hits.map((hit) => hit.citation.path))].sort();
+  assert.deepEqual(filteredPaths, [ARCHIVED], JSON.stringify(filtered.ok));
+  const badRange = await window.invoke("search", {
+    query: "survey",
+    criteria: { updatedFrom: "2026-02-01", updatedTo: "2026-01-01" },
+    cursor: null,
+  });
+  assert.ok(badRange.error, JSON.stringify(badRange));
+  assert.match(JSON.stringify(badRange.error), /invalid_search_criteria/, JSON.stringify(badRange));
 
   // Record which browser storage APIs this WebView offers to a future shared web store.
   const webview = await window.run(`return {
@@ -857,6 +892,217 @@ try {
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
   // Leave the explorer on Files, as a fresh install starts.
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
+
+  // Rename and delete on a synthetic vault through the app's own commands
+  // (the NoteHost renameNote/deleteNote/planDelete path), then the same
+  // writes refused while the vault is read-only.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const renameVault = join(workspace, "rename-vault");
+  const renameState = join(workspace, "rename-batch");
+  await mkdir(join(renameVault, "Links"), { recursive: true });
+  await mkdir(renameState, { mode: 0o700 });
+  const renameTargetText = "# Target note\n";
+  const renameLinkerText = "See [[Target note]] and [md](Target%20note.md).\n";
+  await writeFile(join(renameVault, "Links/Target note.md"), encode(renameTargetText));
+  await writeFile(join(renameVault, "Links/Linker.md"), encode(renameLinkerText));
+  const renameWrapper = join(workspace, "pkm-desktop-rename");
+  await writeFile(renameWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${renameState}'\nexec '${desktopBinary}' '${renameVault}' --allow-write\n`);
+  await chmod(renameWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: renameWrapper } } },
+  })).sessionId;
+  const renamer = new Window(session);
+  await renamer.until("return document.querySelector('header p')?.textContent.length > 0");
+  // Rename within the folder: the inbound links follow, byte-exactly.
+  const renamedSnap = await renamer.invoke("read_note", { path: "Links/Target note.md" });
+  assert.ok(renamedSnap.ok, JSON.stringify(renamedSnap));
+  const renamed = await (async () => {
+    const preview = await renamer.invoke("preview_batch", { request: {
+      batch_id: "rename-preview",
+      items: [{ item_id: "move", path: "Links/Target note.md", operation: {
+        kind: "move", expected_revision: renamedSnap.ok.revision,
+        new_path: "Links/Renamed note.md", link_updates: [] } }],
+    } });
+    assert.equal(preview.ok?.items[0].status, "would_apply", JSON.stringify(preview));
+    return renamer.invoke("apply_batch", { request: {
+      batch_id: "rename-apply",
+      items: [{ item_id: "move", path: "Links/Target note.md", operation: {
+        kind: "move", expected_revision: renamedSnap.ok.revision,
+        new_path: "Links/Renamed note.md", link_updates: preview.ok.items[0].link_updates ?? [] } }],
+    } });
+  })();
+  assert.equal(renamed.ok?.items[0].status, "applied", JSON.stringify(renamed));
+  assert.equal(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8"), renameTargetText);
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "inbound links rewritten on rename");
+  // Delete: the preview lists the broken link and writes nothing; the
+  // apply removes only at the expected revision and reports it.
+  const deleteSnap = await renamer.invoke("read_note", { path: "Links/Renamed note.md" });
+  assert.ok(deleteSnap.ok, JSON.stringify(deleteSnap));
+  const deletePreview = await renamer.invoke("preview_batch", { request: {
+    batch_id: "delete-preview",
+    items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+      kind: "delete", expected_revision: deleteSnap.ok.revision } }],
+  } });
+  assert.equal(deletePreview.ok?.items[0].status, "would_apply", JSON.stringify(deletePreview));
+  assert.equal(deletePreview.ok.items[0].broken_links?.length, 2, JSON.stringify(deletePreview));
+  assert.ok((await readFile(join(renameVault, "Links/Renamed note.md"), "utf8")) === renameTargetText,
+    "the delete preview wrote nothing");
+  const deleted = await renamer.invoke("apply_batch", { request: {
+    batch_id: "delete-apply",
+    items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+      kind: "delete", expected_revision: deleteSnap.ok.revision } }],
+  } });
+  assert.equal(deleted.ok?.items[0].status, "applied", JSON.stringify(deleted));
+  assert.equal(deleted.ok.items[0].broken_links?.length, 2, JSON.stringify(deleted));
+  assert.ok(!(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8").catch(() => null)),
+    "the note is gone");
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "the linking note is untouched");
+  // Read-only: the same delete is refused and the file's bytes stay.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const renameRoWrapper = join(workspace, "pkm-desktop-rename-ro");
+  await writeFile(renameRoWrapper, `#!/bin/sh\nexport PKM_BATCH_STATE='${renameState}'\nexec '${desktopBinary}' '${renameVault}'\n`);
+  await chmod(renameRoWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: renameRoWrapper } } },
+  })).sessionId;
+  const roWindow = new Window(session);
+  await roWindow.until("return document.querySelector('header p')?.textContent.length > 0");
+  const roSnap = await roWindow.invoke("read_note", { path: "Links/Linker.md" });
+  assert.ok(roSnap.ok, JSON.stringify(roSnap));
+  const roDelete = await roWindow.invoke("apply_batch", { request: {
+    batch_id: "delete-readonly",
+    items: [{ item_id: "delete", path: "Links/Linker.md", operation: {
+      kind: "delete", expected_revision: roSnap.ok.revision } }],
+  } });
+  // The Tauri command itself refuses while read-only (the batch outcome
+  // never lands); either refusal proves the file stays untouched.
+  assert.ok(roDelete.error?.code === "read_only"
+    || (roDelete.ok?.items[0].status === "rejected" && roDelete.ok.items[0].reason === "read_only"),
+    JSON.stringify(roDelete));
+  assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
+    "See [[Renamed note]] and [md](Renamed%20note.md).\n", "a read-only delete changes nothing");
+  // T5/T5b: plain-note creation and attachment import through the app's
+  // own commands, on a fresh copy. create_note plans in the core and
+  // writes through the batch path; a second create is `exists`; import
+  // picks the folder and a unique name, never overwriting, and refuses
+  // while read-only (a vault opened without --allow-write below).
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const t5Vault = join(workspace, "t5-vault");
+  const t5State = join(workspace, "t5-recovery");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(t5Vault, path)), { recursive: true });
+    await writeFile(join(t5Vault, path), encode(text));
+  }
+  await mkdir(t5State, { mode: 0o700 });
+  await chmod(t5State, 0o700);
+  const t5Wrapper = join(workspace, "pkm-desktop-t5");
+  await writeFile(t5Wrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${t5State}'\nexec '${desktopBinary}' '${t5Vault}' --allow-write\n`);
+  await chmod(t5Wrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: t5Wrapper } } },
+  })).sessionId;
+  const t5 = new Window(session);
+  await t5.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  const t5Original = await files(t5Vault);
+
+  // create_note: bytes equal MCP create_note for the same request (the
+  // profile is the plain default here: `# <title>` plus the body).
+  const createdNote = await t5.invoke("create_note", {
+    request: { title: "T5 plain note", body: "Hello body.\n" },
+  });
+  assert.equal(createdNote.error, undefined, JSON.stringify(createdNote));
+  assert.equal(createdNote.ok.path, "T5 plain note.md");
+  assert.equal(await readFile(join(t5Vault, "T5 plain note.md"), "utf8"), "# T5 plain note\n\nHello body.\n");
+  const again = await t5.invoke("create_note", {
+    request: { title: "T5 plain note", body: "Hello body.\n" },
+  });
+  assert.equal(again.error?.code, "exists", JSON.stringify(again));
+
+  // import_attachment: a synthetic PNG and PDF land in Attachments/ with
+  // exact bytes; a second import of the same name gets ` 1`, never an overwrite.
+  const pngBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), encode(" synthetic png")]);
+  const pdfBytes = encode("%PDF-1.7 synthetic pdf\n");
+  const b64 = (bytes) => bytes.toString("base64");
+  const imp1 = await t5.invoke("import_attachment", {
+    request: { name: "pixel.png", bytesBase64: b64(pngBytes) },
+  });
+  assert.equal(imp1.error, undefined, JSON.stringify(imp1));
+  assert.equal(imp1.ok.path, "Attachments/pixel.png");
+  assert.equal(imp1.ok.embed, "![[Attachments/pixel.png]]");
+  assert.ok((await readFile(join(t5Vault, "Attachments/pixel.png"))).equals(pngBytes));
+  const imp2 = await t5.invoke("import_attachment", {
+    request: { name: "pixel.png", bytesBase64: b64(pngBytes) },
+  });
+  assert.equal(imp2.ok.path, "Attachments/pixel 1.png");
+  const impPdf = await t5.invoke("import_attachment", {
+    request: { name: "doc.pdf", folder: "Research", bytesBase64: b64(pdfBytes) },
+  });
+  assert.equal(impPdf.ok.path, "Research/doc.pdf");
+  assert.ok((await readFile(join(t5Vault, "Research/doc.pdf"))).equals(pdfBytes));
+  // Traversal names are refused.
+  const bad = await t5.invoke("import_attachment", {
+    request: { name: "../evil.png", bytesBase64: b64(pngBytes) },
+  });
+  assert.equal(bad.error?.code, "invalid_attachment_name", JSON.stringify(bad));
+
+  // import_paths (system drop): bytes exact, a second drop gets a new name,
+  // and a symlinked file is refused.
+  const dropDir = join(workspace, "drop-src");
+  await mkdir(dropDir, { recursive: true });
+  await writeFile(join(dropDir, "drop.png"), pngBytes);
+  await writeFile(join(dropDir, "report.pdf"), pdfBytes);
+  const dropped1 = await t5.invoke("import_paths", {
+    request: { paths: [join(dropDir, "drop.png")], folder: "Research" },
+  });
+  assert.equal(dropped1.error, undefined, JSON.stringify(dropped1));
+  assert.equal(dropped1.ok[0].path, "Research/drop.png");
+  assert.ok((await readFile(join(t5Vault, "Research/drop.png"))).equals(pngBytes));
+  const dropped2 = await t5.invoke("import_paths", {
+    request: { paths: [join(dropDir, "drop.png")], folder: "Research" },
+  });
+  assert.equal(dropped2.ok[0].path, "Research/drop 1.png");
+  const droppedPdf = await t5.invoke("import_paths", {
+    request: { paths: [join(dropDir, "report.pdf")], folder: "Research" },
+  });
+  assert.equal(droppedPdf.ok[0].path, "Research/report.pdf");
+  // Only the T5 files changed.
+  const t5After = await files(t5Vault);
+  for (const path of Object.keys(t5Original)) assert.equal(t5After[path], t5Original[path], path);
+  const t5New = Object.keys(t5After).filter((path) => !(path in t5Original)).sort();
+  assert.deepEqual(t5New, [
+    "Attachments/pixel 1.png", "Attachments/pixel.png", "Research/doc.pdf",
+    "Research/drop 1.png", "Research/drop.png", "Research/report.pdf", "T5 plain note.md",
+  ].sort());
+
+  // Read-only: a vault opened without --allow-write refuses both creates.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const roVault = join(workspace, "ro-vault");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(roVault, path)), { recursive: true });
+    await writeFile(join(roVault, path), encode(text));
+  }
+  const roWrapper = join(workspace, "pkm-desktop-ro");
+  await writeFile(roWrapper, `#!/bin/sh\nexec '${desktopBinary}' '${roVault}'\n`);
+  await chmod(roWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: roWrapper } } },
+  })).sessionId;
+  const ro = new Window(session);
+  await ro.until("return document.querySelector('header p')?.textContent !== null");
+  const roCreate = await ro.invoke("create_note", { request: { title: "Nope" } });
+  assert.equal(roCreate.error?.code, "read_only", JSON.stringify(roCreate));
+  const roImport = await ro.invoke("import_attachment", {
+    request: { name: "pixel.png", bytesBase64: b64(pngBytes) },
+  });
+  assert.equal(roImport.error?.code, "read_only", JSON.stringify(roImport));
+  assert.deepEqual(await files(roVault), t5Original, "read-only creates write nothing");
+
   console.log(JSON.stringify({
     objects: { type: personType.name, note: ada, base: "Person.base" },
     moved_link_updates: planned,
@@ -867,6 +1113,7 @@ try {
     recovery_records: recoveries.records?.length ?? recoveries,
     search: results,
     webview,
+    t5: { note: "T5 plain note.md", imported: t5New },
   }, null, 2));
   console.log("Desktop window checks passed.");
 } finally {

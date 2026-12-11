@@ -51,18 +51,18 @@ a session store and overridden `search`/`writeConfig`), **M** = MCP
 
 | Function | Status | Where it lives | Gap |
 | --- | --- | --- | --- |
-| Create a Frostflake vault (default, no choices) | PARTIAL | Desktop: `create_vault` (`lib.rs:837`) → `vaults::prepare_new` (makes/refuses non-empty folder) + profile saved to app config; web: `VaultList::create` (`apps/web/src/vaults.ts`), `webVaultHost.createVault` (`vault-host.ts`). Presets: `pkm_profile::Preset::profile` / `pkm_profile_presets` (pkm-web `profile_presets`, MCP `list_note_types` is profile types, not vault creation) | No shared "create vault with defaults" core function: desktop requires folder+name+preset sliders today; web creates an empty store. The default-layout seeding (below) is missing. Codex needs one host call "create default vault" — add as host/core task T6. |
-| Default layout: object-based, one folder deep, rich frontmatter | PARTIAL | Profile kinds exist: `pkm_profile::Profile::object_types` (`crates/pkm-profile/src/lib.rs:309`, KINDS = Note/Person/Project/Meeting) + `Vault::plan_note`/`Vault::note_types` (`crates/pkm-vault-fs/src/typed.rs`) | Profile types are plans, not seeded vault files. A fresh vault gets no `.frostflake/types.json`, no Templates/, no bases, no Inbox/Tasks/Daily files. Seeding is missing on every host (T6). |
-| Ready-made object types with templates (Note, Person, Project, Meeting, Book, Idea, Task…) | PARTIAL | `pkm_profile::KINDS` (4 kinds only) generates folder/file-name patterns (`Profile::generated`); object creation itself is READY (see Objects row): `Vault::create_object` (`crates/pkm-vault-fs/src/objects.rs`), `pkm_create_object` (WASM), MCP `create_object` | Book/Idea/Task templates do not exist; the 4 profile kinds have no template files to render from (templates are vault files the user must supply). Ship template texts in core (T7) or in the app bundle. |
-| Custom object type built by picking fields → template made from them | PARTIAL | Type definition + save is READY: `Vault::save_object_types` / `object_types_file` (`objects.rs`), D/W hosts (`saveObjectTypes`/`objectTypesFile` in `host.ts`), MCP `list_object_types` (read; no MCP save) | No core function generates a template note from a field list. `plan_object` (`crates/pkm-objects`) renders an existing template and stamps frontmatter property keys; turning "fields a,b,c" into a template file is missing (T7). Settings UI form exists (`objects-view.tsx` asks for a template path typed by hand). |
-| Starter notes for a new vault (links, tags, objects, daily, tasks, tables examples) | MISSING | — (no starter/seed/example-note code found anywhere) | No core function, no host call. Add core seeding (T6): a few short `.md` files written through `apply_batch` at vault creation, identical bytes on D/W/S. MCP does not need it. |
+| Create a Frostflake vault (default, no choices) | READY | Core: `pkm_vault_fs::seed_plan(today)` + `Vault::seed`/`seed_with` (`crates/pkm-vault-fs/src/seed.rs`), WASM `pkm_seed_plan` (`crates/pkm-web`, `core.seedPlan` in `apps/web/src/core.ts`); desktop `create_vault` (`lib.rs`) seeds after `prepare_new` + profile save; web `webVaultHost.createVault` (`vault-host.ts`, core passed from `main.tsx`) writes the plan through the store after an empty check | None core-side. Seeding writes only on vault creation; an external vault opened from disk is never seeded. |
+| Default layout: object-based, one folder deep, rich frontmatter | READY | Core: `pkm_objects::default_types` / `default_types_json` (`crates/pkm-objects`, seven types, one folder deep) seeded as `.frostflake/types.json` by `seed_plan`; each type's base from `plan_type_base`, plus `Inbox.base`/`Tasks.base`, `.frostflake/tasks.json`, `Templates/Daily.md` and `Daily/YYYY-MM-DD.md` conventions | None. |
+| Ready-made object types with templates (Note, Person, Project, Meeting, Book, Idea, Task…) | READY | Core: `pkm_objects::default_template` (`crates/pkm-objects`, Note/Person/Project/Meeting/Book/Idea/Task texts next to `plan_object`/`plan_type_base`), seeded as `Templates/<type>.md`; `Vault::create_object` falls back to the shipped text when the template file is missing (`objects.rs`); object creation READY (`pkm_create_object`, MCP `create_object`) | None. |
+| Custom object type built by picking fields → template made from them | READY | Core: `pkm_objects::template_from_fields(type_name, properties)` (`crates/pkm-objects`) generates a template whose frontmatter declares exactly those keys; type definition + save READY (`save_object_types`, D/W hosts, MCP `list_object_types`) | None core-side. Wiring the Settings form to call it is UI (Codex). |
+| Starter notes for a new vault (links, tags, objects, daily, tasks, tables examples) | READY | Core: `seed_plan` starter notes (`crates/pkm-objects/src/seed.rs`, written by `crates/pkm-vault-fs/src/seed.rs`): Start here (links/tags), a Person object, a Project with a formula table, a Task note, an inbox capture, and today's daily note with a `#task` task; written by desktop `create_vault` and web vault creation; verified in `seed.rs` tests (parse, links resolve, bases evaluate, formula recalculates) and the desktop/web harnesses | None. |
 | Open existing folder as external vault (read-only) | READY | Desktop: `open_vault` with `VaultKind::External`, `writable:false` (`vaults.rs`, `lib.rs open_vault`); `detect_conventions` (READ below). Web: n/a by design | None desktop-side. |
 | External vault "Allow editing" confirmation persisted per vault | READY | `Registry::set_writable` (`vaults.rs:124`) persisted in `vaults.json`; desktop command `set_vault_writable` (`lib.rs:886`) re-opens the vault with the new permission; `require_writable` gates writes | None. (Review's Iris check is done: flag persists per vault and desktop honours it.) MCP has no equivalent — correct, MCP gets `--allow-write`/scopes instead. |
 | Convention detection offered in one setup step (Daily/Tasks/objects) | READY | Core: `pkm_core::conventions::detect_from_files` (`crates/pkm-core/src/conventions.rs:734`), `Vault::detect_conventions` (`crates/pkm-vault-fs/src/conventions.rs:31`); hosts: `detectConventions` in `host.ts`, D command `detect_conventions`, W `pkm_detect_conventions`/`core.detectConventions`, MCP `detect_conventions` (read-only) | None. The one-step offer UI is Codex. |
 | Join a synced vault (welcome choice 3) | PARTIAL | Sync setup host exists: `SyncSetupHost` (`packages/ui/src/sync-setup.tsx`) — server claim/join (`serverAddDevice`/`serverPairing`), mesh add-device; desktop impl in `apps/desktop/src-tauri/src/sync_setup.rs`, web worker impl in `apps/web/src/setup-host.ts` (mesh pairing returns null/unsupported on web) | Welcome screen has create/open but no "join synced vault" entry wired to the setup host. Core/host pairing is READY; the welcome entry is Codex UI. Web mesh-join unsupported is a known platform limit, not a core gap. |
 | Visible "New object" button with type arrow (sidebar) | READY | Core/hosts: `createObject` (D/W/M, see Objects); UI component exists: `NewObjectButton` (`packages/ui/src/new-object.tsx`), `useObjectTypes` (`objects-view.tsx`) | None core-side. If missing in the current build, it is a shell-wiring fix (Codex), not core. Vaults without types fall back to plain note creation (next row). |
-| Create a plain note (no object types) | PARTIAL | Core: `Vault::plan_note` (`typed.rs:89`) + `apply_batch` create item; WASM `pkm_new_note` (`core.ts newNote`); MCP `create_note` | Desktop Tauri has `note_types` but no `create_note` command/host method (creation only via batch/MCP today). Web store can write a new file via `editNote`? No — `browserHost` has no create-note method either; notes are created via `createObject`/`dailyNote`/drawing. Add `createNote` host method on D+W (T5). |
-| New note from a template the user picks (non-object vaults) | PARTIAL | Template rendering exists for objects/daily (`pkm_template`, `pkm_daily::render_template`); no generic "create note from template path" host method | Same task as plain-note creation (T5): `createNoteFromTemplate(templatePath, title)` planned by core, written through the batch/store path. |
+| Create a plain note (no object types) | READY | Core: `Vault::create_note` (`typed.rs`, plans via `Vault::plan_note`, writes through the batch create path, second create `exists`); hosts: `createNote` (`host.ts`), D `create_note` command, W `browserHost.createNote` via WASM `pkm_new_note` + null-expected store write; MCP `create_note` bytes identical | The UI "New note" control comes in the user's UI pass (WEB-01 fixed in core). |
+| New note from a template the user picks (non-object vaults) | READY | Core: `Vault::plan_note_from_template` (shared `pkm_daily::render_template`, planned in the core) + `Vault::create_note(template_path)`; hosts: `createNote({templatePath})`, D `create_note`, W `pkm_plan_note`/`core.planNote` + store write | None core-side; the picker UI is the user's UI pass. |
 
 ## C. Editor
 
@@ -74,7 +74,7 @@ a session store and overridden `search`/`writeConfig`), **M** = MCP
 | Syntax tree export (range-scoped, lossless) | READY | Core: `pkm_syntax` (`Parsed::to_json`, range export in `pkm-web::syntax_range`); hosts: `syntax` (D `syntax_tree`, W `pkm_syntax_range`, worker off UI thread) | None. |
 | Click anywhere and type; empty note = one caret paragraph; click below last block → caret at end | UI-ONLY | — (rich editor behaviour, `packages/ui/src/rich-editor.tsx`) | No core gap: the transaction layer accepts an insertion at the document end. Codex editor work. |
 | Formatting toolbar actions (heading/bold/italic/…/table/image/embed) | UI-ONLY | Toolbar is UI (`rich-editor.tsx`); every action reduces to `planTransaction` + `editNote` | No core gap. "Insert table/image/embed" items only need the byte-patch path above (READY) plus attachment insertion (see Attachments chunk). |
-| Block handle: drag-reorder, turn into another kind, duplicate, delete | PARTIAL | Core has the primitives: `blocks` (units with byte ranges) + `planTransaction` steps (move = delete+insert patches) + `editNote`. No dedicated block-move/transform core function; no handle/menu UI found (grep: no drag-handle in `rich-editor.tsx`) | Core can do it today by composing patches, but there is no tested `planBlockMove`/`planBlockTransform` planner guaranteeing byte preservation outside moved blocks. Add planners (T8) so Codex does not invent patch algebra. |
+| Block handle: drag-reorder, turn into another kind, duplicate, delete | READY (core) / UI pending | Core: `pkm_core::blocks_edit::plan_block_move` / `plan_block_transform` / `plan_block_duplicate` / `plan_block_delete` (units by byte range + content hash; stale ids refused with typed errors; each emits `Step[]` for `planTransaction`, so hosts need no new commands) in `crates/pkm-core/src/blocks_edit.rs`; hosts: `planBlock` (D `plan_block` command in `apps/desktop/src-tauri/src/lib.rs` + `tauri-host.ts`, W `pkm_plan_block` via `Core.planBlock`/`browserHost`), types in `packages/ui/src/host.ts` (`BlockId`, `BlockKindTarget`, `BlockPlan`) | None core-side. The drag handle/menu UI is Codex (tomorrow's UI pass): it names blocks by `{start, end, hash}` from `blocks` and writes the planned steps through `planTransaction` + `editNote`. Inline content (marks, links, comments) survives transforms; nested list children move with their parent; exactly one blank line at each seam; frontmatter never moves; CRLF stays CRLF. |
 | Markdown-as-you-type (### → heading, - , 1. , > , - [ ], fence) | READY | Core: windowed reparse (`pkm_syntax::reparse`) feeding units; editor applies the transaction; bytes stay as typed | None core-side. Codex editor slice. |
 | Slash menu (`/`) inserting blocks incl. table, Mermaid, code+language, task, canvas embed | READY (core) / UI done | Core: `planTransaction` one patch at caret; UI exists: `SLASH_ITEMS`/`insertFor` (`packages/ui/src/slash-menu.ts`), `SlashMenuView`, wired in `rich-editor.tsx` | None. Canvas embed needs a create-canvas call first (see Canvas row: create file is via batch/store write — READY as generic file write, no dedicated host method). |
 | @ menu (today/daily, date picker, matching notes, "New object…") | PARTIAL | Core pieces READY: `dailyNote` (creates daily), `createObject`, `search`/`listPaths` for matching notes, `resolveLink` | No "@" trigger/menu in the editor (grep found none). All inserts are one patch via `planTransaction` once Codex builds the menu. No new core function needed; listed PARTIAL only because the feature does not exist yet and Codex must compose daily+object creation before inserting the link. |
@@ -103,7 +103,7 @@ are units, syntax, and per-feature data. Bugs listed in the review (#12, #14,
 | `artefact` HTML fence → sandboxed frame | READY | UI `ArtefactFrame`/`artefactDocument` (`packages/ui/src/artefact-view.tsx`); note: review spells it `artifact`, code accepts `artifact` info string | None. (README: scripts blocked, inline styles allowed.) |
 | Base embeds `![[x.base]]`, ` ```base ` fence | PARTIAL | File embeds READY: `BaseEmbed` (`preview-parts.tsx:207`) via `queryBase`. Fence form: no `base` fence handler found | Confirm ` ```base ` renders as a base (review #51). Likely a small UI dispatch fix; if the fence reaches an embed as text, Codex maps it to `BaseEmbed`. No core gap (`queryBase` READY). |
 | Mermaid renders inline, no background box, respects line width | READY | UI `MermaidDiagram` (`packages/ui/src/mermaid-view.tsx`, Pele renderer, sanitized SVG) | None core-side. |
-| Mermaid visual edit (Visual/Source switch) | MISSING | — (README: "Visual Mermaid editor — Not started. Mermaid renders today.") Clicking edits the block text only | No visual editor core/UI. Source editing is READY via transactions; a flowchart visual editor is a new feature (T13, later slice). Unsupported diagram types must keep original source (COMPONENTS). |
+| Mermaid visual edit (Visual/Source switch) | READY (core) / UI missing | Core: `crates/pkm-mermaid` (lossless flowchart + sequence model, byte-patch edits), vault `edit_mermaid`, MCP `read_mermaid`/`edit_mermaid`, desktop `mermaid_model`/`plan_mermaid_edit`, web `mermaidModel`/`planMermaidEdit` (lazy `pkm_mermaid.wasm`) | Visual editor UI (user's UI pass). Other diagram kinds are opaque round-trip only; next kinds: state → class → ER → gantt (docs/mermaid-editor.md). |
 | Backlinks with surrounding context + highlight (core returns context) | READY | Core: `Vault::backlinks` (`crates/pkm-vault-fs/src/note_info.rs:75`) returns `BacklinkContext` (`pkm_retrieval::backlink_context::for_link_range`: ~280 chars, UTF-16+byte highlight, block range); graph edges also carry `context` (`GraphData` in `host.ts`); UI `contextLinks` derives rows from `graph(path,1)` (`context-panel.tsx`) | None. Note the host contract has no dedicated `backlinks` method; the UI uses `graph` edges which carry the same context. MCP has no backlinks tool (graph is not exposed on MCP either) — add only if agents need it (T12, optional). |
 | Similar notes for a note (context panel "Similar") | PARTIAL | `similarPairs` is READY everywhere (below). Per-note `similar(path, limit)` exists in the contract (`host.ts:378`) but no host implements it (grep: no `similar(` impl in D/W; core has no per-note similar function, only pairs) | Core gap: derive per-note neighbours from `similar_pairs` (filter pairs containing path, sort by score) — trivial core/host addition (T12). Until then context panel hides the section (`hasSimilar` check). Embedding-based per-note search (`Vault::search` dense) exists but is query-based, not note-based. |
 | Square blockquotes / inline-code tint / table vertical lines (styling) | UI-ONLY | CSS in `packages/ui/src/ui.css` + tokens | Codex styling. No core gap. |
@@ -169,8 +169,8 @@ are units, syntax, and per-feature data. Bugs listed in the review (#12, #14,
 
 | Function | Status | Where it lives | Gap |
 | --- | --- | --- | --- |
-| Search: text query with folder + tag filters, cursors, hybrid ranking (BM25+dense when embedder present) | PARTIAL | Core: `Vault::search_filtered(query, folder, tags, tag_match, cursor, limit)` (`crates/pkm-vault-fs/src/search.rs:520`) with dense fusion; MCP `search` passes folder+tags; WASM `pkm_search`/`pkm_index_search` (browser, BM25 only) | Desktop host only exposes `search(query, cursor)` → `vault.search(...)` (no folder/tags). Web host `search(query)` has no filters at all. Contract `NoteHost.search(query, cursor)` has no filter parameters. Widen contract + hosts (T4). |
-| Search filters: type / property / date / semantic-only mode | MISSING | — (no type/property/date criteria in `search_filtered`; "semantic" is automatic hybrid when an embedder is loaded, not a selectable mode; web has no embedder) | Review A requires folder/tag/type/property/date/text-or-semantic. Folder+tag exist in core (host gap above); type/property/date need new core criteria (T4): `type` = frontmatter `type` property, property = key/value match, date = note_updated/created range. A "text or semantic" mode switch needs a ranking-mode parameter (`bm25`/`hybrid`/`dense`) instead of embedder-presence. |
+| Search: text query with folder + tag filters, cursors, hybrid ranking (BM25+dense when embedder present) | READY | Core: `SearchCriteria` + `Vault::search_criteria` (`crates/pkm-vault-fs/src/search.rs`, `search_filtered` kept as wrapper) with dense fusion in `hybrid` mode; `pkm_retrieval::search::{search_notes_criteria, SearchIndex::search_criteria}` shared by WASM `pkm_search`/`pkm_index_search`; hosts: desktop `search` command + `tauri-host`, browser-host, server-session; MCP `search` passes folder+tags+new criteria | None. |
+| Search filters: type / property / date / semantic-only mode | READY | Core: `SearchCriteria { folder?, tags[], tag_match, note_type?, properties[{key,value}], updated_from/to, created_from/to, mode: bm25|hybrid }` in `pkm-retrieval` + `pkm-vault-fs`; invalid/inverted ranges → `invalid_search_criteria`; folder is a path segment (`Pro` ≠ `Projects/`); dates are inclusive frontmatter `updated`/`created`. No semantic-only mode: the embedder has no query-less ranking, so `hybrid` is the semantic offer (BM25 fallback without a model) | None. WEB-05 (Ctrl+K body hits) fixed in core + switcher. |
 | Command palette "create" + deep-search entry | PARTIAL | Palette READY (above); create needs `createNote` (T5); deep search entry needs T4 filters | Codex after T4/T5. |
 | Inbox view: list captures, process (flag/replace/move) | READY | Model: `inboxGroups`/`planProcess` (`packages/ui/src/inbox-model.ts`); execution via `planPropertyEdit`+`editNote` or `moveNote`; captures written by MCP `capture` (`crates/pkm-mcp` `capture_note`) | None. Inbox settings (filter/off/processing) are device settings today (`Settings.inbox*`); vault-synced inbox settings would use `writeConfig` — decide in UI chunk, mechanism READY. |
 | Capture creation (agents) | READY | MCP `capture` (title/body/source/folder/tags → `<folder>/<title>.md` with `inbox:` + `created`) | Phone quick-capture/widget and web clipper are later features (spec); they need `createNote`/file write (T5) when built. |
@@ -184,10 +184,11 @@ are units, syntax, and per-feature data. Bugs listed in the review (#12, #14,
 | Pinned notes (sidebar; stored in vault `.frostflake/` so they sync) | MISSING | — (no pinned implementation found in `host.ts`, vault-fs, or hosts; grep `pinned` empty in checked files) | Spec: pinned lives in the vault (`.frostflake/` settings). Needs a pin list file + host read/write (generic `writeConfig` READY) and UI. Core task small (T14) or UI-only with `writeConfig` if Codex owns the file format — recommend core defines the file (T14). |
 | Explorer: Files tree, folder paging, file kinds | READY | `listFolder`/`listPaths` (D/W), `folderPage`/`kindFromName` (`packages/ui/src/tree.ts`), `fileKind` (core `pkm_core::file_kind::classify`, D/W) | None. |
 | Explorer: Objects mode (types → bases), Tags mode | PARTIAL | Objects: `objectTypes` READY, explorer switch exists (UI). Tags: blocked on tagTree host gap (T12) | Codex UI after T12. |
-| Move/rename note with link updates | READY | Core: move planning in `crates/pkm-vault-fs/src/moves.rs` + `preview_batch` link updates; hosts: `moveNote` (D via batch, W via store `renameIf` — note: web rename does not rewrite links; desktop does) | Web link-rewrite on move is a PARTIAL sub-gap: browser store rename has no link updater. If the UI offers move on web, links break silently. Core task: port link-update planning to the web host or disable move-on-web in UI (T15). INBOX "move" processing (above) is affected on web too. |
+| Move/rename note with link updates | READY | Core: the pure link-update planner `pkm_retrieval::link_update::plan_link_updates` (`crates/pkm-retrieval/src/link_update.rs`), shared by desktop, web, and MCP; desktop move planning in `crates/pkm-vault-fs/src/moves.rs` + `preview_batch` link updates; hosts: `moveNote`/`renameNote` (D via the batch move, W via the store with the shared `pkm_plan_move_links` planner — every inbound link rewritten in its own style on both hosts, revision-checked, refused before writing on any problem) | None. INBOX "move" processing uses the same host path on web. |
+| Delete note with broken-link report | READY | Core: batch `Delete` op (`crates/pkm-vault-fs/src/batch.rs`, journaled and recoverable like other batch ops; broken links from the shared `plan_broken_links` planner); hosts: `deleteNote`/`planDelete` (D via the batch delete, W via the store `removeIf` with a revision check); MCP `delete_note` (write-gated, dry-run preview) | None. Deleting breaks inbound links by design; both hosts report them. |
 | Batch writes with preview (agent/MCP path) | READY | Core: `Vault::preview_batch`/`apply_batch` (`crates/pkm-vault-fs/src/batch.rs`); MCP `preview_batch`/`apply_batch`; D `preview_batch`/`apply_batch` commands | Web host: `capabilities().batch = false` (`browserHost`) — correct: browser writes are single-file. UI must not offer batch on web. |
 | Attachments: open by type (images incl. conversion, PDFs, text read-only, CSV grid, other→default app/download) | READY | Core: `pkm_core::file_kind::classify`, `Vault::file_kind`/`read_attachment`/`read_text`; hosts: `fileKind`/`attachmentUrl`/`convertImage`/`readText`/`openExternal` (D incl. Android intent, W blob/download); server mode attachment load-on-open | None for opening. |
-| Attachments: insert into note (pick/paste/drag file → vault file + embed link) | MISSING | — (no insert/upload host method; grep found none) | Editor "image/embed" toolbar actions need a write path: save bytes into the vault (unique name), insert `![[...]]` patch. New host method `importAttachment` (T5b). Desktop can use existing batch/store writes once the method exists; web needs store write under Attachments semantics. |
+| Attachments: insert into note (pick/paste/drag file → vault file + embed link) | READY | Core: `pkm_core::attachments::plan_attachment` (Obsidian `attachmentFolderPath` else `Attachments/`, unique `name 1.ext`, traversal refused) + `Vault::import_attachment` (staged no-replace write, never follows symlinks); hosts: `importAttachment`/`importPaths` (D `import_attachment`/`import_paths`, W store write with null expected); editor paste/drop and explorer drop in the shared UI | None. WEB-04 fixed in core + editor wiring. |
 | External file reveal / open-in-tab / open-external labelling | READY | `revealInFolder` (desktop only, null on web/mobile), `canOpenInTab` (browser only), `openExternalLabel` per host | None. |
 | Sync status, settings toggles + exclude patterns (`.frostflake/sync.json`) | READY | Core/hosts: sync engine `crates/pkm-sync*`, `pkm_sync::excludes` shared rule; UI `sync-config.ts`/`sync-rules.tsx`; README: Settings → Sync toggles merged Dec 10 | None (per README). Device list/management: see next row. |
 | Sync & devices: device list, remove device, pairing (mesh + server), recovery kit | PARTIAL | Core: mesh `crates/pkm-mesh*` / `pkm-mesh-native::setup`, server `pkm-sync-setup` (`devices()`, `pkm-sync-native/src/setup.rs:769`); hosts: desktop `sync_setup.rs` commands (mesh kit/group/add-device/pairing/find-devices + server devices), web `setup-host.ts` (server pairing via worker; mesh pairing unsupported returns null) | Mostly READY; gaps are platform-shaped: web cannot do LAN mesh pairing (no listening socket) — document, don't fake. Recovery-kit entry from an existing kit "comes with the UI pass" (README) — Codex UI over the setup host. MCP has no pairing tools (correct). |
@@ -203,8 +204,8 @@ are units, syntax, and per-feature data. Bugs listed in the review (#12, #14,
 
 Counted rows above (one row = one user-facing function):
 
-- Total functions audited: **111**
-- READY: **54**
+- Total functions audited: **112**
+- READY: **55**
 - PARTIAL: **28**
 - MISSING: **9**
 - UI-ONLY: **20**
@@ -282,7 +283,7 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
   path set on Vault, MCP, desktop command, and WASM; cursor stability under
   filters (existing fingerprint rules).
 
-### T5. Plain-note creation on desktop and web hosts (unblocks B, @ menu, quick capture)
+### T5. Plain-note creation on desktop and web hosts (unblocks B, @ menu, quick capture) — READY (core + hosts; UI control in the user's UI pass)
 
 - Goal: `createNote` (+ template variant) in `NoteHost` on D and W:
   plan via `Vault::plan_note` (`crates/pkm-vault-fs/src/typed.rs`) /
@@ -294,7 +295,7 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Tests: create colliding/valid titles on both hosts; second create errors
   `exists`; bytes match MCP `create_note` for the same request.
 
-### T5b. Attachment import into the vault (unblocks C image/embed actions)
+### T5b. Attachment import into the vault (unblocks C image/embed actions) — READY
 
 - Goal: `importAttachment(bytes, name, folder?) -> path` on D and W
   (unique-name rule, size cap note), so the editor can insert `![[path]]`.
@@ -334,7 +335,7 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
   `missing_template`/`invalid_template`; frontmatter keys == declared
   properties; custom field list round-trips.
 
-### T8. Block move/transform planners (unblocks C block handle)
+### T8. Block move/transform planners (unblocks C block handle) — DONE (merged `acaf3c1`)
 
 - Goal: `plan_block_move(source, unit_hashes, before_hash)`,
   `plan_block_transform(source, unit_hash, kind)` (heading/paragraph/list/
@@ -426,15 +427,29 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Tests: pin/unpin round-trip; missing file → empty; malformed → error,
   file untouched.
 
-### T15. Web move must rewrite links or be disabled (correctness, unblocks explorer move on W)
+### T15. Web move must rewrite links or be disabled (correctness, unblocks explorer move on W) — DONE
 
-- Goal: browser `moveNote` applies the same link updates as desktop
-  (plan via core `pkm_plan_move_links`-equivalent over store sources) or
-  the host refuses moves with a typed error until it can.
-- Files: `apps/web/src/browser-host.ts` (`moveNote`), `crates/pkm-web`
-  (export link-plan), `crates/pkm-vault-fs/src/link_update.rs` (core rule reuse).
-- Tests: move a linked note on web fixture; every inbound wikilink updated;
-  conflict copy (`* conflict …*` naming) cases match desktop behaviour.
+- Done: the pure link-update planner moved to `pkm_retrieval::link_update`
+  (`plan_link_updates`/`plan_broken_links`), exported from `crates/pkm-web`
+  as `pkm_plan_move_links`/`pkm_plan_broken_links`; browser `moveNote`
+  plans with it over the store's notes, preflights every planned file's
+  revision, refuses on any problem before writing, then applies each
+  note's edits atomically. `renameNote`, `deleteNote`, and `planDelete`
+  exist on both hosts; the desktop delete is a journaled batch `Delete`
+  op and MCP has `delete_note`. External-vault link style follows the
+  existing link's own kind (no `.obsidian/app.json` conversion), identically
+  on both hosts.
+- Files: `crates/pkm-retrieval/src/link_update.rs`,
+  `crates/pkm-vault-fs/src/link_update.rs` (disk walk + scopes),
+  `crates/pkm-web/src/lib.rs`, `apps/web/src/core.ts`,
+  `apps/web/src/browser-host.ts`, `apps/desktop/src/tauri-host.ts`,
+  `crates/pkm-vault-fs/src/batch.rs` (Delete op),
+  `crates/pkm-mcp/src/main.rs` (`delete_note`).
+- Tests: `crates/pkm-retrieval/tests/link_update.rs` (planner byte cases);
+  `scripts/web_spike.mjs` rename-delete scenario (move, rename, delete,
+  stale-refusal, byte-exact inbound links); `scripts/desktop_window.mjs`
+  rename/delete section (read-only refusal); MCP `delete_note` smoke in
+  `scripts/smoke_mcp.py`.
 
 ### T16. Decide web recovery surface (unblocks settings/recovery UI honesty)
 

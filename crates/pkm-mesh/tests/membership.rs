@@ -596,3 +596,24 @@ fn a_malleated_membership_signature_is_refused() {
         "honest op must still be accepted"
     );
 }
+
+/// Regression (fuzz, recovery_kit target): a 21-word phrase whose
+/// normalised form parses as a *12-word* mnemonic plus trailing words
+/// must not be accepted as a 24-word recovery kit. `bip39::Mnemonic::
+/// parse` accepts 12/15/18/21/24-word phrases; Frostflake kits are
+/// always 24 words (256-bit entropy), so anything else is refused.
+#[test]
+fn a_shorter_word_count_is_not_a_recovery_kit() {
+    // 21 words: valid BIP39 length, wrong kit length. The fuzz crash
+    // input had this shape (abandon/divorce/.../art).
+    let twentyone = "abandon divorce abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+    assert_eq!(twentyone.split_whitespace().count(), 21);
+    assert!(
+        RecoveryKit::from_words(twentyone).is_err(),
+        "a 21-word phrase must not become a recovery kit"
+    );
+    // 12 words likewise (the other short length the parser accepts).
+    let twelve = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
+    // (checksum will almost surely fail too; either way it is refused)
+    assert!(RecoveryKit::from_words(twelve).is_err());
+}

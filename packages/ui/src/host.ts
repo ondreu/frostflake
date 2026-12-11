@@ -9,6 +9,27 @@ export { folderPage, kindFromName } from "./tree";
 
 export type { Patch, Step, Unit, UnitKind } from "./units";
 
+/** One block a host asks about: its exact byte range and content hash,
+ * the way the editor already identifies a unit. A stale id is refused. */
+export type BlockId = { start: number; end: number; hash: string };
+
+/** What a block becomes. Heading levels are 1 to 6. */
+export type BlockKindTarget =
+  | { heading: number }
+  | "paragraph"
+  | "bulletList"
+  | "numberedList"
+  | "task"
+  | "quote"
+  | "codeFence";
+
+/** A block-handle operation, planned by the shared core as `Step[]`. */
+export type BlockPlan =
+  | { op: "move"; units: BlockId[]; before: BlockId | null }
+  | { op: "duplicate"; units: BlockId[] }
+  | { op: "delete"; units: BlockId[] }
+  | { op: "transform"; unit: BlockId; kind: BlockKindTarget };
+
 /** A property value as the core reads it from YAML. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -19,6 +40,18 @@ export type Properties = { present: boolean; properties: [string, Json][] | null
 export type PropertyEdit = { set?: Record<string, Json>; remove?: string[] };
 
 export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
+
+/** Renames a note within its folder: the new file name without its extension. */
+export type RenameNoteRequest = { path: string; newTitle: string };
+
+/** Deletes a note still at `expectedRevision` (the revision `readNote` returned). */
+export type DeleteNoteRequest = { path: string; expectedRevision: string };
+
+/** One inbound link a delete broke (or would break): its note, the link as written, its target's file part, and its byte range. */
+export type BrokenLink = { path: string; link: string; target: string; start_byte: number; end_byte: number };
+
+/** What a delete reports: the inbound links it broke. */
+export type DeleteNoteResult = { brokenLinks: BrokenLink[] };
 
 /** Applies every patch or none, against the revision the editor read. */
 export type EditRequest = {
@@ -32,6 +65,20 @@ export type Capabilities = { write: boolean; batch: boolean; recover: boolean; s
 /** One full-text search result: the note, its title, and the matching line. */
 export type SearchHit = { path: string; title: string; excerpt: string };
 export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
+
+/** Full search criteria, the same on desktop, web, server and MCP. */
+export type SearchCriteria = {
+  folder?: string | null;
+  tags?: string[];
+  tagMatch?: "descendants" | "exact";
+  noteType?: string | null;
+  properties?: { key: string; value: string }[];
+  updatedFrom?: string | null;
+  updatedTo?: string | null;
+  createdFrom?: string | null;
+  createdTo?: string | null;
+  mode?: "bm25" | "hybrid";
+};
 
 /** A daily note: its vault path, and whether this call created it. */
 export type DailyNote = { path: string; created: boolean };
@@ -93,6 +140,18 @@ export type ObjectReceipt = { path: string; revision: string; base: ObjectBase }
 
 /** What `createObject` asks for: the type, the title, and declared property values as text. */
 export type CreateObjectRequest = { type: string; title: string; properties?: Record<string, string> };
+
+/** What `createNote` asks for: the title, an optional vault folder ("" or absent: the type's folder), an optional body, and an optional template note to render. */
+export type CreateNoteRequest = { title: string; folder?: string; body?: string; templatePath?: string };
+
+/** A created plain note: its vault path. */
+export type NoteReceipt = { path: string };
+
+/** What `importAttachment` asks for: the file's exact bytes and plain name, an optional explicit vault folder (an explorer drop target), and the note the file goes into when imported inside one. */
+export type ImportAttachmentRequest = { bytes: Uint8Array; name: string; folder?: string; notePath?: string };
+
+/** An imported attachment: its vault path and the text a note inserts for it. */
+export type ImportedAttachment = { path: string; embed: string };
 
 /** Daily-notes settings: the folder, a moment-style path format (YYYY, MM, DD,
  * ddd, dddd, MMM, MMMM), a template note path, and carry-over of unfinished
@@ -283,11 +342,39 @@ export interface NoteHost {
    */
   moveNote?(path: string, revision: string, newPath: string): Promise<Snapshot>;
   /**
+   * Renames the note at `path` within its own folder: `newTitle` is the
+   * new file name without its extension (any extension present is
+   * dropped; the note's extension is kept). Returns the note at its new
+   * path. Throws `{kind: "failed", code}` (`invalid_title`, `exists`,
+   * `read_only`, ...) and changes nothing on failure. Optional like
+   * `moveNote`.
+   */
+  renameNote?(request: RenameNoteRequest): Promise<Snapshot>;
+  /**
+   * Deletes the note at `path`, still at `expectedRevision`, and reports
+   * the inbound links that broke. Throws `{kind: "failed", code}`
+   * (`read_only`, `conflict`, ...) and deletes nothing on failure.
+   * Optional like `moveNote`.
+   */
+  deleteNote?(request: DeleteNoteRequest): Promise<DeleteNoteResult>;
+  /**
+   * The inbound links deleting `path` would break, without writing.
+   * Optional like `moveNote`.
+   */
+  planDelete?(path: string): Promise<BrokenLink[]>;
+  /**
    * The sorted, non-overlapping byte patches for an editor transaction,
    * planned by the shared core. Throws `{code}`: stale_unit, outside_unit,
    * invalid_offset, read_only, overlap.
    */
   planTransaction(source: string, steps: Step[]): Promise<Patch[]>;
+  /**
+   * Plans a block-handle operation (move/transform/duplicate/delete) as
+   * editor steps for `planTransaction`, by the shared core. Throws
+   * `{code}`: stale_unit, read_only, unsupported, empty_selection,
+   * invalid_level, invalid_request.
+   */
+  planBlock(source: string, plan: BlockPlan): Promise<Step[]>;
   /** The note's edit units, computed by the shared core. */
   blocks(source: string): Promise<Unit[]>;
   /**
@@ -340,7 +427,7 @@ export interface NoteHost {
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
   listPaths(): Promise<string[]>;
   /** Full-text search, by note title and body, like the desktop's search panel. */
-  search(query: string, cursor?: string | null): Promise<SearchPage>;
+  search(query: string, criteria?: SearchCriteria | null, cursor?: string | null): Promise<SearchPage>;
   /**
    * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
    * daily-notes settings when it does not exist, as one write through the
@@ -367,6 +454,34 @@ export interface NoteHost {
    * missing_template, invalid_template, invalid_title, unsafe_path.
    */
   createObject?(request: CreateObjectRequest): Promise<ObjectReceipt>;
+  /**
+   * Creates one plain note through the shared core (the same planner and
+   * bytes as MCP `create_note`): the vault profile's Note type places it,
+   * or `templatePath` renders that vault template instead, with `body`
+   * appended after it. Throws `{kind: "failed", code}`: exists,
+   * equivalent_exists, invalid_title, unsafe_path, template_missing,
+   * template_folder_missing, read_only.
+   */
+  createNote?(request: CreateNoteRequest): Promise<NoteReceipt>;
+  /**
+   * Imports one external file's exact bytes into the vault (any file type):
+   * the core picks the folder (an explicit `folder`, else the vault's
+   * Obsidian `attachmentFolderPath`, else `Attachments/`) and a unique name
+   * (`name 1.ext`, never overwriting), and returns the vault path with the
+   * text to insert (`![[...]]` for images and embeddable types, otherwise a
+   * vault link). Throws `{kind: "failed", code}`: invalid_attachment_name,
+   * too_large, read_only.
+   */
+  importAttachment?(request: ImportAttachmentRequest): Promise<ImportedAttachment>;
+  /**
+   * Imports files given by absolute system paths (desktop drag and drop):
+   * each file's bytes are read natively, never following a symbolic link,
+   * and imported as `importAttachment` does. The returned embeds are in
+   * request order. Optional: a host without system paths leaves it out.
+   * Throws `{kind: "failed", code}`: invalid_attachment_name, too_large,
+   * read_only.
+   */
+  importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
   /**
    * The raw `.frostflake/types.json` and its revision; both null when the
    * vault has none. Optional, with `saveObjectTypes`: a host without them
@@ -450,6 +565,10 @@ export interface NoteHost {
    * nothing.
    */
   planCanvasChanges(source: string, changes: CanvasChange[]): Promise<Patch | null>;
+  /** The mermaid diagrams of `source` as typed models. Optional: a host without them leaves it out. */
+  mermaidModel?(source: string, index?: number): Promise<MermaidModelResult>;
+  /** Patches (note coordinates) for one mermaid edit; the caller writes them at the note revision. Optional like mermaidModel. Throws {message}. */
+  planMermaidEdit?(source: string, index: number, operations: MermaidOperation[]): Promise<{ changed: boolean; patches: Patch[] }>;
   /**
    * Where a wikilink in the note at `source` leads, as Obsidian resolves it
    * (by name, preferring the note's folder, then the shortest path), or null
@@ -521,6 +640,105 @@ export type ConflictComparison = {
 
 /** Where a link leads: a vault path and, optionally, a heading or block in it. */
 export type LinkTarget = { path: string; heading?: string; block?: string };
+
+/** One mermaid fence as the shared core reports it (see docs/mermaid-editor.md). */
+export type MermaidFence = {
+  index: number;
+  language: string;
+  kind: "flowchart" | "sequence" | "state" | "class" | "other" | "unknown";
+  body_start_byte: number;
+  body_end_byte: number;
+  model: MermaidModel;
+};
+
+/** The typed model of one diagram; flowchart and sequence fields are present per kind. */
+export type MermaidModel = {
+  kind: string;
+  direction?: string | null;
+  nodes?: { id: string; label: string | null; shape: string; line: number; subgraph: string | null }[];
+  edges?: { from: string; to: string; label: string | null; arrow: string; line: number; index: number; segment: number }[];
+  subgraphs?: { id: string; label: string | null; line: number; parent: string | null; direction: string | null }[];
+  class_defs?: { name: string; line: number }[];
+  styles?: { line: number; text: string }[];
+  link_styles?: { line: number; text: string }[];
+  participants?: { id: string; alias: string | null; kind: string; line: number; implicit?: boolean }[];
+  messages?: { from: string; to: string; arrow: string; text: string; line: number; index: number; activate: boolean; deactivate: boolean }[];
+  notes?: { position: string; participants: string[]; text: string; line: number; index: number }[];
+  activations?: { participant: string; line: number; kind: string }[];
+  blocks?: { kind: string; label: string; line: number; index: number }[];
+  states?: { id: string; description: string | null; kind: string; composite: boolean; parent: string | null; direction: string | null; line: number }[];
+  transitions?: { from: string; to: string; label: string | null; line: number; index: number }[];
+  classes?: { name: string; annotation: string | null; generic: string | null; label: string | null; namespace: string | null; line: number; members: MermaidMember[] }[];
+  relationships?: { from: string; to: string; arrow: string; left_cardinality: string | null; right_cardinality: string | null; label: string | null; line: number; index: number }[];
+  namespaces?: { name: string; label: string | null; line: number; parent: string | null }[];
+};
+
+/** One class member as the shared core reports it (see docs/mermaid-editor.md). */
+export type MermaidMember = {
+  text: string;
+  visibility: string | null;
+  type: string | null;
+  name: string;
+  kind: string;
+  return_type: string | null;
+  classifier: string | null;
+  line: number | null;
+};
+
+/** The result of reading a note's mermaid diagrams. */
+export type MermaidModelResult = { fences: MermaidFence[] };
+
+/** One operation of a mermaid edit, applied in order (see docs/mermaid-editor.md). */
+export type MermaidOperation =
+  | { op: "add_node"; id?: string; label: string; shape?: string; subgraph?: string }
+  | { op: "rename_node"; id: string; new_id: string }
+  | { op: "relabel_node"; id: string; label: string }
+  | { op: "reshape_node"; id: string; shape: string }
+  | { op: "delete_node"; id: string }
+  | { op: "add_edge"; from: string; to: string; label?: string; arrow?: string }
+  | { op: "relabel_edge"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "retype_edge"; from?: string; to?: string; index?: number; arrow: string }
+  | { op: "delete_edge"; from?: string; to?: string; index?: number }
+  | { op: "set_direction"; direction: string; subgraph?: string }
+  | { op: "add_to_subgraph"; id: string; subgraph: string }
+  | { op: "remove_from_subgraph"; id: string }
+  | { op: "create_subgraph"; id?: string; label: string; parent?: string }
+  | { op: "delete_subgraph"; id: string }
+  | { op: "add_participant"; id?: string; alias?: string }
+  | { op: "add_actor"; id?: string; alias?: string }
+  | { op: "rename_participant"; id: string; alias?: string; new_id?: string }
+  | { op: "reorder_participant"; id: string; to_index: number }
+  | { op: "delete_participant"; id: string }
+  | { op: "add_message"; from: string; to: string; arrow?: string; text?: string }
+  | { op: "edit_message"; index: number; text?: string; arrow?: string; from?: string; to?: string }
+  | { op: "delete_message"; index: number }
+  | { op: "move_message"; index: number; to_index: number }
+  | { op: "add_note"; position: string; participant?: string; participants?: string[]; text: string }
+  | { op: "edit_note"; index: number; text: string }
+  | { op: "delete_note"; index: number }
+  | { op: "add_activation"; participant: string }
+  | { op: "delete_activation"; participant: string }
+  | { op: "add_block"; kind: string; label?: string; after_index?: number }
+  | { op: "edit_block"; index: number; label?: string }
+  | { op: "delete_block"; index: number }
+  | { op: "add_state"; id?: string; description?: string; composite?: string; kind?: string }
+  | { op: "rename_state"; id: string; new_id: string }
+  | { op: "relabel_state"; id: string; description?: string | null }
+  | { op: "delete_state"; id: string }
+  | { op: "add_transition"; from: string; to: string; label?: string }
+  | { op: "relabel_transition"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "delete_transition"; from?: string; to?: string; index?: number }
+  | { op: "move_state"; id: string; composite?: string | null }
+  | { op: "add_class"; name?: string; annotation?: string; namespace?: string }
+  | { op: "rename_class"; name: string; new_name: string }
+  | { op: "delete_class"; name: string }
+  | { op: "add_member"; class: string; member: string }
+  | { op: "edit_member"; class: string; index: number; member: string }
+  | { op: "delete_member"; class: string; index: number }
+  | { op: "add_relationship"; from: string; to: string; arrow?: string; left_cardinality?: string; right_cardinality?: string; label?: string }
+  | { op: "relabel_relationship"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "retype_relationship"; from?: string; to?: string; index?: number; arrow: string }
+  | { op: "delete_relationship"; from?: string; to?: string; index?: number };
 
 /** A canvas color: a preset "1" to "6" or a hex color like "#FF0000". */
 export type CanvasColor = string;

@@ -27,6 +27,9 @@ const noCore: Core = {
   detectConventions() {
     throw new Error("the sync worker does not detect conventions");
   },
+  seedPlan() {
+    throw new Error("the sync worker does not create notes");
+  },
   comments() {
     throw new Error("the sync worker does not read comments");
   },
@@ -48,7 +51,13 @@ const noCore: Core = {
   planTransaction() {
     throw new Error("the sync worker does not edit notes");
   },
+  planBlock() {
+    throw new Error("the sync worker does not edit notes");
+  },
   newNote() {
+    throw new Error("the sync worker does not create notes");
+  },
+  planNote() {
     throw new Error("the sync worker does not create notes");
   },
   noteTypes() {
@@ -114,10 +123,22 @@ const noCore: Core = {
   resolveLink() {
     throw new Error("the sync worker does not follow links");
   },
+  planMoveLinks() {
+    throw new Error("the sync worker does not move notes");
+  },
+  planBrokenLinks() {
+    throw new Error("the sync worker does not delete notes");
+  },
   planCanvasEdit() {
     throw new Error("the sync worker does not edit notes");
   },
   planCanvasChanges() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  mermaidModel() {
+    throw new Error("the sync worker does not read diagrams");
+  },
+  planMermaidEdit() {
     throw new Error("the sync worker does not edit notes");
   },
   drawingRead() {

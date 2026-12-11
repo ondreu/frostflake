@@ -13,6 +13,9 @@
 #   MemorySwapMax=2G, so a runaway process is killed in its scope instead of
 #   taking the machine down;
 # - CARGO_BUILD_JOBS=4, RUST_TEST_THREADS=4, and a 4 GB Node heap;
+# - smaller build output: no incremental data and line-tables-only debug info
+#   for dev and test builds (a full target was about 30 GB per checkout on
+#   December 11, and six checkouts did not fit on the Data disk);
 # - on the Bazzite desktop, NODE_PATH / PLAYWRIGHT_BROWSERS_PATH pointing at
 #   the pinned user-level install in $FROSTFLAKE_DATA_ROOT/tools/node-playwright
 #   (see scripts/node_playwright.sh), when that folder exists.
@@ -165,6 +168,9 @@ if [ -d "$ff_root" ]; then
 fi
 
 export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=4
+export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}"
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}"
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
 # Pinned user-level Playwright on the Bazzite desktop (install it once with
 # scripts/node_playwright.sh). Only when the folder exists, so CI (which

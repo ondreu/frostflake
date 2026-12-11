@@ -59,7 +59,7 @@ pub fn decode(datagram: &[u8], instance: u64, vault: &str, hour: u64) -> Option<
         return None;
     }
     let got = &datagram[17..33];
-    let known = [hour, hour.saturating_sub(1), hour + 1];
+    let known = [hour, hour.saturating_sub(1), hour.saturating_add(1)];
     if !known.iter().any(|&hour| tag(vault, hour) == got) {
         return None;
     }
@@ -84,4 +84,25 @@ pub fn instance() -> u64 {
     let mut bytes = [0u8; 8];
     getrandom::fill(&mut bytes).expect("the system random generator works");
     u64::from_be_bytes(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression (fuzz, noise_framing target): `hour + 1` overflowed
+    /// in debug builds when hour == u64::MAX. The neighbouring-hour
+    /// set must saturate instead of panicking on untrusted hour input.
+    #[test]
+    fn decode_at_max_hour_does_not_overflow() {
+        let vault = "vaulttest";
+        let good = encode(42, &tag(vault, u64::MAX), 7421);
+        assert_eq!(decode(&good, 7, vault, u64::MAX), Some(7421));
+        // A datagram for MAX-1 still matches at MAX (previous hour).
+        let prev = encode(43, &tag(vault, u64::MAX - 1), 7422);
+        assert_eq!(decode(&prev, 7, vault, u64::MAX), Some(7422));
+        // Foreign vault still refused at the boundary.
+        let foreign = encode(44, &tag("other", u64::MAX), 7423);
+        assert_eq!(decode(&foreign, 7, vault, u64::MAX), None);
+    }
 }

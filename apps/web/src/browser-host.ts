@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type Comment, type CommandError, type Conventions, type DailySettings, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type Snapshot, type VaultTask } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest } from "../../../packages/ui/src/host.ts";
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -46,6 +46,68 @@ const DEFAULT_DAILY: DailySettings = { folder: "Daily", format: "YYYY-MM-DD", te
 const TYPES_PATH = ".frostflake/types.json";
 /** Where a Frostflake vault keeps its task-filter setting. */
 const TASKS_PATH = ".frostflake/tasks.json";
+/** Where an external Obsidian vault keeps its settings; its `attachmentFolderPath` decides the import folder. */
+const APP_JSON_PATH = ".obsidian/app.json";
+/** The largest attachment a host imports, as the desktop caps it (64 MiB). */
+const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
+
+/** The Obsidian `attachmentFolderPath` of `appJson` text, or null: `"/"`, `"./"`, `"./sub"`, or a named folder. Invalid JSON and unusable values name none. */
+function obsidianFolder(appJson: string | null): string | null {
+  if (appJson === null) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(appJson); } catch { return null; }
+  const raw = (parsed as { attachmentFolderPath?: unknown })?.attachmentFolderPath;
+  if (typeof raw !== "string") return null;
+  const value = raw.trim();
+  if (value === "" || value === "/") return value === "/" ? "/" : null;
+  if (value === "./") return "./";
+  if (value.startsWith("./")) {
+    const sub = value.slice(2).replace(/\/$/, "");
+    const segments = sub.split("/");
+    if (segments.every((seg) => seg !== "" && seg !== "." && seg !== ".." && !seg.startsWith("."))) return `./${sub}`;
+    return null;
+  }
+  const named = value.replace(/^\/+|\/+$/g, "");
+  if (named === "") return null;
+  if (named.split("/").some((seg) => seg.startsWith("."))) return null;
+  return named;
+}
+
+/** The vault folder an import goes to: an explicit folder wins; otherwise the Obsidian setting against the note; otherwise our default. */
+function importFolder(explicit: string | undefined, obsidian: string | null, notePath: string | undefined): string {
+  if (explicit !== undefined) return explicit.replace(/^\/+|\/+$/g, "");
+  const noteFolder = notePath && notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "";
+  if (obsidian === null) return "Attachments";
+  if (obsidian === "/") return "";
+  if (obsidian === "./") return noteFolder;
+  if (obsidian.startsWith("./")) {
+    const sub = obsidian.slice(2);
+    return noteFolder === "" ? sub : `${noteFolder}/${sub}`;
+  }
+  return obsidian;
+}
+
+/** Refuses a file name that is not one plain name (no separators, no traversal, not hidden), as the core does. */
+function checkImportName(name: string): void {
+  if (name === "" || name.includes("/") || name.includes("\\") || name.includes("\0")
+    || name === "." || name === ".." || name.startsWith(".") || name.trim() !== name || name.endsWith(".")) {
+    throw failed("invalid_attachment_name", "The file name must be one plain name: no path, no separators, not hidden.");
+  }
+}
+
+/** The unique name for `name` among `taken` file names: `name`, then `name 1.ext`, `name 2.ext`, … (case- and form-insensitive, as the core). */
+function uniqueImportName(name: string, taken: string[]): string {
+  const key = (candidate: string) => candidate.normalize("NFC").toLowerCase();
+  const keys = new Set(taken.map(key));
+  let candidate = name;
+  let n = 0;
+  while (keys.has(key(candidate))) {
+    n += 1;
+    const dot = name.lastIndexOf(".");
+    candidate = dot > 0 && dot < name.length - 1 ? `${name.slice(0, dot)} ${n}${name.slice(dot)}` : `${name} ${n}`;
+  }
+  return candidate;
+}
 
 /** The vault's `.frostflake/types.json` text, or null when it has none. */
 async function typesText(store: NoteStore): Promise<string | null> {
@@ -205,6 +267,30 @@ export function browserHost(
     }
     return candidates.length ? core.movedNote(copy, bytes, candidates) : null;
   };
+  /**
+   * Every note and movable file a move or delete may rewrite links in,
+   * with revisions: notes read as text (non-UTF-8 skipped, as the desktop
+   * walk skips them), sheets/canvases/bases by path.
+   */
+  const vaultForMove = async () => {
+    const notes: { path: string; source: string; revision: string }[] = [];
+    const files: string[] = [];
+    for (const path of await store.list()) {
+      if (path.split("/").some((part) => part.startsWith("."))) continue;
+      if (/\.(md)$/i.test(path)) {
+        try {
+          const stored = await store.read(path);
+          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+          notes.push({ path, source, revision: stored.revision });
+        } catch {
+          // Gone or not UTF-8 since listed: it has no links to rewrite.
+        }
+      } else if (/\.(csv|canvas|base|excalidraw)$/i.test(path)) {
+        files.push(path);
+      }
+    }
+    return { notes, files };
+  };
   return {
     async capabilities() {
       return { write: true, batch: false, recover: false, search: true };
@@ -255,20 +341,106 @@ export function browserHost(
       }
     },
     async moveNote(path, revision, newPath) {
+      // The same link plan the desktop batch move applies, planned by the
+      // shared core over the store's notes: every inbound link is
+      // rewritten in its own style, or nothing is written.
+      const { notes, files } = await vaultForMove();
+      const moved = notes.find((note) => note.path === path);
+      if (!moved) throw failed("not_found", `The note could not be moved: ${path} is not in this vault.`);
+      let plan;
+      try {
+        plan = core.planMoveLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path, newPath);
+      } catch (error) {
+        throw failed("move_failed", `The note could not be moved: ${describe(error)}`);
+      }
+      if (plan.problems.length > 0) {
+        const problem = plan.problems[0];
+        throw failed("link_problems", `The note could not be moved: a link in ${problem.path || "a note"} cannot keep its meaning (${problem.reason}).`);
+      }
+      // Preflight: every file the plan rewrites must still be at its
+      // planned revision, and the moved note at `revision`; any change
+      // aborts before the rename, so no partial silent writes.
+      const planned = new Map<string, string>();
+      for (const note of notes) planned.set(note.path, note.revision);
+      for (const edit of plan.edits) {
+        const at = edit.path === newPath ? path : edit.path;
+        if (!planned.has(at)) planned.set(at, notes.find((note) => note.path === at)?.revision ?? "");
+      }
+      for (const [at, expected] of planned) {
+        if (at === path && expected !== revision) {
+          throw { kind: "conflict", current_revision: expected };
+        }
+        let current: string;
+        try {
+          current = (await store.read(at)).revision;
+        } catch {
+          throw failed("move_failed", `The note could not be moved: ${at} changed while the move was planned.`);
+        }
+        if (current !== expected) throw { kind: "conflict", current_revision: current };
+      }
       try {
         await store.renameIf(path, newPath, revision);
       } catch (error) {
         throw failed("move_failed", `The note could not be moved: ${describe(error)}`);
       }
+      // The rename is done; apply each note's edits atomically. A note
+      // changed in between surfaces as a typed conflict naming it — the
+      // move itself is not undone, exactly like the desktop move.
+      const byPath = new Map<string, { startByte: number; endByte: number; replacement: string }[]>();
+      for (const edit of plan.edits) {
+        const list = byPath.get(edit.path) ?? [];
+        list.push({ startByte: edit.start_byte, endByte: edit.end_byte, replacement: edit.inserted });
+        byPath.set(edit.path, list);
+      }
+      for (const [at, patches] of byPath) {
+        const result = await store.edit({ path: at, expectedRevision: planned.get(at === newPath ? path : at) ?? "", patches });
+        if (!result.ok) {
+          throw failed("link_update_failed", `The note was moved to ${newPath}, but the links in ${at} could not be updated (${result.error}). Fix them by hand.`);
+        }
+      }
       onWrite();
-      const moved = await store.read(newPath);
-      return snapshot(newPath, moved.bytes, moved.revision);
+      const done = await store.read(newPath);
+      return snapshot(newPath, done.bytes, done.revision);
+    },
+    async renameNote(request: RenameNoteRequest) {
+      const slash = request.path.lastIndexOf("/");
+      const folder = slash >= 0 ? request.path.slice(0, slash + 1) : "";
+      const name = request.path.slice(slash + 1);
+      const dot = name.lastIndexOf(".");
+      const extension = dot > 0 ? name.slice(dot) : ".md";
+      const title = request.newTitle.trim().replace(/\.[^./]*$/, "").trim();
+      if (!title || title === "." || title === ".." || title.includes("/") || title.includes("\\")) {
+        throw failed("invalid_title", "The new title is not a valid note name.");
+      }
+      const current = await this.readNote(request.path);
+      return this.moveNote!(request.path, current.revision, `${folder}${title}${extension}`);
+    },
+    async planDelete(path) {
+      const { notes, files } = await vaultForMove();
+      try {
+        return core.planBrokenLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path);
+      } catch (error) {
+        throw failed("plan_failed", `The broken links could not be planned: ${describe(error)}`);
+      }
+    },
+    async deleteNote(request: { path: string; expectedRevision: string }) {
+      const brokenLinks = await this.planDelete!(request.path);
+      try {
+        await store.removeIf(request.path, request.expectedRevision);
+      } catch (error) {
+        throw failed("delete_failed", `The note could not be deleted: ${describe(error)}`);
+      }
+      onWrite();
+      return { brokenLinks };
     },
     async blocks(source) {
       return core.blocks(source);
     },
     async planTransaction(source, steps) {
       return core.planTransaction(source, steps);
+    },
+    async planBlock(source, plan) {
+      return core.planBlock(source, plan);
     },
     syntax(source, start, end, maxBytes) {
       syntaxReader ??= new SyntaxWorker();
@@ -279,7 +451,7 @@ export function browserHost(
         .filter((path) => /\.(md|base|csv|canvas|excalidraw)$/i.test(path) && !path.split("/").some((part) => part.startsWith(".")))
         .sort();
     },
-    async search(query) {
+    async search(query, criteria) {
       const notes: { path: string; source: string; revision: string }[] = [];
       for (const path of await this.listPaths()) {
         if (!path.toLowerCase().endsWith(".md")) continue;
@@ -291,7 +463,7 @@ export function browserHost(
           // Gone or not UTF-8 since it was listed; native search skips it too.
         }
       }
-      return core.search(notes, query, null, 20);
+      return core.search(notes, query, criteria ?? null, null, 20);
     },
     async listFolder(folder) {
       return folderPage(await store.list(), folder);
@@ -827,6 +999,112 @@ export function browserHost(
       const base = await writeBase(store, core, plan.base.path, plan.base.source);
       onWrite();
       return { path: plan.path, revision: core.revision(bytes), base };
+    },
+    async createNote(request: CreateNoteRequest) {
+      let plan: { path: string; source: string };
+      if (request.templatePath !== undefined) {
+        const bytes = await store.readBytes(request.templatePath);
+        if (bytes === null) {
+          const folder = request.templatePath.split("/").slice(0, -1).join("/");
+          const folderExists = folder === ""
+            || (await store.list()).some((stored) => stored.startsWith(`${folder}/`));
+          throw failed(
+            folderExists ? "template_missing" : "template_folder_missing",
+            folderExists
+              ? `The template note ${request.templatePath} is not in this vault.`
+              : `The template folder ${folder} is not in this vault.`,
+          );
+        }
+        let template: string;
+        try {
+          template = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          throw failed("template_missing", `The template note ${request.templatePath} is not text.`);
+        }
+        try {
+          plan = core.planNote({
+            title: request.title, folder: request.folder ?? null, body: request.body ?? "",
+            template, now: localNow(),
+          });
+        } catch (error) {
+          throw shapedObject(error);
+        }
+      } else {
+        let made: { ok: true; note: { path: string; source: string; missing_required: string[] } } | { ok: false; error: { code: string; message: string } };
+        try {
+          made = core.newNote({
+            profile: null, type: "Note", title: request.title, now: localNow(),
+            body: request.body ?? "",
+          }) as typeof made;
+        } catch (error) {
+          throw failed("invalid_request", describe(error));
+        }
+        if (!made.ok) throw failed(made.error.code, made.error.message);
+        if (made.note.missing_required.length) {
+          throw failed("missing_required", `the Note type requires ${made.note.missing_required.join(", ")}`);
+        }
+        plan = { path: made.note.path, source: made.note.source };
+        if (request.folder !== undefined) {
+          const folder = request.folder.replace(/^\/+|\/+$/g, "");
+          if (folder !== "") {
+            if (folder.split("/").some((seg) => seg === "" || seg === "." || seg === ".." || seg.startsWith("."))) {
+              throw failed("unsafe_path", `${request.folder} is not a folder in the vault.`);
+            }
+            const name = plan.path.split("/").pop()!;
+            plan = { path: `${folder}/${name}`, source: plan.source };
+          }
+        }
+      }
+      const wanted = sameNameKey(plan.path);
+      const clash = (await store.list()).find((path) => sameNameKey(path) === wanted);
+      if (clash !== undefined) {
+        throw clash === plan.path
+          ? failed("exists", `${plan.path} is already in this vault.`)
+          : failed("equivalent_exists", `${plan.path} collides with ${clash}.`);
+      }
+      const bytes = new TextEncoder().encode(plan.source);
+      try {
+        await store.writeIf(plan.path, bytes, null);
+      } catch (error) {
+        throw failed("storage_failed", `The browser could not save the note. ${describe(error)}`);
+      }
+      onWrite();
+      return { path: plan.path };
+    },
+    async importAttachment(request) {
+      checkImportName(request.name);
+      if (request.bytes.length > MAX_IMPORT_BYTES) {
+        throw failed("too_large", `The file is ${request.bytes.length} bytes, more than the ${MAX_IMPORT_BYTES}-byte limit.`);
+      }
+      const appBytes = await store.readBytes(APP_JSON_PATH);
+      const appJson = appBytes === null ? null
+        : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(appBytes);
+      const folder = importFolder(request.folder, obsidianFolder(appJson), request.notePath);
+      const prefix = folder === "" ? "" : `${folder}/`;
+      const taken = (await store.list())
+        .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
+        .map((path) => path.slice(prefix.length));
+      const unique = uniqueImportName(request.name, taken);
+      const path = `${prefix}${unique}`;
+      const kind = core.fileKind(path, request.bytes.subarray(0, 512)).kind;
+      const embed = kind === "image" || kind === "pdf" || kind === "media" ? `![[${path}]]` : `[[${path}]]`;
+      try {
+        await store.writeIf(path, request.bytes, null);
+      } catch (error) {
+        // Taken between the listing and the write: one retry with the next name.
+        const retry = uniqueImportName(request.name, [...taken, unique]);
+        const retryPath = `${prefix}${retry}`;
+        const retryEmbed = embed.replace(path, retryPath);
+        try {
+          await store.writeIf(retryPath, request.bytes, null);
+        } catch {
+          throw failed("storage_failed", `The browser could not save the file. ${describe(error)}`);
+        }
+        onWrite();
+        return { path: retryPath, embed: retryEmbed };
+      }
+      onWrite();
+      return { path, embed };
     },
     async queryBase(base, view) {
       // Every file the browser stores outside hidden folders: notes read as

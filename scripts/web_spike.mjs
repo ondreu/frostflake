@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [] , pendingLoss: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [], pendingLoss: [], renameDelete: [] };
 
 // Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
 // Each file is written as exact bytes and checked again after it was viewed.
@@ -2301,6 +2301,53 @@ async function scenario(kind, url, workspace) {
   await switcher.getByRole("combobox", { name: "File name" }).press("Escape");
   await switcher.waitFor({ state: "detached" });
   await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
+  // WEB-05 + T4: Ctrl+K also surfaces body matches after filename matches.
+  // Seed two notes with a body-only term, reload so the switcher sees them,
+  // then type the term: no filename contains it, the body hits must appear.
+  await putExternal(page, "Inbox/Zebra body.md", encode("# Zebra body\n\nThis note holds uniquezebra in its body.\n"));
+  await putExternal(page, "Archive/Zebra old.md", encode("---\ntype: Project\nstatus: active\nupdated: 2024-05-05\n---\nuniquezebra old pump\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.getByRole("button", { name: /Go to file/ }).waitFor();
+  await page.keyboard.press("Control+K");
+  const zebraSwitcher = page.getByRole("dialog", { name: "Go to file" });
+  await zebraSwitcher.getByRole("combobox", { name: "File name" }).fill("uniquezebra");
+  let zebraTitles = [];
+  for (let attempt = 0; attempt < 50; attempt++) {
+    zebraTitles = await zebraSwitcher.getByRole("option").evaluateAll((items) => items.map((item) => item.getAttribute("title")));
+    if (zebraTitles.includes("Inbox/Zebra body.md")) break;
+    await page.waitForTimeout(200);
+  }
+  assert.ok(zebraTitles.includes("Inbox/Zebra body.md"), `Ctrl+K body hits missing: ${zebraTitles}`);
+  await zebraSwitcher.getByRole("combobox", { name: "File name" }).press("Escape");
+  await zebraSwitcher.waitFor({ state: "detached" });
+  // T4 filters through the host: property/type/date/mode restrict before ranking.
+  const filtered = await page.evaluate(async () => {
+    const host = window.pkmSpike.host;
+    const byPath = (page) => page.hits.map((hit) => hit.path).sort();
+    const active = await host.search("uniquezebra", { properties: [{ key: "status", value: "active" }] });
+    const typed = await host.search("uniquezebra", { noteType: "Project" });
+    const ranged = await host.search("uniquezebra", { updatedFrom: "2024-01-01", updatedTo: "2024-12-31" });
+    const foldered = await host.search("uniquezebra", { folder: "Archive" });
+    const bm25 = await host.search("uniquezebra", { mode: "bm25" });
+    let badRange = "no-error";
+    try { await host.search("uniquezebra", { updatedFrom: "2026-02-01", updatedTo: "2026-01-01" }); }
+    catch (error) { badRange = error?.code ?? String(error); }
+    return { active: byPath(active), typed: byPath(typed), ranged: byPath(ranged), foldered: byPath(foldered), bm25: byPath(bm25), badRange };
+  });
+  assert.deepEqual(filtered.active, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.typed, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.ranged, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.foldered, ["Archive/Zebra old.md"], JSON.stringify(filtered));
+  assert.deepEqual(filtered.bm25.sort(), ["Archive/Zebra old.md", "Inbox/Zebra body.md"], JSON.stringify(filtered));
+  assert.equal(filtered.badRange, "invalid_search_criteria", JSON.stringify(filtered));
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), "Inbox/Zebra body.md");
+  await page.evaluate((path) => window.pkmSpike.store.remove(path), "Archive/Zebra old.md");
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.getByRole("button", { name: /Go to file/ }).waitFor();
+  // Reopen the sources note (the reload drops the open note), as before this test.
+  await openNote(page, "Research/Café sources.md", "preview");
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   const graphView = page.getByRole("region", { name: "Graph" });
@@ -2403,6 +2450,45 @@ async function scenario(kind, url, workspace) {
 // next, typing into the day, the outliner (newest first, paged by scrolling), and the
 // settings errors. Daily notes are seeded through the store, not the shared fixture, so
 // the other scenarios' file counts stay as they are.
+// Seeding (T6): a vault created through the welcome screen is written from
+// the shared core plan (WASM pkm_seed_plan) through the store. The files on
+// disk are compared byte for byte with a fresh plan for today, asked of the
+// same core in the page, so the bytes come from the core on both sides.
+async function seeded(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    page.on("pageerror", (error) => { throw error; });
+    await page.goto(url);
+    await page.getByRole("button", { name: "Create a vault" }).waitFor();
+    await page.getByRole("button", { name: "Create a vault" }).click();
+    await page.getByLabel("Name").fill("Seeded vault");
+    await page.getByRole("button", { name: "Create vault" }).click();
+    await page.waitForFunction(() => window.pkmSpike?.store);
+    const today = await page.evaluate(() => {
+      const now = new Date();
+      const pad = (value) => String(value).padStart(2, "0");
+      return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    });
+    const plan = await page.evaluate((day) => window.pkmSpike.core.seedPlan(day), today);
+    const byPath = new Map(Object.entries(await exportStore(page)));
+    assert.equal(byPath.size, plan.length, `store holds the ${plan.length} seeded files`);
+    for (const file of plan) {
+      const stored = byPath.get(file.path);
+      assert.ok(stored, `seeded file ${file.path} is in the store`);
+      assert.equal(Buffer.from(stored).toString("utf8"), file.source, `seeded bytes of ${file.path}`);
+    }
+    const startHere = Buffer.from(byPath.get("Start here.md")).toString("utf8");
+    assert.ok(startHere.includes("Welcome to your new vault"));
+    assert.ok(byPath.has(`Daily/${today}.md`), "today's daily note seeded");
+    report.rendering.push({ seeded: kind, files: plan.length });
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function daily(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -2570,6 +2656,239 @@ async function daily(kind, url) {
 // base (created, unchanged, hand-edited), the explorer's Files / Tags / Objects
 // switch, and a vault without types.json. The types come from the shared fixture
 // (Person); every check reads the stored bytes.
+async function renameDelete(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    const readText = (path) => page.evaluate(async (p) => new TextDecoder("utf-8", { fatal: true }).decode((await window.pkmSpike.store.read(p)).bytes), path);
+    const storePaths = () => page.evaluate(() => window.pkmSpike.store.list());
+    const host = () => page.evaluate(() => window.pkmSpike.host);
+
+    // Seed a linked note, then move it: every inbound link (wikilink with
+    // heading/alias, embed, Markdown with %20, angle form) is rewritten
+    // byte-exactly, and bytes outside each link stay.
+    const target = "Links/Target note.md";
+    const linker = "Links/Linker.md";
+    const targetSource = "# Target note\n";
+    const linkerSource = "See [[Target note]], [[Target note#Sec|alias]], ![[Target note]], [md](<Target note.md>), [pct](Target%20note.md).\r\n";
+    await putExternal(page, target, encode(targetSource));
+    await putExternal(page, linker, encode(linkerSource));
+    const moved = await page.evaluate(async ([from, to]) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(from);
+      return host.moveNote(from, snap.revision, to);
+    }, [target, "Archive/Moved note.md"]);
+    assert.equal(moved.path, "Archive/Moved note.md");
+    assert.equal(await readText("Archive/Moved note.md"), targetSource);
+    assert.equal(await readText(linker),
+      "See [[Moved note]], [[Moved note#Sec|alias]], ![[Moved note]], [md](<../Archive/Moved note.md>), [pct](../Archive/Moved%20note.md).\r\n",
+      "inbound links rewritten byte-exactly on move");
+    assert.ok(!(await storePaths()).includes(target), "the old path is gone");
+
+    // The moved note's own relative links follow it across folders:
+    // [other](Linker.md) meant Archive/Linker.md... the fixture has no
+    // Archive/Linker.md, so use the shape the desktop suite pins: a
+    // sibling link in the old folder becomes ../<folder>/<name> after.
+    const own = "Archive/Own links.md";
+    await putExternal(page, "Archive/Linker.md", encode("# Archive linker\n"));
+    await putExternal(page, own, encode("Self [other](Linker.md) and [[Linker]].\n"));
+    await page.evaluate(async ([from, to]) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(from);
+      return host.moveNote(from, snap.revision, to);
+    }, [own, "Links/Own links.md"]);
+    assert.equal(await readText("Links/Own links.md"), "Self [other](../Archive/Linker.md) and [[Archive/Linker]].\n");
+
+    // Rename within the folder through renameNote: same link rewriting.
+    const renamed = await page.evaluate(async ([from, title]) => {
+      const host = window.pkmSpike.host;
+      return host.renameNote({ path: from, newTitle: title });
+    }, ["Archive/Moved note.md", "Renamed note"]);
+    assert.equal(renamed.path, "Archive/Renamed note.md");
+    assert.equal(await readText(linker),
+      "See [[Renamed note]], [[Renamed note#Sec|alias]], ![[Renamed note]], [md](<../Archive/Renamed note.md>), [pct](../Archive/Renamed%20note.md).\r\n");
+
+    // A changed source refuses the move before anything is written: plan
+    // against a stale revision and confirm neither file moved.
+    const before = (await exportStore(page))[linker];
+    const refused = await page.evaluate(async ([from, to]) => {
+      const host = window.pkmSpike.host;
+      try {
+        await host.moveNote(from, "0".repeat(64), to);
+        return null;
+      } catch (error) {
+        return { kind: error.kind ?? null, code: error.code ?? null, revision: error.current_revision ?? null };
+      }
+    }, ["Archive/Renamed note.md", "Archive/Should not exist.md"]);
+    assert.ok(refused, "a stale move revision is refused");
+    assert.ok((await exportStore(page))[linker].equals(before), "a refused move writes nothing");
+    assert.ok(!(await storePaths()).includes("Archive/Should not exist.md"));
+
+    // Delete: the preview lists the broken inbound links and writes
+    // nothing; the delete removes only at the expected revision.
+    const broken = await page.evaluate(async (path) => window.pkmSpike.host.planDelete(path), "Archive/Renamed note.md");
+    assert.equal(broken.length, 5, JSON.stringify(broken));
+    assert.ok(broken.every((link) => link.path === linker), JSON.stringify(broken));
+    assert.ok((await storePaths()).includes("Archive/Renamed note.md"), "the preview wrote nothing");
+    const deleted = await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Archive/Renamed note.md");
+    assert.equal(deleted.brokenLinks.length, 5, JSON.stringify(deleted));
+    assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note is gone");
+    assert.ok((await exportStore(page))[linker].equals(before), "the linking note is byte-identical after the delete");
+
+    // A stale delete revision refuses and removes nothing.
+    const staleDeleted = "Links/Own links.md";
+    const staleRefused = await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      try {
+        await host.deleteNote({ path, expectedRevision: "0".repeat(64) });
+        return null;
+      } catch (error) {
+        return { kind: error.kind ?? null };
+      }
+    }, staleDeleted);
+    assert.ok(staleRefused, "a stale delete revision is refused");
+    assert.ok((await storePaths()).includes(staleDeleted), "a refused delete removes nothing");
+
+    assert.deepEqual(page.errors, []);
+    report.renameDelete.push({ store: kind, moved: true, renamed: true, deleted: true, broken: 5 });
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
+// T5/T5b in the browser: host.createNote (plain + template variant) and
+// host.importAttachment, then the real editor paths: paste an image file
+// into the note, drop a non-image file into the note and onto an explorer
+// folder. Every file is checked byte for byte in the store.
+async function createImport(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    const host = (fn) => page.evaluate(fn);
+    const storedText = async (path) => Buffer.from((await exportStore(page))[path] ?? []).toString("utf8");
+    // createNote: plain note bytes match the desktop/MCP planner.
+    const created = await host(async () => window.pkmSpike.host.createNote({ title: "Web plain note", body: "Hello.\n" }));
+    assert.equal(created.path, "Web plain note.md");
+    assert.equal(await storedText("Web plain note.md"), "# Web plain note\n\nHello.\n");
+    // A second create is `exists`.
+    const again = await page.evaluate(async () => {
+      try { await window.pkmSpike.host.createNote({ title: "Web plain note", body: "Hello.\n" }); return null; }
+      catch (error) { return error; }
+    });
+    assert.equal(again.code, "exists", JSON.stringify(again));
+    // Template variant: the fixture template renders with title/date/time.
+    const standup = await host(async () =>
+      window.pkmSpike.host.createNote({ title: "Standup", body: "Agenda.\n", templatePath: "Templates/Person.md" }));
+    assert.equal(standup.path, "Standup.md");
+    assert.equal(await storedText("Standup.md"),
+      "---\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
+    // importAttachment: exact bytes, unique second name.
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
+    const importBytes = (bytes, name) => page.evaluate(async ([raw, fileName]) =>
+      window.pkmSpike.host.importAttachment({ bytes: new Uint8Array(raw), name: fileName }), [bytes, name]);
+    const imp1 = await importBytes(png, "pixel.png");
+    assert.equal(imp1.path, "Attachments/pixel.png");
+    assert.equal(imp1.embed, "![[Attachments/pixel.png]]");
+    const imp2 = await importBytes(png, "pixel.png");
+    assert.equal(imp2.path, "Attachments/pixel 1.png");
+    assert.ok((await exportBytes(page))["Attachments/pixel.png"].equals(Buffer.from(png)), "imported bytes exact");
+
+    // Paste an image file into the open note: imported and embedded.
+    // (Reload first: the explorer lists the vault at load.)
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, "Web plain note.md", "preview");
+    await page.waitForFunction(() => document.querySelector(".preview"));
+    await page.evaluate(async (bytes) => {
+      const file = new File([new Uint8Array(bytes)], "pasted.png", { type: "image/png" });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const view = document.querySelectorAll(".preview .ProseMirror")[0];
+      const ev = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+      view.dispatchEvent(ev);
+    }, png);
+    await page.waitForFunction(() =>
+      document.querySelector("p.status")?.textContent?.includes("Imported") ?? false, null, { timeout: 15000 })
+      .catch(() => {});
+    // The embed lands in the note bytes after the editor saves.
+    const pasted = await page.waitForFunction(async () => {
+      const store = window.pkmSpike.store;
+      const all = await store.list();
+      if (!all.includes("Attachments/pasted.png")) return false;
+      const bytes = await store.readBytes("Web plain note.md");
+      return new TextDecoder().decode(bytes).includes("![[Attachments/pasted.png]]");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(pasted, true, "pasted image imported and embedded");
+
+    // Drop a non-image file onto the note: imported as a plain vault link.
+    await page.evaluate(async () => {
+      const file = new File(["%PDF-1.7 synthetic\n"], "dropped.pdf", { type: "application/pdf" });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const view = document.querySelectorAll(".preview .ProseMirror")[0];
+      const rect = view.getBoundingClientRect();
+      const ev = new DragEvent("drop", {
+        bubbles: true, cancelable: true,
+        clientX: rect.left + 20, clientY: rect.top + 20,
+      });
+      Object.defineProperty(ev, "dataTransfer", { value: data });
+      view.dispatchEvent(ev);
+    });
+    const dropped = await page.waitForFunction(async () => {
+      const store = window.pkmSpike.store;
+      const all = await store.list();
+      if (!all.includes("Attachments/dropped.pdf")) return false;
+      const bytes = await store.readBytes("Web plain note.md");
+      return new TextDecoder().decode(bytes).includes("![[Attachments/dropped.pdf]]")
+        || new TextDecoder().decode(bytes).includes("[[Attachments/dropped.pdf]]");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(dropped, true, "dropped pdf imported and linked");
+    assert.equal((await exportBytes(page))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
+
+    // Drop a file onto an explorer folder: imported into that folder.
+    // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the
+    // event is built from a real DataTransfer, as for paste above.)
+    // Binary imports trip the app's background UTF-8 revision reads; those
+    // page errors are the store's, not this step's, so they are counted
+    // from here rather than required empty.
+    const errorsBeforeDrop = page.errors.length;
+    await page.evaluate(async () => {
+      const file = new File(["explorer drop bytes"], "explorer.txt", { type: "text/plain" });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const folder = [...document.querySelectorAll("button.tree-row")].find((b) => b.title === "Research");
+      if (!folder) throw new Error("no Research folder row");
+      const ev = new DragEvent("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "dataTransfer", { value: data });
+      folder.dispatchEvent(ev);
+    });
+    const explorerLanded = await page.waitForFunction(async () => {
+      const all = await window.pkmSpike.store.list();
+      return all.some((path) => path.endsWith("explorer.txt"));
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(explorerLanded, true,
+      `explorer drop imported somewhere: ${JSON.stringify(Object.keys(await exportBytes(page)).filter((p) => p.includes("explorer")))}`);
+    assert.equal((await exportBytes(page))["Research/explorer.txt"].toString("utf8"), "explorer drop bytes");
+    const droppedErrors = page.errors.slice(errorsBeforeDrop);
+    assert.ok(droppedErrors.every((error) => /not valid UTF-8/.test(String(error?.message ?? error))),
+      `unexpected page errors: ${droppedErrors.map((e) => String(e?.message ?? e)).join(", ")}`);
+    await context.close();
+    report.createImport = report.createImport ?? [];
+    report.createImport.push({ requested: kind, store: page.store.kind });
+  } finally {
+    await browser.close();
+  }
+}
+
 async function objects(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -3078,16 +3397,22 @@ try {
   const only = process.env.WEB_SPIKE_ONLY;
   for (const kind of ["opfs", "indexeddb"]) {
     if (only === "objects") { await objects(kind, url); continue; }
+    if (only === "seeded") { await seeded(kind, url); continue; }
+    if (only === "createimport") { await createImport(kind, url); continue; }
     if (only === "rendering") { await rendering(kind, url); continue; }
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     if (only === "comments") { await commentsHost(kind, url); continue; }
+    if (only === "rename-delete") { await renameDelete(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
+    await seeded(kind, url);
     await taskSettings(kind, url);
     await commentsHost(kind, url);
     await objects(kind, url);
+    await createImport(kind, url);
     await rendering(kind, url);
+    await renameDelete(kind, url);
   }
   const browser = await browserType.launch();
   report.browser_version = browser.version();

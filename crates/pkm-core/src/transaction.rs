@@ -212,6 +212,14 @@ fn plan_in(
     ))
 }
 
+/// The note's own first line ending (LF or CRLF; LF when it has none).
+pub(crate) fn note_line_ending(source: &str) -> &'static str {
+    match source.find('\n') {
+        Some(at) if at > 0 && source.as_bytes()[at - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    }
+}
+
 /// The line ending of the unit's lines (else the note's first one; LF when
 /// the note has none).
 fn line_ending(source: &str, unit: &Range<usize>) -> &'static str {
@@ -341,6 +349,17 @@ pub fn apply_patches(source: &str, patches: &[Patch]) -> Result<String, PatchErr
 /// `{"steps": [{"unitHash", "startUtf16", "endUtf16", "text"}]}`, the
 /// answer `{"patches": [{"startByte", "endByte", "replacement"}]}` or
 /// `{"error": code}`.
+/// Serializes `steps` as `{"steps": [...]}` — the answer shape of
+/// [`plan_transaction_json`] and of the block planners.
+pub(crate) fn steps_json(steps: &[Step]) -> String {
+    #[derive(Serialize)]
+    struct Answer<'a> {
+        steps: &'a [Step],
+    }
+    serde_json::to_string(&Answer { steps })
+        .unwrap_or_else(|_| "{\"error\":\"invalid_request\"}".to_owned())
+}
+
 pub fn plan_transaction_json(source: &str, request: &str) -> String {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]

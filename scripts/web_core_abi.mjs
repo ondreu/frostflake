@@ -9,7 +9,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs"]) {
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_plan_block"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -334,6 +334,20 @@ assert.equal(applyPatchesRaw(txRevision, [
   { startByte: 3, endByte: 8, replacement: "" },
 ])[0], 8, "overlapping patches must be refused");
 assert.deepEqual(callRaw("pkm_plan_transaction", transaction.source, "{}")[1], { error: "invalid_request" });
+
+// Block handle planners (T8): a move planned over WASM emits the same steps
+// as native, and the steps apply byte-exactly through pkm_plan_transaction.
+const blockSource = "Alpha.\n\nBravo.\n\nCharlie.\n";
+const [, blockUnits] = callRaw("pkm_blocks", blockSource);
+const bravoUnit = blockUnits.find((u) => u.start === 8);
+assert.ok(bravoUnit, "bravo unit from pkm_blocks");
+const [blockPlanStatus, blockPlan] = callRaw("pkm_plan_block", blockSource, JSON.stringify({
+  op: "delete",
+  units: [{ start: bravoUnit.start, end: bravoUnit.end, hash: bravoUnit.hash }],
+}));
+assert.equal(blockPlanStatus, 0, JSON.stringify(blockPlan));
+assert.ok(Array.isArray(blockPlan.steps) && blockPlan.steps.length > 0, JSON.stringify(blockPlan));
+assert.deepEqual(callRaw("pkm_plan_block", blockSource, "{}")[1], { error: "invalid_request" });
 
 console.log("Web core transactions passed: the shared fixture's steps plan its patches, which apply to its expected bytes and SHA-256; a stale revision conflicts and overlapping patches are refused.");
 console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, similar-note pairs, the tag tree as native (with a prefix too), the vault presets; no imports");

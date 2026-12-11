@@ -48,7 +48,7 @@ pub struct NoteRange {
     pub text: String,
 }
 
-pub(crate) use pkm_retrieval::links::{LinkResolver, join};
+pub(crate) use pkm_retrieval::links::LinkResolver;
 
 impl Vault {
     /// Frontmatter, tags, and outgoing links of a note, with each link

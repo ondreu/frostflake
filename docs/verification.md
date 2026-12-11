@@ -28,6 +28,18 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Automated crypto checks (cargo-deny, KATs, fuzzing, properties)
+
+Branch `iris/crypto-automated`, December 11, 2026. Design and
+non-coverage in `docs/crypto.md`, **Automated checks**.
+
+| Check | Latest result |
+| --- | --- |
+| `cargo deny check advisories bans licenses sources` (workspace + `apps/desktop/src-tauri`) | 2026-12-11 on the Bazzite desktop with the pinned `cargo-deny 0.22.3` binary: both exit 0 (`advisories ok, bans ok, licences ok, sources ok`). Findings: `serde_json 1.0.154` (RUSTSEC-2026-0649/0650/0659) fixed by the 1.0.157 bump in both lockfiles; `RUSTSEC-2026-0620` ignored with reason in `deny.toml` (AVX-512 nightly backend only); `CC0-1.0`/`CDLA-Permissive-2.0`/`Unlicense` allowed with comments; `pkm-sync-setup` licence field added. CI runs the same commands in job `supply-chain`; it is deliberately not in `scripts/check.sh` (needs the RustSec database over the network). |
+| Known-answer tests | 2026-12-11: `pkm-pairing` 2 passed, `pkm-sync` 3 passed, `pkm-sync-keys` 5 passed, `pkm-mesh` key_vectors 1 + key_vectors2 4 passed (desktop, `scripts/run_heavy.sh`). Pins were filled from the first run against unmodified crypto code (placeholder failures showed the real values); no format changed. |
+| Fuzzing (desktop, `scripts/run_heavy.sh`, `cargo +nightly fuzz run <target> -- -max_total_time=300`) | 2026-12-11: `sync_envelope` 6,796,638 runs in 301 s and `mesh_frames` 7,972,282 runs in 301 s, no crash; `sync_responses` 5,410,366 runs and `mesh_roster` 61,366 runs in 301 s each, no crash; `noise_framing` found the discovery hour overflow (4 crash inputs, kept as `seed-crash-*` corpus seeds) — fixed by saturating, regression test `decode_at_max_hour_does_not_overflow` red before (exit 101) and green after; `recovery_kit` found that 21-word phrases parsed as kits — fixed by requiring exactly 24 words, regression test `a_shorter_word_count_is_not_a_recovery_kit` red before (exit 101) and green after (crash input kept as a corpus seed). CI: `.github/workflows/fuzz.yml`, nightly schedule + manual dispatch, 120 s per target. |
+| Property tests | 2026-12-11: `pkm-mesh` properties (authorised add/remove/rotate sequences converge after exchange; removed-device cutoff) and `pkm-sync-keys` properties (epoch chains increase without repeats; old wrap never accepted as a later epoch) pass under `cargo test`. |
+
 ## Property kinds
 
 Branch `iris/property-kinds`, user decision of December 10, 2026: a caller value
@@ -81,6 +93,34 @@ gates run one after another on a clean tree at that commit).
 | Check | Latest result |
 | --- | --- |
 | `desktop_window.mjs` data: image | 2026-12-11: red without the fix (`claude/gate-csp-red` `3bb1ba3`, desktop job: `'blocked' !== 3`), green with it (`ca19cc7`, all five jobs success) |
+
+## Note creation and file import (T5/T5b, merged `028dfb3`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `cargo test -p pkm-vault-fs --test create_note_import` | 2026-12-11: red before the implementation (compile errors), 9/9 after; pkm-core attachment unit tests 5/5 |
+| `web_spike.mjs` createImport (OPFS, IndexedDB) | 2026-12-11: pass |
+| `desktop_window.mjs` T5 section | 2026-12-11: pass in CI on `028dfb3` (all six jobs) |
+
+## Browser module size (`wasm-size.mjs`, opt-level z, merged `1267960`)
+
+| Check | Latest result |
+| --- | --- |
+| `pkm_web.wasm` Brotli size | 2026-12-11: 576,256 bytes with opt-level "s" (over the 570,000 cap, rename/delete + T5 merged), 505,578 with "z"; CI web latency checks green on `1267960` |
+
+## Mermaid state and class (merged `cfb02c3`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `cargo test -p pkm-mermaid` state/class | 2026-12-11: red first (no State/Class kinds), 12 + 11 green |
+| `pkm_mermaid_web.wasm` Brotli | 2026-12-11: 119,380 (cap 120,000, opt-level z); CI web job green on `cfb02c3` |
+
+## New-vault seeding (T6/T7, merged `90fce7a`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `cargo test -p pkm-vault-fs --test seed`, `-p pkm-objects --test templates` | 2026-12-11: red first (missing functions), 5/5 and 4/4 green |
+| `desktop_welcome.mjs`, `web_welcome.mjs`, `web_spike.mjs` seeded, `desktop_mesh_setup.mjs` | 2026-12-11: pass in CI on `e319354` (all six jobs) |
 
 ## Heavy-job disk floors (`scripts/tests/run_heavy_floor.sh`, merged `c086dee`)
 
