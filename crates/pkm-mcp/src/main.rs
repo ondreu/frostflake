@@ -1173,17 +1173,15 @@ impl Server {
             let done = match &sync {
                 Some(Replica::Server(service)) => service
                     .resolve_pending(&input.path, choice)
-                    .map_err(|error| {
-                        VaultError::Io(std::io::Error::other(error.to_string()))
-                    })?,
-                Some(Replica::Mesh(service)) => {
-                    service.resolve_pending(&input.path, choice).map_err(|error| {
-                        VaultError::Io(std::io::Error::other(error))
-                    })?
-                }
+                    .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())))?,
+                Some(Replica::Mesh(service)) => service
+                    .resolve_pending(&input.path, choice)
+                    .map_err(|error| VaultError::Io(std::io::Error::other(error)))?,
                 None => false,
             };
-            Ok::<_, VaultError>(json!({"resolved": done, "path": input.path, "choice": input.choice}))
+            Ok::<_, VaultError>(
+                json!({"resolved": done, "path": input.path, "choice": input.choice}),
+            )
         })
         .await
         .map_err(|_| ErrorData::internal_error("Conflict resolve task failed", None))?;

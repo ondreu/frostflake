@@ -4,7 +4,8 @@ use pkm_core::merge::{ConflictChoice, PendingConflict, conflict_info, merge3};
 
 #[test]
 fn record_keeps_both_versions_ranges_kind_and_heads() {
-    let info = conflict_info("budget: 10\n", "budget: 12\n", "budget: 15\n").expect("same words overlap");
+    let info =
+        conflict_info("budget: 10\n", "budget: 12\n", "budget: 15\n").expect("same words overlap");
     let record = PendingConflict::new(
         "Plan.md",
         vec!["h-base".into(), "h-a".into(), "h-b".into()],
@@ -25,8 +26,12 @@ fn keep_both_resolves_to_shown_plus_history() {
     // KeepShown writes nothing: the shown side is already at the path.
     assert_eq!(record.resolved_bytes(ConflictChoice::KeepShown), None);
     let shown = record.shown.clone();
-    let other = record.resolved_bytes(ConflictChoice::KeepOther).expect("other");
-    let both = record.resolved_bytes(ConflictChoice::KeepBoth).expect("both");
+    let other = record
+        .resolved_bytes(ConflictChoice::KeepOther)
+        .expect("other");
+    let both = record
+        .resolved_bytes(ConflictChoice::KeepBoth)
+        .expect("both");
     assert_eq!(both, other);
     assert_ne!(shown, other);
     assert!(shown.contains("12") || shown.contains("15"));
