@@ -1181,7 +1181,11 @@ class NoteController {
         const match = matchSavedPending(bytesNow, next, c.text, current, minByte);
         if (match) {
           entry.kind = "text";
-          entry.unit = match.unit;
+          // A pending paragraph typed as a list item plus its Enter
+          // continuation saved as two units; the synthetic map spans both,
+          // so keep the first unit as the entry's unit and let trackSpan
+          // (in sync) absorb the continuation instead of rebuilding it.
+          entry.unit = "units" in match ? match.units[0] : match.unit;
           entry.map = match.map;
           entry.baseText = match.baseText;
           entry.baseMarks = match.map.marks;
