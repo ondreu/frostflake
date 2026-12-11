@@ -94,6 +94,20 @@ gates run one after another on a clean tree at that commit).
 | --- | --- |
 | `desktop_window.mjs` data: image | 2026-12-11: red without the fix (`claude/gate-csp-red` `3bb1ba3`, desktop job: `'blocked' !== 3`), green with it (`ca19cc7`, all five jobs success) |
 
+## Note creation and file import (T5/T5b, merged `028dfb3`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `cargo test -p pkm-vault-fs --test create_note_import` | 2026-12-11: red before the implementation (compile errors), 9/9 after; pkm-core attachment unit tests 5/5 |
+| `web_spike.mjs` createImport (OPFS, IndexedDB) | 2026-12-11: pass |
+| `desktop_window.mjs` T5 section | 2026-12-11: pass in CI on `028dfb3` (all six jobs) |
+
+## Browser module size (`wasm-size.mjs`, opt-level z, merged `1267960`)
+
+| Check | Latest result |
+| --- | --- |
+| `pkm_web.wasm` Brotli size | 2026-12-11: 576,256 bytes with opt-level "s" (over the 570,000 cap, rename/delete + T5 merged), 505,578 with "z"; CI web latency checks green on `1267960` |
+
 ## Heavy-job disk floors (`scripts/tests/run_heavy_floor.sh`, merged `c086dee`)
 
 | Check | Latest result |
