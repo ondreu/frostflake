@@ -1621,18 +1621,12 @@ class NoteController {
   /** Caret in a new empty paragraph at the end (pending, saved when typed). */
   private placeCaretAtEnd(): boolean {
     if (this.hasPending()) {
-      const index = this.entries.findIndex((entry) => entry.kind === "pending");
-      if (index >= 0) {
-        const pos = offsetOf(this.editor.state.doc, index) + 1;
-        this.editor.view.dispatch(this.editor.state.tr.setSelection(TextSelection.create(this.editor.state.doc, pos)));
-        this.focusEditorDom();
-        return true;
-      }
-      return false;
+      queueMicrotask(() => this.focusPendingCaret());
+      return true;
     }
     const last = this.entries[this.entries.length - 1];
     this.insertPendingAt(this.entries.length, last?.unit ?? last?.after ?? null);
-    this.focusEditorDom();
+    queueMicrotask(() => this.focusPendingCaret());
     return true;
   }
 
@@ -1643,29 +1637,43 @@ class NoteController {
    * chain was built, which predates the pending node just inserted.
    */
   private focusEditorDom(): void {
-    const view = this.editor.view;
-    const index = this.entries.findIndex((entry) => entry.kind === "pending");
-    if (index >= 0) {
-      const pos = offsetOf(view.state.doc, index) + 1;
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
-    }
-    view.focus();
+    this.focusPendingCaret();
   }
 
   /**
    * Clicks below the last block (React pointerdown on the preview shell).
-   * Clicks inside the editor belong to ProseMirror; clicks on buttons,
-   * links or task boxes keep their own behaviour.
+   * A click below the last node lands on the .ProseMirror element itself or
+   * its padding, so targets inside the editor are NOT excluded here; only
+   * clicks on buttons, links, task boxes or the lost banner keep their own
+   * behaviour. The pending node is inserted synchronously, but the focus
+   * and caret placement run in a microtask, after ProseMirror's own
+   * pointerdown bookkeeping has finished.
    */
   clickBelow(event: { clientY: number; target: EventTarget | null }): void {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.closest(".ProseMirror")) return;
-    if (target.closest("button, a, input, [role=button], .banner")) return;
+    if (target.closest("button, a[href], input, [role=button], .banner")) return;
     const last = this.editor.view.dom.lastElementChild;
     if (!last) return;
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
-    this.placeCaretAtEnd();
+    if (!this.env.canWrite) return;
+    if (this.hasPending()) {
+      queueMicrotask(() => this.focusPendingCaret());
+      return;
+    }
+    const lastEntry = this.entries[this.entries.length - 1];
+    this.insertPendingAt(this.entries.length, lastEntry?.unit ?? lastEntry?.after ?? null);
+    queueMicrotask(() => this.focusPendingCaret());
+  }
+
+  /** Puts the caret in the pending node and focuses the editor view. */
+  private focusPendingCaret(): void {
+    const index = this.entries.findIndex((entry) => entry.kind === "pending");
+    if (index < 0) return;
+    const view = this.editor.view;
+    const pos = offsetOf(view.state.doc, index) + 1;
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
+    view.focus();
   }
 
   /** An empty document is one empty paragraph with the caret in it. */
