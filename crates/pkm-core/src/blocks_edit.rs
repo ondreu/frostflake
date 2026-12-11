@@ -446,10 +446,14 @@ fn source_kind(unit: &Block) -> SourceKind {
     }
 }
 
+fn strip_eol(text: &str) -> &str {
+    text.strip_suffix(['\r', '\n']).unwrap_or(text)
+}
+
 /// Splits a unit's bytes (without its final line ending) into raw lines.
 fn unit_lines<'a>(source: &'a str, unit: &Block) -> Vec<&'a str> {
     let text = &source[unit.start..unit.end];
-    let body = text.strip_suffix(['\r', '\n']).unwrap_or(text);
+    let body = strip_eol(text);
     body.split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .collect()
@@ -547,9 +551,11 @@ pub fn plan_block_transform(
         if ends_with_eol {
             return text;
         }
-        match text.strip_suffix(['\r', '\n']) {
-            Some(stripped) => stripped.to_owned(),
-            None => text,
+        let stripped = strip_eol(&text);
+        if stripped.len() == text.len() {
+            text
+        } else {
+            stripped.to_owned()
         }
     }
     let new_text: String = match kind {
