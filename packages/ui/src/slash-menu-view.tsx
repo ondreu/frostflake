@@ -36,7 +36,12 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
       className={`slash-item${index === state.selected ? " selected" : ""}`} data-slash-id={id}
       onPointerEnter={() => onHover(index)}
       onPointerDown={(event) => {
-        if (event.pointerType === "mouse") { event.preventDefault(); onPick(index); }
+        // Pick on pointerdown for every pointer type: a touch tap must not
+        // wait for a synthesized click, which mobile Chromium may never
+        // deliver after the outside-click handler. preventDefault stops
+        // the compatibility click, so this fires once per press.
+        event.preventDefault();
+        onPick(index);
       }}
       onClick={(event) => {
         if ((event.nativeEvent as PointerEvent).pointerType !== "mouse") onPick(index);

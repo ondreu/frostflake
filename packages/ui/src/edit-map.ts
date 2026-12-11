@@ -351,13 +351,84 @@ export function matchPending<T extends UnitLike>(
   units: T[],
   text: string,
   minByte: number,
-): { unit: T; map: CharMap } | null {
+): ({ unit: T; map: CharMap } | { units: T[]; map: CharMap }) | null {
+  const typedLines = text.split("\n");
+  // A pending paragraph that grew a second line by Enter ("- one" then
+  // "two") was saved as two units; the first one starts the text and is not
+  // the whole of it. Match it by its first line as raw bytes, so the node
+  // rebases onto the list item and the continuation follows as its own saved
+  // unit; without this the save wrote the bytes but the rebase discarded the
+  // node and the text vanished on the next render (WEB-02).
+  const firstLineOf = (unit: T) => {
+    const raw = decode(bytes, unit.start, unit.end).replace(/\r\n/g, "\n");
+    const nl = raw.indexOf("\n");
+    return nl < 0 ? raw : raw.slice(0, nl);
+  };
+  // The units this pending text became may start at `minByte` itself (the
+  // anchor unit's end is where the append inserted, and the new content
+  // starts there when there was no blank line to insert) or after it. A
+  // unit that merely starts at minByte is the anchor itself, so it is
+  // skipped by the text comparison below, never by position alone.
+  // A pending paragraph typed as "- one" Enter "two" saves as a list item
+  // plus a list_paragraph continuation: two units whose raw bytes join to the
+  // pending text with a newline. When the next shown unit continues the text
+  // by visible text, return a synthetic map over both, so the node rebases
+  // onto both units instead of being discarded after a save that wrote them.
+  for (let i = 0; i + 1 < units.length; i += 1) {
+    const first = units[i];
+    const second = units[i + 1];
+    if (first.end <= minByte || HIDDEN_KINDS.has(first.kind) || HIDDEN_KINDS.has(second.kind)) continue;
+    if (!SHOWN_TEXT_KINDS.has(first.kind) || !SHOWN_TEXT_KINDS.has(second.kind)) continue;
+    const joined = buildUnit(bytes, first).map.text + "\n" + buildUnit(bytes, second).map.text;
+    const rawJoined = decode(bytes, first.start, first.end) + "\n" + decode(bytes, second.start, second.end);
+    if (joined === text || rawJoined === text) {
+      const a = buildUnit(bytes, first).map;
+      const b = buildUnit(bytes, second).map;
+      return {
+        units: [first, second],
+        map: {
+          text: a.text + "\n" + b.text,
+          marks: [...a.marks, a.marks[a.marks.length - 1] ?? "", ...b.marks],
+          left: [...a.left, first.end, ...b.left],
+          right: [...a.right, second.start, ...b.right],
+          containers: [...a.containers, ...b.containers],
+        },
+      };
+    }
+  }
   for (const unit of units) {
-    if (unit.start < minByte || HIDDEN_KINDS.has(unit.kind) || !SHOWN_TEXT_KINDS.has(unit.kind)) continue;
-    const built = buildUnit(bytes, unit);
-    // Typed markdown ("# Title", "1. item") becomes a prefix and visible text;
-    // comparing only the visible text discards the pending node after the save.
-    if (built.map.text === text || decode(bytes, unit.start, unit.end) === text) return { unit, map: built.map };
+    if (unit.end <= minByte || HIDDEN_KINDS.has(unit.kind)) continue;
+    const shown = SHOWN_TEXT_KINDS.has(unit.kind);
+    const raw = decode(bytes, unit.start, unit.end);
+    if (shown) {
+      const built = buildUnit(bytes, unit);
+      // Typed markdown ("# Title", "1. item") becomes a prefix and visible text;
+      // comparing only the visible text discards the pending node after the save.
+      if (built.map.text === text || raw === text) return { unit, map: built.map };
+      // Multi-line pending text ("- one" Enter "two") saved as a list item
+      // plus its continuation: the first unit starts the text. Require the
+      // *next* shown unit to continue it (its visible text is no longer
+      // part of the pending node, but it must follow), so an unrelated unit
+      // that merely shares the first line cannot claim the match.
+      if (typedLines.length > 1 && firstLineOf(unit) === typedLines[0]) {
+        const at = units.indexOf(unit);
+        let nextText: string | null = null;
+        for (let i = at + 1; i < units.length; i += 1) {
+          if (HIDDEN_KINDS.has(units[i].kind)) continue;
+          if (SHOWN_TEXT_KINDS.has(units[i].kind)) nextText = buildUnit(bytes, units[i]).map.text;
+          break;
+        }
+        if (nextText === null || nextText === typedLines.slice(1).join("\n")) return { unit, map: built.map };
+      }
+      continue;
+    }
+    // A block typed into the pending paragraph ("```js" with a body, "$$" with
+    // its content) parses as a fence or math unit, never a text unit. The
+    // pending text is the opening lines and the body's first line; match the
+    // unit by the raw bytes it starts with, so the node rebases onto it
+    // instead of being discarded (and its text reported lost) after a save
+    // that did write it.
+    if (raw.startsWith(text)) return { unit, map: buildUnit(bytes, unit).map };
   }
   return null;
 }
@@ -375,7 +446,7 @@ export function matchSavedPending<T extends UnitLike>(
   writtenText: string,
   currentText: string,
   minByte: number,
-): { unit: T; map: CharMap; baseText: string } | null {
+): ({ unit: T; map: CharMap } | { units: T[]; map: CharMap }) & { baseText: string } | null {
   if (currentText !== writtenText) {
     const live = matchPending(bytes, units, currentText, minByte);
     if (live) return { ...live, baseText: currentText };
