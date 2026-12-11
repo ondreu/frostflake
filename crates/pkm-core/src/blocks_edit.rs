@@ -14,14 +14,14 @@
 
 use std::ops::Range;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::blocks::{Block, BlockKind, blocks, unit_hash};
 use crate::transaction::Step;
 
 /// One block a host asks about: its exact byte range and content hash, the
 /// way the editor already identifies a unit. A stale id is refused.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BlockId {
     pub start: usize,
@@ -41,7 +41,7 @@ impl BlockId {
 }
 
 /// What a block becomes. Heading levels are 1..=6.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum BlockKindTarget {
     Heading(u8),
@@ -97,7 +97,7 @@ impl std::fmt::Display for BlockPlanError {
 impl std::error::Error for BlockPlanError {}
 
 /// Where a move lands: before the unit with this id, or at the end.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, untagged)]
 pub enum MoveTarget {
     /// Before `before_id`. JSON: the id object itself.
