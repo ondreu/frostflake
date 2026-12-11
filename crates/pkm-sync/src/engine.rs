@@ -1098,6 +1098,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .await;
                 self.replica.write(path, theirs, Some(current)).await?;
                 local.wrote(path, theirs);
+                report
+                    .conflicts
+                    .push((path.to_owned(), "same_words".to_owned()));
             }
         }
         Ok(())
