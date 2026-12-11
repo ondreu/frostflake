@@ -384,8 +384,15 @@ try {
   await importFixture(slash.page);
   await slash.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Daily/ }).click();
   const slashDay = slash.page.locator(".daily-editor");
-  await slashDay.locator(".preview .ProseMirror").click();
-  await slash.page.waitForTimeout(200);
+  // Clicking the ProseMirror surface focuses it; but the pointerdown must
+  // not close the slash card before typing opens it, so type first and let
+  // the click land only if the caret is not already in the editor.
+  const caretInEditor = await slash.page.evaluate(() =>
+    document.activeElement?.closest(".ProseMirror") !== null);
+  if (!caretInEditor) {
+    await slashDay.locator(".preview .ProseMirror").click();
+    await slash.page.waitForTimeout(200);
+  }
   await slash.page.keyboard.type("/task");
   const card = slash.page.locator('[data-slash-kind="items"]');
   await card.waitFor();
