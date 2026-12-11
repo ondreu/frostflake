@@ -28,6 +28,18 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Automated crypto checks (cargo-deny, KATs, fuzzing, properties)
+
+Branch `iris/crypto-automated`, December 11, 2026. Design and
+non-coverage in `docs/crypto.md`, **Automated checks**.
+
+| Check | Latest result |
+| --- | --- |
+| `cargo deny check advisories bans licenses sources` (workspace + `apps/desktop/src-tauri`) | 2026-12-11 on the Bazzite desktop with the pinned `cargo-deny 0.22.3` binary: both exit 0 (`advisories ok, bans ok, licences ok, sources ok`). Findings: `serde_json 1.0.154` (RUSTSEC-2026-0649/0650/0659) fixed by the 1.0.157 bump in both lockfiles; `RUSTSEC-2026-0620` ignored with reason in `deny.toml` (AVX-512 nightly backend only); `CC0-1.0`/`CDLA-Permissive-2.0`/`Unlicense` allowed with comments; `pkm-sync-setup` licence field added. CI runs the same commands in job `supply-chain`; it is deliberately not in `scripts/check.sh` (needs the RustSec database over the network). |
+| Known-answer tests | 2026-12-11: `pkm-pairing` 2 passed, `pkm-sync` 3 passed, `pkm-sync-keys` 5 passed, `pkm-mesh` key_vectors 1 + key_vectors2 4 passed (desktop, `scripts/run_heavy.sh`). Pins were filled from the first run against unmodified crypto code (placeholder failures showed the real values); no format changed. |
+| Fuzzing (desktop, `scripts/run_heavy.sh`, `cargo +nightly fuzz run <target> -- -max_total_time=300`) | 2026-12-11: `sync_envelope` 6,796,638 runs in 301 s, no crash; `mesh_frames` 7,972,282 runs in 301 s, no crash; `sync_responses`, `recovery_kit`, `mesh_roster` 300 s each (counts in the run log); `noise_framing` found the discovery hour overflow (4 crash inputs, kept as `seed-crash-*` corpus seeds) — fixed by saturating, regression test `decode_at_max_hour_does_not_overflow` red before (exit 101) and green after. CI: `.github/workflows/fuzz.yml`, nightly schedule + manual dispatch, 120 s per target. |
+| Property tests | 2026-12-11: `pkm-mesh` properties (authorised add/remove/rotate sequences converge after exchange; removed-device cutoff) and `pkm-sync-keys` properties (epoch chains increase without repeats; old wrap never accepted as a later epoch) pass under `cargo test`. |
+
 ## Property kinds
 
 Branch `iris/property-kinds`, user decision of December 10, 2026: a caller value
