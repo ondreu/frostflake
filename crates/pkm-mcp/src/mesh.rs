@@ -75,7 +75,7 @@ pub(crate) fn status(status: &MeshStatus, now: u64) -> Value {
         "last_reconcile": last_reconcile,
         "next_attempt_in": status.next_round_at.map(|at| at.saturating_sub(now)),
         "recent_conflicts": conflicts(status, 0),
-        "pending_conflicts": status.pending_conflicts
+        "pending_conflicts": status.pending_conflicts,
         "last_mesh_write_at": status.last_write_at(),
     })
 }

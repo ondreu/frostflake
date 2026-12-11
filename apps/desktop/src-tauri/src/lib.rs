@@ -1174,28 +1174,24 @@ async fn resolve_pending(
     let vault = Arc::clone(&open.vault);
     let sync = open.sync();
     let mesh = open.mesh();
+    let write_ok = vault.can_write_path(&path);
+    if !write_ok {
+        return Err(CommandError::Failed {
+            code: "out_of_scope",
+            message: "This client may not write that note.".into(),
+        });
+    }
     let result = vault_task(move || {
-        if !vault.can_write_path(&path) {
-            return Err(CommandError::Failed {
-                code: "out_of_scope",
-                message: "This client may not write that note.".into(),
-            });
-        }
         if let Some(service) = &sync {
             return service
                 .resolve_pending(&path, choice)
-                .map_err(|error| CommandError::Failed {
-                    code: "resolve_failed",
-                    message: error.to_string(),
-                });
+                .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())));
         }
         if let Some(run) = &mesh {
-            return run.service.resolve_pending(&path, choice).map_err(|message| {
-                CommandError::Failed {
-                    code: "resolve_failed",
-                    message,
-                }
-            });
+            return run
+                .service
+                .resolve_pending(&path, choice)
+                .map_err(|message| VaultError::Io(std::io::Error::other(message)));
         }
         Ok(false)
     })
