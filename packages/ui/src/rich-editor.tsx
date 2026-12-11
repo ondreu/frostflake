@@ -1399,9 +1399,11 @@ class NoteController {
         const anchor = entry.after ? findUnit(next, entry.after.hash, entry.after.start) : null;
         const minByte = anchor ? anchor.end : entry.after ? entry.after.end : 0;
         const current = this.pendingText(entry) || c.text;
-        console.log("SAVEMATCH", JSON.stringify({ text: c.text, current, minByte, units: next.map((u) => `${u.kind}@${u.start}-${u.end}`) }));
-        const match = matchSavedPending(bytesNow, next, c.text, current, minByte);
-        console.log("SAVEMATCH_RESULT", match ? "units" in match ? `pair:${match.units.map((u) => u.kind).join("+")}` : `unit:${match.unit.kind}` : "null");
+        // The merged capture spans several pending paragraphs joined by
+        // newlines; the live head alone is only its first line. Match the
+        // written (merged) text in the saved bytes, not the live head.
+        const match = matchSavedPending(bytesNow, next, c.text, c.text, minByte);
+        console.log("SAVEMATCH", JSON.stringify({ text: c.text, current, minByte, result: match ? "units" in match ? `pair:${match.units.map((u) => u.kind).join("+")}` : `unit:${match.unit.kind}` : "null", units: next.map((u) => `${u.kind}@${u.start}-${u.end}`) }));
         if (match) {
           for (const extra of c.extraEntries ?? []) discard.add(extra);
           entry.kind = "text";
