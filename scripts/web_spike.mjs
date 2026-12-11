@@ -3084,7 +3084,7 @@ async function objects(kind, url) {
     await page.locator('nav[aria-label="Files"]').waitFor();
 
     // New object from the sidebar: the type's properties, the created note's bytes, and the base.
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault" }).getByRole("button", { name: "New object", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New object" });
     assert.equal(await dialog.getByLabel("Type").inputValue(), "Person");
     assert.equal(await dialog.getByLabel("active", { exact: true }).isChecked(), true, "the type's default");
@@ -3122,7 +3122,7 @@ async function objects(kind, url) {
 
     // A title that exists, or that differs only by capitals, is refused with a sentence; nothing is written.
     const before = await exportStore(page);
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault" }).getByRole("button", { name: "New object", exact: true }).click();
     await dialog.getByLabel("Title").fill("Ada Example");
     await dialog.getByRole("button", { name: "Create" }).click();
     await dialog.getByRole("alert").waitFor();
@@ -3148,7 +3148,7 @@ async function objects(kind, url) {
     // A hand-edited base is never overwritten: the object is created and the status says so.
     const edited = Buffer.from(baseText + "# my own note\n");
     await putExternal(page, "People/Person.base", edited);
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault" }).getByRole("button", { name: "New object", exact: true }).click();
     await dialog.getByLabel("Title").fill("Grace Example");
     await dialog.getByRole("button", { name: "Create" }).click();
     await page.locator('.note-header[data-path="People/Grace Example.md"]').waitFor({ state: "attached" });
@@ -3175,7 +3175,7 @@ async function objects(kind, url) {
     const fresh = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const bare = await openPage(fresh, url, kind);
     assert.deepEqual(Object.keys(await exportStore(bare)), []);
-    assert.equal(await bare.getByRole("button", { name: "New object", exact: true }).count(), 0);
+    assert.equal(await bare.getByRole("navigation", { name: "Vault" }).getByRole("button", { name: "New object", exact: true }).count(), 0);
     assert.equal(await bare.getByRole("group", { name: "Explorer mode" }).getByRole("button", { name: "Objects" }).count(), 1,
       "the host has object types, so the Objects segment shows even before the first type");
     await bare.getByRole("button", { name: "Settings" }).click();
@@ -3193,7 +3193,7 @@ async function objects(kind, url) {
       version: 1, types: [{ name: "Book", icon: "file", template: "Templates/Book.md", properties: [] }],
     }, null, 2) + "\n");
     await bareSettings.getByRole("button", { name: "Close settings" }).click();
-    await bare.getByRole("button", { name: "New object", exact: true }).waitFor();
+    await bare.getByRole("navigation", { name: "Vault" }).getByRole("button", { name: "New object", exact: true }).waitFor();
     assert.deepEqual(bare.errors, []);
     await fresh.close();
     report.objects.push({ requested: kind, store: page.store.kind });

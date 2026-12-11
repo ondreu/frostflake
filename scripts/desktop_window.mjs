@@ -511,14 +511,39 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    // The latency loop inserted 30 x's at the caret; delete them with 30
-    // backspaces at the same caret, so the editor state stays exactly as the
-    // typed edit left it and the save below writes only that edit. (A range
-    // over the selection's anchor text node missed x's that the editor had
-    // split across text nodes: a CI flake on December 11.)
+    // The latency loop inserted 30 x's at the caret; delete exactly those
+    // 30 characters so the editor state stays as the typed edit left it and
+    // the save below writes only that edit. The run is found across all of
+    // the editor's text nodes (the editor may split it, and focus may have
+    // moved since the loop), then removed as one range.
     await window.run(`
-      document.querySelector(".preview .ProseMirror").focus();
-      for (let i = 0; i < 30; i++) document.execCommand("delete", false, null);
+      const editor = document.querySelector(".preview .ProseMirror");
+      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      let text = "";
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        nodes.push([node, text.length]);
+        text += node.data;
+      }
+      const at = text.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+      if (at >= 0) {
+        const locate = (offset) => {
+          for (let i = nodes.length - 1; i >= 0; i--) {
+            if (nodes[i][1] <= offset) return [nodes[i][0], offset - nodes[i][1]];
+          }
+          return [nodes[0][0], 0];
+        };
+        const [startNode, startOffset] = locate(at);
+        const [endNode, endOffset] = locate(at + 30);
+        editor.focus();
+        const range = document.createRange();
+        range.setStart(startNode, startOffset);
+        range.setEnd(endNode, endOffset);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.execCommand("delete", false, null);
+      }
     `);
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
