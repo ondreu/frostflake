@@ -14,8 +14,8 @@
 //! removes it, so the list never points at a moved note's old path.
 
 use std::io;
-use std::path::Path;
 
+use cap_fs_ext::DirExt;
 use pkm_core::Revision;
 use pkm_core::pinned::{PINNED_PATH, PinError, PinOp, Pinned};
 
