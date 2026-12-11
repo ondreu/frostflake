@@ -2560,13 +2560,17 @@ async function createImport(kind, url) {
     assert.equal((await exportBytes(page))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
 
     // Drop a file onto an explorer folder: imported into that folder.
+    // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the
+    // event is built from a real DataTransfer, as for paste above.)
     await page.evaluate(async () => {
       const file = new File(["explorer drop bytes"], "explorer.txt", { type: "text/plain" });
       const data = new DataTransfer();
       data.items.add(file);
       const folder = [...document.querySelectorAll("button.tree-row")].find((b) => b.title === "Research");
       if (!folder) throw new Error("no Research folder row");
-      folder.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+      const ev = new DragEvent("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, "dataTransfer", { value: data });
+      folder.dispatchEvent(ev);
     });
     await page.waitForFunction(async () => {
       const all = await window.pkmSpike.store.list();
