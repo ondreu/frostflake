@@ -108,6 +108,20 @@ gates run one after another on a clean tree at that commit).
 | --- | --- |
 | `pkm_web.wasm` Brotli size | 2026-12-11: 576,256 bytes with opt-level "s" (over the 570,000 cap, rename/delete + T5 merged), 505,578 with "z"; CI web latency checks green on `1267960` |
 
+## Mermaid state and class (merged `cfb02c3`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `cargo test -p pkm-mermaid` state/class | 2026-12-11: red first (no State/Class kinds), 12 + 11 green |
+| `pkm_mermaid_web.wasm` Brotli | 2026-12-11: 119,380 (cap 120,000, opt-level z); CI web job green on `cfb02c3` |
+
+## New-vault seeding (T6/T7, merged `90fce7a`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `cargo test -p pkm-vault-fs --test seed`, `-p pkm-objects --test templates` | 2026-12-11: red first (missing functions), 5/5 and 4/4 green |
+| `desktop_welcome.mjs`, `web_welcome.mjs`, `web_spike.mjs` seeded, `desktop_mesh_setup.mjs` | 2026-12-11: pass in CI on `e319354` (all six jobs) |
+
 ## Heavy-job disk floors (`scripts/tests/run_heavy_floor.sh`, merged `c086dee`)
 
 | Check | Latest result |

@@ -532,6 +532,9 @@ export function browserHost(
     async planTransaction(source, steps) {
       return core.planTransaction(source, steps);
     },
+    async planBlock(source, plan) {
+      return core.planBlock(source, plan);
+    },
     syntax(source, start, end, maxBytes) {
       syntaxReader ??= new SyntaxWorker();
       return syntaxReader.parse(source, start, end, maxBytes);

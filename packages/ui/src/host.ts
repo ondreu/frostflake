@@ -9,6 +9,27 @@ export { folderPage, kindFromName } from "./tree";
 
 export type { Patch, Step, Unit, UnitKind } from "./units";
 
+/** One block a host asks about: its exact byte range and content hash,
+ * the way the editor already identifies a unit. A stale id is refused. */
+export type BlockId = { start: number; end: number; hash: string };
+
+/** What a block becomes. Heading levels are 1 to 6. */
+export type BlockKindTarget =
+  | { heading: number }
+  | "paragraph"
+  | "bulletList"
+  | "numberedList"
+  | "task"
+  | "quote"
+  | "codeFence";
+
+/** A block-handle operation, planned by the shared core as `Step[]`. */
+export type BlockPlan =
+  | { op: "move"; units: BlockId[]; before: BlockId | null }
+  | { op: "duplicate"; units: BlockId[] }
+  | { op: "delete"; units: BlockId[] }
+  | { op: "transform"; unit: BlockId; kind: BlockKindTarget };
+
 /** A property value as the core reads it from YAML. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -350,6 +371,13 @@ export interface NoteHost {
    * invalid_offset, read_only, overlap.
    */
   planTransaction(source: string, steps: Step[]): Promise<Patch[]>;
+  /**
+   * Plans a block-handle operation (move/transform/duplicate/delete) as
+   * editor steps for `planTransaction`, by the shared core. Throws
+   * `{code}`: stale_unit, read_only, unsupported, empty_selection,
+   * invalid_level, invalid_request.
+   */
+  planBlock(source: string, plan: BlockPlan): Promise<Step[]>;
   /** The note's edit units, computed by the shared core. */
   blocks(source: string): Promise<Unit[]>;
   /**
@@ -639,7 +667,7 @@ export type LinkTarget = { path: string; heading?: string; block?: string };
 export type MermaidFence = {
   index: number;
   language: string;
-  kind: "flowchart" | "sequence" | "other" | "unknown";
+  kind: "flowchart" | "sequence" | "state" | "class" | "other" | "unknown";
   body_start_byte: number;
   body_end_byte: number;
   model: MermaidModel;
@@ -660,6 +688,23 @@ export type MermaidModel = {
   notes?: { position: string; participants: string[]; text: string; line: number; index: number }[];
   activations?: { participant: string; line: number; kind: string }[];
   blocks?: { kind: string; label: string; line: number; index: number }[];
+  states?: { id: string; description: string | null; kind: string; composite: boolean; parent: string | null; direction: string | null; line: number }[];
+  transitions?: { from: string; to: string; label: string | null; line: number; index: number }[];
+  classes?: { name: string; annotation: string | null; generic: string | null; label: string | null; namespace: string | null; line: number; members: MermaidMember[] }[];
+  relationships?: { from: string; to: string; arrow: string; left_cardinality: string | null; right_cardinality: string | null; label: string | null; line: number; index: number }[];
+  namespaces?: { name: string; label: string | null; line: number; parent: string | null }[];
+};
+
+/** One class member as the shared core reports it (see docs/mermaid-editor.md). */
+export type MermaidMember = {
+  text: string;
+  visibility: string | null;
+  type: string | null;
+  name: string;
+  kind: string;
+  return_type: string | null;
+  classifier: string | null;
+  line: number | null;
 };
 
 /** The result of reading a note's mermaid diagrams. */
@@ -697,7 +742,25 @@ export type MermaidOperation =
   | { op: "delete_activation"; participant: string }
   | { op: "add_block"; kind: string; label?: string; after_index?: number }
   | { op: "edit_block"; index: number; label?: string }
-  | { op: "delete_block"; index: number };
+  | { op: "delete_block"; index: number }
+  | { op: "add_state"; id?: string; description?: string; composite?: string; kind?: string }
+  | { op: "rename_state"; id: string; new_id: string }
+  | { op: "relabel_state"; id: string; description?: string | null }
+  | { op: "delete_state"; id: string }
+  | { op: "add_transition"; from: string; to: string; label?: string }
+  | { op: "relabel_transition"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "delete_transition"; from?: string; to?: string; index?: number }
+  | { op: "move_state"; id: string; composite?: string | null }
+  | { op: "add_class"; name?: string; annotation?: string; namespace?: string }
+  | { op: "rename_class"; name: string; new_name: string }
+  | { op: "delete_class"; name: string }
+  | { op: "add_member"; class: string; member: string }
+  | { op: "edit_member"; class: string; index: number; member: string }
+  | { op: "delete_member"; class: string; index: number }
+  | { op: "add_relationship"; from: string; to: string; arrow?: string; left_cardinality?: string; right_cardinality?: string; label?: string }
+  | { op: "relabel_relationship"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "retype_relationship"; from?: string; to?: string; index?: number; arrow: string }
+  | { op: "delete_relationship"; from?: string; to?: string; index?: number };
 
 /** A canvas color: a preset "1" to "6" or a hex color like "#FF0000". */
 export type CanvasColor = string;
