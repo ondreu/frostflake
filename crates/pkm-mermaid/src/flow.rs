@@ -431,7 +431,7 @@ pub fn parse_node_at(text: &str, at: usize) -> Option<(NodeOcc, usize)> {
     i = save;
     // Bracket forms, longest first.
     let forms: &[(&str, &str, NodeForm)] = &[
-        ("[[[", "]]]", NodeForm::DoubleCircle),
+        ("(((", ")))", NodeForm::DoubleCircle),
         ("[[", "]]", NodeForm::Subroutine),
         ("[(", ")]", NodeForm::Cylindrical),
         ("[/", "/]", NodeForm::Parallelogram),

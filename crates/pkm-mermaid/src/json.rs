@@ -396,7 +396,7 @@ pub fn edit_note_json(source: &str, request: &str) -> String {
             .to_string();
     };
     let body = &source[fence.body_start..fence.body_end];
-    let operations_json = operations.to_string();
+    let operations_json = json!({"operations": operations}).to_string();
     let reply: Value = serde_json::from_str(&crate::edit::edit_json(body, &operations_json)).unwrap();
     match reply.get("patches") {
         Some(patches) => {
