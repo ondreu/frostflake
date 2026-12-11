@@ -2214,8 +2214,12 @@ async function scenario(kind, url, workspace) {
   await page.keyboard.press("Control+K");
   const zebraSwitcher = page.getByRole("dialog", { name: "Go to file" });
   await zebraSwitcher.getByRole("combobox", { name: "File name" }).fill("uniquezebra");
-  await zebraSwitcher.getByText(/uniquezebra/).first().waitFor({ timeout: 10000 });
-  const zebraTitles = await zebraSwitcher.getByRole("option").evaluateAll((items) => items.map((item) => item.getAttribute("title")));
+  let zebraTitles = [];
+  for (let attempt = 0; attempt < 50; attempt++) {
+    zebraTitles = await zebraSwitcher.getByRole("option").evaluateAll((items) => items.map((item) => item.getAttribute("title")));
+    if (zebraTitles.includes("Inbox/Zebra body.md")) break;
+    await page.waitForTimeout(200);
+  }
   assert.ok(zebraTitles.includes("Inbox/Zebra body.md"), `Ctrl+K body hits missing: ${zebraTitles}`);
   await zebraSwitcher.getByRole("combobox", { name: "File name" }).press("Escape");
   await zebraSwitcher.waitFor({ state: "detached" });
