@@ -1,6 +1,8 @@
 # UI spec
 
-The author-approved revision 3 design kit in `docs/design/README.md` governs visual design; the December 10 UI review governs behavior. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
+Design-first rule (author, December 11): define the intended interaction before adapting existing functionality. Approved design changes may reshape behavior; update this document when they do. Preserve format compatibility, local-first operation, data integrity, permissions and recovery. See [UI workflow](design/WORKFLOW.md).
+
+The author-approved revision 3 design kit in `docs/design/README.md` governs visual and interaction design; the December 10 UI review records approved behavior. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
 
 What every view and control of the UI does. The [approved design kit](design/README.md) governs visuals; this specification and the December 10 review govern behavior.
 

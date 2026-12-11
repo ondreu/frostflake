@@ -2,8 +2,12 @@
 
 Applies to every UI change, not just the December redesign. Scale the evidence to the change; a typo does not need a full screenshot matrix.
 
-1. Read the affected design contract, UI spec and review, then inspect the existing shared implementation and coverage row. Preserve core contracts, write permissions, byte preservation and working functionality. Identify scope and missing states before coding.
-2. For a new or changed visual pattern, update the relevant component/interaction example and normative design rule first. Do not copy the full prototype into production. For a bug that restores an existing contract, no design change is needed.
+## Design first
+
+The desired user experience drives the functionality, not the existing component tree. Begin with the user's goal, a clear default interaction, and the intended responsive design. The current implementation is evidence of capabilities and technical constraints, not a visual or interaction contract. Do not retain obsolete controls merely because they exist. Simplify, combine, relocate, replace or extend functionality to realize the approved experience. Changes to feature scope and consequential behavior need explicit approval; do not silently remove capabilities or claim that a mock works. Preserve local-first operation, format compatibility, byte preservation, permission boundaries, security, accessibility and recovery. Refactor core/host contracts when needed, with coordinated changes and regression tests; never bend those safety invariants to fit a mock.
+
+1. Define the intended user journey and design, including meaningful states and mobile behavior. Review existing design rules and user decisions; for a bug restoring an approved contract no new design is needed.
+2. Compare the desired design with current capabilities and document gaps, including which functions to retain, reshape, add or retire. Update the isolated interaction example and behavioral spec when the user approves a changed pattern. Treat implementation constraints as problems to solve, not reasons to copy the old interface. Coordinate changes to core/host APIs with their owners.
 3. Implement in shared UI, with responsive desktop/mobile behavior, semantic tokens, keyboard/touch support and English i18n defaults. Avoid duplicating host-specific components.
 4. Exercise a fresh copy of Snowbox or a focused fixture. Test behavior, persisted bytes where relevant, and permission/error states. Keep existing targeted regression fixtures.
 5. Capture real rendered app screenshots and relevant reference examples under matching theme, density, viewport, state and content where possible. Inspect differences, correct regressions, repeat. Reference mock content and production data need not be pixel-identical; do not use blind whole-screen pixel equality as a gate.
@@ -19,4 +23,4 @@ The complete desktop/mobile HTML and standalone reference are temporary redesign
 
 ## Authority
 
-AGENTS.md defines agent rules, plan.md owns current work and ordering, UI spec/review own behavior, the design kit owns visual contracts. COVERAGE.md is an evidence index, not a second implementation plan.
+AGENTS.md defines agent rules, plan.md owns current work and ordering, UI spec/review record approved behavior, the design kit owns visual and interaction contracts. When a new approved design changes behavior, update the affected spec/review in the same change; resolve contradictions explicitly. COVERAGE.md is an evidence index, not a second implementation plan.

@@ -2,6 +2,12 @@
 
 Use for every UI change. Mark only items actually verified; explain N/A and failures. Follow repository test/CI rules. Do not claim completion on code inspection alone.
 
+## Design-first acceptance
+- [ ] Start from the intended user journey and approved interaction, not the existing layout or APIs.
+- [ ] Explain which capabilities are retained, reshaped, added or retired; update behavior documentation for approved changes.
+- [ ] Protect data integrity, format compatibility, local-first operation, permissions and recovery throughout any refactor.
+- [ ] Distinguish approved design targets from implemented and verified functionality.
+
 ## Design consistency
 - [ ] Use shared semantic tokens; no hardcoded UI colors (except brand/user content).
 - [ ] Reuse shared components, icon registry and state rules.

@@ -20,9 +20,13 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 | graph/canvas/Mermaid/Excalidraw | Modules exist; deeper code inspection pending | Reference interactive mock, not engine verification | Canvas and Mermaid seeds; drawing fixture pending |
 | explorer, search, daily, inbox, object creation | Modules exist; deeper code inspection pending | Audit filters, empty states, template creation and vault conventions | Snowbox seeds; existing focused tests remain |
 
+## Design-first interpretation
+
+The tables describe current capabilities and gaps, not a requirement to retain the current controls or workflows. Design the target interaction first, then adapt existing functions and core/host interfaces where necessary. Preserve safety and compatibility invariants. Record intended user outcomes and approved behavior changes; do not add every legacy control to the examples merely to achieve parity.
+
 ## Additional source inspection
 
-| Source | Existing behavior to preserve / gap |
+| Source | Current capability / design opportunity |
 | --- | --- |
 | editor.tsx, rich-editor.tsx | Preview/Source, reload, save and queued writes, lost-edit dismissal and Add text. Replace visible Add text with natural caret placement, move secondary tools without losing recovery or write semantics. |
 | graph.tsx | Local/whole vault, depth and ghost nodes; preserve scope/depth and distinguish unresolved links. Force navigation and semantic edges require runtime/core verification. |
