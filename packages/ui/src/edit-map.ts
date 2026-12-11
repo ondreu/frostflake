@@ -364,8 +364,13 @@ export function matchPending<T extends UnitLike>(
     const nl = raw.indexOf("\n");
     return nl < 0 ? raw : raw.slice(0, nl);
   };
+  // The units this pending text became may start at `minByte` itself (the
+  // anchor unit's end is where the append inserted, and the new content
+  // starts there when there was no blank line to insert) or after it. A
+  // unit that merely starts at minByte is the anchor itself, so it is
+  // skipped by the text comparison below, never by position alone.
   for (const unit of units) {
-    if (unit.start < minByte || HIDDEN_KINDS.has(unit.kind)) continue;
+    if (unit.end <= minByte || HIDDEN_KINDS.has(unit.kind)) continue;
     const shown = SHOWN_TEXT_KINDS.has(unit.kind);
     const raw = decode(bytes, unit.start, unit.end);
     if (shown) {
@@ -373,7 +378,21 @@ export function matchPending<T extends UnitLike>(
       // Typed markdown ("# Title", "1. item") becomes a prefix and visible text;
       // comparing only the visible text discards the pending node after the save.
       if (built.map.text === text || raw === text) return { unit, map: built.map };
-      if (typedLines.length > 1 && firstLineOf(unit) === typedLines[0]) return { unit, map: built.map };
+      // Multi-line pending text ("- one" Enter "two") saved as a list item
+      // plus its continuation: the first unit starts the text. Require the
+      // *next* shown unit to continue it (its visible text is no longer
+      // part of the pending node, but it must follow), so an unrelated unit
+      // that merely shares the first line cannot claim the match.
+      if (typedLines.length > 1 && firstLineOf(unit) === typedLines[0]) {
+        const at = units.indexOf(unit);
+        let nextText: string | null = null;
+        for (let i = at + 1; i < units.length; i += 1) {
+          if (HIDDEN_KINDS.has(units[i].kind)) continue;
+          if (SHOWN_TEXT_KINDS.has(units[i].kind)) nextText = buildUnit(bytes, units[i]).map.text;
+          break;
+        }
+        if (nextText === null || nextText === typedLines.slice(1).join("\n")) return { unit, map: built.map };
+      }
       continue;
     }
     // A block typed into the pending paragraph ("```js" with a body, "$$" with
