@@ -328,15 +328,24 @@ fn parse_note_line(text: &str, at: usize, after: &str) -> Option<SeqLine> {
         cursor += 2;
     }
     let (first, first_span, _, mut cursor) = read_id(text, cursor)?;
-    let mut participants = vec![first];
+    let mut participants: Vec<String> = Vec::new();
     let mut last_span = first_span;
-    if position == "over" {
-        cursor = skip_ws(text, cursor);
-        if text[cursor..].starts_with(',') {
-            let (second, second_span, _, end) = read_id(text, cursor + 1)?;
-            participants.push(second);
-            last_span = second_span;
-            cursor = end;
+    if position == "over" && first.contains(',') {
+        for part in first.split(',') {
+            if !part.is_empty() {
+                participants.push(part.to_owned());
+            }
+        }
+    } else {
+        participants.push(first);
+        if position == "over" {
+            cursor = skip_ws(text, cursor);
+            if text[cursor..].starts_with(',') {
+                let (second, second_span, _, end) = read_id(text, cursor + 1)?;
+                participants.push(second);
+                last_span = second_span;
+                cursor = end;
+            }
         }
     }
     let _ = last_span;
