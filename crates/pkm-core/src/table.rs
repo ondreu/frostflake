@@ -51,6 +51,12 @@ pub(crate) struct Row {
 pub(crate) fn parse_row(source: &str, line: Range<usize>) -> Row {
     let bytes = source.as_bytes();
     let mut start = line.start;
+    // A BOM at the line's start is indent, not cell content (it sits
+    // before the leading pipe); the row rebuilders keep it because
+    // they copy `line.start..first segment start` verbatim.
+    if source[line.start..line.end].starts_with('\u{feff}') {
+        start += '\u{feff}'.len_utf8();
+    }
     while start < line.end && matches!(bytes[start], b' ' | b'\t') {
         start += 1;
     }
@@ -413,7 +419,7 @@ fn parse_table(source: &str, range: Range<usize>) -> Result<Parsed, TableError> 
 fn cell_value(source: &str, content: &Range<usize>) -> String {
     let text = &source[content.clone()];
     if let Some(body) = text.strip_suffix("%%")
-        && let Some(open) = body.rfind("%%")
+        && let Some(open) = crate::table_recalc::trailing_formula_open(body).or_else(|| body.rfind("%%"))
     {
         return shown(body[..open].trim_end_matches([' ', '\t', '\u{a0}']));
     }
@@ -426,7 +432,7 @@ fn is_formula_cell(source: &str, content: &Range<usize>) -> bool {
     let Some(body) = text.strip_suffix("%%") else {
         return false;
     };
-    let Some(open) = body.rfind("%%") else {
+    let Some(open) = crate::table_recalc::trailing_formula_open(body) else {
         return false;
     };
     body[open + 2..]

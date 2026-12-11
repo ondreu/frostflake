@@ -20,11 +20,31 @@ struct Split {
     inner: Range<usize>,
 }
 
+/// The opening `%%` of the cell's trailing comment: the last `%%`
+/// whose following text (after blanks) starts with `=`, so a `%%`
+/// inside a formula string on the way there is not mistaken for the
+/// comment's start; without a formula, the last `%%` (a plain trailing
+/// comment). None when there is no trailing comment.
+pub(crate) fn trailing_formula_open(body: &str) -> Option<usize> {
+    body.match_indices("%%")
+        .map(|(at, _)| at)
+        .filter(|&open| {
+            body[open + 2..]
+                .trim_start_matches([' ', '\t', '\u{a0}'])
+                .starts_with('=')
+        })
+        .last()
+}
+
+fn trailing_open(body: &str) -> Option<usize> {
+    trailing_formula_open(body).or_else(|| body.rfind("%%"))
+}
+
 /// The trailing comment of the cell content at `content`, if it has one.
 fn split(source: &str, content: Range<usize>) -> Option<Split> {
     let text = &source[content.clone()];
     let body = text.strip_suffix("%%")?;
-    let open = body.rfind("%%")?;
+    let open = trailing_open(body)?;
     let before = text[..open].trim_end_matches([' ', '\t', '\u{a0}']);
     Some(Split {
         value: content.start..content.start + before.len(),
