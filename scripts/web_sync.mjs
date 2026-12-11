@@ -190,9 +190,15 @@ try {
   const browserFiles = () => tab.evaluate(async () => {
     const { store } = window.pkmSpike;
     const result = {};
-    for (const { path } of await store.files()) {
-      // Sync may replace or remove a file between the listing and the read:
-      // IndexedDB then returns null, OPFS throws NotFoundError.
+    // Sync may replace or remove a file between the listing and the read:
+    // either step can then fail with NotFoundError, so missing entries
+    // are skipped rather than failing the check.
+    let listed;
+    try { listed = await store.files(); } catch (error) {
+      if (error?.name !== "NotFoundError") throw error;
+      listed = [];
+    }
+    for (const { path } of listed) {
       let bytes = null;
       try { bytes = await store.readBytes(path); } catch (error) { if (error?.name !== "NotFoundError") throw error; }
       if (bytes) result[path] = Array.from(bytes);

@@ -313,6 +313,10 @@ try {
   // 5b. The same race again, answered keep_both: the other side at the
   // path, the shown side in history, no record and no copy file left.
   const bothBase = (await readFile(join(desktop, DAILY))).toString("utf8");
+  // Reopen the note: the editor still shows the pre-resolution text.
+  await openNote(window, DAILY);
+  await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
+    + ".includes('Draft the outline today')");
   await replace(window, "Draft the outline today", "Draft the outline tonight");
   const desktopBoth = encode(bothBase.replace("Draft the outline today", "Draft the outline tonight"));
   const laptopBoth = bothBase.replace("Draft the outline today", "Draft the outline this morning");

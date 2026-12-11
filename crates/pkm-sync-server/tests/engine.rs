@@ -631,7 +631,10 @@ fn overlapping_edits_pend_instead_of_a_conflict_copy() {
     laptop.sync();
     let report = phone.sync();
     // The incoming (laptop) version is shown; the phone's edit pends.
-    assert_eq!(report.conflicts, [(DAILY.to_owned(), "same_words".to_owned())]);
+    assert_eq!(
+        report.conflicts,
+        [(DAILY.to_owned(), "same_words".to_owned())]
+    );
     assert_eq!(
         phone.replica.text(DAILY).unwrap(),
         TEXT.replace("pump", "valve")
@@ -1004,7 +1007,10 @@ fn attachments_sync_as_bytes_and_conflict_without_merging() {
     settle(&[&laptop, &phone]);
     let files = laptop.replica.snapshot();
     assert_eq!(files["Research/pump.jpg"], ours);
-    assert!(!files.keys().any(|name| name.contains("(conflict")), "{files:?}");
+    assert!(
+        !files.keys().any(|name| name.contains("(conflict")),
+        "{files:?}"
+    );
     // Resolving keep_other puts the phone's bytes at the path everywhere.
     assert!(phone.resolve_pending(
         "Research/pump.jpg",
