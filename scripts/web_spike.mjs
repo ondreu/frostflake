@@ -358,16 +358,17 @@ async function markdownStructure(page) {
 // Clicks below the last block in the preview: the caret lands in a new empty
 // paragraph at the end (the pending path), ready for typing.
 async function clickBelowLastBlock(page) {
-  // Click in the strip just below the editor's last node, inside the
-  // .preview padding: the click-to-type handler creates a pending
-  // paragraph there. The editor is centred, so the preview box bottom is
-  // far below the alert/status area and not used here.
+  // Click just below the editor's last node. The last unit's own paragraph
+  // box may be zero-height for an empty pending node, so measure the unit
+  // wrapper instead; the click creates (or focuses) the pending paragraph.
   const target = await page.evaluate(() => {
     const editor = document.querySelector(".preview .ProseMirror");
     if (!editor) return null;
-    const lastRect = editor.lastElementChild?.getBoundingClientRect();
-    if (!lastRect) return null;
-    return { x: lastRect.left + lastRect.width / 2, y: lastRect.bottom + 10 };
+    const units = [...editor.querySelectorAll(".unit")];
+    const last = units[units.length - 1] ?? editor.lastElementChild;
+    if (!last) return null;
+    const rect = last.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.bottom + 10, rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width } };
   });
   assert.ok(target, "editor is open for click-below");
   await page.mouse.click(target.x, target.y);
@@ -380,6 +381,7 @@ async function clickBelowLastBlock(page) {
       inEditor: el?.closest(".ProseMirror") !== null,
       units: document.querySelectorAll(".preview .ProseMirror .unit").length,
       pending: [...document.querySelectorAll(".preview .ProseMirror .unit")].some((n) => n.textContent === ""),
+      emptyRects: [...document.querySelectorAll(".preview .ProseMirror .unit")].filter((n) => n.textContent === "").map((n) => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; }),
       selAnchor: sel && sel.rangeCount ? String(sel.getRangeAt(0).startContainer.nodeName).slice(0, 30) : null,
       selInEditor: sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== null && sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== undefined : null,
       editorFocused: document.querySelector(".preview .ProseMirror")?.classList.contains("ProseMirror-focused") ?? null,
