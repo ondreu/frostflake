@@ -275,7 +275,7 @@ proptest! {
                     out.push_str(&s[at..]);
                     out
                 };
-                prop_assert_eq!(strip(text), strip(source), "non-link bytes changed in {path}");
+                prop_assert_eq!(strip(text), strip(source), "non-link bytes changed in {}", path);
                 // And every original resolving link resolves the same again.
                 for link in links_to(source, &["md", "csv", "canvas", "base", "excalidraw"]) {
                     if before_resolver.resolve(path, &link).is_some() {
