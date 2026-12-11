@@ -240,7 +240,6 @@ fn next_content(units: &[Block], i: usize) -> Option<usize> {
     ((i + 1)..units.len()).find(|&k| !is_blank(&units[k]))
 }
 
-/// The unit index that contains byte `at` (units tile the source).
 /// Plans a deletion of the group `first..=last` (plus one adjacent blank
 /// unit) that keeps exactly one blank line between the surviving
 /// neighbours when the note separates blocks there. Every step stays
@@ -575,14 +574,13 @@ pub fn plan_block_transform(
             if contents.len() != 1 {
                 return Err(BlockPlanError::Unsupported);
             }
-            finish(format!(
-                "{} {}{}",
-                "#".repeat(level as usize),
-                contents[0],
-                eol
-            ))
+            let mut h = "#".repeat(level as usize);
+            h.push(' ');
+            h.push_str(&contents[0]);
+            h.push_str(eol);
+            finish(h)
         }
-        BlockKindTarget::Paragraph => finish(contents.join(eol) + eol),
+        BlockKindTarget::Paragraph => finish(render_lines(&contents, "", "", eol)),
         BlockKindTarget::BulletList => finish(render_lines(&contents, "- ", "  ", eol)),
         BlockKindTarget::NumberedList => finish(render_lines(&contents, "1. ", "   ", eol)),
         BlockKindTarget::Task => finish(render_lines(&contents, "- [ ] ", "      ", eol)),
