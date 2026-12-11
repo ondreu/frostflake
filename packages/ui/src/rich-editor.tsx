@@ -1739,6 +1739,9 @@ class NoteController {
     this.entries = [];
     this.insertPendingAt(0, null);
     queueMicrotask(() => this.focusPendingCaret());
+    requestAnimationFrame(() => {
+      if (!this.editor.view.hasFocus()) this.focusPendingCaret();
+    });
   }
 
   /** Kept for tests that drive the pending path directly. */

@@ -162,6 +162,8 @@ try {
   assert.equal(await page.getByRole("group", { name: "Day" }).count(), 1, "the header has previous, Today, next");
   await page.screenshot({ path: join(outDir, "phone-daily.png") });
   // Typing saves, and the phone shows the status in the view.
+  await day.locator(".preview .ProseMirror").click();
+  await page.waitForTimeout(200);
   await page.keyboard.type("Phone note");
   await page.keyboard.press("Escape");
   await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
@@ -382,6 +384,8 @@ try {
   await importFixture(slash.page);
   await slash.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Daily/ }).click();
   const slashDay = slash.page.locator(".daily-editor");
+  await slashDay.locator(".preview .ProseMirror").click();
+  await slash.page.waitForTimeout(200);
   await slash.page.keyboard.type("/task");
   const card = slash.page.locator('[data-slash-kind="items"]');
   await card.waitFor();
