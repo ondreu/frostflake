@@ -14,12 +14,12 @@
 //! marked `#[ignore]`d long variants in `reparse_equivalence.rs` (50,000).
 
 use pkm_core::blocks::toggle_task;
-use pkm_core::canvas::{CardEdit, CanvasOp, NewNode, NodeKind, edit_card, plan_changes};
+use pkm_core::canvas::{CanvasOp, CardEdit, NewNode, NodeKind, edit_card, plan_changes};
 use pkm_core::comments::{add_comment, comments, edit_comment_text, remove_comment};
 use pkm_core::sheet;
 use pkm_core::table;
 use pkm_core::tasks::append_line;
-use pkm_core::transaction::{Patch, apply_patches, plan_transaction, Step};
+use pkm_core::transaction::{Patch, Step, apply_patches, plan_transaction};
 use pkm_core::{EditError, Note};
 use proptest::prelude::*;
 
@@ -29,8 +29,8 @@ fn unicode_text() -> impl Strategy<Value = String> {
     // Arbitrary valid UTF-8 pieces, including NUL, BOM and line breaks.
     proptest::collection::vec(
         prop::sample::select(vec![
-            "a", " ", "\\", "|", "\\|", "\\\\", "\u{0}", "\u{feff}", "\n", "\r", "\r\n",
-            "č", "😀", "word", "%%", "-", "[", "]", "\"", ",", ";", "\t", " ",
+            "a", " ", "\\", "|", "\\|", "\\\\", "\u{0}", "\u{feff}", "\n", "\r", "\r\n", "č", "😀",
+            "word", "%%", "-", "[", "]", "\"", ",", ";", "\t", " ",
         ]),
         0..12,
     )
@@ -40,8 +40,16 @@ fn unicode_text() -> impl Strategy<Value = String> {
 fn source_with_eol() -> impl Strategy<Value = String> {
     prop::collection::vec(
         prop::sample::select(vec![
-            "plain text\n", "second line\r\n", "\u{feff}bom line\n", "český řádek\r\n",
-            "emoji 😀 here\n", "a|b pipe\n", "- [ ] task\n", "%% not closed\n", "long ", "\n",
+            "plain text\n",
+            "second line\r\n",
+            "\u{feff}bom line\n",
+            "český řádek\r\n",
+            "emoji 😀 here\n",
+            "a|b pipe\n",
+            "- [ ] task\n",
+            "%% not closed\n",
+            "long ",
+            "\n",
         ]),
         0..8,
     )
@@ -392,7 +400,10 @@ proptest! {
 
 #[test]
 fn canvas_deep_nesting_is_an_error_not_a_panic() {
-    let deep = format!("{{\"nodes\":[],\"extra\":{}}}", "[".repeat(500) + &"]".repeat(500));
+    let deep = format!(
+        "{{\"nodes\":[],\"extra\":{}}}",
+        "[".repeat(500) + &"]".repeat(500)
+    );
     assert!(plan_changes(&deep, &[]).is_err());
     let deep2 = "[".repeat(10_000);
     assert!(plan_changes(&deep2, &[]).is_err());
@@ -403,7 +414,9 @@ fn very_long_lines_never_panic() {
     let long = "a".repeat(200_000);
     let source = format!("{long}\n- [ ] task\n");
     let note = Note::from_source(source.clone());
-    let edited = note.apply_edit(note.revision(), source.len() - 1..source.len() - 1, "x").unwrap();
+    let edited = note
+        .apply_edit(note.revision(), source.len() - 1..source.len() - 1, "x")
+        .unwrap();
     assert!(edited.source().starts_with(&long));
     assert!(comments(&source).is_empty());
     assert!(sheet::parse(&source).is_ok());
@@ -498,13 +511,22 @@ fn regression_table_backslash_pipe_value_is_one_cell_and_idempotent() {
     let out = apply_one(source, patch.start, patch.end, &patch.replacement);
     // Still a one-column table: column 1 stays out of range, and setting
     // the value again is a no-op (property e).
-    assert_eq!(table::set_cell(&out, 0..out.len(), 1, 1, "y"), Err(table::TableError::OutOfRange));
+    assert_eq!(
+        table::set_cell(&out, 0..out.len(), 1, 1, "y"),
+        Err(table::TableError::OutOfRange)
+    );
     assert_eq!(table::set_cell(&out, 0..out.len(), 1, 0, "a\\|b"), Ok(None));
     // A lone backslash and a backslash-pair round-trip the same way.
     for value in ["\\", "a\\", "a\\\\b", "x\\|"] {
-        let p = table::set_cell(source, 0..source.len(), 1, 0, value).unwrap().expect("change");
+        let p = table::set_cell(source, 0..source.len(), 1, 0, value)
+            .unwrap()
+            .expect("change");
         let o = apply_one(source, p.start, p.end, &p.replacement);
-        assert_eq!(table::set_cell(&o, 0..o.len(), 1, 0, value), Ok(None), "value {value:?} out {o:?}");
+        assert_eq!(
+            table::set_cell(&o, 0..o.len(), 1, 0, value),
+            Ok(None),
+            "value {value:?} out {o:?}"
+        );
     }
 }
 
