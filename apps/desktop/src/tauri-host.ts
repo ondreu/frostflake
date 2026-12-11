@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -230,6 +230,24 @@ export const tauriHost: NoteHost = {
   taskFilter: () => invoke<string>("task_filter"),
   addTask: (text, target) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
     "add_task", { request: { text, target: target ?? null } }),
+  async listComments(source) {
+    return JSON.parse(await invoke<string>("note_comments", { source })) as Comment[];
+  },
+  async planCommentAdd(source, start, end, text) {
+    const plan = JSON.parse(await invoke<string>("plan_comment_add", { source, start, end, text }));
+    if (plan?.error) throw { error: plan.error, message: plan.message };
+    return { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch;
+  },
+  async planCommentEdit(source, comment, text) {
+    const plan = JSON.parse(await invoke<string>("plan_comment_edit", { source, comment, text }));
+    if (plan?.error) throw { error: plan.error, message: plan.message };
+    return { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch;
+  },
+  async planCommentRemove(source, comment) {
+    const plan = JSON.parse(await invoke<string>("plan_comment_remove", { source, comment }));
+    if (plan?.error) throw { error: plan.error, message: plan.message };
+    return { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch;
+  },
   async planTaskEdit(source, task, edit) {
     let json: string;
     try {

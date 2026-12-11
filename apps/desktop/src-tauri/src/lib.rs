@@ -1446,6 +1446,102 @@ fn comment_edit_in_vault(
     Ok(snapshot)
 }
 
+#[cfg(test)]
+mod comment_plan_tests {
+    use super::*;
+
+    fn request(source: &str, index: usize) -> CommentRequest {
+        let comments: Vec<serde_json::Value> =
+            serde_json::from_str(&note_comments(source.to_owned())).unwrap();
+        let comment = &comments[index];
+        serde_json::from_value(comment.clone()).unwrap()
+    }
+
+    fn patch(json: &str) -> (usize, usize, String) {
+        let plan: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert!(plan.get("error").is_none(), "plan refused: {plan}");
+        (
+            plan["start_byte"].as_u64().unwrap() as usize,
+            plan["end_byte"].as_u64().unwrap() as usize,
+            plan["replacement"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    fn apply(source: &str, patch: (usize, usize, String)) -> String {
+        let (start, end, replacement) = patch;
+        format!("{}{}{}", &source[..start], replacement, &source[end..])
+    }
+
+    #[test]
+    fn planned_comment_edits_round_trip_and_keep_every_other_byte() {
+        let source = "# Note\n\nSecond and third word of this sentence.\n";
+        let start = source.find("third").unwrap();
+        let end = start + "third word".len();
+
+        let added = apply(
+            source,
+            patch(&plan_comment_add(
+                source.to_owned(),
+                start,
+                end,
+                "check this".into(),
+            )),
+        );
+        assert_eq!(
+            added,
+            source.replace("third word", "%%>%%third word%%check this%%")
+        );
+        let listed = request(&added, 0);
+        assert_eq!(listed.text, "check this");
+        assert_eq!(listed.kind, "range");
+
+        let edited = apply(
+            &added,
+            patch(&plan_comment_edit(
+                added.clone(),
+                listed.clone(),
+                "pump checked".into(),
+            )),
+        );
+        assert_eq!(edited, added.replace("%%check this%%", "%%pump checked%%"));
+        assert_eq!(request(&edited, 0).text, "pump checked");
+
+        let removed = apply(
+            &edited,
+            patch(&plan_comment_remove(
+                edited.clone(),
+                request(&edited, 0),
+            )),
+        );
+        assert_eq!(removed, source, "bytes outside the comment marker are unchanged");
+
+        // Refusals carry the core's codes, the same as MCP and the web build.
+        let bad_text: serde_json::Value =
+            serde_json::from_str(&plan_comment_add(source.to_owned(), start, end, "bad %% text".into()))
+                .unwrap();
+        assert_eq!(bad_text["error"], "comment_invalid_text");
+        let empty_range: serde_json::Value =
+            serde_json::from_str(&plan_comment_add(source.to_owned(), start, start, "x".into()))
+                .unwrap();
+        assert_eq!(empty_range["error"], "comment_invalid_range");
+        let stale_comment = CommentRequest {
+            text: "stale".into(),
+            start_byte: source.len() + 100,
+            end_byte: source.len() + 110,
+            marker_start_byte: None,
+            marker_end_byte: None,
+            anchor_start_byte: None,
+            anchor_end_byte: None,
+            kind: "word".into(),
+            block_start_byte: 0,
+            block_end_byte: source.len(),
+        };
+        let stale: serde_json::Value =
+            serde_json::from_str(&plan_comment_remove(source.to_owned(), stale_comment)).unwrap();
+        assert_eq!(stale["error"], "comment_invalid_range");
+    }
+}
+
 /// One comment as the core reports it, as the comment commands take it.
 #[derive(Clone, serde::Deserialize)]
 struct CommentRequest {
@@ -1483,6 +1579,37 @@ impl From<&CommentRequest> for pkm_core::comments::Comment {
 #[tauri::command]
 fn note_comments(source: String) -> String {
     pkm_core::comments::comments_json(&source)
+}
+
+/// Plans adding a comment on `start..end` of `source` as JSON (the same as
+/// the web build): the one byte patch, or `{"error", "message"}` with the
+/// core's codes. Planning writes nothing; the caller writes the patch with
+/// `edit_note` at the note's revision, like the other planners.
+#[tauri::command]
+fn plan_comment_add(source: String, start: usize, end: usize, text: String) -> String {
+    pkm_core::comments::comment_edit_json(
+        &pkm_core::comments::add_comment(&source, start, end, &text),
+    )
+}
+
+/// Plans replacing a comment's text as JSON; `comment` is as
+/// `note_comments` reported it. See [`plan_comment_add`].
+#[tauri::command]
+fn plan_comment_edit(source: String, comment: CommentRequest, text: String) -> String {
+    let comment = pkm_core::comments::Comment::from(&comment);
+    pkm_core::comments::comment_edit_json(
+        &pkm_core::comments::edit_comment_text(&source, &comment, &text),
+    )
+}
+
+/// Plans removing a comment (and its marker) as JSON; see
+/// [`plan_comment_add`].
+#[tauri::command]
+fn plan_comment_remove(source: String, comment: CommentRequest) -> String {
+    let comment = pkm_core::comments::Comment::from(&comment);
+    pkm_core::comments::comment_edit_json(
+        &pkm_core::comments::remove_comment(&source, &comment),
+    )
 }
 
 /// Adds a comment on `start..end` of the note at `path` and `revision`:
@@ -2204,6 +2331,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         create_object,
         note_blocks,
         note_comments,
+        plan_comment_add,
+        plan_comment_edit,
+        plan_comment_remove,
         add_comment,
         edit_comment,
         remove_comment,
