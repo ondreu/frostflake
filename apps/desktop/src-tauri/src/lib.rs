@@ -2437,6 +2437,41 @@ fn plan_transaction(
         .map_err(|error| failed(error.as_str(), error.to_string()))
 }
 
+/// Plans a block-handle operation (move, transform, duplicate, delete) as
+/// editor steps for `plan_transaction`. The request is the JSON in
+/// `pkm_core::blocks_edit::plan_block_json`; errors carry its code
+/// (for example `stale_unit`, `unsupported`).
+#[tauri::command]
+fn plan_block(
+    source: String,
+    request: serde_json::Value,
+) -> Result<Vec<pkm_core::transaction::Step>, CommandError> {
+    let json = serde_json::to_string(&request)
+        .map_err(|error| failed("invalid_request", error.to_string()))?;
+    let answer = pkm_core::blocks_edit::plan_block_json(&source, &json);
+    let value: serde_json::Value = serde_json::from_str(&answer)
+        .map_err(|error| failed("invalid_request", error.to_string()))?;
+    if let Some(code) = value.get("error").and_then(|error| error.as_str()) {
+        let known: &'static str = match code {
+            "stale_unit" => "stale_unit",
+            "read_only" => "read_only",
+            "unsupported" => "unsupported",
+            "empty_selection" => "empty_selection",
+            "invalid_level" => "invalid_level",
+            "invalid_request" => "invalid_request",
+            "outside_unit" => "outside_unit",
+            _ => "block_plan_failed",
+        };
+        return Err(failed(known, format!("block plan refused: {known}")));
+    }
+    let steps: Vec<pkm_core::transaction::Step> = value
+        .get("steps")
+        .cloned()
+        .and_then(|steps| serde_json::from_value(steps).ok())
+        .ok_or_else(|| failed("invalid_request", "block plan returned no steps"))?;
+    Ok(steps)
+}
+
 #[derive(Clone)]
 struct Arguments {
     vault: Option<PathBuf>,
@@ -2620,6 +2655,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         edit_note,
         write_config,
         plan_transaction,
+        plan_block,
         search,
         resolve_citation,
         preview_batch,

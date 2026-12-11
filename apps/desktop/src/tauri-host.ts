@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, Step, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -118,6 +118,13 @@ export const tauriHost: NoteHost = {
   async planTransaction(source, steps) {
     try {
       return await invoke<Patch[]>("plan_transaction", { source, steps });
+    } catch (error) {
+      throw { code: (error as { code?: string }).code ?? "failed" };
+    }
+  },
+  async planBlock(source, plan) {
+    try {
+      return await invoke<Step[]>("plan_block", { source, request: plan });
     } catch (error) {
       throw { code: (error as { code?: string }).code ?? "failed" };
     }

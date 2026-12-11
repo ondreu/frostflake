@@ -69,7 +69,7 @@ podman_args+=(
   -e CARGO_INCREMENTAL=0
   -e CARGO_TARGET_DIR=/repo/target
   "$image"
-  bash -c 'rm -f /tmp/.X97-lock /tmp/.X11-unix/X97; cd /repo && exec bash "$@"' _ "$@"
+  bash -c 'rm -f /tmp/.X97-lock /tmp/.X11-unix/X97; cd /repo && exec "$@"' _ "$@"
 )
 
 exec podman "${podman_args[@]}"

@@ -51,6 +51,9 @@ const noCore: Core = {
   planTransaction() {
     throw new Error("the sync worker does not edit notes");
   },
+  planBlock() {
+    throw new Error("the sync worker does not edit notes");
+  },
   newNote() {
     throw new Error("the sync worker does not create notes");
   },

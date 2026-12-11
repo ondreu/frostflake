@@ -1213,14 +1213,34 @@ pub unsafe extern "C" fn pkm_apply_patches(
 /// Plans an editor transaction: the request is the JSON
 /// `{"steps": [...]}` and the answer `{"patches": [...]}` or
 /// `{"error": code}` ([`pkm_core::transaction::plan_transaction_json`]).
+fn utf8_pair<'a>(source: &'a [u8], request: &'a [u8]) -> Option<(&'a str, &'a str)> {
+    match (std::str::from_utf8(source), std::str::from_utf8(request)) {
+        (Ok(source), Ok(request)) => Some((source, request)),
+        _ => None,
+    }
+}
+
 pub fn plan_transaction(source: &[u8], request: &[u8]) -> (i32, String) {
-    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
-    else {
+    let Some((source, request)) = utf8_pair(source, request) else {
         return (status::INVALID_UTF8, String::new());
     };
     (
         status::OK,
         pkm_core::transaction::plan_transaction_json(source, request),
+    )
+}
+
+/// Plans a block-handle operation (move, transform, duplicate, delete) as
+/// `Step[]` for `plan_transaction`: the request is the JSON in
+/// [`pkm_core::blocks_edit::plan_block_json`] and the answer
+/// `{"steps": [...]}` or `{"error": code}`.
+pub fn plan_block(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Some((source, request)) = utf8_pair(source, request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    (
+        status::OK,
+        pkm_core::blocks_edit::plan_block_json(source, request),
     )
 }
 
@@ -1239,6 +1259,29 @@ pub unsafe extern "C" fn pkm_plan_transaction(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         plan_transaction(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a block-handle operation (see [`plan_block`]). The result is the
+/// answer JSON.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_block(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        plan_block(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )
