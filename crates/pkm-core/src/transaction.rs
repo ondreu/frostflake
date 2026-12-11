@@ -341,6 +341,17 @@ pub fn apply_patches(source: &str, patches: &[Patch]) -> Result<String, PatchErr
 /// `{"steps": [{"unitHash", "startUtf16", "endUtf16", "text"}]}`, the
 /// answer `{"patches": [{"startByte", "endByte", "replacement"}]}` or
 /// `{"error": code}`.
+/// Serializes `steps` as `{"steps": [...]}` — the answer shape of
+/// [`plan_transaction_json`] and of the block planners.
+pub(crate) fn steps_json(steps: &[Step]) -> String {
+    #[derive(Serialize)]
+    struct Answer<'a> {
+        steps: &'a [Step],
+    }
+    serde_json::to_string(&Answer { steps })
+        .unwrap_or_else(|_| "{\"error\":\"invalid_request\"}".to_owned())
+}
+
 pub fn plan_transaction_json(source: &str, request: &str) -> String {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]

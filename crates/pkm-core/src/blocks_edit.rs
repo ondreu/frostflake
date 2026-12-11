@@ -693,14 +693,7 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
         Op::Transform { unit, kind } => plan_block_transform(source, unit, *kind),
     };
     match result {
-        Ok(steps) => {
-            #[derive(Serialize)]
-            struct Answer<'a> {
-                steps: &'a [Step],
-            }
-            serde_json::to_string(&Answer { steps: &steps })
-                .unwrap_or_else(|_| INVALID_JSON.to_owned())
-        }
+        Ok(steps) => crate::transaction::steps_json(&steps),
         Err(error) => format!("{{\"error\":\"{}\"}}", error.as_str()),
     }
 }
