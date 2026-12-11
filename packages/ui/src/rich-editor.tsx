@@ -1625,19 +1625,42 @@ class NoteController {
       if (index >= 0) {
         const pos = offsetOf(this.editor.state.doc, index) + 1;
         this.editor.view.dispatch(this.editor.state.tr.setSelection(TextSelection.create(this.editor.state.doc, pos)));
-        this.editor.view.focus();
+        this.focusEditorDom();
         return true;
       }
       return false;
     }
     const last = this.entries[this.entries.length - 1];
     this.insertPendingAt(this.entries.length, last?.unit ?? last?.after ?? null);
-    this.editor.view.focus();
+    this.focusEditorDom();
     return true;
   }
 
-  /** Clicks below the last block (React pointerdown on the preview shell). */
+  /**
+   * Focuses the editor content DOM. A synchronous view.focus() right after
+   * inserting the pending node can be undone by ProseMirror's own click
+   * bookkeeping, so when the DOM is not focused yet, focus it now and again
+   * on the next frame.
+   */
+  private focusEditorDom(): void {
+    const dom = this.editor.view.dom;
+    if (document.activeElement === dom) return;
+    dom.focus();
+    if (document.activeElement !== dom) {
+      requestAnimationFrame(() => { if (document.activeElement !== dom) dom.focus(); });
+    }
+  }
+
+  /**
+   * Clicks below the last block (React pointerdown on the preview shell).
+   * Clicks inside the editor belong to ProseMirror; clicks on buttons,
+   * links or task boxes keep their own behaviour.
+   */
   clickBelow(event: { clientY: number; target: EventTarget | null }): void {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest(".ProseMirror")) return;
+    if (target.closest("button, a, input, [role=button], .banner")) return;
     const last = this.editor.view.dom.lastElementChild;
     if (!last) return;
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
