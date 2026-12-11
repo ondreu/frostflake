@@ -212,13 +212,15 @@ fn run() -> Result<(), String> {
             // "removed" line (B3 decision 1).
             let removed = state.device.remove_stolen(device).map_err(|error| {
                 match error {
-                    MembershipError::NotAMember(_) => format!(
+                    MembershipError::NotAMember(_) => {
                         "refused: this device is not a member, so its removal would not count"
-                    ),
-                    MembershipError::WouldRemoveSelf(_) => format!(
+                            .to_string()
+                    }
+                    MembershipError::WouldRemoveSelf(_) => {
                         "refused: the removal cascade includes this device; \
                          remove from another device, or use the recovery kit"
-                    ),
+                            .to_string()
+                    }
                 }
             })?;
             state.flush().map_err(|error| error.to_string())?;
