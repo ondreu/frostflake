@@ -166,9 +166,9 @@ fn flowchart_model_reads_shapes_and_arrow_kinds() {
     for arrow in ["---", "-->", "===", "==>", "-.->", "-.-", "--x", "--o", "x--x", "o--o", "<-->", "~~~"] {
         assert!(arrows.contains(&arrow), "missing arrow {arrow} in {arrows:?}");
     }
-    let loose = edges(CORPUS[3]).into_iter().find(|e| e["to"] == "N").unwrap();
+    let loose = bound.iter().find(|e| e["to"] == "N").expect("loose edge");
     assert_eq!(loose["label"], "loose text");
-    let thick = edges(CORPUS[3]).into_iter().find(|e| e["from"] == "A2").unwrap();
+    let thick = bound.iter().find(|e| e["from"] == "A2").expect("thick edge");
     assert_eq!(thick["label"], "thick label");
 }
 
