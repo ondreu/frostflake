@@ -294,6 +294,13 @@ function walk(b: Builder, nodes: Inline[], marks: MarkSpec[]): void {
       case "text":
         addText(b, node, marks);
         break;
+      // A %%…%% comment (the %%>%% range marker included) is hidden in
+      // reading mode: it contributes no character and no atom to the
+      // editor, so its bytes cannot be typed over, deleted, or copied out.
+      // The bytes stay in the note; edits elsewhere map past them by the
+      // surrounding characters' byte ranges.
+      case "comment":
+        break;
       case "code": {
         const index = open(b, node);
         addText(b, node, [...marks, { type: "code" }]);

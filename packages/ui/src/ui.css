@@ -494,7 +494,6 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
   font: var(--body-size, 16px)/1.72 var(--font); color: var(--ink); min-height: 0;
 }
 .unit.editing.raw textarea { font: 13px/1.55 var(--mono); }
-.u-comment { color: var(--faint); font-size: .85em; }
 .u-field { display: inline-block; padding: 0 7px; border-radius: 6px; background: var(--panel-2); color: var(--muted); font-size: .8em; line-height: 1.7; }
 .u-field b { font-weight: 550; color: var(--faint); }
 .unit.editing .hint { margin: 2px 0 0; font-size: 11px; color: var(--faint); }

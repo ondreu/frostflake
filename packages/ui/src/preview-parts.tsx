@@ -416,11 +416,14 @@ function CodeBlock({ code, info }: { code: string; info: string }): ReactNode {
   );
 }
 
-/** One inline atom (wikilink, embed, image, tag, field, comment, br) exactly as InlineView renders it. */
+/** One inline atom (wikilink, embed, image, tag, field, br) exactly as InlineView renders it. */
 export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext }): ReactNode {
   switch (node.t) {
     case "br": return <br />;
-    case "comment": return <span className="u-comment" title="Comment">%% {node.text} %%</span>;
+    // A %%…%% comment (the %%>%% range marker included) is hidden in
+    // reading mode: it renders nothing, so neither its text nor its
+    // markers reach the reader. The note bytes are untouched.
+    case "comment": return null;
     case "field": {
       const date = ctx.settings.relativeDates ? dateLink(node.value) : null;
       return (

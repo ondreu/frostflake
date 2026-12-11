@@ -434,7 +434,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   );
 }
 
-/** Read-only inline atom: a wikilink, embed, image, tag, field, comment, or break, or text that could not be aligned. */
+/** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
 function InlineAtomNode({ node }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
   const inline = node.attrs.node as Inline;
