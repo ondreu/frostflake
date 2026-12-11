@@ -107,15 +107,39 @@ pub(crate) fn parse_row(source: &str, line: Range<usize>) -> Row {
     }
 }
 
-/// A cell's text as shown: `\|` is a pipe.
+/// A cell's text as shown: an escaped backslash is one backslash and an
+/// escaped pipe is a pipe. A backslash before anything else stays, as
+/// written.
 pub(crate) fn shown(raw: &str) -> String {
-    raw.replace("\\|", "|")
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some(next @ ('\\' | '|')) => out.push(next),
+                Some(next) => {
+                    out.push('\\');
+                    out.push(next);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
-/// A value as cell text: pipes escaped, line breaks as spaces, outer spaces
-/// dropped.
+/// A value as cell text: backslashes and pipes escaped, line breaks as
+/// spaces, outer spaces dropped. Backslashes go first, so a value holding
+/// `\|` writes `\\\|` (an escaped backslash, then an escaped pipe) and
+/// re-reads as one cell holding the same value.
 pub(crate) fn escaped(value: &str) -> String {
-    value.replace(['\r', '\n'], " ").trim().replace('|', "\\|")
+    value
+        .replace(['\r', '\n'], " ")
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('|', "\\|")
 }
 
 /// The lines of `range` in `source`, without line endings.
