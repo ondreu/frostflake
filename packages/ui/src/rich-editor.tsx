@@ -499,9 +499,7 @@ class NoteController {
           keyup: () => { this.rejectedNotice = false; return false; },
           click: (_view, event) => {
             // Click below the last block: caret in a new empty paragraph at
-            // the end (pending, saved when typed), per COMPONENTS.md. ProseMirror
-            // places the caret in the last node for a click in its own box; a
-            // click in the preview's empty area below every node is ours.
+            // the end (pending, saved when typed), per COMPONENTS.md.
             if (this.clickBelowLast(event)) return true;
             // #14: a web link opens outside the app; other schemes are refused.
             if (!(event.target instanceof Element)) return false;
@@ -1423,19 +1421,54 @@ class NoteController {
     this.env.changed();
   }
 
-  /** A click below the last block: caret in a new empty paragraph at the end. */
+  /**
+   * A click below the last block: caret in a new empty paragraph at the end.
+   * ProseMirror's own click handling runs first and places the caret in the
+   * last node for clicks inside the editor box; this catches clicks in the
+   * preview area below every node (the .preview padding and the strip under
+   * the editor), where handleClick does not fire at all.
+   */
   private clickBelowLast(event: MouseEvent): boolean {
     if (!this.env.canWrite || this.hasPending()) return false;
     const view = this.editor.view;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return false;
+    // A click on a node inside the editor is ProseMirror's.
+    if (target.closest(".ProseMirror")) return false;
+    // Only clicks in the preview region below the editor's last node count.
     const last = view.dom.lastElementChild;
-    if (!last || !(event.target instanceof Element)) return false;
-    // Inside the last node's own box ProseMirror already placed the caret.
-    const rect = last.getBoundingClientRect();
-    if (event.clientY <= rect.bottom + 2) return false;
-    const lastEntry = this.entries[this.entries.length - 1];
-    this.insertPendingAt(this.entries.length, lastEntry?.unit ?? lastEntry?.after ?? null);
-    view.focus();
+    if (!last) return false;
+    if (event.clientY <= last.getBoundingClientRect().bottom + 2) return false;
+    return this.placeCaretAtEnd();
+  }
+
+  /** Caret in a new empty paragraph at the end (pending, saved when typed). */
+  private placeCaretAtEnd(): boolean {
+    if (this.hasPending()) {
+      const index = this.entries.findIndex((entry) => entry.kind === "pending");
+      if (index >= 0) {
+        const pos = offsetOf(this.editor.state.doc, index) + 1;
+        this.editor.view.dispatch(this.editor.state.tr.setSelection(TextSelection.create(this.editor.state.doc, pos)));
+        this.editor.view.focus();
+        return true;
+      }
+      return false;
+    }
+    const last = this.entries[this.entries.length - 1];
+    this.insertPendingAt(this.entries.length, last?.unit ?? last?.after ?? null);
+    this.editor.view.focus();
     return true;
+  }
+
+  /** Clicks below the last block (React pointerdown on the preview shell). */
+  clickBelow(event: { clientY: number; target: EventTarget | null }): void {
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest(".ProseMirror")) return;
+    const view = this.editor.view;
+    const last = view.dom.lastElementChild;
+    if (!last) return;
+    if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
+    this.placeCaretAtEnd();
   }
 
   /** An empty document is one empty paragraph with the caret in it. */
@@ -1933,7 +1966,9 @@ export default function RichEditor(props: PreviewProps) {
         </div>
       )}
       <ViewContext.Provider value={view}>
-        <EditorContent editor={controller.editor} />
+        <div onPointerDown={(event) => controller.clickBelow(event)}>
+          <EditorContent editor={controller.editor} />
+        </div>
       </ViewContext.Provider>
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
