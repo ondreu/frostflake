@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Shrunk mesh churn repro for B1 (docs/bugs/2026-12-11-sync.md).
 
-Three `pkm-mesh run` devices on loopback, synthetic vaults. Random ops
+Evidence tooling, loopback only: synthetic vaults, no network beyond
+127.0.0.1. Three `pkm-mesh run` devices on loopback. Random ops
 (create / append / same-line / rename / delete / case rename, optional
-attachments), kill -9 + restart of a random device. Then a quiet settle:
-no edits, processes keep running; measure whether/when the three vault
-trees converge byte-for-byte, then probe with one-shot serve/sync rounds.
+1..--attach-mb MiB attachments), kill -9 + restart of a random device.
+Then a quiet settle: no edits (dead processes are relaunched); measure
+whether/when the three vault trees converge byte-for-byte, then probe
+with one-shot serve/sync rounds. Prints a divergence census per device.
 
-Usage: mesh_churn.py BIN WORKDIR [--seconds N] [--settle S]
-       [--attach] [--seed N] [--interval N]
+Run: python3 scripts/stress/mesh_churn.py PATH_TO_pkm-mesh WORKDIR \
+    --seconds 300 --settle 120 --seed 42 --attach --attach-mb 20 \
+    --npaths 60 --interval 2
 """
 import argparse, hashlib, os, random, shutil, signal, socket, subprocess, sys, time
 
