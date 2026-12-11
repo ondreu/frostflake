@@ -653,26 +653,6 @@ fn render_fence(contents: &[String], eol: &str) -> String {
 /// - duplicate: `{"op":"duplicate","units":[BlockId...]}`
 /// - delete: `{"op":"delete","units":[BlockId...]}`
 /// - transform: `{"op":"transform","unit":BlockId,"kind":BlockKindTarget}`
-fn error_json(error: BlockPlanError) -> String {
-    format!("{{\"error\":\"{}\"}}", error.as_str())
-}
-
-fn push_json_string(out: &mut String, value: &str) {
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 const INVALID_JSON: &str = "{\"error\":\"invalid_request\"}";
 
 pub fn plan_block_json(source: &str, request: &str) -> String {
@@ -719,7 +699,12 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
             serde_json::to_string(&Answer { steps: &steps })
                 .unwrap_or_else(|_| INVALID_JSON.to_owned())
         }
-        Err(error) => format!("{{\"error\":\"{}\"}}", error.as_str()),
+        Err(error) => {
+            let mut s = String::from("{\"error\":\"");
+            s.push_str(error.as_str());
+            s.push_str("\"}");
+            s
+        }
     }
 }
 
