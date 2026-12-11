@@ -986,12 +986,12 @@ mod tests {
         );
         assert_eq!(
             apply_edit(table, &ins_row(1, &["only"])).unwrap(),
-            table.replace("| 1 | 2 |\r\n", "| only |  |\r\n| 1 | 2 |\r\n")
+            table.replace("| 1 | 2 |\r\n", "| only | |\r\n| 1 | 2 |\r\n")
         );
         // Appending, values escaped, and a missing trailing cell empty.
         assert_eq!(
             apply_edit(table, &ins_row(3, &["a|b"])).unwrap(),
-            table.replace("| 3 | 4 |\r\n", "| 3 | 4 |\r\n| a\\|b |  |\r\n")
+            table.replace("| 3 | 4 |\r\n", "| 3 | 4 |\r\n| a\\|b | |\r\n")
         );
         assert_eq!(
             apply_edit(table, &TableEdit::DeleteRow { row: 1 }).unwrap(),
@@ -1055,7 +1055,7 @@ mod tests {
                 },
             )
             .unwrap(),
-            "| A | New | B | C |\n|:--|---|--:|:-:|\n| 1 | a | 2 | 3 |\n| 4 | b | 5 | 6 |\n| 7 |   | 8 | 9 |\n"
+            "| A | New | B | C |\n|:--|:--|--:|:-:|\n| 1 | a | 2 | 3 |\n| 4 | b | 5 | 6 |\n| 7 | | 8 | 9 |\n"
         );
         assert_eq!(
             apply_edit(table, &TableEdit::DeleteColumn { column: 0 }).unwrap(),
@@ -1076,7 +1076,7 @@ mod tests {
                 },
             )
             .unwrap(),
-            "| A | B | C |  |\n|:--|--:|:-:|:-:|\n| 1 | 2 | 3 |  |\n| 4 | 5 | 6 |  |\n| 7 | 8 | 9 |  |\n"
+            "| A | B | C | |\n|:--|--:|:-:|:-:|\n| 1 | 2 | 3 | |\n| 4 | 5 | 6 | |\n| 7 | 8 | 9 | |\n"
         );
         let one = "| A |\n|---|\n| 1 |\n";
         assert_eq!(
