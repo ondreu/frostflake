@@ -2499,12 +2499,12 @@ async function createImport(kind, url) {
       "---\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
     // importAttachment: exact bytes, unique second name.
     const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
-    const imp1 = await host(async (bytes) =>
-      window.pkmSpike.host.importAttachment({ bytes: new Uint8Array(bytes), name: "pixel.png" }), png);
+    const importBytes = (bytes, name) => page.evaluate(async ([raw, fileName]) =>
+      window.pkmSpike.host.importAttachment({ bytes: new Uint8Array(raw), name: fileName }), [bytes, name]);
+    const imp1 = await importBytes(png, "pixel.png");
     assert.equal(imp1.path, "Attachments/pixel.png");
     assert.equal(imp1.embed, "![[Attachments/pixel.png]]");
-    const imp2 = await host(async (bytes) =>
-      window.pkmSpike.host.importAttachment({ bytes: new Uint8Array(bytes), name: "pixel.png" }), png);
+    const imp2 = await importBytes(png, "pixel.png");
     assert.equal(imp2.path, "Attachments/pixel 1.png");
     assert.ok((await exportBytes(page))["Attachments/pixel.png"].equals(Buffer.from(png)), "imported bytes exact");
 
