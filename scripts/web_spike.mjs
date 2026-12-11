@@ -405,6 +405,7 @@ async function clickBelowLastBlock(page) {
 // the node, and the reload after Escape lost the typed text for good.
 const PENDING_LOSS = "Data/Pending structure.md";
 async function pendingStructureLoss(page) {
+  page.on("console", (msg) => { if (msg.text().startsWith("SAVE")) console.log("BROWSER", msg.text()); });
   const cases = [
     { name: "bullet-list",
       type: ["- typed item one", "Enter", "typed item two"],
