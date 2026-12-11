@@ -10,7 +10,13 @@ fn mermaid_model_and_edit_follow_the_host_request() {
     assert_eq!(code, status::OK);
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(value["fences"][0]["kind"], "flowchart");
-    assert_eq!(value["fences"][0]["model"]["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        value["fences"][0]["model"]["nodes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 
     let request = br#"{"index":0,"operations":[{"op":"relabel_node","id":"A","label":"Uno"}]}"#;
     let (code, json) = mermaid_edit(NOTE.as_bytes(), request);

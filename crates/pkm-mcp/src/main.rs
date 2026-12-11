@@ -1985,9 +1985,11 @@ impl Server {
         Parameters(input): Parameters<ReadMermaid>,
     ) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || read_mermaid_value(&vault, &input.path, input.index))
-            .await
-            .map_err(|_| ErrorData::internal_error("Mermaid read task failed", None))?;
+        let result = tokio::task::spawn_blocking(move || {
+            read_mermaid_value(&vault, &input.path, input.index)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Mermaid read task failed", None))?;
         mermaid_tool_result(result)
     }
 
@@ -2009,10 +2011,23 @@ impl Server {
                 "message": "Start the server with --allow-write to write.",
             })));
         }
-        let EditMermaid { path, expected_revision, index, operations, reason } = input;
+        let EditMermaid {
+            path,
+            expected_revision,
+            index,
+            operations,
+            reason,
+        } = input;
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            edit_mermaid_value(&vault, &path, &expected_revision, index.unwrap_or(0), &operations.value, reason.as_deref())
+            edit_mermaid_value(
+                &vault,
+                &path,
+                &expected_revision,
+                index.unwrap_or(0),
+                &operations.value,
+                reason.as_deref(),
+            )
         })
         .await
         .map_err(|_| ErrorData::internal_error("Mermaid edit task failed", None))?;
@@ -3359,7 +3374,9 @@ fn edit_patches(edit: &EditNote) -> Result<Vec<pkm_core::transaction::Patch>, St
     }
 }
 
-fn mermaid_tool_result(result: Result<serde_json::Value, MermaidFailure>) -> Result<CallToolResult, ErrorData> {
+fn mermaid_tool_result(
+    result: Result<serde_json::Value, MermaidFailure>,
+) -> Result<CallToolResult, ErrorData> {
     match result {
         Ok(value) => Ok(CallToolResult::structured(value)),
         Err(MermaidFailure::Error(value)) => Ok(CallToolResult::structured_error(value)),
@@ -3456,11 +3473,13 @@ fn edit_mermaid_value(
         .map_err(MermaidFailure::from)?;
     let patch_json: Vec<serde_json::Value> = shifted
         .iter()
-        .map(|patch| json!({
-            "start_byte": patch.start_byte,
-            "end_byte": patch.end_byte,
-            "replacement": patch.replacement,
-        }))
+        .map(|patch| {
+            json!({
+                "start_byte": patch.start_byte,
+                "end_byte": patch.end_byte,
+                "replacement": patch.replacement,
+            })
+        })
         .collect();
     let mut value = json!({
         "path": path,
@@ -5739,7 +5758,10 @@ mod tests {
     }
 
     fn mermaid_read_req(path: &str, index: Option<usize>) -> Parameters<ReadMermaid> {
-        Parameters(ReadMermaid { path: path.to_owned(), index })
+        Parameters(ReadMermaid {
+            path: path.to_owned(),
+            index,
+        })
     }
 
     const MERMAID_NOTE: &str = "# Doc\n\n```mermaid\nflowchart TD\n    A[One] --> B[Two]\n```\n\n```mermaid\nsequenceDiagram\n    A->>B: hi\n```\n";
@@ -5749,7 +5771,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs_write(&root.path().join("Note.md"), MERMAID_NOTE);
         let server = server(root.path(), true);
-        let read = server.read_mermaid(mermaid_read_req("Note.md", Some(0))).await.unwrap();
+        let read = server
+            .read_mermaid(mermaid_read_req("Note.md", Some(0)))
+            .await
+            .unwrap();
         assert_ne!(read.is_error, Some(true), "{read:?}");
         let read = read.structured_content.unwrap();
         assert_eq!(read["kind"], "flowchart");
@@ -5770,7 +5795,10 @@ mod tests {
         assert_eq!(edited["changed"], true);
         let after = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
         assert!(after.contains("A[Uno]"), "{after}");
-        assert!(after.contains("sequenceDiagram\n    A->>B: hi"), "second fence changed:\n{after}");
+        assert!(
+            after.contains("sequenceDiagram\n    A->>B: hi"),
+            "second fence changed:\n{after}"
+        );
 
         let stale = server
             .edit_mermaid(mermaid_edit_req(json!({
@@ -5792,11 +5820,20 @@ mod tests {
         let readonly = server(root.path(), false);
         assert!(!readonly.tool_router.has_route("edit_mermaid"));
         assert!(readonly.tool_router.has_route("read_mermaid"));
-        let read = readonly.read_mermaid(mermaid_read_req("Note.md", Some(1))).await.unwrap();
+        let read = readonly
+            .read_mermaid(mermaid_read_req("Note.md", Some(1)))
+            .await
+            .unwrap();
         assert_eq!(read.structured_content.unwrap()["kind"], "sequence");
-        let missing = readonly.read_mermaid(mermaid_read_req("Note.md", Some(9))).await.unwrap();
+        let missing = readonly
+            .read_mermaid(mermaid_read_req("Note.md", Some(9)))
+            .await
+            .unwrap();
         assert_eq!(missing.is_error, Some(true));
-        assert_eq!(missing.structured_content.unwrap()["error"], "diagram_not_found");
+        assert_eq!(
+            missing.structured_content.unwrap()["error"],
+            "diagram_not_found"
+        );
     }
 
     fn drawing_read(path: &str) -> Parameters<ReadDrawing> {

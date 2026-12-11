@@ -25,7 +25,6 @@ mod batch;
 #[cfg(any(windows, test))]
 mod busy;
 mod canvases;
-mod mermaids;
 mod check;
 mod comments;
 mod conflicts;
@@ -36,6 +35,7 @@ mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
 mod listing;
+mod mermaids;
 mod moves;
 mod note_info;
 mod objects;
@@ -72,13 +72,13 @@ pub use batch::{
     PreviewOutcome, batch_fingerprint,
 };
 pub use canvases::{CardReceipt, is_canvas_path};
-pub use mermaids::MermaidReceipt;
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use durable::SYNC_POINTS;
 pub use link_update::{LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
+pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
 pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};

@@ -238,7 +238,11 @@ impl<'a> Working<'a> {
         let original = Box::leak(Box::new(Diagram::parse(body)));
         let ending = original.line_ending();
         Self {
-            lines: original.lines.iter().map(|line| line.text.clone()).collect(),
+            lines: original
+                .lines
+                .iter()
+                .map(|line| line.text.clone())
+                .collect(),
             endings: original.lines.iter().map(|line| line.ending).collect(),
             origin: (0..original.lines.len()).map(Some).collect(),
             ending,
@@ -247,8 +251,18 @@ impl<'a> Working<'a> {
     }
 
     fn finish(&self) -> Result<Vec<Patch>, EditError> {
-        if self.lines == self.original.lines.iter().map(|line| line.text.clone()).collect::<Vec<_>>()
-            && self.origin.iter().enumerate().all(|(index, origin)| *origin == Some(index))
+        if self.lines
+            == self
+                .original
+                .lines
+                .iter()
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>()
+            && self
+                .origin
+                .iter()
+                .enumerate()
+                .all(|(index, origin)| *origin == Some(index))
         {
             return Ok(Vec::new());
         }
@@ -273,7 +287,9 @@ impl<'a> Working<'a> {
             // k consumed. Scan forward for the smallest such k.
             let mut found: Option<(usize, usize)> = None;
             'scan: for (wj, wline) in self.lines.iter().enumerate().skip(wi) {
-                let Some(worigin) = self.origin[wj] else { continue };
+                let Some(worigin) = self.origin[wj] else {
+                    continue;
+                };
                 if worigin < oi {
                     continue;
                 }
@@ -368,7 +384,9 @@ impl<'a> Working<'a> {
     fn header_index(&self) -> Option<usize> {
         self.lines.iter().position(|line| {
             let trimmed = line.trim();
-            trimmed.starts_with("flowchart") || trimmed.starts_with("graph") || trimmed == "sequenceDiagram"
+            trimmed.starts_with("flowchart")
+                || trimmed.starts_with("graph")
+                || trimmed == "sequenceDiagram"
         })
     }
 
@@ -412,7 +430,14 @@ impl<'a> Working<'a> {
                 }
                 Item::FlowNode(_) => {
                     if let FlowLine::Node(occ) = flow::parse_flow_line(&diagram.lines[index].text) {
-                        register(&mut nodes, &mut by_id, occ.clone(), index, stack.last().cloned(), &diagram);
+                        register(
+                            &mut nodes,
+                            &mut by_id,
+                            occ.clone(),
+                            index,
+                            stack.last().cloned(),
+                            &diagram,
+                        );
                     }
                 }
                 Item::FlowEdge(_) => {
@@ -420,19 +445,36 @@ impl<'a> Working<'a> {
                         flow::parse_flow_line(&diagram.lines[index].text)
                     {
                         for occ in &occs {
-                            register(&mut nodes, &mut by_id, occ.clone(), index, stack.last().cloned(), &diagram);
+                            register(
+                                &mut nodes,
+                                &mut by_id,
+                                occ.clone(),
+                                index,
+                                stack.last().cloned(),
+                                &diagram,
+                            );
                         }
                     }
                 }
                 _ => {}
             }
         }
-        FlowNodes { nodes, by_id, subgraphs, stack }
+        FlowNodes {
+            nodes,
+            by_id,
+            subgraphs,
+            stack,
+        }
     }
 
     fn apply_flow(&mut self, operation: &Operation) -> Result<(), EditError> {
         match operation {
-            Operation::AddNode { id, label, shape, subgraph } => {
+            Operation::AddNode {
+                id,
+                label,
+                shape,
+                subgraph,
+            } => {
                 let shape = shape.as_deref().unwrap_or("rect");
                 let form = flow::NodeForm::from_shape(shape)
                     .ok_or_else(|| EditError::invalid_value(&format!("unknown shape {shape:?}")))?;
@@ -440,7 +482,10 @@ impl<'a> Working<'a> {
                 let id = match id {
                     Some(id) => {
                         if view.by_id.contains_key(id) {
-                            return Err(EditError::new("duplicate_id", format!("a node {id:?} already exists")));
+                            return Err(EditError::new(
+                                "duplicate_id",
+                                format!("a node {id:?} already exists"),
+                            ));
                         }
                         id.clone()
                     }
@@ -448,7 +493,10 @@ impl<'a> Working<'a> {
                 };
                 if let Some(sg) = subgraph {
                     if !view.subgraphs.iter().any(|known| known == sg) {
-                        return Err(EditError::new("subgraph_not_found", format!("no subgraph {sg:?}")));
+                        return Err(EditError::new(
+                            "subgraph_not_found",
+                            format!("no subgraph {sg:?}"),
+                        ));
                     }
                 }
                 let text = flow::render_node(&id, label, form, shape);
@@ -461,7 +509,10 @@ impl<'a> Working<'a> {
                     return Err(EditError::new("node_not_found", format!("no node {id:?}")));
                 }
                 if view.by_id.contains_key(new_id) {
-                    return Err(EditError::new("duplicate_id", format!("a node {new_id:?} already exists")));
+                    return Err(EditError::new(
+                        "duplicate_id",
+                        format!("a node {new_id:?} already exists"),
+                    ));
                 }
                 self.rewrite_node_ids(id, new_id);
                 Ok(())
@@ -502,10 +553,17 @@ impl<'a> Working<'a> {
                 self.delete_flow_node(id);
                 Ok(())
             }
-            Operation::AddEdge { from, to, label, arrow } => {
+            Operation::AddEdge {
+                from,
+                to,
+                label,
+                arrow,
+            } => {
                 let arrow = arrow.as_deref().unwrap_or("-->");
                 if !is_flow_arrow(arrow) {
-                    return Err(EditError::invalid_value(&format!("unknown arrow {arrow:?}")));
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown arrow {arrow:?}"
+                    )));
                 }
                 let view = self.flow_nodes();
                 // Endpoints that do not exist become bare nodes on the line.
@@ -525,26 +583,42 @@ impl<'a> Working<'a> {
                 self.insert_line(at + 1, line);
                 Ok(())
             }
-            Operation::RelabelEdge { from, to, index, label } => {
-                let (line_index, segment) = self.find_edge(from.as_deref(), to.as_deref(), *index)?;
+            Operation::RelabelEdge {
+                from,
+                to,
+                index,
+                label,
+            } => {
+                let (line_index, segment) =
+                    self.find_edge(from.as_deref(), to.as_deref(), *index)?;
                 let text = self.lines[line_index].clone();
                 let new_text = relabel_edge_line(&text, segment, label.as_deref());
                 self.lines[line_index] = new_text;
                 Ok(())
             }
-            Operation::RetypeEdge { from, to, index, arrow } => {
+            Operation::RetypeEdge {
+                from,
+                to,
+                index,
+                arrow,
+            } => {
                 if !is_flow_arrow(arrow) {
-                    return Err(EditError::invalid_value(&format!("unknown arrow {arrow:?}")));
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown arrow {arrow:?}"
+                    )));
                 }
-                let (line_index, segment) = self.find_edge(from.as_deref(), to.as_deref(), *index)?;
+                let (line_index, segment) =
+                    self.find_edge(from.as_deref(), to.as_deref(), *index)?;
                 let text = self.lines[line_index].clone();
                 let (label_text, label_form) = (segment_label(&text, &segment), segment.label_form);
-                let new_text = retype_edge_line(&text, segment, arrow, label_text.as_deref(), label_form);
+                let new_text =
+                    retype_edge_line(&text, segment, arrow, label_text.as_deref(), label_form);
                 self.lines[line_index] = new_text;
                 Ok(())
             }
             Operation::DeleteEdge { from, to, index } => {
-                let (line_index, segment) = self.find_edge(from.as_deref(), to.as_deref(), *index)?;
+                let (line_index, segment) =
+                    self.find_edge(from.as_deref(), to.as_deref(), *index)?;
                 let text = self.lines[line_index].clone();
                 let new_text = delete_edge_segment(&text, segment);
                 if new_text.trim().is_empty() {
@@ -554,9 +628,14 @@ impl<'a> Working<'a> {
                 }
                 Ok(())
             }
-            Operation::SetDirection { direction, subgraph } => {
+            Operation::SetDirection {
+                direction,
+                subgraph,
+            } => {
                 if !flow::is_direction(direction) {
-                    return Err(EditError::invalid_value(&format!("unknown direction {direction:?}")));
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown direction {direction:?}"
+                    )));
                 }
                 match subgraph {
                     None => {
@@ -573,7 +652,10 @@ impl<'a> Working<'a> {
                             }
                             None => {
                                 let indent = self.indent_at(span.start);
-                                self.insert_line(span.start + 1, format!("{indent}    direction {direction}"));
+                                self.insert_line(
+                                    span.start + 1,
+                                    format!("{indent}    direction {direction}"),
+                                );
                             }
                         }
                     }
@@ -588,7 +670,11 @@ impl<'a> Working<'a> {
                 let span = self.subgraph_lines(subgraph)?;
                 let text = self.lines[info.line].clone();
                 self.delete_line(info.line);
-                let at = if info.line < span.end { span.end - 1 } else { span.end - 1 };
+                let at = if info.line < span.end {
+                    span.end - 1
+                } else {
+                    span.end - 1
+                };
                 let indent = self.indent_at(span.start);
                 self.insert_line(at, format!("{indent}    {}", text.trim()));
                 Ok(())
@@ -614,7 +700,10 @@ impl<'a> Working<'a> {
                 let id = match id {
                     Some(id) => {
                         if view.subgraphs.iter().any(|known| known == id) {
-                            return Err(EditError::new("duplicate_id", format!("a subgraph {id:?} already exists")));
+                            return Err(EditError::new(
+                                "duplicate_id",
+                                format!("a subgraph {id:?} already exists"),
+                            ));
                         }
                         id.clone()
                     }
@@ -669,11 +758,17 @@ impl<'a> Working<'a> {
             Operation::RenameParticipant { id, alias, new_id } => {
                 let view = self.seq_participants();
                 if !view.iter().any(|known| &known.id == id) {
-                    return Err(EditError::new("participant_not_found", format!("no participant {id:?}")));
+                    return Err(EditError::new(
+                        "participant_not_found",
+                        format!("no participant {id:?}"),
+                    ));
                 }
                 if let Some(new_id) = new_id {
                     if view.iter().any(|known| &known.id == new_id) {
-                        return Err(EditError::new("duplicate_id", format!("a participant {new_id:?} already exists")));
+                        return Err(EditError::new(
+                            "duplicate_id",
+                            format!("a participant {new_id:?} already exists"),
+                        ));
                     }
                 }
                 self.rename_seq_participant(id, alias.as_deref(), new_id.as_deref())
@@ -681,10 +776,15 @@ impl<'a> Working<'a> {
             Operation::ReorderParticipant { id, to_index } => {
                 let view = self.seq_participants();
                 let Some(from) = view.iter().position(|known| &known.id == id) else {
-                    return Err(EditError::new("participant_not_found", format!("no participant {id:?}")));
+                    return Err(EditError::new(
+                        "participant_not_found",
+                        format!("no participant {id:?}"),
+                    ));
                 };
                 if *to_index >= view.len() {
-                    return Err(EditError::invalid_value("to_index is past the last participant"));
+                    return Err(EditError::invalid_value(
+                        "to_index is past the last participant",
+                    ));
                 }
                 if from == *to_index {
                     return Ok(());
@@ -705,7 +805,10 @@ impl<'a> Working<'a> {
                 };
                 let item = lines.remove(explicit_from);
                 // to_index counts all participants; clamp to explicit ones.
-                let implicit_before = view[..*to_index].iter().filter(|occ| occ.line.is_none()).count();
+                let implicit_before = view[..*to_index]
+                    .iter()
+                    .filter(|occ| occ.line.is_none())
+                    .count();
                 let target = (*to_index - implicit_before).min(lines.len());
                 lines.insert(target, item);
                 for ((line_index, _), (_, text)) in self
@@ -728,7 +831,10 @@ impl<'a> Working<'a> {
             Operation::DeleteParticipant { id } => {
                 let view = self.seq_participants();
                 if !view.iter().any(|known| &known.id == id) {
-                    return Err(EditError::new("participant_not_found", format!("no participant {id:?}")));
+                    return Err(EditError::new(
+                        "participant_not_found",
+                        format!("no participant {id:?}"),
+                    ));
                 }
                 // Delete participant line(s) and every message line that
                 // names the participant.
@@ -750,53 +856,92 @@ impl<'a> Working<'a> {
                 }
                 Ok(())
             }
-            Operation::AddMessage { from, to, arrow, text } => {
+            Operation::AddMessage {
+                from,
+                to,
+                arrow,
+                text,
+            } => {
                 let arrow = arrow.as_deref().unwrap_or("->>");
                 if !is_seq_arrow(arrow) {
-                    return Err(EditError::invalid_value(&format!("unknown arrow {arrow:?}")));
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown arrow {arrow:?}"
+                    )));
                 }
                 let at = self.last_message_or_block_line();
                 let indent = self.indent_at(self.header_index().unwrap_or(0));
                 let line = match text.as_deref() {
                     Some(text) if !text.is_empty() => {
-                        format!("{indent}{}{arrow}{}: {text}", seq::write_id(from), seq::write_id(to))
+                        format!(
+                            "{indent}{}{arrow}{}: {text}",
+                            seq::write_id(from),
+                            seq::write_id(to)
+                        )
                     }
-                    _ => format!("{indent}{}{arrow}{}", seq::write_id(from), seq::write_id(to)),
+                    _ => format!(
+                        "{indent}{}{arrow}{}",
+                        seq::write_id(from),
+                        seq::write_id(to)
+                    ),
                 };
                 let _ = at;
                 self.insert_line(self.last_content_line() + 1, line);
                 Ok(())
             }
-            Operation::EditMessage { index, text, arrow, from, to } => {
+            Operation::EditMessage {
+                index,
+                text,
+                arrow,
+                from,
+                to,
+            } => {
                 let lines = self.seq_message_lines();
                 let Some(line_index) = lines.get(*index).copied() else {
-                    return Err(EditError::new("message_not_found", "no message at that index"));
+                    return Err(EditError::new(
+                        "message_not_found",
+                        "no message at that index",
+                    ));
                 };
                 let SeqLine::Message(occ) = seq::parse_seq_line(&self.lines[line_index]) else {
                     return Err(EditError::invalid_op());
                 };
                 if let Some(arrow) = arrow {
                     if !is_seq_arrow(arrow) {
-                        return Err(EditError::invalid_value(&format!("unknown arrow {arrow:?}")));
+                        return Err(EditError::invalid_value(&format!(
+                            "unknown arrow {arrow:?}"
+                        )));
                     }
                 }
                 let current = self.lines[line_index].clone();
                 let mut new_text = current.clone();
                 let mut delta = 0isize;
-                let apply_span = |new_text: &mut String, span: (usize, usize), replacement: &str, delta: &mut isize| {
+                let apply_span = |new_text: &mut String,
+                                  span: (usize, usize),
+                                  replacement: &str,
+                                  delta: &mut isize| {
                     let start = (span.0 as isize + *delta) as usize;
                     let end = (span.1 as isize + *delta) as usize;
                     new_text.replace_range(start..end, replacement);
                     *delta += replacement.len() as isize - (end - start) as isize;
                 };
                 if let Some(new_from) = from {
-                    apply_span(&mut new_text, occ.from_span, &seq::write_id(new_from), &mut delta);
+                    apply_span(
+                        &mut new_text,
+                        occ.from_span,
+                        &seq::write_id(new_from),
+                        &mut delta,
+                    );
                 }
                 if let Some(new_arrow) = arrow {
                     apply_span(&mut new_text, occ.arrow_span, new_arrow, &mut delta);
                 }
                 if let Some(new_to) = to {
-                    apply_span(&mut new_text, occ.to_span, &seq::write_id(new_to), &mut delta);
+                    apply_span(
+                        &mut new_text,
+                        occ.to_span,
+                        &seq::write_id(new_to),
+                        &mut delta,
+                    );
                 }
                 if let Some(new_text_value) = text {
                     match occ.text_span {
@@ -821,7 +966,10 @@ impl<'a> Working<'a> {
             Operation::DeleteMessage { index } => {
                 let lines = self.seq_message_lines();
                 let Some(line_index) = lines.get(*index).copied() else {
-                    return Err(EditError::new("message_not_found", "no message at that index"));
+                    return Err(EditError::new(
+                        "message_not_found",
+                        "no message at that index",
+                    ));
                 };
                 self.delete_line(line_index);
                 Ok(())
@@ -829,10 +977,15 @@ impl<'a> Working<'a> {
             Operation::MoveMessage { index, to_index } => {
                 let lines = self.seq_message_lines();
                 if *index >= lines.len() {
-                    return Err(EditError::new("message_not_found", "no message at that index"));
+                    return Err(EditError::new(
+                        "message_not_found",
+                        "no message at that index",
+                    ));
                 }
                 if *to_index >= lines.len() {
-                    return Err(EditError::invalid_value("to_index is past the last message"));
+                    return Err(EditError::invalid_value(
+                        "to_index is past the last message",
+                    ));
                 }
                 if index == to_index {
                     return Ok(());
@@ -841,7 +994,8 @@ impl<'a> Working<'a> {
                 // the ones between by re-emitting the slot texts in the
                 // new order). Origin is set to the slot's own origin so
                 // the finish pass sees a line rewrite, not a move.
-                let mut texts: Vec<String> = lines.iter().map(|at| self.lines[*at].clone()).collect();
+                let mut texts: Vec<String> =
+                    lines.iter().map(|at| self.lines[*at].clone()).collect();
                 let item = texts.remove(*index);
                 texts.insert(*to_index, item);
                 for (slot, text) in lines.iter().zip(texts.iter()) {
@@ -849,9 +1003,16 @@ impl<'a> Working<'a> {
                 }
                 Ok(())
             }
-            Operation::AddNote { position, participant, participants, text } => {
+            Operation::AddNote {
+                position,
+                participant,
+                participants,
+                text,
+            } => {
                 if !matches!(position.as_str(), "right" | "left" | "over") {
-                    return Err(EditError::invalid_value(&format!("unknown note position {position:?}")));
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown note position {position:?}"
+                    )));
                 }
                 let names: Vec<String> = match (participant, participants) {
                     (Some(one), _) => vec![one.clone()],
@@ -861,10 +1022,16 @@ impl<'a> Working<'a> {
                     }
                 };
                 if position == "over" && names.len() > 2 {
-                    return Err(EditError::invalid_value("a note over names at most two participants"));
+                    return Err(EditError::invalid_value(
+                        "a note over names at most two participants",
+                    ));
                 }
                 let indent = self.indent_at(self.header_index().unwrap_or(0));
-                let who = names.iter().map(|name| seq::write_id(name)).collect::<Vec<_>>().join(",");
+                let who = names
+                    .iter()
+                    .map(|name| seq::write_id(name))
+                    .collect::<Vec<_>>()
+                    .join(",");
                 let line = format!("{indent}Note {position} of {who}: {text}");
                 self.insert_line(self.last_content_line() + 1, line);
                 Ok(())
@@ -916,13 +1083,25 @@ impl<'a> Working<'a> {
                     }
                 }
                 if !removed {
-                    return Err(EditError::new("activation_not_found", "no activation for that participant"));
+                    return Err(EditError::new(
+                        "activation_not_found",
+                        "no activation for that participant",
+                    ));
                 }
                 Ok(())
             }
-            Operation::AddBlock { kind, label, after_index } => {
-                if !matches!(kind.as_str(), "loop" | "alt" | "opt" | "par" | "critical" | "break" | "rect") {
-                    return Err(EditError::invalid_value(&format!("unknown block kind {kind:?}")));
+            Operation::AddBlock {
+                kind,
+                label,
+                after_index,
+            } => {
+                if !matches!(
+                    kind.as_str(),
+                    "loop" | "alt" | "opt" | "par" | "critical" | "break" | "rect"
+                ) {
+                    return Err(EditError::invalid_value(&format!(
+                        "unknown block kind {kind:?}"
+                    )));
                 }
                 let lines = self.seq_message_lines();
                 let at = match after_index {
@@ -947,7 +1126,8 @@ impl<'a> Working<'a> {
                     return Err(EditError::new("block_not_found", "no block at that index"));
                 };
                 if let Some(label) = label {
-                    let SeqLine::BlockOpen(occ) = seq::parse_seq_line(&self.lines[line_index]) else {
+                    let SeqLine::BlockOpen(occ) = seq::parse_seq_line(&self.lines[line_index])
+                    else {
                         return Err(EditError::invalid_op());
                     };
                     let current = self.lines[line_index].clone();
@@ -1016,7 +1196,10 @@ impl<'a> Working<'a> {
         let id = match id {
             Some(id) => {
                 if view.iter().any(|known| known.id == id) {
-                    return Err(EditError::new("duplicate_id", format!("a participant {id:?} already exists")));
+                    return Err(EditError::new(
+                        "duplicate_id",
+                        format!("a participant {id:?} already exists"),
+                    ));
                 }
                 id.to_owned()
             }
@@ -1180,7 +1363,10 @@ impl<'a> Working<'a> {
     }
 
     fn last_message_or_block_line(&self) -> usize {
-        self.seq_message_lines().last().copied().unwrap_or_else(|| self.last_content_line())
+        self.seq_message_lines()
+            .last()
+            .copied()
+            .unwrap_or_else(|| self.last_content_line())
     }
 
     // -- flowchart helpers --------------------------------------------
@@ -1241,12 +1427,8 @@ impl<'a> Working<'a> {
                             let span = SubgraphSpan {
                                 start,
                                 end: index + 1,
-                                direction_line: (start + 1..index).find(|at| {
-                                    matches!(
-                                        diagram.items[*at],
-                                        Item::Direction(_)
-                                    )
-                                }),
+                                direction_line: (start + 1..index)
+                                    .find(|at| matches!(diagram.items[*at], Item::Direction(_))),
                             };
                             return Ok(span);
                         }
@@ -1255,7 +1437,10 @@ impl<'a> Working<'a> {
                 _ => {}
             }
         }
-        Err(EditError::new("subgraph_not_found", format!("no subgraph {id:?}")))
+        Err(EditError::new(
+            "subgraph_not_found",
+            format!("no subgraph {id:?}"),
+        ))
     }
 
     fn rewrite_node_ids(&mut self, from: &str, to: &str) {
@@ -1388,7 +1573,11 @@ fn register(
         return;
     }
     by_id.insert(occ.id.clone(), nodes.len());
-    nodes.push(FlowNodeInfo { occ, line, subgraph });
+    nodes.push(FlowNodeInfo {
+        occ,
+        line,
+        subgraph,
+    });
 }
 
 fn fresh_id(prefix: &str, used: &HashMap<String, usize>) -> String {
@@ -1596,9 +1785,9 @@ fn remove_node_from_edge_line(
             .iter()
             .find(|link| link.from == left.0 && link.to == right.0)
             .or_else(|| {
-                links.iter().find(|link| {
-                    link.from <= right.0 && link.to >= left.0 && link.from <= left.0
-                })
+                links
+                    .iter()
+                    .find(|link| link.from <= right.0 && link.to >= left.0 && link.from <= left.0)
             })
             .unwrap_or(&links[0]);
         let arrow_text = &text[link.arrow_span.0..link.arrow_span.1];
@@ -1628,8 +1817,27 @@ fn remove_node_from_edge_line(
 fn is_flow_arrow(arrow: &str) -> bool {
     matches!(
         arrow,
-        "---" | "-->" | "===>" | "===" | "==>" | "-.->" | "-.-" | "--x" | "--o" | "x--x"
-            | "o--o" | "<-->" | "<--" | "--" | "~~~" | "->" | "=>" | "-x" | "-o" | "x-" | "o-"
+        "---"
+            | "-->"
+            | "===>"
+            | "==="
+            | "==>"
+            | "-.->"
+            | "-.-"
+            | "--x"
+            | "--o"
+            | "x--x"
+            | "o--o"
+            | "<-->"
+            | "<--"
+            | "--"
+            | "~~~"
+            | "->"
+            | "=>"
+            | "-x"
+            | "-o"
+            | "x-"
+            | "o-"
             | "<->"
     )
 }
@@ -1646,7 +1854,9 @@ fn is_seq_arrow(arrow: &str) -> bool {
 pub fn edit_json(body: &str, request_json: &str) -> String {
     let value: Value = match serde_json::from_str(request_json) {
         Ok(value) => value,
-        Err(_) => return json!({"error": "invalid_request", "message": "invalid JSON"}).to_string(),
+        Err(_) => {
+            return json!({"error": "invalid_request", "message": "invalid JSON"}).to_string();
+        }
     };
     let Some(operations) = value.get("operations") else {
         return json!({"error": "invalid_request", "message": "give operations"}).to_string();
