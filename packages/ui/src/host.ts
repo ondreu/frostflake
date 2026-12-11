@@ -20,6 +20,18 @@ export type PropertyEdit = { set?: Record<string, Json>; remove?: string[] };
 
 export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
 
+/** Renames a note within its folder: the new file name without its extension. */
+export type RenameNoteRequest = { path: string; newTitle: string };
+
+/** Deletes a note still at `expectedRevision` (the revision `readNote` returned). */
+export type DeleteNoteRequest = { path: string; expectedRevision: string };
+
+/** One inbound link a delete broke (or would break): its note, the link as written, its target's file part, and its byte range. */
+export type BrokenLink = { path: string; link: string; target: string; start_byte: number; end_byte: number };
+
+/** What a delete reports: the inbound links it broke. */
+export type DeleteNoteResult = { brokenLinks: BrokenLink[] };
+
 /** Applies every patch or none, against the revision the editor read. */
 export type EditRequest = {
   path: string;
@@ -282,6 +294,27 @@ export interface NoteHost {
    * the note there. Optional: a host without moves leaves it out.
    */
   moveNote?(path: string, revision: string, newPath: string): Promise<Snapshot>;
+  /**
+   * Renames the note at `path` within its own folder: `newTitle` is the
+   * new file name without its extension (any extension present is
+   * dropped; the note's extension is kept). Returns the note at its new
+   * path. Throws `{kind: "failed", code}` (`invalid_title`, `exists`,
+   * `read_only`, ...) and changes nothing on failure. Optional like
+   * `moveNote`.
+   */
+  renameNote?(request: RenameNoteRequest): Promise<Snapshot>;
+  /**
+   * Deletes the note at `path`, still at `expectedRevision`, and reports
+   * the inbound links that broke. Throws `{kind: "failed", code}`
+   * (`read_only`, `conflict`, ...) and deletes nothing on failure.
+   * Optional like `moveNote`.
+   */
+  deleteNote?(request: DeleteNoteRequest): Promise<DeleteNoteResult>;
+  /**
+   * The inbound links deleting `path` would break, without writing.
+   * Optional like `moveNote`.
+   */
+  planDelete?(path: string): Promise<BrokenLink[]>;
   /**
    * The sorted, non-overlapping byte patches for an editor transaction,
    * planned by the shared core. Throws `{code}`: stale_unit, outside_unit,

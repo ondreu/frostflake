@@ -133,9 +133,7 @@ pub enum BatchOperation {
     /// preview may add broken links the preview did not list. A delete
     /// must be the only item of its batch, like a move, because the broken
     /// links are planned against the vault on disk.
-    Delete {
-        expected_revision: String,
-    },
+    Delete { expected_revision: String },
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -469,8 +467,8 @@ fn alone_rule(items: &[BatchItem]) -> bool {
             matches!(
                 item.operation,
                 BatchOperation::Move { .. }
-                | BatchOperation::RenameTag { .. }
-                | BatchOperation::Delete { .. }
+                    | BatchOperation::RenameTag { .. }
+                    | BatchOperation::Delete { .. }
             )
         })
 }
@@ -1541,10 +1539,7 @@ impl Vault {
         .map_err(|error| item.failure(error))?;
         let broken_links =
             pkm_retrieval::link_update::plan_broken_links(&notes, &files, &[], &[], &item.path);
-        Ok(PlannedDelete {
-            base,
-            broken_links,
-        })
+        Ok(PlannedDelete { base, broken_links })
     }
 
     /// Removes the file, audited as one `delete` write. The file is
@@ -2863,7 +2858,10 @@ mod tests {
         assert_eq!(broken.len(), 3, "{preview}");
         assert!(broken.iter().all(|link| link["path"] == "Daily/Today.md"));
         // The preview writes nothing.
-        assert_eq!(fs::read_to_string(root.path().join("Research/Target.md"))?, target);
+        assert_eq!(
+            fs::read_to_string(root.path().join("Research/Target.md"))?,
+            target
+        );
 
         // A broken-links list that does not survive a round trip is no
         // use to the caller: the struct must carry it through serde.
@@ -2895,7 +2893,10 @@ mod tests {
         assert!(!root.path().join("Research/Target.md").exists());
         // The linking note is byte-identical: deleting breaks links, it
         // never edits them.
-        assert_eq!(fs::read_to_string(root.path().join("Daily/Today.md"))?, daily);
+        assert_eq!(
+            fs::read_to_string(root.path().join("Daily/Today.md"))?,
+            daily
+        );
 
         // Reapplying the same batch is a replay, not an error.
         let resent = serde_json::to_value(vault.apply_batch(delete_request(
