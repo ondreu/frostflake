@@ -1,0 +1,178 @@
+{
+  "expected": {
+    "tagged_notes": 3,
+    "tags": [
+      {
+        "children": [
+          {
+            "children": [],
+            "direct_notes": 1,
+            "name": "2026/12",
+            "segment": "12",
+            "total_notes": 1
+          }
+        ],
+        "direct_notes": 0,
+        "name": "2026",
+        "segment": "2026",
+        "total_notes": 1
+      },
+      {
+        "children": [],
+        "direct_notes": 1,
+        "name": "a",
+        "segment": "a",
+        "total_notes": 1
+      },
+      {
+        "children": [
+          {
+            "children": [],
+            "direct_notes": 1,
+            "name": "area/home",
+            "segment": "home",
+            "total_notes": 1
+          }
+        ],
+        "direct_notes": 0,
+        "name": "area",
+        "segment": "area",
+        "total_notes": 1
+      },
+      {
+        "children": [],
+        "direct_notes": 1,
+        "name": "b",
+        "segment": "b",
+        "total_notes": 1
+      },
+      {
+        "children": [
+          {
+            "children": [],
+            "direct_notes": 1,
+            "name": "c/d",
+            "segment": "d",
+            "total_notes": 1
+          }
+        ],
+        "direct_notes": 0,
+        "name": "c",
+        "segment": "c",
+        "total_notes": 1
+      },
+      {
+        "children": [
+          {
+            "children": [],
+            "direct_notes": 1,
+            "name": "café/x",
+            "segment": "x",
+            "total_notes": 1
+          },
+          {
+            "children": [],
+            "direct_notes": 1,
+            "name": "café/y",
+            "segment": "y",
+            "total_notes": 1
+          }
+        ],
+        "direct_notes": 0,
+        "name": "café",
+        "segment": "café",
+        "total_notes": 1
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [],
+                "direct_notes": 1,
+                "name": "project/alpha/design",
+                "segment": "design",
+                "total_notes": 1
+              }
+            ],
+            "direct_notes": 1,
+            "name": "project/alpha",
+            "segment": "alpha",
+            "total_notes": 1
+          },
+          {
+            "children": [],
+            "direct_notes": 1,
+            "name": "project/beta",
+            "segment": "beta",
+            "total_notes": 1
+          }
+        ],
+        "direct_notes": 2,
+        "name": "project",
+        "segment": "project",
+        "total_notes": 2
+      },
+      {
+        "children": [],
+        "direct_notes": 1,
+        "name": "projects",
+        "segment": "projects",
+        "total_notes": 1
+      }
+    ]
+  },
+  "expected_project": {
+    "tagged_notes": 2,
+    "tags": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [],
+                "direct_notes": 1,
+                "name": "project/alpha/design",
+                "segment": "design",
+                "total_notes": 1
+              }
+            ],
+            "direct_notes": 1,
+            "name": "project/alpha",
+            "segment": "alpha",
+            "total_notes": 1
+          },
+          {
+            "children": [],
+            "direct_notes": 1,
+            "name": "project/beta",
+            "segment": "beta",
+            "total_notes": 1
+          }
+        ],
+        "direct_notes": 2,
+        "name": "project",
+        "segment": "project",
+        "total_notes": 2
+      }
+    ]
+  },
+  "notes": [
+    {
+      "path": "Projects/Plan.md",
+      "source": "﻿---\r\ntags: [Project/Alpha, \"area/home\"]\r\n---\r\nŽluťoučký #project/alpha/design and #Project 🚀\r\n`#code` <!-- #hidden -->\r\n"
+    },
+    {
+      "path": "Projects/List.md",
+      "source": "---\ntags:\n  - project\n  - 'project/beta'\n---\n#a/ #/b #c//d #projects\n"
+    },
+    {
+      "path": "Daily/2026-12-08.md",
+      "source": "---\ntag: café/x, 2026/12\n---\n#café/y #2026/12 #123\n"
+    },
+    {
+      "path": "Other.md",
+      "source": "No tags here, only [[Note#project]] and https://example.org/#project.\n"
+    }
+  ]
+}

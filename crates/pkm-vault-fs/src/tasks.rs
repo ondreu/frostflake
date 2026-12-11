@@ -1,0 +1,371 @@
+//! Task queries across the vault for agents and the daily view.
+
+use std::io;
+
+use serde::Serialize;
+
+use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
+
+use crate::search::visit_notes;
+use crate::{Vault, VaultError, load_note};
+
+/// Tasks per page at most.
+pub const MAX_TASK_LIMIT: usize = 100;
+
+/// Which task states to return.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskStateFilter {
+    #[default]
+    Open,
+    Done,
+    /// Every state, including cancelled and custom marks.
+    Any,
+}
+
+/// Filters for [`Vault::list_tasks`]. Every given filter must match.
+#[derive(Debug, Default)]
+pub struct TaskQuery<'a> {
+    /// Vault-relative folder; `None` for the whole vault.
+    pub folder: Option<&'a str>,
+    pub state: TaskStateFilter,
+    /// Inclusive bounds on the due date (`YYYY-MM-DD`). A bound excludes
+    /// tasks without a due date.
+    pub due_from: Option<&'a str>,
+    pub due_to: Option<&'a str>,
+    /// Tags required on the task line or on its note (normalized).
+    pub tags: &'a [&'a str],
+    /// How `tags` match: with [`TagMatch::Descendants`] a filter also matches
+    /// tags below it.
+    pub tag_match: TagMatch,
+    /// The global filter tag (`#task`): only checkbox lines carrying that
+    /// exact normalized tag are tasks, and the tag leaves their text and
+    /// tag list. `None` (the default) keeps every checkbox. See
+    /// [`metadata::tasks_filtered`].
+    pub global_filter: Option<&'a str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskHit {
+    pub path: String,
+    /// Revision of the whole note; edit a task with it and the byte range.
+    pub revision: String,
+    #[serde(flatten)]
+    pub task: Task,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskPage {
+    pub tasks: Vec<TaskHit>,
+    /// A position: tasks added or removed meanwhile do not expire it.
+    pub next_cursor: Option<String>,
+}
+
+/// Sort key: due date (tasks without one last), path, then byte offset.
+fn sort_key(path: &str, task: &Task) -> String {
+    format!(
+        "{}\t{path}\t{:012}",
+        task.due.as_deref().unwrap_or("~"),
+        task.start_byte
+    )
+}
+
+impl Vault {
+    /// Lists checkbox tasks that match `query`, sorted by due date, path, and
+    /// position, `limit` per page (1-100).
+    pub fn list_tasks(
+        &self,
+        query: &TaskQuery<'_>,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<TaskPage, VaultError> {
+        let limit = limit.clamp(1, MAX_TASK_LIMIT);
+        if cursor.is_some_and(|cursor| cursor.split('\t').count() != 3) {
+            return Err(VaultError::InvalidCursor);
+        }
+        let folder = query
+            .folder
+            .map(|folder| folder.trim_matches('/'))
+            .filter(|folder| !folder.is_empty());
+        let required: Vec<String> = query
+            .tags
+            .iter()
+            .map(|tag| metadata::normalize_tag(tag))
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        let mut found: Vec<(String, TaskHit)> = Vec::new();
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                if folder.is_some_and(|folder| {
+                    !path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                }) {
+                    return Ok(());
+                }
+                let note = match load_note(directory, name.as_ref()) {
+                    Ok((note, _)) => note,
+                    Err(VaultError::NotRegularFile) => return Ok(()),
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                let note_tags = if required.is_empty() {
+                    Vec::new()
+                } else {
+                    metadata::tags(note.source())
+                };
+                let revision = note.revision().to_string();
+                for task in metadata::tasks_filtered(note.source(), query.global_filter) {
+                    let state_ok = match query.state {
+                        TaskStateFilter::Open => task.state == "open",
+                        TaskStateFilter::Done => task.state == "done",
+                        TaskStateFilter::Any => true,
+                    };
+                    let due = task.due.as_deref();
+                    let due_ok = query
+                        .due_from
+                        .is_none_or(|from| due.is_some_and(|due| due >= from))
+                        && query
+                            .due_to
+                            .is_none_or(|to| due.is_some_and(|due| due <= to));
+                    let tags_ok = required.iter().all(|filter| {
+                        task.tags
+                            .iter()
+                            .chain(&note_tags)
+                            .any(|tag| tag_matches(tag, filter, query.tag_match))
+                    });
+                    if !(state_ok && due_ok && tags_ok) {
+                        continue;
+                    }
+                    let key = sort_key(path, &task);
+                    if cursor.is_some_and(|cursor| key.as_str() <= cursor) {
+                        continue;
+                    }
+                    found.push((
+                        key,
+                        TaskHit {
+                            path: path.to_owned(),
+                            revision: revision.clone(),
+                            task,
+                        },
+                    ));
+                }
+                Ok(())
+            },
+        )?;
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        let more = found.len() > limit;
+        found.truncate(limit);
+        let next_cursor = more
+            .then(|| found.last().map(|(key, _)| key.clone()))
+            .flatten();
+        Ok(TaskPage {
+            tasks: found.into_iter().map(|(_, hit)| hit).collect(),
+            next_cursor,
+        })
+    }
+}
+
+pub use pkm_core::tasks::{DEFAULT_GLOBAL_FILTER, TASKS_SETTINGS_PATH};
+
+/// What [`Vault::add_task`] wrote.
+#[derive(Debug, Serialize)]
+pub struct AddTaskReceipt {
+    pub path: String,
+    pub revision: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+impl Vault {
+    /// The global filter tag of this vault: `#task` when it has no setting,
+    /// or the `filter` string of `.frostflake/tasks.json`. An empty filter
+    /// makes every checkbox a task. Config files are outside folder scopes.
+    pub fn task_filter(&self) -> Result<String, VaultError> {
+        pkm_core::tasks::task_filter(self.read_config(TASKS_SETTINGS_PATH)?.as_deref())
+            .map_err(VaultError::InvalidTaskSettings)
+    }
+
+    /// Appends one checkbox line to `target`, or to today's daily note when
+    /// no target is given. A missing daily note is created through the daily
+    /// notes path; the append is one revision-checked patch through the
+    /// shared write path, so every other byte of the note stays.
+    pub fn add_task(
+        &self,
+        text: &str,
+        target: Option<&str>,
+        now: Option<&str>,
+        writable: bool,
+    ) -> Result<AddTaskReceipt, VaultError> {
+        if !writable {
+            return Err(VaultError::ReadOnly);
+        }
+        let text = text.trim();
+        if text.is_empty() || text.contains(['\n', '\r']) {
+            return Err(VaultError::InvalidTaskText(
+                "task text must be one non-empty line".to_owned(),
+            ));
+        }
+        let now = crate::typed::resolve_now(now, None)?;
+        let clock = crate::typed::local_time(&now)?;
+        let today = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
+        let settings = pkm_daily::DailySettings::default();
+        let daily_path = pkm_daily::daily_path(&today, &settings).map_err(VaultError::Daily)?;
+        let path = target
+            .map(str::to_owned)
+            .unwrap_or_else(|| daily_path.clone());
+        let (source, revision) = match self.read_note(&path) {
+            Ok(note) => (note.source().to_owned(), note.revision()),
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                if target.is_some() && path != daily_path {
+                    return Err(VaultError::Io(error));
+                }
+                let receipt = self.daily_note(&today, &settings, Some(&now), writable)?;
+                let note = self.read_note(&receipt.path)?;
+                (note.source().to_owned(), note.revision())
+            }
+            Err(error) => return Err(error),
+        };
+        let filter = self.task_filter()?;
+        let (start, replacement) = pkm_core::tasks::append_line(&source, text, &filter)
+            .map_err(|message| VaultError::InvalidTaskText(message.to_owned()))?;
+        let note = self.edit_note(&path, revision, start..start, &replacement)?;
+        Ok(AddTaskReceipt {
+            path,
+            revision: note.revision().to_string(),
+            start_byte: start,
+            end_byte: start + replacement.len(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn filters_sort_and_paginate_tasks() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Daily")).unwrap();
+        fs::write(
+            root.path().join("Daily/2026-12-06.md"),
+            "---\ntags: [daily]\n---\n- [ ] Late [due:: 2026-12-20]\n- [ ] Soon [due:: 2026-12-07] #ops\n- [x] Done [due:: 2026-12-01]\n- [ ] Someday\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("Ops.md"),
+            "- [ ] Pump [due:: 2026-12-07] #ops\n",
+        )
+        .unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+
+        let open = vault.list_tasks(&TaskQuery::default(), None, 2).unwrap();
+        let texts: Vec<_> = open
+            .tasks
+            .iter()
+            .map(|hit| hit.task.text.as_str())
+            .collect();
+        assert_eq!(texts, ["Soon #ops", "Pump #ops"]);
+        let next = vault
+            .list_tasks(&TaskQuery::default(), open.next_cursor.as_deref(), 10)
+            .unwrap();
+        let texts: Vec<_> = next
+            .tasks
+            .iter()
+            .map(|hit| hit.task.text.as_str())
+            .collect();
+        assert_eq!(texts, ["Late", "Someday"]);
+        assert!(next.next_cursor.is_none());
+
+        let ranged = TaskQuery {
+            due_from: Some("2026-12-07"),
+            due_to: Some("2026-12-10"),
+            folder: Some("Daily"),
+            ..TaskQuery::default()
+        };
+        let hits = vault.list_tasks(&ranged, None, 10).unwrap();
+        assert_eq!(hits.tasks.len(), 1);
+        assert_eq!(hits.tasks[0].path, "Daily/2026-12-06.md");
+        let source = fs::read_to_string(root.path().join("Daily/2026-12-06.md")).unwrap();
+        let task = &hits.tasks[0].task;
+        assert_eq!(
+            &source[task.start_byte..task.end_byte],
+            "- [ ] Soon [due:: 2026-12-07] #ops"
+        );
+
+        let tagged = TaskQuery {
+            tags: &["daily"],
+            state: TaskStateFilter::Any,
+            ..TaskQuery::default()
+        };
+        assert_eq!(vault.list_tasks(&tagged, None, 10).unwrap().tasks.len(), 4);
+        let done = TaskQuery {
+            state: TaskStateFilter::Done,
+            ..TaskQuery::default()
+        };
+        assert_eq!(vault.list_tasks(&done, None, 10).unwrap().tasks.len(), 1);
+        assert!(matches!(
+            vault.list_tasks(&TaskQuery::default(), Some("bogus"), 10),
+            Err(VaultError::InvalidCursor)
+        ));
+
+        // The global filter keeps only lines carrying that exact tag, and
+        // the tag leaves their display text.
+        let filtered = TaskQuery {
+            state: TaskStateFilter::Any,
+            global_filter: Some("#ops"),
+            ..TaskQuery::default()
+        };
+        let hits = vault.list_tasks(&filtered, None, 10).unwrap();
+        let texts: Vec<_> = hits
+            .tasks
+            .iter()
+            .map(|hit| hit.task.text.as_str())
+            .collect();
+        assert_eq!(texts, ["Soon", "Pump"]);
+        assert!(hits.tasks[0].task.tags.is_empty());
+        let none_filtered = TaskQuery {
+            state: TaskStateFilter::Any,
+            global_filter: Some("#task"),
+            ..TaskQuery::default()
+        };
+        assert_eq!(
+            vault
+                .list_tasks(&none_filtered, None, 10)
+                .unwrap()
+                .tasks
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn tag_filter_matches_descendants_unless_exact() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("Home.md"), "#area/home\n- [ ] Fix sink\n").unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let by_tags = |tags: &'static [&'static str], tag_match| TaskQuery {
+            tags,
+            tag_match,
+            ..TaskQuery::default()
+        };
+        let found = |query: &TaskQuery<'_>| vault.list_tasks(query, None, 10).unwrap().tasks.len();
+
+        assert_eq!(found(&by_tags(&["area"], TagMatch::Descendants)), 1);
+        assert_eq!(found(&by_tags(&["area"], TagMatch::Exact)), 0);
+        assert_eq!(found(&by_tags(&["area/home"], TagMatch::Exact)), 1);
+        assert_eq!(found(&by_tags(&["area/home"], TagMatch::Descendants)), 1);
+        assert_eq!(found(&by_tags(&["are"], TagMatch::Descendants)), 0);
+    }
+}

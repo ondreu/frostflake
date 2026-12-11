@@ -1,0 +1,191 @@
+{
+  "schema": 2,
+  "description": "First English development set for retrieval tuning. Converted to fixture schema 2 with frontmatter dates; the original line-list version is in git history.",
+  "notes": {
+    "Archive/Battery.md": "---\nupdated: 2024-06-01\nstatus: archived\n---\nThe retired field kit used a lantern battery with screw terminals.\nCharge the archived bench unit only with its original charger.\n",
+    "Archive/Cafe.md": "---\nupdated: 2024-06-01\nstatus: archived\n---\nThe old café menu listed a soup and sandwich combo.\n",
+    "Field/Battery.md": "---\nupdated: 2026-10-15\n---\nThe solar logger uses a rechargeable battery pack behind the blue hatch.\nDuring an outage, swap the depleted power cell for the charged spare.\n",
+    "Field/Calibration.md": "---\nupdated: 2026-10-15\n---\nCalibrate the rain gauge with a measured volume of water.\nRinse the funnel after the readings are recorded.\n",
+    "Field/Gateway.md": "---\nupdated: 2026-10-15\n---\nThe gateway buffers sensor readings while the network is offline.\nOnce connectivity returns, the gateway uploads the buffered readings in order.\n",
+    "Field/Installation.md": "---\nupdated: 2026-10-15\n---\nInstall the antenna vertically on the mast using the stainless clamp.\nLeave an air gap between the equipment case and the wall.\n",
+    "Field/Service.md": "---\nupdated: 2026-10-15\n---\nA shift supervisor must approve an emergency replacement after hours.\nThe service log records the serial number and the replacement date.\n",
+    "Field/Spare.md": "---\nupdated: 2026-10-15\n---\nThe green locker beside the loading bay holds the replacement temperature sensor.\nRemove the protective cap before fitting a new probe.\n",
+    "Field/Weather.md": "---\nupdated: 2026-10-15\n---\nLightning alerts suspend work on the exposed platform.\nThe shelter is next to the green locker by the loading bay.\n",
+    "Operations/Access.md": "---\nupdated: 2026-10-15\n---\nTemporary visitor badges expire at the end of the visit.\nUse the south entrance when the main doors are locked.\n",
+    "Operations/Cafe.md": "---\nupdated: 2026-10-15\n---\nA receipt from the café kiosk can be reprinted at the front desk.\n",
+    "Operations/Checklist.md": "---\nupdated: 2026-10-15\n---\nThe green locker beside the loading bay holds the replacement temperature sensor.\nAfter borrowing a spare, record the serial number on the checklist.\n",
+    "Operations/Inventory.md": "---\nupdated: 2026-10-15\n---\nThe office storeroom holds three spare laptops and two replacement monitors.\nA department coordinator submits requests for new office equipment.\n",
+    "Operations/Service.md": "---\nupdated: 2026-10-15\n---\nFacilities can approve a replacement office chair during business hours.\n",
+    "Operations/Transport.md": "---\nupdated: 2026-10-15\n---\nBook the cargo van through the shared calendar a day in advance.\nThe loading bay stays open until six on weekdays.\n",
+    "Research/Acoustics.md": "---\nupdated: 2026-10-15\n---\nThe acoustic trial used foam panels to reduce reflections.\nThe microphone was calibrated with a reference tone.\n",
+    "Research/Battery.md": "---\nupdated: 2026-10-15\n---\nThe battery pack in the laboratory prototype powers a desk fan.\n",
+    "Research/Network.md": "---\nupdated: 2026-10-15\n---\nThe network simulator drops synthetic packets to model congestion.\nThe research gateway uses test credentials that expire each week.\n"
+  },
+  "queries": [
+    {
+      "id": "latch-location",
+      "kind": "exact",
+      "text": "solar logger blue hatch",
+      "relevant": [
+        {
+          "path": "Field/Battery.md",
+          "text": "The solar logger uses a rechargeable battery pack behind the blue hatch."
+        }
+      ]
+    },
+    {
+      "id": "gauge-test",
+      "kind": "exact",
+      "text": "calibrate rain gauge",
+      "relevant": [
+        {
+          "path": "Field/Calibration.md",
+          "text": "Calibrate the rain gauge with a measured volume of water."
+        }
+      ]
+    },
+    {
+      "id": "cafe-receipt",
+      "kind": "accent",
+      "text": "cafe receipt",
+      "relevant": [
+        {
+          "path": "Operations/Cafe.md",
+          "text": "A receipt from the café kiosk can be reprinted at the front desk."
+        }
+      ]
+    },
+    {
+      "id": "visitor-badge",
+      "kind": "inflection",
+      "text": "visitor badge expiration",
+      "relevant": [
+        {
+          "path": "Operations/Access.md",
+          "text": "Temporary visitor badges expire at the end of the visit."
+        }
+      ]
+    },
+    {
+      "id": "offline-buffer",
+      "kind": "inflection",
+      "text": "gateway buffered reading offline",
+      "relevant": [
+        {
+          "path": "Field/Gateway.md",
+          "text": "The gateway buffers sensor readings while the network is offline."
+        }
+      ]
+    },
+    {
+      "id": "antenna-orientation",
+      "kind": "inflection",
+      "text": "vertical antenna installation",
+      "relevant": [
+        {
+          "path": "Field/Installation.md",
+          "text": "Install the antenna vertically on the mast using the stainless clamp."
+        }
+      ]
+    },
+    {
+      "id": "out-of-power",
+      "kind": "paraphrase",
+      "text": "How do I restore power when the device runs flat?",
+      "relevant": [
+        {
+          "path": "Field/Battery.md",
+          "text": "During an outage, swap the depleted power cell for the charged spare."
+        }
+      ]
+    },
+    {
+      "id": "after-dark-approval",
+      "kind": "paraphrase",
+      "text": "Who can authorize an urgent swap at night?",
+      "relevant": [
+        {
+          "path": "Field/Service.md",
+          "text": "A shift supervisor must approve an emergency replacement after hours."
+        }
+      ]
+    },
+    {
+      "id": "online-again",
+      "kind": "paraphrase",
+      "text": "What happens to stored telemetry once the connection is back?",
+      "relevant": [
+        {
+          "path": "Field/Gateway.md",
+          "text": "Once connectivity returns, the gateway uploads the buffered readings in order."
+        }
+      ]
+    },
+    {
+      "id": "outage-cycle",
+      "kind": "multi_passage",
+      "text": "How does the gateway handle measurements during and after a connection outage?",
+      "relevant": [
+        {
+          "path": "Field/Gateway.md",
+          "text": "The gateway buffers sensor readings while the network is offline."
+        },
+        {
+          "path": "Field/Gateway.md",
+          "text": "Once connectivity returns, the gateway uploads the buffered readings in order."
+        }
+      ]
+    },
+    {
+      "id": "replacement-probe",
+      "kind": "duplicates",
+      "text": "replacement temperature sensor",
+      "relevant": [
+        {
+          "path": "Field/Spare.md",
+          "text": "The green locker beside the loading bay holds the replacement temperature sensor."
+        },
+        {
+          "path": "Operations/Checklist.md",
+          "text": "The green locker beside the loading bay holds the replacement temperature sensor."
+        }
+      ]
+    },
+    {
+      "id": "field-battery",
+      "kind": "filter",
+      "text": "battery pack",
+      "folder": "Field",
+      "relevant": [
+        {
+          "path": "Field/Battery.md",
+          "text": "The solar logger uses a rechargeable battery pack behind the blue hatch."
+        }
+      ]
+    },
+    {
+      "id": "careful-loading",
+      "kind": "filter",
+      "text": "What time does the loading bay close on weekdays?",
+      "folder": "Operations",
+      "relevant": [
+        {
+          "path": "Operations/Transport.md",
+          "text": "The loading bay stays open until six on weekdays."
+        }
+      ]
+    },
+    {
+      "id": "safety-threshold",
+      "kind": "no_answer",
+      "text": "What wind speed threshold closes the platform?",
+      "relevant": []
+    },
+    {
+      "id": "warranty",
+      "kind": "no_answer",
+      "text": "What is the warranty period for the replacement temperature sensor?",
+      "relevant": []
+    }
+  ]
+}

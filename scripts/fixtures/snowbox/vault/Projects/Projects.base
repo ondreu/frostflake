@@ -1,0 +1,12 @@
+filters:
+  and:
+    - 'file.inFolder("Projects")'
+    - 'type == "Project"'
+views:
+  - type: table
+    name: Projects
+    order:
+      - file.name
+      - status
+      - completed
+      - budget

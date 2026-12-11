@@ -1,0 +1,405 @@
+#!/usr/bin/env node
+// Phone layout in Chromium: bottom dock, one-view navigation, the note's top
+// pill and its more menu, the three-state Markdown toolbar, byte-safe edit,
+// search panel and history back. Screenshots go to test-results, not
+// the repository.
+//
+//   npm --prefix apps/web run build
+//   node scripts/web_mobile.mjs [--browser chromium]
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values: options } = parseArgs({ options: { browser: { type: "string", default: "chromium" } } });
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+const browserType = playwright[options.browser];
+assert.ok(browserType, `Unknown browser ${options.browser}`);
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = join(root, "apps/web/dist");
+const fixture = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files;
+const outDir = join(root, "test-results", "web-mobile");
+const notePath = "Daily/2026-12-05.md";
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+async function serve() {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+  const server = createServer(async (request, response) => {
+    const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
+    if (!path.startsWith(dist) || !(await stat(path).catch(() => null))?.isFile()) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+    createReadStream(path).pipe(response);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { server, url: `http://127.0.0.1:${server.address().port}/` };
+}
+
+async function openPhone(browser, url, width = 412, height = 915, dark = false) {
+  const context = await browser.newContext({
+    viewport: { width, height }, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
+    colorScheme: dark ? "dark" : "light",
+  });
+  const page = await context.newPage();
+  page.errors = [];
+  page.on("pageerror", (error) => page.errors.push(error));
+  page.on("dialog", (dialog) => { page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`)); void dialog.dismiss(); });
+  await page.goto(`${url}?store=opfs`);
+  await page.waitForFunction(() => window.pkmSpike);
+  await page.locator(".phone-shell").waitFor();
+  return { context, page };
+}
+
+async function bytes(page, path) {
+  return Buffer.from(await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.read(path)).bytes), path));
+}
+
+async function waitForBytes(page, path, wanted) {
+  const expected = Buffer.from(wanted);
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const actual = await bytes(page, path);
+    if (actual.equals(expected)) return actual;
+    if (Date.now() >= deadline) throw new Error(`${path} has ${JSON.stringify(actual.toString("utf8"))}, wanted ${JSON.stringify(expected.toString("utf8"))}`);
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+async function importFixture(page) {
+  await page.getByRole("button", { name: "Import synthetic fixture" }).click();
+  await page.getByText("Imported the synthetic fixture.").waitFor();
+}
+
+async function openNote(page) {
+  const files = page.locator('nav[aria-label="Files"]');
+  const parts = notePath.split("/");
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
+    if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
+  }
+  await files.locator(`button[title="${notePath}"]`).click();
+  await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor({ state: "attached" });
+}
+
+/** Chooses an entry of the note screen's more menu (the pill's three dots). */
+async function chooseMenu(page, role, name) {
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.click();
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  await page.getByRole("menu", { name: "More" }).getByRole(role, { name, exact: true }).click();
+}
+
+async function selectText(page, text, replacement) {
+  const markdown = page.getByRole("textbox", { name: "Markdown", exact: true });
+  await markdown.evaluate((field, text) => {
+    const start = field.value.indexOf(text);
+    if (start < 0) throw new Error(`Missing ${text}`);
+    field.focus();
+    field.setSelectionRange(start, start + text.length);
+  }, text);
+  await page.keyboard.press("Shift");
+  await page.getByRole("textbox", { name: "Replacement", exact: true }).fill(replacement);
+}
+
+async function save(page) {
+  await page.getByRole("button", { name: "Save change" }).click();
+  await page.waitForFunction(() => document.querySelector("p.status")?.textContent === "Change saved.", null, { timeout: 10_000 });
+}
+
+const { server, url } = await serve();
+const browser = await browserType.launch();
+const workspace = await mkdtemp(join(tmpdir(), "pkm-web-mobile-"));
+try {
+  await mkdir(outDir, { recursive: true });
+  const { context, page } = await openPhone(browser, url);
+  await importFixture(page);
+  assert.equal(await page.locator(".phone-list").count(), 1, "the phone shell starts on the list");
+  assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
+
+  // The dock: Home, Inbox, Tasks, Daily, and Agent, in that order (the web
+  // host lists tasks and daily notes, and the inbox is on by default).
+  const dock = page.getByRole("navigation", { name: "Main" });
+  // Inbox and Tasks gain their counts once the notes load, so the labels are
+  // compared without them.
+  const dockLabels = async () => (await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, ""));
+  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Tasks", "Daily", "Agent"]);
+  const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
+  const inboxCount = await badge("Inbox");
+  assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
+  assert.ok(await badge("Tasks") > 0, "the Tasks badge counts open tasks");
+  assert.equal(await dock.getByRole("button", { name: /^Daily/ }).locator("em.badge").count(), 0, "Daily has no badge");
+  assert.equal(await page.locator(".phone-list .inbox-open, .phone-list .daily-open, .phone-list .tasks-open").evaluateAll(
+    (rows) => rows.filter((row) => getComputedStyle(row).display !== "none").length), 0, "Home leaves Inbox, Tasks and Daily to the dock");
+
+  // Inbox: the captures the badge counts, as the desktop view lists them.
+  await dock.getByRole("button", { name: /^Inbox/ }).click();
+  assert.equal(await dock.getByRole("button", { name: /^Inbox/ }).getAttribute("aria-current"), "page");
+  await page.locator(".phone-tab .inbox-view").waitFor();
+  await page.locator(".phone-tab .inbox-row").first().waitFor();
+  assert.equal(await page.locator(".phone-tab .inbox-row").count(), inboxCount);
+
+  // Daily: today's note, created on the first visit, in one file.
+  const today = await page.evaluate(() => {
+    const date = new Date();
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  });
+  const todayPath = `Daily/${today}.md`;
+  await dock.getByRole("button", { name: /^Daily/ }).click();
+  assert.equal(await dock.getByRole("button", { name: /^Daily/ }).getAttribute("aria-current"), "page");
+  const day = page.locator(`.phone-tab .daily-editor[data-date="${today}"]`);
+  await day.waitFor();
+  assert.equal(await day.getAttribute("data-path"), todayPath);
+  assert.equal((await bytes(page, todayPath)).length, 0, "today's note exists, empty, in the store");
+  assert.equal(await page.evaluate(async (today) => (await window.pkmSpike.store.list()).filter((path) => path.includes(today)).length, today), 1);
+  assert.equal(await page.getByRole("group", { name: "Day" }).count(), 1, "the header has previous, Today, next");
+  await page.screenshot({ path: join(outDir, "phone-daily.png") });
+  // Typing saves, and the phone shows the status in the view.
+  await day.getByRole("button", { name: "Add text" }).click();
+  await page.keyboard.type("Phone note");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, todayPath, Buffer.from("Phone note\n"));
+  await page.locator(".daily-status").getByText("Saved.").waitFor();
+  await dock.getByRole("button", { name: "Agent" }).click();
+  await page.getByText("Agents connect over MCP (coming)").waitFor();
+  assert.equal(await dock.getByRole("button", { name: "Agent" }).getAttribute("aria-current"), "page");
+  assert.equal(await page.locator(".phone-list").count(), 0);
+  await dock.getByRole("button", { name: "Home" }).click();
+  await page.locator(".phone-list").waitFor();
+
+  // List -> note -> list through the back button and history.
+  await openNote(page);
+  assert.equal(await page.locator(".phone-doc .note-header").count(), 1);
+  assert.equal(await page.getByRole("navigation", { name: "Main" }).count(), 0, "the note screen has no dock");
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.locator(".phone-list").waitFor();
+  await page.screenshot({ path: join(outDir, "phone-list-light.png") });
+
+  // A browser/Android history back reaches the same place as the top-bar button.
+  await openNote(page);
+  await page.goBack();
+  await page.locator(".phone-list").waitFor();
+
+  // Settings is reachable from the list and fits the phone.
+  await page.getByRole("button", { name: "Settings" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.waitFor();
+  const tabHeight = await settings.getByRole("button", { name: "Appearance" }).evaluate((button) => button.getBoundingClientRect().height);
+  assert.ok(tabHeight >= 44, `settings tab is ${tabHeight}px tall`);
+  await settings.getByRole("button", { name: "Close settings" }).click();
+  await settings.waitFor({ state: "detached" });
+
+  // List -> note -> search panel -> back to the note.
+  await openNote(page);
+  // The pill has no Search button; Search is an entry of its more menu.
+  assert.equal(await page.getByRole("button", { name: "Search", exact: true }).count(), 0, "the note screen has no Search button");
+  await chooseMenu(page, "menuitem", "Search");
+  await page.locator(".mobile-search").waitFor();
+  await page.getByLabel("Search notes").fill("cafe");
+  const accentHit = page.locator(".mobile-search-hit").first();
+  await accentHit.waitFor();
+  assert.match(await accentHit.textContent(), /café/);
+  await page.getByLabel("Search notes").fill("Zoë");
+  const bodyHit = page.locator(".mobile-search-hit").first();
+  await bodyHit.waitFor();
+  assert.match(await bodyHit.textContent(), /2026-12-05/);
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.locator(`.phone-doc .note-header[data-path="${notePath}"]`).waitFor({ state: "attached" });
+
+  // Source mode: the toolbar appears with focus and does not overlap the field.
+  await chooseMenu(page, "menuitemradio", "Source");
+  await page.getByRole("textbox", { name: "Markdown", exact: true }).focus();
+  const toolbar = page.locator("[data-markdown-toolbar]");
+  await toolbar.waitFor();
+  const metrics = await page.evaluate(() => {
+    const field = document.querySelector('textarea');
+    const bar = document.querySelector("[data-markdown-toolbar]");
+    return { field: field.getBoundingClientRect().toJSON(), bar: bar.getBoundingClientRect().toJSON() };
+  });
+  assert.ok(metrics.bar.top >= metrics.field.bottom - 1, `toolbar overlaps the textarea: ${JSON.stringify(metrics)}`);
+
+  // The toolbar's three states: the handle opens one step and closes from
+  // full; a swipe up or down moves one step; a short drag changes nothing.
+  assert.equal(await toolbar.getAttribute("data-state"), "compact");
+  const handle = toolbar.getByRole("button", { name: /Show (more|all|fewer) tools/ });
+  assert.equal(await handle.getAttribute("aria-expanded"), "false");
+  const rowCount = () => toolbar.locator(".tool-row").count();
+  const toolCount = () => toolbar.locator(".tool-row button").count();
+  assert.equal(await rowCount(), 1);
+  const compactTools = await toolCount();
+  await handle.click();
+  assert.equal(await toolbar.getAttribute("data-state"), "half");
+  assert.equal(await handle.getAttribute("aria-expanded"), "true");
+  assert.equal(await rowCount(), 2);
+  assert.ok(await toolCount() > compactTools, "half shows more tools");
+  await handle.click();
+  assert.equal(await toolbar.getAttribute("data-state"), "full");
+  assert.equal(await rowCount(), 1, "full is one grid");
+  assert.equal(await toolCount(), 8, "full shows every tool");
+  await handle.click();
+  assert.equal(await toolbar.getAttribute("data-state"), "compact");
+  const swipe = async (dy) => {
+    const box = await toolbar.boundingBox();
+    const x = box.x + 40;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + dy / 2, { steps: 4 });
+    await page.mouse.move(x, y + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  await swipe(-12);
+  assert.equal(await toolbar.getAttribute("data-state"), "compact", "a short drag changes nothing");
+  await swipe(-60);
+  assert.equal(await toolbar.getAttribute("data-state"), "half");
+  await swipe(-60);
+  assert.equal(await toolbar.getAttribute("data-state"), "full");
+  await swipe(60);
+  assert.equal(await toolbar.getAttribute("data-state"), "half");
+  await swipe(60);
+  assert.equal(await toolbar.getAttribute("data-state"), "compact");
+
+  // Edit and save; every byte outside the replaced range stays identical.
+  const before = await bytes(page, notePath);
+  await selectText(page, "Thursday", "Thursday note");
+  await save(page);
+  const expected = Buffer.from(before);
+  const needle = Buffer.from("Thursday");
+  const at = expected.indexOf(needle);
+  assert.ok(at >= 0, "the note contains the edited text");
+  const wanted = Buffer.concat([expected.subarray(0, at), Buffer.from("Thursday note"), expected.subarray(at + needle.length)]);
+  const after = await waitForBytes(page, notePath, wanted);
+  assert.equal(after.length, expected.length + 5);
+  assert.equal(sha256(after), sha256(wanted));
+  assert.equal(await page.locator(".phone-doc .note-header").count(), 1, "the note stays open after saving");
+
+  // Screenshots at deviceScaleFactor 1.
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.screenshot({ path: join(outDir, "phone-light.png") });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await page.screenshot({ path: join(outDir, "phone-dark.png") });
+  await context.close();
+
+  // New objects on the phone: the floating button on Home (the sidebar's own
+  // button stays hidden), the explorer's Files / Tags / Objects switch, and a
+  // sheet that creates a Person from the fixture's synthetic type.
+  const objects = await openPhone(browser, url);
+  await importFixture(objects.page);
+  const home = objects.page;
+  await home.getByRole("button", { name: "New object", exact: true }).waitFor();
+  assert.equal(await home.locator(".phone-list .new-object-row").evaluate((row) => getComputedStyle(row).display), "none",
+    "Home shows the floating button, not the sidebar's");
+  const switcher = home.getByRole("group", { name: "Explorer mode" });
+  assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
+  assert.equal(await switcher.getByRole("button", { name: "Tags" }).isDisabled(), true, "Tags is a disabled placeholder");
+  await switcher.getByRole("button", { name: "Objects" }).click();
+  await home.locator('nav[aria-label="Objects"] button[data-base="People/Person.base"]').waitFor();
+  await switcher.getByRole("button", { name: "Files" }).click();
+  await home.locator('nav[aria-label="Files"] button[title="Archive"]').waitFor();
+  await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });
+  await home.getByRole("button", { name: "New object", exact: true }).click();
+  const sheet = home.getByRole("dialog", { name: "New object" });
+  await sheet.getByLabel("Title", { exact: true }).fill("Grace Example");
+  await sheet.getByLabel("company", { exact: true }).fill("Analytical Engines");
+  await sheet.getByLabel("met", { exact: true }).fill("2026-12-01");
+  await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone-new.png") });
+  await sheet.getByRole("button", { name: "Create", exact: true }).click();
+  const graceNote = "People/Grace Example.md";
+  await home.locator(`.phone-doc .note-header[data-path="${graceNote}"]`).waitFor({ state: "attached" });
+  const grace = (await bytes(home, graceNote)).toString("utf8");
+  assert.match(grace, /^---\ntype: Person\ntags: \[person\]\n/);
+  assert.match(grace, /\ncompany: Analytical Engines\n/);
+  assert.match(grace, /\nmet: 2026-12-01\n/);
+  assert.match(grace, /\nactive: true\n/);
+  assert.match(grace, /\n# Grace Example\n/);
+  await home.getByText("Created People/Grace Example.md. Its base People/Person.base was created.").waitFor();
+  assert.ok(await bytes(home, "People/Person.base"), "the type's base was written");
+  assert.deepEqual(objects.page.errors, []);
+  await objects.context.close();
+
+  // A drawing fills the phone's screen, and a touch drag with the rectangle
+  // tool adds a rectangle that is saved (touch events go through CDP, so they
+  // are real touch pointers, with pointerType "touch").
+  const drawingPhone = await openPhone(browser, url);
+  const drawingPage = drawingPhone.page;
+  await importFixture(drawingPage);
+  const PHONE_DRAWING = "Drawings/Pump.excalidraw.md";
+  const phoneFiles = drawingPage.locator('nav[aria-label="Files"]');
+  const drawingsFolder = phoneFiles.locator('button[title="Drawings"]');
+  if ((await drawingsFolder.getAttribute("aria-expanded")) !== "true") await drawingsFolder.click();
+  await phoneFiles.locator(`button[title="${PHONE_DRAWING}"]`).click();
+  const phoneEditor = drawingPage.locator(`.phone-doc .drawing-editor[data-path="${PHONE_DRAWING}"]`);
+  await phoneEditor.locator(".excalidraw").waitFor();
+  await new Promise((done) => setTimeout(done, 1500));
+  const editorBox = await phoneEditor.boundingBox();
+  const viewport = drawingPage.viewportSize();
+  assert.ok(editorBox.height >= 0.8 * viewport.height, `the drawing is ${Math.round(editorBox.height)}px of a ${viewport.height}px screen`);
+  const rectangles = async () => {
+    const text = Buffer.from(await bytes(drawingPage, PHONE_DRAWING)).toString("utf8");
+    const scene = JSON.parse((await drawingPage.evaluate(([path, text]) => window.pkmSpike.core.drawingRead(path, text), [PHONE_DRAWING, text])).scene);
+    return scene.elements.filter((element) => !element.isDeleted && element.type === "rectangle").length;
+  };
+  const rectanglesBefore = await rectangles();
+  // The radio input sits under its icon (its label takes the tap), so the tap is forced.
+  await phoneEditor.locator('[data-testid="toolbar-rectangle"]').tap({ force: true });
+  const cdp = await drawingPage.context().newCDPSession(drawingPage);
+  const from = { x: editorBox.x + editorBox.width * 0.2, y: editorBox.y + editorBox.height * 0.75 };
+  const to = { x: editorBox.x + editorBox.width * 0.55, y: editorBox.y + editorBox.height * 0.9 };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+  for (let step = 1; step <= 10; step += 1) {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: from.x + ((to.x - from.x) * step) / 10, y: from.y + ((to.y - from.y) * step) / 10 }],
+    });
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const deadline = Date.now() + 10_000;
+  while ((await rectangles()) !== rectanglesBefore + 1) {
+    if (Date.now() >= deadline) throw new Error(`the touch drag saved no rectangle (${rectanglesBefore} before)`);
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.notDeepEqual(await bytes(drawingPage, PHONE_DRAWING), Buffer.from(fixture[PHONE_DRAWING]), "the drawing was saved");
+  assert.deepEqual(drawingPage.errors, []);
+  await drawingPhone.context.close();
+
+  // No horizontal scroll at 360 px.
+  const narrow = await openPhone(browser, url, 360, 800);
+  await importFixture(narrow.page);
+  const scrollWidth = await narrow.page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth));
+  assert.ok(scrollWidth <= 360, `horizontal scroll at 360 px: ${scrollWidth}`);
+  await narrow.context.close();
+
+  // Slash menu on the phone: open it in the empty daily note, check that the
+  // card fits the viewport, and pick an item by touch.
+  const slash = await openPhone(browser, url);
+  await importFixture(slash.page);
+  await slash.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /^Daily/ }).click();
+  const slashDay = slash.page.locator(".daily-editor");
+  await slashDay.getByRole("button", { name: "Add text" }).click();
+  await slash.page.keyboard.type("/task");
+  const card = slash.page.locator('[data-slash-kind="items"]');
+  await card.waitFor();
+  const box = await card.boundingBox();
+  assert.ok(box && box.x >= 0 && box.x + box.width <= 412, `the card fits 412 px: ${JSON.stringify(box)}`);
+  await card.screenshot({ path: join(outDir, "slash-phone.png") });
+  await card.getByRole("option", { name: /Task/ }).tap();
+  await waitForBytes(slash.page, todayPath, Buffer.from("- [ ] \n"));
+  assert.deepEqual(slash.page.errors, []);
+  await slash.context.close();
+
+  const errors = [...page.errors];
+  assert.deepEqual(errors, [], `page errors: ${errors.map((error) => error.message).join("; ")}`);
+  console.log(JSON.stringify({ passed: true, notePath, bytes: after.length, sha256: sha256(after), screenshots: [join(outDir, "phone-light.png"), join(outDir, "phone-dark.png")] }));
+} finally {
+  await browser.close();
+  server.close();
+  await rm(workspace, { recursive: true, force: true });
+}

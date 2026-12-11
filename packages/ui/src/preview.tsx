@@ -1,0 +1,31 @@
+import { lazy, Suspense } from "react";
+import type { NoteHost, Snapshot } from "./host";
+
+export type PreviewProps = {
+  host: NoteHost;
+  note: Snapshot;
+  canWrite: boolean;
+  /** A write went through, or the latest version was read. */
+  onNote: (note: Snapshot) => void;
+  onStatus: (text: string) => void;
+  onRecovery: (id: string) => void;
+  openPath: (path: string, anchor?: Anchor) => void;
+  /** A heading or block to show once the note is drawn; `nonce` repeats a jump. */
+  anchor?: Anchor & { nonce: number };
+};
+
+/** Where to go in a note: a heading, a block id, or the unit that holds a byte offset (a task's start). */
+export type Anchor = { heading?: string; block?: string; byte?: number };
+
+// The editor is loaded on first use: the Tiptap bundle is not needed for a
+// Source view or a grid.
+const RichEditor = lazy(() => import("./rich-editor"));
+
+/** The note's live-preview editor (see rich-editor.tsx). */
+export function Preview(props: PreviewProps) {
+  return (
+    <Suspense fallback={<p className="instruction">Reading the note…</p>}>
+      <RichEditor {...props} />
+    </Suspense>
+  );
+}

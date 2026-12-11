@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 397fea53e439bdf2c77057498296ba2b7c3c5e20d2ba3a9157f1e39768939def # shrinks to pieces = ["# Heading 🌱\n\n", "***\n\n", "# Heading 🌱\n\n", "# Heading 🌱\n\n", "# Heading 🌱\n\n"], crlf = false, bom = false, picks = [(Index(1844674407370955162), Index(9223372036854775808), Index(9223372036854775808), "x"), (Index(3689348816213578078), Index(2447841786899352164), Index(17215759737173037492), "")]
+cc 0af78629f8a46563441ce592d4487d1804afec16b6f2fdd6da1313bc2fc10897 # shrinks to pieces = ["# Heading 🌱\n\n", "# Heading 🌱\n\n", "# Heading 🌱\n\n", "# Heading 🌱\n\n", "# Heading 🌱\n\n", "***\n\n", "# Heading 🌱\n\n"], crlf = false, bom = false, picks = [(Index(14493870343628933413), Index(0), Index(0), "x"), (Index(13176545246459338694), Index(14862526007399682360), Index(18381592302645392279), "#t Ab ")]

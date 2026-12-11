@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "types": [
+    {
+      "name": "Project",
+      "icon": "folder",
+      "folder": "Projects",
+      "template": "Templates/Project.md",
+      "base": "Projects/Projects.base",
+      "properties": [
+        {
+          "key": "status",
+          "kind": "text"
+        },
+        {
+          "key": "due",
+          "kind": "date"
+        },
+        {
+          "key": "completed",
+          "kind": "checkbox",
+          "default": false
+        }
+      ]
+    }
+  ]
+}
