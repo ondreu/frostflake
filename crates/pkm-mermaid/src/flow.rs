@@ -715,8 +715,10 @@ pub fn parse_edge_line(text: &str) -> Option<(Vec<NodeOcc>, Vec<EdgeOcc>)> {
         if i >= text.len() || text[i..].trim() == ";" {
             break;
         }
-        let hit = match_arrow_at(text, i)?;
+        let mut hit = match_arrow_at(text, i)?;
         let arrow_start = hit.start;
+        let mut hit_token = hit.token.clone();
+        let mut hit_end = hit.end;
         let mut cursor = hit.end;
         let (label, label_span, label_form) = read_edge_label(text, cursor);
         if label_span.is_some() {
@@ -730,6 +732,12 @@ pub fn parse_edge_line(text: &str) -> Option<(Vec<NodeOcc>, Vec<EdgeOcc>)> {
             if label_form == LabelForm::Colon {
                 let at = skip_ws(text, cursor);
                 if let Some(second) = match_arrow_at(text, at) {
+                    // The second token is the arrow; the first `--` plus
+                    // the label text is the loose spelling. Report the
+                    // second token so retype/relabel stay consistent.
+                    hit_token = second.token.clone();
+                    hit_end = second.end;
+                    hit.start = second.start;
                     cursor = second.end;
                 }
             }
@@ -741,8 +749,8 @@ pub fn parse_edge_line(text: &str) -> Option<(Vec<NodeOcc>, Vec<EdgeOcc>)> {
         edges.push(EdgeOcc {
             from: nodes.len() - 2,
             to: nodes.len() - 1,
-            arrow: hit.token.clone(),
-            arrow_span: (arrow_start, hit.end),
+            arrow: hit_token.clone(),
+            arrow_span: (hit.start, hit_end),
             label,
             label_span,
             label_form,
