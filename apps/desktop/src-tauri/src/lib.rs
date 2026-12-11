@@ -1429,7 +1429,7 @@ async fn add_comment(
     }
     let revision = parse_revision(&revision)?;
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || {
+    let result = command_task(move || {
         comment_edit_in_vault(&vault, path, revision, |source| {
             pkm_core::comments::add_comment(source, start, end, &text)
         })
@@ -1461,7 +1461,7 @@ async fn edit_comment(
     let revision = parse_revision(&revision)?;
     let comment = pkm_core::comments::Comment::from(&comment);
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || {
+    let result = command_task(move || {
         comment_edit_in_vault(&vault, path, revision, |source| {
             pkm_core::comments::edit_comment_text(source, &comment, &text)
         })
@@ -1492,7 +1492,7 @@ async fn remove_comment(
     let revision = parse_revision(&revision)?;
     let comment = pkm_core::comments::Comment::from(&comment);
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || {
+    let result = command_task(move || {
         comment_edit_in_vault(&vault, path, revision, |source| {
             pkm_core::comments::remove_comment(source, &comment)
         })
@@ -1854,6 +1854,19 @@ async fn vault_task<T: Send + 'static>(
             message: error.to_string(),
         })?
         .map_err(CommandError::from)
+}
+
+/// Runs a blocking task whose errors are already command errors, such as
+/// the comment edits that report a core refusal or a revision conflict.
+async fn command_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
+) -> Result<T, CommandError> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| CommandError::Failed {
+            code: "worker_failed",
+            message: error.to_string(),
+        })?
 }
 
 #[tauri::command]
