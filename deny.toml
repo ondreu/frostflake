@@ -14,9 +14,9 @@ ignore = []
 # are transitive and have no fixed release yet; each occurrence is
 # reviewed when the dependency next updates. Fixing future advisories
 # by bumping the lockfile updates this file in the same commit.
-unmaintained = "warn"
-unsound = "warn"
-yanked = "warn"
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "all"
 
 [bans]
 multiple-versions = "warn"
