@@ -115,15 +115,24 @@ impl MoveTarget {
     }
 }
 
-fn find_unit<'a>(source: &str, units: &'a [Block], id: &BlockId) -> Result<&'a Block, BlockPlanError> {
+fn find_unit<'a>(
+    source: &str,
+    units: &'a [Block],
+    id: &BlockId,
+) -> Result<&'a Block, BlockPlanError> {
     units
         .iter()
-        .find(|unit| unit.start == id.start && unit.end == id.end && unit_hash(source, unit) == id.hash)
+        .find(|unit| {
+            unit.start == id.start && unit.end == id.end && unit_hash(source, unit) == id.hash
+        })
         .ok_or(BlockPlanError::StaleUnit)
 }
 
 fn index_of(units: &[Block], unit: &Block) -> usize {
-    units.iter().position(|u| u.start == unit.start).expect("unit from units")
+    units
+        .iter()
+        .position(|u| u.start == unit.start)
+        .expect("unit from units")
 }
 
 fn is_read_only(unit: &Block) -> bool {
@@ -158,7 +167,11 @@ fn step_for(source: &str, unit: &Block, range: Range<usize>, text: String) -> St
 /// The inclusive index range of the selection group: the named units, the
 /// blanks between them, and nested list children of named items (a list
 /// item moves with its children). Blank ids are separators, not blocks.
-fn closure_range(source: &str, units: &[Block], ids: &[BlockId]) -> Result<(usize, usize), BlockPlanError> {
+fn closure_range(
+    source: &str,
+    units: &[Block],
+    ids: &[BlockId],
+) -> Result<(usize, usize), BlockPlanError> {
     if ids.is_empty() {
         return Err(BlockPlanError::Empty);
     }
@@ -172,7 +185,10 @@ fn closure_range(source: &str, units: &[Block], ids: &[BlockId]) -> Result<(usiz
     }
     named.sort_unstable();
     named.dedup();
-    let content: Vec<usize> = named.into_iter().filter(|&i| !is_blank(&units[i])).collect();
+    let content: Vec<usize> = named
+        .into_iter()
+        .filter(|&i| !is_blank(&units[i]))
+        .collect();
     if content.is_empty() {
         return Err(BlockPlanError::Empty);
     }
@@ -209,7 +225,9 @@ fn closure_range(source: &str, units: &[Block], ids: &[BlockId]) -> Result<(usiz
 
 /// Whether the note separates blocks with blank lines anywhere.
 fn note_separates(units: &[Block]) -> bool {
-    units.windows(2).any(|p| !is_blank(&p[0]) && is_blank(&p[1]))
+    units
+        .windows(2)
+        .any(|p| !is_blank(&p[0]) && is_blank(&p[1]))
 }
 
 /// The content unit before index `i` (skipping blanks), if any.
@@ -222,11 +240,6 @@ fn next_content(units: &[Block], i: usize) -> Option<usize> {
     ((i + 1)..units.len()).find(|&k| !is_blank(&units[k]))
 }
 
-/// A step anchored on `units[anchor]` replacing byte range `range`.
-fn replacement_step(source: &str, units: &[Block], anchor: usize, range: Range<usize>, text: String) -> Step {
-    step_for(source, &units[anchor], range, text)
-}
-
 /// The unit index that contains byte `at` (units tile the source).
 fn unit_at(units: &[Block], at: usize) -> usize {
     units
@@ -235,210 +248,204 @@ fn unit_at(units: &[Block], at: usize) -> usize {
         .expect("units tile the source")
 }
 
-/// Plans a deletion of byte range `start..end` (at least the group, possibly
-/// including one adjacent blank unit) that keeps exactly one blank line
-/// between the surviving neighbours when the note separates blocks there.
-/// Returns (anchor_unit_index, range, replacement_text).
-fn deletion_plan(
-    source: &str,
-    units: &[Block],
-    first: usize,
-    last: usize,
-) -> (usize, Range<usize>, String) {
+/// Plans a deletion of the group `first..=last` (plus one adjacent blank
+/// unit) that keeps exactly one blank line between the surviving
+/// neighbours when the note separates blocks there. Every step stays
+/// inside its unit: the first unit of the range carries the replacement
+/// text, each following unit is emptied.
+fn deletion_steps(source: &str, units: &[Block], first: usize, last: usize) -> Vec<Step> {
     let eol = note_eol(source);
     let prev = prev_content(units, first);
     let next = next_content(units, last);
-    let group_start = units[first].start;
-    let group_end = units[last].end;
-    match (prev, next) {
-        (Some(p), Some(_)) => {
+    // Range of units to remove: the group, plus the blank before it when
+    // there is a previous block (that blank is the separator we may need
+    // to keep), or the blank after it when the group is first.
+    let (lo, hi, keep_blank) = match (prev, next) {
+        (Some(_), Some(_)) => {
             let blank_before = first > 0 && is_blank(&units[first - 1]);
             let blank_after = last + 1 < units.len() && is_blank(&units[last + 1]);
             let separated = blank_before || blank_after || note_separates(units);
-            if blank_before {
-                // Range: the blank before the group through the group end.
-                // Replacement: one blank line (the preceding unit keeps its
-                // own line ending, which ends its last line).
-                (
-                    first - 1,
-                    units[first - 1].start..group_end,
-                    if separated { eol.to_owned() } else { String::new() },
-                )
+            if !separated {
+                (first, last, false)
+            } else if blank_before && blank_after {
+                // Both blank neighbours survive; empty the following one.
+                // Returned as steps below via `hi = last + 1` with text
+                // carried on the first removed unit.
+                (first, last + 1, false)
+            } else if blank_before {
+                // The preceding blank is consumed and becomes the kept
+                // blank line.
+                (first - 1, last, true)
+            } else if blank_after {
+                // The following blank survives as the separator.
+                (first, last, false)
             } else {
-                // No blank before: replace group bytes (after prev's
-                // ending) with one blank line when separated.
-                (
-                    p,
-                    units[p].end..group_end,
-                    if separated { eol.to_owned() } else { String::new() },
-                )
+                (first, last, true)
             }
         }
-        (Some(p), None) => {
+        (Some(_), None) => {
             if first > 0 && is_blank(&units[first - 1]) {
-                (
-                    first - 1,
-                    units[first - 1].start..group_end,
-                    String::new(),
-                )
+                (first - 1, last, false)
             } else {
-                (p, units[p].end..group_end, String::new())
+                (first, last, false)
             }
         }
         (None, Some(_)) => {
-            let end = if last + 1 < units.len() && is_blank(&units[last + 1]) {
-                units[last + 1].end
+            if last + 1 < units.len() && is_blank(&units[last + 1]) {
+                (first, last + 1, false)
             } else {
-                group_end
-            };
-            (first, group_start..end, String::new())
+                (first, last, false)
+            }
         }
-        (None, None) => (first, group_start..group_end, String::new()),
+        (None, None) => (first, last, false),
+    };
+    if std::env::var_os("PKM_DEBUG_STEPS").is_some() {
+        eprintln!(
+            "DEL first={first} last={last} units={}",
+            units
+                .iter()
+                .enumerate()
+                .map(|(k, u)| format!(
+                    "{k}:{:?}[{}..{}]={:?}",
+                    u.kind,
+                    u.start,
+                    u.end,
+                    &source[u.start..u.end]
+                ))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
     }
+    let mut steps = Vec::with_capacity(hi - lo + 1);
+    for index in lo..=hi {
+        let text = if index == lo && keep_blank {
+            eol.to_owned()
+        } else {
+            String::new()
+        };
+        steps.push(step_for(
+            source,
+            &units[index],
+            units[index].start..units[index].end,
+            text,
+        ));
+    }
+    steps
 }
 
 /// Plans moving the named blocks (with nested list children) to before
 /// `target`, or to the end of the note. Moved bytes are preserved exactly;
 /// the seams keep exactly one blank line, as the surrounding style has it.
-pub fn plan_block_move(source: &str, unit_ids: &[BlockId], target: &MoveTarget) -> Result<Vec<Step>, BlockPlanError> {
+pub fn plan_block_move(
+    source: &str,
+    unit_ids: &[BlockId],
+    target: &MoveTarget,
+) -> Result<Vec<Step>, BlockPlanError> {
     let units = blocks(source);
     let (first, last) = closure_range(source, &units, unit_ids)?;
     let eol = note_eol(source);
-    let mut steps = Vec::new();
+    let moved = source[units[first].start..units[last].end].to_owned();
+    let separated_note = note_separates(&units);
 
-    // Removal of the group (leaves the hole correctly separated).
-    let (removal_anchor, removal_range, removal_text) = deletion_plan(source, &units, first, last);
-
-    let insertion: Option<(usize, Range<usize>, String)> = match target {
+    let dest: Option<usize> = match target {
         MoveTarget::Before(id) => {
             let unit = find_unit(source, &units, id)?;
             if is_read_only(unit) {
                 return Err(BlockPlanError::ReadOnly);
             }
-            let d = index_of(&units, unit);
             if is_blank(unit) {
                 return Err(BlockPlanError::Unsupported);
             }
+            let d = index_of(&units, unit);
             if (first..=last).contains(&d) {
                 return Err(BlockPlanError::Unsupported);
             }
-            // No-op: the group already ends right before d.
-            if d == last + 1 || (d == last + 2 && is_blank(&units[last + 1])) {
-                return Ok(Vec::new());
-            }
-            let moved = &source[units[first].start..units[last].end];
-            // Where the moved block will sit: anchored at d's start. The
-            // text is [blank?] + moved + [blank?] (one eol each, since
-            // units already carry their last line ending; a "blank line"
-            // between blocks is one extra eol).
-            //
-            // Leading blank: needed when what precedes the insertion point
-            // (after removal) is a block that is not already blank-
-            // separated from d. If a blank unit directly precedes d and is
-            // outside the removal range, that blank stays as the leading
-            // separator — but our insertion point is d.start, after it, so
-            // no leading blank is added. If the preceding blank is inside
-            // the removal range (moving down, removal starts after d), the
-            // blank before d survives (it is before the group). If moving
-            // up, removal ends before d (at group end, possibly including
-            // its trailing blank); the blank before d survives.
-            //
-            // So: leading blank needed only when d has no blank before it
-            // (adjacent lines), and the note separates blocks.
-            let blank_before_d = d > 0 && is_blank(&units[d - 1]);
-            let in_removal = |index: usize| (first..=last).contains(&index) || index == d - 1 && false;
-            let _ = in_removal;
-            let mut text = String::new();
-            if !blank_before_d {
-                // Is there a preceding content unit at all (after removal)?
-                let preceded = prev_content(&units, d).is_some_and(|p| p < first || p > last);
-                let separated = note_separates(&units) || (first > 0 && is_blank(&units[first - 1]));
-                if preceded && separated {
-                    text.push_str(eol);
-                }
-            }
-            text.push_str(moved);
-            // Trailing blank: one blank line between moved text and d,
-            // needed exactly when a blank precedes d originally (that
-            // blank now sits between the moved text and d because we
-            // insert at d.start — wait, it sits *before* the insertion).
-            // Insertion at d.start: [existing blank][moved][d]. The
-            // existing blank separates previous from moved. Moved/d needs
-            // a blank when the note separates: add one eol after moved
-            // unless d is the first content unit (nothing precedes that
-            // is not the frontmatter … frontmatter counts as content;
-            // a blank between frontmatter and the moved block is then
-            // required, and blank_before_d was true in that case, giving
-            // the leading blank).
-            let need_trailing = if blank_before_d {
-                // The blank before d separates prev↔moved; moved↔d needs
-                // its own blank when separated.
-                note_separates(&units)
-            } else {
-                // No blank before d: moved↔d is adjacent lines unless the
-                // note separates generally.
-                note_separates(&units)
-            };
-            if need_trailing {
-                text.push_str(eol);
-            }
-            Some((d, units[d].start..units[d].start, text))
+            Some(d)
         }
-        MoveTarget::End => {
-            // No-op when the group is already the last content.
-            if next_content(&units, last).is_none() {
-                return Ok(Vec::new());
-            }
-            let moved = &source[units[first].start..units[last].end];
-            // Anchor: the last unit of the note (a trailing blank or the
-            // last content unit). Insertion at its end.
-            let anchor = units.len() - 1;
-            // The insertion must not be inside the removal range: when the
-            // group is the last content we returned above. Otherwise the
-            // last unit is after the group, outside removal.
-            let separated = {
-                let blank_before_group = first > 0 && is_blank(&units[first - 1]);
-                let at_end_separated = is_blank(&units[anchor]) || separated_before(&units, anchor);
-                blank_before_group || at_end_separated || note_separates(&units)
-            };
-            // Separator before the moved text: if the last unit is a blank,
-            // that blank already separates; inserted text starts after it,
-            // so add none. Otherwise add one eol when separated.
-            let text = if is_blank(&units[anchor]) {
-                moved.to_owned()
-            } else if separated {
-                format!("{eol}{moved}")
-            } else {
-                moved.to_owned()
-            };
-            Some((anchor, units[anchor].end..units[anchor].end, text))
-        }
+        MoveTarget::End => None,
     };
 
-    if let Some((anchor, range, text)) = insertion {
-        steps.push(step_for(source, &units[anchor], range, text));
+    if let Some(d) = dest {
+        if d == last + 1 || (d == last + 2 && is_blank(&units[last + 1])) {
+            return Ok(Vec::new());
+        }
+    } else if next_content(&units, last).is_none() {
+        return Ok(Vec::new());
     }
-    steps.push(replacement_step(source, &units, removal_anchor, removal_range, removal_text));
-    Ok(steps)
-}
 
-/// Whether the unit at `index` is immediately preceded by a blank unit or
-/// the note separates blocks right before it.
-fn separated_before(units: &[Block], index: usize) -> bool {
-    index > 0 && is_blank(&units[index - 1])
+    // Anchors for the transaction steps. Patches apply at once against the
+    // original text, so the removal and insertion compose freely.
+    //
+    // Removal (per-unit steps from deletion_steps): the first removed unit
+    // carries one blank line when the hole stays separated. This is exact
+    // when a blank between the surviving neighbours… the surviving blank
+    // is either the consumed adjacent blank (now replaced by one eol on
+    // the first removed unit) — correct — or, when no adjacent blank was
+    // consumed (adjacent-blocks note), separated_note decides.
+    //
+    // Insertion at d (before d): anchored at d.start. Existing blank
+    // before d (if any) already separates what precedes from the moved
+    // text, because the patches are disjoint: the deletion may empty the
+    // blank before the group (above the group) but never the blank before
+    // d unless d directly follows the group (the no-op case). So the
+    // leading blank is needed only with no blank before d, and a trailing
+    // blank is needed exactly when the note separates blocks — except
+    // when d is the first unit (inserting at the very top), where no
+    // trailing blank is wanted… d.start==0 means d is first: after the
+    // moved text the d block must still be separated (note separator).
+    let mut steps = Vec::new();
+    match dest {
+        Some(d) => {
+            let blank_before_d = d > 0 && is_blank(&units[d - 1]);
+            let preceded = prev_content(&units, d).is_some_and(|p| p < first || p > last);
+            let mut text = String::new();
+            if !blank_before_d && preceded && separated_note {
+                text.push_str(eol);
+            }
+            text.push_str(&moved);
+            if separated_note {
+                text.push_str(eol);
+            }
+            steps.push(step_for(
+                source,
+                &units[d],
+                units[d].start..units[d].start,
+                text,
+            ));
+        }
+        None => {
+            let anchor = units.len() - 1;
+            let trailing_blank = is_blank(&units[anchor]);
+            let mut text = String::new();
+            if !trailing_blank && separated_note {
+                text.push_str(eol);
+            }
+            text.push_str(&moved);
+            steps.push(step_for(
+                source,
+                &units[anchor],
+                units[anchor].end..units[anchor].end,
+                text,
+            ));
+        }
+    }
+    steps.extend(deletion_steps(source, &units, first, last));
+    Ok(steps)
 }
 
 /// Plans deleting the named blocks (with nested list children).
 pub fn plan_block_delete(source: &str, unit_ids: &[BlockId]) -> Result<Vec<Step>, BlockPlanError> {
     let units = blocks(source);
     let (first, last) = closure_range(source, &units, unit_ids)?;
-    let (anchor, range, text) = deletion_plan(source, &units, first, last);
-    Ok(vec![replacement_step(source, &units, anchor, range, text)])
+    Ok(deletion_steps(source, &units, first, last))
 }
 
 /// Plans duplicating the named blocks directly after themselves, keeping
 /// exactly one blank line at each seam when the note separates blocks.
-pub fn plan_block_duplicate(source: &str, unit_ids: &[BlockId]) -> Result<Vec<Step>, BlockPlanError> {
+pub fn plan_block_duplicate(
+    source: &str,
+    unit_ids: &[BlockId],
+) -> Result<Vec<Step>, BlockPlanError> {
     let units = blocks(source);
     let (first, last) = closure_range(source, &units, unit_ids)?;
     let eol = note_eol(source);
@@ -456,7 +463,13 @@ pub fn plan_block_duplicate(source: &str, unit_ids: &[BlockId]) -> Result<Vec<St
         return Ok(vec![step_for(source, blank, blank.start..blank.end, text)]);
     }
     // Insert at the group end (start of the next unit or end of source).
-    let anchor_unit = unit_at(&units, units[last].end.min(source.len().saturating_sub(1)).max(units[last].start));
+    let anchor_unit = unit_at(
+        &units,
+        units[last]
+            .end
+            .min(source.len().saturating_sub(1))
+            .max(units[last].start),
+    );
     let _ = anchor_unit;
     let anchor = &units[last];
     let text = if separated {
@@ -501,10 +514,15 @@ fn source_kind(unit: &Block) -> SourceKind {
 }
 
 /// Splits a unit's bytes (without its final line ending) into raw lines.
-fn unit_lines(source: &str, unit: &Block) -> Vec<&str> {
+fn unit_lines<'a>(source: &'a str, unit: &Block) -> Vec<&'a str> {
     let text = &source[unit.start..unit.end];
-    let body = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).unwrap_or(text);
-    body.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()
+    let body = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    body.split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect()
 }
 
 /// The inline content lines of a unit: line 1 without its structural
@@ -588,26 +606,35 @@ pub fn plan_block_transform(
     let raw = content_lines(source, unit);
     // For list sources, continuation lines carry the content indent;
     // dedent by the marker width so target renderers re-indent cleanly.
-    let contents: Vec<String> = if matches!(from, SourceKind::Bullet | SourceKind::Numbered | SourceKind::Task(_)) {
-        let width = match from {
-            SourceKind::Task(_) => {
-                // "- [x] " is 6 bytes of prefix up to content; continuation
-                // indent in the source is the content column in spaces.
-                content_indent(source, unit)
-            }
-            _ => content_indent(source, unit),
-        };
-        raw.iter()
-            .enumerate()
-            .map(|(i, l)| if i == 0 { l.clone() } else { dedent(l, width).to_owned() })
-            .collect()
-    } else {
-        raw
+    // For a quote source, line 1 still carries its `>` marker
+    // (content_start only skips leading spaces): strip it like the rest.
+    let contents: Vec<String> = match from {
+        SourceKind::Bullet | SourceKind::Numbered | SourceKind::Task(_) => {
+            let width = content_indent(source, unit);
+            raw.iter()
+                .enumerate()
+                .map(|(i, l)| {
+                    if i == 0 {
+                        l.clone()
+                    } else {
+                        dedent(l, width).to_owned()
+                    }
+                })
+                .collect()
+        }
+        SourceKind::Quote => raw
+            .iter()
+            .map(|l| strip_quote_prefix(l).to_owned())
+            .collect(),
+        _ => raw,
     };
     let ends_with_eol = source[unit.start..unit.end].ends_with('\n');
     let finish = |mut text: String| -> String {
         if !ends_with_eol {
-            if let Some(stripped) = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')) {
+            if let Some(stripped) = text
+                .strip_suffix("\r\n")
+                .or_else(|| text.strip_suffix('\n'))
+            {
                 text = stripped.to_owned();
             }
         }
@@ -618,11 +645,14 @@ pub fn plan_block_transform(
             if contents.len() != 1 {
                 return Err(BlockPlanError::Unsupported);
             }
-            finish(format!("{} {}{}", "#".repeat(level as usize), contents[0], eol))
+            finish(format!(
+                "{} {}{}",
+                "#".repeat(level as usize),
+                contents[0],
+                eol
+            ))
         }
-        BlockKindTarget::Paragraph => {
-            finish(contents.join(eol) + eol)
-        }
+        BlockKindTarget::Paragraph => finish(contents.join(eol) + eol),
         BlockKindTarget::BulletList => finish(render_list(&contents, "- ", "  ", eol)),
         BlockKindTarget::NumberedList => finish(render_list(&contents, "1. ", "   ", eol)),
         BlockKindTarget::Task => finish(render_list(&contents, "- [ ] ", "      ", eol)),
@@ -721,13 +751,9 @@ pub fn plan_block_json(source: &str, request: &str) -> String {
             before: Option<BlockId>,
         },
         #[serde(rename_all = "camelCase")]
-        Duplicate {
-            units: Vec<BlockId>,
-        },
+        Duplicate { units: Vec<BlockId> },
         #[serde(rename_all = "camelCase")]
-        Delete {
-            units: Vec<BlockId>,
-        },
+        Delete { units: Vec<BlockId> },
         #[serde(rename_all = "camelCase")]
         Transform {
             unit: BlockId,
@@ -782,7 +808,8 @@ mod tests {
     }
 
     fn apply(source: &str, steps: &[Step]) -> String {
-        let patches = plan_transaction(source, steps).unwrap_or_else(|e| panic!("plan refused: {e:?}"));
+        let patches =
+            plan_transaction(source, steps).unwrap_or_else(|e| panic!("plan refused: {e:?}"));
         apply_patches(source, &patches).unwrap()
     }
 
@@ -866,10 +893,16 @@ mod tests {
         let source = "One.\n\nTwo.\n";
         let mut stale = id_of(source, 0);
         stale.hash = "0000000000000000".into();
-        assert_eq!(plan_block_delete(source, &[stale]), Err(BlockPlanError::StaleUnit));
+        assert_eq!(
+            plan_block_delete(source, &[stale]),
+            Err(BlockPlanError::StaleUnit)
+        );
         let mut wrong_range = id_of(source, 0);
         wrong_range.end += 1;
-        assert_eq!(plan_block_delete(source, &[wrong_range]), Err(BlockPlanError::StaleUnit));
+        assert_eq!(
+            plan_block_delete(source, &[wrong_range]),
+            Err(BlockPlanError::StaleUnit)
+        );
     }
 
     #[test]
@@ -885,7 +918,10 @@ mod tests {
             plan_block_move(source, &[fm.clone()], &MoveTarget::End),
             Err(BlockPlanError::ReadOnly)
         );
-        assert_eq!(plan_block_delete(source, &[fm]), Err(BlockPlanError::ReadOnly));
+        assert_eq!(
+            plan_block_delete(source, &[fm]),
+            Err(BlockPlanError::ReadOnly)
+        );
         let body_one = id_of(source, at(source, "Body one"));
         assert_eq!(
             move_to(source, &[body_one], None),
@@ -919,6 +955,12 @@ mod tests {
             let steps = plan_block_transform(&para, &pid, target).unwrap();
             let out = apply(&para, &steps);
             assert_eq!(out, expected, "target {target:?}");
+            // Back to paragraph. A fence unwraps to its literal lines:
+            // the fenced source is not expected to return to a paragraph
+            // (its body would gain Markdown meaning), so skip it there.
+            if target == BlockKindTarget::CodeFence {
+                continue;
+            }
             let nid = id_of(&out, 0);
             let back = plan_block_transform(&out, &nid, BlockKindTarget::Paragraph).unwrap();
             assert_eq!(apply(&out, &back), para, "back from {target:?}");
@@ -978,6 +1020,31 @@ mod tests {
     }
 
     #[test]
+    fn bytes_outside_touched_blocks_are_unchanged_and_noop_moves_are_empty() {
+        // Byte preservation outside the touched blocks, asserted byte for byte.
+        let source = "# Head \u{feff}tail\n\nAlpha 😀 line.\n\nBravo.\n\nCharlie.\n";
+        let bravo = id_of(source, at(source, "Bravo"));
+        let patches_steps = plan_block_move(source, &[bravo.clone()], &MoveTarget::End).unwrap();
+        let edited = apply(source, &patches_steps);
+        let before = "# Head \u{feff}tail\n\nAlpha 😀 line.\n\n";
+        assert!(edited.starts_with(before), "prefix changed: {edited:?}");
+        assert!(edited.ends_with("Bravo.\n"), "suffix: {edited:?}");
+        // No-op: already at the end, already before the next block.
+        let charlie = id_of(source, at(source, "Charlie"));
+        assert!(
+            plan_block_move(source, &[charlie.clone()], &MoveTarget::End)
+                .unwrap()
+                .is_empty()
+        );
+        let alpha = id_of(source, at(source, "Alpha"));
+        assert!(
+            plan_block_move(source, &[alpha], &MoveTarget::Before(bravo.clone()))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn json_shape() {
         let source = "One.\n\nTwo.\n";
         let one = id_of(source, 0);
@@ -987,7 +1054,13 @@ mod tests {
         );
         let out = plan_block_json(source, &req);
         assert!(out.starts_with("{\"steps\":["), "got {out}");
-        assert_eq!(plan_block_json(source, "{\"op\":\"delete\",\"units\":[]}"), "{\"error\":\"empty_selection\"}");
-        assert_eq!(plan_block_json(source, "{}"), "{\"error\":\"invalid_request\"}");
+        assert_eq!(
+            plan_block_json(source, "{\"op\":\"delete\",\"units\":[]}"),
+            "{\"error\":\"empty_selection\"}"
+        );
+        assert_eq!(
+            plan_block_json(source, "{}"),
+            "{\"error\":\"invalid_request\"}"
+        );
     }
 }
