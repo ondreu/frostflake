@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], pendingLoss: [] };
 
 // Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
 // Each file is written as exact bytes and checked again after it was viewed.
@@ -352,6 +352,47 @@ async function markdownStructure(page) {
       if (c.marker) assert.equal(units[at].marker, c.marker, `${c.name} at ${position}: marker`);
       if (c.task) assert.equal(units[at].task, true, `${c.name} at ${position}: task box`);
     }
+  }
+}
+
+// WEB-02: a pending block typed with structure (a list item and its
+// continuation, a fence with body, a math block, an ordered item) must reach
+// the stored bytes on Escape, and still show in the live editor after the
+// save. Before the fix the save wrote the bytes but the rebase discarded
+// the node, and the reload after Escape lost the typed text for good.
+const PENDING_LOSS = "Data/Pending structure.md";
+async function pendingStructureLoss(page) {
+  const cases = [
+    { name: "bullet-list",
+      type: ["- typed item one", "Enter", "typed item two"],
+      expected: "# B2\n\nBase.\n\n- typed item one\ntyped item two\n" },
+    { name: "fence",
+      type: ["```js", "Enter", "const typed = 2;"],
+      expected: "# B2\n\nBase.\n\n```js\nconst typed = 2;\n`\n" },
+    { name: "math",
+      type: ["$$", "Enter", "y2typed"],
+      expected: "# B2\n\nBase.\n\n$$\ny2typed\n$\n" },
+    { name: "ordered",
+      type: ["1. typed first", "Enter", "typed second"],
+      expected: "# B2\n\nBase.\n\n1. typed first\ntyped second\n" },
+  ];
+  for (const c of cases) {
+    await putExternal(page, PENDING_LOSS, encode("# B2\n\nBase.\n"));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, PENDING_LOSS, "preview");
+    await page.getByRole("button", { name: "Add text" }).click();
+    for (const part of c.type) {
+      if (part === "Enter") await page.keyboard.press("Enter");
+      else await page.keyboard.type(part);
+    }
+    await page.keyboard.press("Escape");
+    await waitForBytes(page, PENDING_LOSS, encode(c.expected));
+    const shown = await page.locator(".preview").textContent();
+    assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
+    assert.equal(await page.getByText("Your text was not saved:").count(), 0,
+      `${c.name}: nothing typed may be reported lost`);
+    report.pendingLoss.push({ case: c.name, bytes: c.expected });
   }
 }
 
@@ -2066,6 +2107,7 @@ async function scenario(kind, url, workspace) {
   await slashMenu(page);
   await enterInsideMark(page);
   await pendingTypedDuringSave(page);
+  await pendingStructureLoss(page);
   await page.waitForTimeout(200);
   assert.deepEqual(page.errors, []);
 
