@@ -366,7 +366,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "error": "conflict", "current_revision": current["revision"]
         }, conflict
         assert note.read_bytes() == external.encode()
-        assert list(root.iterdir()) == [note]
+        # The pin step above left the (now empty) pin file behind.
+        assert {path.name for path in root.iterdir()} == {note.name, ".frostflake"}
 
         # Sheets: read as rows, change cell by cell; edit_note refuses them.
         sheet = root / "Prices.csv"
