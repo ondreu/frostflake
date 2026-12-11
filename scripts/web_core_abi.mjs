@@ -9,7 +9,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_mermaid_model", "pkm_mermaid_edit"]) {
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -186,22 +186,6 @@ assert.equal(drawingRead.kind, "markdown");
 assert.deepEqual(callRaw("pkm_drawing_save", "Plain.excalidraw.md", drawing, JSON.stringify(drawingRead.scene)), [0, null]);
 assert.equal(callRaw("pkm_drawing_read", "Note.md", "# Note\n")[1].error, "not_a_drawing");
 assert.equal(callRaw("pkm_drawing_save", "Plain.excalidraw", "{}", "{nope")[1].error, "invalid_json");
-// Mermaid: two fences, edit the second only, model reads types.
-const mermaidNote = "# Doc\n\n```mermaid\nflowchart TD\n    A[One] --> B[Two]\n```\n\n```mermaid\nsequenceDiagram\n    A->>B: hi\n```\n";
-const [mermaidCode, mermaidModel] = callRaw("pkm_mermaid_model", mermaidNote, JSON.stringify({}));
-assert.equal(mermaidCode, 0);
-assert.equal(mermaidModel.fences.length, 2);
-assert.equal(mermaidModel.fences[0].kind, "flowchart");
-assert.equal(mermaidModel.fences[1].kind, "sequence");
-assert.equal(mermaidModel.fences[0].model.nodes.length, 2);
-const [mermaidEditCode, mermaidEdit] = callRaw("pkm_mermaid_edit", mermaidNote, JSON.stringify({ index: 0, operations: [{ op: "relabel_node", id: "A", label: "Uno" }] }));
-assert.equal(mermaidEditCode, 0, JSON.stringify(mermaidEdit));
-assert.equal(mermaidEdit.changed, true);
-const mStart = mermaidEdit.patches[0].start_byte, mEnd = mermaidEdit.patches[0].end_byte;
-const mEdited = new TextDecoder().decode(new TextEncoder().encode(mermaidNote).subarray(0, mStart)) + mermaidEdit.patches[0].replacement + new TextDecoder().decode(new TextEncoder().encode(mermaidNote).subarray(mEnd));
-assert.ok(mEdited.includes("A[Uno]"), mEdited);
-assert.ok(mEdited.includes("sequenceDiagram\n    A->>B: hi"), "second fence changed:\n" + mEdited);
-assert.equal(callRaw("pkm_mermaid_edit", mermaidNote, JSON.stringify({ index: 9, operations: [] }))[1].error, "diagram_not_found");
 const [newDrawingCode, newDrawing] = callRaw("pkm_drawing_new", "Drawing.excalidraw", "");
 assert.equal(newDrawingCode, 0);
 assert.equal(callRaw("pkm_drawing_read", "Drawing.excalidraw", newDrawing.text)[1].kind, "json");

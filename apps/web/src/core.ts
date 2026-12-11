@@ -41,8 +41,6 @@ type Exports = {
   pkm_table_recalculate(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_changes(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_mermaid_model(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_mermaid_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_drawing_read(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number): number;
   pkm_drawing_save(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number, scenePtr: number, sceneLen: number): number;
   pkm_drawing_new(pathPtr: number, pathLen: number, scenePtr: number, sceneLen: number): number;
@@ -189,10 +187,10 @@ export type Core = {
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
   /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
   planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
-  /** One mermaid diagram of the note as a typed model (see MermaidModel). */
-  mermaidModel(source: string, index?: number): MermaidModelResult;
-  /** Patches for one mermaid edit ({changed, patches} in note coordinates), or null fields on error. */
-  planMermaidEdit(source: string, index: number, operations: MermaidOperation[]): { changed: boolean; patches: Patch[] };
+  /** One mermaid diagram of the note as a typed model (see MermaidModel). Loads the mermaid module on first use. */
+  mermaidModel(source: string, index?: number): Promise<MermaidModelResult>;
+  /** Patches for one mermaid edit ({changed, patches} in note coordinates). Loads the mermaid module on first use. */
+  planMermaidEdit(source: string, index: number, operations: MermaidOperation[]): Promise<{ changed: boolean; patches: Patch[] }>;
   /** A drawing's form and scene (JSON text) from the file at `path`; throws `{kind, code, message}`. */
   drawingRead(path: string, source: string): DrawingData;
   /** One byte patch that saves `scene` into the drawing, or null when nothing changes; throws `{kind, code, message}`. */
@@ -265,6 +263,54 @@ export function localNow(date = new Date()): NewNoteRequest["now"] {
 }
 
 const ERRORS = { 2: "invalid_range", 3: "invalid_utf8", 4: "invalid_revision", 8: "overlapping_patches" } as const;
+
+/** The lazily loaded mermaid module (see `loadMermaid`): the same
+ * linear-memory ABI as `Exports`, for the Mermaid editor core only. */
+type MermaidExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_mermaid_model(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_mermaid_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+};
+
+let mermaidModule: Promise<MermaidExports> | null = null;
+
+/**
+ * Loads `pkm_mermaid.wasm` on first use: the Mermaid editor core is a
+ * separate module so `pkm_web` stays under its size cap. The returned
+ * loader runs one call against the module (allocating inputs and
+ * reading the JSON result), mirroring `withInputs` in `loadCore`.
+ */
+function loadMermaid(url = `${import.meta.env.BASE_URL}pkm_mermaid.wasm`): Promise<{
+  call(name: "pkm_mermaid_model" | "pkm_mermaid_edit", inputs: Uint8Array[]): [number, string];
+}> {
+  mermaidModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as MermaidExports;
+  })();
+  return mermaidModule.then((mwasm) => ({
+    call(name, inputs) {
+      const allocations = inputs.map((bytes) => {
+        const ptr = mwasm.pkm_alloc(bytes.length);
+        new Uint8Array(mwasm.memory.buffer, ptr, bytes.length).set(bytes);
+        return [ptr, bytes.length] as const;
+      });
+      let status: number;
+      try {
+        status = mwasm[name](...allocations.flat());
+      } finally {
+        for (const [ptr, len] of allocations) mwasm.pkm_free(ptr, len);
+      }
+      const output = new TextDecoder().decode(
+        new Uint8Array(mwasm.memory.buffer, mwasm.pkm_result_ptr(), mwasm.pkm_result_len()).slice(),
+      );
+      return [status, output];
+    },
+  }));
+}
 
 export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`): Promise<Core> {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -595,19 +641,20 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0 || output?.error) throw { message: output?.message ?? "The card could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
-    mermaidModel(source, index) {
+    async mermaidModel(source, index) {
       const request = JSON.stringify(index === undefined ? {} : { index });
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
-      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_mermaid_model(sp, sl, rp, rl));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadMermaid();
+      const [status, text] = call("pkm_mermaid_model", inputs);
       if (status !== 0) throw { message: "The mermaid model could not be read." };
-      return output;
+      return JSON.parse(text);
     },
-    planMermaidEdit(source, index, operations) {
+    async planMermaidEdit(source, index, operations) {
       const request = JSON.stringify({ index, operations });
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
-      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_mermaid_edit(sp, sl, rp, rl));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadMermaid();
+      const [status, text] = call("pkm_mermaid_edit", inputs);
+      const output = JSON.parse(text);
       if (status !== 0 || output?.error) throw { message: output?.message ?? "The mermaid diagram could not be changed." };
       return output;
     },

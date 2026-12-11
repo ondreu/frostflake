@@ -46,9 +46,11 @@ jobs:
         env:
           CARGO_INCREMENTAL: "0"
         run: |
-          cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-web
+          cargo build --locked --profile wasm --target wasm32-unknown-unknown -p pkm-web -p pkm-mermaid-web
           node crates/pkm-syntax/harness/wasm-size.mjs
+          node crates/pkm-syntax/harness/wasm-size.mjs target/wasm32-unknown-unknown/wasm/pkm_mermaid.wasm
           node scripts/web_core_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_web.wasm
+          node scripts/web_mermaid_abi.mjs target/wasm32-unknown-unknown/wasm/pkm_mermaid.wasm
           cargo build --locked --release -p pkm-web --example syntax_probe
           node crates/pkm-syntax/harness/wasm-parity.mjs target/release/examples/syntax_probe target/wasm32-unknown-unknown/wasm/pkm_web.wasm
 
