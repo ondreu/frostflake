@@ -5,6 +5,7 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use pkm_mesh::store::{self, Record};
+use pkm_mesh::membership::Signer;
 use pkm_mesh::{DeviceKey, MemberKey, RecoveryKit, Roster};
 
 fuzz_target!(|data: &[u8]| {
