@@ -394,11 +394,15 @@ async function pendingStructureLoss(page) {
     });
     await page.keyboard.press("Escape");
     await page.waitForTimeout(1500);
-    console.log("PENDING", c.name, JSON.stringify(await page.evaluate(() => ({
-      status: document.querySelector("p.status")?.textContent ?? "",
-      lost: [...document.querySelectorAll(".preview *")].filter((n) => n.textContent?.includes("Your text was not saved")).length,
-      previewEnd: document.querySelector(".preview")?.textContent?.slice(-200) ?? "",
-    }))));
+    console.log("PENDING", c.name, JSON.stringify(await page.evaluate(async () => {
+      const stored = await window.pkmSpike.store.readBytes("Data/Pending structure.md");
+      return {
+        status: document.querySelector("p.status")?.textContent ?? "",
+        storedNow: new TextDecoder().decode(stored ?? new Uint8Array()),
+        previewEnd: document.querySelector(".preview")?.textContent?.slice(-200) ?? "",
+        alert: document.querySelector("[role=alert]")?.textContent?.slice(0, 200) ?? "",
+      };
+    })));
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
     assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
