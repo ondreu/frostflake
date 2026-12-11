@@ -83,6 +83,15 @@ gates run one after another on a clean tree at that commit).
 | `run_heavy_floor.sh` | 2026-12-10: red on the old script (4 cases), green after: marker, home floor, Data floor refuse with exit 75; clear case exit 0 |
 | GitHub CI branch gate | 2026-12-10, `c086dee`: all five jobs success |
 
+## Desktop tooling: pinned Playwright and rig wrapper (merged `352d8ab`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `run_heavy_floor.sh` (Playwright env cases) | 2026-12-11: present, caller wins, absent; exit 0 on the NAS |
+| `web_checks.sh` via `run_heavy.sh --exclusive` with the pinned Playwright only | 2026-12-11, Bazzite desktop, fresh checkout: exit 0 |
+| `desktop_checks.sh` via `run_heavy.sh --exclusive -- scripts/desktop_rig.sh` | 2026-12-11, Bazzite desktop, `93cb4b47` (scripts byte-identical to `352d8ab`): exit 0, all eight steps |
+| GitHub CI branch gate | 2026-12-11, `352d8ab`: all five jobs success (run 48717966088) |
+
 ## Desktop window recovery-cleanup wait (merged December 10)
 
 | Check | Latest result |
