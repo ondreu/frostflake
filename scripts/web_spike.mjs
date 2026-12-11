@@ -2573,10 +2573,12 @@ async function createImport(kind, url) {
       Object.defineProperty(ev, "dataTransfer", { value: data });
       folder.dispatchEvent(ev);
     });
-    await page.waitForFunction(async () => {
+    const explorerLanded = await page.waitForFunction(async () => {
       const all = await window.pkmSpike.store.list();
-      return all.includes("Research/explorer.txt");
-    }, null, { timeout: 20000 });
+      return all.some((path) => path.endsWith("explorer.txt"));
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(explorerLanded, true,
+      `explorer drop imported somewhere: ${JSON.stringify(Object.keys(await exportBytes(page)).filter((p) => p.includes("explorer")))}`);
     assert.equal((await exportBytes(page))["Research/explorer.txt"].toString("utf8"), "explorer drop bytes");
 
     assert.deepEqual(page.errors, []);
