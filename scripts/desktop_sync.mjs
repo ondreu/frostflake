@@ -328,6 +328,11 @@ try {
   assert.equal(await window.resolvePending(DAILY, "keep_both"), true);
   assert.deepEqual(await readFile(join(desktop, DAILY)), desktopBoth);
   assert.deepEqual(await window.pendingConflicts(), []);
+  // The open editor still shows the shown (incoming) text after the
+  // resolve; reopen the note so the next edit replaces the resolved bytes.
+  await openNote(window, DAILY);
+  await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
+    + ".includes('Draft the outline tonight')");
   for (let tries = 0; ; tries += 1) {
     syncLaptop();
     const note = await readFile(join(laptop, DAILY)).catch(() => null);
