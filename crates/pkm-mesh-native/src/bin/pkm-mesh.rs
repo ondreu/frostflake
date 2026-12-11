@@ -210,8 +210,10 @@ fn run() -> Result<(), String> {
             // A refused cascade (caller not a member, or the cascade
             // would include the caller) exits non-zero and prints no
             // "removed" line (B3 decision 1).
-            let removed = state.device.remove_stolen(device).map_err(|error| {
-                match error {
+            let removed = state
+                .device
+                .remove_stolen(device)
+                .map_err(|error| match error {
                     MembershipError::NotAMember(_) => {
                         "refused: this device is not a member, so its removal would not count"
                             .to_string()
@@ -221,8 +223,7 @@ fn run() -> Result<(), String> {
                          remove from another device, or use the recovery kit"
                             .to_string()
                     }
-                }
-            })?;
+                })?;
             state.flush().map_err(|error| error.to_string())?;
             println!("removed {} device(s)", removed.len());
         }

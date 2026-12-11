@@ -505,9 +505,7 @@ fn a_member_cannot_remove_itself_through_a_cascade() {
     // beta, beta admitted gamma, gamma admitted helper. Removing alpha
     // from gamma would cascade into gamma itself.
     let mut helper = Device::joining(devices[0].roster.create_op().clone()).unwrap();
-    devices[2]
-        .approve(helper.member_key(), "helper")
-        .unwrap();
+    devices[2].approve(helper.member_key(), "helper").unwrap();
     connect(&mut devices[2], &mut helper, None).unwrap();
     pair(&mut devices, 0, 2).unwrap();
     pair(&mut devices, 1, 2).unwrap();

@@ -1057,10 +1057,7 @@ impl Device {
     /// stale view still lists the target chain must not be able to wipe
     /// the mesh through the caller). In the second case remove from
     /// another device, or use the recovery kit.
-    pub fn remove_stolen(
-        &mut self,
-        device: MemberKey,
-    ) -> Result<Vec<MemberKey>, MembershipError> {
+    pub fn remove_stolen(&mut self, device: MemberKey) -> Result<Vec<MemberKey>, MembershipError> {
         self.check_membership_action()?;
         let me = self.member_key();
         let admitted = self.admitted_by(device);
