@@ -208,17 +208,15 @@ fn escaped_pipe_in_wikilink_stays_one_cell() {
 }
 
 /// References after structural edits (Markdown Spreadsheets moves
-/// references; ours documents fixed A1 references in v1). These tests
-/// pin the documented behaviour: A1 references re-evaluate against
-/// whatever cells now hold those addresses, `[Name]`/`[@Name]`
-/// references follow their rows and columns, and references past the
-/// new end are `#REF!` — never a panic, never a silent stale value
-/// presented as current without recalculation.
+/// references; task T1 rewrites them in the same patch, so an A1
+/// reference keeps pointing at the same cell). `[Name]`/`[@Name]`
+/// references follow their rows and columns by name and are never
+/// rewritten.
 #[test]
 fn references_after_insert_delete_and_move_rows() {
     let note = "| A | B |\n|---|---|\n| 1 | 0 %% =A2*2 %% |\n| 2 | 0 %% =A3*2 %% |\n";
-    // Insert a row at the top: the A1 references now read the new row
-    // and the row above their targets (documented v1 semantics).
+    // Insert a row at the top: the A1 references shift down with
+    // their cells, so the values are unchanged.
     let inserted = edited(
         note,
         &TableEdit::InsertRow {
@@ -227,12 +225,13 @@ fn references_after_insert_delete_and_move_rows() {
         },
     );
     let out = recalculated(&inserted);
-    assert!(out.contains("18 %% =A2*2 %%"), "{out}");
-    // Delete the first row: the surviving formula's A3 now points past
-    // the end.
+    assert!(out.contains("2 %% =A3*2 %%"), "{out}");
+    assert!(out.contains("4 %% =A4*2 %%"), "{out}");
+    // Delete the first row: the surviving formula's reference shifts
+    // up with its cell (value 2 stays readable, now at A2).
     let deleted = edited(note, &TableEdit::DeleteRow { row: 1 });
     let out = recalculated(&deleted);
-    assert!(out.contains("#REF! %% =A3*2 %%"), "{out}");
+    assert!(out.contains("4 %% =A2*2 %%"), "{out}");
     // Header-name references survive a row move.
     let named = "| Item | Qty | Total |\n|---|---:|---:|\n| b | 2 | 0 %% =[@Qty]*10 %% |\n| a | 1 | 0 %% =[@Qty]*10 %% |\n";
     let moved = edited(

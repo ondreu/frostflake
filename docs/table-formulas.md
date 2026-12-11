@@ -300,15 +300,43 @@ order). Evaluation is pure:
 the result depends only on the cell texts, not on the cells' order in the
 file or the evaluation order (a test permutes cells and compares).
 
-## Rows inserted, deleted, or sorted
+## Rows inserted, deleted, moved, or sorted
 
-v1 never rewrites references. Inserting, deleting, or sorting rows moves
-cells under fixed A1 references, so `=SUM(D2:D3)` sums whatever rows are
-there now; references past the new end are `#REF!`. `[Name]` and `[@Name]`
-survive these changes, which is why tables meant to be sorted should use
-them. Renaming a header breaks `[Name]` references (`#REF!`). Reference
-rewriting is future work, and a structural edit should then rewrite
-formulas in the same patch.
+A structural edit (`InsertRow`, `DeleteRow`, `MoveRow`, `InsertColumn`,
+`DeleteColumn`, `MoveColumn`, `Sort` in `plan_table_edit`) rewrites the
+A1 references in every formula comment of the table in the same patch,
+so each reference keeps pointing at the same cell (spreadsheet
+semantics). Only the bytes of the rewritten references change; spacing,
+letter case outside them, string literals, and header references stay
+byte-identical. A formula that does not parse is left alone entirely
+(it evaluates to `#ERROR!`).
+
+- **Insert** a row or column: references at or after the insertion
+  point shift by one. A range grows when the insert falls inside it
+  (between its corners, edges included on the far side): inserting
+  before the row after a range leaves it unchanged, inserting at its
+  first row shifts the whole range, and inserting inside expands it.
+  The same rules apply to whole-column references (`B:B`) on a column
+  insert.
+- **Delete** a row or column: references below/right of it shift up
+  (back) by one. A reference to the deleted row or column becomes
+  `#REF!` (written into the formula, so the cell shows `#REF!` with
+  the usual propagation). A range that contains the deleted line
+  shrinks by one, including when the deleted line is one of its edges
+  (`=SUM(A2:A5)` deleting row 2 becomes `=SUM(A2:A4)` over the
+  survivors); a range whose every cell is deleted becomes `#REF!`.
+  A whole-column reference to the deleted column becomes `#REF!`;
+  one spanning it shrinks.
+- **Move / sort**: every reference is remapped to its cell's new
+  address, so a formula moved with its row keeps reading the same
+  cells, and a range keeps naming the same cells (its corners are
+  re-normalized). Sort remaps by the same permutation that reorders
+  the rows.
+
+`[Name]` and `[@Name]` are never rewritten: they follow their header
+and row by name through every structural edit, which is why they
+remain the robust choice for tables meant to be sorted. Renaming a
+header still breaks them (`#REF!`).
 
 ## Determinism
 
@@ -341,7 +369,7 @@ table or asks for it, so devices do not race to write derived values.
 
 - References to other tables and to note properties (design draft
   section 9; both need a stable way to name a table).
-- Rewriting references on row or column changes, absolute `$A$1`, named
-  ranges, dates and times, percentages, currencies, exponents in cells.
+- Absolute `$A$1`, named ranges, dates and times, percentages,
+  currencies, exponents in cells.
 - Formatting rules, conditional formatting, column types (OPEN-2).
 - Automatic recalculation on sync.

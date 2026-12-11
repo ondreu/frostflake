@@ -93,6 +93,9 @@ enum Token {
     RParen,
     Comma,
     Colon,
+    /// A written error constant such as `#REF!` (structural edits write
+    /// deleted references this way; never read back as a function).
+    Error(ErrorKind),
     /// Always the last token.
     End,
 }
@@ -141,6 +144,9 @@ fn lex(formula: &str) -> Result<Vec<Token>> {
             '[' => lex_header(&chars, i)?,
             '0'..='9' => lex_number(&chars, i)?,
             '.' if next.is_some_and(|d| d.is_ascii_digit()) => lex_number(&chars, i)?,
+            '#' if chars[i..].starts_with(&REF_TOKEN.chars().collect::<Vec<_>>()[..]) => {
+                (Token::Error(ErrorKind::Ref), REF_TOKEN.chars().count())
+            }
             _ if c.is_alphabetic() => lex_name(&chars, i),
             _ => return Err(Fail),
         };
@@ -220,6 +226,10 @@ fn lex_number(chars: &[char], start: usize) -> Result<(Token, usize)> {
     let value = text.parse::<f64>().map_err(|_| Fail)?;
     Ok((Token::Number(value), end - start))
 }
+
+/// Reads a reference broken by a deleted row or column, as the
+/// `#REF!` a structural edit writes (see `crate::rewrite`).
+const REF_TOKEN: &str = "#REF!";
 
 /// Reads a name: a letter, then letters, digits, `.` or `_`.
 fn lex_name(chars: &[char], start: usize) -> (Token, usize) {
@@ -383,6 +393,7 @@ impl Parser {
             Token::Text(text) => Ok(Expr::Text(text)),
             Token::Header { name, this_row } => Ok(Expr::Ref(Reference::Header { name, this_row })),
             Token::Name(name) => self.name_operand(name),
+            Token::Error(kind) => Ok(Expr::Error(kind)),
             Token::LParen => {
                 self.enter()?;
                 let expr = self.expression()?;
@@ -404,6 +415,7 @@ impl Parser {
             self.bump();
             let right = match self.take() {
                 Token::Name(right) => right,
+                Token::Error(ErrorKind::Ref) => return Ok(Expr::Error(ErrorKind::Ref)),
                 _ => return Err(Fail),
             };
             if matches!(self.peek(), Token::LParen) {
@@ -502,8 +514,22 @@ fn column_only(text: &str) -> Option<u32> {
     valid.then(|| column_index(text))
 }
 
+/// The column letters for a 0-based index (`A` is 0, `Z` is 25,
+/// `AA` is 26), upper-case.
+pub fn column_letters(column: u32) -> String {
+    let mut n = column + 1;
+    let mut out = Vec::new();
+    while n > 0 {
+        n -= 1;
+        out.push(b'A' + (n % 26) as u8);
+        n /= 26;
+    }
+    out.reverse();
+    String::from_utf8(out).expect("ASCII letters")
+}
+
 /// Bijective base-26: `A` is 0, `Z` is 25, `AA` is 26.
-fn column_index(letters: &str) -> u32 {
+pub fn column_index(letters: &str) -> u32 {
     letters.bytes().fold(0u32, |acc, b| {
         acc * 26 + u32::from(b.to_ascii_uppercase() - b'A' + 1)
     }) - 1
