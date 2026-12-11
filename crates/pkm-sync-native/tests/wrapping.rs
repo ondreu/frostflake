@@ -47,3 +47,26 @@ fn a_wrap_opens_only_for_its_device_and_epoch() {
     assert!(bob.unwrap(&sealed, KeyEpoch::random().unwrap()).is_err());
     assert!(bob.unwrap("not base64", epoch).is_err());
 }
+
+/// Regression (crypto review 2026-12-11, §7 item 12): the rotation
+/// checkpoint holds the new epoch key as hex. It must be a private file
+/// like `wrapping.key`, not world-readable through the state folder.
+#[test]
+fn rotation_checkpoint_is_kept_private() {
+    let root = tempfile::tempdir().unwrap();
+    let store = FileStateStore::open(root.path()).unwrap();
+    store.save_rotation(b"{\"epoch\":\"test\"}").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(root.path().join("rotation.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "rotation.json mode is {mode:o}");
+    }
+    assert_eq!(
+        store.load_rotation().unwrap(),
+        Some(b"{\"epoch\":\"test\"}".to_vec())
+    );
+}

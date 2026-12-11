@@ -152,6 +152,48 @@ fn a_ca_file_is_optional_and_checked() {
     );
 }
 
+/// Regression (crypto review 2026-12-11): the settings file carries the
+/// bearer token over `server`, so plain HTTP off loopback must be refused
+/// at load time instead of leaking the token in cleartext.
+#[test]
+fn plain_http_off_loopback_is_refused() {
+    let folder = folder_with_secrets();
+    let file = folder.path().join("sync.json");
+    let with_server = |server: &str| {
+        private(
+            &file,
+            &format!(
+                r#"{{"server": "{server}", "vault_id": "{VAULT}", "device": "NAS",
+                    "token_file": "token", "key_file": "keys/key", "state": "state"}}"#
+            ),
+        );
+        SyncConfig::load(&file)
+    };
+    for refused in [
+        "http://sync.example.com",
+        "http://192.168.1.10:8080",
+        "sync.example.com:8080",
+        "http://user@sync.example.com",
+        "http://127.evil.example.com",
+        "http://127.1",
+    ] {
+        let error = with_server(refused).err().unwrap();
+        assert!(
+            error.contains("plain http:// is only allowed for loopback"),
+            "{refused}: {error}"
+        );
+    }
+    for allowed in [
+        "https://sync.example.com",
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://[::1]:8080",
+        "127.0.0.1:8080",
+    ] {
+        assert!(with_server(allowed).is_ok(), "{allowed}");
+    }
+}
+
 #[test]
 fn the_size_limit_is_in_mebibytes_and_zero_turns_it_off() {
     let folder = folder_with_secrets();
