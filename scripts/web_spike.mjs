@@ -382,11 +382,27 @@ async function pendingStructureLoss(page) {
     await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, PENDING_LOSS, "preview");
     await page.getByRole("button", { name: "Add text" }).click();
+    // WEB-02 diagnosis: record what the editor actually holds before Escape.
+    const diag = async (label) => page.evaluate(async (label) => {
+      const ed = document.querySelector(".preview .ProseMirror, .preview [contenteditable]");
+      const active = document.activeElement;
+      return {
+        label,
+        focus: active ? `${active.tagName}.${String(active.className).slice(0, 40)}` : "none",
+        caret: (() => { const sel = window.getSelection(); return sel && sel.rangeCount ? sel.getRangeAt(0).startOffset : null; })(),
+        bodyEnd: document.body?.textContent?.slice(-120) ?? "",
+        previewEnd: document.querySelector(".preview")?.textContent?.slice(-160) ?? "",
+        status: document.querySelector("p.status")?.textContent ?? "",
+      };
+    }, label);
+    console.log("PENDING", c.name, JSON.stringify(await diag("after-add")));
     for (const part of c.type) {
       if (part === "Enter") await page.keyboard.press("Enter");
       else await page.keyboard.type(part);
+      console.log("PENDING", c.name, JSON.stringify(await diag(`after-${part}`)));
     }
     await page.keyboard.press("Escape");
+    console.log("PENDING", c.name, JSON.stringify(await diag("after-escape")));
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
     assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
