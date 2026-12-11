@@ -302,6 +302,7 @@ try {
   {
     const notePath = "Comments/Range.md";
     const original = "# Note\n\nSecond and third word of this sentence.\n";
+    const vaultBefore = await files(vault);
     await mkdir(join(vault, "Comments"), { recursive: true });
     await writeFile(join(vault, notePath), encode(original));
     const start = Buffer.byteLength(original.slice(0, original.indexOf("third")));
@@ -336,7 +337,7 @@ try {
     const badReply = typeof bad.ok === "string" ? JSON.parse(bad.ok) : bad.ok;
     assert.equal(badReply?.error ?? bad.error?.code, "comment_invalid_text", JSON.stringify(bad));
     await rm(join(vault, "Comments"), { recursive: true });
-    assert.deepEqual(await files(vault), original, "no comment byte survives outside the note");
+    assert.deepEqual(await files(vault), vaultBefore, "no comment byte survives outside the note");
   }
   const { ok: plan } = await window.invoke("plan_cell_edit", { source: "a,b\n", row: 0, column: 1, value: "x,y" });
   assert.deepEqual(JSON.parse(plan), { start_byte: 2, end_byte: 3, replacement: '"x,y"' });
