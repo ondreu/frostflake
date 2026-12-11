@@ -1,13 +1,14 @@
-//! The mermaid WASM-boundary functions (native side of the ABI).
+//! The mermaid editor boundary, native side of the ABI (the same
+//! functions `pkm_mermaid.wasm` exports).
 
-use pkm_web::{mermaid_edit, mermaid_model, status};
+use pkm_mermaid_web::{mermaid_edit, mermaid_model};
 
 const NOTE: &str = "# Doc\n\n```mermaid\nflowchart TD\n    A[One] --> B[Two]\n```\n";
 
 #[test]
 fn mermaid_model_and_edit_follow_the_host_request() {
     let (code, json) = mermaid_model(NOTE.as_bytes(), b"{}");
-    assert_eq!(code, status::OK);
+    assert_eq!(code, 0);
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(value["fences"][0]["kind"], "flowchart");
     assert_eq!(
@@ -20,7 +21,7 @@ fn mermaid_model_and_edit_follow_the_host_request() {
 
     let request = br#"{"index":0,"operations":[{"op":"relabel_node","id":"A","label":"Uno"}]}"#;
     let (code, json) = mermaid_edit(NOTE.as_bytes(), request);
-    assert_eq!(code, status::OK, "{json}");
+    assert_eq!(code, 0, "{json}");
     let reply: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(reply["changed"], true);
     let patches = reply["patches"].as_array().unwrap();
@@ -39,5 +40,5 @@ fn mermaid_model_and_edit_follow_the_host_request() {
     assert!(edited.contains("B[Two]"), "{edited}");
 
     let (code, _) = mermaid_model(b"\xff", b"{}");
-    assert_eq!(code, status::INVALID_UTF8);
+    assert_eq!(code, 3);
 }

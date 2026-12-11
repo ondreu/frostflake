@@ -593,27 +593,6 @@ pub fn canvas_changes(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
-/// The mermaid diagrams of a note as JSON (see
-/// [`pkm_mermaid::model_json`]); the request is `{"index": n}` or `{}`.
-pub fn mermaid_model(source: &[u8], request: &[u8]) -> (i32, String) {
-    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
-    else {
-        return (status::INVALID_UTF8, String::new());
-    };
-    (status::OK, pkm_mermaid::model_json(source, request))
-}
-
-/// Plans an edit of one mermaid fence (see
-/// [`pkm_mermaid::edit_note_json`]): `{"changed", "index", "patches"}`
-/// in note coordinates, or `{"error", "message"}`.
-pub fn mermaid_edit(source: &[u8], request: &[u8]) -> (i32, String) {
-    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
-    else {
-        return (status::INVALID_UTF8, String::new());
-    };
-    (status::OK, pkm_mermaid::edit_note_json(source, request))
-}
-
 /// Reads a drawing (`.excalidraw.md` or `.excalidraw`) from its path and
 /// text: `{"kind", "compressed", "scene"}`, or `{"error", "message"}`
 /// ([`pkm_excalidraw::host::read_json`]).
@@ -1874,50 +1853,6 @@ pub unsafe extern "C" fn pkm_canvas_changes(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         canvas_changes(
-            input(source_ptr, source_len),
-            input(request_ptr, request_len),
-        )
-    };
-    set_result(json.into_bytes());
-    code
-}
-
-/// The mermaid model of a note; inputs are the source and JSON request.
-///
-/// # Safety
-/// Each pointer must point to its length of readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_mermaid_model(
-    source_ptr: *const u8,
-    source_len: usize,
-    request_ptr: *const u8,
-    request_len: usize,
-) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (code, json) = unsafe {
-        mermaid_model(
-            input(source_ptr, source_len),
-            input(request_ptr, request_len),
-        )
-    };
-    set_result(json.into_bytes());
-    code
-}
-
-/// Plans a mermaid edit; inputs are the source and JSON request.
-///
-/// # Safety
-/// Each pointer must point to its length of readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_mermaid_edit(
-    source_ptr: *const u8,
-    source_len: usize,
-    request_ptr: *const u8,
-    request_len: usize,
-) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (code, json) = unsafe {
-        mermaid_edit(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )
