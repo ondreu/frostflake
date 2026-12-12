@@ -1386,30 +1386,56 @@ class NoteController {
   // revision and text. A reload, a crash, or a refused save in a stale
   // tab finds it on the next open; a saved draft is deleted.
 
-  /** The note text the editor now holds: the base's units with the open edits applied. */
+  /**
+   * The note text the editor now holds, built the way the save path
+   * builds it and then applied to the base source: a text/code edit
+   * replaces its unit's visible range, a pending append inserts the
+   * appendEdit text at its anchor. The draft is only a safety net, but
+   * a wrong reconstruction (a pending capture at a stale anchor) would
+   * restore text the editor never held, so nothing here is guessed:
+   * offsets are the base's own unit ranges, applied in byte order.
+   */
   private heldText(): string | null {
     const base = this.base;
     if (!base) return null;
     const captured = this.capture();
     if (captured.length === 0) return base.source;
-    // Rebuild the held text from the base with the captured edits applied
-    // as visible edits, keeping every byte the editor did not touch.
-    let next = base.source;
+    const patches: Patch[] = [];
     for (const c of captured) {
       if (c.entry.kind === "pending") {
-        const at = c.entry.after ? c.entry.after.end : next.length;
-        const eol = lineEnding(next);
-        next = next.slice(0, at) + (at > 0 && !next.slice(0, at).endsWith("\n") ? eol : "") + c.text + eol + next.slice(at);
+        const edit = appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
+        if ("patch" in edit) {
+          patches.push(edit.patch);
+          continue;
+        }
+        // The step form appends at the anchor unit's end (stepAt inserts
+        // there): the same insertion as a byte patch at that byte.
+        const at = c.entry.after ? c.entry.after.end : base.bytes.length;
+        const before = visibleOf(base.bytes, 0, at);
+        const lead = before === "" || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+        const rest = visibleOf(base.bytes, at, base.bytes.length);
+        const tail = rest === "" || rest.startsWith("\n") ? "\n" : "\n\n";
+        patches.push({ startByte: at, endByte: at, replacement: lead + c.text + tail });
         continue;
       }
       const unit = c.entry.unit!;
-      const from = unit.content_start;
-      const to = unit.content_end;
-      const raw = next.slice(from, to);
-      next = next.slice(0, from) + c.text + next.slice(to);
-      void raw;
+      patches.push({ startByte: unit.content_start, endByte: unit.content_end, replacement: c.text });
     }
-    return next;
+    if (patches.length === 0) return base.source;
+    const bytes = encoder.encode(base.source);
+    // Byte offsets are the base source's own; a patch that overlaps
+    // another means the reconstruction cannot be trusted: keep no draft.
+    const sorted = [...patches].sort((a, b) => a.startByte - b.startByte);
+    let out = "";
+    let at = 0;
+    for (const patch of sorted) {
+      if (patch.startByte < at) return null;
+      out += decoder.decode(bytes.subarray(at, patch.startByte));
+      out += patch.replacement;
+      at = patch.endByte;
+    }
+    out += decoder.decode(bytes.subarray(at));
+    return out;
   }
 
   /** Writes the current held text to the draft store, unless it equals the saved base. */
