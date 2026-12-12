@@ -225,3 +225,104 @@ fn a_compacted_log_reopens_with_membership_and_cutoffs() {
     assert_eq!(reopened.replica.view(), a.replica.view());
     assert!(!reopened.roster.is_member(&gamma));
 }
+
+/// Three devices: gamma goes offline while alpha compacts repeatedly
+/// (floor advances past gamma's frontier) and beta keeps editing.
+/// One budgeted session gamma--alpha must converge gamma fully: the
+/// log index is never dropped by compaction, only non-live content,
+/// so prefix rounds carry gamma across the floor. (Regression: the
+/// per-session snapshot fallback duplicated the whole delta on the
+/// wire and churn sessions never finished — replicas diverged.)
+#[test]
+fn three_devices_converge_when_one_was_offline_across_compactions() {
+    use pkm_mesh::session::{run, Conn, NoSave};
+    use std::sync::mpsc::{channel, Receiver, Sender};
+
+    struct Pipe {
+        tx: Sender<Vec<u8>>,
+        rx: Receiver<Vec<u8>>,
+        budget: usize,
+    }
+    impl Conn for Pipe {
+        fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
+            if self.budget == 0 {
+                return Err(std::io::ErrorKind::ConnectionReset.into());
+            }
+            self.budget -= 1;
+            self.tx
+                .send(message.to_vec())
+                .map_err(|_| std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn recv(&mut self) -> std::io::Result<Vec<u8>> {
+            self.rx
+                .recv()
+                .map_err(|_| std::io::ErrorKind::ConnectionReset.into())
+        }
+        fn binding(&self) -> [u8; 32] {
+            [9; 32]
+        }
+    }
+    fn budgeted_session(
+        a: &mut Device,
+        b: &mut Device,
+        budget: usize,
+    ) -> Result<(), String> {
+        let (a_tx, b_rx) = channel();
+        let (b_tx, a_rx) = channel();
+        let mut left = Pipe {
+            tx: a_tx,
+            rx: a_rx,
+            budget,
+        };
+        let mut right = Pipe {
+            tx: b_tx,
+            rx: b_rx,
+            budget,
+        };
+        std::thread::scope(|scope| {
+            let first = scope.spawn(move || run(a, &mut NoSave, &mut left, true));
+            let second = scope.spawn(move || run(b, &mut NoSave, &mut right, false));
+            let first = first.join().unwrap();
+            let second = second.join().unwrap();
+            first.map(|_| ()).map_err(|e| format!("{e:?}"))?;
+            second.map(|_| ()).map_err(|e| format!("{e:?}"))
+        })
+    }
+
+    let kit = RecoveryKit::generate();
+    let root = kit.root_key("pass");
+    let mut a = Device::first(&root, "alpha");
+    let mut b = Device::joining(a.roster.create_op().clone()).unwrap();
+    let mut c = Device::joining(a.roster.create_op().clone()).unwrap();
+    a.approve(b.member_key(), "beta").unwrap();
+    a.approve(c.member_key(), "gamma").unwrap();
+    connect(&mut a, &mut b, None).unwrap();
+    connect(&mut a, &mut c, None).unwrap();
+    // Shared base, then gamma goes offline.
+    write(&mut a, "note.md", "base\n");
+    connect(&mut a, &mut b, None).unwrap();
+    connect(&mut a, &mut c, None).unwrap();
+    // Alpha edits + compacts 40 times (floor passes gamma's frontier);
+    // beta edits note.md too (kept via heads).
+    for step in 0..40 {
+        write(&mut a, "note.md", &format!("alpha step {step}\n"));
+        a.compact(0).expect("compact alpha");
+        if step % 2 == 0 {
+            write(&mut b, "from-beta.md", &format!("beta step {step}\n"));
+        }
+    }
+    connect(&mut a, &mut b, None).unwrap();
+    assert!(
+        !c.replica.view().contains_key("from-beta.md"),
+        "gamma must start behind"
+    );
+    // One budgeted session must fully converge alpha--gamma: gamma's
+    // frontier predates alpha's floor, yet prefix rounds (index kept,
+    // live content kept) carry it across within a modest budget.
+    budgeted_session(&mut a, &mut c, 60).expect("budgeted session must converge");
+    assert_eq!(a.replica.view(), c.replica.view(), "alpha/gamma diverged");
+    // And gamma--beta converges too (three-way agreement).
+    connect(&mut b, &mut c, None).expect("beta/gamma converge");
+    assert_eq!(b.replica.view(), c.replica.view(), "beta/gamma diverged");
+    assert_eq!(a.replica.view(), b.replica.view(), "alpha/beta diverged");
+}
