@@ -356,7 +356,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
     ...objects.types.flatMap((type): SwitcherCommand[] => [
       { id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }) },
-      { id: `untitled:${type.name}`, label: `New ${type.name} (untitled)`, icon: "plus", run: () => void createUntitled(type.name) },
+      { id: `untitled:${type.name}`, label: `Untitled ${type.name}`, icon: "plus", run: () => void createUntitled(type.name) },
     ]),
   ] : [];
   if (canCreateNote && canWrite) switcherCommands.push(
