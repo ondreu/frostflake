@@ -1795,10 +1795,10 @@ minimal deterministic tests in `crates/pkm-sync-server/tests/stress_minimal.rs`
 | Check | Latest result |
 | --- | --- |
 | Unfixed seeds | 2026-12-12: seeds 1/2/3 × 240 s all diverged (exit 1; devices wedged on `vault: note_exists`, trees split 13/16/31, 31/23/19, 24/22/22). |
-| Fixed seeds | 2026-12-12: seeds 1/2/3 × 240 s re-run on the fixed binaries; outcomes in the task report. |
+| Final seeds | 2026-12-12, final SHA `55c39bce65f6b602af8fc2b204b557de5a0cff0d` after the keychain gate merge: seeds 1/2/3/42/7 × 240 s churn + 120 s settle all `ok=True`, no divergent paths, no conflict copies, all one-shot probes converged (settle times 8.2s, 16.5s, 4.1s, 8.3s, 40.1s). |
 | Minimal tests | `cargo test -p pkm-sync-server --test stress_minimal`: 11 passed (SSS-02/04/08/09/10/11 red before their fixes). |
 | Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait` (incl. the 27 existing engine tests). |
-| GitHub CI | `check.yml` on `iris/sync-server-stress`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the exact final SHA; run id in the task report. |
+| GitHub CI | `check.yml` run `49011921216` on `iris/sync-server-stress`, headSha `55c39bce65f6b602af8fc2b204b557de5a0cff0d`: check, web, desktop, docker, windows, supply-chain (run id and per-job conclusions in the task report). |
 ## Security hunt: MCP + sync server (`iris/mcp-security-hunt`, 2026-12-12)
 
 Findings and live-probe evidence: `docs/bugs/2026-12-12-security-hunt.md`
