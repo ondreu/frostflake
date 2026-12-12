@@ -8,9 +8,10 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
-import { errorMessage, type BlockKindTarget, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
 import { BlockControls } from "./block-controls";
 import { FormatBar, type FormatMark } from "./format-bar";
+import { useIsMobile } from "./mobile";
 import { PropertiesCard } from "./properties";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, type Inline, type Patch, type Unit } from "./units";
 import { useSettings } from "./settings";
@@ -1013,7 +1014,11 @@ class NoteController {
       await this.save();
       const base = this.base;
       if (!base || !this.env.canWrite) return;
-      const steps = await this.env.host.planBlock(base.source, plan);
+      const id = ({ start, end, hash }: BlockId): BlockId => ({ start, end, hash });
+      const request: BlockPlan = plan.op === "transform" ? { ...plan, unit: id(plan.unit) }
+        : plan.op === "move" ? { ...plan, units: plan.units.map(id), before: plan.before && id(plan.before) }
+          : { ...plan, units: plan.units.map(id) };
+      const steps = await this.env.host.planBlock(base.source, request);
       if (steps.length && await this.commit(steps, t("block.conflict", "This block changed elsewhere. Review the latest version and try again."))) {
         this.env.onStatus(t("editor.saved", "Saved."));
       }
@@ -2477,6 +2482,7 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 /** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
+  const phone = useIsMobile();
   const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft } = props;
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
@@ -2688,6 +2694,9 @@ export default function RichEditor(props: PreviewProps) {
       }}>{t("common.cancel", "Cancel")}</button>
     </div>
   </form>;
+  const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
+    insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
+    attach={host.importAttachment ? (files) => controller.attach(files) : undefined} />;
 
   return (
     <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}
@@ -2725,9 +2734,7 @@ export default function RichEditor(props: PreviewProps) {
         </div>
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
-      {canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
-        insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
-        attach={host.importAttachment ? (files) => controller.attach(files) : undefined} />}
+      {!phone && formatting}
       {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : propertyCard}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
@@ -2757,6 +2764,7 @@ export default function RichEditor(props: PreviewProps) {
         </div>, element, `${unit.start}:${unit.hash}`);
       })}
       {blockDraft && (!draftBlock || !canWrite) && sourceInput}
+      {phone && formatting}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />

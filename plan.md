@@ -131,6 +131,8 @@ Chunk B gate (December 12): all six GitHub jobs passed on `f032fad0012592a95b00d
 
 **UI chunk C (December 12, in verification):** Editor changes build on the merged click-to-type and save fixes. Block handles use T8 for move, duplicate, delete and transform. Rendered blocks expose Edit source, with revision checks and the exact edit range. Preview and Source are in View options. Writing width is a device-local setting per vault. Properties can move between Context, the document title and Hidden. Preserve existing source inspection for Canvas pending the author’s decision on the conflicting request in section C. Visual Mermaid editing remains planned separately from editing the Mermaid block's Markdown.
 
+Chunk C local verification (December 12): TypeScript on both apps and the Chromium OPFS/IndexedDB block-control regression passed. The Snowbox workspace and phone harnesses passed. Paired editor and reference captures are stored under `test-results/ui-c-editor`. Native editor checks are in the branch gate.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).

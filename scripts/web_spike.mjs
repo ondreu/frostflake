@@ -3680,7 +3680,7 @@ async function blockControls(kind, url) {
     await paragraph.getByLabel("Block options").press("Enter");
     await paragraph.getByRole("button", { name: "Duplicate" }).click();
     await page.waitForFunction(() => [...document.querySelectorAll(".preview [data-unit=paragraph]")]
-      .filter((block) => block.textContent === "A nearby note.").length === 2);
+      .filter((block) => block.querySelector("p")?.textContent === "A nearby note.").length === 2);
     const duplicated = (await exportStore(page))[path].toString("utf8");
     assert.equal(duplicated.replace(/(A nearby note\.\s+)A nearby note\.\s+/, "$1"), expected);
 
@@ -3696,6 +3696,7 @@ async function blockControls(kind, url) {
     await settings.getByRole("button", { name: "Close settings" }).click();
     await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
     await page.reload();
+    await page.locator("html[data-line-mode=full]").waitFor({ state: "attached" });
     assert.equal(await page.locator("html").getAttribute("data-line-mode"), "full");
     await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
     assert.deepEqual(page.errors, []);

@@ -46,6 +46,12 @@ The tables describe current capabilities and gaps, not a requirement to retain t
 
 Host-specific entry points, complete behavior paths, exhaustive cross-document consistency and real UI screenshots still need verification. Static source inspection cannot establish functional completion. Keep existing focused regression suites and use the Snowbox manifest for additional scenarios.
 
+## Chunk C evidence (December 12, 2026)
+
+The editor uses the merged caret and save fixes, a compact formatting toolbar, and secondary View options. The desktop block handle appears on hover or keyboard focus. Touch devices can access it directly. Rendered blocks expose Edit source, and the block planner supplies move, transform, duplicate, and delete. The writing width persists per vault on the device. Properties can appear in Context, below the title, or be hidden. The add-property fields and actions wrap inside the panel.
+
+`WEB_SPIKE_ONLY=block-controls node scripts/web_spike.mjs` checks HTML source edits at the original byte range, math cancellation, duplicating a block through the exact core contract, and persisted width and property placement in OPFS and IndexedDB. `web_shell.mjs --editor-screenshots` captures the note and surrounding workspace in `test-results/ui-c-editor`. Native block dragging, a full screen-reader pass, and visual checks of the remaining content states are pending.
+
 ## Chunk B evidence (December 12, 2026)
 
 The shared Welcome screen uses the official Quiet Crystal mark, equal choices and reduced-motion behavior. Recent vaults retain reopen and remove or delete. Create keeps the profile settings and offers the shared starter plan. Join opens an empty local copy before showing real sync setup. New object opens the compact type picker and keeps the existing typed form and validation. New note can use an existing vault template and folder. Native external vaults still open read-only and use an explicit confirmation to allow or revoke editing. Browser and Android external folder access, browser LAN pairing, template generation from custom fields, and applying detected conventions are marked Planned where the host cannot do them.

@@ -1,4 +1,4 @@
-import { useRef, type DragEvent } from "react";
+import { useRef, useState, type DragEvent } from "react";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import type { BlockId, BlockKindTarget, BlockPlan } from "./host";
@@ -30,6 +30,7 @@ type Props = {
 export function BlockControls({ unit, up, down, canTransform, onStep, onSource, onDrag, onDragEnd }: Props) {
   const menu = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false);
   const editSource = t("block.editSource", "Edit source");
   function apply(plan: BlockPlan) {
     if (menu.current) menu.current.open = false;
@@ -38,7 +39,7 @@ export function BlockControls({ unit, up, down, canTransform, onStep, onSource, 
   }
   return (
     <div className="block-tools" contentEditable={false}>
-      <details ref={menu} onBlur={(event) => {
+      <details ref={menu} onToggle={(event) => setOpen(event.currentTarget.open)} onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget) && menu.current) menu.current.open = false;
       }} onKeyDown={(event) => {
         if (event.key !== "Escape" || !menu.current?.open) return;
@@ -49,7 +50,7 @@ export function BlockControls({ unit, up, down, canTransform, onStep, onSource, 
       }}>
         <summary ref={summary} className="icobtn" aria-label={t("block.options", "Block options")}
           draggable="true" onDragStart={onDrag} onDragEnd={onDragEnd}><Icon name="dots" /></summary>
-        <div className="block-menu">
+        {open && <div className="block-menu">
           <button type="button" className="secondary" disabled={!up} onClick={() => up && apply({ op: "move", units: [unit], before: up })}>
             {t("block.moveUp", "Move up")}
           </button>
@@ -72,7 +73,7 @@ export function BlockControls({ unit, up, down, canTransform, onStep, onSource, 
               {transforms.map(({ label }, index) => <option key={label} value={index}>{label}</option>)}
             </select>
           </label>}
-        </div>
+        </div>}
       </details>
       {onSource && <button type="button" className="icobtn" aria-label={editSource} title={editSource}
         onClick={onSource}><Icon name="type" /></button>}
