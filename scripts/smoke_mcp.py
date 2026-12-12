@@ -120,7 +120,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table", "list_pinned", "query_tasks"}, tools
+            "similar_pairs", "edit_table", "list_pinned", "query_tasks", "diff_versions"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
@@ -129,6 +129,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
                    if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
+        # diff_versions without a sync replica answers the typed no_history
+        # error and writes nothing (the smoke vaults never sync).
+        no_history = await client.tool("diff_versions", {
+            "path": note.name, "revision_a": read["structuredContent"]["revision"]})
+        assert no_history["isError"] is True, no_history
+        assert no_history["structuredContent"]["error"] == "no_history", no_history
+        assert note.read_bytes() == source.encode()
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
             "path": note.name, "expected_revision": read["structuredContent"]["revision"],
             "start_byte": 0, "end_byte": 0, "replacement": "Blocked.",
@@ -312,7 +319,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs",
-                    "list_pinned", "pin_note", "unpin_note", "query_tasks"}
+                    "list_pinned", "pin_note", "unpin_note", "query_tasks", "diff_versions"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task"})

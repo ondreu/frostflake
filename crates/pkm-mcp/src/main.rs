@@ -1081,6 +1081,91 @@ struct NoteVersionRead {
     revision: String,
 }
 
+/// The two sides of a `diff_versions` call.
+#[derive(Deserialize, JsonSchema)]
+struct DiffVersions {
+    /// Path to a Markdown file relative to the vault root.
+    path: String,
+    /// The first (older) side: a revision from `list_note_versions`, or the
+    /// revision a since-replaced `read_note` returned.
+    revision_a: String,
+    /// The second side: a revision from `list_note_versions`, or the
+    /// revision a since-replaced `read_note` returned. Omit to diff
+    /// `revision_a` against the note's current text.
+    revision_b: Option<String>,
+}
+
+/// Builds a unified diff (3 lines of context) of `a` (removed lines, `-`)
+/// to `b` (added lines, `+`), line by line. CRLF and a leading BOM are not
+/// compared, as in `pkm_core::compare`. The `--- a/…` / `+++ b/…` header is
+/// always emitted for a non-empty diff; identical texts yield an empty
+/// string. Returns `None` when the texts are too long to compare
+/// (`pkm_core::compare::MAX_COMPARE_LINES` lines on both sides together).
+fn unified_diff(path: &str, a: &str, b: &str) -> Option<String> {
+    use pkm_core::compare::Side;
+    let lines = pkm_core::compare::compare_lines(a, b)?;
+    let changes: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.side != Side::Same)
+        .map(|(index, _)| index)
+        .collect();
+    if changes.is_empty() {
+        return Some(String::new());
+    }
+    const CONTEXT: usize = 3;
+    // Hunk ranges in `lines`: from CONTEXT lines before a change through
+    // CONTEXT lines after the last change of the hunk; changes at most
+    // 2*CONTEXT unchanged lines apart share a hunk.
+    let mut hunks: Vec<(usize, usize)> = Vec::new();
+    let mut start = changes[0].saturating_sub(CONTEXT);
+    let mut last = changes[0];
+    for &change in &changes[1..] {
+        if change - last - 1 <= 2 * CONTEXT {
+            last = change;
+        } else {
+            hunks.push((start, (last + 1 + CONTEXT).min(lines.len())));
+            start = change.saturating_sub(CONTEXT);
+            last = change;
+        }
+    }
+    hunks.push((start, (last + 1 + CONTEXT).min(lines.len())));
+    let range = |start: usize, count: usize| {
+        // An empty range is numbered by the line before it.
+        let start = if count == 0 { start } else { start + 1 };
+        if count == 1 {
+            format!("{start}")
+        } else {
+            format!("{start},{count}")
+        }
+    };
+    let mut out = format!("--- a/{path}\n+++ b/{path}\n");
+    for (hunk_start, hunk_end) in hunks {
+        let before = &lines[..hunk_start];
+        let old_before = before.iter().filter(|l| l.side != Side::Copy).count();
+        let new_before = before.iter().filter(|l| l.side != Side::Note).count();
+        let hunk = &lines[hunk_start..hunk_end];
+        let old_count = hunk.iter().filter(|l| l.side != Side::Copy).count();
+        let new_count = hunk.iter().filter(|l| l.side != Side::Note).count();
+        out.push_str(&format!(
+            "@@ -{} +{} @@\n",
+            range(old_before, old_count),
+            range(new_before, new_count)
+        ));
+        for line in hunk {
+            let prefix = match line.side {
+                Side::Same => ' ',
+                Side::Note => '-',
+                Side::Copy => '+',
+            };
+            out.push(prefix);
+            out.push_str(&line.text);
+            out.push('\n');
+        }
+    }
+    Some(out)
+}
+
 /// The sync source behind this process as the vault's history source
 /// (T17): absent when the vault does not sync, which is the typed
 /// `no_history` answer the façade turns into an error.
@@ -1115,6 +1200,46 @@ fn vault_error_value(error: &VaultError) -> serde_json::Value {
     json!({"error": error.code(), "message": error.to_string()})
 }
 
+/// How a `diff_versions` call can fail besides a `VaultError`: the two
+/// texts are too long to compare.
+enum DiffFailure {
+    TooLong {
+        path: String,
+        revision_a: String,
+        revision_b: String,
+    },
+    Vault(VaultError),
+}
+
+impl From<VaultError> for DiffFailure {
+    fn from(error: VaultError) -> Self {
+        Self::Vault(error)
+    }
+}
+
+fn diff_result(result: Result<serde_json::Value, DiffFailure>) -> Result<CallToolResult, ErrorData> {
+    match result {
+        Ok(value) => Ok(CallToolResult::structured(value)),
+        Err(DiffFailure::Vault(error)) => {
+            vault_result(Err::<serde_json::Value, _>(error))
+        }
+        Err(DiffFailure::TooLong {
+            path,
+            revision_a,
+            revision_b,
+        }) => Ok(CallToolResult::structured_error(json!({
+            "error": "too_long",
+            "message": format!(
+                "these versions are too long to compare (more than {} lines together)",
+                pkm_core::compare::MAX_COMPARE_LINES
+            ),
+            "path": path,
+            "revision_a": revision_a,
+            "revision_b": revision_b,
+        }))),
+    }
+}
+
 #[derive(Clone)]
 struct Server {
     vault: Arc<Vault>,
@@ -1122,6 +1247,10 @@ struct Server {
     /// The vault's sync, when this process owns the replica.
     sync: Option<Replica>,
     tool_router: ToolRouter<Self>,
+    /// Test-only history override: when set, history reads use it instead
+    /// of `sync`, so tests can drive the history tools without a replica.
+    #[cfg(test)]
+    history_override: Option<std::sync::Arc<dyn pkm_vault_fs::HistorySource + Send + Sync>>,
 }
 
 /// The `sync` field of a write result: whether the write has reached the
@@ -1170,6 +1299,8 @@ impl Server {
             tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("list_note_versions");
             tool_router.remove_route("read_note_version");
+            // diff_versions stays: without sync history it answers the
+            // typed no_history error, like the other history reads would.
         }
         if !allow_write {
             tool_router.remove_route("resolve_pending_conflict");
@@ -1208,7 +1339,19 @@ impl Server {
             allow_write,
             sync,
             tool_router,
+            #[cfg(test)]
+            history_override: None,
         }
+    }
+
+    /// The history source the history tools read through: the sync replica
+    /// in production, the test override in tests.
+    fn history_source(&self) -> std::sync::Arc<dyn pkm_vault_fs::HistorySource + Send + Sync> {
+        #[cfg(test)]
+        if let Some(history) = &self.history_override {
+            return Arc::clone(history);
+        }
+        Arc::new(McpHistory(self.sync.clone()))
     }
 
     /// Tells sync about a write tool's call and adds the `sync` field to a
@@ -1339,9 +1482,9 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let input = input.0;
         let vault = Arc::clone(&self.vault);
-        let source = McpHistory(self.sync.clone());
+        let source = self.history_source();
         let result = tokio::task::spawn_blocking(move || {
-            let versions = vault.note_versions(&source, &input.path)?;
+            let versions = vault.note_versions(&*source, &input.path)?;
             Ok::<_, VaultError>(json!({ "path": input.path, "versions": versions }))
         })
         .await
@@ -1359,9 +1502,9 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let input = input.0;
         let vault = Arc::clone(&self.vault);
-        let source = McpHistory(self.sync.clone());
+        let source = self.history_source();
         let result = tokio::task::spawn_blocking(move || {
-            let bytes = vault.read_note_version(&source, &input.path, &input.revision)?;
+            let bytes = vault.read_note_version(&*source, &input.path, &input.revision)?;
             let source_text = String::from_utf8(bytes).map_err(|_| {
                 VaultError::Io(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -1377,6 +1520,60 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Version read task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "Diff two retained versions of a note, or one retained version against the note's current text, as a unified diff (lines prefixed `-` removed, `+` added, ` ` unchanged, with 3 lines of context per hunk). `path` and `revision_a` name the first side (a revision from list_note_versions, or a revision an earlier read_note returned); `revision_b` names the second side, and omitting it diffs against the note's current text. Returns path, revision_a, revision_b (the current revision when omitted), the diff text, and whether the two sides are identical. CRLF and a leading BOM are not compared. A vault that does not sync answers no_history; an unknown revision answers version_not_found; a note that no longer exists answers note_not_found. Texts too long to compare (more than 20000 lines together) answer too_long. Read-only; the diff is line-based and loses the exact byte offsets edit_note needs.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn diff_versions(
+        &self,
+        input: Parameters<DiffVersions>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let source = self.history_source();
+        let result = tokio::task::spawn_blocking(move || {
+            let read_text = |path: &str, revision: &str| -> Result<String, VaultError> {
+                let bytes = vault.read_note_version(&*source, path, revision)?;
+                String::from_utf8(bytes).map_err(|_| {
+                    VaultError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "this version is not UTF-8 text",
+                    ))
+                })
+            };
+            let a_text = read_text(&input.path, &input.revision_a).map_err(DiffFailure::Vault)?;
+            let (b_text, revision_b) = match &input.revision_b {
+                Some(revision_b) => (
+                    read_text(&input.path, revision_b).map_err(DiffFailure::Vault)?,
+                    revision_b.clone(),
+                ),
+                None => {
+                    let current =
+                        vault.read_note(&input.path).map_err(DiffFailure::Vault)?;
+                    let revision = current.revision().to_string();
+                    (current.into_source(), revision)
+                }
+            };
+            let Some(diff) = unified_diff(&input.path, &a_text, &b_text) else {
+                return Err(DiffFailure::TooLong {
+                    path: input.path.clone(),
+                    revision_a: input.revision_a.clone(),
+                    revision_b,
+                });
+            };
+            Ok::<_, DiffFailure>(json!({
+                "path": input.path,
+                "revision_a": input.revision_a,
+                "revision_b": revision_b,
+                "identical": diff.is_empty(),
+                "diff": diff,
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version diff task failed", None))?;
+        diff_result(result)
     }
 
     #[tool(
@@ -5292,6 +5489,262 @@ mod tests {
 
     fn fs_write(path: &std::path::Path, text: &str) {
         std::fs::write(path, text).unwrap();
+    }
+
+    /// A fake sync-history source for `diff_versions` tests: named
+    /// revisions of one note, newest first. The real sources (server,
+    /// mesh) answer through the same `HistorySource` façade.
+    struct FakeHistory {
+        versions: Vec<(String, Vec<u8>)>,
+        no_history: bool,
+    }
+
+    impl pkm_vault_fs::HistorySource for FakeHistory {
+        fn versions(
+            &self,
+            _path: &str,
+        ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
+            if self.no_history {
+                return Err(pkm_vault_fs::HistoryError::NoHistory);
+            }
+            Ok(self
+                .versions
+                .iter()
+                .map(|(revision, bytes)| pkm_core::versions::NoteVersion {
+                    revision: revision.clone(),
+                    time: String::new(),
+                    device: "test".into(),
+                    size: bytes.len() as u64,
+                })
+                .collect())
+        }
+
+        fn version_bytes(
+            &self,
+            _path: &str,
+            revision: &str,
+        ) -> Result<Vec<u8>, pkm_vault_fs::HistoryError> {
+            if self.no_history {
+                return Err(pkm_vault_fs::HistoryError::NoHistory);
+            }
+            self.versions
+                .iter()
+                .find(|(known, _)| known == revision)
+                .map(|(_, bytes)| bytes.clone())
+                .ok_or(pkm_vault_fs::HistoryError::NotFound)
+        }
+    }
+
+    /// A server whose history reads go to the fake source above, so the
+    /// history tools can be driven end to end without a replica.
+    fn server_with_history(root: &std::path::Path, history: FakeHistory) -> Server {
+        let mut server = server(root, false);
+        server.history_override =
+            Some(std::sync::Arc::new(history) as std::sync::Arc<dyn pkm_vault_fs::HistorySource + Send + Sync>);
+        server
+    }
+
+    #[test]
+    fn unified_diff_marks_changed_lines_with_three_lines_of_context() {
+        let a = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+        let b = "one\ntwo\nTHREE changed\nfour\nfive\nsix\nseven\neight\n";
+        let diff = unified_diff("Note.md", a, b).unwrap();
+        assert_eq!(
+            diff,
+            "--- a/Note.md\n+++ b/Note.md\n@@ -1,6 +1,6 @@\n one\n two\n-three\n+THREE changed\n four\n five\n six\n"
+        );
+        assert_eq!(unified_diff("Note.md", a, a).unwrap(), "");
+        // CRLF and BOM are not compared.
+        assert_eq!(
+            unified_diff("Note.md", "\u{feff}a\r\nb\r\n", "a\nb\n").unwrap(),
+            ""
+        );
+        // A pure addition at the end and a pure deletion at the start.
+        assert_eq!(
+            unified_diff("Note.md", "a\n", "a\nb\n").unwrap(),
+            "--- a/Note.md\n+++ b/Note.md\n@@ -1 +1,2 @@\n a\n+b\n"
+        );
+        assert_eq!(
+            unified_diff("Note.md", "a\nb\n", "b\n").unwrap(),
+            "--- a/Note.md\n+++ b/Note.md\n@@ -1,2 +1 @@\n-a\n b\n"
+        );
+        // Two changes far apart make two hunks; close changes share one.
+        let c = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n";
+        let d = "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\nFOURTEEN\n";
+        let diff = unified_diff("Note.md", c, d).unwrap();
+        assert_eq!(diff.matches("@@ ").count(), 2, "{diff}");
+        let long = "x\n".repeat(pkm_core::compare::MAX_COMPARE_LINES);
+        assert!(unified_diff("Note.md", &long, "y").is_none());
+    }
+
+    #[test]
+    fn diff_versions_is_read_only_and_offered_without_sync() {
+        let root = tempfile::tempdir().unwrap();
+        for allow_write in [false, true] {
+            let server = server(root.path(), allow_write);
+            assert!(server.tool_router.has_route("diff_versions"));
+            let tool = server
+                .tool_router
+                .list_all()
+                .into_iter()
+                .find(|tool| tool.name == "diff_versions")
+                .unwrap();
+            assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+            let description = tool.description.unwrap_or_default();
+            for word in ["unified diff", "no_history", "version_not_found"] {
+                assert!(description.contains(word), "{word}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn diff_versions_answers_no_history_without_a_sync_source() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(&root.path().join("Note.md"), "text\n");
+        let server = server(root.path(), false);
+        let result = server
+            .diff_versions(Parameters(serde_json::from_value(json!({
+                "path": "Note.md", "revision_a": "0".repeat(64),
+            })).unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        assert_eq!(
+            result.structured_content.as_ref().unwrap()["error"],
+            "no_history",
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn diff_versions_diffs_two_revisions_and_current_text() {
+        let root = tempfile::tempdir().unwrap();
+        let older = "# Note\n\nFirst line.\nSecond line.\n";
+        let newer = "# Note\n\nFirst line changed.\nSecond line.\nThird line.\n";
+        let current = "# Note\n\nFirst line changed.\nSecond line.\nThird line.\nFourth.\n";
+        fs_write(&root.path().join("Note.md"), current);
+        let older_rev = Revision::of(older.as_bytes()).to_string();
+        let newer_rev = Revision::of(newer.as_bytes()).to_string();
+        let current_rev = Revision::of(current.as_bytes()).to_string();
+        let server = server_with_history(
+            root.path(),
+            FakeHistory {
+                versions: vec![
+                    (newer_rev.clone(), newer.as_bytes().to_vec()),
+                    (older_rev.clone(), older.as_bytes().to_vec()),
+                ],
+                no_history: false,
+            },
+        );
+        let call = |args: serde_json::Value| {
+            let server = &server;
+            async move {
+                server
+                    .diff_versions(Parameters(serde_json::from_value(args).unwrap()))
+                    .await
+                    .unwrap()
+            }
+        };
+
+        // Two retained revisions.
+        let result = call(json!({
+            "path": "Note.md", "revision_a": older_rev, "revision_b": newer_rev,
+        }))
+        .await;
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["path"], "Note.md");
+        assert_eq!(value["revision_a"], older_rev);
+        assert_eq!(value["revision_b"], newer_rev);
+        assert_eq!(value["identical"], false);
+        let diff = value["diff"].as_str().unwrap();
+        assert!(diff.starts_with("--- a/Note.md\n+++ b/Note.md\n@@ "), "{diff}");
+        assert!(
+            diff.contains("-First line.\n+First line changed.\n"),
+            "{diff}"
+        );
+        assert!(diff.contains("+Third line.\n"), "{diff}");
+        assert!(diff.contains(" Second line.\n"), "{diff}");
+
+        // Revision against the current text (revision_b omitted).
+        let result = call(json!({
+            "path": "Note.md", "revision_a": newer_rev,
+        }))
+        .await;
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["revision_b"], current_rev);
+        assert_eq!(value["identical"], false);
+        let diff = value["diff"].as_str().unwrap();
+        assert!(diff.contains("+Fourth.\n"), "{diff}");
+        assert!(!diff.contains("-Fourth."), "{diff}");
+        assert!(!diff.contains("-First line changed."), "{diff}");
+
+        // Identical sides: empty diff, flagged identical.
+        let result = call(json!({
+            "path": "Note.md",
+            "revision_a": older_rev.clone(), "revision_b": older_rev,
+        }))
+        .await;
+        let value = result.structured_content.unwrap();
+        assert_eq!(value["identical"], true);
+        assert_eq!(value["diff"], "");
+
+        // An unknown revision answers version_not_found.
+        let result = call(json!({
+            "path": "Note.md", "revision_a": "f".repeat(64),
+        }))
+        .await;
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        assert_eq!(
+            result.structured_content.as_ref().unwrap()["error"],
+            "version_not_found",
+            "{result:?}"
+        );
+
+        // A missing note against current text answers note_not_found:
+        // the vault refuses the history read for a path with no note
+        // before the current-text read is reached.
+        let result = call(json!({
+            "path": "Gone.md", "revision_a": older_rev,
+        }))
+        .await;
+        assert_eq!(
+            result.structured_content.as_ref().unwrap()["error"],
+            "note_not_found"
+        );
+        // And nothing was written.
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            current
+        );
+    }
+
+    #[tokio::test]
+    async fn diff_versions_too_long_texts_are_refused_by_code() {
+        let root = tempfile::tempdir().unwrap();
+        let long = "x\n".repeat(pkm_core::compare::MAX_COMPARE_LINES);
+        let long_rev = Revision::of(long.as_bytes()).to_string();
+        fs_write(&root.path().join("Note.md"), &long);
+        let server = server_with_history(
+            root.path(),
+            FakeHistory {
+                versions: vec![(long_rev.clone(), long.as_bytes().to_vec())],
+                no_history: false,
+            },
+        );
+        let result = server
+            .diff_versions(Parameters(serde_json::from_value(json!({
+                "path": "Note.md", "revision_a": long_rev,
+            })).unwrap()))
+            .await
+            .unwrap();
+        // Current text equals revision_a and is too long to compare.
+        assert_eq!(
+            result.structured_content.as_ref().unwrap()["error"],
+            "too_long",
+            "{result:?}"
+        );
+        assert_eq!(result.is_error, Some(true), "{result:?}");
     }
 
     fn edit_request(value: serde_json::Value) -> Parameters<EditNote> {
