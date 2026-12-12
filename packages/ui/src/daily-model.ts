@@ -141,14 +141,15 @@ const ADVICE: Record<string, (message: string) => string> = {
  * listing, as a bare `{code, message}`; both get the advice for their code.
  */
 export function dailyErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
+  if (error instanceof Error) return error.message || "Something went wrong. Try again.";
   const result = error as { kind?: string; code?: unknown; message?: unknown } | null;
   if (result && typeof result === "object" && typeof result.code === "string" && typeof result.message === "string"
     && (result.kind === undefined || result.kind === "failed")) {
     const advise = ADVICE[result.code];
     return advise ? advise(result.message) : result.message;
   }
-  return String(error);
+  if (typeof error === "string" && error) return error;
+  return "Something went wrong. Try again.";
 }
 
 /** The words of a note, for the context card. */
