@@ -262,9 +262,11 @@ mod tests {
         assert!(by_name("App").writable);
 
         // A path the registry does not know is refused, never added.
-        assert!(Registry::new(config.clone())
-            .set_writable(&dir.path().join("Unknown"), true)
-            .is_err());
+        assert!(
+            Registry::new(config.clone())
+                .set_writable(&dir.path().join("Unknown"), true)
+                .is_err()
+        );
     }
 
     #[cfg(unix)]
