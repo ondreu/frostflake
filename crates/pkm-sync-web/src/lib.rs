@@ -1894,13 +1894,21 @@ mod setup_tests {
 
     #[test]
     fn claim_builds_a_json_request_without_debuggable_secrets() {
+        let owner = DeviceSigningKey::from_bytes([0x21; 32]);
+        let genesis = owner.sign_create(
+            &owner.public_hex(),
+            pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+            &"44".repeat(32),
+            &"55".repeat(32),
+        );
+        let genesis_json = serde_json::to_string(&genesis).unwrap();
         let session = SetupSession::claim(
             "http://127.0.0.1:1",
             "123456",
             "Browser",
             "1111111111111111111111111111111111111111111111111111111111111111",
             "2222222222222222222222222222222222222222222222222222222222222222",
-            "3333333333333333333333333333333333333333333333333333333333333333",
+            &genesis_json,
         )
         .unwrap();
         let value: serde_json::Value = serde_json::from_str(&session.next().unwrap()).unwrap();
@@ -1918,7 +1926,7 @@ mod setup_tests {
             "Browser",
             "3333333333333333333333333333333333333333333333333333333333333333",
             "4444444444444444444444444444444444444444444444444444444444444444",
-            "55555555555555555555555555555555555555555555555555555555",
+            "55555555555555555555555555555555",
         )
         .unwrap();
         let value: serde_json::Value = serde_json::from_str(&session.next().unwrap()).unwrap();
