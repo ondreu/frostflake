@@ -434,6 +434,10 @@ dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
 .set-scroll { overflow: auto; padding: 4px 24px 24px; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 26px; padding: 15px 0; border-bottom: 1px solid var(--line); }
 .set-row:last-child { border-bottom: 0; }
+.artifact-permission-group { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.artifact-permission-group h3 { margin: 0 0 8px; overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
+.artifact-permission-group ul { list-style: none; margin: 0; padding: 0; }
+.artifact-permission-group li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 12px; }
 .set-row .txt { min-width: 0; }
 .set-row .txt b { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
 .set-row .txt span { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.45; }

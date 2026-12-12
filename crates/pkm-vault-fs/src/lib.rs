@@ -236,6 +236,9 @@ pub enum VaultError {
     Mermaid(pkm_mermaid::EditError),
     /// A comment edit the shared core refused (its range, target, or text).
     Comment(pkm_core::comments::CommentError),
+    /// An artifact selector or state operation was refused by the core.
+    Artifact(pkm_core::artifact::ArtifactError),
+    ArtifactPlan(String),
     /// An attachment larger than the caller's limit (`size` is the file's
     /// size, or the bytes seen when it grew while being read).
     TooLarge {
@@ -283,7 +286,7 @@ impl fmt::Display for VaultError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidNotePath => {
-                formatter.write_str("expected a relative Markdown or CSV path")
+                formatter.write_str("expected a relative supported text-file path")
             }
             Self::NotRegularFile => formatter.write_str("note must be a regular file"),
             Self::InvalidCursor => formatter.write_str("invalid search cursor"),
@@ -342,6 +345,8 @@ impl fmt::Display for VaultError {
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
             Self::Mermaid(error) => formatter.write_str(&error.message),
             Self::Comment(error) => fmt::Display::fmt(error, formatter),
+            Self::Artifact(error) => write!(formatter, "{error:?}"),
+            Self::ArtifactPlan(message) => formatter.write_str(message),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
             Self::Daily(error) => fmt::Display::fmt(error, formatter),
             Self::DailyRejected(reason) => {
@@ -490,6 +495,8 @@ impl VaultError {
             Self::Canvas(error) => error.code(),
             Self::Mermaid(error) => error.code,
             Self::Comment(error) => error.code(),
+            Self::Artifact(error) => error.code(),
+            Self::ArtifactPlan(_) => "invalid_artifact",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Edit(EditError::OverlappingPatches) => "overlapping_patches",
@@ -870,9 +877,10 @@ impl Vault {
 
     /// The folder and file name of a note, sheet, or canvas.
     fn note_location<'path>(&self, path: &'path Path) -> Result<(Dir, &'path OsStr), VaultError> {
-        // Notes, sheets (CSV), canvases (JSON Canvas), and plain Excalidraw
-        // drawings (JSON): text files read and written with the same rules.
-        self.location(path, &["md", "csv", "canvas", "excalidraw"])
+        // Notes, sheets (CSV), canvases (JSON Canvas), Excalidraw drawings,
+        // and standalone HTML artifacts: text files read and written with
+        // the same revision and path rules.
+        self.location(path, &["md", "csv", "canvas", "excalidraw", "html"])
     }
 
     /// The folder and file name of a file a batch `move` may move: a note,

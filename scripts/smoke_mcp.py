@@ -119,6 +119,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
+            "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
@@ -310,6 +311,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
     async with connect(command, root, writable=True) as client:
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
+                    "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",

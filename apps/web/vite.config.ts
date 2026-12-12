@@ -26,6 +26,7 @@ import { excalidrawFonts } from "../../packages/ui/build/excalidraw-fonts";
 export const CSP = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",
+  "worker-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https: http:",
   "frame-src https: http:",

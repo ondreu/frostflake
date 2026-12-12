@@ -15,7 +15,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{DeviceId, EpochPublish, KeyEpoch, VaultId, WrappedKey};
+use crate::{DeviceId, EpochPublish, Heads, KeyEpoch, VaultId, WrappedKey};
 
 /// Label prefixing every signed chain payload.
 pub const CHAIN_LABEL: &[u8] = b"pkm-sync key chain 1\0";
@@ -23,6 +23,10 @@ pub const CHAIN_LABEL: &[u8] = b"pkm-sync key chain 1\0";
 pub const EPOCH_LABEL: &[u8] = b"pkm-sync epoch publication 1\0";
 /// Label for wrapping-key registration signatures.
 pub const WRAP_LABEL: &[u8] = b"pkm-sync wrapping registration 1\0";
+/// Label prefixing a device-signed history checkpoint payload.
+pub const CHECKPOINT_LABEL: &[u8] = b"pkm-sync history checkpoint 1\0";
+/// Label prefixing the canonical digest of a served version listing.
+pub const HISTORY_LABEL: &[u8] = b"pkm-sync history listing 1\0";
 
 /// A membership change in the key chain.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,4 +379,88 @@ pub fn decode_hex_32(text: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
     }
     Some(bytes)
+}
+
+/// A member device's signed monotonic checkpoint over the vault's version
+/// listing (docs/crypto.md 4.10). The server stores the latest one per
+/// signer and serves them; a client verifies the signature and the signer's
+/// current membership before treating it as a high-water mark.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub vault: VaultId,
+    pub sequence: u64,
+    /// Hex SHA-256 over the canonical head set at `sequence`.
+    pub head_digest: String,
+    pub epoch: KeyEpoch,
+    /// The signing member's Ed25519 public key, 64 lowercase hex.
+    pub signer: String,
+    /// Base64 of the 64-byte Ed25519 signature.
+    pub signature: String,
+}
+
+impl Checkpoint {
+    /// `label || vault(16) || u64be(sequence) || digest(32) || epoch(16) || signer(32)`.
+    pub fn payload(&self) -> Vec<u8> {
+        let mut out = CHECKPOINT_LABEL.to_vec();
+        out.extend(self.vault.as_bytes());
+        out.extend(self.sequence.to_be_bytes());
+        out.extend(decode_hex_32(&self.head_digest).unwrap_or([0; 32]));
+        out.extend(self.epoch.as_bytes());
+        out.extend(decode_hex_32(&self.signer).unwrap_or([0; 32]));
+        out
+    }
+
+    /// Strict Ed25519 verification against the claimed signer.
+    pub fn verifies(&self) -> bool {
+        verify_ed25519_hex(&self.signer, &self.payload(), &self.signature)
+    }
+}
+
+/// The listing a client is about to apply. `head_digest` is recomputed by
+/// the client from the served heads; it is never trusted as a bare claim.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryListing {
+    pub vault: VaultId,
+    pub sequence: u64,
+    pub head_digest: String,
+    pub epoch: KeyEpoch,
+}
+
+/// Canonical digest of a served head set: label, vault, listing sequence,
+/// page flag, then sorted entries binding each head's sequence, creation
+/// sequence, version id, file id, epoch, parent, content mode and source.
+pub fn heads_digest_of(vault: VaultId, heads: &Heads) -> String {
+    let mut entries: Vec<Vec<u8>> = heads
+        .heads
+        .iter()
+        .map(|entry| {
+            let mut bytes = Vec::with_capacity(91);
+            bytes.extend(entry.seq.to_be_bytes());
+            bytes.extend(entry.file_created.to_be_bytes());
+            bytes.extend(entry.version.version_id.as_bytes());
+            bytes.extend(entry.version.file_id.as_bytes());
+            bytes.extend(entry.version.key_epoch.as_bytes());
+            bytes.extend(
+                entry
+                    .version
+                    .parent
+                    .map(|id| *id.as_bytes())
+                    .unwrap_or([0; 16]),
+            );
+            bytes.push(entry.version.content.code());
+            bytes.push(u8::from(entry.source.is_some()));
+            bytes
+        })
+        .collect();
+    entries.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(HISTORY_LABEL);
+    hasher.update(vault.as_bytes());
+    hasher.update(heads.sequence.to_be_bytes());
+    hasher.update([u8::from(heads.more)]);
+    hasher.update((entries.len() as u64).to_be_bytes());
+    for entry in entries {
+        hasher.update(entry);
+    }
+    hex(&hasher.finalize())
 }

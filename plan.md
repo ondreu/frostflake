@@ -193,6 +193,19 @@ Done earlier: Finish retrieval in the product. Done: Rust BM25 and the z-score h
 
 ## Status
 
+- December 12, never lose a user's words (branch `iris/editor-never-lose-text`): WEX-01/WEX-02 fixed on web and desktop - ~1 s debounced autosave plus blur/hide/switch saves through the revision-checked byte-patch path, a persistent draft store outside the vault (web side IndexedDB, desktop app-data JSON), restore-or-merge on open, the core three-way merge on a refused save ("Merged with changes made elsewhere."), and a both-versions banner (Keep mine / Keep theirs / Copy) that survives reloads. Tests red-first: `packages/ui/tests/draft-store.test.ts`, `scripts/web_drafts.mjs` (reload, two-tab merge, banner across reload, BOM/CRLF), desktop restart step in `scripts/desktop_window.mjs`. Local gates blocked by the Data-disk floor; GitHub CI on the final SHA is the gate.
+- December 12, combined merge of six Iris branches (`e83206b`, one combined CI gate green on all six jobs; Iris's own branch runs were green too).
+  - Empty-note first keystroke (`ddfa658`). The pending paragraph is built inside sync with the caret set in the same transaction. Typing straight into an empty or new note no longer drops characters, tested 20 times per store. Dropped attachments retry names and build the embed from the path that actually landed; the harness skips OPFS `.crswap` files.
+  - Sync B4 (`3ff36b6`). The initial push goes in groups of up to 64 versions, persisted once per batch and replay-safe after a crash. For 200 notes, state saves fell from 501 to 13. Guard and crash-resume tests are in `pkm-sync-server/tests/engine.rs`.
+  - Crypto issue 4 (`faa4c5d`). Messages are capped at 64 KiB until the peer's proof verifies, then at 128 MiB (was 4 GiB) on Noise and iroh, and iroh no longer pre-allocates the announced length.
+  - Large-vault parse cache (`6df10c4`). Repeat backlinks and tasks scans on 10,000 notes take about 50 ms, down from 400 ms. Bases views stay near 440 ms because the evaluator clones every note: that is the follow-up.
+  - Bug hunt A2/A3 (`f3ba3f8`). A path-styled wikilink keeps its path, so rename-then-rename-back is byte-identical; delete reports broken canvas cards.
+  - T17 cleanup (`0543d0b`). The fallback to the changes feed for older servers is removed.
+=======
+- December 12, 2026, artifact runtime integration (`claude/artifacts-runtime-integration`): inline HTML and standalone artifacts use a click-to-run QuickJS worker with a bounded virtual DOM. Added the integrity-checked offline Preact+htm profile, named permissions, host-mediated HTTPS and vault bridges, revision-checked state and deterministic append merge, MCP previews, and a detached chat card hook. The focused Chromium fixture exercised state writes, offline rendering, isolation and watchdog termination. Native and repository-wide checks are tracked in `docs/verification.md`. Hearth design and the broader UI work are deferred.
+
+- December 12, 2026, artifact runtime first chunk (`claude/artifacts-runtime-state`): shared Rust core parses the host-managed HTML state section, returns the source used for both rendering and trust, and plans capped append and revision-checked replacement byte patches. The targeted suite went from five failures to five passes, and the full core tests and Clippy passed. The full local gate was refused at the disk-space check. Next runtime work: connect the patch planner to host writes, add record-union sync, and wire up the sandbox and permissions. Hearth design is held for the user check-in.
+
 - December 12, combined merge of six Iris branches (`e83206b`, one combined CI gate green on all six jobs; Iris's own branch runs were green too).
   - Empty-note first keystroke (`ddfa658`). The pending paragraph is built inside sync with the caret set in the same transaction. Typing straight into an empty or new note no longer drops characters, tested 20 times per store. Dropped attachments retry names and build the embed from the path that actually landed; the harness skips OPFS `.crswap` files.
   - Sync B4 (`3ff36b6`). The initial push goes in groups of up to 64 versions, persisted once per batch and replay-safe after a crash. For 200 notes, state saves fell from 501 to 13. Guard and crash-resume tests are in `pkm-sync-server/tests/engine.rs`.
@@ -816,9 +829,37 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - CMR-06: two chacha20poly1305 versions, documented only.
   - **Question for the user (morning, CMR-04):** recovery-kit derivations accept a passphrase, but every caller passes an empty one, so the 24 words are the only secret. Should the recovery kit offer an optional passphrase?
 - Codex started on the artifact runtime (branch `claude/artifacts-runtime-state` seen at 17:05 UTC).
+- December 12, 2026, ~17:30 UTC: crypto issue 18 / CMR-03 and CMR-05 on `iris/crypto-18`. Device-signed history checkpoints bind vault, sequence, canonical head digest and epoch; the server stores one per signer and serves them, and clients refuse rollback, trimmed history, superseded and removed-device checkpoints with typed codes. The three secret key types now wipe on drop. RED run 49003236802 (missing wire types) and 49003613476 (scaffold refuses nothing); final SHA and all six jobs recorded in `docs/verification.md`.
   - Gate `claude/gate-cmr` c2baa59 passed all 6 jobs and was merged; CMR-01 and CMR-02 are on main.
 
 ### Status 2026-12-12 evening: CMR-04 decided; AppImage custom-profile report
 
 - CMR-04 decided (user): add an optional recovery passphrase. Queued for Iris after crypto-18.
 - The user's report: on nightly 680828f, creating a vault after moving the "Customize organization" sliders shows "The app could not finish that step. Try again." That message means a background task panicked. I could not reproduce it here: the extracted AppImage under xvfb and tauri-driver, with an isolated HOME, created and opened vaults for kepano 0/3, para 2/1 and 3/3, johnny_decimal 3/0 and 1/2, folders 3/2, and the defaults 0/0 and 3/3. Asked the user for the stderr panic line from a terminal launch.
+
+### Status 2026-12-12 18:45 UTC: gate-nlt merged
+
+- Merged gate-nlt baccfd3 (all six CI jobs green, run 49009074120) over the docs-only main:
+  - iris/editor-never-lose-text 9c0ecfe: a draft written after a save is no longer dropped on restart. `DraftQueue` now stamps puts and clears at execution with strictly increasing stamps. Failing-first tests are in `packages/ui/tests/draft-store.test.ts`; desktop_checks 10 out of 10.
+  - iris/ci-android-check bb94fd8: the `desktop` job runs `cargo check --target aarch64-linux-android`. Shown red on a revert of 680828f (E0599) and green on the fix.
+- The Bazzite desktop was never down. It moved by DHCP from .6 to .15, and a short-timeout scan missed it. Iris is adding `ssh bazzite` with a verified finder script (frostflake-bazzite-alias).
+- Iris is checking the X13 logs for the user's AppImage panic (frostflake-x13-appimage-log).
+
+### Status 2026-12-12 evening: gate-rt merged
+
+- Merged gate-rt 0c27331. All six CI jobs passed on run 49014761541. The gate contains:
+  - **Codex artifacts runtime** (claude/artifacts-runtime-gate):
+    - a QuickJS VM worker sandbox
+    - the vendored Preact+htm profile
+    - remembered per-artifact permissions
+    - network access per approval
+    - in-artifact NDJSON state with a record-union merge in `merge3`; notes without state sections take the unchanged path
+    - the chat card with Save
+    - `.html` as a note-path extension
+
+    Conflicts with main in `tauri-host.ts` (drafts) and `sync-worker.ts` were resolved by keeping both sides.
+  - **iris/crypto-18 3a6e38f**:
+    - CMR-03: signed history checkpoints, with server storage and endpoints. A pinned high-water mark refuses rollback and trimming. Eight attack tests, failing first.
+    - CMR-05: key zeroize on drop.
+    - Remaining work: the sync clients still have to call `sign_checkpoint` on push and `check_history_listing` on pull. Queued.
+- Iris's bazzite alias is only half done: the `~/.ssh/config` write was refused at the consent gate. The guard and NAS build wrapper are moving to an explicit `ssh-bazzite` wrapper (frostflake-bazzite-alias-fix).

@@ -1,5 +1,6 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
+import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { importEmbed, uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import type { NoteStore } from "./storage.ts";
@@ -266,7 +267,22 @@ export function browserHost(
     noteVersions(path: string): Promise<NoteVersion[]>;
     readNoteVersion(path: string, revision: string): Promise<{ path: string; revision: string; source: string }>;
   } | null,
+  /** The vault id the draft side store is keyed by; null (server mode) keeps no drafts. */
+  draftVaultId: string | null = null,
 ): NoteHost {
+  /**
+   * The persistent draft side store (WEX-01/WEX-02), opened lazily beside
+   * the vault store and never inside it. Null in server mode, whose
+   * no-trace guard forbids browser storage: the editor then autosaves
+   * only, exactly as before.
+   */
+  let draftsPromise: Promise<DraftStore | null> | undefined;
+  const drafts = (): Promise<DraftStore | null> => {
+    draftsPromise ??= draftVaultId === null
+      ? Promise.resolve(null)
+      : openDraftStore(`${store.kind}:${draftVaultId}`).catch(() => null);
+    return draftsPromise;
+  };
   /** Download URLs not yet released; all are revoked when the page goes away. */
   const downloads = new Set<string>();
   let listening = false;
@@ -409,6 +425,28 @@ export function browserHost(
         throw failed("not_found", `The note could not be read: ${describe(error)}`);
       }
     },
+    async readArtifact(path, selection) {
+      if (path.split("/").some((part) => part.startsWith(".")) || (selection.kind === "file" && !/\.html$/i.test(path))) {
+        throw failed("invalid_artifact", "The path does not identify a vault artifact.");
+      }
+      const stored = await store.read(path);
+      const note = snapshot(path, stored.bytes, stored.revision);
+      return { ...core.artifactSnapshot(note.source, selection), fileRevision: note.revision };
+    },
+    async writeArtifactState(path, selection, fileRevision, edit) {
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
+      if (path.split("/").some((part) => part.startsWith(".")) || (selection.kind === "file" && !/\.html$/i.test(path))) {
+        throw failed("invalid_artifact", "The path does not identify a vault artifact.");
+      }
+      const note = await this.readNote(path);
+      if (note.revision !== fileRevision) throw { kind: "conflict", current_revision: note.revision };
+      const patch = core.planArtifactState(note.source, selection, edit);
+      const saved = await this.editNote({ path, revision: fileRevision, patches: [patch] });
+      return { ...core.artifactSnapshot(saved.source, selection), fileRevision: saved.revision };
+    },
+    async planArtifactDailyAppend(source, line) {
+      return core.planArtifactDailyAppend(source, line);
+    },
     async detectConventions(): Promise<Conventions> {
       try {
         return core.detectConventions(await detectionRequest(store));
@@ -430,6 +468,26 @@ export function browserHost(
       }
       if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
       throw failed(result.error, messages[result.error]);
+    },
+    async putDraft(draft: NoteDraft) {
+      const side = await drafts();
+      if (!side) throw failed("draft_unavailable", "This session keeps no persistent drafts.");
+      await side.put(draft);
+    },
+    async getDraft(path: string) {
+      const side = await drafts();
+      return side ? side.get(path) : null;
+    },
+    async clearDraft(path: string, clearedAt?: number) {
+      const side = await drafts();
+      if (side) await side.clear(path, clearedAt);
+    },
+    async draftTombstone(path: string) {
+      const side = await drafts();
+      return side?.tombstone ? side.tombstone(path) : null;
+    },
+    async mergeNotes(base: string, ours: string, theirs: string) {
+      return core.mergeNotes(base, ours, theirs);
     },
     async writeConfig(path, text) {
       try {
@@ -1378,7 +1436,7 @@ export function browserHost(
         throw failed("storage_failed", `The browser could not save the note. ${describe(error)}`);
       }
       onWrite();
-      return { path: plan.path };
+      return { path: plan.path, revision: core.revision(bytes) };
     },
     async importAttachment(request) {
       checkImportName(request.name);

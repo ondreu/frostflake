@@ -1,5 +1,6 @@
+import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -34,6 +35,18 @@ export const tauriHost: NoteHost = {
     return { write, batch, recover, search: true };
   },
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
+  putDraft: (draft: NoteDraft) => invoke<void>("put_draft", { draft: { path: draft.path, baseRevision: draft.baseRevision, baseText: draft.baseText, text: draft.text, time: draft.time } }),
+  getDraft: (path) => invoke<NoteDraft | null>("get_draft", { path }),
+  clearDraft: (path, clearedAt) => invoke<void>("clear_draft", { path, clearedAt: clearedAt ?? null }),
+  draftTombstone: async (path) => {
+    const clearedAt = await invoke<number | null>("draft_tombstone", { path });
+    return clearedAt === null ? null : { clearedAt };
+  },
+  mergeNotes: (base, ours, theirs) => invoke<{ clean: true; text: string } | { clean: false }>("merge_notes", { base, ours, theirs }),
+  readArtifact: (path, selection) => invoke<ArtifactSnapshot>("artifact_state_read", { path, selection }),
+  writeArtifactState: (path, selection, fileRevision, edit) =>
+    invoke<ArtifactSnapshot>("artifact_state_write", { path, selection, fileRevision, edit }),
+  planArtifactDailyAppend: (source, line) => invoke<Patch>("plan_artifact_daily_append", { source, line }),
   detectConventions: () => invoke<Conventions>("detect_conventions"),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
   async moveNote(path, revision, newPath) {
@@ -183,7 +196,9 @@ export const tauriHost: NoteHost = {
     return page.pinned;
   },
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
-  createNote: (request: CreateNoteRequest) => invoke<NoteReceipt>("create_note", { request }),
+  createNote: ({ templatePath, ...request }: CreateNoteRequest) => invoke<NoteReceipt>("create_note", {
+    request: { ...request, template_path: templatePath },
+  }),
   async importAttachment(request: ImportAttachmentRequest): Promise<ImportedAttachment> {
     let binary = "";
     const chunk = 0x8000;
