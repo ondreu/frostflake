@@ -540,28 +540,18 @@ impl Replica {
     /// [`Replica::receive_snapshot`]).
     pub fn snapshot_for(&self, peer: &Frontier) -> Vec<Entry> {
         let _ = peer;
-        let keep = self.keep_set();
         let mut out = Vec::new();
         for (_author, log) in &self.logs {
             for (entry, _) in log {
-                let id = entry.version.id();
                 // Every entry travels (seqs stay consecutive on the
-                // receiver): kept versions with their loaded bytes,
-                // dropped ones as digest-only metadata.
+                // receiver). Loaded bytes travel with it — the receiver
+                // cannot know our keep set, and a head for us may be the
+                // only copy the receiver needs; already-dropped entries
+                // travel as digest-only metadata. The transfer size is
+                // bounded by what the sender still holds in RAM, which
+                // compaction has already bounded to the live set.
                 let mut version = entry.version.clone();
-                if keep.contains(&id) {
-                    if let Some(bytes) = self.versions.get(&id).and_then(|v| v.content_bytes()) {
-                        version.content = ContentCell::new(Some(bytes));
-                    }
-                } else if entry.version.content_bytes().is_none() && entry.version.has_content() {
-                    // Already a dropped cell: keep its digest.
-                    version.content = ContentCell::dropped_with_digest(
-                        true,
-                        entry.version.content.content_digest(),
-                    );
-                } else if entry.version.content_bytes().is_some() {
-                    // Not yet compacted locally: drop for the transfer
-                    // (the receiver only needs the metadata here).
+                if entry.version.has_content() && entry.version.content_bytes().is_none() {
                     version.content = ContentCell::dropped_with_digest(
                         true,
                         entry.version.content.content_digest(),
