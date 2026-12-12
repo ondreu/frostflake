@@ -408,6 +408,18 @@ impl MeshService {
                 Err(error) => self.log(&format!("{peer} unreachable: {error}")),
             }
         }
+        // Auto-compaction trigger (mesh stress hunt, MESH-STRESS-03):
+        // `flush()` is where a log past its byte budget is rewritten.
+        // Sessions only append via `Save`; without this per-round flush
+        // a continuously running device never compacts and `mesh.log`
+        // grows without bound across churn. The doubling rule inside
+        // `flush()` keeps the rewrite amortized.
+        {
+            let mut state = lock(&self.state);
+            if let Err(error) = state.flush() {
+                self.log(&format!("flush failed: {error}"));
+            }
+        }
     }
 
     /// Runs rounds on this thread, `rounds` of them or forever, until
