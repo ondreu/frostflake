@@ -809,3 +809,10 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
     - V9R-03 (medium): comment edit and remove now re-derive the comment from source bytes.
     - V9R-02 (unload flush is fire-and-forget) goes to the never-lose-text work. V9R-04 to V9R-09 are low or accepted, see `docs/bugs/2026-12-12-v9-review.md`.
   - Next: crypto issue 18 (the server withholds service, trims history for new devices, or replays within a consistent snapshot).
+- December 12, 2026, crypto and mesh security review (Iris, iris/crypto-mesh-review ead80a4, green on all 6 jobs alone; gating over main as `claude/gate-cmr` c2baa59). Findings are in `docs/security/2026-12-12-crypto-mesh-review.md`:
+  - CMR-02 (medium, fixed): low-order X25519 ephemeral points were accepted in unwrap, which would let a forged epoch wrap substitute vault keys. They are now refused; the test was red without the fix.
+  - CMR-01 (low, fixed): every mesh resolve now checks the entry signature.
+  - CMR-03 (medium): server rollback. It goes with crypto issue 18 to Iris (`frostflake-crypto-18`, device-signed monotonic checkpoints), together with CMR-05 (zeroize the key types on drop).
+  - CMR-06: two chacha20poly1305 versions, documented only.
+  - **Question for the user (morning, CMR-04):** recovery-kit derivations accept a passphrase, but every caller passes an empty one, so the 24 words are the only secret. Should the recovery kit offer an optional passphrase?
+- Codex started on the artifact runtime (branch `claude/artifacts-runtime-state` seen at 17:05 UTC).
