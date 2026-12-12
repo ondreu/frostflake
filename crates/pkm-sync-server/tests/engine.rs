@@ -1093,10 +1093,7 @@ fn files_over_the_size_limit_stay_on_their_device() {
         Some("small, edited on the phone\n")
     );
     // Answering keep_shown replaces the large file with the shown bytes.
-    assert!(laptop.resolve_pending(
-        "Note.md",
-        pkm_sync::engine::ConflictChoice::KeepShown
-    ));
+    assert!(laptop.resolve_pending("Note.md", pkm_sync::engine::ConflictChoice::KeepShown));
     assert_eq!(
         laptop.replica.text("Note.md").as_deref(),
         Some("small, edited on the phone\n")
@@ -1165,12 +1162,7 @@ fn rename_vs_edit_race(rename_first: bool) {
 
     // Beta edits the note; Alpha renames the file on disk.
     beta.replica.put("Plan.md", "v0\nedited on Beta\n");
-    let bytes = alpha
-        .replica
-        .files
-        .borrow_mut()
-        .remove("Plan.md")
-        .unwrap();
+    let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
     alpha
         .replica
         .files
@@ -1198,7 +1190,12 @@ fn rename_vs_edit_race(rename_first: bool) {
             device.replica.text("Archive/Plan.md").as_deref(),
             Some("v0\nedited on Beta\n")
         );
-        assert!(device.pending().is_empty(), "{}: {:?}", device.name, device.pending());
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
     }
     // One file_id with a pure rename in its history: create, (edit,) rename,
     // (edit push). Both devices list the same retained versions.
@@ -1213,10 +1210,7 @@ fn rename_vs_edit_race(rename_first: bool) {
         lazy: None,
     };
     let versions = block_on(engine.list_note_versions("Archive/Plan.md")).unwrap();
-    assert!(
-        versions.len() >= 2,
-        "rename history visible: {versions:?}"
-    );
+    assert!(versions.len() >= 2, "rename history visible: {versions:?}");
 }
 
 #[test]
@@ -1235,17 +1229,8 @@ fn rename_vs_rename_race(beta_first: bool) {
     settle(&[&alpha, &beta]);
 
     for (device, to) in [(&alpha, "Alpha/Plan.md"), (&beta, "Beta/Plan.md")] {
-        let bytes = device
-            .replica
-            .files
-            .borrow_mut()
-            .remove("Plan.md")
-            .unwrap();
-        device
-            .replica
-            .files
-            .borrow_mut()
-            .insert(to.into(), bytes);
+        let bytes = device.replica.files.borrow_mut().remove("Plan.md").unwrap();
+        device.replica.files.borrow_mut().insert(to.into(), bytes);
     }
 
     if beta_first {
@@ -1296,15 +1281,10 @@ fn rename_vs_rename_race(beta_first: bool) {
         "history: {versions:?}"
     );
     assert!(
-        versions
-            .iter()
-            .all(|v| v.revision == revision_of(b"v0\n")),
+        versions.iter().all(|v| v.revision == revision_of(b"v0\n")),
         "{versions:?}"
     );
-    let bytes = block_on(
-        engine.read_note_version("Alpha/Plan.md", &revision_of(b"v0\n")),
-    )
-    .unwrap();
+    let bytes = block_on(engine.read_note_version("Alpha/Plan.md", &revision_of(b"v0\n"))).unwrap();
     assert_eq!(bytes, b"v0\n");
 }
 
@@ -1343,7 +1323,12 @@ fn binary_keep_both_writes_the_other_side_as_a_sibling_at_resolve_time() {
     assert!(pending[0].binary, "{pending:?}");
     assert_eq!(pending[0].kind, "binary_or_kind");
     // Shown side (the accepted laptop bytes) at the path; no sibling yet.
-    assert_eq!(phone.replica.snapshot().len(), 1, "{:?}", phone.replica.snapshot().keys().collect::<Vec<_>>());
+    assert_eq!(
+        phone.replica.snapshot().len(),
+        1,
+        "{:?}",
+        phone.replica.snapshot().keys().collect::<Vec<_>>()
+    );
     assert_eq!(
         phone.replica.files.borrow()["Research/pump.png"],
         vec![1, 2, 4]
@@ -1368,10 +1353,21 @@ fn binary_keep_both_writes_the_other_side_as_a_sibling_at_resolve_time() {
     settle(&[&laptop, &phone]);
     for device in [&laptop, &phone] {
         let files = device.replica.snapshot();
-        assert_eq!(files.len(), 2, "{}: {:?}", device.name, files.keys().collect::<Vec<_>>());
+        assert_eq!(
+            files.len(),
+            2,
+            "{}: {:?}",
+            device.name,
+            files.keys().collect::<Vec<_>>()
+        );
         assert_eq!(files["Research/pump.png"], vec![1, 2, 4]);
         assert_eq!(files["Research/pump (2).png"], vec![9, 2, 3]);
-        assert!(device.pending().is_empty(), "{}: {:?}", device.name, device.pending());
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
     }
 }
 

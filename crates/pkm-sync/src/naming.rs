@@ -152,8 +152,6 @@ mod tests {
         assert_eq!(free_numbered("README", &taken), "README (2)");
         assert_eq!(free_numbered(".hidden", &taken), ".hidden (2)");
         assert_eq!(free_numbered("v1.2/notes.md", &taken), "v1.2/notes (2).md");
-
-
     }
 
     #[test]

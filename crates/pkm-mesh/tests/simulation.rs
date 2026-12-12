@@ -420,7 +420,12 @@ fn binary_keep_both_writes_a_sibling_at_resolve_time() {
     let record = a.pending_conflict("photo.png").expect("pending");
     assert!(record.binary);
     // No sibling exists before the user answers.
-    assert_eq!(a.view().len(), 1, "{:?}", a.view().keys().collect::<Vec<_>>());
+    assert_eq!(
+        a.view().len(),
+        1,
+        "{:?}",
+        a.view().keys().collect::<Vec<_>>()
+    );
 
     assert!(a.resolve_pending("photo.png", pkm_core::merge::ConflictChoice::KeepBoth));
     meet(&mut a, &mut b, None).unwrap();
@@ -527,10 +532,7 @@ fn two_renames_of_one_note_pick_by_device_id() {
         // History at the winner name carries the base, both rename
         // versions and the delete: the losing name stays listed (T17).
         let history = device.note_versions(winner);
-        assert!(
-            history.len() >= 3,
-            "winner history {history:?}"
-        );
+        assert!(history.len() >= 3, "winner history {history:?}");
     }
 }
 

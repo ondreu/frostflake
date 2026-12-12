@@ -786,7 +786,12 @@ impl Replica {
     fn carrier_device(&self, id: VersionId) -> String {
         self.carriers
             .get(&id)
-            .and_then(|carriers| carriers.iter().map(|(author, _)| author.device.clone()).min())
+            .and_then(|carriers| {
+                carriers
+                    .iter()
+                    .map(|(author, _)| author.device.clone())
+                    .min()
+            })
             .unwrap_or_default()
     }
 
@@ -849,7 +854,7 @@ impl Replica {
     fn rename_links(&self) -> Vec<RenameLink> {
         // source group -> (base version, candidate target groups)
         let mut candidates: BTreeMap<String, (VersionId, Vec<String>)> = BTreeMap::new();
-        for (key, _) in &self.by_path {
+        for key in self.by_path.keys() {
             let heads = self.heads(key);
             let tombstones: Vec<VersionId> = heads
                 .iter()
@@ -879,7 +884,7 @@ impl Replica {
                 .expect("base has content")
                 .to_vec();
             let mut targets = Vec::new();
-            for (other_key, _) in &self.by_path {
+            for other_key in self.by_path.keys() {
                 if other_key == key {
                     continue;
                 }
@@ -942,8 +947,7 @@ impl Replica {
     /// (no collapse; both paths stay visible, nothing lost) when the
     /// source or the winner pends a conflict, or the merge refuses.
     fn renamed_content(&self, link: &RenameLink) -> Option<Vec<u8>> {
-        if self.conflict_live(&link.source).is_some()
-            || self.conflict_live(&link.winner).is_some()
+        if self.conflict_live(&link.source).is_some() || self.conflict_live(&link.winner).is_some()
         {
             return None;
         }
@@ -1147,8 +1151,7 @@ impl Replica {
             // and the other side becomes a sibling file, its name chosen
             // at resolve time from what the view holds now — never before,
             // and never a `(conflict, …)` copy name.
-            let taken: BTreeSet<String> =
-                self.view().keys().map(|p| path_key(p)).collect();
+            let taken: BTreeSet<String> = self.view().keys().map(|p| path_key(p)).collect();
             let sibling = free_sibling(&shown, &taken);
             // Settle the path itself first: the shown side as a new version
             // descending from both heads, so the record clears everywhere

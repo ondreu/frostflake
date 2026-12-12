@@ -678,7 +678,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         base_revision: None,
                         shown_revision: head.version.version_id.to_string(),
                         other_revision: file.revision.clone(),
-                        kind: if binary { "binary_or_kind".to_owned() } else { "no_base".to_owned() },
+                        kind: if binary {
+                            "binary_or_kind".to_owned()
+                        } else {
+                            "no_base".to_owned()
+                        },
                         ranges: Vec::new(),
                         heads: vec![head.version.version_id.to_string()],
                         binary,
@@ -1014,8 +1018,15 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         self.replica.rename(&path, &aside, &current).await?;
                         local.renamed(&path, &aside);
                     }
-                    self.write_new(state, version.file_id, &metadata.path, &theirs, local, report)
-                        .await?;
+                    self.write_new(
+                        state,
+                        version.file_id,
+                        &metadata.path,
+                        &theirs,
+                        local,
+                        report,
+                    )
+                    .await?;
                 }
                 // A tracked file in the way is a path collision: `settle`
                 // decides who keeps the path once the base is saved.
@@ -1077,14 +1088,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             || path_key(large) == path_key(&metadata.path)
                     });
                     if blocked {
-                        self.pend_oversized(
-                            state,
-                            version.file_id,
-                            &at,
-                            &theirs,
-                            report,
-                        )
-                        .await?;
+                        self.pend_oversized(state, version.file_id, &at, &theirs, report)
+                            .await?;
                     } else if in_flight.is_some() && metadata.path == file.path {
                         // Rename (ours, unpushed) versus an incoming edit at
                         // the old path: the edit lands at our new name. The
@@ -1110,9 +1115,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                                 final_path = at.clone();
                             }
                         } else if current != metadata.revision {
-                            self.replica
-                                .write(&at, &theirs, Some(&current))
-                                .await?;
+                            self.replica.write(&at, &theirs, Some(&current)).await?;
                             local.wrote(&at, &theirs);
                         }
                     } else if in_flight.is_some()
@@ -1174,9 +1177,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         let mut path = at.clone();
                         if metadata.path != path {
                             if let Some(current) = &current {
-                                self.replica
-                                    .rename(&path, &metadata.path, current)
-                                    .await?;
+                                self.replica.rename(&path, &metadata.path, current).await?;
                                 local.renamed(&path, &metadata.path);
                             }
                             path = metadata.path.clone();
@@ -1225,7 +1226,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state.files.insert(
             version.file_id,
             FileState {
-                path: state_path_override.take().unwrap_or_else(|| metadata.path.clone()),
+                path: state_path_override
+                    .take()
+                    .unwrap_or_else(|| metadata.path.clone()),
                 version: version.version_id,
                 revision: metadata.revision,
                 created: sequenced.file_created,
@@ -1459,7 +1462,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             base_revision: None,
                             shown_revision: winner.revision.clone(),
                             other_revision: current.clone(),
-                            kind: if binary { "binary_or_kind".to_owned() } else { "no_base".to_owned() },
+                            kind: if binary {
+                                "binary_or_kind".to_owned()
+                            } else {
+                                "no_base".to_owned()
+                            },
                             ranges: Vec::new(),
                             heads: vec![winner.version.to_string()],
                             binary,
@@ -1608,9 +1615,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         };
         // Read the bytes at the path rather than listing: a path held by a
         // large local file is absent from the listing but very much there.
-        let current_bytes = self.replica.read(path).await.map_err(|_| {
-            SyncError::State(format!("{path} is not in the vault"))
-        })?;
+        let current_bytes = self
+            .replica
+            .read(path)
+            .await
+            .map_err(|_| SyncError::State(format!("{path} is not in the vault")))?;
         let current_revision = revision_of(&current_bytes);
         let oversized = self
             .replica
@@ -1706,30 +1715,29 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // Binary: both byte sets become files. The side already at
                 // the path stays there; the other side goes under a sibling
                 // name chosen now, at resolve time, never before.
-                let (sibling_bytes, marker) =
-                    if current_revision == record.shown_revision {
-                        let bytes = self
-                            .store
-                            .load_base(&record.other_revision)
-                            .await?
-                            .ok_or_else(|| {
-                                SyncError::State("the other side is not in history".into())
-                            })?;
-                        (bytes, false)
-                    } else if current_revision == record.other_revision {
-                        let bytes = self
-                            .store
-                            .load_base(&record.shown_revision)
-                            .await?
-                            .ok_or_else(|| {
-                                SyncError::State("the shown side is not in history".into())
-                            })?;
-                        (bytes, true)
-                    } else {
-                        return Err(SyncError::Replica(format!(
-                            "{path} changed since the conflict was recorded; resolve it again"
-                        )));
-                    };
+                let (sibling_bytes, marker) = if current_revision == record.shown_revision {
+                    let bytes = self
+                        .store
+                        .load_base(&record.other_revision)
+                        .await?
+                        .ok_or_else(|| {
+                            SyncError::State("the other side is not in history".into())
+                        })?;
+                    (bytes, false)
+                } else if current_revision == record.other_revision {
+                    let bytes = self
+                        .store
+                        .load_base(&record.shown_revision)
+                        .await?
+                        .ok_or_else(|| {
+                            SyncError::State("the shown side is not in history".into())
+                        })?;
+                    (bytes, true)
+                } else {
+                    return Err(SyncError::Replica(format!(
+                        "{path} changed since the conflict was recorded; resolve it again"
+                    )));
+                };
                 let mut taken: BTreeSet<String> = self
                     .replica
                     .list()
@@ -2065,7 +2073,6 @@ impl Change {
         }
     }
 }
-
 
 pub fn display_time(ms: u64) -> String {
     let minutes = ms / 60_000;
