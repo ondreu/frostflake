@@ -3862,6 +3862,63 @@ async function graphWorkspace(kind, url) {
   }
 }
 
+async function tasksWorkspace(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const path = "Task workspace fixture.md";
+    const source = "\uFEFF# Checklist\r\n\r\n- [ ] Included task #todo\r\n- [ ] Ordinary checkbox\r\n- [ ] Default tag task #task\r\n";
+    await putExternal(page, path, encode(source));
+    await page.reload();
+    const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
+    async function taskFilter(filter) {
+      await navigation.getByRole("button", { name: "Settings", exact: true }).click();
+      const settings = page.getByRole("region", { name: "Settings" });
+      await settings.getByRole("button", { name: "Tasks", exact: true }).click();
+      await settings.getByRole("textbox", { name: "Task tag", exact: true }).fill(filter);
+      await settings.getByRole("button", { name: "Save task filter", exact: true }).click();
+      await settings.getByText("Task filter saved.").waitFor();
+      await settings.getByRole("button", { name: "Close settings" }).click();
+    }
+    await taskFilter("#todo");
+    await navigation.getByRole("button", { name: "Tasks", exact: false }).click();
+    const tasks = page.locator("section.tasks-view");
+    await tasks.getByText("Included task", { exact: true }).waitFor();
+    assert.equal(await tasks.getByText("Ordinary checkbox", { exact: true }).count(), 0);
+    assert.equal(await tasks.getByText("Default tag task", { exact: true }).count(), 0);
+    await tasks.getByText("Included task", { exact: true }).click();
+    const detail = page.getByRole("group", { name: "Task details" });
+    await detail.getByText("Edit task fields", { exact: true }).click();
+    const due = detail.getByLabel("Due", { exact: true });
+    await due.fill("2026-12-24");
+    await detail.getByLabel("Scheduled", { exact: true }).focus();
+    const expected = source.replace("Included task #todo", "Included task #todo [due:: 2026-12-24]");
+    await waitForBytes(page, path, encode(expected));
+    await tasks.getByRole("button", { name: "Add task", exact: true }).click();
+    const add = tasks.getByRole("form", { name: "Add task", exact: true });
+    await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
+    await add.getByRole("button", { name: "Add task", exact: true }).click();
+    await tasks.getByText("Wire the review", { exact: true }).waitFor();
+    const stored = await exportStore(page);
+    const daily = Object.keys(stored).find((file) => /^Daily\/\d{4}-\d{2}-\d{2}\.md$/.test(file));
+    assert.ok(daily, "the task was saved to today's daily note");
+    assert.equal(stored[daily].toString().match(/- \[ \] Wire the review #todo/g)?.length, 1);
+    assert.deepEqual(stored[path], encode(expected));
+    await taskFilter("");
+    await tasks.getByText("Ordinary checkbox", { exact: true }).waitFor();
+    await tasks.getByRole("button", { name: "Board", exact: true }).click();
+    await tasks.locator(".tboard").waitFor();
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("button", { name: "Tasks" }).click();
+    await tasks.locator(".tlist").first().waitFor();
+    assert.equal(await tasks.getByRole("button", { name: /^(Board|Matrix)$/ }).count(), 0);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
@@ -3891,6 +3948,7 @@ try {
     if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
+    if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -3906,6 +3964,7 @@ try {
     await markdownGrid(kind, url);
     await embeddedBases(kind, url);
     await graphWorkspace(kind, url);
+    await tasksWorkspace(kind, url);
     await renameDelete(kind, url);
   }
   const browser = await browserType.launch();

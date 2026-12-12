@@ -145,6 +145,8 @@ Chunk G local verification (December 12): both app TypeScript checks, Vite, Snow
 
 Chunk F local verification (December 12): both app TypeScript checks, Vite, Snowbox integrity and the Chromium graph regression on OPFS and IndexedDB passed. The paired graph captures are under `test-results/ui-f-graph`. Native pointer and Canvas acceptance are pending the branch gate.
 
+**UI chunk H (December 12, in verification):** Tasks read the vault's existing filter. Settings records a tag or an empty filter for all checkboxes. Add task uses the host's default Daily destination. Status and metadata edits use the revision-checked task planner. Phones show List, with Board and Matrix available at workspace widths. Rendering Tasks-plugin queries in notes is Planned until their parser and evaluator are available (T10).
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).

@@ -34,7 +34,7 @@ import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
 import { QuickSwitcher, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
-import { TaskDetails, TasksView, useTasks } from "./tasks-view";
+import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-view";
 import { openCount } from "./tasks-model";
 import type { SettingsSection } from "./settings";
 
@@ -575,7 +575,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       badge: tasks.tasks ? openCount(tasks.tasks) : undefined,
       onSelect: () => void tasks.reload(),
       render: ({ showNote }) => (
-        <TasksView state={tasks} canWrite={canWrite}
+        <TasksView state={tasks} host={host} canWrite={canWrite} onCreated={refreshFiles}
           onOpen={(task) => { void openPath(task.path, { byte: task.start_byte }); showNote(); }} />
       ),
     },
@@ -801,6 +801,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {tasksOn && tasks.selected && (
             <TaskDetails task={tasks.selected} today={tasks.today} canWrite={canWrite}
               busy={tasks.pending !== null} onStatus={(status) => void tasks.setStatus(tasks.selected!, status)}
+              onField={(edit) => void tasks.setField(tasks.selected!, edit)}
               onOpen={() => void openPath(tasks.selected!.path, { byte: tasks.selected!.start_byte })} />
           )}
           {inboxOn && inboxSelected && (
@@ -827,6 +828,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       topRight={statusSlot?.(context)}
       settingsSections={[
+        ...(tasks.enabled ? [{
+          id: "tasks", name: t("tasks.title", "Tasks"), icon: "tasks" as const,
+          render: () => <TaskSettingsSection host={host} canWrite={canWrite} onSaved={refreshFiles} />,
+        }] : []),
         ...(dailyEnabled ? [{
           id: "daily", name: "Daily notes", icon: "calendar" as const,
           render: () => <DailySettingsSection host={host} />,
@@ -856,7 +861,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
       {tasksOn && !graphOn && (
-        <TasksView state={tasks} canWrite={canWrite}
+        <TasksView state={tasks} host={host} canWrite={canWrite} onCreated={refreshFiles}
           onOpen={(task) => void openPath(task.path, { byte: task.start_byte })} />
       )}
       {inboxOn && !graphOn && (

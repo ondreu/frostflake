@@ -1,4 +1,4 @@
-import type { NoteHost, TaskPriority, VaultTask } from "./host";
+import type { NoteHost, TaskEdit, TaskPriority, VaultTask } from "./host";
 
 // The Tasks view's logic, pure and tested: grouping, filters, board columns,
 // the Eisenhower matrix, sorting, date labels, and the status edit. The core
@@ -253,10 +253,18 @@ export async function setTaskStatus(
   status: string,
   today: string,
 ): Promise<EditOutcome> {
+  return editTask(host, task, { kind: "status", status, today });
+}
+
+export async function editTask(
+  host: Pick<NoteHost, "readNote" | "editNote" | "planTaskEdit">,
+  task: VaultTask,
+  edit: TaskEdit,
+): Promise<EditOutcome> {
   if (!host.planTaskEdit) throw new Error("This app cannot edit tasks.");
   const latest = await host.readNote(task.path);
   if (latest.revision !== task.revision) return "conflict";
-  const patch = await host.planTaskEdit(latest.source, task, { kind: "status", status, today });
+  const patch = await host.planTaskEdit(latest.source, task, edit);
   if (!patch) return "unchanged";
   try {
     await host.editNote({ path: task.path, revision: latest.revision, patches: [patch] });

@@ -233,6 +233,16 @@
 .canvas-view > .base-head { padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 .canvas-view > .base-head .seg { flex-wrap: wrap; }
 .canvas-view .canvas-frame { border-color: var(--color-border); background-color: var(--color-canvas); }
+.tasks-view .tasks-top { padding: var(--space-2) var(--space-3); border-color: var(--color-border); }
+.tasks-view .tasks-head { gap: var(--space-2); align-items: center; }
+.tasks-view .tfilter-row { gap: var(--space-2); margin-block-start: var(--space-3); }
+.tasks-view .tfilter { min-height: var(--control-height); }
+.task-create, .settings-task-filter, .task-fields { display: grid; gap: var(--space-3); min-width: 0; }
+.task-create { padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.task-create label, .settings-task-filter label, .task-fields label { display: grid; gap: var(--space-2); min-width: 0; }
+.task-create input, .settings-task-filter input, .task-fields :is(input, select) { width: 100%; min-width: 0; }
+.task-field-editor summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
+.phone-shell .tasks-view .tfilter { min-height: 44px; }
 .base-view .base-head { padding: var(--space-2); }
 .base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }
 .base-options { position: relative; }
