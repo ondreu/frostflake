@@ -202,9 +202,9 @@ struct Device<'a> {
     now_ms: u64,
 }
 
-impl<'a> Device<'a> {
-    fn engine(&self) -> Engine<'a, Direct<'a>, Memory, MemoryState> {
-        Engine {
+impl Device<'_> {
+    fn sync(&self) -> Report {
+        let engine = Engine {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
@@ -213,21 +213,49 @@ impl<'a> Device<'a> {
             replica: &self.replica,
             store: &self.state,
             lazy: None,
-        }
-    }
-    fn sync(&self) -> Report {
-        let report = block_on(self.engine().sync()).unwrap();
+        };
+        let report = block_on(engine.sync()).unwrap();
         assert!(report.converged, "{} did not converge: {report:?}", self.name);
         report
     }
     fn pending(&self) -> Vec<pkm_sync::engine::PendingRecord> {
-        block_on(self.engine().list_pending_conflicts()).unwrap()
+        let engine = Engine {
+            vault: self.transport.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: self.now_ms,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: None,
+        };
+        block_on(engine.list_pending_conflicts()).unwrap()
     }
     fn versions(&self, path: &str) -> Vec<pkm_core::versions::NoteVersion> {
-        block_on(self.engine().list_note_versions(path)).unwrap()
+        let engine = Engine {
+            vault: self.transport.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: self.now_ms,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: None,
+        };
+        block_on(engine.list_note_versions(path)).unwrap()
     }
     fn resolve(&self, path: &str, choice: pkm_sync::engine::ConflictChoice) -> bool {
-        block_on(self.engine().resolve_pending_conflict(path, choice)).unwrap()
+        let engine = Engine {
+            vault: self.transport.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: self.now_ms,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: None,
+        };
+        block_on(engine.resolve_pending_conflict(path, choice)).unwrap()
     }
 }
 
