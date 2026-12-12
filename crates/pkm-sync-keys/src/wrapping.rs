@@ -312,7 +312,7 @@ mod cmr_tests {
     //! that also derives the same (all-zero) shared secret. `unwrap` must
     //! reject such a point outright instead of feeding it into the KDF.
     use super::*;
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use base64::engine::general_purpose::STANDARD;
     use chacha20poly1305::{
         KeyInit, XChaCha20Poly1305, XNonce,
         aead::{Aead, Payload},
