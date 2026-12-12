@@ -90,8 +90,7 @@ fn repeat_calls_are_fast_and_fresh() {
     bump(&target);
     let after_edit = vault.backlinks("Hub.md", usize::MAX).unwrap();
     assert_eq!(after_edit.len(), NOTES + 1, "external edit not seen by backlinks");
-    let fresh = vault.list_tasks(&tq, None, 100).unwrap();
-    // Fresh task has no due date -> sorts last; page a full walk instead.
+    // The fresh task has no due date -> sorts last; page a full walk instead.
     let mut seen_fresh = false;
     let mut cursor = None;
     for _ in 0..40 {
@@ -101,7 +100,9 @@ fn repeat_calls_are_fast_and_fresh() {
             break;
         }
         cursor = page.next_cursor;
-        if cursor.is_none() { break; }
+        if cursor.is_none() {
+            break;
+        }
     }
     assert!(seen_fresh, "external edit not seen by tasks");
 
@@ -113,8 +114,14 @@ fn repeat_calls_are_fast_and_fresh() {
     let renamed = root.path().join("a/Renamed 0002.md");
     fs::rename(root.path().join("a/b/Note 0003.md"), &renamed).unwrap();
     let rb = vault.backlinks("Hub.md", usize::MAX).unwrap();
-    assert!(rb.iter().any(|b| b.path == "a/Renamed 0002.md"), "rename not seen");
-    assert!(!rb.iter().any(|b| b.path == "a/b/Note 0003.md"), "stale path after rename");
+    assert!(
+        rb.iter().any(|b| b.path == "a/Renamed 0002.md"),
+        "rename not seen"
+    );
+    assert!(
+        !rb.iter().any(|b| b.path == "a/b/Note 0003.md"),
+        "stale path after rename"
+    );
 
     // Equality vs a fresh (uncached) vault over the final tree.
     let fresh_vault = Vault::open(root.path()).unwrap();
