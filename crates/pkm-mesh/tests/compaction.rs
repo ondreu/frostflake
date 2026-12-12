@@ -354,3 +354,28 @@ fn interleaved_two_author_history_reopens_after_compaction() {
         assert_eq!(reopened.replica.view(), view_before);
     }
 }
+
+/// Regression (churn run 7, Notes/N19.md): a merge base dropped by
+/// compaction BEFORE the concurrent head arrives must not change the
+/// view. Alpha drops the base while its only head descends from it;
+/// beta's concurrent edit then makes it the merge base. Views must
+/// still agree after sync (fetch-on-demand re-sends the base).
+#[test]
+fn dropped_merge_base_is_refetched_so_views_agree() {
+    let (mut a, mut b) = vault_pair();
+    write(&mut a, "note.md", "line one\nline two\n");
+    write(&mut b, "note.md", "line one\nline two\n");
+    connect(&mut a, &mut b, None).unwrap();
+    // Alpha appends a line and compacts: the shared base becomes a
+    // non-head ancestor and its content is dropped on alpha.
+    write(&mut a, "note.md", "line one\nline two\nalpha append\n");
+    a.compact(0).expect("compact alpha (drops base)");
+    // Beta instead rewrites the first line (concurrent head).
+    write(&mut b, "note.md", "beta first\nline two\n");
+    connect(&mut a, &mut b, None).expect("converge after base drop");
+    assert_eq!(
+        a.replica.view(),
+        b.replica.view(),
+        "views must agree whether or not the merge base was retained"
+    );
+}

@@ -1409,6 +1409,56 @@ impl Replica {
         self.checkpoint = frontier.clone();
     }
 
+    /// Versions whose content this replica needs but has dropped
+    /// (bug B2 fetch-on-demand): live heads shown from them, and merge
+    /// bases of multi-head sets whose merge (or pending-conflict
+    /// record) needs their bytes. Compaction may drop a version that
+    /// only later becomes a merge base (a concurrent head arrives
+    /// afterwards); views must not depend on who still holds it, so
+    /// sessions exchange these wants and holders re-send the bytes.
+    pub fn missing_content_wants(&self) -> Vec<VersionId> {
+        let mut wants = BTreeSet::new();
+        for key in self.by_path.keys() {
+            let heads = self.heads(key);
+            for head in &heads {
+                if self.versions[head].has_content() && !self.versions[head].content_loaded() {
+                    wants.insert(*head);
+                }
+            }
+            let live: Vec<VersionId> = heads
+                .iter()
+                .copied()
+                .filter(|id| self.versions[id].has_content())
+                .collect();
+            if live.len() >= 2
+                && let Some(base) = self.merge_base(&live)
+                && self.versions[&base].has_content()
+                && !self.versions[&base].content_loaded()
+            {
+                wants.insert(base);
+            }
+        }
+        wants.into_iter().collect()
+    }
+
+    /// Carrying entries for `ids` whose content is loaded here, in
+    /// per-author seq order (fetch-on-demand replies, bug B2).
+    pub fn entries_for_versions(&self, ids: &[VersionId]) -> Vec<Entry> {
+        let wanted: BTreeSet<VersionId> = ids.iter().copied().collect();
+        let mut out = Vec::new();
+        for log in self.logs.values() {
+            for (entry, _) in log {
+                if wanted.contains(&entry.version.id())
+                    && entry.version.content_bytes().is_some()
+                {
+                    out.push(entry.clone());
+                }
+            }
+        }
+        out.sort_by(|x, y| x.author.cmp(&y.author).then(x.seq.cmp(&y.seq)));
+        out
+    }
+
     /// Content lookup for the store/snapshot layers: bytes if loaded.
     pub fn version_content(&self, id: &VersionId) -> Option<std::sync::Arc<[u8]>> {
         self.versions.get(id).and_then(|v| v.content_bytes())
@@ -1974,6 +2024,42 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
     // predates the floor exactly as before compaction — only non-live
     // content bytes are gone, and live heads/bases travel loaded.
     meet(&mut a.replica, &mut b.replica, rest).map_err(ConnectError::Sync)?;
+    // Fetch-on-demand (bug B2): dropped merge bases / live heads one
+    // side needs are re-sent by whoever still holds them, so views
+    // converge instead of depending on local retention. Two passes
+    // suffice pairwise (holder -> wanter, then the reverse).
+    for _ in 0..2 {
+        let mut progressed = false;
+        let wants_a = a.replica.missing_content_wants();
+        if !wants_a.is_empty() {
+            let entries = b.replica.entries_for_versions(&wants_a);
+            if !entries.is_empty() {
+                let placed = a
+                    .replica
+                    .receive_snapshot(&entries)
+                    .map_err(ConnectError::Sync)?;
+                progressed |= placed > 0 || entries.iter().any(|e| {
+                    e.version
+                        .content_bytes()
+                        .is_some_and(|bytes| a.replica.version_content(&e.version.id()) == Some(bytes))
+                });
+            }
+        }
+        let wants_b = b.replica.missing_content_wants();
+        if !wants_b.is_empty() {
+            let entries = a.replica.entries_for_versions(&wants_b);
+            if !entries.is_empty() {
+                let placed = b
+                    .replica
+                    .receive_snapshot(&entries)
+                    .map_err(ConnectError::Sync)?;
+                progressed |= placed > 0;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
     // Entries removed devices wrote after their removal stay in the history
     // but are hidden on both sides.
     a.refresh_cutoffs();

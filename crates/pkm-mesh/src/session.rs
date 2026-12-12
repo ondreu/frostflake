@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 pub use pkm_pairing::Conn;
 
 use crate::{
-    Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError,
+    Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError, VersionId,
     membership::{MemberKey, Op, OpId, RosterError, Signer},
     store::{Reader, put_bytes, put_entry, put_op},
 };
@@ -287,6 +287,77 @@ pub struct Outcome {
     pub sent: usize,
 }
 
+/// A fetch-on-demand wants message (bug B2): HISTORY byte, tag 2, then
+/// the wanted version ids. The peer replies with the entries it holds
+/// loaded as ordinary None-frontier rounds (see `recv_round`).
+pub fn wants_message(wants: &[VersionId]) -> Vec<u8> {
+    let mut out = vec![HISTORY, 2];
+    out.extend((wants.len() as u64).to_be_bytes());
+    for want in wants {
+        out.extend(want.0);
+    }
+    out
+}
+
+/// Parses a wants message, if `bytes` is one.
+pub fn parse_wants(bytes: &[u8]) -> Option<Vec<VersionId>> {
+    let mut reader = Reader(bytes);
+    (reader.u8()? == HISTORY).then_some(())?;
+    (reader.u8()? == 2).then_some(())?;
+    let count = reader.count()?;
+    let mut wants = Vec::with_capacity(count);
+    for _ in 0..count {
+        wants.push(VersionId(reader.take(32)?.try_into().ok()?));
+    }
+    reader.0.is_empty().then_some(wants)
+}
+
+/// Sends entries as None-frontier rounds in bounded chunks, ending
+/// with an empty round so the peer knows the reply is complete.
+fn send_entries(conn: &mut dyn Conn, entries: &[Entry]) -> Result<(), SessionError> {
+    let mut cursor = 0usize;
+    loop {
+        let (chunk, next) = chunk_from(entries, cursor);
+        cursor = next;
+        conn.send(&history_message(None, chunk))?;
+        if cursor >= entries.len() {
+            break;
+        }
+    }
+    if entries.is_empty() {
+        conn.send(&history_message(None, &[]))?;
+    }
+    Ok(())
+}
+
+/// Receives entry rounds (None frontier) until the empty terminator,
+/// applying each via `receive_snapshot` (twin-resolving dropped cells).
+fn recv_entries(
+    device: &mut Device,
+    save: &mut dyn Save,
+    conn: &mut dyn Conn,
+    received: &mut usize,
+) -> Result<(), SessionError> {
+    loop {
+        let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        match frontier {
+            None => {
+                let done = entries.is_empty();
+                *received += device
+                    .replica
+                    .receive_snapshot(&entries)
+                    .map_err(SessionError::Sync)?;
+                device.refresh_cutoffs();
+                save.save(device).map_err(SessionError::Save)?;
+                if done {
+                    return Ok(());
+                }
+            }
+            Some(_) => return Err(SessionError::Protocol),
+        }
+    }
+}
+
 /// Receives one history round, transparently consuming any
 /// full-state snapshot extras (frontier `None`, bug B2) that precede it:
 /// a snapshot is applied and saved, then the next round is read. Returns
@@ -465,6 +536,12 @@ pub fn run_gated(
                 break;
             }
         }
+        // Fetch-on-demand (bug B2): ask for dropped content we need
+        // (merge bases, live heads), receive replies, then answer the
+        // responder's wants (read after our reply round below).
+        let wants = device.replica.missing_content_wants();
+        conn.send(&wants_message(&wants))?;
+        recv_entries(device, save, conn, &mut received)?;
     } else {
         let (frontier, _) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
         let frontier = frontier.ok_or(SessionError::Protocol)?;
@@ -494,6 +571,14 @@ pub fn run_gated(
                 break;
             }
         }
+        // Fetch-on-demand (bug B2): answer the initiator's wants,
+        // state our own, then receive the initiator's reply entries.
+        let wants = parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let reply = device.replica.entries_for_versions(&wants);
+        send_entries(conn, &reply)?;
+        let own = device.replica.missing_content_wants();
+        conn.send(&wants_message(&own))?;
+        recv_entries(device, save, conn, &mut received)?;
     }
     Ok(Outcome {
         peer,
