@@ -67,7 +67,9 @@ class Devices:
                 for filename in ("token", "key", "signing.key", "trust.json", "wrapping.key"):
                     candidate = source / filename
                     if candidate.exists():
-                        (state_dir / filename).write_bytes(candidate.read_bytes())
+                        target = state_dir / filename
+                        target.write_bytes(candidate.read_bytes())
+                        target.chmod(0o600)
             vault = root / name
             vault.mkdir(exist_ok=True)
             command = [client, str(vault), "--state", str(state_dir),

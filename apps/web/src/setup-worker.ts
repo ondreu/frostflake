@@ -192,12 +192,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         const session = SetupSession.claim(request.server, request.code, request.name,
           kit.serverKey(), kit.recoveryPublic(), genesis);
         const done = doneResult(await finish(session, request.server));
-        const trust = JSON.stringify({
-          root_public: done.root_signing_public ?? kit.ownerSigningPublic(),
-          op_ids: [JSON.parse(genesis).id ?? genesis],
-          members: {},
-        });
-        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping, signing, String(done.device_id ?? deviceId));
+        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping, signing, String(done.device_id ?? deviceId), typeof done.trust === "string" ? done.trust : undefined);
         kit = null;
         value = {
           server: done.server,
@@ -216,7 +211,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
           ? request.address.slice(0, request.address.indexOf("/v1/pairing/"))
           : request.address;
         const done = doneResult(await finish(session, base));
-        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping, signing, String(done.device_id ?? deviceId));
+        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping, signing, String(done.device_id ?? deviceId), typeof done.trust === "string" ? done.trust : undefined);
         value = {
           server: done.server,
           vault_id: done.vault_id,

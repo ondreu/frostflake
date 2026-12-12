@@ -43,7 +43,7 @@ export async function saveSyncConfig(key: string, settings: StoredSyncConfig): P
     await sealSecret(key, "signing", new TextEncoder().encode(settings.signing.trim()));
   }
   if (settings.device_id) {
-    await sealSecret(key, "device_id", new TextEncoder().encode(settings.device_id.trim()));
+    await sealSecret(key, "deviceId", new TextEncoder().encode(settings.device_id.trim()));
   }
   if (settings.trust) {
     await sealSecret(key, "trust", new TextEncoder().encode(settings.trust.trim()));
@@ -66,7 +66,7 @@ export async function loadSyncConfig(key: string): Promise<StoredSyncConfig | nu
   if (token === null || contentKey === null) return null;
   const wrapping = await useSecret(key, "wrapping", (value) => new TextDecoder().decode(value));
   const signing = await useSecret(key, "signing", (value) => new TextDecoder().decode(value));
-  const deviceId = await useSecret(key, "device_id", (value) => new TextDecoder().decode(value));
+  const deviceId = await useSecret(key, "deviceId", (value) => new TextDecoder().decode(value));
   const trust = await useSecret(key, "trust", (value) => new TextDecoder().decode(value));
   return {
     ...publicPart, token, key: contentKey,

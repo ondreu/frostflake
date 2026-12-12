@@ -1400,6 +1400,7 @@ fn done_view(result: CoreSetupResult) -> serde_json::Value {
                 .collect::<String>(),
             "token": credentials.token,
             "root_signing_public": credentials.root_signing_public,
+            "trust": credentials.trust.as_ref().and_then(|trust| serde_json::to_string(trust).ok()),
             "session": credentials.session.map(|grant| serde_json::json!({
                 "device_id": grant.device_id,
                 "expires_at": grant.expires_at,
