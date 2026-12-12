@@ -40,7 +40,7 @@ jobs:
         run: ls fuzz/corpus/${{ matrix.target }}/
       - name: Fuzz ${{ matrix.target }} for 300 seconds
         working-directory: fuzz
-        run: cargo +nightly fuzz run ${{ matrix.target }} -target x86_64-unknown-linux-gnu -- -max_total_time=300 -timeout=25
+        run: cargo +nightly fuzz run ${{ matrix.target }} --target x86_64-unknown-linux-gnu -- -max_total_time=300 -timeout=25
       - name: Upload crashes
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
