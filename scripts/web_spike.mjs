@@ -3779,6 +3779,16 @@ async function mermaidEditor(kind, url) {
     const source = "# Flow\n\n```mermaid\nflowchart LR\n  A[Order] -->|ok| B{Stock?}\n  B --> C([Ship])\n```\n\nText after.\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n";
     const stored = async () => new TextDecoder().decode(await page.evaluate(async (p) =>
       Array.from((await window.pkmSpike.store.read(p)).bytes), path));
+    // page.waitForFunction does not await an async predicate, so poll in Node.
+    const untilStored = async (accept) => {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const value = await stored();
+        if (accept(value)) return value;
+        if (Date.now() >= deadline) throw new Error(`timed out waiting for ${path}: ${JSON.stringify(value)}`);
+        await new Promise((done) => setTimeout(done, 25));
+      }
+    };
     await putExternal(page, path, encode(source));
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
@@ -3793,8 +3803,7 @@ async function mermaidEditor(kind, url) {
 
     // Add node: one inserted line, every other byte identical.
     await editor.locator("[data-mermaid-add]").click();
-    await page.waitForFunction(async ([p, text]) => (new TextDecoder().decode(
-      new Uint8Array(await (await window.pkmSpike.store.read(p)).bytes))).includes(text), [path, "New node"]);
+    await untilStored((value) => value.includes("New node"));
     let text = await stored();
     const added = text.match(/^[ \t]*n\d+\[New node\][^\n]*\n/m);
     assert.ok(added, "a new node line was inserted");
@@ -3804,8 +3813,7 @@ async function mermaidEditor(kind, url) {
     // Rename node: only the id in its declaration changes.
     await editor.locator(`[data-mermaid-node="A"]`).click();
     await editor.locator("[data-mermaid-name]").fill("D");
-    await page.waitForFunction(async ([p] ) => (new TextDecoder().decode(
-      new Uint8Array(await (await window.pkmSpike.store.read(p)).bytes))).includes("D[Order]"), [path]);
+    await untilStored((value) => value.includes("D[Order]"));
     text = await stored();
     assert.equal(text.replace("D[Order]", "A[Order]").replace(added[0], ""), source,
       "renaming changes only the node id");
@@ -3820,8 +3828,7 @@ async function mermaidEditor(kind, url) {
     await editor.locator("[data-mermaid-connect]").click();
     await editor.locator('[data-mermaid-node="D"]').click();
     await editor.locator('[data-mermaid-node="B"]').click();
-    await page.waitForFunction(async ([p]) => /D --> B/.test(new TextDecoder().decode(
-      new Uint8Array(await (await window.pkmSpike.store.read(p)).bytes))), [path]);
+    await untilStored((value) => /D --> B/.test(value));
     const connected = await stored();
     assert.equal(connected.replace(/^[ \t]*D --> B[^\n]*\n/m, ""), renamed.replace(added[0], ""),
       "adding an edge writes only its own line");

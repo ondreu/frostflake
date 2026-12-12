@@ -445,7 +445,7 @@ type ViewState = {
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
   recalculate: (unit: Unit) => void;
-  mermaid: MermaidParts | null;
+  mermaid?: MermaidParts;
   undo: () => void;
   redo: () => void;
   blockMounted: () => void;
@@ -3368,14 +3368,14 @@ export default function RichEditor(props: PreviewProps) {
           setBlockProblem(false);
           setBlockDraft({ unit, raw, value: visible(raw) });
         },
-      } : null,
+      } : undefined,
     },
     unitAt: (pos) => controller.unitAt(pos),
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
     recalculate: (unit) => controller.planTable(unit),
-    mermaid: null,
+    mermaid: undefined,
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
     blockMounted,
