@@ -2454,8 +2454,11 @@ where
     ) -> Node<'a> {
         while !parent.can_contain_type(&value) {
             self.close_unmatched_blocks();
-            // No parent to climb to (root): the root contains every
-            // block type, so adopt it instead of panicking.
+            if parent.same_node(self.root) {
+                // The root contains every block type; finalizing it
+                // twice would trip the `open` assert.
+                break;
+            }
             parent = self.finalize(parent).unwrap_or(self.root);
         }
 
@@ -2477,10 +2480,15 @@ where
 
     fn close_blocks_down_to(&mut self, container: Node<'a>) {
         while !self.current.same_node(container) {
-            // A block with no parent (the root, or a paragraph detached
-            // by its own finalization) has nowhere to climb to: stop
-            // at the root instead of panicking. Found by fuzzing
-            // (2026-12-12): finalize() returns None for such a node.
+            if self.current.same_node(self.root) {
+                // Nothing above the root to close; finalizing the root
+                // here would run twice (assert on `open`). Found by
+                // fuzzing (2026-12-12).
+                break;
+            }
+            // A block with no parent (a paragraph detached by its own
+            // finalization) has nowhere to climb to: stop at the root
+            // instead of panicking.
             match self.finalize(self.current) {
                 Some(parent) => self.current = parent,
                 None => {
