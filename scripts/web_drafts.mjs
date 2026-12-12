@@ -109,13 +109,6 @@ async function pollDraft(page, query, timeout = 10_000) {
   }
 }
 
-function traceErrors(label, ...pages) {
-  for (const page of pages) console.log(label, "errors:", JSON.stringify(page.errors.map((e) => ({
-    name: e?.name, message: e?.message, asString: String(e),
-    ctor: Object.getPrototypeOf(e ?? {})?.constructor?.name,
-  }))));
-}
-
 async function putExternal(page, path, bytes) {
   await page.evaluate(async ([path, bytes]) => {
     await window.pkmSpike.store.put(path, new Uint8Array(bytes));
@@ -185,14 +178,10 @@ async function typeAtEndOf(page, unitText, typed) {
 async function reloadWithoutEscape(page) {
   const path = "Data/Drafts reload.md";
   await putExternal(page, path, encode("Alpha line.\n\nBeta line.\n"));
-  traceErrors("c1a-setup", page);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  traceErrors("c1b-reload1", page);
   await openNote(page, path);
-  traceErrors("c1c-open", page);
   await typeAtEndOf(page, "Beta line.", " UNSAVED_MARKER_XYZ");
-  traceErrors("c1d-type", page);
   // No Escape, no blur: wait only for the draft write to land (the
   // persistent store is the point - a crash before it would lose the
   // keystrokes, exactly as any debounce does), then reload.
@@ -212,17 +201,12 @@ async function reloadWithoutEscape(page) {
     return draft?.text === "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n";
   })), true, "the complete draft landed");
   await page.waitForTimeout(400);
-  traceErrors("c1e-polls", page);
   await page.reload();
-  traceErrors("c1f-reload2", page);
   await page.waitForFunction(() => window.pkmSpike);
   // The draft restores on open (that is the WEX-02 contract: the note is
   // restored-then-saved when the user opens it again).
-  traceErrors("c1g-respike", page);
   await openNote(page, path);
-  traceErrors("c1h-open2", page);
   await waitForBytes(page, path, encode("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"), "reload keeps the draft");
-  traceErrors("c1i-bytes", page);
   const shown = await page.locator(".preview").textContent();
   assert.ok(shown?.includes("UNSAVED_MARKER_XYZ"), "the reloaded editor shows the restored draft");
   report.checks.push({ case: "reload-without-escape", stored: "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n" });
@@ -365,13 +349,9 @@ try {
   const page = await openPage(context, url);
   const other = await openPage(context, url);
   await reloadWithoutEscape(page);
-  traceErrors("after-case1", page, other);
   await twoTabsMerge(page, other);
-  traceErrors("after-case2", page, other);
   await twoTabsConflict(page, other);
-  traceErrors("after-case3", page, other);
   await bytePreservation(page);
-  traceErrors("after-case4", page, other);
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);
   assert.deepEqual(other.errors, [], `page two errors: ${describe(other.errors)}`);

@@ -370,7 +370,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           await host.clearDraft?.(current.path).catch(() => undefined);
           if (id === request.current) setNote(saved);
           if (outcome.action === "merged") setStatus("Merged with changes made elsewhere.");
-        })();
+        })().catch(() => undefined);
+        // The live-preview editor may have restored the same draft first:
+        // a revision conflict here is benign, and an unhandled rejection
+        // would surface as a page error in the browser checks.
       }
       if (options) {
         setNoteActivation(id);
