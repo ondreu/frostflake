@@ -692,8 +692,13 @@ async fn history_keys(
 ) -> Result<KeyRing, JsError> {
     match &device.wrapping {
         Some(wrapping) => match transport.epochs().await {
-            Ok(epochs) => wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs)
-                .map_err(|error| JsError::new(&error.to_string())),
+            Ok(epochs) => web_keyring(
+                device,
+                wrapping,
+                &epochs,
+                &web_trust(transport, device).await,
+            )
+            .map_err(|error| JsError::new(&error.to_string())),
             Err(error) => Err(JsError::new(&error.to_string())),
         },
         None => Ok(KeyRing::single(device.key.clone())),
