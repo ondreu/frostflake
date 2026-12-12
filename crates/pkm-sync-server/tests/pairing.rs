@@ -114,13 +114,25 @@ fn json(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap()
 }
 
+fn genesis_op() -> Value {
+    let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+    let member_signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+    serde_json::to_value(owner.sign_create(
+        &owner.public_hex(),
+        pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+        &member_signer.public_hex(),
+        &"aa".repeat(32),
+    ))
+    .unwrap()
+}
+
 fn setup(h: &Harness) -> (String, String, String) {
     let (status, body) = call(
         &agent(),
         "POST",
         &format!("{}/v1/setup", h.base),
         None,
-        Some(json!({"setup_code": h.setup_code, "device_name": "Member"})),
+        Some(json!({"setup_code": h.setup_code, "device_name": "Member", "chain": genesis_op()})),
     );
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let value = json(&body);
@@ -268,12 +280,31 @@ fn pair(h: &Harness, vault: &str, member_token: &str) -> (String, String) {
                 .ok_or(pkm_pairing::PakeError::Protocol)?;
             assert_eq!(name, "Browser");
             assert_eq!(public, member_public);
+            let joiner_signer =
+                pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x32; 32]);
+            let joiner_device = pkm_sync::DeviceId::from_bytes([0xD2; 16]);
+            let member_signer =
+                pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+            let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+            let genesis = owner.sign_create(
+                &owner.public_hex(),
+                pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+                &member_signer.public_hex(),
+                &"aa".repeat(32),
+            );
+            let genesis_id = genesis.id();
+            let chain_add = member_signer.sign_add(
+                vec![genesis_id],
+                joiner_device,
+                &joiner_signer.public_hex(),
+                public,
+            );
             let (status, body) = call(
                 &agent(),
                 "POST",
                 &format!("{member_base}/v1/pairing/{member_slot}/approve"),
                 Some(&member_token),
-                Some(json!({"device_name": "Browser", "device_public": public})),
+                Some(json!({"device_name": "Browser", "device_public": public, "chain_add": chain_add, "signing_public": joiner_signer.public_hex()})),
             );
             assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
             let value = json(&body);
@@ -283,6 +314,7 @@ fn pair(h: &Harness, vault: &str, member_token: &str) -> (String, String) {
                 vault_id: member_vault,
                 server_content_key: [9u8; 32],
                 device_token: token,
+                root_signing_public: None,
                 session: None,
             };
             let sealed = pake
@@ -693,7 +725,7 @@ async fn setup_code_is_single_use_and_leaves_no_code_or_key() {
         "POST",
         &format!("{}/v1/setup", h.base),
         None,
-        Some(json!({"setup_code": code, "device_name": "Again"})),
+        Some(json!({"setup_code": code, "device_name": "Again", "chain": genesis_op()})),
     );
     assert_eq!(status, 404);
     let (browser_token, _) = pair(&h, &vault, &token);
@@ -726,7 +758,7 @@ async fn slot_creation_and_setup_are_rate_limited() {
         "POST",
         &format!("{}/v1/setup", h.base),
         None,
-        Some(json!({"setup_code": h.setup_code, "device_name": "Again"})),
+        Some(json!({"setup_code": h.setup_code, "device_name": "Again", "chain": genesis_op()})),
     );
     assert_eq!(status, 429);
     let first = call(
@@ -877,7 +909,7 @@ fn attempt_setup(h: &Harness, forwarded: &str) -> u16 {
     post_with_headers(
         &format!("{}/v1/setup", h.base),
         &[("X-Forwarded-For", forwarded)],
-        json!({"setup_code": "wrong", "device_name": "Member"}),
+        json!({"setup_code": "wrong", "device_name": "Member", "chain": genesis_op()}),
     )
     .0
 }
@@ -978,12 +1010,17 @@ fn private_state() -> tempfile::TempDir {
 fn revoke_device_says_when_the_device_is_unknown_and_exits_nonzero() {
     let root = private_state();
     let binary = env!("CARGO_BIN_EXE_pkm-sync-server");
-    let vault = Command::new(binary)
-        .arg(root.path())
-        .arg("create-vault")
-        .output()
-        .unwrap();
-    assert!(vault.status.success());
+    let store = Store::open(root.path()).unwrap();
+    let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+    let member_signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+        &member_signer.public_hex(),
+        &"aa".repeat(32),
+    );
+    let code = store.ensure_setup_code().unwrap().unwrap();
+    store.setup_vault(&code, "Member", None, &genesis).unwrap();
     let device = pkm_sync::DeviceId::random().unwrap().to_string();
     let output = Command::new(binary)
         .arg(root.path())
@@ -999,12 +1036,17 @@ fn revoke_device_says_when_the_device_is_unknown_and_exits_nonzero() {
 fn setup_code_after_a_vault_exists_says_the_server_is_already_set_up() {
     let root = private_state();
     let binary = env!("CARGO_BIN_EXE_pkm-sync-server");
-    let vault = Command::new(binary)
-        .arg(root.path())
-        .arg("create-vault")
-        .output()
-        .unwrap();
-    assert!(vault.status.success());
+    let store = Store::open(root.path()).unwrap();
+    let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+    let member_signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+        &member_signer.public_hex(),
+        &"aa".repeat(32),
+    );
+    let code = store.ensure_setup_code().unwrap().unwrap();
+    store.setup_vault(&code, "Member", None, &genesis).unwrap();
     let output = Command::new(binary)
         .arg(root.path())
         .arg("setup-code")

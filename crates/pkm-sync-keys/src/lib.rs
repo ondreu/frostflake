@@ -3,6 +3,8 @@
 //! library: the caller supplies the transport, the checkpoint storage, and
 //! the time, so the same code compiles for `wasm32-unknown-unknown`.
 
+pub mod chain_trust;
 pub mod due;
 pub mod rotation;
+pub mod signing;
 pub mod wrapping;

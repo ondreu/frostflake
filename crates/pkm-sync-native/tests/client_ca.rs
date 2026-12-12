@@ -145,6 +145,27 @@ fn wait_for(host: &setup::PairingHost, wanted: impl Fn(&MemberStatus) -> bool) -
     panic!("pairing status did not arrive: {:?}", host.status());
 }
 
+fn trust_for(
+    harness: &TlsHarness,
+    credentials: &setup::ServerCredentials,
+    ca_pem: &[u8],
+) -> pkm_sync_native::PinnedTrust {
+    let transport = pkm_sync_native::http_transport(
+        &harness.base,
+        credentials.vault_id,
+        &credentials.token,
+        Some(ca_pem),
+    )
+    .unwrap();
+    let chain = futures_executor::block_on(transport.chain()).unwrap();
+    let base = credentials.trust.clone().unwrap_or_else(|| {
+        pkm_sync_native::PinnedTrust::new_from_root(
+            chain.owner_signing_public.clone().unwrap_or_default(),
+        )
+    });
+    base.advance_chain(&chain.ops).unwrap()
+}
+
 fn cli_join(
     address: &str,
     code: &str,
@@ -173,12 +194,16 @@ async fn a_private_ca_is_added_to_the_public_roots() {
         setup::first_device_with_ca(&harness.base, &harness.code, "Desktop", &kit, Some(&ca_pem))
             .unwrap();
 
-    let (host, offer) = setup::open_pairing_with_ca(
+    let (host, offer) = setup::open_pairing(
         &harness.base,
         first.vault_id,
         &first.token,
         &first.key,
-        None,
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&harness, &first, &ca_pem),
+        },
         Some(&ca_pem),
     )
     .unwrap();
@@ -195,12 +220,16 @@ async fn a_private_ca_is_added_to_the_public_roots() {
     );
     host.cancel();
 
-    let (host, offer) = setup::open_pairing_with_ca(
+    let (host, offer) = setup::open_pairing(
         &harness.base,
         first.vault_id,
         &first.token,
         &first.key,
-        None,
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&harness, &first, &ca_pem),
+        },
         Some(&ca_pem),
     )
     .unwrap();
@@ -236,12 +265,16 @@ async fn ssl_cert_file_is_used_when_ca_file_is_absent() {
     let first =
         setup::first_device_with_ca(&harness.base, &harness.code, "Desktop", &kit, Some(&ca_pem))
             .unwrap();
-    let (host, offer) = setup::open_pairing_with_ca(
+    let (host, offer) = setup::open_pairing(
         &harness.base,
         first.vault_id,
         &first.token,
         &first.key,
-        None,
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&harness, &first, &ca_pem),
+        },
         Some(&ca_pem),
     )
     .unwrap();

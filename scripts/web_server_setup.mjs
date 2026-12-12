@@ -103,9 +103,10 @@ async function waitIdle(page) {
   }, 60_000);
 }
 
-function nativeSync(laptop, state, server, vault, tokenFile, keyFile, device = "Laptop") {
+function nativeSync(laptop, state, server, vault, tokenFile, keyFile, deviceId, device = "Laptop") {
   return execFileSync(clientBinary, [laptop, "--state", state, "--server", server,
-    "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile, "--device", device],
+    "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile, "--device", device,
+    "--device-id", deviceId],
   { encoding: "utf8" });
 }
 
@@ -230,7 +231,8 @@ try {
   }
   const pairing = (await until("the pairing code", () => page.locator(".pairing-code").textContent())).replace(/\s/g, "");
   console.log("add: pairing window open");
-  const joinProcess = spawn(clientBinary, ["join", joinUrl, pairing, "Laptop"], { stdio: ["ignore", "pipe", "pipe"] });
+  const joinState = join(workspace, "join-state");
+  const joinProcess = spawn(clientBinary, ["join", joinUrl, pairing, "Laptop", "--state", joinState], { stdio: ["ignore", "pipe", "pipe"] });
   let joinOut = "";
   joinProcess.stdout.on("data", (chunk) => { joinOut += chunk; });
   try {
@@ -264,22 +266,21 @@ try {
   assert.ok(fields.server && fields.vault_id && fields.token && fields.key, `native join output: ${joinOut}`);
   joined = fields;
   console.log("join: native client has credentials");
-  const tokenFile = join(secrets, "laptop.token");
-  const keyFile = join(secrets, "laptop.key");
-  await writePrivate(tokenFile, `${fields.token}\n`);
-  await writePrivate(keyFile, `${fields.key}\n`);
+  const tokenFile = join(joinState, "token");
+  const keyFile = join(joinState, "key");
+  assert.ok(fields.device_id, `native join output lacks device_id: ${joinOut}`);
   const laptop = join(workspace, "laptop");
   await mkdir(join(laptop, "Inbox"), { recursive: true });
   await mkdir(join(laptop, "Attachments"), { recursive: true });
   await writeFile(join(laptop, "Inbox", "BOM note.md"), bom);
   await writeFile(join(laptop, "Attachments", "map.png"), attachment);
   await writeFile(join(laptop, "From laptop.md"), "\uFEFF# From laptop\r\n\r\nNative bytes.\r\n");
-  const nativeState = join(workspace, "laptop-state");
+  const nativeState = joinState;
   console.log("sync: first native round");
-  console.log("sync: native output", nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile));
+  console.log("sync: native output", nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile, fields.device_id));
   console.log("sync: first native round done");
   await page.waitForTimeout(2000);
-  console.log("sync: second native output", nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile));
+  console.log("sync: second native output", nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile, fields.device_id));
   console.log("check: browser BOM on laptop");
   await until("the browser's BOM bytes on the laptop", async () => {
     const bytes = await readFile(join(laptop, "Inbox", "BOM note.md"));
@@ -299,11 +300,11 @@ try {
   await waitIdle(page);
   const rotated = execFileSync(clientBinary, ["rotate", "--state", nativeState,
     "--server", serverUrl, "--vault-id", fields.vault_id, "--token-file", tokenFile,
-    "--key-file", keyFile], { encoding: "utf8" }).trim();
+    "--key-file", keyFile, "--device-id", fields.device_id], { encoding: "utf8" }).trim();
   const rotation = JSON.parse(rotated);
   assert.equal(rotation.done, true, `rotation did not finish: ${rotated}`);
   console.log("rotate: native laptop moved the heads to", rotation.epoch);
-  nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile);
+  nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile, fields.device_id);
   await page.reload();
   await until("the reloaded web app after rotation", () => page.evaluate(() => Boolean(window.pkmSpike)));
   await until("the reloaded sync engine after rotation", () => page.evaluate(() => Boolean(window.pkmSpike.sync)), 30_000);
@@ -330,7 +331,7 @@ try {
     sync.notifyWrite();
   });
   await waitIdle(page);
-  nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile);
+  nativeSync(laptop, nativeState, serverUrl, fields.vault_id, tokenFile, keyFile, fields.device_id);
   const afterRotation = await readFile(join(laptop, "From laptop.md"));
   assert.ok(afterRotation.toString().includes("Browser after rotation."),
     "the browser's post-rotation write did not reach the native vault");

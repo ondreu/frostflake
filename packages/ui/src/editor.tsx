@@ -455,11 +455,22 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function acceptNote(saved: Snapshot) {
     setNote((current) => current?.path === saved.path ? saved : current);
     setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
+    // V9R-01: the Source view's stored selection indexes the previous
+    // bytes. A Preview/beside edit that changes the note must not leave a
+    // stale range armed for the next Source save; require a fresh select.
+    setSelection(undefined);
   }
 
   function enqueueEdit() {
     if (!note || !selection || !canSave || queue.length >= 6) return;
-    const { startByte, endByte } = byteRange(note.source, selection);
+    let range: ReturnType<typeof byteRange>;
+    try {
+      range = byteRange(note.source, selection);
+    } catch {
+      setStatus(t("editor.selectionStale", "Select the range again: the note changed."));
+      return;
+    }
+    const { startByte, endByte } = range;
     setQueue([...queue, item(note.path, {
       kind: "edit", expected_revision: note.revision,
       start_byte: startByte, end_byte: endByte, replacement,

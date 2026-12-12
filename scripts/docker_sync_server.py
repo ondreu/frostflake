@@ -57,17 +57,25 @@ def request(port, path, host):
 class Devices:
     """Two client devices of one vault, syncing on the host."""
 
-    def __init__(self, client, root, url, vault_id, tokens, key, ca=None):
+    def __init__(self, client, root, url, vault_id, infos, key, ca=None):
         self.commands = {}
-        for name, token in tokens.items():
-            token_file = root / f"{name}.token"
-            token_file.write_text(token)
-            token_file.chmod(0o600)
+        for name, info in infos.items():
+            state_dir = root / f"{name}.sync"
+            source = root.parent / f"{name}.sync" if (root.parent / f"{name}.sync").exists() else None
+            if source and source != state_dir and not (state_dir / "token").exists():
+                state_dir.mkdir(parents=True, exist_ok=True)
+                for filename in ("token", "key", "signing.key", "trust.json", "wrapping.key"):
+                    candidate = source / filename
+                    if candidate.exists():
+                        target = state_dir / filename
+                        target.write_bytes(candidate.read_bytes())
+                        target.chmod(0o600)
             vault = root / name
             vault.mkdir(exist_ok=True)
-            command = [client, str(vault), "--state", str(root / f"{name}.sync"),
+            command = [client, str(vault), "--state", str(state_dir),
                        "--server", url, "--vault-id", vault_id, "--token-file",
-                       str(token_file), "--key-file", str(key), "--device", name]
+                       str(state_dir / "token"), "--key-file", str(key), "--device", name,
+                       "--device-id", info["device_id"]]
             if ca:
                 command += ["--ca-file", str(ca)]
             self.commands[name] = (vault, command)
@@ -94,16 +102,41 @@ def admin(container, *args):
     return docker("exec", container, "pkm-sync-server", "/data", *args).stdout
 
 
-def setup_vault(container, root, client):
-    vault_id = admin(container, "create-vault").strip()
-    tokens = {}
-    for name in ("Laptop", "Phone"):
-        out = admin(container, "add-device", vault_id, name)
-        tokens[name] = re.search(r"^token (\w+)$", out, re.M).group(1)
-    key = root / "vault.key"
-    if not key.exists():
-        subprocess.run([client, "new-key", str(key)], check=True)
-    return vault_id, tokens, key
+def parse_lines(text):
+    return dict(line.split("=", 1) for line in text.strip().splitlines() if "=" in line)
+
+
+def run_client(client, *args, env=None):
+    return subprocess.run([client, *args], capture_output=True, text=True,
+                          timeout=120, check=True, env=env).stdout
+
+
+def setup_vault(container, root, client, url, ca=None):
+    code = admin(container, "setup-code").strip()
+    ca_args = ["--ca-file", str(ca)] if ca else []
+    laptop_state = root / "Laptop.sync"
+    claimed = parse_lines(run_client(client, "claim", "--state", str(laptop_state),
+                                     "--server", url, "--code", code, "--name", "Laptop",
+                                     *ca_args, env=no_proxy()))
+    vault_id = claimed["vault_id"]
+    key = laptop_state / "key"
+    host = subprocess.Popen(
+        [client, "add-session", "--state", str(laptop_state), "--server", url,
+         "--vault-id", vault_id, "--token-file", str(laptop_state / "token"),
+         "--key-file", str(key), "--device-id", claimed["device_id"], *ca_args],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=no_proxy())
+    offer = {}
+    for line in host.stdout:
+        if "=" in line:
+            k, v = line.strip().split("=", 1)
+            offer[k] = v
+        if "join_url" in offer and "code" in offer:
+            break
+    joined = parse_lines(run_client(client, "join", offer["join_url"], offer["code"], "Phone",
+                                    "--state", str(root / "Phone.sync"), *ca_args,
+                                    env=no_proxy()))
+    host.wait(timeout=60)
+    return vault_id, {"Laptop": claimed, "Phone": joined}, key
 
 
 def image_checks(client, root):
@@ -121,11 +154,11 @@ def image_checks(client, root):
                             "id -u; stat -c %a /data").stdout.split()
         assert user == "10001" and mode == "700", (user, mode)
 
-        vault_id, tokens, key = setup_vault(container, root, client)
+        vault_id, infos, key = setup_vault(container, root, client, f"http://127.0.0.1:{port}")
         assert request(port, f"/v1/vaults/{vault_id}/heads", "sync.example.internal") == 404  # no token: as if absent
         assert request(port, f"/v1/vaults/{vault_id}/heads", "evil.example") == 421
 
-        devices = Devices(client, root, f"http://127.0.0.1:{port}", vault_id, tokens, key)
+        devices = Devices(client, root, f"http://127.0.0.1:{port}", vault_id, infos, key)
         laptop, phone = devices.vault("Laptop"), devices.vault("Phone")
         (laptop / "Daily").mkdir()
         (laptop / NOTE).write_bytes(TEXT)
@@ -134,7 +167,7 @@ def image_checks(client, root):
         assert (phone / NOTE).read_bytes() == TEXT
 
         # docker stop is prompt even with a long poll open.
-        token = tokens["Phone"]
+        token = infos["Phone"]["token"]
         def poll():
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=40)
             try:
@@ -152,13 +185,13 @@ def image_checks(client, root):
         poller.join(timeout=30)
         assert stopped < 5, stopped
         logs = docker("logs", container).stdout + docker("logs", container).stderr
-        assert all(token not in logs for token in tokens.values())
+        assert all(info["token"] not in logs for info in infos.values())
 
         # The data survives a restart.
         docker("start", container)
         port = int(docker("port", container, "8080").stdout.strip().rsplit(":", 1)[1])
         time.sleep(0.5)
-        devices = Devices(client, root, f"http://127.0.0.1:{port}", vault_id, tokens, key)
+        devices = Devices(client, root, f"http://127.0.0.1:{port}", vault_id, infos, key)
         (phone / NOTE).write_bytes(TEXT.replace(b"pump", b"valve"))
         assert devices.sync("Phone")["pushed"] == 1
         assert devices.sync("Laptop")["pulled"] == 1
@@ -183,7 +216,6 @@ def compose_checks(client, root):
                    .stdout.strip().rsplit(":", 1)[1])
         container = docker(*compose, "ps", "-q", "sync", env=env).stdout.strip()
         caddy = docker(*compose, "ps", "-q", "caddy", env=env).stdout.strip()
-        vault_id, tokens, key = setup_vault(container, root, client)
         ca = root / "caddy-root.pem"
         # Caddy creates its CA on the first TLS handshake or at start.
         deadline = time.monotonic() + 30
@@ -195,7 +227,8 @@ def compose_checks(client, root):
             assert time.monotonic() < deadline, copied.stderr
             time.sleep(0.5)
         url = f"https://{env['SYNC_HOST']}:{port}"
-        devices = Devices(client, root, url, vault_id, tokens, key, ca=ca)
+        vault_id, infos, key = setup_vault(container, root, client, url, ca=ca)
+        devices = Devices(client, root, url, vault_id, infos, key, ca=ca)
         laptop, phone = devices.vault("Laptop"), devices.vault("Phone")
         (laptop / "Daily").mkdir(exist_ok=True)
         (laptop / NOTE).write_bytes(TEXT)
@@ -203,7 +236,7 @@ def compose_checks(client, root):
         assert devices.sync("Phone")["pulled"] == 1
         assert (phone / NOTE).read_bytes() == TEXT
 
-        untrusting = Devices(client, root / "untrusting", url, vault_id, tokens, key)
+        untrusting = Devices(client, root / "untrusting", url, vault_id, infos, key)
         refused = untrusting.sync("Phone", expect_ok=False)
         assert refused.returncode != 0 and "certificate" in refused.stdout.lower(), refused
 
