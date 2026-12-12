@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { errorMessage, type NoteHost } from "./host";
 import { Row, Toggle } from "./settings";
-import { t } from "./i18n.js";
+import { t } from "./i18n.ts";
 import {
   SYNC_CONFIG_PATH,
   formatSyncConfig,

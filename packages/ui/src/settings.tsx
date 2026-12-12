@@ -3,7 +3,7 @@ import { Icon, type IconName } from "./icons";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
-import { t, type I18nKey } from "./i18n.js";
+import { t, type I18nKey } from "./i18n.ts";
 
 const SCHEME_NAMES: Record<string, I18nKey> = {
   default: "settings.scheme.name.default", catppuccin: "settings.scheme.name.catppuccin",

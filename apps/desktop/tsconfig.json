@@ -48,7 +48,8 @@
       "lowlight": [
         "./node_modules/lowlight"
       ]
-    }
+    },
+    "allowImportingTsExtensions": true
   },
   "include": [
     "src",
