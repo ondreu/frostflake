@@ -8,12 +8,14 @@ type At = { x: number; y: number };
 export function AppContextMenu() {
   const [at, setAt] = useState<At | null>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const show = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("dialog") && !target.closest("[data-native-menu]")) return;
       event.preventDefault();
+      row.current = target?.closest<HTMLElement>("[data-open-path]") ?? null;
       setAt({ x: event.clientX, y: event.clientY });
     };
     const close = (event: Event) => {
@@ -59,9 +61,17 @@ export function AppContextMenu() {
       onClick={() => run(command)}>{label}</button>;
   const left = Math.max(8, Math.min(at.x, window.innerWidth - 220));
   const top = Math.max(8, Math.min(at.y, window.innerHeight - 240));
+  const path = row.current?.dataset.openPath;
   return createPortal(
     <div ref={menu} className="app-context-menu" role="menu" aria-label={t("common.contextMenu", "Context menu")}
       style={{ left, top }} onContextMenu={(event) => event.preventDefault()}>
+      {path && <>
+        <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()}
+          onClick={() => { row.current?.click(); setAt(null); }}>{t("common.open", "Open")}</button>
+        <button type="button" role="menuitem" onPointerDown={(event) => event.preventDefault()}
+          onClick={() => { void navigator.clipboard?.writeText(path); setAt(null); }}>{t("common.copyPath", "Copy path")}</button>
+        <span className="menu-divider" role="separator" />
+      </>}
       {item(t("common.undo", "Undo"), "undo")}
       {item(t("common.redo", "Redo"), "redo")}
       <span className="menu-divider" role="separator" />
