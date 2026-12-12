@@ -2741,7 +2741,9 @@ export default function RichEditor(props: PreviewProps) {
   // The follow's sync bumps the version through env.changed(), but a sync
   // that changes nothing (a fresh load whose document is already the built
   // one) may not: force one render after it settles so the anchor effect
-  // below sees the drawn units.
+  // below sees the drawn units. follow() now also awaits openDraft (a
+  // stored draft's restore/merge/banner), so this bump lands after the
+  // draft settles too - the anchor effect retries on it.
   useEffect(() => {
     if (controller.base?.revision === note.revision) return;
     void controller.follow(note).then(() => setVersion((value) => value + 1));
@@ -2790,10 +2792,6 @@ export default function RichEditor(props: PreviewProps) {
       // renders a unit before the note's own units land, so an early miss
       // here would never retry.)
       if (root.current.querySelectorAll(".unit").length === 0) return;
-      // A stored draft may still be restoring (openDraft runs after the
-      // follow's sync): hold the jump until it settles, then retry on the
-      // version bump its adopt() produces (WEX-01/WEX-02 + anchor).
-      if (controller.hasUnsavedDraft()) return;
       jumped.current = anchor.nonce;
       if (anchor.heading || anchor.block) {
         onStatus(anchor.heading ? `The heading “${anchor.heading}” is not in this note.` : "That block is not in this note.");
