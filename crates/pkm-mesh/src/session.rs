@@ -19,7 +19,7 @@
 
 use std::collections::BTreeSet;
 
-pub use pkm_pairing::Conn;
+pub use pkm_pairing::{AUTH_CAP, Conn, PRE_AUTH_CAP};
 
 use crate::{
     Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError, VersionId,
@@ -243,7 +243,7 @@ pub fn verdict(member: bool) -> Vec<u8> {
 /// A drop mid-transfer then costs one round, not the whole history, and
 /// every landed round is applied and saved before the next is sent — this
 /// is what makes repeated drops converge instead of starving (bug B1).
-const MAX_HISTORY_CHUNK: usize = 4 * 1024 * 1024;
+pub const MAX_HISTORY_CHUNK: usize = 4 * 1024 * 1024;
 
 /// The next history round from `entries` starting at `from`: a prefix of
 /// at most [`MAX_HISTORY_CHUNK`] bytes of content (at least one entry),
@@ -463,6 +463,10 @@ pub fn run_gated(
         &ed25519_dalek::Signature::from_bytes(&signature),
     )
     .map_err(|_| SessionError::BadProof)?;
+    // The peer proved its device key on this connection: raise the
+    // announce cap from the pre-auth bound to the history bound for
+    // every message after this point (OPS, VERDICT, HISTORY rounds).
+    conn.authenticate();
 
     // 3. Membership: the initiator sends what it has, the responder
     // answers with what the initiator lacks and what it has, and the

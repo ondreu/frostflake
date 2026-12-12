@@ -13,7 +13,7 @@ pub mod envelope;
 pub mod keys;
 pub mod pake;
 
-pub use conn::Conn;
+pub use conn::{AUTH_CAP, Conn, PRE_AUTH_CAP};
 pub use envelope::{EnvelopeError, MAX_BOOTSTRAP, PairingSecrets, SessionGrant};
 pub use keys::{derive_recovery_wrapping_secret, derive_server_content_key};
 pub use pake::{

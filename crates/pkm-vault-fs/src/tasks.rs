@@ -7,7 +7,7 @@ use serde::Serialize;
 use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
 
 use crate::search::visit_notes;
-use crate::{Vault, VaultError, load_note};
+use crate::{Vault, VaultError};
 
 /// Tasks per page at most.
 pub const MAX_TASK_LIMIT: usize = 100;
@@ -93,6 +93,7 @@ impl Vault {
             .filter(|tag| !tag.is_empty())
             .collect();
         let mut found: Vec<(String, TaskHit)> = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
         visit_notes(
             &self.root,
             "",
@@ -105,26 +106,22 @@ impl Vault {
                 }) {
                     return Ok(());
                 }
-                let note = match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => note,
-                    Err(VaultError::NotRegularFile) => return Ok(()),
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                        ) =>
-                    {
-                        return Ok(());
+                let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
+                    return Ok(());
+                };
+                visited.push(path.to_owned());
+                // The unfiltered task lines are cached; a global filter is
+                // rarer and re-derives from the cached source.
+                let cached_tasks;
+                let tasks: &[Task] = match query.global_filter {
+                    None => &parsed.tasks,
+                    Some(filter) => {
+                        cached_tasks = metadata::tasks_filtered(&parsed.source, Some(filter));
+                        &cached_tasks
                     }
-                    Err(error) => return Err(error),
                 };
-                let note_tags = if required.is_empty() {
-                    Vec::new()
-                } else {
-                    metadata::tags(note.source())
-                };
-                let revision = note.revision().to_string();
-                for task in metadata::tasks_filtered(note.source(), query.global_filter) {
+                let revision = parsed.revision.as_ref();
+                for task in tasks.iter().cloned() {
                     let state_ok = match query.state {
                         TaskStateFilter::Open => task.state == "open",
                         TaskStateFilter::Done => task.state == "done",
@@ -140,7 +137,7 @@ impl Vault {
                     let tags_ok = required.iter().all(|filter| {
                         task.tags
                             .iter()
-                            .chain(&note_tags)
+                            .chain(parsed.tags.iter())
                             .any(|tag| tag_matches(tag, filter, query.tag_match))
                     });
                     if !(state_ok && due_ok && tags_ok) {
@@ -154,7 +151,7 @@ impl Vault {
                         key,
                         TaskHit {
                             path: path.to_owned(),
-                            revision: revision.clone(),
+                            revision: revision.to_owned(),
                             task,
                         },
                     ));
@@ -162,6 +159,7 @@ impl Vault {
                 Ok(())
             },
         )?;
+        self.evict_note_cache(&visited)?;
         found.sort_by(|a, b| a.0.cmp(&b.0));
         let more = found.len() > limit;
         found.truncate(limit);
@@ -224,33 +222,25 @@ impl Vault {
         let filter = (!global_filter.is_empty()).then_some(global_filter.as_str());
         let mut tasks: Vec<pkm_core::tasks_query::QueryTask> = Vec::new();
         let mut revisions: Vec<String> = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
         visit_notes(
             &self.root,
             "",
             &self.access,
             &mut |directory, name, path| {
-                let note = match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => note,
-                    Err(VaultError::NotRegularFile) => return Ok(()),
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                        ) =>
-                    {
-                        return Ok(());
-                    }
-                    Err(error) => return Err(error),
+                let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
+                    return Ok(());
                 };
-                let parsed = pkm_syntax::Parsed::new(note.source());
-                let headings = parsed.headings();
-                let revision = note.revision().to_string();
-                for task in metadata::tasks_filtered(note.source(), filter) {
-                    let heading = headings
-                        .iter()
-                        .rfind(|heading| heading.range.start <= task.start_byte)
-                        .map(|heading| heading.text.clone());
-                    revisions.push(revision.clone());
+                visited.push(path.to_owned());
+                // Task lines and their heading rows come from the parse
+                // cache under the vault's global filter: a repeat scan
+                // re-derives neither (the unfiltered lines are a clone of
+                // the cached Arc slice's contents).
+                let task_rows = parsed.tasks_for(filter)?;
+                let heading_rows = parsed.task_headings_for(filter.unwrap_or(""), &task_rows)?;
+                let revision = parsed.revision.as_ref();
+                for (task, (_, heading)) in task_rows.iter().zip(heading_rows.iter()) {
+                    revisions.push(revision.to_owned());
                     tasks.push(pkm_core::tasks_query::QueryTask {
                         path: path.to_owned(),
                         line: task.line,
@@ -266,12 +256,13 @@ impl Vault {
                         priority: task.priority.clone(),
                         repeat: task.repeat.clone(),
                         tags: task.tags.clone(),
-                        heading,
+                        heading: heading.clone(),
                     });
                 }
                 Ok(())
             },
         )?;
+        self.evict_note_cache(&visited)?;
         let today_owned;
         let today = match today {
             Some(today) => today.to_owned(),

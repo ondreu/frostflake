@@ -4,7 +4,8 @@
 //!
 //! Measures, in release builds through the shared core (`pkm-vault-fs`):
 //! cold open, warm open, three full-text searches, backlinks of the hub
-//! note, a tasks query, a Bases view, a rename of the hub (linked from
+//! note (twice: the repeat is served by the parse cache), a tasks query
+//! (twice), a Bases view (twice), a rename of the hub (linked from
 //! ~500 notes), and a single-note save. Prints one line per measurement:
 //! `name<TAB>ms<TAB>detail`. Peak RSS (VmHWM) is sampled from
 //! /proc/self/status at the end and printed as `peak_rss_kb`.
@@ -79,13 +80,21 @@ fn main() {
         .expect("search2");
     report("search_repeat", t, &format!("hits={}", page.hits.len()));
 
-    // Backlinks of the hub note (linked from the first 500 notes).
+    // Backlinks of the hub note (linked from the first 500 notes), twice:
+    // the repeat is served by the stamp-keyed parse cache.
     let hub = "Alpha/Overview/0/Note 00000.md";
     let t = Instant::now();
     let back = vault.backlinks(hub, 100000).expect("backlinks");
     report("backlinks_hub", t, &format!("{} backlinks", back.len()));
+    let t = Instant::now();
+    let back = vault.backlinks(hub, 100000).expect("backlinks repeat");
+    report(
+        "backlinks_hub_repeat",
+        t,
+        &format!("{} backlinks", back.len()),
+    );
 
-    // Tasks query over the whole vault.
+    // Tasks query over the whole vault, twice.
     let t = Instant::now();
     let query = TaskQuery {
         folder: None,
@@ -98,8 +107,15 @@ fn main() {
     };
     let page = vault.list_tasks(&query, None, 100).expect("tasks");
     report("tasks_open", t, &format!("{} tasks", page.tasks.len()));
+    let t = Instant::now();
+    let page = vault.list_tasks(&query, None, 100).expect("tasks repeat");
+    report(
+        "tasks_open_repeat",
+        t,
+        &format!("{} tasks", page.tasks.len()),
+    );
 
-    // Bases view over the whole vault.
+    // Bases view over the whole vault, twice.
     let t = Instant::now();
     let result = vault
         .query_base(Some("All tasks.base"), 0, 1_700_000_000_000, 0)
@@ -108,6 +124,33 @@ fn main() {
         "base_view",
         t,
         &format!("{:?}", std::mem::size_of_val(&result)),
+    );
+    let t = Instant::now();
+    let result = vault
+        .query_base(Some("All tasks.base"), 0, 1_700_000_000_000, 0)
+        .expect("base repeat");
+    report(
+        "base_view_repeat",
+        t,
+        &format!("{:?}", std::mem::size_of_val(&result)),
+    );
+
+    // tasks-query block over the whole vault, twice. The repeat is served
+    // by the parse cache (heading paths included); the first call may
+    // already be warm from the backlinks scan above (shared cache).
+    let t = Instant::now();
+    let qt = vault
+        .query_tasks("not done", Some("2026-01-15"))
+        .expect("query_tasks");
+    report("query_tasks", t, &format!("{} tasks", qt.tasks.len()));
+    let t = Instant::now();
+    let qt = vault
+        .query_tasks("not done", Some("2026-01-15"))
+        .expect("query_tasks repeat");
+    report(
+        "query_tasks_repeat",
+        t,
+        &format!("{} tasks", qt.tasks.len()),
     );
 
     // Single-note save: append a line to one note via the edit path.
