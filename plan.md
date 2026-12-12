@@ -135,6 +135,8 @@ Chunk C local verification (December 12): TypeScript on both apps and the Chromi
 
 **UI chunk E (December 12):** Markdown tables open in an editable full-screen grid and support row and column actions, alignment, sort, fill, formulas and recalculation through existing core planners. CSV sheets expose cell contents and CSV export. XLSX export is Planned pending a writer. CSV and TSV formula calculation is Planned pending a shared formula storage and calculation contract for those formats. The Markdown formula format stays unchanged.
 
+Chunk E local verification (December 12): both app TypeScript checks, Vite, Snowbox integrity, Chromium grid regression on both stores, shell captures and browser embed tests passed. The 32 comparison captures are under `test-results/ui-e-grid`.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).

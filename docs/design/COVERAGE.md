@@ -54,6 +54,10 @@ The editor uses the merged caret and save fixes, a compact formatting toolbar, a
 
 `WEB_SPIKE_ONLY=block-controls node scripts/web_spike.mjs` checks HTML source edits at the original byte range, math cancellation, duplicating a block through the exact core contract, and persisted width and property placement in OPFS and IndexedDB. `web_shell.mjs --editor-screenshots` captures the note and surrounding workspace in `test-results/ui-c-editor`. Native block dragging, a full screen-reader pass, and visual checks of the remaining content states are pending.
 
+## Chunk E evidence (December 12, 2026)
+
+`WEB_SPIKE_ONLY=markdown-grid node scripts/web_spike.mjs` passed on OPFS and IndexedDB. It verifies cell selection, formula persistence and exact recalculation bytes, the full-screen grid remaining open, Markdown export bytes, and the inline right-click row action. `web_shell.mjs --grid-screenshots` captured 32 paired images in `test-results/ui-e-grid`, covering the Mathematics table at the four review sizes and both themes and densities. The browser embed suite passed after Full screen moved to a focus-trapping native dialog. Desktop and read-only grid interaction need the native gate.
+
 ## Chunk B evidence (December 12, 2026)
 
 The shared Welcome screen uses the official Quiet Crystal mark, equal choices and reduced-motion behavior. Recent vaults retain reopen and remove or delete. Create keeps the profile settings and offers the shared starter plan. Join opens an empty local copy before showing real sync setup. New object opens the compact type picker and keeps the existing typed form and validation. New note can use an existing vault template and folder. Native external vaults still open read-only and use an explicit confirmation to allow or revoke editing. Browser and Android external folder access, browser LAN pairing, template generation from custom fields, and applying detected conventions are marked Planned where the host cannot do them.
