@@ -21,7 +21,7 @@ paths; seed 3: 19 paths). Two devices per seed wedged in a repeating
 with sync state stuck at 4–5 files while vaults accumulated
 numbered collision copies. Four defects, each with a minimal
 deterministic test in `crates/pkm-sync-server/tests/stress_minimal.rs`
-(red first, then fixed; all 10 tests green after):
+(red first, then fixed; all 11 tests green after):
 
 ## SSS-02 — rename loses to a concurrent delete [fixed, high]
 
@@ -94,6 +94,27 @@ the survivor keeps a file the server head says is deleted.
 `revive` flag on the survived state entry; scan re-asserts flagged
 files (edit under the tombstone head) even on revision match, and
 the flag clears when the push lands.
+
+## SSS-11 — collision sibling occupied by an untracked copy wedges the pull [fixed, high]
+
+`settle` chooses deterministic sibling names from state paths only.
+When the replica already held a file at that name (crash residue or a
+copy from an earlier round), the loser rename failed with EEXIST and
+the device wedged, minting further numbered copies each round (seed 3:
+63 files vs 21 state records, applied stuck at 122).
+`a_collision_sibling_held_by_an_untracked_copy_is_skipped` (red:
+`Replica("Other (2).md changed")`). Fix: pick the sibling from the
+replica listing's taken names (free_numbered) at both collision-rename
+sites, so disk-occupied names are skipped.
+
+## Driver bug — seed 2 divergence was a census race [fixed in driver]
+
+Seed 2's 18 divergent paths grew during settle because the driver
+crashed with FileNotFoundError while a live watcher renamed a file
+between `os.walk` and `open`; the device trees were byte-identical
+when the orphaned watchers later drained. The driver now skips
+`.pkm-staging-*` crash residue, tolerates vanishing files, and needs
+two consecutive clean censuses.
 
 ## SSS-01/03/05/06/07 — investigated, no defect [documented]
 
