@@ -2863,7 +2863,14 @@ where
     }
 
     fn finalize_borrowed(&mut self, node: Node<'a>, ast: &mut Ast) -> Option<Node<'a>> {
-        assert!(ast.open);
+        if !ast.open {
+            // Already finalized (a paragraph detached by its own
+            // finalization can be reached again while closing blocks).
+            // Finalizing twice has nothing left to do; report the
+            // parent instead of panicking. Found by fuzzing
+            // (2026-12-12).
+            return node.parent();
+        }
         ast.open = false;
 
         let parent = node.parent();
