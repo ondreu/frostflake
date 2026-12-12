@@ -629,9 +629,14 @@ try {
     await writeFile(join(vault, draftPath), encode("Restart draft base.\n\nSecond paragraph stays.\n"));
     await window.goTo(draftPath);
     await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
-    // Earlier steps may have left Source view active; the live preview is
-    // where the draft is typed.
-    await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Preview']"));
+    // The editor may open in Source view (an earlier step's choice); the
+    // editor's own loadNote in the shell resets to Preview on open, but
+    // be explicit: click Preview if it is not already pressed.
+    await window.run(`
+      const toggle = [...document.querySelectorAll('[aria-label="View"] button')]
+        .find((button) => button.textContent.trim() === 'Preview');
+      if (toggle && toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+      return true`);
     await window.until("return document.querySelectorAll('.preview [data-unit]').length === 2");
     await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
     await window.run(`
