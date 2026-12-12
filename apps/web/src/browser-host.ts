@@ -586,8 +586,15 @@ export function browserHost(
       const name = request.path.slice(slash + 1);
       const dot = name.lastIndexOf(".");
       const extension = dot > 0 ? name.slice(dot) : ".md";
-      const title = request.newTitle.trim().replace(/\.[^./]*$/, "").trim();
-      if (!title || title === "." || title === ".." || title.includes("/") || title.includes("\\")) {
+      let title = request.newTitle.trim();
+      // Only the note's own trailing extension is redundant. A dot inside a
+      // title ("Version 2.0", "v1.1") is part of the name: stripping it
+      // silently renamed the note and rewrote every inbound link.
+      if (title.length > extension.length && title.toLowerCase().endsWith(extension.toLowerCase())) {
+        title = title.slice(0, -extension.length).trim();
+      }
+      title = title.replace(/\.+$/, "").trim();
+      if (!title || title.startsWith(".") || title.includes("/") || title.includes("\\")) {
         throw failed("invalid_title", "The new title is not a valid note name.");
       }
       const current = await this.readNote(request.path);
