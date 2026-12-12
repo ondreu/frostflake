@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -228,6 +228,9 @@ export const tauriHost: NoteHost = {
   },
   resolveLink: (source, target) => invoke<LinkTarget | null>("resolve_link", { source, target }),
   listConflicts: () => invoke<ConflictCopy[]>("sync_conflicts"),
+  listPendingConflicts: () => invoke<PendingConflict[]>("pending_conflicts"),
+  resolvePendingConflict: (path, choice) =>
+    invoke<boolean>("resolve_pending", { path, choice }),
   async compareConflict(copy) {
     const result = await invoke<{ copy_revision: string; note_revision: string | null; comparison: string | null }>(
       "compare_conflict", { copy });

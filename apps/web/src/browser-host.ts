@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -241,6 +241,7 @@ const RELEASE_AFTER_MS = 60_000;
 /** A note host backed by browser storage and the shared core compiled to WebAssembly. */
 export function browserHost(
   core: Core, store: NoteStore, onWrite: () => void = () => {}, attachments: AttachmentSource = {},
+  pendingSync?: () => { pendingConflicts(): Promise<PendingConflict[]>; resolvePending(path: string, choice: string): Promise<boolean> } | null,
 ): NoteHost {
   /** Download URLs not yet released; all are revoked when the page goes away. */
   const downloads = new Set<string>();
@@ -655,6 +656,18 @@ export function browserHost(
       // canvases, and attachments such as docx, PDF, PNG, and CSV.
       const paths = (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")));
       return core.resolveLink(paths, source, target);
+    },
+    async listPendingConflicts() {
+      const sync = pendingSync?.();
+      if (!sync) return [];
+      return sync.pendingConflicts();
+    },
+    async resolvePendingConflict(path, choice) {
+      const sync = pendingSync?.();
+      if (!sync) return false;
+      const done = await sync.resolvePending(path, choice);
+      if (done) onWrite();
+      return done;
     },
     async listConflicts() {
       const paths = await store.list();

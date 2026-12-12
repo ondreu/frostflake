@@ -187,6 +187,9 @@ impl Open {
         if let Some(sync) = self.sync() {
             sync.notify_write();
         }
+        if let Some(run) = self.mesh() {
+            run.service.round_soon();
+        }
     }
 
     /// Stops server sync and the device group, if running, and waits until
@@ -1455,6 +1458,109 @@ async fn resolve_conflict(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || vault.resolve_conflict(&copy, copy_revision, resolution)).await;
     session.wrote();
+    result
+}
+
+/// Pending-conflict records on this device (server state or mesh replica),
+/// with both sides' bytes/previews; no copy file is involved.
+#[tauri::command]
+async fn pending_conflicts(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<serde_json::Value>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let sync = session.sync();
+    let mesh = session.mesh();
+    vault_task(move || {
+        let mut out: Vec<serde_json::Value> = Vec::new();
+        if let Some(service) = &sync {
+            for record in service.pending_conflicts() {
+                if !vault.can_read_path(&record.path) {
+                    continue;
+                }
+                out.push(serde_json::json!({
+                    "path": record.path,
+                    "kind": record.kind,
+                    "base_revision": record.base_revision,
+                    "shown_revision": record.shown_revision,
+                    "other_revision": record.other_revision,
+                    "ranges": record.ranges,
+                    "binary": record.binary,
+                }));
+            }
+        }
+        if let Some(run) = &mesh {
+            for record in run.service.pending_conflicts() {
+                if !vault.can_read_path(&record.path) {
+                    continue;
+                }
+                out.push(serde_json::json!({
+                    "path": record.path,
+                    "kind": serde_json::to_value(record.kind).unwrap_or(serde_json::Value::Null),
+                    "base": record.base,
+                    "shown": record.shown,
+                    "other": record.other,
+                    "ranges": record.ranges,
+                    "heads": record.heads,
+                    "binary": record.binary,
+                }));
+            }
+        }
+        out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+        Ok(out)
+    })
+    .await
+}
+
+/// Answers a pending conflict: keep_shown / keep_other / keep_both, one
+/// revision-checked write (the shown side stays in history).
+#[tauri::command]
+async fn resolve_pending(
+    session: tauri::State<'_, Session>,
+    path: String,
+    choice: String,
+) -> Result<bool, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let choice = match choice.as_str() {
+        "keep_shown" => pkm_core::merge::ConflictChoice::KeepShown,
+        "keep_other" => pkm_core::merge::ConflictChoice::KeepOther,
+        "keep_both" => pkm_core::merge::ConflictChoice::KeepBoth,
+        _ => {
+            return Err(CommandError::Failed {
+                code: "invalid_request",
+                message: "Choose keep_shown, keep_other, or keep_both.".into(),
+            });
+        }
+    };
+    let vault = Arc::clone(&open.vault);
+    let sync = open.sync();
+    let mesh = open.mesh();
+    let write_ok = vault.can_write_path(&path);
+    if !write_ok {
+        return Err(CommandError::Failed {
+            code: "out_of_scope",
+            message: "This client may not write that note.".into(),
+        });
+    }
+    let result = vault_task(move || {
+        if let Some(service) = &sync {
+            return service
+                .resolve_pending(&path, choice)
+                .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())));
+        }
+        if let Some(run) = &mesh {
+            return run
+                .service
+                .resolve_pending(&path, choice)
+                .map_err(|message| VaultError::Io(std::io::Error::other(message)));
+        }
+        Ok(false)
+    })
+    .await;
+    if result.is_ok() {
+        open.wrote();
+    }
     result
 }
 
@@ -2801,6 +2907,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_conflicts,
         compare_conflict,
         resolve_conflict,
+        pending_conflicts,
+        resolve_pending,
         attachments::file_kind,
         attachments::read_attachment,
         attachments::read_text,

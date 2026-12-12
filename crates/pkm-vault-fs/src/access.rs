@@ -146,6 +146,16 @@ impl Vault {
         self.access.write.as_ref()
     }
 
+    /// Whether this client's read scope covers `path` (whole vault: true).
+    pub fn can_read_path(&self, path: &str) -> bool {
+        self.access.can_read(path)
+    }
+
+    /// Whether this client's write scope covers `path`.
+    pub fn can_write_path(&self, path: &str) -> bool {
+        self.access.can_write(path)
+    }
+
     pub(crate) fn check_read(&self, path: &Path) -> Result<(), VaultError> {
         match path.to_str() {
             Some(path) if self.access.can_read(path) => Ok(()),
