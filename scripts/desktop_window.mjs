@@ -447,7 +447,9 @@ try {
   await window.goTo(DAILY);
   await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   // The live preview opens first; rendering it writes nothing.
-  await window.until("return document.querySelectorAll('.preview [data-unit]').length === 5");
+  // >= 5, not === 5: the fresh-load trailing pending paragraph is also a
+  // rendered unit now, so the Daily note shows six.
+  await window.until("return document.querySelectorAll('.preview [data-unit]').length >= 5");
   assert.deepEqual(await files(vault), original);
 
   // Typing in the live preview (units from the core's note_blocks command)
