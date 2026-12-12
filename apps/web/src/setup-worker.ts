@@ -265,6 +265,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
             } catch { /* unchained member: approval stays legacy */ }
           } else if (secrets.trust) {
             try { options.root_signing_public = (JSON.parse(secrets.trust) as { root_public?: string }).root_public; } catch { /* ignore */ }
+            if (typeof secrets.trust === "string") options.trust = secrets.trust;
           }
           current.session.approveWith(true, JSON.stringify(options));
         } else {

@@ -196,6 +196,7 @@ fn epoch_numbers_increase_along_a_canonical_chain() {
             signed_info(e1, None, w1.clone(), did),
             signed_info(e2, Some(e1), w2.clone(), did),
         ],
+        owner_signing_public: None,
         recovery_public: None,
         owner_signing_public: None,
         rotation_due: false,
@@ -223,6 +224,7 @@ fn epoch_numbers_increase_along_a_canonical_chain() {
             signed_info(e2, Some(e1), w2, did),
             signed_info(e1, None, w1, did),
         ],
+        owner_signing_public: None,
         recovery_public: None,
         owner_signing_public: None,
         rotation_due: false,
@@ -293,6 +295,7 @@ fn wraps_for_a_new_device_cover_every_canonical_epoch() {
                 wraps_digest: None,
             },
         ],
+        owner_signing_public: None,
         recovery_public: None,
         rotation_due: false,
     };

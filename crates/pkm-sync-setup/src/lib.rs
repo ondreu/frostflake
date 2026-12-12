@@ -234,6 +234,7 @@ impl fmt::Debug for SetupResult {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum Next {
     Request(HttpRequest),
     Wait {

@@ -1708,6 +1708,8 @@ impl SetupSession {
             chain_add: Option<String>,
             #[serde(default)]
             root_signing_public: Option<String>,
+            #[serde(default)]
+            trust: Option<String>,
         }
         let options: Options =
             serde_json::from_str(options).map_err(|_| JsError::new("invalid approval options"))?;
@@ -1728,6 +1730,10 @@ impl SetupSession {
                         .as_deref()
                         .and_then(|text| serde_json::from_str(text).ok()),
                     root_signing_public: options.root_signing_public,
+                    trust: options
+                        .trust
+                        .as_deref()
+                        .and_then(|text| serde_json::from_str(text).ok()),
                 },
             )
             .map_err(|error| JsError::new(&error.to_string()))
