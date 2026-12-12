@@ -1567,7 +1567,10 @@ async fn restore_note_version(
     let open = session.current()?;
     require_writable(&open)?;
     if !open.vault.can_write_path(&path) {
-        return Err(failed("out_of_scope", "This client may not write that note."));
+        return Err(failed(
+            "out_of_scope",
+            "This client may not write that note.",
+        ));
     }
     let vault = Arc::clone(&open.vault);
     let sync = open.sync();
