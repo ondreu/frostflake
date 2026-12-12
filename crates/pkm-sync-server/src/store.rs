@@ -13,9 +13,9 @@ use std::{
 
 use base64::Engine as _;
 use pkm_sync::{
-    BlobId, ChainChange, ChainOp, Changes, Content, DeviceId, DeviceWrapping, EpochInfo,
-    EpochPublish, EpochPublishResult, Epochs, FileId, GcReport, Heads, KeyEpoch, Push, PushResult,
-    Sequenced, Source, VaultId, Version, VersionId, WrappedKey, WrappingKeys,
+    BlobId, ChainChange, ChainOp, Changes, Checkpoint, Content, DeviceId, DeviceWrapping,
+    EpochInfo, EpochPublish, EpochPublishResult, Epochs, FileId, GcReport, Heads, KeyEpoch, Push,
+    PushResult, Sequenced, Source, VaultId, Version, VersionId, WrappedKey, WrappingKeys,
     chain::{self, MemberKeys},
     envelope::MAX_BLOB,
 };
@@ -283,6 +283,13 @@ CREATE TABLE IF NOT EXISTS chain_ops (
     body TEXT NOT NULL,
     inserted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (vault_id, op_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS checkpoints (
+    vault_id TEXT NOT NULL REFERENCES vaults,
+    signer TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (vault_id, signer)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS epoch_wraps (
     vault_id TEXT NOT NULL REFERENCES vaults,
@@ -1662,6 +1669,56 @@ impl Store {
             ops.push(op);
         }
         Ok((ops, owner))
+    }
+
+    /// Stores the highest checkpoint per signer. The server repeats the
+    /// client's signature and membership checks as defence in depth, but
+    /// they are not the security boundary: the client verifies again.
+    pub fn publish_checkpoint(&self, vault: VaultId, checkpoint: &Checkpoint) -> Result<()> {
+        if checkpoint.vault != vault || !checkpoint.verifies() {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let (ops, owner) = self.chain_ops(vault)?;
+        let Some(root) = owner else {
+            return Err(StoreError::InvalidEpoch);
+        };
+        let members = chain::replay_members(&root, &ops).map_err(|_| StoreError::InvalidEpoch)?;
+        if !members
+            .values()
+            .any(|record| record.signing == checkpoint.signer)
+        {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let database = self.database();
+        database.execute(
+            "INSERT INTO checkpoints (vault_id, signer, sequence, body) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(vault_id, signer) DO UPDATE SET
+                 sequence = excluded.sequence, body = excluded.body
+             WHERE excluded.sequence > checkpoints.sequence",
+            params![
+                vault.to_string(),
+                checkpoint.signer.clone(),
+                checkpoint.sequence,
+                serde_json::to_string(checkpoint).map_err(|_| StoreError::InvalidEpoch)?,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The latest checkpoint from every signer, for `GET /checkpoints`.
+    pub fn checkpoints(&self, vault: VaultId) -> Result<Vec<Checkpoint>> {
+        let database = self.database();
+        let mut statement =
+            database.prepare("SELECT body FROM checkpoints WHERE vault_id = ?1 ORDER BY signer")?;
+        let rows = statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
+        let mut checkpoints = Vec::new();
+        for row in rows {
+            let body = row?;
+            let checkpoint: Checkpoint =
+                serde_json::from_str(&body).map_err(|_| StoreError::InvalidEpoch)?;
+            checkpoints.push(checkpoint);
+        }
+        Ok(checkpoints)
     }
 
     /// Appends one chain op after verifying it against the stored

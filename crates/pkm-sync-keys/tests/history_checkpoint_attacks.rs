@@ -17,7 +17,7 @@ const VAULT: [u8; 16] = [0xA0; 16];
 const D1: [u8; 16] = [0xD1; 16];
 const D2: [u8; 16] = [0xD2; 16];
 const D3: [u8; 16] = [0xD3; 16];
-const KIT: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+const KIT: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 const EPOCH: [u8; 16] = [0x07; 16];
 
 fn owner() -> DeviceSigningKey {

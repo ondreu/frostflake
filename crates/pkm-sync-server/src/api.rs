@@ -24,8 +24,8 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{Stream, stream};
 use pkm_sync::{
-    BlobId, ChainOp, DeviceId, EpochPublish, FileId, FileVersions, GcReport, KeyEpoch, Push,
-    PushResult, VaultId, VersionId, WrappingKeys, envelope::MAX_BLOB,
+    BlobId, ChainOp, Checkpoint, DeviceId, EpochPublish, FileId, FileVersions, GcReport, KeyEpoch,
+    Push, PushResult, VaultId, VersionId, WrappingKeys, envelope::MAX_BLOB,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -264,6 +264,12 @@ pub fn router(server: Arc<Server>) -> Router {
         )
         .route("/devices/wrapping-keys", get(wrapping_keys))
         .route("/chain", get(chain_ops).post(append_chain_op))
+        .route(
+            "/checkpoints",
+            get(checkpoints)
+                .post(publish_checkpoint)
+                .layer(DefaultBodyLimit::max(JSON_LIMIT)),
+        )
         .route("/devices/self", delete(remove_self))
         .route("/devices/{device}", delete(revoke_device))
         .route(
@@ -815,6 +821,45 @@ async fn chain_ops(
             }))
             .into_response(),
         )
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn checkpoints(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let list = blocking(&server, move |store| store.checkpoints(vault)).await?;
+        Ok::<_, Response>(Json(json!({ "checkpoints": list })).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn publish_checkpoint(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result = async {
+        let (vault, member) = authorize_device(&server, &vault, &headers).await?;
+        not_session(&member)?;
+        let checkpoint: Checkpoint = serde_json::from_slice(&body)
+            .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
+        blocking(&server, move |store| {
+            store.publish_checkpoint(vault, &checkpoint)
+        })
+        .await?;
+        Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
     };
     match result.await {
         Ok(response) => response,

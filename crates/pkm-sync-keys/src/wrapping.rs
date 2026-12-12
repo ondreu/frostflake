@@ -11,6 +11,7 @@ use pkm_sync::{DeviceId, Epochs, KeyEpoch, KeyRing, VaultId, VaultKey, engine::S
 use crate::chain_trust::PinnedTrust;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroize;
 
 const WRAP_LABEL: &[u8] = b"pkm-sync/wrap/v1\0";
 const WRAP_OVERHEAD: usize = 32 + 24 + 32 + 16;
@@ -20,6 +21,17 @@ const WRAP_OVERHEAD: usize = 32 + 24 + 32 + 16;
 #[derive(Clone)]
 pub struct WrappingKey {
     secret: [u8; 32],
+}
+
+#[cfg(test)]
+static ZEROIZED_DROPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl Drop for WrappingKey {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+        #[cfg(test)]
+        ZEROIZED_DROPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl WrappingKey {
@@ -324,4 +336,25 @@ fn derive_key(
     hash.update(recipient_public);
     hash.update(epoch.as_bytes());
     hash.finalize().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WrappingKey, ZEROIZED_DROPS};
+    use std::sync::atomic::Ordering;
+    use zeroize::Zeroize;
+
+    #[test]
+    fn wrapping_key_wipes_its_secret_on_drop() {
+        // The wrapper owns plain bytes, so its `Drop` is the only place
+        // that can erase them. The counter proves that drop runs; the
+        // zeroize crate's `Zeroize` impl is what erases the bytes.
+        assert!(std::mem::needs_drop::<WrappingKey>());
+        let mut secret = [0x5Au8; 32];
+        secret.zeroize();
+        assert_eq!(secret, [0u8; 32]);
+        let before = ZEROIZED_DROPS.load(Ordering::Relaxed);
+        drop(WrappingKey::from_bytes([0x5A; 32]));
+        assert_eq!(ZEROIZED_DROPS.load(Ordering::Relaxed), before + 1);
+    }
 }

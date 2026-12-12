@@ -26,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::Hash;
 
@@ -62,8 +63,16 @@ pub trait Signer {
     fn sign(&self, message: &[u8]) -> [u8; 64];
 }
 
-/// A device's own key pair. Its secret never leaves the device.
-pub struct DeviceKey(SigningKey);
+/// A device's own key pair. Its secret never leaves the device and is
+/// wiped on drop (CMR-05). `SigningKey` is rebuilt from the bytes at each
+/// use and is itself wiped by ed25519-dalek when it goes out of scope.
+pub struct DeviceKey([u8; 32]);
+
+impl Drop for DeviceKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
 
 impl std::fmt::Debug for DeviceKey {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -75,41 +84,52 @@ impl DeviceKey {
     pub fn generate() -> Self {
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).expect("the system random generator works");
-        Self(SigningKey::from_bytes(&secret))
+        Self(secret)
     }
 
     /// The key saved in the device's private state folder.
     pub fn from_secret(secret: [u8; 32]) -> Self {
-        Self(SigningKey::from_bytes(&secret))
+        Self(secret)
+    }
+
+    fn signing_key(&self) -> SigningKey {
+        SigningKey::from_bytes(&self.0)
     }
 
     /// The secret, for saving in the device's private state folder only.
     /// Never log it or send it anywhere.
     pub fn secret(&self) -> [u8; 32] {
-        self.0.to_bytes()
+        self.0
     }
 }
 
 impl Signer for DeviceKey {
     fn member_key(&self) -> MemberKey {
-        MemberKey(self.0.verifying_key().to_bytes())
+        MemberKey(self.signing_key().verifying_key().to_bytes())
     }
     fn sign(&self, message: &[u8]) -> [u8; 64] {
         use ed25519_dalek::Signer as _;
-        self.0.sign(message).to_bytes()
+        self.signing_key().sign(message).to_bytes()
     }
 }
 
-/// The vault's root key, derived from the recovery kit when needed.
-pub struct RootKey(SigningKey);
+/// The vault's root key, derived from the recovery kit when needed and
+/// wiped on drop (CMR-05).
+pub struct RootKey([u8; 32]);
+
+impl Drop for RootKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
 
 impl Signer for RootKey {
     fn member_key(&self) -> MemberKey {
-        MemberKey(self.0.verifying_key().to_bytes())
+        MemberKey(SigningKey::from_bytes(&self.0).verifying_key().to_bytes())
     }
     fn sign(&self, message: &[u8]) -> [u8; 64] {
         use ed25519_dalek::Signer as _;
-        self.0.sign(message).to_bytes()
+        SigningKey::from_bytes(&self.0).sign(message).to_bytes()
     }
 }
 
@@ -148,18 +168,18 @@ impl RecoveryKit {
     /// The root key for these words and passphrase. A different passphrase
     /// gives a different key, which the vault will not accept.
     pub fn root_key(&self, passphrase: &str) -> RootKey {
-        let seed = self.0.to_seed(passphrase);
+        let seed = Zeroizing::new(self.0.to_seed(passphrase));
         let mut hasher = Sha256::new();
         hasher.update(b"pkm-mesh root key 1\0");
-        hasher.update(seed);
-        RootKey(SigningKey::from_bytes(&hasher.finalize().into()))
+        hasher.update(&*seed);
+        RootKey(hasher.finalize().into())
     }
 
     /// The server content key derived from the same kit and passphrase,
     /// with a different domain label from the mesh root key. It is not the
     /// mesh signing key and can be rotated independently later.
     pub fn server_content_key(&self, passphrase: &str) -> [u8; 32] {
-        let seed = self.0.to_seed(passphrase);
+        let seed = Zeroizing::new(self.0.to_seed(passphrase));
         pkm_pairing::derive_server_content_key(&seed)
     }
 
@@ -167,7 +187,7 @@ impl RecoveryKit {
     /// half is stored with the server vault; a recovery device derives the
     /// private half from the words and opens every canonical epoch.
     pub fn recovery_wrapping_secret(&self, passphrase: &str) -> [u8; 32] {
-        let seed = self.0.to_seed(passphrase);
+        let seed = Zeroizing::new(self.0.to_seed(passphrase));
         pkm_pairing::keys::derive_recovery_wrapping_secret(&seed)
     }
 
@@ -175,7 +195,7 @@ impl RecoveryKit {
     /// (docs/crypto.md 4.9), domain-separated from the mesh root key.
     /// Derived only when a restore or root change needs it.
     pub fn owner_signing_secret(&self, passphrase: &str) -> [u8; 32] {
-        let seed = self.0.to_seed(passphrase);
+        let seed = Zeroizing::new(self.0.to_seed(passphrase));
         pkm_pairing::derive_owner_signing_secret(&seed)
     }
 

@@ -176,30 +176,97 @@ impl PinnedTrust {
         Ok(())
     }
 
-    // Scaffold: these checks are implemented after the attack tests go red.
+    /// A checkpoint counts only when it binds this vault, carries a strict
+    /// member signature, and its signer is a member of the pinned chain.
+    /// Every served checkpoint is checked, including ones that are older
+    /// than the high-water mark.
     pub fn verify_checkpoint(
         &self,
-        _vault: VaultId,
-        _checkpoint: &Checkpoint,
+        vault: VaultId,
+        checkpoint: &Checkpoint,
     ) -> Result<(), SyncError> {
+        if checkpoint.vault != vault {
+            return Err(SyncError::Untrusted("checkpoint_vault_mismatch".into()));
+        }
+        if checkpoint.signer.trim().is_empty() || checkpoint.signature.trim().is_empty() {
+            return Err(SyncError::Untrusted("unsigned_checkpoint".into()));
+        }
+        if !checkpoint.verifies() {
+            return Err(SyncError::Untrusted("bad_checkpoint_signature".into()));
+        }
+        let is_member = self
+            .members
+            .values()
+            .any(|record| record.signing == checkpoint.signer);
+        if !is_member {
+            return Err(SyncError::Untrusted("checkpoint_signer_not_member".into()));
+        }
         Ok(())
     }
 
+    /// Records a newly observed checkpoint. A valid signature does not make
+    /// an old checkpoint current again; a different head at the same
+    /// sequence is a fork, not an idempotent re-push.
     pub fn accept_checkpoint(
         &mut self,
-        _vault: VaultId,
+        vault: VaultId,
         checkpoint: &Checkpoint,
     ) -> Result<(), SyncError> {
+        self.verify_checkpoint(vault, checkpoint)?;
+        if let Some(pinned) = &self.checkpoint {
+            if checkpoint.sequence < pinned.sequence {
+                return Err(SyncError::Untrusted("checkpoint_replay".into()));
+            }
+            if checkpoint.sequence == pinned.sequence
+                && checkpoint.head_digest != pinned.head_digest
+            {
+                return Err(SyncError::Untrusted("checkpoint_conflict".into()));
+            }
+        }
         self.checkpoint = Some(checkpoint.clone());
         Ok(())
     }
 
+    /// The gate applied before a pulled version listing becomes visible.
+    /// A persisted device refuses anything below its pinned high-water;
+    /// a fresh device refuses anything below the newest valid checkpoint
+    /// signed by a member of its replayed chain. Digest and epoch must
+    /// match when the listing is exactly at the checkpoint's sequence;
+    /// later sequences legitimately have new heads and epochs.
     pub fn check_history_listing(
         &self,
-        _vault: VaultId,
-        _listing: &HistoryListing,
-        _served: &[Checkpoint],
+        vault: VaultId,
+        listing: &HistoryListing,
+        served: &[Checkpoint],
     ) -> Result<(), SyncError> {
+        if listing.vault != vault {
+            return Err(SyncError::Untrusted("checkpoint_vault_mismatch".into()));
+        }
+        for checkpoint in served {
+            self.verify_checkpoint(vault, checkpoint)?;
+        }
+        let high = served
+            .iter()
+            .chain(self.checkpoint.iter())
+            .max_by_key(|checkpoint| checkpoint.sequence);
+        if let Some(high) = high {
+            if listing.sequence < high.sequence {
+                let pinned = self
+                    .checkpoint
+                    .as_ref()
+                    .is_some_and(|pin| pin.sequence >= high.sequence);
+                return Err(SyncError::Untrusted(if pinned {
+                    "history_rollback".into()
+                } else {
+                    "history_trimmed".into()
+                }));
+            }
+            if listing.sequence == high.sequence
+                && (listing.head_digest != high.head_digest || listing.epoch != high.epoch)
+            {
+                return Err(SyncError::Untrusted("history_mismatch".into()));
+            }
+        }
         Ok(())
     }
 
