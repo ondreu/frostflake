@@ -160,21 +160,35 @@ fn glob(pattern: &str, path: &str) -> bool {
 
 /// `*` matches any run of characters, `?` exactly one.
 fn wild(pattern: &str, text: &str) -> bool {
+    // Iterative two-pointer match with backtracking to the last `*`: the
+    // pattern comes from the vault's synced `.frostflake/sync.json`, so a
+    // crafted many-star pattern must not blow the stack or run in
+    // exponential time.
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
-    fn step(pattern: &[char], text: &[char]) -> bool {
-        match pattern.first() {
-            None => text.is_empty(),
-            Some('*') => {
-                step(&pattern[1..], text) || (!text.is_empty() && step(pattern, &text[1..]))
-            }
-            Some('?') => !text.is_empty() && step(&pattern[1..], &text[1..]),
-            Some(character) => {
-                !text.is_empty() && *character == text[0] && step(&pattern[1..], &text[1..])
-            }
+    let (mut p, mut t) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut star_text = 0usize;
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some(p);
+            star_text = t;
+            p += 1;
+        } else if let Some(s) = star {
+            p = s + 1;
+            star_text += 1;
+            t = star_text;
+        } else {
+            return false;
         }
     }
-    step(&pattern, &text)
+    while p < pattern.len() && pattern[p] == '*' {
+        p += 1;
+    }
+    p == pattern.len()
 }
 
 #[cfg(test)]
@@ -283,6 +297,30 @@ mod tests {
                 .settings()
                 .sync_trash
         );
+    }
+
+    #[test]
+    fn a_many_star_pattern_from_sync_settings_neither_hangs_nor_overflows() {
+        // The pattern arrives in the synced `.frostflake/sync.json`; the
+        // recursive matcher ran exponentially (and overflowed the stack
+        // on long patterns) against a long non-matching component.
+        let settings = SyncSettings {
+            exclude: vec!["*a*a*a*a*a*a*a*a*b".into()],
+            ..SyncSettings::default()
+        };
+        let rules = SyncRules::new(settings);
+        // An unanchored pattern matches a whole path component.
+        let path = "a".repeat(200);
+        assert!(syncable(&path, &rules), "no trailing b: pattern misses");
+        let hit = format!("{}b", "a".repeat(200));
+        assert!(!syncable(&hit, &rules), "trailing b: excluded");
+        // A very long star run is answered iteratively too.
+        let settings = SyncSettings {
+            exclude: vec!["*".repeat(10_000)],
+            ..SyncSettings::default()
+        };
+        let rules = SyncRules::new(settings);
+        assert!(!syncable("anything.md", &rules));
     }
 
     #[test]

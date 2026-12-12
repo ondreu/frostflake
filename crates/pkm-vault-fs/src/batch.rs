@@ -986,13 +986,19 @@ impl Vault {
                         reason,
                     );
                     // ... and the pin entry, when the moved note was pinned.
-                    let pinned_base = pinned.as_ref().and_then(|(base, _)| base.parse().ok());
-                    let pinned_plan = pinned
-                        .as_ref()
-                        .map(|(_, text)| text.clone())
-                        .map(|text| (pinned_base.expect("journaled pinned base"), text));
-                    let mut pin_conflicts =
-                        self.resume_pinned(pinned_plan, (&request.batch_id, &item.item_id), reason);
+                    // A journaled base that no longer parses (damaged or
+                    // hand-edited state) is a pin conflict, never a panic.
+                    let mut pin_conflicts = match pinned {
+                        Some((base, text)) => match base.parse() {
+                            Ok(base) => self.resume_pinned(
+                                Some((base, text.clone())),
+                                (&request.batch_id, &item.item_id),
+                                reason,
+                            ),
+                            Err(_) => vec![pkm_core::pinned::PINNED_PATH.to_owned()],
+                        },
+                        None => Vec::new(),
+                    };
                     Some(match resumed {
                         Ok((revision, mut link_conflicts)) => {
                             link_conflicts.append(&mut pin_conflicts);
@@ -1019,13 +1025,17 @@ impl Vault {
                     && self.read_movable(&item.path).is_err() =>
                 {
                     // The pin entry goes with the interrupted delete.
-                    let pinned_base = pinned.as_ref().and_then(|(base, _)| base.parse().ok());
-                    let pinned_plan = pinned
-                        .as_ref()
-                        .map(|(_, text)| text.clone())
-                        .map(|text| (pinned_base.expect("journaled pinned base"), text));
-                    let pin_conflicts =
-                        self.resume_pinned(pinned_plan, (&request.batch_id, &item.item_id), reason);
+                    let pin_conflicts = match pinned {
+                        Some((base, text)) => match base.parse() {
+                            Ok(base) => self.resume_pinned(
+                                Some((base, text.clone())),
+                                (&request.batch_id, &item.item_id),
+                                reason,
+                            ),
+                            Err(_) => vec![pkm_core::pinned::PINNED_PATH.to_owned()],
+                        },
+                        None => Vec::new(),
+                    };
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
                         recovery_id: None,
@@ -2319,6 +2329,183 @@ mod tests {
             spills
         );
         assert!(!root.path().join("Research/Spills.md").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_replay_with_a_damaged_journaled_pinned_base_reports_a_conflict()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        for folder in ["Research", "Archive", "Daily", "Procedures"] {
+            fs::create_dir(root.path().join(folder))?;
+        }
+        let spills = "# Spills\n";
+        fs::write(root.path().join("Research/Spills.md"), spills)?;
+        fs::write(root.path().join("Daily/Today.md"), "Read [[Spills]].\n")?;
+        fs::write(
+            root.path().join("Procedures/Kit.md"),
+            "Use [it](../Research/Spills.md).\n",
+        )?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let mut request = BatchRequest {
+            now: None,
+            time_zone: None,
+            batch_id: "interrupted-pinned-move".into(),
+            reason: None,
+            items: vec![BatchItem {
+                item_id: "move".into(),
+                path: "Research/Spills.md".into(),
+                operation: BatchOperation::Move {
+                    expected_revision: Note::from_source(spills.into()).revision().to_string(),
+                    new_path: "Archive/Spill kit.md".into(),
+                    link_updates: Vec::new(),
+                },
+            }],
+        };
+        let Ok(Prepared::Move(planned)) = vault.prepare(&request.items[0]) else {
+            panic!("the move prepares");
+        };
+        let BatchOperation::Move { link_updates, .. } = &mut request.items[0].operation else {
+            unreachable!();
+        };
+        link_updates.clone_from(&planned.updates);
+        assert!(
+            !planned.updates.is_empty(),
+            "a linking note plans an update"
+        );
+        // The process stopped after the rename; the journaled pin base is
+        // damaged (not a revision), as a hand-edited state file could be.
+        let store = vault.batch_store.as_ref().unwrap();
+        let name = format!(
+            "{}-{}.json",
+            store.namespace,
+            Note::from_source(request.batch_id.clone()).revision()
+        );
+        store.save(
+            &name,
+            &Journal {
+                now: None,
+                input_fingerprint: None,
+                request_hash: Note::from_source(serde_json::to_string(&request)?)
+                    .revision()
+                    .to_string(),
+                entries: vec![Some(Entry::Pending {
+                    after_revision: planned.note.revision().to_string(),
+                    recovery_id: None,
+                    link_revisions: planned.link_revisions.clone(),
+                    tag_updates: Vec::new(),
+                    broken_links: Vec::new(),
+                    pinned: Some(("not-a-revision".into(), "{}\n".into())),
+                })],
+            },
+        )?;
+        fs::rename(
+            root.path().join("Research/Spills.md"),
+            root.path().join("Archive/Spill kit.md"),
+        )?;
+        drop(vault);
+
+        let reopened = Vault::open_with_batch_state(root.path(), state.path())?;
+        let replay = serde_json::to_value(reopened.apply_batch(request)?)?;
+        assert_eq!(replay["items"][0]["status"], "applied", "{replay}");
+        assert_eq!(
+            replay["items"][0]["link_conflicts"],
+            serde_json::json!([".frostflake/pinned.json"]),
+            "{replay}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_replay_with_forged_link_ranges_reports_conflicts_instead_of_panicking()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        for folder in ["Research", "Archive", "Daily", "Procedures"] {
+            fs::create_dir(root.path().join(folder))?;
+        }
+        let spills = "# Spills\n";
+        let daily = "Read [[Spills]].\n";
+        fs::write(root.path().join("Research/Spills.md"), spills)?;
+        fs::write(root.path().join("Daily/Today.md"), daily)?;
+        fs::write(
+            root.path().join("Procedures/Kit.md"),
+            "Use [it](../Research/Spills.md).\n",
+        )?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let mut request = BatchRequest {
+            now: None,
+            time_zone: None,
+            batch_id: "interrupted-forged-move".into(),
+            reason: None,
+            items: vec![BatchItem {
+                item_id: "move".into(),
+                path: "Research/Spills.md".into(),
+                operation: BatchOperation::Move {
+                    expected_revision: Note::from_source(spills.into()).revision().to_string(),
+                    new_path: "Archive/Spill kit.md".into(),
+                    link_updates: Vec::new(),
+                },
+            }],
+        };
+        let Ok(Prepared::Move(planned)) = vault.prepare(&request.items[0]) else {
+            panic!("the move prepares");
+        };
+        let BatchOperation::Move { link_updates, .. } = &mut request.items[0].operation else {
+            unreachable!();
+        };
+        link_updates.clone_from(&planned.updates);
+        assert_eq!(link_updates.len(), 2);
+        // Forge every range past the end of its note (as a resent request
+        // matched to a crafted journal could carry), keeping the expected
+        // revisions so the resume reaches the range check.
+        for update in link_updates.iter_mut() {
+            update.start_byte = 10_000;
+            update.end_byte = 10_001;
+        }
+        let store = vault.batch_store.as_ref().unwrap();
+        let name = format!(
+            "{}-{}.json",
+            store.namespace,
+            Note::from_source(request.batch_id.clone()).revision()
+        );
+        store.save(
+            &name,
+            &Journal {
+                now: None,
+                input_fingerprint: None,
+                request_hash: Note::from_source(serde_json::to_string(&request)?)
+                    .revision()
+                    .to_string(),
+                entries: vec![Some(Entry::Pending {
+                    after_revision: planned.note.revision().to_string(),
+                    recovery_id: None,
+                    link_revisions: planned.link_revisions.clone(),
+                    tag_updates: Vec::new(),
+                    broken_links: Vec::new(),
+                    pinned: None,
+                })],
+            },
+        )?;
+        fs::rename(
+            root.path().join("Research/Spills.md"),
+            root.path().join("Archive/Spill kit.md"),
+        )?;
+        drop(vault);
+
+        let reopened = Vault::open_with_batch_state(root.path(), state.path())?;
+        let replay = serde_json::to_value(reopened.apply_batch(request)?)?;
+        assert_eq!(replay["items"][0]["status"], "applied", "{replay}");
+        assert_eq!(
+            replay["items"][0]["link_conflicts"],
+            serde_json::json!(["Daily/Today.md", "Procedures/Kit.md"]),
+            "{replay}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("Daily/Today.md"))?,
+            daily
+        );
         Ok(())
     }
 

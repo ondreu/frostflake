@@ -341,12 +341,25 @@ pub fn remove_comment(source: &str, comment: &Comment) -> Result<CommentEdit, Co
     if source.get(comment.range.clone()).is_none() {
         return Err(CommentError::InvalidRange);
     }
+    // The comment comes from host JSON (web/desktop), so its marker and
+    // anchor are untrusted offsets too: validate them before slicing.
+    if let Some(marker) = &comment.marker
+        && source.get(marker.clone()).is_none()
+    {
+        return Err(CommentError::InvalidRange);
+    }
     let start = comment
         .marker
         .as_ref()
         .map_or(comment.range.start, |marker| marker.start);
+    if start > comment.range.end {
+        return Err(CommentError::InvalidRange);
+    }
     let kept = match (&comment.marker, &comment.anchor) {
-        (Some(_), Some(anchor)) => source[anchor.clone()].to_owned(),
+        (Some(_), Some(anchor)) => source
+            .get(anchor.clone())
+            .ok_or(CommentError::InvalidRange)?
+            .to_owned(),
         _ => String::new(),
     };
     Ok(CommentEdit {

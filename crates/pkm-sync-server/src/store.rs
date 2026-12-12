@@ -827,9 +827,9 @@ impl Store {
             "SELECT seq, sender, body FROM pairing_messages
              WHERE slot = ?1 AND sender = ?2 AND seq > ?3 ORDER BY seq",
         )?;
-        let rows = statement.query_map(params![slot, other, after as i64], |row| {
+        let rows = statement.query_map(params![slot, other, to_sql(after)], |row| {
             Ok(PairingFrame {
-                seq: row.get::<_, i64>(0)? as u64,
+                seq: from_sql(row.get::<_, i64>(0)?),
                 sender: row.get(1)?,
                 body: row.get(2)?,
             })
@@ -2088,12 +2088,19 @@ fn digest(token: &str) -> String {
         .collect()
 }
 
+/// A client-supplied sequence (`?after=`, a checkpoint's `at_seq`) can
+/// exceed `i64::MAX`; saturating keeps the comparison honest (nothing is
+/// stored past the largest sequence) instead of panicking the handler.
+/// Stored sequences are written through this too and are counted up from
+/// zero, so saturation there only bites after 2^63 versions.
 fn to_sql(value: u64) -> i64 {
-    i64::try_from(value).expect("sequences fit in i64")
+    i64::try_from(value).unwrap_or(i64::MAX)
 }
 
+/// Stored sequences are never negative; a damaged row reads as sequence
+/// zero rather than panicking the read path.
 fn from_sql(value: i64) -> u64 {
-    u64::try_from(value).expect("sequences are not negative")
+    u64::try_from(value).unwrap_or(0)
 }
 
 /// The stored form of a version: its canonical JSON.
