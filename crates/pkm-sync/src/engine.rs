@@ -1160,26 +1160,102 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // target path (a remote rename onto a claimed path,
                     // SSS-08): renaming or writing onto it would fail in
                     // the vault and wedge every later round on the same
-                    // version. Move the occupant aside under a free
-                    // sibling name first (as the unknown-file branch does
-                    // for untracked occupants); `settle` after this page
-                    // then computes the deterministic placement from
-                    // state, and the scan pushes whichever renames remain.
-                    let target_claimed = metadata.path != at
+                    // version. Resolve the collision here, with the same
+                    // deterministic rule `settle` uses: when this file
+                    // loses, its (merged) bytes land at the sibling name
+                    // and the state records that path; when the occupant
+                    // loses, its replica file moves aside to the sibling
+                    // first and the version applies normally below. A pure
+                    // rename-versus-rename (device-name rule) keeps its
+                    // own branch and is not pre-empted here.
+                    let pure_rename_race = in_flight.is_some()
+                        && metadata.path != at
+                        && metadata.revision == file.revision;
+                    let target_claimed = !pure_rename_race
+                        && metadata.path != at
                         && state.files.iter().any(|(other_id, other)| {
                             *other_id != version.file_id
                                 && !other.deleted
                                 && path_key(&other.path) == path_key(&metadata.path)
                         });
-                    if target_claimed
-                        && !blocked
-                        && let Some((occupant, occupant_rev)) =
-                            local.occupant(&path_key(&metadata.path))
-                        && occupant != at
-                    {
-                        let aside = free_numbered(&occupant, &local.taken());
-                        self.replica.rename(&occupant, &aside, &occupant_rev).await?;
-                        local.renamed(&occupant, &aside);
+                    let mut handled_collision = false;
+                    if target_claimed && !blocked {
+                        let placed: Vec<Placed> = state
+                            .files
+                            .iter()
+                            .filter(|(_, f)| !f.deleted)
+                            .map(|(id, f)| Placed {
+                                file: *id,
+                                path: if *id == version.file_id {
+                                    metadata.path.clone()
+                                } else {
+                                    f.path.clone()
+                                },
+                                created: f.created,
+                            })
+                            .collect();
+                        let moves = resolve_collisions(&placed);
+                        if let Some(sibling) = moves.get(&version.file_id).cloned() {
+                            // This file loses the path: land its bytes at
+                            // the sibling and record that path. The tail
+                            // below still saves the incoming base.
+                            if edited && current.is_some() {
+                                self.merge_into(
+                                    state,
+                                    version.file_id,
+                                    &file,
+                                    &at,
+                                    current.as_ref().expect("edited implies present"),
+                                    &theirs,
+                                    report,
+                                    local,
+                                )
+                                .await?;
+                            } else if current.is_none() {
+                                self.write_new(
+                                    state,
+                                    version.file_id,
+                                    &at,
+                                    &theirs,
+                                    local,
+                                    report,
+                                )
+                                .await?;
+                            } else if current.as_ref() != Some(&metadata.revision) {
+                                let cur = current.clone().expect("present");
+                                self.replica.write(&at, &theirs, Some(&cur)).await?;
+                                local.wrote(&at, &theirs);
+                            }
+                            if let Some(rev) = local.get(&at).cloned() {
+                                self.replica.rename(&at, &sibling, &rev).await?;
+                                local.renamed(&at, &sibling);
+                            }
+                            if let Some(record) = state.conflicts.get_mut(&version.file_id)
+                                && record.path == at
+                            {
+                                record.path = sibling.clone();
+                            }
+                            state_path_override = Some(sibling);
+                            handled_collision = true;
+                        } else if let Some((occupant_id, _)) =
+                            state.files.iter().find(|(other_id, other)| {
+                                **other_id != version.file_id
+                                    && !other.deleted
+                                    && path_key(&other.path)
+                                        == path_key(&metadata.path)
+                            })
+                            && let Some(sibling) = moves.get(occupant_id).cloned()
+                            && let Some((occupant, occupant_rev)) =
+                                local.occupant(&path_key(&metadata.path))
+                            && occupant != at
+                        {
+                            // The occupant loses: move its replica file to
+                            // its sibling; settle/scan push its rename.
+                            self.replica
+                                .rename(&occupant, &sibling, &occupant_rev)
+                                .await?;
+                            local.renamed(&occupant, &sibling);
+                        }
                     }
                     if blocked {
                         // Pend at the path the large file actually holds:
@@ -1196,6 +1272,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         };
                         self.pend_oversized(state, version.file_id, held, &theirs, report)
                             .await?;
+                    } else if handled_collision {
+                        // Bytes already landed at the sibling above; the
+                        // state tail records that path.
                     } else if in_flight.is_some() && metadata.path == file.path {
                         // Rename (ours, unpushed) versus an incoming edit at
                         // the old path: the edit lands at our new name. The
@@ -1335,8 +1414,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         }
                     }
                 }
-                // Record the winning path for the state tail below.
-                state_path_override = Some(final_path);
+                // Record the winning path for the state tail below. A
+                // collision handled above already recorded the sibling.
+                if state_path_override.is_none() {
+                    state_path_override = Some(final_path);
+                }
             }
         }
         if !deleted {
