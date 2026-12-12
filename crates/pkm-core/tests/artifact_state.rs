@@ -1,6 +1,7 @@
 use pkm_core::{
     EditError, Note,
     artifact_state::{MAX_RECORD_BYTES, MAX_STATE_BYTES, Record, RecordData, Section, StateError},
+    merge::{Merge, merge3},
 };
 use serde_json::json;
 
@@ -140,4 +141,66 @@ fn ambiguous_sections_are_refused() {
             Err(StateError::InvalidSection)
         ));
     }
+}
+
+#[test]
+fn concurrent_html_state_appends_union_deterministically_and_keep_surrounding_bytes() {
+    let base = format!("<!doctype html>\n{OPEN}\n</script>\n<footer>keep</footer>");
+    let ours = base.replace(
+        "</script>",
+        "{\"id\":\"b\",\"ts\":\"2026-02\",\"d\":\"b\",\"v\":2}\n</script>",
+    );
+    let theirs = base.replace(
+        "</script>",
+        "{\"id\":\"a\",\"ts\":\"2026-01\",\"d\":\"a\",\"v\":1}\n</script>",
+    );
+    let (Merge::Clean(result), Merge::Clean(reverse)) =
+        (merge3(&base, &ours, &theirs), merge3(&base, &theirs, &ours))
+    else {
+        panic!("appends should merge")
+    };
+    assert_eq!(result, reverse);
+    assert!(result.ends_with("</script>\n<footer>keep</footer>"));
+    let section = Section::parse(&result).unwrap().unwrap();
+    let ids: Vec<_> = section.records().into_iter().map(|r| r.id).collect();
+    assert_eq!(ids, ["a", "b"]);
+}
+
+#[test]
+fn inline_artifact_state_appends_merge_but_replacements_conflict() {
+    let base = format!(
+        "Before\n```artifact html\n<div>unchanged</div>\n{OPEN}\n{{\"id\":\"old\",\"ts\":\"2025-01\",\"d\":\"d\",\"v\":0}}\n</script>\n```\nAfter\n"
+    );
+    let ours = base.replace(
+        "</script>",
+        "{\"id\":\"a\",\"ts\":\"2026-01\",\"d\":\"d\",\"v\":1}\n</script>",
+    );
+    let theirs = base.replace(
+        "</script>",
+        "{\"id\":\"b\",\"ts\":\"2026-02\",\"d\":\"d\",\"v\":2}\n</script>",
+    );
+    assert!(matches!(merge3(&base, &ours, &theirs), Merge::Clean(_)));
+    let replacement = base.replace(
+        "{\"id\":\"old\",\"ts\":\"2025-01\",\"d\":\"d\",\"v\":0}",
+        "{\"id\":\"x\",\"ts\":\"2026-03\",\"d\":\"d\",\"v\":3}",
+    );
+    let concurrent = base.replace(
+        "{\"id\":\"old\",\"ts\":\"2025-01\",\"d\":\"d\",\"v\":0}",
+        "{\"id\":\"y\",\"ts\":\"2026-04\",\"d\":\"d\",\"v\":4}",
+    );
+    assert_eq!(merge3(&base, &replacement, &concurrent), Merge::Conflict);
+}
+
+#[test]
+fn concurrent_appends_can_merge_in_a_note_with_multiple_artifacts() {
+    use pkm_core::merge::{Merge, merge3};
+    let artifact = |body: &str| format!("```artifact html\n{OPEN}\n{body}</script>\n```\n");
+    let left = "{\"id\":\"left\",\"ts\":\"2026-12-12T08:00:00Z\",\"d\":\"a\",\"v\":true}\n";
+    let right = "{\"id\":\"right\",\"ts\":\"2026-12-12T08:00:01Z\",\"d\":\"b\",\"v\":false}\n";
+    let note =
+        |first: &str, second: &str| format!("# Note\n\n{}\n{}", artifact(first), artifact(second));
+    assert_eq!(
+        merge3(&note("", ""), &note(left, ""), &note(right, right)),
+        Merge::Clean(note(&format!("{left}{right}"), right)),
+    );
 }

@@ -128,6 +128,18 @@ try {
     edges: [],
   }, null, 2)}\n`);
 
+  await writeFile(join(vault, "Artifact runtime.md"), [
+    '```artifact html title="Native artifact fixture"',
+    '<p id="probe">Pending</p>',
+    '<script>',
+    'const denied = [typeof parent, typeof top, typeof location, typeof localStorage,',
+    '  typeof indexedDB, typeof fetch, typeof open, typeof __TAURI_INTERNALS__, typeof __TAURI__, typeof ipc];',
+    'document.getElementById("probe").textContent = denied.every(value => value === "undefined")',
+    '  ? "Guest globals isolated" : "Guest globals exposed";',
+    '</script>',
+    '```', "",
+  ].join("\n"));
+
   const wrapper = join(workspace, "pkm-desktop-embeds");
   await writeFile(wrapper, `#!/bin/sh\nexec '${desktopBinary}' '${vault}'\n`);
   await chmod(wrapper, 0o755);
@@ -212,6 +224,19 @@ try {
     assert.ok(refused, `IPC probe must be refused: ${JSON.stringify(result)}`);
   }
   await window.call("POST", "/frame", { id: null });
+
+  await window.open("Artifact runtime.md");
+  assert.ok(await window.until(`
+    return document.querySelector('.artifact-runner[aria-label="Native artifact fixture"] button') !== null;
+  `));
+  assert.equal(await window.run(`
+    return document.querySelector('.artifact-runner[aria-label="Native artifact fixture"] .artefact-frame') !== null;
+  `), false, "native artifact waits for Run");
+  await window.click(await window.css('.artifact-runner[aria-label="Native artifact fixture"] button'));
+  await window.until(`
+    return document.querySelector('.artifact-runner[aria-label="Native artifact fixture"] .artefact-frame')
+      ?.textContent.includes('Guest globals isolated');
+  `);
 
   // 3. The canvas link card shows an inert frame of the linked page.
   await window.open("Board.canvas");

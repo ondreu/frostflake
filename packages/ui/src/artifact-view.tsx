@@ -1,0 +1,276 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
+import { ArtifactRunner } from "./artifact-runner";
+import { createArtifactBridge } from "./artifact-bridge";
+import { artifactNetworkUrl, fetchArtifactText } from "./artifact-network";
+import {
+  grantArtifactPermission, hasArtifactPermission, subscribeArtifactPermissions,
+  type ArtifactCapability,
+} from "./artifact-permissions";
+import type { ArtifactFence } from "./fence-info";
+import { useSettings } from "./settings";
+import { FullScreen } from "./fullscreen";
+import { errorMessage, type Json, type NoteHost } from "./host";
+import { t } from "./i18n";
+
+export const ArtifactRuntimeContext = createContext<{
+  vaultKey?: string;
+  recent?: readonly string[];
+  refresh?: number;
+}>({});
+
+type ArtifactRequest = { method: string; args: unknown[]; gesture: boolean };
+const MAX_RECORD_INPUT = 16 * 1024;
+const MAX_RECORDS = 1000;
+
+function fault(code: string) {
+  return { kind: "failed" as const, code };
+}
+
+function valueRecord(device: string, value: unknown): ArtifactRecord {
+  const id = crypto.randomUUID();
+  let record: ArtifactRecord;
+  if (value && typeof value === "object" && Object.keys(value).length === 1
+    && "del" in value && typeof value.del === "string" && value.del) {
+    record = { id, del: value.del };
+  } else {
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) throw fault("invalid_record");
+    record = { id, ts: new Date().toISOString(), d: device, v: JSON.parse(serialized) as Json };
+  }
+  if (new TextEncoder().encode(JSON.stringify(record).replaceAll("<", "\\u003c")).length > MAX_RECORD_INPUT) {
+    throw fault("invalid_record");
+  }
+  return record;
+}
+
+function deviceId() {
+  const key = "frostflake.artifact-device";
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved) return saved;
+    const id = crypto.randomUUID();
+    localStorage.setItem(key, id);
+    return id;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+function writeAllowed(artifactId: string, title: string, capability: ArtifactCapability, summary?: string) {
+  const text = summary
+    ? t("artifact.permissionAction", "{artifact} requests the following permission.\n{summary}", { artifact: title || artifactId, summary })
+    : t("artifact.permissionGrant", "Allow {artifact} to use {capability}?", { artifact: title || artifactId, capability });
+  return window.confirm(text);
+}
+
+export function ArtifactView({ host, path, selection, fence, fallbackSource = "" }: {
+  host: NoteHost;
+  path: string;
+  selection: ArtifactSelection;
+  fence?: ArtifactFence;
+  fallbackSource?: string;
+}) {
+  const { vaultKey, recent, refresh } = useContext(ArtifactRuntimeContext);
+  const { settings } = useSettings();
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const title = fence?.title || t("artifact.html", "HTML artifact");
+  const at = selection.kind === "inline" ? selection.fenceStartByte : null;
+  const target = useMemo<ArtifactSelection>(() => at === null ? { kind: "file" } : { kind: "inline", fenceStartByte: at }, [at]);
+  const [snapshot, setSnapshot] = useState<ArtifactSnapshot | null>(null);
+  const current = useRef<ArtifactSnapshot | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [full, setFull] = useState(false);
+  const [permissionVersion, setPermissionVersion] = useState(0);
+  const [undo, setUndo] = useState<(() => Promise<unknown>) | null>(null);
+  const recentRef = useRef(recent);
+  recentRef.current = recent;
+  const hash = snapshot?.trustRevision;
+  // Inline fences lack persistent IDs. Including their cleaned content guards
+  // against reusing another fence's grant when a note is reorganized.
+  const instance = at === null ? path : `${path}#artifact:${at}:${hash ?? ""}:${fence?.profile ?? "plain"}`;
+  const device = useRef<string | null>(null);
+  const sessionState = useRef<{ hash: string; revision: string; records: ArtifactRecord[] } | null>(null);
+
+  useEffect(() => subscribeArtifactPermissions(() => setPermissionVersion((v) => v + 1)), []);
+  useEffect(() => {
+    let live = true;
+    if (!host.readArtifact) return;
+    host.readArtifact(path, target).then((next) => {
+      if (!live) return;
+      current.current = next;
+      setSnapshot(next);
+      setMessage(null);
+    }, (error) => {
+      if (!live) return;
+      current.current = null;
+      setSnapshot(null);
+      setMessage(errorMessage(error) ?? t("artifact.readFailed", "The artifact could not be read."));
+    });
+    return () => { live = false; };
+  }, [host, path, target, fallbackSource, refresh]);
+
+  const bridge = useMemo(() => createArtifactBridge({
+    host,
+    artifactId: instance,
+    contentHash: hash ?? "",
+    vaultKey: vaultKey ?? "",
+    canWrite: () => true,
+    hasPermission: (capability) => Boolean(vaultKey && hash && hasArtifactPermission(vaultKey, instance, capability, hash)),
+    approveAction: async (capability, summary) => {
+      if (!vaultKey || !hash || !hasArtifactPermission(vaultKey, instance, "run", hash)
+        || !writeAllowed(instance, title, capability, summary)) return false;
+      grantArtifactPermission(vaultKey, instance, capability, hash);
+      return hasArtifactPermission(vaultKey, instance, capability, hash);
+    },
+    recentNotes: async () => (recentRef.current ?? [])
+      .filter((entry) => /\.md$/i.test(entry) && !entry.split("/").some((part) => part.startsWith(".")))
+      .map((entry) => ({ path: entry, title: entry.split("/").pop()?.replace(/\.md$/i, "") ?? entry })),
+    dailySettings: () => {
+      const currentSettings = settingsRef.current;
+      return {
+        folder: currentSettings.dailyFolder, format: currentSettings.dailyFormat,
+        template: currentSettings.dailyTemplate || null, carryOver: currentSettings.dailyCarryOver,
+      };
+    },
+    onUndoAvailable: (action) => setUndo(() => action),
+  }), [host, vaultKey, hash, instance, title]);
+
+  useEffect(() => { bridge.clearTokens(); }, [bridge, permissionVersion]);
+
+  function permitted(capability: ArtifactCapability) {
+    return !!(vaultKey && hash && hasArtifactPermission(vaultKey, instance, capability, hash));
+  }
+
+  async function onRequest(request: ArtifactRequest) {
+    if (!permitted("run") || !hash) throw fault("permission_denied");
+    if (request.method === "network.get" && request.args.length === 1) {
+      const url = artifactNetworkUrl(request.args[0], window.location.href);
+      if (!url || (!permitted(`network:${url.host}`) && (!request.gesture || !await allowNetwork([url.host])))) {
+        throw fault("permission_denied");
+      }
+      return fetchArtifactText(url, () => permitted("run") && permitted(`network:${url.host}`));
+    }
+    if (!request.method.startsWith("state.")) {
+      const [type, name, extra] = request.method.split(".");
+      if ((type !== "query" && type !== "action") || !name || extra || request.args.length > 1) throw fault("invalid_request");
+      const reply = await bridge.dispatch({ type, name, args: request.args[0] }, { trustedGesture: request.gesture });
+      if (!reply.ok) throw fault(reply.error);
+      return reply.data;
+    }
+    const before = current.current;
+    if (!before?.stateRevision || before.trustRevision !== hash || !host.readArtifact) throw fault("state_unavailable");
+    if (request.method === "state.get" && !request.args.length) {
+      const latest = await host.readArtifact(path, target);
+      current.current = latest;
+      setSnapshot(latest);
+      if (latest.trustRevision !== hash) throw fault("artifact_changed");
+      if (sessionState.current?.hash === hash && !(await host.capabilities()).write) {
+        const { records, revision } = sessionState.current;
+        return { records, revision, sessionOnly: true };
+      }
+      return { records: latest.records, revision: latest.stateRevision };
+    }
+    if (!request.gesture || !host.writeArtifactState) throw fault("permission_denied");
+    device.current ??= deviceId();
+    let edit: ArtifactStateEdit;
+    if (request.method === "state.append" && request.args.length === 1) {
+      edit = { kind: "append", record: valueRecord(device.current, request.args[0]) };
+    } else if (request.method === "state.replace" && request.args.length === 2
+      && Array.isArray(request.args[0]) && request.args[0].length <= MAX_RECORDS && typeof request.args[1] === "string") {
+      const local = sessionState.current;
+      const previous = new Map((local?.hash === hash ? local.records : before.records).map((record) => [record.id, record]));
+      edit = {
+        kind: "replace", expectedStateRevision: request.args[1],
+        records: request.args[0].map((record: unknown) => {
+          if (record && typeof record === "object" && "id" in record && typeof record.id === "string" && "v" in record) {
+            const known = previous.get(record.id);
+            if (known && "v" in known) {
+              const replacement = valueRecord(device.current!, record.v);
+              if ("v" in replacement) return { ...known, v: replacement.v };
+            }
+          }
+          return valueRecord(device.current!, record);
+        }),
+      };
+    } else {
+      throw fault("invalid_request");
+    }
+    if (!(await host.capabilities()).write) {
+      const local = sessionState.current?.hash === hash ? sessionState.current : null;
+      const revision = local?.revision ?? before.stateRevision;
+      const records = local?.records ?? before.records;
+      if (edit.kind === "replace" && edit.expectedStateRevision !== revision) {
+        throw { ...fault("state_conflict"), records, revision };
+      }
+      const appended = edit.kind === "append" ? [...records, edit.record] : edit.records;
+      if (new TextEncoder().encode(JSON.stringify(appended)).length > 256 * 1024) throw fault("state_full");
+      const deleted = new Set(appended.flatMap((item) => "del" in item ? [item.del] : []));
+      const saved = appended.filter((item) => !("del" in item) && !deleted.has(item.id));
+      const next = { hash, revision: crypto.randomUUID(), records: saved };
+      sessionState.current = next;
+      return edit.kind === "append"
+        ? { ...edit.record, revision: next.revision, sessionOnly: true }
+        : { records: next.records, revision: next.revision, sessionOnly: true };
+    }
+    try {
+      const next = await host.writeArtifactState(path, target, before.fileRevision, edit);
+      current.current = next;
+      setSnapshot(next);
+      return edit.kind === "append"
+        ? { ...edit.record, revision: next.stateRevision }
+        : { records: next.records, revision: next.stateRevision };
+    } catch (error) {
+      const failure = error as { kind?: string; code?: string };
+      if (failure.kind !== "conflict" && failure.code !== "state_conflict") throw error;
+      const latest = await host.readArtifact(path, target);
+      current.current = latest;
+      setSnapshot(latest);
+      throw { ...fault("state_conflict"), records: latest.records, revision: latest.stateRevision };
+    }
+  }
+
+  async function allowNetwork(hosts: string[]) {
+    if (!vaultKey || !hash || !permitted("run")) return false;
+    const capabilities = hosts.map((name): ArtifactCapability => `network:${name}`);
+    const missing = capabilities.filter((capability) => !permitted(capability));
+    if (missing.length && !writeAllowed(instance, title, missing[0], t("artifact.networkHosts", "Connect to {hosts}?", { hosts: hosts.join(", ") }))) return false;
+    for (const capability of missing) grantArtifactPermission(vaultKey, instance, capability, hash);
+    return capabilities.every(permitted);
+  }
+
+  const remembered = permitted("run");
+  const runner = !snapshot && host.readArtifact
+    ? <p role="status">{message ?? t("artifact.loading", "Loading artifact…")}</p>
+    : <ArtifactRunner
+    key={`${instance}:${hash ?? ""}:${remembered}`}
+    source={snapshot?.source ?? fallbackSource}
+    profile={fence?.profile}
+    byteLen={snapshot?.byteLen}
+    height={full ? undefined : fence?.height ?? 360}
+    stateVersion={snapshot?.stateRevision}
+    title={title}
+    className={full ? "artefact-full-frame" : "artefact-frame"}
+    autoRun={remembered}
+    onRun={() => {
+      if (!vaultKey) return Boolean(snapshot);
+      if (!hash) return false;
+      grantArtifactPermission(vaultKey, instance, "run", hash);
+      return permitted("run");
+    }}
+    onRequest={onRequest}
+  />;
+  return <figure className="u-code artefact" data-artifact={instance}>
+    <figcaption>{title}</figcaption>
+    <div className="artefact-tools">
+      <button type="button" className="secondary" onClick={() => setFull(true)}>{t("artifact.fullScreen", "Full screen")}</button>
+      {undo && <button type="button" className="secondary" onClick={() => {
+        setUndo(null);
+        void undo().catch((error) => setMessage(errorMessage(error)));
+      }}>{t("artifact.undo", "Undo artifact action")}</button>}
+    </div>
+    {message && snapshot && <p role="status">{message}</p>}
+    {full ? <FullScreen title={title} onClose={() => setFull(false)}>{runner}</FullScreen> : runner}
+  </figure>;
+}

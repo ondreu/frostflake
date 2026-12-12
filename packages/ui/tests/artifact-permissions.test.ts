@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  grantArtifactPermission, hasArtifactPermission, isArtifactAskAgainOnChange,
+  listArtifactPermissions, revokeArtifactPermission, setArtifactAskAgainOnChange,
+  subscribeArtifactPermissions,
+} from "../src/artifact-permissions.ts";
+
+test("artifact grants are scoped by vault and instance, hash-aware, and revocable", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const vault = `permission-test-${Date.now()}`;
+    const otherVault = `${vault}-other`;
+    const capability = "vault:query:tasks" as const;
+    const hashA = "a".repeat(64);
+    const hashB = "b".repeat(64);
+    assert.equal(isArtifactAskAgainOnChange(vault), false);
+    assert.equal(grantArtifactPermission(vault, "Notes/a.md#artifact:a", capability, hashA), true);
+    assert.equal(grantArtifactPermission(vault, "Notes/a.md#artifact:b", capability, "hash"), false);
+    assert.equal(hasArtifactPermission(vault, "Notes/a.md#artifact:a", capability, hashB), true);
+    assert.equal(hasArtifactPermission(vault, "Notes/a.md#artifact:b", capability, hashA), false);
+    assert.equal(hasArtifactPermission(otherVault, "Notes/a.md#artifact:a", capability, hashA), false);
+
+    const notifications: number[] = [];
+    const unsubscribe = subscribeArtifactPermissions(() => notifications.push(1));
+    assert.equal(setArtifactAskAgainOnChange(vault, true), true);
+    assert.equal(isArtifactAskAgainOnChange(vault), true);
+    assert.equal(hasArtifactPermission(vault, "Notes/a.md#artifact:a", capability, hashA), true);
+    assert.equal(hasArtifactPermission(vault, "Notes/a.md#artifact:a", capability, hashB), false);
+    assert.deepEqual(notifications, [1]);
+    assert.equal(revokeArtifactPermission(vault, "Notes/a.md#artifact:a", capability), true);
+    assert.equal(hasArtifactPermission(vault, "Notes/a.md#artifact:a", capability, hashA), false);
+    assert.equal(listArtifactPermissions(vault).length, 0);
+    unsubscribe();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete (globalThis as { localStorage?: Storage }).localStorage;
+  }
+});
+
+test("network grants accept only a single exact host", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const vault = `network-test-${Date.now()}`;
+    const hash = "c".repeat(64);
+    assert.equal(grantArtifactPermission(vault, "home:card-1", "network:api.example.test", hash), true);
+    assert.equal(grantArtifactPermission(vault, "home:card-1", "network:*.example.test" as never, hash), false);
+    assert.equal(grantArtifactPermission(vault, "home:card-1", "network:https://api.example.test" as never, hash), false);
+    assert.equal(listArtifactPermissions(vault).length, 1);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete (globalThis as { localStorage?: Storage }).localStorage;
+  }
+});

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import { ArtefactFrame } from "./artefact-view";
+import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
 import { FullScreen } from "./fullscreen";
 import { MarkdownGrid } from "./markdown-grid";
@@ -11,7 +12,7 @@ import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./a
 import type { FileKind, NoteHost, PropertyEdit, TableEdit, Unit } from "./host";
 import type { TableOp } from "./edit-map";
 import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
-import { fenceKind } from "./fence-info";
+import { artifactFence, fenceKind } from "./fence-info";
 import { sanitizeHtmlBlock } from "./sanitized-html";
 import { highlightedParts, highlightTokens, type HighlightToken } from "./highlight";
 import { MathSpan } from "./math";
@@ -276,7 +277,7 @@ export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; c
 
 type FoundEmbed =
   | { path: string; mime: string }
-  | { path: string; kind: "note" | "base"; heading?: string; block?: string }
+  | { path: string; kind: "note" | "base" | "artifact"; heading?: string; block?: string }
   | "missing" | "other" | null;
 
 /** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
@@ -297,6 +298,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     setFound(null);
     host.resolveLink(from, target).then(async (link) => {
       if (!live) return;
+      if (link && /\.html$/i.test(link.path)) return setFound({ path: link.path, kind: "artifact" });
       if (link && isDrawingPath(link.path)) return setFound({ path: link.path, mime: DRAWING });
       if (!link && /\.excalidraw$/i.test(target)) {
         // Obsidian links `![[Name.excalidraw]]` to `Name.excalidraw.md`.
@@ -305,6 +307,15 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
         return;
       }
       if (!link) {
+        if (/\.html$/i.test(target) && host.readArtifact) {
+          const folder = from.split("/").slice(0, -1).join("/");
+          for (const candidate of [...new Set([folder ? `${folder}/${target}` : target, target])]) {
+            if (await host.readArtifact(candidate, { kind: "file" }).then(() => true, () => false)) {
+              if (live) setFound({ path: candidate, kind: "artifact" });
+              return;
+            }
+          }
+        }
         // A bare `.base` name does not get an implicit `.md` from the link
         // resolver; look for the base in the note's folder as Obsidian does.
         if (/\.base$/i.test(target)) {
@@ -350,6 +361,9 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     });
     return () => { live = false; };
   }, [host, from, target]);
+  if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
+    return <ArtifactView host={host} path={found.path} selection={{ kind: "file" }} />;
+  }
   if (found !== null && typeof found === "object" && "kind" in found
     && (found.kind === "note" || found.kind === "base")) {
     const ctx: PartsContext = {
@@ -663,7 +677,14 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       const code = lines.slice(1, closed ? -1 : undefined).join("\n");
       const kind = fenceKind(info);
       if (kind === "mermaid") return <MermaidDiagram code={code} id={String(unit.start)} />;
-      if (kind === "artifact") return <ArtefactFrame html={code} id={String(unit.start)} />;
+      if (kind === "artifact") {
+        const fence = artifactFence(info);
+        if (fence?.legacy && fence.type === "html") return <ArtefactFrame html={code} id={String(unit.start)} />;
+        if (fence?.type === "html") return <ArtifactView host={ctx.host} path={ctx.notePath}
+          selection={{ kind: "inline", fenceStartByte: unit.content_start }} fence={fence} fallbackSource={code} />;
+        if (fence?.type === "math") return <MathSpan tex={code} display />;
+        if (fence?.type === "svg") return <ArtefactFrame html={code} id={String(unit.start)} />;
+      }
       if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} refresh={ctx.taskRefresh}
         open={(task) => ctx.openPath(task.path, { byte: task.start_byte })} />;
       if (kind === "base") {

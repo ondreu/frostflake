@@ -368,7 +368,7 @@ async fn tag_tree(
     vault_task(move || vault.tag_tree(prefix.as_deref())).await
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct SearchCriteriaInput {
     folder: Option<String>,
@@ -759,7 +759,7 @@ async fn create_note(
                 request.template_path.as_deref(),
                 &now,
             )
-            .map(|receipt| serde_json::json!({"path": receipt.path}))
+            .map(|receipt| serde_json::json!({"path": receipt.path, "revision": receipt.revision}))
     })
     .await;
     if result.is_ok() {
@@ -2721,6 +2721,140 @@ fn read_note(session: tauri::State<'_, Session>, path: String) -> Result<Snapsho
     Ok(Snapshot::new(path, note))
 }
 
+#[derive(serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArtifactReadSnapshot {
+    #[serde(flatten)]
+    artifact: pkm_core::artifact::Snapshot,
+    file_revision: String,
+}
+
+fn validate_artifact_path(
+    path: &str,
+    selection: &pkm_core::artifact::Selection,
+) -> Result<(), CommandError> {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str());
+    let valid = match selection {
+        pkm_core::artifact::Selection::File => {
+            extension.is_some_and(|ext| ext.eq_ignore_ascii_case("html"))
+        }
+        pkm_core::artifact::Selection::Inline { .. } => {
+            extension.is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        }
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(CommandError::Failed {
+            code: "invalid_artifact_path",
+            message: "file artifacts require an .html path and inline artifacts require a .md path"
+                .into(),
+        })
+    }
+}
+
+#[tauri::command]
+fn plan_artifact_daily_append(
+    source: String,
+    line: String,
+) -> Result<pkm_core::transaction::Patch, CommandError> {
+    pkm_core::artifact::plan_daily_append(&source, &line).map_err(|error| CommandError::Failed {
+        code: "invalid_daily_line",
+        message: format!("{error:?}"),
+    })
+}
+
+#[tauri::command]
+fn artifact_state_read(
+    session: tauri::State<'_, Session>,
+    path: String,
+    selection: pkm_core::artifact::Selection,
+) -> Result<ArtifactReadSnapshot, CommandError> {
+    let session = session.current()?;
+    validate_artifact_path(&path, &selection)?;
+    let note = session.vault.read_note(&path)?;
+    let file_revision = note.revision().to_string();
+    let artifact = pkm_core::artifact::snapshot(note.source(), &selection).map_err(|error| {
+        CommandError::Failed {
+            code: "invalid_artifact",
+            message: format!("{error:?}"),
+        }
+    })?;
+    Ok(ArtifactReadSnapshot {
+        artifact,
+        file_revision,
+    })
+}
+
+/// Writes only the artifact data-section patch, under both the full-file
+/// revision and (for replacements) the state-section revision.
+#[tauri::command]
+async fn artifact_state_write(
+    session: tauri::State<'_, Session>,
+    path: String,
+    file_revision: String,
+    selection: pkm_core::artifact::Selection,
+    edit: pkm_core::artifact::StateEdit,
+) -> Result<ArtifactReadSnapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    validate_artifact_path(&path, &selection)?;
+    let revision = file_revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let current = vault.read_note(&path)?;
+        if current.revision() != revision {
+            return Err(VaultError::Edit(EditError::StaleRevision {
+                actual: current.revision(),
+            }));
+        }
+        let patch = match edit {
+            pkm_core::artifact::StateEdit::Append { record } => {
+                pkm_core::artifact::append_state(current.source(), &selection, &record)
+            }
+            pkm_core::artifact::StateEdit::Replace {
+                expected_state_revision,
+                records,
+            } => {
+                let expected = expected_state_revision
+                    .parse::<Revision>()
+                    .map_err(|_| pkm_core::artifact::ArtifactError::InvalidHtml);
+                expected.and_then(|expected| {
+                    pkm_core::artifact::replace_state(
+                        current.source(),
+                        &selection,
+                        expected,
+                        &records,
+                    )
+                })
+            }
+        }
+        .map_err(|error| match error {
+            pkm_core::artifact::ArtifactError::State(
+                pkm_core::artifact_state::StateError::StateConflict,
+            ) => VaultError::Artifact("state_conflict".into()),
+            error => VaultError::Artifact(format!("{error:?}")),
+        })?;
+        let receipt = vault.edit_note_patches(&path, revision, &[patch], None)?;
+        let artifact = pkm_core::artifact::snapshot(receipt.note.source(), &selection)
+            .map_err(|error| VaultError::Artifact(format!("{error:?}")))?;
+        Ok::<_, VaultError>(ArtifactReadSnapshot {
+            artifact,
+            file_revision: receipt.note.revision().to_string(),
+        })
+    })
+    .await;
+    session.wrote();
+    result
+}
+
 /// Writes the patches to the note at `revision`: every patch applies or
 /// none does, through the vault's revision-checked edit.
 fn edit_note_in_vault(
@@ -2984,6 +3118,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         prune_recovery,
         read_note,
         edit_note,
+        artifact_state_read,
+        artifact_state_write,
+        plan_artifact_daily_append,
         write_config,
         plan_transaction,
         plan_block,

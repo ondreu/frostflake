@@ -1,3 +1,4 @@
+pub mod artifact;
 pub mod artifact_state;
 pub mod attachments;
 pub mod blocks;

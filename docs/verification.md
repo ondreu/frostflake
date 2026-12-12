@@ -13,6 +13,17 @@ dated history, with the bugs each run found, is in `plan.md` under
 **Status**. Update the table below whenever a check is run on a new
 commit. Use synthetic vaults only.
 
+## Artifact runtime integration (December 12, 2026)
+
+| Check | Result |
+| --- | --- |
+| `cargo test --locked -p pkm-core` | Synthetic guards cover byte-preserving state patches, stale revisions, BOM and CRLF, and two-device append union in standalone HTML and inline fences. |
+| `cargo clippy --locked -p pkm-core -p pkm-mcp --all-targets -- -D warnings` | Core and MCP types and lints checked locally, including the MCP test cases. |
+| Web WASM and TypeScript | The web WASM build and desktop/web TypeScript checks passed locally. |
+| `node --experimental-strip-types --test packages/ui/tests/artifact-*.test.ts` | 13 focused tests passed for grants, bridge bounds, undo, network authorization, profile integrity and the UTF-8 size limit. |
+| `node scripts/web_embeds.mjs` | Production Chromium build passed the synthetic artifact probe. It verified Run gating, a state append, absence of browser and Tauri globals, blocked remote markup, offline Preact+htm and termination of a runaway script. |
+| Native and device evidence | The desktop gate includes a WebKitGTK artifact probe. Physical Android, WebView2 artifact interaction, and the complete theme and density matrix require separate verification. |
+
 ## Artifact state core (December 12, 2026)
 
 | Check | Result |

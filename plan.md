@@ -193,6 +193,8 @@ Done earlier: Finish retrieval in the product. Done: Rust BM25 and the z-score h
 
 ## Status
 
+- December 12, 2026, artifact runtime integration (`claude/artifacts-runtime-integration`): inline HTML and standalone artifacts use a click-to-run QuickJS worker with a bounded virtual DOM. Added the integrity-checked offline Preact+htm profile, named permissions, host-mediated HTTPS and vault bridges, revision-checked state and deterministic append merge, MCP previews, and a detached chat card hook. The focused Chromium fixture exercised state writes, offline rendering, isolation and watchdog termination. Native and repository-wide checks are tracked in `docs/verification.md`. Hearth design and the broader UI work are deferred.
+
 - December 12, 2026, artifact runtime first chunk (`claude/artifacts-runtime-state`): shared Rust core parses the host-managed HTML state section, returns the source used for both rendering and trust, and plans capped append and revision-checked replacement byte patches. The targeted suite went from five failures to five passes, and the full core tests and Clippy passed. The full local gate was refused at the disk-space check. Next runtime work: connect the patch planner to host writes, add record-union sync, and wire up the sandbox and permissions. Hearth design is held for the user check-in.
 
 - December 12, combined merge of six Iris branches (`e83206b`, one combined CI gate green on all six jobs; Iris's own branch runs were green too).
