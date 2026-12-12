@@ -486,17 +486,24 @@ def main():
             if len(r) != len(first):
                 findings.append(f"history: {path} differs: {present[0][0]} has {len(first)} versions, {n} has {len(r)}")
                 break
-    # Bounded log: compaction rewrites at the budget, so a settled log
-    # must stay well below total churn volume. The index is never
-    # dropped (metadata for every version), so the bound is generous:
-    # live vault + index metadata scale. Assert < 8x live + 16 MiB, and
-    # always report the numbers for the record.
+    # Bounded log (mesh stress hunt): compaction keeps every live head,
+    # including both sides of unresolved binary conflicts. With 8 MiB
+    # attachments those retained heads can total far more than the
+    # single file shown in the vault, so a live-vault-only bound is
+    # wrong. Bound the framed log against retained content (resident
+    # bytes from the read-only status) plus metadata slack, and also
+    # report the live-vault ratio. A log that stopped compacting would
+    # retain the whole churn history and exceed this bound.
     for d in devs:
         live = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(d.vault) for f in fs)
-        bound = max(live * 8 + 16 * 1024 * 1024, 32 * 1024 * 1024)
-        print(f"{d.name} bound-check: mesh_log={d.mesh_log_bytes()} live={live} bound={bound}", flush=True)
+        resident = 0
+        st = statuses.get(d.name)
+        if st:
+            resident = st["resident_bytes"]
+        bound = max(live * 8 + 16 * 1024 * 1024, resident * 2 + 16 * 1024 * 1024)
+        print(f"{d.name} bound-check: mesh_log={d.mesh_log_bytes()} live={live} resident={resident} bound={bound}", flush=True)
         if d.mesh_log_bytes() > bound:
-            findings.append(f"{d.name}: mesh.log {d.mesh_log_bytes()} exceeds bound {bound} (live vault {live})")
+            findings.append(f"{d.name}: mesh.log {d.mesh_log_bytes()} exceeds bound {bound} (live {live}, resident {resident})")
     if final_n != 0:
         findings.append(f"trees diverge after probe: {final_n} paths")
     print("ASSERT findings=" + (json.dumps(findings) if findings else "none"), flush=True)
