@@ -350,7 +350,7 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 }
 
 /* Live preview: units render formatted; the unit being edited shows its Markdown. */
-.preview { display: block; padding-bottom: 24px; color: var(--color-text-secondary); font-size: var(--body-size, var(--type-editor)); line-height: var(--leading-editor); }
+.preview { position: relative; display: block; padding-bottom: 24px; color: var(--color-text-secondary); font-size: var(--body-size, var(--type-editor)); line-height: var(--leading-editor); }
 .preview .ProseMirror { outline: none; white-space: pre-wrap; }
 .unit { position: relative; margin: 0; padding: 0; border-radius: 0; overflow-wrap: anywhere; }
 .unit[tabindex]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }

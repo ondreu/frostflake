@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { MermaidDiagram } from "./mermaid-view";
 import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
@@ -541,6 +542,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
   const cellOpen = useRef(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [handleMenu, setHandleMenu] = useState<{ kind: "row" | "column"; index: number; x: number; y: number } | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
     setCellState(next);
@@ -602,19 +604,35 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
   const bodyRows = rows.length - 1;
-  /** Closes the small structure menu that a handle opened. */
-  function closeHandle(event: { currentTarget: HTMLElement }) {
-    event.currentTarget.closest("details")?.removeAttribute("open");
+  /** Opens the structure menu beside its handle, in a fixed layer above the table. */
+  function openHandle(kind: "row" | "column", index: number, event: React.MouseEvent<HTMLButtonElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setHandleMenu({ kind, index, x: rect.left, y: rect.bottom + 4 });
   }
   function structure(label: string, edit: TableEdit, disabled = false) {
     return <button type="button" role="menuitem" disabled={disabled}
-      onClick={(event) => { onPlanEdit?.(unit, edit); closeHandle(event); }}>{label}</button>;
+      onClick={() => { onPlanEdit?.(unit, edit); setHandleMenu(null); }}>{label}</button>;
   }
+  useEffect(() => {
+    if (!handleMenu) return;
+    const close = (event: PointerEvent) => {
+      if (!(event.target as HTMLElement).closest(".table-handle-menu, .table-handle-trigger")) setHandleMenu(null);
+    };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setHandleMenu(null); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", key);
+    };
+  }, [handleMenu]);
   /** A handle on a column: drag to reorder, click for insert/remove. */
   function columnHandle(column: number) {
-    return <details className="table-handle table-col-handle">
-      <summary draggable aria-label={t("grid.columnHandle", "Column {number}", { number: column + 1 })}
+    return <span className="table-handle table-col-handle">
+      <button type="button" className="table-handle-trigger" draggable
+        aria-label={t("grid.columnHandle", "Column {number}", { number: column + 1 })}
         title={t("grid.columnHandle", "Column {number}", { number: column + 1 })}
+        onClick={(event) => { event.preventDefault(); event.stopPropagation(); openHandle("column", column, event); }}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("application/x-frostflake-table-column", String(column));
@@ -626,19 +644,16 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
           event.preventDefault();
           event.stopPropagation();
           if (from !== column) onPlanEdit?.(unit, { op: "move_column", from, to: column });
-        }}>⋮</summary>
-      <div className="table-handle-menu" role="menu">
-        {structure(t("grid.insertColumnLeft", "Insert left"), { op: "insert_column", column })}
-        {structure(t("grid.insertColumnRight", "Insert right"), { op: "insert_column", column: column + 1 })}
-        {structure(t("grid.removeColumn", "Remove column"), { op: "delete_column", column }, head.length < 2)}
-      </div>
-    </details>;
+        }}>⋮</button>
+    </span>;
   }
   /** A handle on a body row: drag to reorder, click for insert/remove. */
   function rowHandle(row: number) {
-    return <details className="table-handle table-row-handle">
-      <summary draggable aria-label={t("grid.rowHandle", "Row {number}", { number: row })}
+    return <span className="table-handle table-row-handle">
+      <button type="button" className="table-handle-trigger" draggable
+        aria-label={t("grid.rowHandle", "Row {number}", { number: row })}
         title={t("grid.rowHandle", "Row {number}", { number: row })}
+        onClick={(event) => { event.preventDefault(); event.stopPropagation(); openHandle("row", row, event); }}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("application/x-frostflake-table-row", String(row));
@@ -650,13 +665,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
           event.preventDefault();
           event.stopPropagation();
           if (from !== row) onPlanEdit?.(unit, { op: "move_row", from, to: row });
-        }}>⋮</summary>
-      <div className="table-handle-menu" role="menu">
-        {structure(t("grid.rowAbove", "Insert row above"), { op: "insert_row", row: Math.max(1, row) })}
-        {structure(t("grid.rowBelow", "Insert row below"), { op: "insert_row", row: row + 1 })}
-        {structure(t("grid.removeRow", "Remove row"), { op: "delete_row", row })}
-      </div>
-    </details>;
+        }}>⋮</button>
+    </span>;
   }
   const withHandles = canWrite && !!onPlanEdit;
   const grid = <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
