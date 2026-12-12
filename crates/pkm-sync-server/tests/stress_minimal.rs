@@ -202,8 +202,8 @@ struct Device<'a> {
     now_ms: u64,
 }
 
-impl Device<'_> {
-    fn engine(&self) -> Engine<'_, Direct<'_>, Memory, MemoryState> {
+impl<'a> Device<'a> {
+    fn engine(&self) -> Engine<'a, Direct<'a>, Memory, MemoryState> {
         Engine {
             vault: self.transport.vault,
             keys: self.key,
@@ -467,7 +467,8 @@ fn a_cleanly_merging_new_note_is_not_mistaken_for_a_rename() {
     alpha.sync();
     settle(&[&alpha, &beta]);
     for device in [&alpha, &beta] {
-        let keys: Vec<&String> = device.replica.snapshot().keys().collect();
+        let snap = device.replica.snapshot();
+        let keys: Vec<&String> = snap.keys().collect();
         assert!(
             keys.contains(&&"New.md".to_string()),
             "{}: missing New.md: {:?}",
