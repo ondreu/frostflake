@@ -534,7 +534,7 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
     <label>{t("tasks.newText", "Task text")}<input autoFocus value={title} required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
     <div className="task-create-fields">
       <label>{t("tasks.newDue", "Due date")}<input type="date" value={due} disabled={saving} onChange={(event) => setDue(event.currentTarget.value)} /></label>
-      <label>{t("tasks.newPriority", "Priority")}<select value={priority} disabled={saving}
+      <label>{t("tasks.newPriority", "Priority")}<select aria-label={t("tasks.newPriority", "Priority")} value={priority} disabled={saving}
         onChange={(event) => setPriority(event.currentTarget.value)}>
         <option value="">{t("tasks.noPriority", "No priority")}</option>
         {Object.entries(PRIORITY_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}

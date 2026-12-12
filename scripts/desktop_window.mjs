@@ -1017,7 +1017,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // shared write path; the query source is untouched and remains editable.
   {
     await calendar.goTo(DESKTOP_QUERY);
+    await calendar.until(`return document.querySelector('.note-header[data-path="${DESKTOP_QUERY}"]') !== null`);
+    await calendar.until("return document.querySelector('p.status')?.textContent === 'Note loaded.'");
     await previewView(calendar);
+    await calendar.until("return document.querySelector('.task-query') !== null");
     await calendar.until("return document.querySelector('.task-query .task-query-row') !== null");
     assert.deepEqual(
       await calendar.run("return [...document.querySelectorAll('.task-query .ttl')].map((node) => node.textContent)"),
