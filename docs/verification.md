@@ -85,6 +85,19 @@ Latest: December 12, `cb63dcb`, CI gate green on all six jobs. Sync step 2 is co
 
 Mesh B1 is covered by `pkm-mesh/tests/session.rs` `dropped_long_transfers_still_converge` (red before chunking) and the churn proptest. Iris's scaled loopback churn (`scripts/stress/mesh_churn.py`, seed 42, 240 s, 1,106 ops, kill -9 restarts) converged 66 s into settle with zero divergences; all three `mesh.log` files were byte-identical (742,151,505 bytes).
 
+## Mesh B2 (compaction: bounded log and RAM)
+
+Branch `iris/mesh-b2-compaction`. New tests in
+`crates/pkm-mesh/tests/compaction.rs` (8): log/resident bounded after
+400 edits of the same files; device offline across compactions
+converges (in-memory and over budgeted sessions, three devices);
+pending conflicts (both sides + merge base) survive compaction in
+RAM and across reopen; interleaved two-author history reopens after
+compaction (rewrite order regression); dropped merge base is
+re-fetched so views agree (churn Notes/N19 regression). Scaled churn
+rerun (seed 42, B1 parameters): converged, FINAL divergences=0,
+byte-identical trees; mesh.log 31/37/87 MB vs B1's 742 MB each.
+
 ## Mesh removal safety (B3)
 
 Latest: December 12, `a76b99c`, CI gate green on all six jobs. Tests in `pkm-mesh` and `pkm-mesh-native` cover the stale-view cascade refused without signing, member self-removal refused, refused sessions still delivering the removal op, the CLI refusal, and `RemovedSelf` after restart. Iris also ran a real-process loopback probe with three synthetic vaults. She removed gamma from alpha (exit 0). Gamma's stale remove of alpha was refused (exit 1). Gamma then showed itself as removed. Alpha and beta kept syncing, and gamma received nothing new.
