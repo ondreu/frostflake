@@ -1153,3 +1153,264 @@ fn hidden_folders_sync_and_device_files_stay_local() {
         Some("spare\n")
     );
 }
+
+// ----- B4: batched initial push (docs/bugs/2026-12-11-sync.md) -----
+
+/// Counts full-state saves and records the largest push seen, so the B4
+/// guard can fail if the engine goes back to saving per file or pushing
+/// one version at a time.
+#[derive(Default)]
+struct CountingState {
+    inner: MemoryState,
+    saves: Cell<usize>,
+    billed: Cell<usize>,
+    max_push: Cell<usize>,
+}
+
+impl CountingState {
+    fn reset(&self) {
+        self.saves.set(0);
+        self.billed.set(0);
+        self.max_push.set(0);
+    }
+}
+
+impl StateStore for CountingState {
+    async fn load(&self) -> Result<Option<SyncState>, SyncError> {
+        self.inner.load().await
+    }
+    async fn save(&self, state: &SyncState) -> Result<(), SyncError> {
+        self.saves.set(self.saves.get() + 1);
+        self.billed.set(self.billed.get() + state.files.len());
+        self.inner.save(state).await
+    }
+    async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        self.inner.save_base(revision, bytes).await
+    }
+    async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        self.inner.load_base(revision).await
+    }
+    async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+        self.inner.save_outgoing(blob, bytes).await
+    }
+    async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
+        self.inner.load_outgoing(blob).await
+    }
+    async fn clear_outgoing(&self) -> Result<(), SyncError> {
+        self.inner.clear_outgoing().await
+    }
+}
+
+/// One device whose transport records push sizes, so the B4 guard sees
+/// how many versions each push carried.
+struct Counting<'a> {
+    inner: Direct<'a>,
+    /// Kill the process (`Err`) after the n-th accepted push, counting
+    /// from 1; 0 disables. The push is applied server-side first, like a
+    /// crash that loses the reply's recording in the client state.
+    die_after_push: Cell<usize>,
+    pushes: Cell<usize>,
+    max_versions: Cell<usize>,
+    last_seq: Cell<u64>,
+}
+
+impl Transport for Counting<'_> {
+    async fn heads(&self) -> Result<Heads, SyncError> {
+        self.inner.heads().await
+    }
+    async fn changes(
+        &self,
+        after: u64,
+        at: Option<(u64, VersionId)>,
+    ) -> Result<Changes, SyncError> {
+        self.inner.changes(after, at).await
+    }
+    async fn missing_blobs(
+        &self,
+        blobs: &[(BlobId, KeyEpoch)],
+    ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError> {
+        self.inner.missing_blobs(blobs).await
+    }
+    async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError> {
+        self.inner.put_blob(blob, epoch, bytes).await
+    }
+    async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
+        self.inner.get_blob(blob, epoch).await
+    }
+    async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
+        let result = self.inner.push(push).await?;
+        if let PushResult::Accepted { seqs } = &result {
+            self.pushes.set(self.pushes.get() + 1);
+            self.max_versions
+                .set(self.max_versions.get().max(push.versions.len()));
+            if let Some(seq) = seqs.last() {
+                self.last_seq.set(*seq);
+            }
+            let die = self.die_after_push.get();
+            if die > 0 && self.pushes.get() >= die {
+                self.die_after_push.set(0);
+                return Err(SyncError::Transport("process killed".into()));
+            }
+        }
+        Ok(result)
+    }
+    async fn file_versions(
+        &self,
+        file: pkm_sync::FileId,
+    ) -> Result<Vec<pkm_sync::Sequenced>, SyncError> {
+        self.inner.file_versions(file).await
+    }
+}
+
+struct BenchDevice<'a> {
+    name: String,
+    key: &'a KeyRing,
+    transport: Counting<'a>,
+    replica: Memory,
+    state: CountingState,
+}
+
+impl<'a> BenchDevice<'a> {
+    fn engine(&self) -> Engine<'_, Counting<'a>, Memory, CountingState> {
+        Engine {
+            vault: self.transport.inner.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: 1_796_556_180_000,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: None,
+        }
+    }
+    fn sync(&self) -> Report {
+        let report = block_on(self.engine().sync()).unwrap();
+        assert!(
+            report.converged,
+            "{} did not converge: {report:?}",
+            self.name
+        );
+        report
+    }
+    fn sync_result(&self) -> Result<Report, SyncError> {
+        block_on(self.engine().sync())
+    }
+}
+
+fn bench_world() -> World {
+    World::new()
+}
+
+fn bench_device<'a>(world: &'a World, name: &str) -> BenchDevice<'a> {
+    let device = world.store.add_device(world.vault, name).unwrap().0;
+    BenchDevice {
+        name: name.into(),
+        key: &world.key,
+        transport: Counting {
+            inner: Direct {
+                store: Cell::new(&world.store),
+                vault: world.vault,
+                device,
+                drop_reply: Cell::new(false),
+                fail_pull: Cell::new(0),
+                blob_gets: Cell::new(0),
+            },
+            die_after_push: Cell::new(0),
+            pushes: Cell::new(0),
+            max_versions: Cell::new(0),
+            last_seq: Cell::new(0),
+        },
+        replica: Memory::default(),
+        state: CountingState::default(),
+    }
+}
+
+fn seed_notes(replica: &Memory, count: usize) {
+    for i in 0..count {
+        replica.put(&format!("Notes/note-{i:04}.md"), &format!("# Note {i}\n"));
+    }
+}
+
+/// B4 guard: an initial push of many notes must batch its versions and
+/// persist the full state a constant number of times, not once per file.
+/// Saves are the durable full-state writes (`write_durably` + fsync on
+/// disk) whose count made the server path ~40x slower than mesh.
+#[test]
+fn initial_push_batches_versions_and_state_saves() {
+    let world = bench_world();
+    let phone = bench_device(&world, "Phone");
+    let laptop = bench_device(&world, "X13");
+    const NOTES: usize = 200;
+    seed_notes(&phone.replica, NOTES);
+    phone.state.reset();
+    let started = std::time::Instant::now();
+    let report = phone.sync();
+    let elapsed = started.elapsed();
+    assert_eq!(report.pushed, NOTES);
+    let saves = phone.state.saves.get();
+    let billed = phone.state.billed.get();
+    let pushes = phone.transport.pushes.get();
+    let max_versions = phone.transport.max_versions.get();
+    eprintln!(
+        "B4 bench: {NOTES} notes pushed in {elapsed:?} ({:.0} files/s): \
+         {pushes} pushes (max {max_versions} versions), {saves} state saves, \
+         {billed} file-records billed",
+        NOTES as f64 / elapsed.as_secs_f64()
+    );
+    assert!(
+        saves <= NOTES / 10,
+        "state saved {saves} times for {NOTES} files (per-file saves are the B4 bug)"
+    );
+    assert!(
+        billed <= NOTES * 12,
+        "state saves billed {billed} file-records for {NOTES} files (O(n^2) state writes)"
+    );
+    assert!(
+        max_versions >= 16,
+        "largest push carried {max_versions} versions (one-by-one pushes are the B4 bug)"
+    );
+    assert!(
+        pushes <= NOTES / 16 + 2,
+        "{pushes} pushes for {NOTES} files (batching missing)"
+    );
+    laptop.sync();
+    assert_eq!(laptop.replica.snapshot(), phone.replica.snapshot());
+}
+
+/// B4 crash safety: a process killed mid-initial-push (after the server
+/// accepted a batch, before the client recorded it) must resume by
+/// replaying the same version ids — no lost file, no duplicate version,
+/// and the peer converges byte-identical.
+#[test]
+fn crash_mid_initial_push_resumes_without_loss_or_duplicates() {
+    let world = bench_world();
+    let phone = bench_device(&world, "Phone");
+    let laptop = bench_device(&world, "X13");
+    const NOTES: usize = 120;
+    seed_notes(&phone.replica, NOTES);
+    // Die right after the server accepts the first batch: the client's
+    // durable state still points at the pending push, exactly like a
+    // kill between the server commit and the client's state save.
+    phone.transport.die_after_push.set(1);
+    assert!(
+        phone.sync_result().is_err(),
+        "the kill must surface as an error"
+    );
+    let accepted_before_crash = phone.transport.last_seq.get();
+    assert!(
+        accepted_before_crash > 0,
+        "the first batch reached the server"
+    );
+    // Restart: replay the pending push (idempotent server-side), then
+    // continue with the remaining batches.
+    let report = phone.sync();
+    assert_eq!(report.pushed, NOTES);
+    laptop.sync();
+    assert_eq!(laptop.replica.snapshot(), phone.replica.snapshot());
+    assert_eq!(laptop.replica.snapshot().len(), NOTES);
+    // No version was applied twice: the server sequence is exactly one
+    // per note, whoever sent them.
+    let heads = world.store.heads(world.vault).unwrap();
+    assert_eq!(heads.sequence, NOTES as u64);
+    assert_eq!(heads.heads.len(), NOTES);
+}
