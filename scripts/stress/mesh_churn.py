@@ -475,16 +475,15 @@ def main():
         if len(present) != len(devs):
             findings.append(f"history: {path} missing on {[n for n, r in lists if r is None]}")
             continue
-        # Revision lists carry "" for deletion versions by design; compare
-        # the non-empty revision multiset (same versions written) and the
-        # total count including deletions. Topological order is a pure
-        # function of the graph, so full lists must match exactly — but a
-        # device that dropped different ancestors lists "" in different
-        # positions only when the graph itself differs; report order
-        # differences as findings only via the settled view check below.
+        # Revisions are content digests; a dropped-content or deletion
+        # version lists with "" on a device that dropped the bytes. So
+        # the non-empty multiset is retention-dependent, not a history
+        # loss signal. The index never drops versions — every device
+        # holds the same count for the same path. Compare counts; the
+        # settled byte-identical trees guard the actual content.
         first = present[0][1]
         for n, r in present[1:]:
-            if sorted(x for x in r if x) != sorted(x for x in first if x) or len(r) != len(first):
+            if len(r) != len(first):
                 findings.append(f"history: {path} differs: {present[0][0]} has {len(first)} versions, {n} has {len(r)}")
                 break
     # Bounded log: compaction rewrites at the budget, so a settled log
