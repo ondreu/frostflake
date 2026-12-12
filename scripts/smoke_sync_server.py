@@ -145,11 +145,13 @@ def main(binary):
         os.mkdir(state, 0o700)
         server, vault, tokens = claim_and_pair(binary, client, state, root, ["X13", "NAS"])
         token, second = tokens["X13"], tokens["NAS"]
-        # A second, unrelated vault for the cross-vault refusal below: a
-        # fresh claim is impossible (one setup code), so use a bogus id
-        # with the peer token shape instead.
-        other_vault = "f" * 32
-        other_token = second
+        # A second, unrelated vault (its own server) for the cross-vault
+        # refusal below.
+        other_state = os.path.join(root, "other-state")
+        os.mkdir(other_state, 0o700)
+        other_server, other_vault, other_tokens = claim_and_pair(
+            binary, client, other_state, os.path.join(root, "other"), ["Other"])
+        other_token = other_tokens["Other"]
         try:
             client = Client(server.port, vault, token)
             peer = Client(server.port, vault, second)
@@ -296,6 +298,7 @@ def main(binary):
             connection.close()
         finally:
             server.stop()
+            other_server.stop()
 
         # Restart: everything is still there. This time a web app origin
         # may call the API from a browser (CORS); other origins may not.
