@@ -29,9 +29,8 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
   "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
-// The empty-note step below opens this file. It is written after the Bases
-// step (whose note count it would change) and the step refreshes the
-// explorer before opening it, then removes the file again.
+// The empty-note step below (in the LAST window's vault) opens this file:
+// written before that app starts, so the switcher lists it.
 const EMPTY_DESKTOP = "Data/Empty desktop.md";
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
@@ -635,35 +634,6 @@ try {
     indexeddb: typeof indexedDB !== "undefined",
   }`);
 
-  // An empty note opened and typed into at once: the first keystroke must
-  // land (the deferred empty-caret focus dropped it on web, run 48896262800;
-  // the desktop host shares the same RichEditor). No click, no wait for
-  // focus: open through the switcher, wait only for the loaded status, type.
-  {
-    const EMPTY_NOTE = EMPTY_DESKTOP;
-    await mkdir(join(vault, "Data"), { recursive: true });
-    await writeFile(join(vault, EMPTY_NOTE), encode(""));
-    // Open through the switcher, the app's own path. The switcher re-lists
-    // paths on every open (listPaths), so a file written mid-session IS
-    // found -- entering its exact path ranks it first, as goTo does for the
-    // other notes. There is no wait for focus before typing: the empty
-    // note's pending paragraph must already hold the caret.
-    await window.goTo(EMPTY_NOTE);
-    await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
-    const emptyField = await window.css(".preview .ProseMirror");
-    await window.type(emptyField, "desktop first line");
-    await window.type(emptyField, ESCAPE);
-    const deadline = Date.now() + 10000;
-    for (;;) {
-      if ((await readFile(join(vault, EMPTY_NOTE), "utf8")) === "desktop first line\n") break;
-      if (Date.now() >= deadline) {
-        throw new Error(`${EMPTY_NOTE} has ${JSON.stringify(await readFile(join(vault, EMPTY_NOTE), "utf8"))}, wanted "desktop first line\\n"`);
-      }
-      await new Promise((done) => setTimeout(done, 100));
-    }
-    await window.until("return !document.body.innerText.includes('Your text was not saved:')");
-    await rm(join(vault, "Data", "Empty desktop.md"));
-  }
   const finalFiles = await files(vault);
   assert.deepEqual(Object.keys(finalFiles).sort(), Object.keys(original).sort());
 
@@ -678,6 +648,8 @@ try {
     await mkdir(dirname(join(moveVault, path)), { recursive: true });
     await writeFile(join(moveVault, path), encode(text));
   }
+  await mkdir(join(moveVault, "Data"), { recursive: true });
+  await writeFile(join(moveVault, EMPTY_DESKTOP), encode(""));
   await mkdir(batchState, { mode: 0o700 });
   const moveWrapper = join(workspace, "pkm-desktop-move");
   // A vault profile outside the vault, for the typed-note check below.
@@ -696,6 +668,33 @@ try {
   })).sessionId;
   const mover = new Window(session);
   await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+
+  // An empty note opened and typed into at once: the first keystroke must
+  // land (the deferred empty-caret focus dropped it on web, run 48896262800;
+  // the desktop host shares the same RichEditor). The file was written
+  // before this app started, so the switcher lists it. No click, no wait
+  // for focus: open, wait only for the loaded status, type. The move steps
+  // below then run on their own fixture copy, so this file is removed here.
+  {
+    await mover.goTo(EMPTY_DESKTOP);
+    await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+    const emptyField = await mover.css(".preview .ProseMirror");
+    await mover.type(emptyField, "desktop first line");
+    await mover.type(emptyField, ESCAPE);
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      if ((await readFile(join(moveVault, EMPTY_DESKTOP), "utf8")) === "desktop first line\n") break;
+      if (Date.now() >= deadline) {
+        throw new Error(`${EMPTY_DESKTOP} has ${JSON.stringify(await readFile(join(moveVault, EMPTY_DESKTOP), "utf8"))}, wanted "desktop first line\\n"`);
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    await mover.until("return !document.body.innerText.includes('Your text was not saved:')");
+    await rm(join(moveVault, EMPTY_DESKTOP));
+    const expectedMoveFiles = {};
+    for (const [path, text] of Object.entries(fixture)) expectedMoveFiles[path] = sha256(encode(text));
+    assert.deepEqual(await files(moveVault), expectedMoveFiles, "the empty-note step changes no other file in the move vault");
+  }
   await mover.goTo(SOURCES);
   await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   await sourceView(mover);
