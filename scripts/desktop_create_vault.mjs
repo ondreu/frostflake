@@ -7,13 +7,14 @@
 //
 //   node scripts/desktop_create_vault.mjs PKM_DESKTOP [EXTRA=1]
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
 const [desktopBinary] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(desktopBinary, "usage: desktop_create_vault.mjs PKM_DESKTOP");
 const extras = process.argv.includes("EXTRA=1");
+const appImage = process.env.PKM_APPIMAGE ? resolve(process.env.PKM_APPIMAGE) : null;
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
@@ -83,12 +84,13 @@ async function files(directory) {
 
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-create-vault-"));
 let session;
-async function launch({ pick, vault, extraArgs = [] }) {
+async function launch({ pick, vault, extraArgs = [], extraEnv = [], binary = desktopBinary }) {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   const wrapper = join(workspace, `pkm-desktop-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   await writeFile(wrapper, `#!/bin/sh\nexport PKM_CONFIG_DIR='${join(workspace, "config")}'\n`
     + `export PKM_TEST_PICK_FOLDER='${pick}'\n`
-    + `exec '${desktopBinary}' ${vault ? `'${vault}' --allow-write` : ""} ${extraArgs.join(" ")}\n`);
+    + extraEnv.map(([key, value]) => `export ${key}='${value}'\n`).join("")
+    + `exec '${binary}' ${vault ? `'${vault}' --allow-write` : ""} ${extraArgs.join(" ")}\n`);
   await chmod(wrapper, 0o755);
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
@@ -196,10 +198,36 @@ try {
     window = await launch({ pick: accented, vault: third });
     await create(window, { name: "Non ASCII parent", starter: false });
     await verify(window, { target: join(accented, "Non ASCII parent"), name: "Non ASCII parent", starter: false });
+
+    // 6. An XDG Videos folder reached through a symlinked /home-style prefix.
+    const realHome = join(workspace, "realhome");
+    const videos = join(realHome, "Videos");
+    await mkdir(videos, { recursive: true });
+    await symlink(realHome, join(workspace, "home"), "dir");
+    const viaHome = join(workspace, "home", "Videos");
+    window = await launch({ pick: viaHome, vault: third, extraEnv: [["XDG_VIDEOS_DIR", videos]] });
+    await create(window, { name: "Videos via home", starter: true });
+    await verify(window, { target: join(viaHome, "Videos via home"), name: "Videos via home", starter: true });
+
+    // 7. The same flow through a FUSE-mounted AppImage, when one is supplied
+    // and the host actually exposes /dev/fuse. The headless rig has neither,
+    // so this records the skip instead of claiming a pass.
+    if (appImage) {
+      try {
+        await access("/dev/fuse");
+      } catch {
+        console.log("FUSE AppImage variant skipped: /dev/fuse is unavailable in this environment.");
+      }
+      if (await access("/dev/fuse").then(() => true, () => false)) {
+        window = await launch({ pick: places, vault: first, binary: appImage });
+        await create(window, { name: "FUSE AppImage", starter: true });
+        await verify(window, { target: join(places, "FUSE AppImage"), name: "FUSE AppImage", starter: true });
+      }
+    }
   }
 
   console.log(`Desktop create-vault checks passed: from an open vault with starter on and off, `
-    + `from the welcome screen${extras ? ", through a symlinked and a non-ASCII parent" : ""}.`);
+    + `from the welcome screen${extras ? ", through symlinked, non-ASCII and XDG Videos parents" : ""}.`);
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   await rm(workspace, { recursive: true, force: true });
