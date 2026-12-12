@@ -73,7 +73,7 @@ struct Options {
     token: String,
     key: VaultKey,
     device: String,
-    device_id: Option<pkm_sync::DeviceId>,
+    device_id: pkm_sync::DeviceId,
     ca_pem: Option<Vec<u8>>,
     max_file_bytes: Option<u64>,
     watch: Option<Duration>,
@@ -99,7 +99,7 @@ fn options(arguments: &[String]) -> Result<Options, String> {
         key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
         device: take("--device")?,
         device_id: take("--device-id")?
-            .parse()
+            .parse::<pkm_sync::DeviceId>()
             .map_err(|_| "invalid --device-id")?,
         ca_pem: pkm_sync_native::ca_pem_from_path(
             values.remove("--ca-file").as_deref().map(Path::new),
@@ -146,20 +146,27 @@ fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
         values.insert(flag.as_str(), value.clone());
     }
     let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let state: PathBuf = take("--state")?.into();
+    let server: String = take("--server")?;
+    let vault_id: VaultId = take("--vault-id")?
+        .parse()
+        .map_err(|_| "invalid --vault-id")?;
+    let token: String = read_private(Path::new(&take("--token-file")?))?;
+    let key: VaultKey = parse_key(&read_private(Path::new(&take("--key-file")?))?)?;
+    let device_id: pkm_sync::DeviceId = take("--device-id")?
+        .parse()
+        .map_err(|_| "invalid --device-id")?;
+    drop(take);
+    let ca_pem =
+        pkm_sync_native::ca_pem_from_path(values.remove("--ca-file").as_deref().map(Path::new))?;
     let options = RotateOptions {
-        state: take("--state")?.into(),
-        server: take("--server")?,
-        vault_id: take("--vault-id")?
-            .parse()
-            .map_err(|_| "invalid --vault-id")?,
-        token: read_private(Path::new(&take("--token-file")?))?,
-        key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
-        ca_pem: pkm_sync_native::ca_pem_from_path(
-            values.remove("--ca-file").as_deref().map(Path::new),
-        )?,
-        device_id: take("--device-id")?
-            .parse()
-            .map_err(|_| "invalid --device-id")?,
+        state,
+        server,
+        vault_id,
+        token,
+        key,
+        ca_pem,
+        device_id,
     };
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
@@ -231,7 +238,7 @@ fn rotate_main(arguments: &[String]) -> ExitCode {
         Some(trust) => futures_executor::block_on(pkm_sync_native::rotation::rotate_fresh(
             &transport,
             options.vault_id,
-            device,
+            options.device_id,
             &wrapping,
             &signing,
             trust,
@@ -348,7 +355,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// Prints the kit words once (`kit=...`); scripts capture them.
 fn claim_main(arguments: &[String]) -> Result<(), String> {
     let mut values = flags(arguments)?;
-    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"))?;
+    let mut take = |flag: &str| values.remove(flag).ok_or_else(|| format!("missing {flag}"));
     let state_dir = PathBuf::from(take("--state")?);
     let server = take("--server")?;
     let code = take("--code")?;
