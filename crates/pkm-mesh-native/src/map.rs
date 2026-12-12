@@ -87,6 +87,7 @@ pub fn device_map(status: &MeshStatus, now: u64, interval: u64) -> DeviceMap {
                     DeviceStatus::ThisDevice => "this",
                     DeviceStatus::Member => "member",
                     DeviceStatus::Removed => "removed",
+                    DeviceStatus::RemovedSelf => "removed",
                 },
                 added_by: device.added_by.map(name_of),
                 last_session_at: last,
