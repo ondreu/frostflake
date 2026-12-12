@@ -5,14 +5,14 @@ import { errorMessage, type Conventions } from "../../../packages/ui/src/host";
 import { t } from "../../../packages/ui/src/i18n";
 import { SettingsProvider } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
-import { RecoveryPanel } from "./recovery-panel";
+
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { listenForSharedText } from "./share";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, closeVault, currentVault, mobileVaults, setVaultWritable, tauriVaults, type VaultInfo } from "./tauri-vaults";
 import { WindowBar } from "./window-bar";
-import { BatchPanel, SearchPanel } from "./vault-panel";
+import { SearchPanel } from "./vault-panel";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/workspace.css";
@@ -118,17 +118,7 @@ function App({ vault, mobile, joining }: { vault: VaultInfo; mobile: boolean; jo
       render: () => <SyncSettings open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
         refreshFiles={context.refreshFiles} joining={joining} />,
     }]}
-    panels={(context) => (
-    <>
-      {context.capabilities.batch && (
-        <BatchPanel queue={context.queue} setQueue={context.setQueue} note={context.note}
-          busy={context.busy} setBusy={context.setBusy} review={context.setRecoveryId} />
-      )}
-      {context.capabilities.recover && (
-        <RecoveryPanel selected={context.recoveryId} select={context.setRecoveryId} />
-      )}
-    </>
-  )} />
+  />
   );
 }
 
@@ -141,7 +131,19 @@ if (joining) {
   url.searchParams.delete("setup");
   history.replaceState(history.state, "", url);
 }
-void Promise.all([currentVault(), appPlatform()]).then(([vault, platform]) => root.render(vault
+void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
+  let vault = current;
+  // Open the most recent vault at launch; the welcome screen is for none.
+  if (!vault && !platform.mobile && !joining) {
+    try {
+      const known = await tauriVaults.listVaults();
+      if (known[0]) {
+        await tauriVaults.openFolder(known[0].location);
+        vault = await currentVault();
+      }
+    } catch { /* fall through to the welcome screen */ }
+  }
+  root.render(vault
   ? <App vault={vault} mobile={platform.mobile} joining={joining} />
   : <SettingsProvider>{!platform.mobile && <WindowBar />}
     <Welcome host={platform.mobile ? mobileVaults : tauriVaults} onOpened={(intent) => {
@@ -151,4 +153,5 @@ void Promise.all([currentVault(), appPlatform()]).then(([vault, platform]) => ro
         location.assign(next);
       } else location.reload();
     }} />
-  </SettingsProvider>));
+  </SettingsProvider>);
+});

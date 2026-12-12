@@ -463,6 +463,11 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   const phone = useIsMobile();
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
+  const [due, setDue] = useState("");
+  const [scheduled, setScheduled] = useState("");
+  const [priority, setPriority] = useState("");
+  const [recurrence, setRecurrence] = useState("");
+  const [tags, setTags] = useState("");
   const [creationStatus, setCreationStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -475,10 +480,17 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   }} onSubmit={(event) => {
     event.preventDefault();
     if (!canWrite || !host.addTask || !title.trim() || saving) return;
+    const extras = [
+      due && `📅 ${due}`,
+      scheduled && `⏳ ${scheduled}`,
+      priority && { highest: "🔺", high: "⏫", medium: "🔼", low: "🔽", lowest: "⏬" }[priority],
+      recurrence.trim() && `🔁 ${recurrence.trim()}`,
+      tags.split(/[\s,]+/).map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean).map((tag) => `#${tag}`).join(" "),
+    ].filter(Boolean).join(" ");
     setSaving(true);
     setCreationStatus("");
-    void host.addTask(title.trim()).then(() => {
-      setTitle("");
+    void host.addTask(`${title.trim()}${extras ? ` ${extras}` : ""}`).then(() => {
+      setTitle(""); setDue(""); setScheduled(""); setPriority(""); setRecurrence(""); setTags("");
       closeCreate();
       setCreationStatus(t("tasks.added", "Task added to today’s daily note."));
       onCreated();
@@ -486,6 +498,23 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
     }, (problem) => setCreationStatus(errorMessage(problem))).finally(() => setSaving(false));
   }}>
     <label>{t("tasks.newText", "Task text")}<input autoFocus value={title} required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
+    <details className="task-create-more">
+      <summary>{t("tasks.fields", "Dates and details")}</summary>
+      <div className="task-create-grid">
+        <label>{t("tasks.due", "Due")}<input type="date" value={due} disabled={saving} onChange={(event) => setDue(event.currentTarget.value)} /></label>
+        <label>{t("tasks.scheduled", "Scheduled")}<input type="date" value={scheduled} disabled={saving} onChange={(event) => setScheduled(event.currentTarget.value)} /></label>
+        <label>{t("tasks.priority", "Priority")}<select value={priority} disabled={saving} onChange={(event) => setPriority(event.currentTarget.value)}>
+          <option value="">{t("tasks.noPriority", "None")}</option>
+          <option value="highest">{t("tasks.priorityHighest", "Highest")}</option>
+          <option value="high">{t("tasks.priorityHigh", "High")}</option>
+          <option value="medium">{t("tasks.priorityMedium", "Medium")}</option>
+          <option value="low">{t("tasks.priorityLow", "Low")}</option>
+          <option value="lowest">{t("tasks.priorityLowest", "Lowest")}</option>
+        </select></label>
+        <label>{t("tasks.recurrence", "Repeats")}<input value={recurrence} placeholder={t("tasks.recurrenceHint", "every week")} disabled={saving} onChange={(event) => setRecurrence(event.currentTarget.value)} /></label>
+        <label className="task-create-wide">{t("tasks.tags", "Tags")}<input value={tags} placeholder="work, home" disabled={saving} onChange={(event) => setTags(event.currentTarget.value)} /></label>
+      </div>
+    </details>
     <div className="actions">
       <button type="submit" disabled={!title.trim() || saving}>{t("tasks.new", "Add task")}</button>
       <button type="button" className="secondary" disabled={saving} onClick={closeCreate}>{t("common.cancel", "Cancel")}</button>

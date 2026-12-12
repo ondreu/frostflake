@@ -2,13 +2,14 @@ import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type F
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
-import { BaseView, BasesNav, type BaseTarget } from "./bases";
+import { BaseView, type BaseTarget } from "./bases";
 import { ContextPanel } from "./context-panel";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
-import { NewNoteDialog, NewObjectButton, NewObjectDialog } from "./new-object";
+import { NewNoteDialog, NewObjectButton } from "./new-object";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
+import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
 import { ArtifactRuntimeContext, ArtifactView } from "./artifact-view";
@@ -16,7 +17,7 @@ import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
-import { createDrawing, isDrawingPath } from "./drawing-model";
+import { isDrawingPath } from "./drawing-model";
 import { Icon, type IconName } from "./icons";
 import { InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
@@ -258,10 +259,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The vault's tasks, shared by the sidebar count, the Tasks view, and its details; a saved task edit reloads the open note. */
   const tasks = useTasks(host, filesVersion, (saved) => { if (note?.path === saved) void loadNote(saved); });
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
+  const { close: closeSettingsPanel } = useSettings();
   const objects = useObjectTypes(host, filesVersion);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
-  const [creating, setCreating] = useState<{ type: string | null } | null>(null);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -313,12 +314,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const canBatch = capabilities.batch;
   const canCreateNote = typeof host.createNote === "function";
   const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
-  const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
-    { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
-    ...objects.types.map((type): SwitcherCommand => ({
-      id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }),
-    })),
-  ] : [];
+  const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite
+    ? objects.types.map((type): SwitcherCommand => ({
+      id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => void createUntitled(type.name),
+    })) : [];
   if (canCreateNote && canWrite) switcherCommands.push({
     id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true),
   });
@@ -327,9 +326,27 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
   );
 
+  /** Creates an object with a placeholder title; the person fills it in later. */
+  async function createUntitled(typeName: string) {
+    if (busy || !host.createObject) return;
+    const type = objects.types.find((candidate) => candidate.name === typeName);
+    if (!type) return;
+    setBusy(true);
+    try {
+      const receipt = await host.createObject({
+        type: type.name, title: "Untitled",
+        properties: propertyValues(type, startingInputs(type)),
+      });
+      await objectCreated(receipt.path, t("objects.createdUntitled", "Created {type} “Untitled”.", { type: type.name }));
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   /** Opens the created object and says what happened to its base. */
   async function objectCreated(path: string, message: string) {
-    setCreating(null);
     setCreatingNote(false);
     setFilesVersion((version) => version + 1);
     await openPath(path);
@@ -512,21 +529,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (previous?.path && previous.baseView === undefined) void restoreTab(previous);
   }, []);
 
-  /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
-  async function newDrawingIn(folder: string) {
-    setBusy(true);
-    try {
-      const created = await createDrawing(host, folder);
-      setFilesVersion((version) => version + 1);
-      await openPath(created.path);
-      setStatus("Drawing created.");
-    } catch (error) {
-      setStatus(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function acceptNote(saved: Snapshot) {
     setNote((current) => current?.path === saved.path ? saved : current);
     setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
@@ -641,7 +643,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
-    { id: "reload", label: "Reload latest version", icon: "refresh", disabled: busy, onSelect: () => void loadNote(note.path) },
     ...(canPin && pins && /\.md$/i.test(note.path) ? [{
       id: "pin", label: pinLabel, icon: "pin" as const, disabled: pinBusy, onSelect: () => togglePin(note.path),
     }] : []),
@@ -681,7 +682,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const creationAvailable = canCreateNote || canCreateObject;
   function newButton(floating = false) {
     return creationAvailable && <NewObjectButton types={canCreateObject ? objects.types : []} plain={canCreateNote}
-      disabled={busy || !canWrite} floating={floating} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
+      disabled={busy || !canWrite} floating={floating} onPick={(type) => void createUntitled(type)} onNote={() => setCreatingNote(true)} />;
   }
   return (
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
@@ -725,7 +726,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
         current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />}
       railActions={<>
-        <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label} onClick={() => selectView(QUICK)}><Icon name="spark" /></button>
+        <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label} onClick={() => { closeSettingsPanel(); selectView(QUICK); }}><Icon name="spark" /></button>
         <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         <button type="button" className="icobtn" aria-label={GRAPH.label} title={GRAPH.label} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
       </>}
@@ -734,7 +735,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {newButton()}
           {creationAvailable && <span className="grow" />}
           <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
-            aria-keyshortcuts="Control+K Meta+K" onClick={() => selectView(QUICK)}><Icon name="spark" /></button>
+            aria-keyshortcuts="Control+K Meta+K" onClick={() => { closeSettingsPanel(); selectView(QUICK); }}><Icon name="spark" /></button>
           <button type="button" className="icobtn deep-open" title={SEARCH.label} aria-label={SEARCH.label}
             onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         </div>
@@ -785,16 +786,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             </div>)}
             {pinError && <p className="notice" role="alert">{pinError}</p>}
           </section>}
-          <BasesNav host={host} current={base} refresh={filesVersion}
-            onTarget={setBase} />
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
             onImported={(path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }}
             tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
               <Icon name="graph" />{GRAPH.label}
             </button>}
-            open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined}
-            newDrawing={host.createDrawing && canWrite ? (folder) => void newDrawingIn(folder) : undefined} />
+            open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined} />
           {recent.length > 0 && (
             <section aria-labelledby="recent-heading">
               <h2 id="recent-heading" className="cap">Recent</h2>
@@ -820,10 +818,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <>
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
                 aria-label={pinLabel} title={pinLabel} disabled={pinBusy} onClick={() => togglePin(note.path)}><Icon name="pin" /></button>}
-              <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
-                onClick={() => void loadNote(note.path)}>
-                <Icon name="refresh" /><span className="visually-hidden">Reload latest version</span>
-              </button>
               <details className="editor-options" key={note.path} onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
               }} onKeyDown={(event) => {
@@ -944,11 +938,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
-          {creating && canCreateObject && (
-            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
-              onClose={() => setCreating(null)}
-              onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
-          )}
         </>
       )}
     >

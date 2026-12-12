@@ -66,7 +66,6 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   const [dialog, setDialog] = useState<"link" | "embed" | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const [address, setAddress] = useState("");
-  const [invalid, setInvalid] = useState(false);
   const labelId = useId();
   const file = useRef<HTMLInputElement>(null);
   const linkTrigger = useRef<HTMLButtonElement | null>(null);
@@ -84,7 +83,6 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   const showLink = (mode: "link" | "embed", trigger: HTMLButtonElement) => {
     linkTrigger.current = trigger;
     setAddress("");
-    setInvalid(false);
     setDialog(mode);
   };
   function closeLink() {
@@ -188,17 +186,13 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
       onSubmit={(event) => {
         event.preventDefault();
         const url = address.trim();
-        if (!url || (dialog === "embed" && /[\[\]\r\n]/.test(url))) {
-          setInvalid(true);
-          return;
-        }
+        if (!url) return;
         applyLink(url, dialog === "embed");
         setDialog(null);
       }}>
       <label id={labelId}>{dialog === "embed" ? t("format.embedPath", "Vault path") : t("format.linkUrl", "Link address")}
-        <input autoFocus value={address} onChange={(event) => { setAddress(event.currentTarget.value); setInvalid(false); }} />
+        <input autoFocus value={address} onChange={(event) => setAddress(event.currentTarget.value)} />
       </label>
-      {invalid && <p role="alert">{t("format.invalidAddress", "Enter an address.")}</p>}
       <div className="actions">
         <button type="submit">{t("format.insert", "Insert")}</button>
         <button type="button" className="secondary" onClick={closeLink}>{t("common.cancel", "Cancel")}</button>
