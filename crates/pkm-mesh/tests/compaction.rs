@@ -235,8 +235,8 @@ fn a_compacted_log_reopens_with_membership_and_cutoffs() {
 /// wire and churn sessions never finished — replicas diverged.)
 #[test]
 fn three_devices_converge_when_one_was_offline_across_compactions() {
-    use pkm_mesh::session::{run, Conn, NoSave};
-    use std::sync::mpsc::{channel, Receiver, Sender};
+    use pkm_mesh::session::{Conn, NoSave, run};
+    use std::sync::mpsc::{Receiver, Sender, channel};
 
     struct Pipe {
         tx: Sender<Vec<u8>>,
@@ -262,11 +262,7 @@ fn three_devices_converge_when_one_was_offline_across_compactions() {
             [9; 32]
         }
     }
-    fn budgeted_session(
-        a: &mut Device,
-        b: &mut Device,
-        budget: usize,
-    ) -> Result<(), String> {
+    fn budgeted_session(a: &mut Device, b: &mut Device, budget: usize) -> Result<(), String> {
         let (a_tx, b_rx) = channel();
         let (b_tx, a_rx) = channel();
         let mut left = Pipe {

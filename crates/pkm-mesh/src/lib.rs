@@ -525,7 +525,7 @@ impl Replica {
     /// dependency order, plus frontier agreement at the floor. The
     /// receiver adopts only what it can place (see
     /// [`Replica::receive_snapshot`]).
-        pub fn snapshot_for(&self, peer: &Frontier) -> Vec<Entry> {
+    pub fn snapshot_for(&self, peer: &Frontier) -> Vec<Entry> {
         // Delta snapshot (bug B2): everything the peer lacks after its
         // frontier position, per author — the prefix rounds' job, but
         // without the floor skip, and with loaded bytes attached where
@@ -548,7 +548,7 @@ impl Replica {
         out
     }
 
-/// Adopts snapshot entries: entries at or after our floor (or with
+    /// Adopts snapshot entries: entries at or after our floor (or with
     /// unknown positions) merge normally; entries below the floor only
     /// fill dropped content cells and are otherwise ignored. Idempotent
     /// and safe against replays. Returns entries newly placed.
