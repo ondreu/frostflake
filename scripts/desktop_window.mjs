@@ -711,11 +711,13 @@ try {
     // session: a kill mid-queue can only keep what was written, and the
     // test must not race an in-flight put (that was the truncation).
     const wantedDraft = "Restart draft base. RESTART_DRAFT\n\nSecond paragraph stays.\n";
-    await window.until("""
-      const done = arguments[arguments.length - 1];
-      window.__TAURI_INTERNALS__.invoke("get_draft", { path: arguments[0] })
-        .then((draft) => done(draft?.text === arguments[1] ? draft.text : null), () => done(null));
-    """, draftPath, wantedDraft);
+    let landed = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const result = await window.invoke("get_draft", { path: draftPath });
+      if (result.ok?.text === wantedDraft) { landed = result.ok; break; }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal(landed?.text, wantedDraft, "the full draft landed before the app was killed");
     await webdriver("DELETE", `/session/${session}`);
     session = undefined;
     session = (await webdriver("POST", "/session", {
