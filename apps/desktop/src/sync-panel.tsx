@@ -184,8 +184,11 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
   if (mesh && !server) {
     return (
       <div className="sync-settings-view">
+        <header className="sync-hero">
+          <div><h3>Devices &amp; sync</h3><small>Local-first mesh</small></div>
+          <span className="sync-pill" data-state={mesh.state}><i />{meshSummary(mesh).label}</span>
+        </header>
       <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
-        <p className="sync-summary" role="status" data-state={mesh.state}>{meshSummary(mesh).label}</p>
         {mesh.state === "error" && (
           <p className="sync-warning">
             The last sync round could not read or write the vault folder. Changes stay on this device until it works
@@ -210,6 +213,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
   if (!status && server) {
     return (
       <div className="sync-settings-view">
+        <header className="sync-hero"><div><h3>Sync server</h3><small>Self-hosted devices</small></div></header>
       <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
         {error && <p className="sync-warning">{error}</p>}
         <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} />
@@ -220,6 +224,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
   if (!status) {
     return (
       <div className="sync-settings-view">
+        <header className="sync-hero"><div><h3>Devices &amp; sync</h3><small>Set up sync for this vault</small></div></header>
         <SyncSetup host={tauriSyncSetup} joining={joining} onStarted={() => void store.refresh()} />
         <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
       </div>
@@ -227,8 +232,11 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
   }
   return (
     <div className="sync-settings-view">
+      <header className="sync-hero">
+        <div><h3>Devices &amp; sync</h3><small>Local-first mesh</small></div>
+        <span className="sync-pill" data-state={status.state}><i />{syncSummary(status)}</span>
+      </header>
       <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
-      <p className="sync-summary" role="status" data-state={status.state}>{syncSummary(status)}</p>
       <dl className="sync-details">
         <dt>This device</dt><dd>{status.device}</dd>
         <dt>Last synced</dt><dd>{ago(status.last_success_seconds_ago)}</dd>
