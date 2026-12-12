@@ -250,9 +250,9 @@ fn plan_link_updates_with_links(
     for (path, source, links) in notes {
         let new_path = moved(path);
         for link in links {
-            let old_target = before.resolve(path, &link);
+            let old_target = before.resolve(path, link);
             let expected = old_target.as_deref().map(moved);
-            let actual = after.resolve(&new_path, &link);
+            let actual = after.resolve(&new_path, link);
             if actual == expected {
                 continue;
             }
@@ -265,7 +265,7 @@ fn plan_link_updates_with_links(
                 });
                 continue;
             };
-            let Some((start, end, angle)) = target_span(source, &link) else {
+            let Some((start, end, angle)) = target_span(source, link) else {
                 plan.problems.push(LinkProblem {
                     path: new_path.clone(),
                     start_byte: link.start_byte,
@@ -275,7 +275,7 @@ fn plan_link_updates_with_links(
                 continue;
             };
             let raw = &source[start..end];
-            let chosen = candidates(&link, raw, angle, &new_path, &expected)
+            let chosen = candidates(link, raw, angle, &new_path, &expected)
                 .into_iter()
                 .find(|candidate| {
                     let text = format!(
