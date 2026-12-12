@@ -82,13 +82,20 @@ shared-core digest module.
   `DRYRESP {"error": "invalid_task_text"}`. The fixture asked `complete_task`
   for line 3, but its checkbox is on line 4 (line 3 is prose). Fixed in
   `0d69254`: the line is read from `list_tasks` and asserted to be 4.
+- RED after the line fix: the batch smoke at `761ad55f` failed at
+  `smoke_mcp.py:1248` with an empty `done` bucket (`AssertionError`):
+  `weekly_review` buckets a done task by its recorded completion date, not
+  the older due date, and the fixture's range ended before that date. Fixed
+  in `6fcd48e`, which derives the review week from the completion field in
+  the note; plain, batch-state and recovery smokes then exited 0 on the
+  Bazzite desktop.
 - Local gates on the Bazzite desktop through `scripts/run_heavy.sh` at
   `19e1035f`: `cargo fmt --all -- --check` exit 0,
   `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0,
   `cargo test --locked -p pkm-vault-fs -p pkm-mcp` exit 0.
 - CI gate: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`,
   `supply-chain`) on the exact final head SHA; run id and per-job results are
-  in the task report. Checked code tree: `0d69254`.
+  in the task report. Checked code tree: `6fcd48e`.
 
 ## Crypto issue 4: pre-auth message cap (mesh transports)
 
