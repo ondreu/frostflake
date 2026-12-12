@@ -159,6 +159,9 @@ async def main(directory):
                 offer[k] = v
             if "join_url" in offer and "code" in offer:
                 break
+        # The offer URL reaches the joiner through the TLS-terminating
+        # proxy with the upstream scheme; join over the public address.
+        offer["join_url"] = url + offer["join_url"][offer["join_url"].index("/v1/pairing/"):]
         nas_state = root / "NAS.sync"
         joined = parse_lines(run(directory / "pkm-sync-client", "join", offer["join_url"],
                                  offer["code"], "NAS", "--state", nas_state, "--ca-file", ca))
