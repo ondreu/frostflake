@@ -1633,3 +1633,17 @@ yields them, kept as it was and pinned by test.
 | Green after the fix | 2026-12-10: `pkm-retrieval` backlink/graph tests, `pkm-vault-fs` backlink tests, shared UI tests, MCP smoke and web ABI context assertions pass. |
 | `scripts/check.sh` | 2026-12-10, `ba59219f` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
 | `scripts/web_checks.sh` | 2026-12-10, `ba59219f` through `scripts/run_heavy.sh --wait --exclusive` with `NODE_PATH=/var/home/ondreu/pkm-a2-tools/node_modules`: exit 0 (ABI with the new context fields, stores, preview, properties, server sync, welcome, mobile, rotation, large vault). |
+
+## Sync B4: batched initial push (branch `iris/sync-b4-push`, 2026-12-12)
+
+Bug: server-path initial push saved the full sync state per file and pushed one
+version per request (~40× slower than mesh; see `docs/bugs/2026-12-11-sync.md`
+B4). Fix: the engine batches one scan's changes into server groups of up to 64
+versions (`crates/pkm-sync/src/engine.rs`); the pending/outbox protocol and the
+wire formats are unchanged, and a crash mid-push replays the same version ids.
+
+| Check | Latest result |
+| --- | --- |
+| Bench guard | 2026-12-12: `initial_push_batches_versions_and_state_saves` (`crates/pkm-sync-server/tests/engine.rs`, 200 synthetic notes): before 200 pushes / 501 saves / 60,000 billed file-records / 683 ms; after 4 pushes (max 64 versions) / 13 saves / 1,768 billed / 408–441 ms. Red without the fix (exit 101, per-file saves), green with it. |
+| Crash resume | 2026-12-12: `crash_mid_initial_push_resumes_without_loss_or_duplicates`: kill after the server accepts the first batch, restart replays idempotently, peer byte-identical, server sequence exactly one per note. Passes before (correctness unchanged) and after the fix. |
+| Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-sync-web` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait`; workspace `cargo clippy -- -D warnings` and `cargo fmt --check` exit 0. |
