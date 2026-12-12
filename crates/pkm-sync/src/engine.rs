@@ -1381,7 +1381,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state.conflicts.remove(&file_id);
         // Remember the chosen revision until the push lands, so a pull
         // that re-offers the shown side does not re-pend the answer.
-        state.resolved.insert(file_id, record.other_revision.clone());
+        state
+            .resolved
+            .insert(file_id, record.other_revision.clone());
         self.store.save(&state).await?;
         Ok(true)
     }
