@@ -1771,3 +1771,40 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
+
+## Nightly fuzzing: parsers and write-path planners (branch `iris/nightly-fuzz`, 2026-12-12)
+
+`fuzz/` (cargo-fuzz/libFuzzer, outside the main workspace) gained seven
+targets alongside the seven pre-existing ones (sync_envelope,
+sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing,
+patch_apply): `markdown_roundtrip` (leaf tokens tile the source,
+node ranges valid/ordered/parent-contained, JSON export bounded),
+`frontmatter_edit` (byte-range split tiles the body; planned edits
+re-parse), `canvas_patch` (file references span exact JSON strings;
+planned edits are idempotent), `move_planner` (deterministic plans;
+removed text equals the source slice), `tasks_query` (parse/evaluate
+total and deterministic), `bases_formula` (base parse/evaluate and
+formula recalculation bounded), `sync_wire` (serde round-trips,
+`Push::validate` deterministic, mesh disk records refuse damage).
+Seed corpora live under `fuzz/corpus/<target>/` (168 KiB total),
+including the three crash inputs below. `.github/workflows/fuzz.yml`
+runs nightly (03:37 UTC) plus `workflow_dispatch`, 300 s per target,
+SHA-pinned actions, crash artifacts uploaded on failure; `check.yml`
+and `scripts/check.sh` are unaffected (the fuzz crate stays outside
+the workspace).
+
+Two crashes found and fixed, each with a failing-first test in the
+owning crate:
+
+| Crash | Crate | Fix | Test |
+| --- | --- | --- | --- |
+| `crash-982d378a…` and `crash-f1ea9ec8…`: panic `finalize(...).unwrap()` on `None` (and double-finalize assert) in the vendored comrak block parser | `third_party/comrak` (via `pkm-syntax`) | `close_blocks_down_to`/`add_child` stop at the root; `finalize_borrowed` is idempotent for already-finalized nodes | `markdown_roundtrip_crash_input_parses`, `move_planner_crash_input_parses` (`crates/pkm-syntax/tests/fuzz_regressions.rs`); RED: both panicked at `parser/mod.rs:2478`, GREEN: 2/2 plus the full `pkm-syntax` suite (47 tests) |
+| `crash-27c6bce0…`: stack overflow from 1616 nested `(` in the tasks query parser | `pkm-core` | `Parser.depth` bounded at 128 groups; deeper nesting refuses with a `QueryError` | `deeply_nested_groups_refuse_instead_of_overflowing_the_stack` (`crates/pkm-core/tests/fuzz_regressions.rs`); RED: stack overflow abort, GREEN: 3/3 plus the `pkm-core` suite |
+
+Local runs (Bazzite desktop, `scripts/run_heavy.sh`, 600 s per
+target): `markdown_roundtrip`, `frontmatter_edit`, `canvas_patch`,
+`move_planner` clean; `tasks_query` found the crash above. Remaining
+targets ran on GitHub runners through `fuzz.yml` (see the task
+report for run ids). CI's first fuzz run also caught the comrak
+panic, which is how the fix's first iteration was verified before
+the local regression tests went green.
