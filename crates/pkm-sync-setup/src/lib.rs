@@ -871,10 +871,11 @@ impl SetupState {
                     let slot = join.slot.as_deref().ok_or(SetupError::Protocol)?;
                     let pake = join.pake.as_ref().ok_or(SetupError::Protocol)?;
                     let mut body = format!("{}\n{}", join.public, join.name);
-                    if let (Some(signing), Some(device)) =
-                        (&join.signing_public, join.chosen_device_id)
-                    {
-                        body.push_str(&format!("\n{signing}\n{device}"));
+                    if let Some(signing) = &join.signing_public {
+                        body.push_str(&format!("\n{signing}"));
+                        if let Some(device) = join.chosen_device_id {
+                            body.push_str(&format!("\n{device}"));
+                        }
                     }
                     if join.session {
                         body.push_str(&format!("\n{SESSION_REQUEST}"));

@@ -2475,37 +2475,6 @@ fn insert_device_with_id(
     Ok((device, token))
 }
 
-fn insert_device(
-    transaction: &Transaction<'_>,
-    vault: VaultId,
-    name: &str,
-    new: &NewDevice,
-) -> Result<(DeviceId, String)> {
-    let device = DeviceId::random().map_err(random_error)?;
-    let mut secret = [0u8; 32];
-    getrandom::fill(&mut secret).map_err(random_error)?;
-    let token: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
-    let changed = transaction.execute(
-        "INSERT INTO devices
-             (token_sha256, device_id, vault_id, name, kind, read_only, expires_at, created_at)
-         SELECT ?1, ?2, vault_id, ?3, ?5, ?6, ?7, ?8 FROM vaults WHERE vault_id = ?4",
-        params![
-            digest(&token),
-            device.to_string(),
-            name,
-            vault.to_string(),
-            new.kind.as_sql(),
-            i64::from(new.read_only),
-            new.expires_at.map(to_sql),
-            to_sql(new.created_at)
-        ],
-    )?;
-    if changed == 0 {
-        return Err(StoreError::NotFound);
-    }
-    Ok((device, token))
-}
-
 fn digest(token: &str) -> String {
     Sha256::digest(token.as_bytes())
         .iter()
