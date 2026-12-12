@@ -1803,3 +1803,17 @@ under filters.
 | Check | Latest result |
 | --- | --- |
 | Parity tests | `t3_desktop_core_and_wasm_recalculate_identically_on_the_golden_fixture`, `t3_sum_cells_recalculate_identically_across_hosts` (`crates/pkm-web/tests/table_recalc_parity.rs`); `t4_filters_give_the_same_path_set_on_vault_web_and_index`, `t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change` (`crates/pkm-web/tests/search_parity.rs`). Desktop command and MCP call the same core planners the WASM boundary wraps. |
+
+## Security hunt: MCP + sync server (`iris/mcp-security-hunt`, 2026-12-12)
+
+Findings and live-probe evidence: `docs/bugs/2026-12-12-security-hunt.md`
+(SECRET-01 hidden-folder note paths, fixed; SECRET-02 unbounded note reads,
+fixed). Probes ran on the Bazzite desktop against synthetic vaults and a
+loopback sync server through `scripts/run_heavy.sh --wait`.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12: `hidden_folder_note_paths_are_refused` FAILED (hidden read succeeded); `oversized_note_is_refused` passed only after `MAX_NOTE_BYTES` existed (compile error E0425 before). |
+| Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
+| Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
+| GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
