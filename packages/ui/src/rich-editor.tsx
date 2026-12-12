@@ -609,7 +609,7 @@ class NoteController {
         }
         this.updateMenu();
       },
-      onSelectionUpdate: () => { this.updateMenu(); },
+      onSelectionUpdate: () => { this.updateMenu(); this.env.changed(); },
       onBlur: ({ event }) => {
         // A touch tap may focus a menu button; that must not dismiss the card
         // before its click handler picks the item.
@@ -1098,6 +1098,59 @@ class NoteController {
     if (!selection.empty) void this.flush();
   }
 
+  /** Removes every inline mark from the selection, writing the plain text back. */
+  clearMarks(): void {
+    const { state, view } = this.editor;
+    const { selection, schema } = state;
+    if (!this.env.canWrite || selection.empty || !this.inOneBlock(selection)) return;
+    const tr = state.tr.setMeta("frostflake", "format");
+    for (const mark of Object.values(schema.marks)) tr.removeMark(selection.from, selection.to, mark);
+    view.dispatch(tr);
+    view.focus();
+    void this.flush();
+  }
+
+  /** The block kind under the caret, for the toolbar's block menu. */
+  currentBlockKind(): BlockKindTarget | null {
+    const { selection } = this.editor.state;
+    const node = selection.$from.parent;
+    if (node.type.name !== "textUnit") return null;
+    const kind = String(node.attrs.kind);
+    if (kind === "heading") return { heading: Number(node.attrs.level) || 1 };
+    if (kind === "list_item") {
+      if (node.attrs.checked !== null) return "task";
+      return node.attrs.ordered ? "numberedList" : "bulletList";
+    }
+    if (kind === "paragraph" || kind === "quote" || kind === "bulletList"
+      || kind === "numberedList" || kind === "task" || kind === "codeFence") return kind;
+    return "paragraph";
+  }
+
+  canUndo(): boolean { return this.history.canUndo(); }
+  canRedo(): boolean { return this.history.canRedo(); }
+
+  /** The inline marks active at the selection, for the toolbar's pressed states. */
+  marksAtSelection(): FormatMark[] {
+    const { state } = this.editor;
+    const { selection, schema, storedMarks } = state;
+    const types: FormatMark[] = ["strong", "em", "del", "code"];
+    return types.filter((type) => selection.empty
+      ? Boolean(schema.marks[type].isInSet(storedMarks ?? selection.$from.marks()))
+      : state.doc.rangeHasMark(selection.from, selection.to, schema.marks[type]));
+  }
+
+  /** Opens the slash card at the caret without typing a slash. */
+  openBlockMenu(): void {
+    const { state, view } = this.editor;
+    const sel = state.selection;
+    if (!this.editor.isEditable || !(sel instanceof TextSelection) || !sel.empty
+      || sel.$from.depth !== 1 || sel.$from.parent.type.name !== "textUnit") return;
+    const coords = view.coordsAtPos(sel.from);
+    this.menu = { kind: "items", query: "", selected: 0, x: coords.left, y: coords.bottom + 6,
+      from: sel.from, to: sel.from };
+    this.env.changed();
+  }
+
   commentSelection(): CommentSelection | null {
     const base = this.base;
     const selection = this.editor.state.selection;
@@ -1159,7 +1212,10 @@ class NoteController {
   formatBlock(kind: BlockKindTarget) {
     const { selection, doc } = this.editor.state;
     const unit = this.entries[selection.$from.index(0)]?.unit;
-    if (unit && selection.$from.pos <= doc.content.size) this.editBlockStructure({ op: "transform", unit, kind });
+    if (unit && selection.$from.pos <= doc.content.size) {
+      this.editBlockStructure({ op: "transform", unit, kind });
+      this.editor.view.focus();
+    }
   }
 
   insertFormatted(source: string, block = false) {
@@ -2965,14 +3021,16 @@ class NoteController {
     const sel = state.selection;
     const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, "", ATOM);
     const found = slashQuery(before);
+    const menu = this.menu;
+    const from = found ? sel.from - before.length + found.from : menu?.from ?? sel.from;
+    const to = found ? sel.from : menu?.to ?? sel.from;
     this.menu = null;
-    if (!found) {
+    if (!found && from !== to) {
       this.env.changed();
       return;
     }
-    const from = sel.from - before.length + found.from;
-    let tr = state.tr.insertText(markdown, from, sel.from);
-    const at = tr.mapping.map(sel.from);
+    let tr = state.tr.insertText(markdown, from, to);
+    const at = tr.mapping.map(to);
     tr = tr.setSelection(Selection.near(tr.doc.resolve(at)));
     this.editor.view.dispatch(tr);
     this.editor.view.focus();
@@ -3063,6 +3121,7 @@ export default function RichEditor(props: PreviewProps) {
   const sourceTrigger = useRef<HTMLElement | null>(null);
   const draggedBlock = useRef<Unit | null>(null);
   const [blockDropAt, setBlockDropAt] = useState<Unit | null>(null);
+  const [blockDropBefore, setBlockDropBefore] = useState(true);
   const root = useRef<HTMLDivElement>(null);
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
@@ -3330,6 +3389,9 @@ export default function RichEditor(props: PreviewProps) {
   </form>;
   const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
     insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
+    current={controller.currentBlockKind()} active={controller.marksAtSelection()} canUndo={controller.canUndo()} canRedo={controller.canRedo()}
+    undo={() => controller.undo()} redo={() => controller.redo()} clearMarks={() => controller.clearMarks()}
+    openBlockMenu={() => controller.openBlockMenu()}
     attach={host.importAttachment ? (files) => controller.attach(files) : undefined}
     comment={canComment ? () => {
       const selection = controller.commentSelection();
@@ -3349,6 +3411,8 @@ export default function RichEditor(props: PreviewProps) {
         if (!target || target.unit === draggedBlock.current) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
+        const rect = target.element.getBoundingClientRect();
+        setBlockDropBefore(event.clientY < rect.top + rect.height / 2);
         setBlockDropAt(target.unit);
       }} onDrop={(event) => {
         const unit = draggedBlock.current;
@@ -3402,7 +3466,7 @@ export default function RichEditor(props: PreviewProps) {
       {canWrite && blocks.map(({ element, unit, source }, index) => {
         const active = draftBlock?.element === element;
         return createPortal(<div className="block-controls" contentEditable={false}>
-          {unit === blockDropAt && <span className="block-drop-indicator" aria-hidden="true" />}
+          {unit === blockDropAt && <span className={blockDropBefore ? "block-drop-indicator" : "block-drop-indicator after"} aria-hidden="true" />}
           {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
             down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
             canTransform={TEXT_KINDS.has(unit.kind) || unit.kind === "fence"}

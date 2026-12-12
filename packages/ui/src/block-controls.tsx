@@ -73,10 +73,12 @@ export function BlockControls({ unit, up, down, canTransform, onStep, onSource, 
               {transforms.map(({ label }, index) => <option key={label} value={index}>{label}</option>)}
             </select>
           </label>}
+          {onSource && <button type="button" className="secondary" onClick={() => {
+            if (menu.current) menu.current.open = false;
+            onSource();
+          }}>{editSource}</button>}
         </div>}
       </details>
-      {onSource && <button type="button" className="icobtn" aria-label={editSource} title={editSource}
-        onClick={onSource}><Icon name="type" /></button>}
     </div>
   );
 }
