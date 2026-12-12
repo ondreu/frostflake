@@ -2449,8 +2449,13 @@ class NoteController {
    * is refused with a message instead.
    */
   private tableAt(units: Unit[], unit: Unit): Unit | null {
-    return findUnit(units, unit.hash, unit.start)
-      ?? units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start) ?? null;
+    const found = findUnit(units, unit.hash, unit.start)
+      ?? units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start);
+    if (found) return found;
+    // A node view can briefly carry the table's old offsets after an edit above
+    // it; with exactly one table in the note the table is unambiguous.
+    const tables = units.filter((candidate) => candidate.kind === "table");
+    return tables.length === 1 ? tables[0]! : null;
   }
 
   /** Applies a core-planned table operation against the captured table. */
