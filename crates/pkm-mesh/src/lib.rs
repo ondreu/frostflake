@@ -506,7 +506,7 @@ impl Replica {
     /// (the peer would refuse them as a fork).
     pub fn missing_for(&self, frontier: &Frontier) -> Vec<Entry> {
         let mut out = Vec::new();
-        for (_author, log) in &self.logs {
+        for (author, log) in &self.logs {
             let floor = self.floor.get(author).copied().unwrap_or(0) as usize;
             let start = match frontier.get(author) {
                 None => 0,
@@ -538,7 +538,7 @@ impl Replica {
         let _ = peer;
         let keep = self.keep_set();
         let mut out = Vec::new();
-        for (author, log) in &self.logs {
+        for (_author, log) in &self.logs {
             for (entry, _) in log {
                 if keep.contains(&entry.version.id()) {
                     out.push(entry.clone());
@@ -1495,7 +1495,7 @@ impl Device {
         let (records, kept) = store::read(bytes);
         let mut records = records.into_iter();
         let first = records.next().ok_or(OpenError::NoVault)?;
-        let (roster, pending_checkpoint): (Roster, Option<store::Checkpoint>) = match first {
+        let (mut roster, pending_checkpoint): (Roster, Option<store::Checkpoint>) = match first {
             store::Record::Op(create) => (Roster::join(create).map_err(OpenError::Roster)?, None),
             store::Record::Checkpoint(cp) => {
                 let create = cp
