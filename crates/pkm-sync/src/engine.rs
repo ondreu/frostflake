@@ -1202,9 +1202,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                                 && path_key(&other.path) == path_key(path)
                         })
                     });
-                    let target_claimed = !pure_rename_race
-                        && metadata.path != at
-                        && occupant_tracked;
+                    let target_claimed =
+                        !pure_rename_race && metadata.path != at && occupant_tracked;
                     let mut handled_collision = false;
                     if target_claimed && !blocked {
                         let placed: Vec<Placed> = state
@@ -1226,32 +1225,26 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             // This file loses the path: land its bytes at
                             // the sibling and record that path. The tail
                             // below still saves the incoming base.
-                            if edited && current.is_some() {
+                            if edited && let Some(cur) = &current {
                                 self.merge_into(
                                     state,
                                     version.file_id,
                                     &file,
                                     &at,
-                                    current.as_ref().expect("edited implies present"),
+                                    cur,
                                     &theirs,
                                     report,
                                     local,
                                 )
                                 .await?;
                             } else if current.is_none() {
-                                self.write_new(
-                                    state,
-                                    version.file_id,
-                                    &at,
-                                    &theirs,
-                                    local,
-                                    report,
-                                )
-                                .await?;
-                            } else if current.as_ref() != Some(&metadata.revision) {
-                                let cur = current.clone().expect("present");
-                                self.replica.write(&at, &theirs, Some(&cur)).await?;
-                                local.wrote(&at, &theirs);
+                                self.write_new(state, version.file_id, &at, &theirs, local, report)
+                                    .await?;
+                            } else if current.as_deref() != Some(metadata.revision.as_str()) {
+                                if let Some(cur) = &current {
+                                    self.replica.write(&at, &theirs, Some(cur)).await?;
+                                    local.wrote(&at, &theirs);
+                                }
                             }
                             if let Some(rev) = local.get(&at).cloned() {
                                 self.replica.rename(&at, &sibling, &rev).await?;
@@ -1268,8 +1261,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             state.files.iter().find(|(other_id, other)| {
                                 **other_id != version.file_id
                                     && !other.deleted
-                                    && path_key(&other.path)
-                                        == path_key(&metadata.path)
+                                    && path_key(&other.path) == path_key(&metadata.path)
                             })
                             && let Some(sibling) = moves.get(occupant_id).cloned()
                             && let Some((occupant, occupant_rev)) =
@@ -1295,7 +1287,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         && !occupant_tracked
                     {
                         let aside = free_numbered(&occupant, &local.taken());
-                        self.replica.rename(&occupant, &aside, &occupant_rev).await?;
+                        self.replica
+                            .rename(&occupant, &aside, &occupant_rev)
+                            .await?;
                         local.renamed(&occupant, &aside);
                     }
                     if blocked {

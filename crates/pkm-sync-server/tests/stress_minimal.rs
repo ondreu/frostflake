@@ -33,7 +33,10 @@ impl Transport for Direct<'_> {
         after: u64,
         at: Option<(u64, VersionId)>,
     ) -> Result<Changes, SyncError> {
-        self.store.get().changes(self.vault, after, at, 2).map_err(server)
+        self.store
+            .get()
+            .changes(self.vault, after, at, 2)
+            .map_err(server)
     }
     async fn missing_blobs(
         &self,
@@ -54,7 +57,9 @@ impl Transport for Direct<'_> {
             .map_err(server)
     }
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
-        self.store().push(self.vault, self.device, push).map_err(server)
+        self.store()
+            .push(self.vault, self.device, push)
+            .map_err(server)
     }
     async fn file_versions(
         &self,
@@ -78,7 +83,9 @@ struct Memory {
 
 impl Memory {
     fn put(&self, path: &str, text: &str) {
-        self.files.borrow_mut().insert(path.into(), text.as_bytes().to_vec());
+        self.files
+            .borrow_mut()
+            .insert(path.into(), text.as_bytes().to_vec());
     }
     fn put_bytes(&self, path: &str, bytes: Vec<u8>) {
         self.files.borrow_mut().insert(path.into(), bytes);
@@ -87,13 +94,20 @@ impl Memory {
         self.files.borrow_mut().remove(path);
     }
     fn text(&self, path: &str) -> Option<String> {
-        self.files.borrow().get(path).map(|bytes| String::from_utf8(bytes.clone()).unwrap())
+        self.files
+            .borrow()
+            .get(path)
+            .map(|bytes| String::from_utf8(bytes.clone()).unwrap())
     }
     fn snapshot(&self) -> BTreeMap<String, Vec<u8>> {
         self.files.borrow().clone()
     }
     fn check(&self, path: &str, expected: Option<&str>) -> Result<(), SyncError> {
-        let current = self.files.borrow().get(path).map(|bytes| revision_of(bytes));
+        let current = self
+            .files
+            .borrow()
+            .get(path)
+            .map(|bytes| revision_of(bytes));
         if current.as_deref() == expected {
             Ok(())
         } else {
@@ -170,7 +184,9 @@ impl StateStore for MemoryState {
         Ok(())
     }
     async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
-        self.bases.borrow_mut().insert(revision.into(), bytes.to_vec());
+        self.bases
+            .borrow_mut()
+            .insert(revision.into(), bytes.to_vec());
         Ok(())
     }
     async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
@@ -215,7 +231,11 @@ impl Device<'_> {
             lazy: None,
         };
         let report = block_on(engine.sync()).unwrap();
-        assert!(report.converged, "{} did not converge: {report:?}", self.name);
+        assert!(
+            report.converged,
+            "{} did not converge: {report:?}",
+            self.name
+        );
         report
     }
     fn pending(&self) -> Vec<pkm_sync::engine::PendingRecord> {
@@ -358,7 +378,11 @@ fn rename_beats_a_concurrent_delete_either_order() {
         settle(&[&alpha, &beta]);
 
         let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
-        alpha.replica.files.borrow_mut().insert("Archive/Plan.md".into(), bytes);
+        alpha
+            .replica
+            .files
+            .borrow_mut()
+            .insert("Archive/Plan.md".into(), bytes);
         beta.replica.remove("Plan.md");
 
         if rename_first {
@@ -576,7 +600,10 @@ fn a_remote_rename_onto_a_claimed_path_does_not_wedge() {
     beta.replica.remove("Other.md");
     beta.sync();
     let plan_bytes = beta.replica.files.borrow_mut().remove("Plan.md").unwrap();
-    beta.replica.files.borrow_mut().insert("Other.md".into(), plan_bytes);
+    beta.replica
+        .files
+        .borrow_mut()
+        .insert("Other.md".into(), plan_bytes);
     beta.sync();
 
     // Alpha, offline meanwhile, deleted Other.md and created a fresh
@@ -619,7 +646,11 @@ fn a_remote_rename_onto_an_untracked_file_does_not_wedge() {
     // Alpha renames Plan.md onto the path Beta holds untracked.
     beta.replica.put("Target.md", "beta untracked\n");
     let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
-    alpha.replica.files.borrow_mut().insert("Target.md".into(), bytes);
+    alpha
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Target.md".into(), bytes);
     alpha.sync();
 
     settle(&[&alpha, &beta]);
