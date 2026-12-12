@@ -95,7 +95,7 @@ impl Vault {
     ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
         let stamp = match Stamp::read(directory, &name.to_string_lossy()) {
             Ok(stamp) => stamp,
-            Err(VaultError::Io(error))
+            Err(error)
                 if matches!(
                     error.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::InvalidData
@@ -103,7 +103,7 @@ impl Vault {
             {
                 return Ok(None);
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(VaultError::Io(error)),
         };
         if let Some(hit) = self.note_cache.get(path, stamp) {
             return Ok(Some(hit));
@@ -126,7 +126,7 @@ impl Vault {
         let source: Arc<str> = Arc::from(note.source());
         let entry = Arc::new(ParsedNote {
             stamp: kept,
-            revision: Arc::from(note.revision()),
+            revision: Arc::from(note.revision().to_string().as_str()),
             tags: metadata::tags(note.source()).into(),
             links: metadata::links(note.source()).into(),
             tasks: metadata::tasks_filtered(note.source(), None).into(),

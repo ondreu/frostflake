@@ -91,7 +91,7 @@ impl Vault {
         let resolver = LinkResolver::new(sources.iter().map(|(path, _)| path.clone()));
         let mut found = Vec::new();
         for (source_path, parsed) in &sources {
-            for link in &parsed.links {
+            for link in parsed.links.iter() {
                 if resolver.resolve(source_path, link).as_deref() == Some(path) {
                     let link_context = pkm_retrieval::backlink_context::for_link_range(
                         &parsed.source,
