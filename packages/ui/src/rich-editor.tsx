@@ -1505,6 +1505,16 @@ class NoteController {
 
   /** Writes the current held text to the draft store, unless it equals the saved base. */
   private writeDraftSoon(): void {
+    try {
+      this.writeDraftSoonInner();
+    } catch {
+      // A draft write must never break a keystroke (the created-empty
+      // first-keystroke race: any throw inside onUpdate can drop input).
+      // The autosave remains the safety net for this change.
+    }
+  }
+
+  private writeDraftSoonInner(): void {
     const base = this.base;
     const host = this.env.host;
     if (!base || !host.putDraft || !this.env.canWrite) return;
@@ -2799,12 +2809,13 @@ export default function RichEditor(props: PreviewProps) {
   // outside change) re-checks without disturbing the jump ordering. The
   // controller.base dep re-runs it once the follow lands the base (the
   // first run on a fresh load has no base yet and must not spend the
-  // check); version covers the follow-settle bump.
+  // check). NOT keyed on version: that changes per keystroke, and
+  // re-deciding mid-typing is both wasteful and racy.
   useEffect(() => {
     if (!controller.base || controller.base.path !== note.path) return;
     void controller.openDraft(note);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, note.path, note.revision, controller.base, version]);
+  }, [controller, note.path, note.revision, controller.base]);
 
   useEffect(() => {
     let live = true;
