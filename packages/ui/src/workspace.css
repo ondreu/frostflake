@@ -524,6 +524,26 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .phone-shell .format-stack { position: sticky; bottom: 0; z-index: 4; margin-block: var(--space-3) 0; }
 .phone-shell .format-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .phone-shell .format-bar > * { flex: 0 0 auto; }
+.fullscreen { margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0;
+  color: var(--color-text); background: var(--color-canvas); }
+.fullscreen-grid .fullscreen-body { padding: 0; overflow: hidden; }
+.fullscreen-grid .fullscreen-bar { background: var(--color-surface); border-color: var(--color-border); }
+.markdown-grid, .sheet-layout { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; height: 100%; }
+.grid-toolbar, .table-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
+  color: var(--color-text); background: var(--color-surface); border-block-end: 1px solid var(--color-border); }
+.grid-actions { position: relative; z-index: 3; }
+.grid-actions summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
+.grid-action-menu { position: absolute; inset: calc(100% + var(--space-2)) auto auto 0; display: grid; min-width: max-content;
+  max-height: 55dvh; overflow: auto; gap: var(--space-2); padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-card); box-shadow: var(--elevation-panel); }
+.cell-bar { display: grid; grid-template-columns: minmax(3em, auto) minmax(0, 1fr); align-items: center;
+  gap: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--color-surface-2); }
+.cell-bar input { min-width: 0; width: 100%; font-family: var(--mono); }
+.cell-bar output { font-family: var(--mono); color: var(--color-text-secondary); }
+.note-table > .table-tools { padding-block-start: 0; padding-block-end: var(--space-2); }
+.note-table table :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--color-border); }
+.markdown-grid .fullscreen-table { min-height: 0; }
+.markdown-grid .sheet-grid { border-spacing: 0; }
 .block-tools {
   position: absolute;
   inset: 0 var(--space-2) auto auto;

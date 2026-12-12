@@ -8,7 +8,7 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
-import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 import { BlockControls } from "./block-controls";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { useIsMobile } from "./mobile";
@@ -427,6 +427,8 @@ type ViewState = {
   unitAt: (pos: number | undefined) => Unit | null;
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
+  planTable: (unit: Unit, edit: TableEdit) => void;
+  recalculate: (unit: Unit) => void;
   blockMounted: () => void;
 };
 
@@ -453,7 +455,8 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
-          onStructure={view.canWrite ? view.structure : undefined} />
+          onStructure={view.canWrite ? view.structure : undefined}
+          onPlanEdit={view.canWrite ? view.planTable : undefined} onRecalculate={view.canWrite ? view.recalculate : undefined} />
       );
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
@@ -1838,6 +1841,44 @@ class NoteController {
       ?? units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start) ?? null;
   }
 
+  /** Applies a core-planned table operation against the captured table. */
+  planTable(unit: Unit, edit?: TableEdit): void {
+    if (!this.env.canWrite) return;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return;
+      const current = base.units.find(({ start, end, hash }) => start === unit.start && end === unit.end && hash === unit.hash);
+      if (!current) {
+        this.env.onStatus(t("grid.changed", "The table changed. Review the current cells and try again."));
+        return;
+      }
+      const { host } = this.env;
+      const range = { start: current.start, end: current.end };
+      const patch = edit ? await host.planTableEdit(base.source, range, edit) : null;
+      const patches = edit ? (patch ? [patch] : []) : await host.recalculateTable(base.source, range);
+      if (!patches.length) {
+        this.env.onStatus(t("grid.unchanged", "The table is up to date."));
+        return;
+      }
+      try {
+        const note = await host.editNote({ path: base.path, revision: base.revision, patches });
+        this.history.record(base.source, note.source, Date.now(), false);
+        await this.adopt(note);
+        this.env.onStatus(t("editor.saved", "Saved."));
+      } catch (error) {
+        const result = error as { kind?: string; recovery_id?: string } | null;
+        if (result?.kind === "conflict") {
+          await this.adopt(await host.readNote(base.path));
+          this.env.onStatus(t("grid.changed", "The table changed. Review the current cells and try again."));
+        } else {
+          if (result?.recovery_id) this.env.onRecovery(result.recovery_id);
+          this.env.onStatus(errorMessage(error));
+        }
+      }
+    });
+  }
+
   /** Adds or removes a table row or column. */
   structure(unit: Unit, op: TableOp): void {
     if (!this.env.canWrite) return;
@@ -2647,6 +2688,8 @@ export default function RichEditor(props: PreviewProps) {
     unitAt: (pos) => controller.unitAt(pos),
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
+    planTable: (unit, edit) => controller.planTable(unit, edit),
+    recalculate: (unit) => controller.planTable(unit),
     blockMounted,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath]);

@@ -2024,18 +2024,19 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row header, column 1").press("Escape");
   await page.locator('.preview [data-cell="0:0"]').waitFor();
   await waitForBytes(page, TABLE, encode(oneCell.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
-  // Full screen: the table opens as a read-only grid of its cells; Close shuts it.
+  // Full screen has the same cells and exposes editing through its formula bar.
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
   await page.getByRole("button", { name: "Full screen" }).click();
   const tableView = page.getByRole("dialog", { name: "Table" });
   const fullGrid = tableView.getByRole("grid", { name: "Table" });
   await fullGrid.waitFor();
-  assert.equal(await fullGrid.getAttribute("aria-readonly"), "true");
-  assert.deepEqual(await fullGrid.locator("thead th").allTextContents(), ["Part", "Qty"]);
-  assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Valve | big", "3", "Pump", "1"]);
+  assert.equal(await fullGrid.getAttribute("aria-readonly"), "false");
+  assert.deepEqual(await fullGrid.locator("thead th.sheet-letter").allTextContents(), ["A", "B"]);
+  assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Part", "Qty", "Valve | big", "3", "Pump", "1"]);
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
-  assert.equal(await fullGrid.locator("input").count(), 0, "the full-screen grid has no cell editors");
+  assert.equal(await fullGrid.locator("input").count(), 0, "the formula bar is the single cell editor");
+  assert.equal(await tableView.getByRole("textbox", { name: "Formula bar" }).isEditable(), true);
   await tableView.getByRole("button", { name: "Close" }).click();
   await tableView.waitFor({ state: "detached" });
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);

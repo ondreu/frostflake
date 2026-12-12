@@ -3,9 +3,12 @@ import { MermaidDiagram } from "./mermaid-view";
 import { ArtefactFrame } from "./artefact-view";
 import { BaseView } from "./bases";
 import { FullScreen } from "./fullscreen";
+import { MarkdownGrid } from "./markdown-grid";
+import { Icon } from "./icons";
+import { t } from "./i18n";
 import { AttachmentImage } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
-import type { FileKind, NoteHost, Unit } from "./host";
+import type { FileKind, NoteHost, TableEdit, Unit } from "./host";
 import type { TableOp } from "./edit-map";
 import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
 import { fenceKind } from "./fence-info";
@@ -325,49 +328,6 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     className="att-embed" onActivate={() => open(found.path)} />;
 }
 
-/**
- * A Markdown table's Full screen view: a scrollable grid with a sticky header
- * row, styled like the CSV grid (`sheet.tsx`). READ-ONLY for now: cells are
- * not editable here. Editing waits for the syntax tree, which will give each
- * cell's exact range for a cell patch.
- */
-export function FullScreenTable({ head, rows, align, render, tools }: {
-  head: Cell[];
-  rows: Cell[][];
-  align: ("center" | "right" | undefined)[];
-  render: (cell: Cell) => ReactNode;
-  /** Buttons shown before "Full screen" (table structure edits). */
-  tools?: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <div className="table-tools">
-        {tools}
-        <button type="button" className="secondary" onClick={() => setOpen(true)}>Full screen</button>
-      </div>
-      {open && (
-        <FullScreen title="Table" onClose={() => setOpen(false)}>
-          <div className="base-scroll fullscreen-table">
-            <table className="base-grid" role="grid" aria-label="Table" aria-readonly="true">
-              <thead>
-                <tr>{head.map((cell, i) => <th key={i} scope="col" style={{ textAlign: align[i] }}>{render(cell)}</th>)}</tr>
-              </thead>
-              <tbody>
-                {rows.map((row, r) => (
-                  <tr key={r}>
-                    {head.map((_, i) => <td key={i} style={{ textAlign: align[i] }}>{render(row[i] ?? "")}</td>)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </FullScreen>
-      )}
-    </>
-  );
-}
-
 /** #26: a reference links down to its definition; the definition links back. */
 function FootnoteRef({ id, label }: { id: string; label: string }): ReactNode {
   return (
@@ -496,15 +456,19 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, onPlanEdit, onRecalculate }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   /** Table structure edits (add or remove a row or column); shown only when given. */
   onStructure?: (unit: Unit, op: TableOp) => void;
+  onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
+  onRecalculate?: (unit: Unit) => void;
 }): ReactNode {
   /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
   const cellOpen = useRef(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [contextCell, setContextCell] = useState<{ row: number; column: number } | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
     setCellState(next);
@@ -548,11 +512,17 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}
         onKeyDown={editableCell ? (event) => {
+          if (onPlanEdit && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+            event.preventDefault();
+            setContextCell({ row, column });
+            return;
+          }
           if (event.key !== "Enter" && event.key !== "F2") return;
           event.preventDefault();
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
-        } : undefined}>
+        } : undefined}
+        onContextMenu={editableCell && onPlanEdit ? (event) => { event.preventDefault(); setContextCell({ row, column }); } : undefined}>
         <InlineView nodes={cellData.inline} ctx={ctx} />
       </Tag>
     );
@@ -581,7 +551,31 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }
     </>
   ) : undefined;
   return (
-    <>
+    <div className="note-table">
+      <div className="table-tools">
+        {tools}
+        <button type="button" className="icobtn" aria-label={t("grid.fullScreen", "Full screen")} title={t("grid.fullScreen", "Full screen")}
+          onClick={() => setFullscreen(true)}><Icon name="table" /></button>
+      </div>
+      {canWrite && onPlanEdit && contextCell && <div className="table-context-actions" role="group" aria-label={t("grid.actions", "Cell actions")}>
+        <button type="button" className="secondary" autoFocus onClick={() => {
+          onPlanEdit(unit, { op: "insert_row", row: Math.max(1, contextCell.row) }); setContextCell(null);
+        }}>{t("grid.rowAbove", "Insert row above")}</button>
+        <button type="button" className="secondary" onClick={() => {
+          onPlanEdit(unit, { op: "insert_row", row: contextCell.row + 1 }); setContextCell(null);
+        }}>{t("grid.rowBelow", "Insert row below")}</button>
+        {([["left", 0], ["right", 1]] as const).map(([side, shift]) => <button key={side} type="button" className="secondary"
+          onClick={() => { onPlanEdit(unit, { op: "insert_column", column: contextCell.column + shift }); setContextCell(null); }}>
+          {side === "left" ? t("grid.columnLeft", "Insert column left") : t("grid.columnRight", "Insert column right")}
+        </button>)}
+        <button type="button" className="secondary" disabled={contextCell.row === 0} onClick={() => {
+          onPlanEdit(unit, { op: "delete_row", row: contextCell.row }); setContextCell(null);
+        }}>{t("grid.removeRow", "Remove row")}</button>
+        <button type="button" className="secondary" disabled={head.length < 2} onClick={() => {
+          onPlanEdit(unit, { op: "delete_column", column: contextCell.column }); setContextCell(null);
+        }}>{t("grid.removeColumn", "Remove column")}</button>
+        <button type="button" className="secondary" onClick={() => setContextCell(null)}>{t("common.cancel", "Cancel")}</button>
+      </div>}
       <div className="u-table">
         <table>
           <thead><tr>{head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i]))}</tr></thead>
@@ -592,9 +586,18 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }
           </tbody>
         </table>
       </div>
-      <FullScreenTable head={head} rows={rows.slice(1)} align={align} tools={tools}
-        render={(cell) => <InlineView nodes={cell.inline} ctx={ctx} />} />
-    </>
+      {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
+        <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
+          markdown={text(unit.start, unit.end)} canWrite={canWrite}
+          render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
+          edit={({ row, column }, value) => {
+            if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
+            else void onCellEdit(unit, row, column, value);
+          }}
+          plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
+          recalculate={onRecalculate && (() => onRecalculate(unit))} />
+      </FullScreen>}
+    </div>
   );
 }
 
