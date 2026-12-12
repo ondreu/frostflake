@@ -14,8 +14,6 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
 };
-#[cfg(not(windows))]
-use cap_tempfile::TempDir;
 use pkm_core::{EditError, Note, Revision};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1783,25 +1781,15 @@ impl Vault {
                     });
                 }
                 let (directory, name) = self.note_location(Path::new(path))?;
-                // Windows (and FAT-family volumes) may have no hard links:
-                // there the note is staged under a hidden name and given
-                // its name with a rename that never replaces.
-                #[cfg(windows)]
-                {
-                    let mut staged = crate::staging::StagedFile::new_named(&directory)?;
-                    staged.write_all(note.source().as_bytes())?;
-                    crate::durable::sync_file(staged.as_file(), "created_file")?;
-                    staged.commit_new(name)?;
-                }
-                #[cfg(not(windows))]
-                {
-                    let temp = TempDir::new_in(&directory)?;
-                    let mut file = temp.create("note")?;
-                    file.write_all(note.source().as_bytes())?;
-                    crate::durable::sync_file(&file, "created_file")?;
-                    drop(file);
-                    temp.hard_link("note", &directory, name)?;
-                }
+                // Windows (and FAT-family volumes) may have no hard links,
+                // and Android denies the linkat commit: commit_created
+                // stages by name there and hard-links elsewhere.
+                crate::staging::StagedFile::commit_created(
+                    &directory,
+                    name,
+                    "note",
+                    note.source().as_bytes(),
+                )?;
                 crate::durable::sync_directory_after(&directory, "created_directory")?;
             }
             Prepared::Edit {
