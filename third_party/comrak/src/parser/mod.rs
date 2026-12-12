@@ -1295,9 +1295,9 @@ where
     fn finish_callout_titles(&mut self) {
         while let Some(title) = self.pending_callout_titles.last().copied() {
             while !self.current.same_node(title) {
-                self.current = self.finalize(self.current).unwrap();
+                self.current = self.finalize(self.current).unwrap_or(self.root);
             }
-            self.current = self.finalize(self.current).unwrap();
+            self.current = self.finalize(self.current).unwrap_or(self.root);
             self.pending_callout_titles.pop();
 
             // Remove empty title containers (no block children were produced).
@@ -2454,7 +2454,12 @@ where
     ) -> Node<'a> {
         while !parent.can_contain_type(&value) {
             self.close_unmatched_blocks();
-            parent = self.finalize(parent).unwrap();
+            if parent.same_node(self.root) {
+                // The root contains every block type; finalizing it
+                // twice would trip the `open` assert.
+                break;
+            }
+            parent = self.finalize(parent).unwrap_or(self.root);
         }
 
         assert!(start_column > 0);
@@ -2475,7 +2480,22 @@ where
 
     fn close_blocks_down_to(&mut self, container: Node<'a>) {
         while !self.current.same_node(container) {
-            self.current = self.finalize(self.current).unwrap();
+            if self.current.same_node(self.root) {
+                // Nothing above the root to close; finalizing the root
+                // here would run twice (assert on `open`). Found by
+                // fuzzing (2026-12-12).
+                break;
+            }
+            // A block with no parent (a paragraph detached by its own
+            // finalization) has nowhere to climb to: stop at the root
+            // instead of panicking.
+            match self.finalize(self.current) {
+                Some(parent) => self.current = parent,
+                None => {
+                    self.current = self.root;
+                    break;
+                }
+            }
         }
     }
 
@@ -2773,7 +2793,7 @@ where
             if self.cancellation.step() {
                 return Err(ParseCancelled);
             }
-            self.current = self.finalize(self.current).unwrap();
+            self.current = self.finalize(self.current).unwrap_or(self.root);
         }
 
         self.finalize(self.root);
@@ -2843,7 +2863,14 @@ where
     }
 
     fn finalize_borrowed(&mut self, node: Node<'a>, ast: &mut Ast) -> Option<Node<'a>> {
-        assert!(ast.open);
+        if !ast.open {
+            // Already finalized (a paragraph detached by its own
+            // finalization can be reached again while closing blocks).
+            // Finalizing twice has nothing left to do; report the
+            // parent instead of panicking. Found by fuzzing
+            // (2026-12-12).
+            return node.parent();
+        }
         ast.open = false;
 
         let parent = node.parent();
