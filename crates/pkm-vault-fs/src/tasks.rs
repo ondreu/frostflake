@@ -7,7 +7,7 @@ use serde::Serialize;
 use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
 
 use crate::search::visit_notes;
-use crate::{Vault, VaultError};
+use crate::{Vault, VaultError, load_note};
 
 /// Tasks per page at most.
 pub const MAX_TASK_LIMIT: usize = 100;
