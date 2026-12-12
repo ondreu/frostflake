@@ -691,3 +691,13 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - Nightly fuzzing (Iris, iris/nightly-fuzz, CI green on ed1e2dc; `fuzz.yml` ran 14 targets at 300 s each). It fixed two crashes, each with a failing-first test: a vendored comrak block-parser panic, and a stack overflow from deeply nested groups in the tasks query parser, which now refuses past depth 128. Gating on `claude/gate-fz`.
   - The mesh stress hunt hit its tool limit and continues. It found and fixed MESH-STRESS-01 (mesh.log reopened before the rename). Its main finding is a criss-cross divergence: two joins with identical bytes but different version IDs gave `merge_base` `None`. It is being fixed with a virtual merge base, MERGE_ALGORITHM 10, and two compaction tests still fail.
   - The crypto and mesh security review has started (`iris/crypto-mesh-review`). The keychain code is excluded while that task runs.
+- December 12, 2026, user answers on artifacts:
+  1. Caps of 2 MB and about 5 s: accepted.
+  2. Trust: remembered per-artifact permissions, Android-style (granted once per capability, listed and revocable in Settings). An optional setting asks again when the content changes; it is off by default.
+  3. Network: allowed in v1 per approval, as a per-artifact permission that names the hosts.
+  4. Maps: open, needs research.
+  5. Framework: probably vanilla first. The user wants a comparison of plain HTML+JS and React/Preact before deciding.
+  6. Stateful data: yes in principle, but avoid sidecar files if possible. Open, needs research on alternatives.
+  7. Chat: artifacts show in chat with a Save option that makes a standalone artifact, and agents may also embed them in a note (subject to the AI write mode).
+
+  Iris is updating `docs/design/artifacts.md` with these answers and the research for 4–6 (run_a5e3bbcc).
