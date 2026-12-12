@@ -920,9 +920,8 @@ fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, File), VaultError> 
             limit: MAX_NOTE_BYTES,
         });
     }
-    let text = String::from_utf8(bytes).map_err(|error| {
-        VaultError::Io(io::Error::new(io::ErrorKind::InvalidData, error))
-    })?;
+    let text = String::from_utf8(bytes)
+        .map_err(|error| VaultError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
     Ok((Note::from_source(text), file))
 }
 
@@ -1106,10 +1105,7 @@ mod tests {
             "Notes/.hidden/inner.md",
         ] {
             assert!(
-                matches!(
-                    vault.read_note(path),
-                    Err(VaultError::InvalidNotePath)
-                ),
+                matches!(vault.read_note(path), Err(VaultError::InvalidNotePath)),
                 "{path} read"
             );
             assert!(

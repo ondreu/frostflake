@@ -2780,8 +2780,8 @@ mod tests {
     /// `.frostflake`, `.git`, any dot-folder) are rejected before any
     /// folder or file is written, even with `create_folders`.
     #[test]
-    fn creates_and_moves_into_hidden_folders_are_rejected()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn creates_and_moves_into_hidden_folders_are_rejected() -> Result<(), Box<dyn std::error::Error>>
+    {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join(".obsidian"))?;
         fs::create_dir(root.path().join("Notes"))?;
@@ -2818,10 +2818,7 @@ mod tests {
                 link_updates: Vec::new(),
             },
         );
-        assert_eq!(
-            rejected_reason(&vault, &move_request),
-            "invalid_note_path"
-        );
+        assert_eq!(rejected_reason(&vault, &move_request), "invalid_note_path");
         assert!(root.path().join("Notes/Plan.md").exists());
         Ok(())
     }
