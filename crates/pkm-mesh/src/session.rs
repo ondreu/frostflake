@@ -352,7 +352,21 @@ fn recv_entries(
                     return Ok(());
                 }
             }
-            Some(_) => return Err(SessionError::Protocol),
+            Some(frontier) => {
+                // The peer may lag one round behind our drain point and
+                // send its final (empty) history round first; apply any
+                // entries and keep reading for the reply rounds.
+                device
+                    .replica
+                    .check_frontier(&frontier)
+                    .map_err(SessionError::Sync)?;
+                *received += device
+                    .replica
+                    .receive(&entries)
+                    .map_err(SessionError::Sync)?;
+                device.refresh_cutoffs();
+                save.save(device).map_err(SessionError::Save)?;
+            }
         }
     }
 }
@@ -553,6 +567,7 @@ pub fn run_gated(
             .map_err(SessionError::Sync)?;
         let to_send = device.replica.missing_for(&frontier);
         let mut cursor = 0usize;
+        let mut pending_wants: Option<Vec<VersionId>> = None;
         loop {
             if !on_round(&peer) {
                 return Err(SessionError::NotMember(peer));
@@ -562,20 +577,55 @@ pub fn run_gated(
             sent += mine.len();
             let sent_empty = mine.is_empty();
             conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
-            let (_next_frontier, entries) = recv_round(device, save, conn, &mut received)?;
+            // The initiator may finish sending a round before us and
+            // move to fetch-on-demand while we still owe rounds: accept
+            // its wants message at any round boundary (bug B2).
+            let mut round_wants: Option<Vec<VersionId>> = None;
+            let entries = loop {
+                let raw = conn.recv()?;
+                if let Some(w) = parse_wants(&raw) {
+                    round_wants = Some(w);
+                    break Vec::new();
+                }
+                let (frontier, entries) = parse_history(&raw).ok_or(SessionError::Protocol)?;
+                match frontier {
+                    None => {
+                        received += device
+                            .replica
+                            .receive_snapshot(&entries)
+                            .map_err(SessionError::Sync)?;
+                        device.refresh_cutoffs();
+                        save.save(device).map_err(SessionError::Save)?;
+                    }
+                    Some(frontier) => {
+                        device
+                            .replica
+                            .check_frontier(&frontier)
+                            .map_err(SessionError::Sync)?;
+                        break entries;
+                    }
+                }
+            };
             received += device
                 .replica
                 .receive(&entries)
                 .map_err(SessionError::Sync)?;
             device.refresh_cutoffs();
             save.save(device).map_err(SessionError::Save)?;
+            if round_wants.is_some() {
+                pending_wants = round_wants;
+                break;
+            }
             if sent_empty && entries.is_empty() {
                 break;
             }
         }
         // Fetch-on-demand (bug B2): answer the initiator's wants,
         // state our own, then receive the initiator's reply entries.
-        let wants = parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let wants = match pending_wants {
+            Some(w) => w,
+            None => parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?,
+        };
         let reply = device.replica.entries_for_versions(&wants);
         send_entries(conn, &reply)?;
         let own = device.replica.missing_content_wants();
