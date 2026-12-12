@@ -114,9 +114,10 @@ The UI refactor itself runs in parallel (Codex on `claude/ui-a-shell`); the codi
 Main itself is red on web (empty-note first keystroke; dropped PDF vanishing once, CI 48900185510) — Iris task `frostflake-empty-note-keystroke` owns those.
 **V9 production UI (December 11):** Chunk A is on `claude/ui-a-shell` for exact-commit gating. The workspace shares the Glacier shell, tabs, Quick access, Deep search, device-local panel settings, and the disconnected AI surfaces. Continue with chunk B after the shell gate, then C (including J), E, G, F, H, I and D as recorded in the UI review. Use the approved V9 sources and a new disposable Snowbox copy for each chunk.
 
+**UI chunk A rebase (December 12):** T14 pin listing, pin, unpin and ordered moves are now wired. The browser switcher regression checks each seeded vault's exact file list and store identity. The desktop latency probe keeps its temporary input inside the edited paragraph, checks all 30 insertions, and checks the full saved bytes after Escape.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
-- Pinned notes show a Planned label until the vault-backed, revision-checked pin list is available (T14 in `docs/function-audit.md`).
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).
 - Browser Deep search shows Semantic as Planned. The WASM search path uses BM25 in both browser and server sessions. Wire a meaning-based ranker before enabling the control. Native search can use the configured local model.
 - The AI dock and workspace show Not connected. Tools, Skills, Connections and Context are marked Planned until a real MCP client can supply tools, scopes, activity and conversation state. No synthetic chat data belongs in vaults or device preferences.

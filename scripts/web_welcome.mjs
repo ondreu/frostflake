@@ -121,12 +121,14 @@ try {
   await choices.getByRole("button", { name: "Field notes" }).click();
   await page.waitForURL(`**/?vault=${first}`);
   await page.waitForFunction(() => window.pkmSpike?.store);
-  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), ["Inbox/Synthetic.md"]);
+  assert.equal(await page.evaluate(() => window.pkmSpike.store.name), `notes-${first}`);
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);
   await switcher.click();
   await choices.getByRole("button", { name: "Garden" }).click();
   await page.waitForURL(`**/?vault=${second}`);
   await page.waitForFunction(() => window.pkmSpike?.store);
-  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
+  assert.equal(await page.evaluate(() => window.pkmSpike.store.name), `notes-${second}`);
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), secondPaths);
 
   // 4. The most recently opened vault is listed first; opening one from the
   // list loads it by address.

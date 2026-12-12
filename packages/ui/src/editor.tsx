@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
-import { errorMessage, type Capabilities, type FileKind, type NoteHost, type Snapshot } from "./host";
+import { errorMessage, type Capabilities, type FileKind, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
@@ -184,6 +184,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [status, setStatus] = useState("");
   const [view, setView] = useState<"preview" | "source">("preview");
   const [filesVersion, setFilesVersion] = useState(0);
+  const [pins, setPins] = useState<PinnedEntry[] | null>(null);
+  const [pinError, setPinError] = useState("");
+  const [pinBusy, setPinBusy] = useState(false);
   const refreshFiles = useCallback(() => setFilesVersion((version) => version + 1), []);
   // Notes written by sync are not local edits, so nothing else bumps the
   // version; every host feeds the same applied-change marker here.
@@ -214,6 +217,38 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void host.capabilities().then(setCapabilities, (error) => setStatus(errorMessage(error)));
   }, [host]);
   const canWrite = capabilities.write;
+  const canPin = canWrite && !!host.pin && !!host.unpin;
+
+  useEffect(() => {
+    if (!host.listPinned || pinBusy) return;
+    let active = true;
+    void host.listPinned().then((items) => {
+      if (active) setPins(items);
+    }, (error) => {
+      if (active) setPinError(errorMessage(error));
+    });
+    return () => { active = false; };
+  }, [host, filesVersion, pinBusy]);
+
+  async function changePins(write: () => Promise<PinnedEntry[]>) {
+    if (!canWrite || pinBusy) return;
+    setPinBusy(true);
+    setPinError("");
+    try {
+      setPins(await write());
+    } catch (error) {
+      setPinError(errorMessage(error));
+    } finally {
+      setPinBusy(false);
+    }
+  }
+
+  const notePinned = pins?.some((pin) => pin.path === note?.path) ?? false;
+  const pinLabel = notePinned ? t("pins.unpin", "Unpin note") : t("pins.pin", "Pin note");
+  function togglePin(path: string) {
+    const write = notePinned ? host.unpin : host.pin;
+    if (write) void changePins(() => write.call(host, path));
+  }
   const canBatch = capabilities.batch;
   const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
   const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
@@ -490,6 +525,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
     { id: "reload", label: "Reload latest version", icon: "refresh", disabled: busy, onSelect: () => void loadNote(note.path) },
+    ...(canPin && pins && /\.md$/i.test(note.path) ? [{
+      id: "pin", label: pinLabel, icon: "pin" as const, disabled: pinBusy, onSelect: () => togglePin(note.path),
+    }] : []),
   ] : [];
   const phoneDock: MobileDockItem[] = [
     {
@@ -596,9 +634,32 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </>}
       sidebar={(
         <>
-          {!mobile && <div className="pinned-heading">
-            <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2><span>{t("feature.planned", "Planned")}</span>
-          </div>}
+          {host.listPinned && (!mobile || !!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
+            <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
+            {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
+              <button type="button" className="row" title={pin.path} disabled={busy || pin.missing}
+                aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
+                <Icon name="pin" /><span>{noteName(pin.path)}</span>
+                {pin.missing && <small>{t("pins.missing", "Missing")}</small>}
+              </button>
+              {canPin && <details>
+                <summary className="icobtn" aria-label={t("pins.options", "Pin options for {note}", { note: noteName(pin.path) })}>
+                  <Icon name="dots" />
+                </summary>
+                <div className="pin-tools">
+                  {host.movePinned && <>
+                    <button type="button" className="secondary" disabled={pinBusy || index === 0}
+                      onClick={() => void changePins(() => host.movePinned!(pin.path, index - 1))}>{t("pins.moveUp", "Move up")}</button>
+                    <button type="button" className="secondary" disabled={pinBusy || index + 1 === pins.length}
+                      onClick={() => void changePins(() => host.movePinned!(pin.path, index + 1))}>{t("pins.moveDown", "Move down")}</button>
+                  </>}
+                  <button type="button" className="secondary" disabled={pinBusy}
+                    onClick={() => void changePins(() => host.unpin!(pin.path))}>{t("pins.unpin", "Unpin note")}</button>
+                </div>
+              </details>}
+            </div>)}
+            {pinError && <p className="notice" role="alert">{pinError}</p>}
+          </section>}
           <BasesNav host={host} current={base} refresh={filesVersion}
             onTarget={setBase} />
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
@@ -632,6 +693,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!base && <p className="status" role="status">{status}</p>}
           {note && noteShown && (
             <>
+              {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
+                aria-label={pinLabel} title={pinLabel} disabled={pinBusy} onClick={() => togglePin(note.path)}><Icon name="pin" /></button>}
               <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
                 onClick={() => void loadNote(note.path)}>
                 <Icon name="refresh" /><span className="visually-hidden">Reload latest version</span>

@@ -287,8 +287,13 @@ dialog.phone-settings {
 .phone-shell .phone-home .brand { max-width: 100%; }
 .phone-shell .phone-pill { border-radius: var(--radius-pill); }
 
-.pinned-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding-inline: var(--space-3); }
-.pinned-heading span, .planned-feature { color: var(--color-text-muted); font-size: var(--type-meta); }
+.planned-feature { color: var(--color-text-muted); font-size: var(--type-meta); }
+.pin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.pin-row > .row { grid-column: 1; }
+.pin-row > details { display: contents; }
+.pin-row summary { grid-column: 2; cursor: pointer; list-style: none; }
+.pin-row summary::-webkit-details-marker { display: none; }
+.pin-tools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2); }
 .planned-feature { margin: var(--space-2) var(--space-3); }
 .ai-planned { display: grid; gap: var(--space-2); }
 .ai-planned h3 { font-size: var(--type-meta); color: var(--color-text-muted); margin: var(--space-2) 0; }

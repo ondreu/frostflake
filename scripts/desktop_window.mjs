@@ -498,7 +498,6 @@ try {
   await window.until("return document.activeElement?.closest(\"[aria-label='Note text']\") != null");
   const unitField = await window.css(".preview .ProseMirror");
   await window.type(unitField, " Then lunch.");
-  await window.type(unitField, ESCAPE);
   // Slice 5 latency: keystroke -> rendered in the desktop window, measured
   // in-page (WebDriver transport excluded). WebKitGTK's /execute/sync does
   // NOT await a returned Promise (it came back null there), so the loop
@@ -509,6 +508,15 @@ try {
   // numbers (and the sample count) cross the WebDriver boundary, as a
   // string, so no returned shape can break the harness.
   {
+    // Keep the sample in the paragraph that was edited. Escape commits and
+    // blurs the rich editor, and the next pending block can take that caret.
+    await window.until(`
+      const paragraph = document.querySelector(".preview .unit[data-unit='paragraph'] p");
+      const selection = getSelection();
+      if (!paragraph?.textContent.endsWith(" Then lunch.") || !selection) return false;
+      selection.collapse(paragraph, paragraph.childNodes.length);
+      return paragraph.contains(selection.anchorNode);
+    `);
     const statsText = await window.run(`
       return (() => {
         const out = [];
@@ -516,6 +524,10 @@ try {
           const t0 = performance.now();
           document.execCommand("insertText", false, "x");
           out.push(performance.now() - t0);
+        }
+        const paragraph = document.querySelector(".preview .unit[data-unit='paragraph'] p");
+        if (!paragraph?.textContent.endsWith(" Then lunch." + "x".repeat(30))) {
+          throw new Error("The latency sample left the edited paragraph.");
         }
         // Remove the 30 x's in the same synchronous script, at the caret
         // the loop left: no focus change or editor re-render can move the
@@ -537,6 +549,7 @@ try {
 
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
+  await window.type(unitField, ESCAPE);
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
