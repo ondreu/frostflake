@@ -64,6 +64,21 @@ normally after the occupant moves aside. A pure rename-vs-rename
 rename-race onto a third file's path) still takes the wedge path
 and is documented here as a residual.
 
+## SSS-09 — untracked occupant at a rename target wedges the same way [fixed, high]
+
+The SSS-08 guard only covered occupants that are live tracked
+files. An untracked local file (or a deleted file's leftover) at the
+rename target wedged identically — reproduced deterministically by
+replaying a preserved wedged vault/state offline
+(`vault: note_exists` on every round, state stuck at seq 7).
+`a_remote_rename_onto_an_untracked_file_does_not_wedge`. Fix: any
+occupant at the target that is not this file moves aside first —
+tracked occupants via the deterministic settle rule, untracked
+occupants under a free sibling name (the unknown-file branch's
+existing pattern), then the version applies normally. After the
+fix the preserved wedged state syncs cleanly (163 pulled,
+converged).
+
 ## SSS-01/03/05/06/07 — investigated, no defect [documented]
 
 A copied file does not resurrect a deleted file's identity;
