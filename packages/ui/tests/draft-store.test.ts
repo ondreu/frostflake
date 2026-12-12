@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  conflictDraftText, decideDraft, draftForOpen, mergeDecision, type DraftMerge,
+  conflictDraftText, decideDraft, decideDraftAsync, DraftQueue, draftForOpen, mergeDecision,
+  type DraftMerge, type NoteDraft,
 } from "../src/draft-store.ts";
 
 const BASE = "First line.\n\nSecond line.\n";
@@ -75,4 +76,74 @@ test("draftForOpen only offers a draft for the note being opened", () => {
   assert.equal(draftForOpen(draft, "Other.md"), draft);
   assert.equal(draftForOpen(null, "Note.md"), null);
   assert.equal(draftForOpen(undefined, "Note.md"), null);
+});
+
+test("stale draft: a pre-save snapshot over a reset base must never restore", async () => {
+  // The gate-c8 resurrection: type "$$" (draft written), save the full
+  // text, then the file is reset externally to the ORIGINAL base. The old
+  // "$$"-only snapshot (baseRevision = the original, text = base+"$$")
+  // must be "saved"/discarded on reopen, never restored or merged: its
+  // text is an ancestor state of a note that has since been saved and
+  // reset, and restoring it would resurrect text the user did not type
+  // into this note state.
+  const draft = {
+    path: "Data/Pending structure.md", baseRevision: "rev-base",
+    baseText: BASE, text: BASE + "$$\n", time: 5,
+  };
+  const current = { revision: "rev-base", source: BASE };
+  const outcome = await decideDraftAsync(draft, current, async () => ({ clean: true, text: "merged" }));
+  assert.notEqual(outcome.action, "restore", "a reset to the draft's own base must not restore the stale snapshot");
+  assert.notEqual(outcome.action, "merged", "a stale snapshot must never silently merge");
+});
+
+test("stale draft: an ancestor snapshot over a later saved state is discarded, not merged", async () => {
+  // Saved state S1 = base+"$$\ny2typed\n" (the math case, saved). File then
+  // reset to base again (rev-base). A snapshot of S1's prefix must not
+  // merge into the reset note.
+  const draft = {
+    path: "Data/Pending structure.md", baseRevision: "rev-base",
+    baseText: BASE, text: BASE + "$$\ny2typed\n", time: 9,
+  };
+  const current = { revision: "rev-base", source: BASE };
+  const outcome = await decideDraftAsync(draft, current, async () => ({ clean: true, text: "merged" }));
+  assert.equal(outcome.action, "saved", "an ancestor of a saved state over its own base is already-saved history");
+});
+
+test("a genuine crash draft still restores over an unchanged base", async () => {
+  // No save intervened: draft typed over rev-base, file still at rev-base,
+  // draft text is NEWER work never saved. This is the WEX-02 case and
+  // must keep restoring.
+  const draft = {
+    path: "Note.md", baseRevision: "rev-a", baseText: BASE,
+    text: "First line. UNSAVED\n\nSecond line.\n", time: 11,
+  };
+  const current = { revision: "rev-a", source: BASE };
+  const outcome = await decideDraftAsync(draft, current, async () => ({ clean: false }));
+  assert.deepEqual(outcome, { action: "restore" });
+});
+
+test("draft queue: a write queued before a clear can never store after it", async () => {
+  // Simulates writeDraftSoon/clearDraft ordering: put(A) queued, clear(),
+  // put(B) queued after a new keystroke. The queue must end empty (B was
+  // typed after the save against the NEW base, so it is kept only if its
+  // generation is current; A must never land).
+  const q = new DraftQueue();
+  const a: NoteDraft = { path: "N.md", baseRevision: "r1", baseText: BASE, text: "A\n", time: 1 };
+  const b: NoteDraft = { path: "N.md", baseRevision: "r2", baseText: BASE + "saved\n", text: "B\n", time: 2 };
+  const stored: NoteDraft[] = [];
+  const put = async (d: NoteDraft) => { stored.push(d); };
+  const clear = async () => { stored.length = 0; };
+  q.enqueuePut(a, put);
+  q.enqueueClear(clear);
+  q.enqueuePut(b, put);
+  await q.drain();
+  assert.deepEqual(stored.map((d) => d.text), ["B\n"], "the pre-clear snapshot A never lands; only post-clear B does");
+  // And a put with a stale generation after a clear is dropped entirely.
+  const q2 = new DraftQueue();
+  const stored2: NoteDraft[] = [];
+  const gen = q2.generationOf(a);
+  q2.enqueueClear(clear);
+  q2.enqueuePutAt(gen, a, async (d: NoteDraft) => { stored2.push(d); });
+  await q2.drain();
+  assert.deepEqual(stored2, [], "a stale-generation put after a clear is dropped");
 });
