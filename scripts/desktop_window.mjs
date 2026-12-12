@@ -791,9 +791,9 @@ try {
   const mover = new Window(session);
   await mover.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await mover.goTo(SOURCES);
-  await mover.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
-  await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+  await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   await sourceView(mover);
+  await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
   await mover.type(await mover.find("xpath", "//form[contains(@class, 'move-note')]//input"), RENAMED);
   await mover.click(await mover.button("Preview move"));
   const planned = await mover.until(`

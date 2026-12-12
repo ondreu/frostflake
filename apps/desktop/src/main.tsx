@@ -15,7 +15,7 @@ import { listenForSharedText } from "./share";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, closeVault, currentVault, mobileVaults, setVaultWritable, tauriVaults, type VaultInfo } from "./tauri-vaults";
 import { WindowBar } from "./window-bar";
-import { SearchPanel } from "./vault-panel";
+import { BatchPanel, SearchPanel } from "./vault-panel";
 import { RecoveryPanel } from "./recovery-panel";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -100,9 +100,15 @@ function App({ vault, mobile, joining }: { vault: VaultInfo; mobile: boolean; jo
       render: () => <SyncSettings open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
         refreshFiles={context.refreshFiles} joining={joining} />,
     }]}
-    panels={(context) => context.capabilities.recover && context.recoveryId
-      ? <RecoveryPanel selected={context.recoveryId} select={context.setRecoveryId} />
-      : null}
+    panels={(context) => <>
+      {context.capabilities.batch && context.view === "source" && (
+        <BatchPanel queue={context.queue} setQueue={context.setQueue} note={context.note}
+          busy={context.busy} setBusy={context.setBusy} review={context.setRecoveryId} />
+      )}
+      {context.capabilities.recover && context.recoveryId && (
+        <RecoveryPanel selected={context.recoveryId} select={context.setRecoveryId} />
+      )}
+    </>}
   />
   );
 }

@@ -59,6 +59,8 @@ export type PanelContext = {
   setQueue: (queue: DraftItem[]) => void;
   recoveryId: string | null;
   setRecoveryId: (id: string | null) => void;
+  /** Preview or Source: batch changes belong to Source. */
+  view: "preview" | "source";
   /** Reloads the file explorer after files were added, moved, or removed. */
   refreshFiles: () => void;
 };
@@ -747,7 +749,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
   const context: PanelContext = {
-    capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId,
+    capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles,
   };
   function renderHearth(showNote?: () => void) {
