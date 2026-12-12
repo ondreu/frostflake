@@ -28,11 +28,16 @@ fn write(device: &mut Device, path: &str, text: &str) {
 fn log_and_resident_content_stay_bounded_after_many_edits_of_the_same_files() {
     let (mut a, _b) = vault_pair();
     let blob = vec![b'x'; 64 * 1024];
-    for step in 0..200 {
-        a.replica.write("Big.bin", Some(blob.clone()));
+    // Distinct content every step, so every write is a new version.
+    for step in 0..200u32 {
+        let mut big = blob.clone();
+        big[..4].copy_from_slice(&step.to_be_bytes());
+        a.replica.write("Big.bin", Some(big));
         a.replica
             .write("note.md", Some(format!("step {step}\n").into_bytes()));
     }
+    // Frame everything durable-in-memory (sync() appends the framed log).
+    a.sync();
     let before = a.bytes().len();
     // Compact repeatedly until stable: the log must shrink to roughly
     // the live content (two live files), not keep every version.
@@ -91,6 +96,8 @@ fn a_device_offline_across_a_compaction_still_converges() {
     write(&mut a, "note.md", "a final\n");
     a.compact(0).expect("compact a again");
     connect(&mut a, &mut b, None).expect("second converge");
+    eprintln!("DEBUG a frontier={:?} floor={:?}", a.replica.frontier(), a.replica.floor());
+    eprintln!("DEBUG b frontier={:?} floor={:?}", b.replica.frontier(), b.replica.floor());
     assert_eq!(a.replica.view(), b.replica.view());
     assert_eq!(
         b.replica
@@ -123,7 +130,7 @@ fn pending_conflicts_survive_compaction() {
     }
     connect(&mut a, &mut b, None).unwrap();
     let pending_before = a.replica.pending_conflicts();
-    assert_eq!(pending_before.len(), 1, "expected one pending conflict");
+    assert_eq!(pending_before.len(), 1, "expected one pending conflict, got {pending_before:?}");
     let view_before = a.replica.view();
 
     a.compact(0).expect("compact with a pending conflict");
